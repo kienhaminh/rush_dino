@@ -12,7 +12,7 @@ pub mod runs;
 pub mod schedule;
 pub mod skill_proposals;
 
-use std::{future::Future, sync::Arc};
+use std::sync::Arc;
 
 use rushdino_common::{config::DreamingConfig, jev::JevClient, Result};
 use serde_json::json;
@@ -21,8 +21,6 @@ use uuid::Uuid;
 
 use crate::{
     background_model::BackgroundModels,
-    epoch::PromptVariant,
-    system_prompt::PromptLayers,
     tracing::{scope, Purpose, SpanKind, SpanStart, TraceContext, TraceStore},
 };
 use consolidate::{Consolidated, Consolidator};
@@ -35,8 +33,8 @@ pub struct Dreamer {
     jev: Option<Arc<JevClient>>,
     tracer: Arc<TraceStore>,
     background: BackgroundModels,
-    /// Main's prompt as its next Epoch would freeze it, for the comprehension test.
-    epoch: Arc<PromptLayers>,
+    /// Main's base prompt without guidance/pins, for comprehension tests.
+    base_prompt: Arc<String>,
     /// The runtime home containing skills considered for proposals.
     home: std::path::PathBuf,
 }
@@ -44,13 +42,13 @@ pub struct Dreamer {
 impl crate::engine::AgentEngine {
     /// A Dreamer; comprehension reads Main's ordinary prompt.
     pub async fn dreamer(&self) -> Result<Dreamer> {
-        let epoch = self.current_epoch_snapshot(PromptVariant::Operator).await?;
+        let base_prompt = self.build_main_base_prompt_without_guidance().await?;
         Ok(Dreamer {
             pool: self.pool.clone(),
             jev: self.jev.clone(),
             tracer: self.tracer.clone(),
             background: self.background.clone(),
-            epoch: Arc::new(epoch.layers),
+            base_prompt: Arc::new(base_prompt),
             home: self.memory.root().clone(),
         })
     }
@@ -61,38 +59,22 @@ type Outcome = (DreamStatus, Option<String>);
 
 impl Dreamer {
     /// Dreams `scope` to its end and returns the finished run; refuses while one is running.
-    pub async fn run(
-        &self,
-        scope: DreamScope,
-        settings: DreamingConfig,
-        maintenance: impl Future<Output = Result<()>>,
-    ) -> Result<DreamRun> {
+    pub async fn run(&self, scope: DreamScope, settings: DreamingConfig) -> Result<DreamRun> {
         let run = runs::begin(&self.pool, &scope).await?;
-        self.execute(&scope, &run.id, &settings, maintenance).await;
+        self.execute(&scope, &run.id, &settings).await;
         runs::get(&self.pool, &run.id).await
     }
 
-    async fn execute(
-        &self,
-        scope: &DreamScope,
-        id: &str,
-        settings: &DreamingConfig,
-        maintenance: impl Future<Output = Result<()>>,
-    ) {
+    async fn execute(&self, scope: &DreamScope, id: &str, settings: &DreamingConfig) {
         let dreamed = Box::pin(self.dream(scope, id, settings)).await;
-        let (status, detail) = match dreamed {
+        let (_status, detail) = match dreamed {
             Ok(outcome) => outcome,
             Err(error) => {
                 tracing::warn!(scope = scope.as_str(), %error, "dream failed");
                 (DreamStatus::Failed, Some(error.to_string()))
             }
         };
-        if matches!(status, DreamStatus::Completed | DreamStatus::Skipped) {
-            if let Err(error) = maintenance.await {
-                tracing::warn!(%error, "pending prompt epoch apply after dream failed");
-            }
-        }
-        if let Err(error) = runs::finish(&self.pool, id, status, detail.as_deref()).await {
+        if let Err(error) = runs::finish(&self.pool, id, _status, detail.as_deref()).await {
             tracing::warn!(dream = id, %error, "dream outcome not saved");
         }
     }
@@ -184,7 +166,7 @@ impl Dreamer {
                 jev: self.jev.as_deref(),
                 provider: &runtime.provider,
                 model: &runtime.model,
-                epoch: &self.epoch,
+                base_prompt: &self.base_prompt,
                 dream_id: id,
                 scope,
                 max_operations: settings.max_operations,

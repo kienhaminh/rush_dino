@@ -471,57 +471,6 @@
   line-height: 16px;
   margin-top: 2px;
 }
-.metrics-epoch-pickers .metrics-muted {
-  font-size: var(--type-secondary);
-  line-height: 15px;
-}
-.metrics-epoch-history h2,
-.metrics-epoch-diff h2 {
-  margin: 0 0 8px;
-}
-.metrics-epoch-row {
-  line-height: 15px;
-}
-.metrics-epoch-id {
-  font-family: var(--font-code);
-}
-.metrics-epoch-meta {
-  font-size: var(--type-secondary);
-  line-height: 15px;
-}
-.metrics-epoch-diff-body {
-  gap: 12px;
-}
-.metrics-epoch-diff-body > h2 {
-  margin: 0;
-}
-.metrics-epoch-summary .metrics-muted {
-  font-size: var(--type-micro);
-  line-height: 16px;
-}
-.metrics-epoch-names h3 {
-  font-weight: 500;
-  margin: 0 0 2px;
-}
-.metrics-epoch-names ul {
-  font-size: var(--type-micro);
-  line-height: 16px;
-  gap: 0;
-}
-.metrics-epoch-layer-title {
-  font-size: var(--type-secondary);
-  font-weight: 500;
-}
-.metrics-epoch-layer-removed,
-.metrics-epoch-layer-added {
-  font: var(--type-secondary)/1.33 var(--font-code);
-}
-.metrics-epoch-layer-removed {
-  color: var(--destructive);
-}
-.metrics-epoch-layer-added {
-  color: var(--success);
-}
 @media (max-width: 1000px) {
   .metrics-rankings {
     gap: 24px;
@@ -624,19 +573,6 @@
   .metrics-table td:not(:first-child),
   .metrics-table thead th:not(:first-child) {
     padding-left: 12px;
-  }
-  .metrics-epoch-pickers > label:first-child {
-    width: 100%;
-  }
-  .metrics-epoch-pickers > label:first-child [data-slot="select-trigger"] {
-    flex: 1;
-    width: auto;
-  }
-  .metrics-epoch-row {
-    align-items: flex-start;
-  }
-  .metrics-epoch-meta {
-    text-align: left;
   }
 }
 .metrics-breakdown .metrics-legend {

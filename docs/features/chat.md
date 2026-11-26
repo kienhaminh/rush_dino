@@ -15,9 +15,10 @@ The operator works with RushDino through one conversation with Main. Main answer
 - **Agent transcripts are execution state,** not conversations the operator joins.
 - **A message sent while Main is busy steers that run.** It is delivered in order at the next safe tool-round boundary. The runtime neither aborts and restarts the turn nor queues another one; completed tool effects and delivered replies stay, and a run cannot finish while an accepted steering message is unread.
 - **Steering is durable or refused.** An accepted message is stored and visible as a user message; a closed run refuses it. Retrying the same message is idempotent, and a refused one is never silently turned into new work.
-- **Steering changes only the instructions.** Only the operator steers. The run keeps its model, skills, Epoch and permission scope, and a steering message neither answers a pending question nor approves a command.
+- **Steering changes only the instructions.** Only the operator steers. The run keeps its model, skills and permission scope, and a steering message neither answers a pending question nor approves a command.
 - **Stop is run cancellation through the API.** It cancels the in-flight model request without waiting for a reply, and no completion reply is published afterwards. The web has no Stop control.
 - **Context keeps tool rounds whole.** Main's model context pairs each completed tool call with its result and withholds an incomplete round; the stored transcript stays complete.
+- **Server-owned recovery and wake-up.** When a Main run stops on a recoverable runtime failure (transient provider/network error, iteration limit, loop stall, or unexpected worker failure) and `agent.auto_recovery` is enabled (the default), the failed run remains recorded as `failed`, and the server handles recovery itself: it wakes Main in one bounded recovery run on the same conversation lane (with an ephemeral internal recovery brief, never a fake user bubble) so Main can pivot safely or proactively tell the operator what happened and what it needs. Aborted runs, spend-budget halts, security/validation/auth refusals, and uncertain shell-approval crashes are never auto-retried, and a recovery run never chains another recovery; if the recovery run itself fails, the server posts one concise fallback notice in chat.
 - **Direct chat with a teammate is planned.** Not built; [The core](../architecture.md#the-core) lists it as open. Spaces add no conversation of their own: they share this Main.
 
 Why: the operator needs one place that is always there to start from. A correction should change ongoing work rather than wait behind the answer it corrects; aborting and restarting the turn could repeat completed effects. Being the only place is a limit, not a goal: the operator should be able to talk to the teammate doing the work. General sessions keep separate work, such as CLI runs and evaluation trials, out of Main's transcript without giving any other agent a conversation of its own.
@@ -53,5 +54,6 @@ Related: [Harness](tools-and-commands.md#harness), [Workspace](web-app.md#worksp
 | `crates/agent/src/steering.rs` | Steering requests for the active Main run |
 | `crates/agent/src/conversation_updates.rs` | Bounded display reads and invalidations behind the feed |
 | `crates/agent/src/react_loop.rs` | The model and tool loop of a run |
+| `crates/agent/src/run_recovery.rs` | Server-owned run failure classification, recovery prompts and bounded wake-up rules |
 | `crates/agent/src/tools/request_user_input.rs` | Question and form cards |
 | `web/src/features/chat` | The chat screen |

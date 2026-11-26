@@ -274,18 +274,6 @@ async fn run_approval_and_metrics_state_stays_current_without_a_closing_message(
         .unwrap();
     let no_usage = delta(&h, &deleted["cursor"]).await;
     assert!(no_usage["state"]["latestMetrics"].is_null());
-    sqlx::query("INSERT INTO prompt_epochs(id,digest,layers_json,agents_json,tool_digest,created_at) VALUES('epoch-probe','epoch-probe','[]','[]','tools','2026-11-14T00:00:04Z')")
-        .execute(&*pool).await.unwrap();
-    sqlx::query("INSERT INTO conversation_epochs(conversation_id,epoch_id,bound_at) VALUES('desktop','epoch-probe','2026-11-14T00:00:04Z') ON CONFLICT(conversation_id) DO UPDATE SET epoch_id=excluded.epoch_id")
-        .execute(&*pool).await.unwrap();
-    let epoch = delta(&h, &no_usage["cursor"]).await;
-    assert_eq!(epoch["state"]["epochId"], "epoch-probe");
-    sqlx::query("DELETE FROM conversation_epochs WHERE conversation_id='desktop'")
-        .execute(&*pool)
-        .await
-        .unwrap();
-    let unbound = delta(&h, &epoch["cursor"]).await;
-    assert!(unbound["state"]["epochId"].is_null());
     h.stop().await;
 }
 

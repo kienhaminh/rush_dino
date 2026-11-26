@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use rushdino_common::{AppError, Result};
 
-use super::{DreamScope, CONVERSATIONS};
+use super::DreamScope;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -197,29 +197,22 @@ pub(crate) async fn global_guidance_section(pool: &SqlitePool, target: &str) -> 
 }
 
 /// Freezes named-agent Guidance into only the matching agent's prompt.
-pub(crate) async fn add_agent_guidance(
+pub(crate) async fn agent_guidance_section(
     pool: &SqlitePool,
+    agent_name: &str,
     include_team: bool,
-    snapshot: &mut crate::epoch::EpochSnapshot,
-) -> Result<()> {
+) -> Result<String> {
     let items = active_guidance(pool, &DreamScope::Global).await?;
-    for agent in &mut snapshot.agents {
-        let target = format!("agent:{}", agent.name);
-        let section = guidance_section(
-            items
-                .iter()
-                .filter(|item| {
-                    item.target.as_deref() == Some(target.as_str())
-                        || (include_team && item.target.as_deref() == Some("team"))
-                })
-                .map(|item| item.text.as_str()),
-        );
-        if !section.is_empty() {
-            agent.system_prompt.push_str("\n\n");
-            agent.system_prompt.push_str(&section);
-        }
-    }
-    Ok(())
+    let target = format!("agent:{agent_name}");
+    Ok(guidance_section(
+        items
+            .iter()
+            .filter(|item| {
+                item.target.as_deref() == Some(target.as_str())
+                    || (include_team && item.target.as_deref() == Some("team"))
+            })
+            .map(|item| item.text.as_str()),
+    ))
 }
 
 /// Whether an active Guidance item of the scope was last tested under a model other than
@@ -284,19 +277,6 @@ pub(crate) async fn returning_of_issue(
         .into_iter()
         .flatten()
         .any(|other| super::checks::normalize(&other) == issue))
-}
-
-/// The Guidance section of the Epoch most recently bound to one of Main's conversations.
-pub(crate) async fn newest_epoch_guidance(pool: &SqlitePool) -> Result<String> {
-    let guidance: Option<Option<String>> = sqlx::query_scalar(&format!(
-        "SELECT json_extract(e.layers_json,'$.guidance') FROM conversation_epoch_history h \
-         JOIN prompt_epochs e ON e.id=h.epoch_id \
-         WHERE h.conversation_id IN ({CONVERSATIONS}) \
-         ORDER BY h.bound_at DESC, h.rowid DESC LIMIT 1"
-    ))
-    .fetch_optional(pool)
-    .await?;
-    Ok(guidance.flatten().unwrap_or_default())
 }
 
 /// The prompt section for approved Guidance, empty when there is none.

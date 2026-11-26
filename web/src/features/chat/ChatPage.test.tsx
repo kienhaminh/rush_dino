@@ -273,19 +273,27 @@ test("same-run bubbles arrive while work continues and completion adds no finish
     expect(
       host.querySelector('[data-consecutive="true"] [role="article"]'),
     ).toBe(before[2]);
-    expect(host.querySelector('[data-compact="true"]')).not.toBeNull();
     expect(host.textContent).not.toContain("Internal tool-call prose");
     activeRun = null;
     await refresh();
     await waitFor(() => !working());
     expect(articles()).toEqual(before);
     expect(
-      host.querySelectorAll('[aria-label="View message trace"]'),
+      host.querySelectorAll('[aria-label="Message actions"]'),
     ).toHaveLength(3);
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     await act(async () =>
       host
-        .querySelector<HTMLButtonElement>('[aria-label="View message trace"]')!
+        .querySelector<HTMLButtonElement>('[aria-label="Message actions"]')!
+        .click(),
+    );
+    await waitFor(
+      () =>
+        !!document.body.querySelector('[aria-label="View message trace"]'),
+    );
+    await act(async () =>
+      document.body
+        .querySelector<HTMLElement>('[aria-label="View message trace"]')!
         .click(),
     );
     await waitFor(() => !!document.querySelector('[role="dialog"]'));
@@ -784,14 +792,27 @@ test("connection recovery keeps the draft and retries failed chat dependencies",
     const send = () =>
       host.querySelector<HTMLButtonElement>('[aria-label="Send message"]');
     await waitFor(() => !!send() && !send()!.disabled);
+    // Loopback hosts ignore browser navigator.onLine blips while the local server is reachable.
     await act(async () => onlineManager.setOnline(false));
-    await waitFor(
-      () => !!host.textContent?.includes("Chat is temporarily offline"),
-    );
-    expect(send()!.disabled).toBe(true);
+    expect(host.textContent).not.toContain("Chat is temporarily offline");
+    expect(send()!.disabled).toBe(false);
     expect(host.querySelector("textarea")?.value).toBe("Keep my draft");
     await act(async () => onlineManager.setOnline(true));
     unavailable = true;
+    // First transient conversation failure with cached history stays calm (no offline flash).
+    const firstCounts = new Map(reads);
+    await act(async () => {
+      await client.invalidateQueries();
+    });
+    await waitFor(
+      () =>
+        reads.get("/api/conversations/desktop/updates")! >
+        firstCounts.get("/api/conversations/desktop/updates")!,
+    );
+    expect(host.textContent).not.toContain("Chat is temporarily offline");
+    expect(send()!.disabled).toBe(false);
+
+    // Second consecutive failure shows the offline banner and disables sending.
     await act(async () => {
       await client.invalidateQueries();
     });
@@ -823,6 +844,79 @@ test("connection recovery keeps the draft and retries failed chat dependencies",
   } finally {
     await act(async () => root.unmount());
     onlineManager.setOnline(true);
+    client.clear();
+    host.remove();
+  }
+});
+
+test("background config and profiles refresh failures keep chat online when cached data exists", async () => {
+  sessionStorage.clear();
+  sessionStorage.setItem(
+    "rushdino-web-draft-v2",
+    JSON.stringify({
+      version: 2,
+      text: "Keep sending",
+      selectedSkills: [],
+    }),
+  );
+  let failMetadata = false;
+  const reads = new Map<string, number>();
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const path = String(input).replace(/\?cursor=.*$/, "");
+    reads.set(path, (reads.get(path) ?? 0) + 1);
+    if (failMetadata && (path === "/api/config" || path === "/api/profiles")) {
+      throw new TypeError("Failed to fetch");
+    }
+    const body =
+      path === "/api/conversations/desktop/updates"
+        ? {
+            id: "desktop",
+            messages: [],
+            activeRun: null,
+            pendingInputRequests: [],
+          }
+        : path === "/api/profiles"
+          ? [{ id: "profile", name: "Profile", provider: "openai" }]
+          : path === "/api/config"
+            ? { agent: {} }
+            : path === "/api/mcp/status"
+              ? []
+              : { items: [] };
+    return jsonResponse(path, body);
+  }) as typeof fetch;
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        <MemoryRouter>
+          <QueryClientProvider client={client}>
+            <ChatPage />
+          </QueryClientProvider>
+        </MemoryRouter>,
+      ),
+    );
+    const send = () =>
+      host.querySelector<HTMLButtonElement>('[aria-label="Send message"]');
+    await waitFor(() => !!send() && !send()!.disabled);
+    const beforeConfig = reads.get("/api/config") ?? 0;
+    const beforeProfiles = reads.get("/api/profiles") ?? 0;
+    failMetadata = true;
+    await act(async () => {
+      await client.invalidateQueries();
+    });
+    await waitFor(
+      () =>
+        (reads.get("/api/config") ?? 0) > beforeConfig &&
+        (reads.get("/api/profiles") ?? 0) > beforeProfiles,
+    );
+    expect(host.textContent).not.toContain("Chat is temporarily offline");
+    expect(send()!.disabled).toBe(false);
+  } finally {
+    await act(async () => root.unmount());
     client.clear();
     host.remove();
   }

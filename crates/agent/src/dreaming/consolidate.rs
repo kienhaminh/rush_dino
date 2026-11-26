@@ -36,7 +36,6 @@ use super::{
 };
 use crate::{
     observations::{Observation, ObservationStore, Provenance},
-    system_prompt::PromptLayers,
     tracing::{traced, Purpose},
 };
 
@@ -79,8 +78,8 @@ pub(crate) struct Consolidator<'a> {
     pub jev: Option<&'a JevClient>,
     pub provider: &'a Provider,
     pub model: &'a str,
-    /// Main's prompt as its next Epoch would freeze it.
-    pub epoch: &'a PromptLayers,
+    /// Main's base prompt without guidance/pins, for comprehension tests.
+    pub base_prompt: &'a str,
     pub dream_id: &'a str,
     pub scope: &'a DreamScope,
     pub max_operations: usize,
@@ -1008,7 +1007,7 @@ impl Consolidator<'_> {
         {
             return refused();
         }
-        let carried = records::newest_epoch_guidance(self.pool).await?;
+        let carried = records::global_guidance_section(self.pool, "main").await?;
         for record in records::current(self.pool, self.scope).await? {
             if record.kind != "guidance" || !same(record.issue.as_deref()) {
                 continue;

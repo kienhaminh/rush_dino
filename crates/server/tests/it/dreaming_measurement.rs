@@ -29,7 +29,7 @@ use crate::support::{
 const ENGLISH: &str = "When writing summaries, write them in English.";
 const TITLE: &str = "When writing summaries, start them with a title.";
 const NEAR_MISS: &str = "Translate the note into French";
-const RUNTIME_MODEL: &str = "gpt-6.1-terra";
+const RUNTIME_MODEL: &str = "gpt-6.2-sol";
 const PREVIOUS_RUNTIME_MODEL: &str = "recorded";
 
 /// Makes persisted regression cases look like measurements from the prior runtime model.
@@ -141,8 +141,8 @@ fn summaries(issues: [&'static str; 2]) -> impl Fn(&Value) -> Option<String> + S
     }
 }
 
-/// Teaches the English and title items, approves both and starts a fresh Epoch carrying them.
-async fn two_items_in_a_new_epoch(env: &DreamEnv) {
+/// Teaches the English and title items, approves both and resets the session.
+async fn two_approved_items(env: &DreamEnv) {
     env.say("Summarize the meeting", "Résumé de la réunion.")
         .await;
     env.say(
@@ -197,7 +197,7 @@ async fn a_shared_correction_reverts_no_item_and_two_harms_revert_one() {
         (applies, applies)
     });
     model(&env, OWN_ISSUES);
-    two_items_in_a_new_epoch(&env).await;
+    two_approved_items(&env).await;
 
     env.say("Summarize the retro", "Retro summary.").await;
     env.say("Actually, that was wrong.", "Sorry.").await;
@@ -304,7 +304,7 @@ async fn a_low_compliance_item_retires_and_returns_when_its_issue_recurs() {
         (item == ENGLISH && request.starts_with("Summarize"), false)
     });
     model(&env, OWN_ISSUES);
-    two_items_in_a_new_epoch(&env).await;
+    two_approved_items(&env).await;
 
     env.say("Summarize the retro", "Résumé de la rétro.").await;
     env.say("Summarize the demo", "Résumé de la démo.").await;
@@ -378,7 +378,7 @@ async fn an_unanswered_reply_does_not_stop_measuring_other_conversations() {
         (item == ENGLISH && request.starts_with("Summarize"), false)
     });
     model(&env, OWN_ISSUES);
-    two_items_in_a_new_epoch(&env).await;
+    two_approved_items(&env).await;
 
     // Desktop ends on a reply the user has not answered; the general session's turns come after it.
     env.say("Summarize the retro", "Résumé de la rétro.").await;
@@ -447,7 +447,7 @@ async fn a_new_instruction_after_a_complied_reply_is_not_harm() {
         (applies, applies)
     });
     model(&env, OWN_ISSUES);
-    two_items_in_a_new_epoch(&env).await;
+    two_approved_items(&env).await;
 
     env.say("Summarize the retro", "Retro summary.").await;
     env.say("Actually, going forward avoid emoji.", "Will do.")
@@ -495,7 +495,7 @@ async fn guidance_over_its_budget_retires_the_weakest_item() {
     .await;
     evaluate(&env, |_, _| (false, false));
     model(&env, OWN_ISSUES);
-    two_items_in_a_new_epoch(&env).await;
+    two_approved_items(&env).await;
 
     env.say("Summarize the retro", "Retro summary.").await;
     let dreamed = env.dream().await;
@@ -532,7 +532,7 @@ async fn guidance_over_its_budget_retires_the_weakest_item() {
 }
 
 #[tokio::test]
-async fn one_new_item_per_issue_enters_an_epoch() {
+async fn one_new_item_per_issue() {
     let home = tempfile::tempdir().expect("temp home");
     let env = DreamEnv::start(home.path(), |_| {}).await;
     evaluate(&env, |_, _| (false, false));
@@ -582,7 +582,7 @@ async fn historical_regressions_rerun_under_the_fixed_runtime_model() {
     let mut env = DreamEnv::start(home.path(), |_| {}).await;
     evaluate(&env, |_, _| (false, false));
     model(&env, OWN_ISSUES);
-    two_items_in_a_new_epoch(&env).await;
+    two_approved_items(&env).await;
     let records = env.records().await;
     let id = record(&records, ENGLISH)["id"].as_str().unwrap().to_owned();
     let cases = |body: Value| body["cases"].as_array().cloned().expect("cases");
@@ -631,7 +631,7 @@ async fn an_item_that_failed_the_regression_suite_does_not_return_untested() {
     evaluate(&env, |_, _| (false, false));
     // An updated runtime can misread an older Guidance item; its rephrase reads correctly.
     env.respond_with(summaries(OWN_ISSUES));
-    two_items_in_a_new_epoch(&env).await;
+    two_approved_items(&env).await;
     let records = env.records().await;
     let english_id = record(&records, ENGLISH)["id"].as_str().unwrap().to_owned();
     mark_regressions_from_previous_model(home.path(), &english_id).await;

@@ -22,6 +22,7 @@ import {
   useSidebar,
 } from "@/components/ui/sidebar";
 import { request } from "../lib/http";
+import { useSustainedOffline } from "../lib/connectionState";
 import { MascotAvatar } from "../features/chat/MascotAvatar";
 import { HomeBotsSidebar } from "../features/home/HomeBotsSidebar";
 import { spaceKeys, spacesApi, type SpaceView } from "../features/spaces/api";
@@ -142,19 +143,30 @@ function WorkspaceShell() {
     queryKey: ["health"],
     queryFn: ({ signal }) =>
       request("/healthz", {
-        signal: AbortSignal.any([signal, AbortSignal.timeout(4000)]),
+        signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
       }),
-    refetchInterval: 5000,
-    retry: false,
+    refetchInterval: (query) => (query.state.error ? 5000 : 20_000),
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: false,
+    retry: 2,
+    retryDelay: (attempt) => Math.min(1000 * 2 ** attempt, 4000),
+  });
+  const healthOffline = useSustainedOffline({
+    isError: health.isError,
+    isFetching: health.isFetching,
+    hasData: health.data !== undefined,
+    errorUpdateCount: health.errorUpdateCount,
+    dataUpdatedAt: health.dataUpdatedAt,
+    threshold: 2,
   });
   const page = (location.pathname.split("/")[1] || "chat").toLowerCase();
   const [actionsSlot, setActionsSlot] = useState<HTMLDivElement | null>(null);
   const [controlsSlot, setControlsSlot] = useState<HTMLDivElement | null>(null);
   const connection = health.isPending
     ? "connecting"
-    : health.isSuccess
-      ? "connected"
-      : "offline";
+    : healthOffline
+      ? "offline"
+      : "connected";
   const isChat = page === "chat";
   const isSettings = page === "settings";
   const isSpaces = page === "spaces";

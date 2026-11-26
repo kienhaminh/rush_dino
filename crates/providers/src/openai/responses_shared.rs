@@ -77,6 +77,36 @@ pub fn normalize_responses_tool_call_id(id: &str, allowed: bool) -> String {
     format!("{}|{}", unique_call, sanitized_item)
 }
 
+/// Builds a Responses API assistant message ID (`msg_...`, <= 64 chars) from a persisted
+/// `Message::id` so prefix items never shift IDs when earlier items change.
+pub fn stable_responses_message_id(id: &str, fallback_index: usize) -> String {
+    let trimmed = id.trim();
+    if trimmed.is_empty() {
+        return format!("msg_{fallback_index}");
+    }
+    let sanitized: String = trimmed
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let prefixed = if sanitized.starts_with("msg_") {
+        sanitized
+    } else {
+        format!("msg_{sanitized}")
+    };
+    if prefixed.len() <= 64 {
+        return prefixed;
+    }
+    let hash = rushdino_common::digest::sha256_hex(trimmed.as_bytes());
+    let head = prefixed[..47].trim_end_matches('_');
+    format!("{head}_{}", &hash[..16])
+}
+
 // ---------------------------------------------------------------------------
 // Message conversion
 // ---------------------------------------------------------------------------
@@ -136,8 +166,7 @@ pub fn convert_responses_messages(
 
                 // Text block
                 if !msg.content.trim().is_empty() {
-                    // Derive a stable message ID
-                    let msg_id = format!("msg_{}", msg_index);
+                    let msg_id = stable_responses_message_id(&msg.id, msg_index);
                     output.push(json!({
                         "type": "message",
                         "role": "assistant",

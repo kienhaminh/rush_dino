@@ -51,7 +51,7 @@ Why: many writers rewriting memory in foreground turns cause drift, duplicate pr
 - **Observations are immutable and linked to their evidence.** Learning costs the user nothing beyond the conversation.
 - **Each Observation records its provenance by speaker:** the user, a system signal, agent output, or third-party content. Main's answers inherit the provenance of the sources they cite.
 - **Only user and system provenance may support Guidance,** so instructions injected through tool output, files or other people's messages never become Guidance.
-- **An explicit user instruction or correction becomes a Pinned instruction immediately,** install-wide, verbatim, within its own small budget. It reaches the next delegation brief and the current Main conversation at once, outside the cache-stable prompt prefix of [Epoch snapshots](context.md#epoch-snapshots), and the Epoch at its next refresh.
+- **An explicit user instruction or correction becomes a Pinned instruction immediately,** install-wide, verbatim, within its own small budget, reaching Main's next turn and delegation briefs directly.
 - **Only the user edits or removes a Pinned instruction.** A newer one on the same subject and attribute supersedes the older. The Dreamer may flag a conflict but never rephrases, merges or retires one.
 
 Why: asking the user to rate replies fails because users rarely have time, and recording an Observation on every turn multiplies what every dream must read. An explicit instruction should not wait for the next dream, and verbatim text keeps what the user actually said.
@@ -60,7 +60,7 @@ Why: asking the user to rate replies fails because users rarely have time, and r
 
 - **Fixed form.** A Guidance item is one short imperative instruction, "when ‹condition›, ‹action›", with a target, evidence links and an Issue.
 - **Only the `main` target is delivered and changed.** Other targets (`team`, an agent, a skill, a tool) can be recorded, but until comprehension and measurement can use the intended recipient's actual prompt and turns, new and changed Guidance is limited to `main`, and a pending change for another target cannot be approved.
-- **One budget per scope.** The Dreamer keeps Guidance within it by merging and retiring, never by truncating. At most one new item per Issue enters each Epoch.
+- **One budget per scope.** The Dreamer keeps Guidance within it by merging and retiring, never by truncating, and proposes at most one new item per Issue per dream.
 - **Comprehension test before proposal.** The runtime model must apply the item to a held-out episode it was not written from and must not apply it to a near-miss from the same Issue. An item that keeps failing after rephrasing is dropped.
 - **Measured in use.** Each item records the turns where it applied, whether it was followed and whether it caused harm. Too little data leaves the item in place; repeated harm reverts it automatically; persistently low compliance retires it.
 - **The Dreamer applies by itself only Memory the user stated in Main,** including a move between short-term and long-term, with a changelog entry and an authenticated undo.

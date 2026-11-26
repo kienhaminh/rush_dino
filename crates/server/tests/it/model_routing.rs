@@ -674,12 +674,10 @@ mod opt_in {
         assert!(saved["evidence"]["state"]["recent_context"]
             .to_string()
             .contains("finished-prior-work"));
-        let epoch: String = sqlx::query_scalar(
-            "SELECT epoch_id FROM conversation_epochs WHERE conversation_id='desktop'",
-        )
-        .fetch_one(f.state.pool().as_ref())
-        .await
-        .unwrap();
+        let before_system = f.wire.chat.lock().unwrap().last().unwrap()["messages"][0]["content"]
+            .as_str()
+            .unwrap()
+            .to_owned();
         let (run, routed) = engine
             .submit_http_run_with_overrides("desktop", "desktop", "complex", overrides(None))
             .await
@@ -689,15 +687,13 @@ mod opt_in {
             decision(&f, &run.id).await["applied"]["model"],
             "gpt-6.1-sol"
         );
-        let after: String = sqlx::query_scalar(
-            "SELECT epoch_id FROM conversation_epochs WHERE conversation_id='desktop'",
-        )
-        .fetch_one(f.state.pool().as_ref())
-        .await
-        .unwrap();
+        let after_system = f.wire.chat.lock().unwrap().last().unwrap()["messages"][0]["content"]
+            .as_str()
+            .unwrap()
+            .to_owned();
         assert_eq!(
-            epoch, after,
-            "automatic switching must not refresh the Epoch"
+            before_system, after_system,
+            "automatic switching must keep the system prompt byte-identical"
         );
         assert!(f.wire.chat.lock().unwrap().last().unwrap()["messages"]
             .to_string()

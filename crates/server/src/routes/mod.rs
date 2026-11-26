@@ -17,8 +17,6 @@ pub mod config;
 pub mod conversations;
 pub mod dictation;
 pub mod dreams;
-pub mod epoch_retention;
-pub mod epochs;
 pub mod health;
 pub mod images;
 pub mod input_requests;

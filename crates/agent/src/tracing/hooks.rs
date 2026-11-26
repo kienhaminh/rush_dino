@@ -65,6 +65,10 @@ impl LlmCall {
         attributes.insert("purpose".into(), self.purpose.as_str().into());
         attributes.insert("promptBreakdown".into(), breakdown);
         attributes.insert("breakdownScaled".into(), scaled.into());
+        let offered = self.estimate.offered_skills();
+        if !offered.is_empty() {
+            attributes.insert("offeredSkills".into(), Value::Array(offered));
+        }
         attributes
     }
 }

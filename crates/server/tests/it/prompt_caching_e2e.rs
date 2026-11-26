@@ -367,10 +367,12 @@ async fn openai_prompt_cache_key_e2e() {
     let base = serve(app).await;
 
     admitted_chat(&base, "desktop", "Hello OpenAI", None).await;
+    admitted_chat(&base, "desktop", "Second turn OpenAI", None).await;
 
     let requests = recorded_openai.lock().unwrap().clone();
-    assert_eq!(requests.len(), 1, "expected 1 recorded OpenAI request");
+    assert_eq!(requests.len(), 2, "expected 2 recorded OpenAI requests");
     let req = &requests[0];
+    let req2 = &requests[1];
 
     // Verify prompt_cache_key was sent
     assert_eq!(
@@ -382,9 +384,14 @@ async fn openai_prompt_cache_key_e2e() {
 
     // Verify messages contain system/developer prompt and user input
     let msgs = req["messages"].as_array().expect("messages array");
+    let msgs2 = req2["messages"].as_array().expect("second turn messages array");
     assert!(msgs.len() >= 2);
     assert!(msgs[0]["role"] == "system" || msgs[0]["role"] == "developer");
     assert_eq!(msgs.last().unwrap()["role"], "user");
+    assert!(
+        msgs2.len() > msgs.len() && msgs2[..msgs.len()] == msgs[..],
+        "first turn messages must remain a byte-identical prefix on turn 2: turn1={msgs:?} turn2={msgs2:?}"
+    );
 
     let artifact = json!({
         "status": "PASS",

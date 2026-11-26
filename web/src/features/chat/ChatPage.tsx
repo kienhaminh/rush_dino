@@ -11,7 +11,8 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { useParams } from "react-router-dom";
 import { Badge } from "@/components/ui/badge";
-import { agentKeys, agentsApi } from "@/features/agents/api";
+import { agentKeys, agentsApi, type Agent } from "@/features/agents/api";
+import { teamActivityApi } from "@/features/team-activity/api";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import {
@@ -29,6 +30,11 @@ import { HeaderIconButton } from "../../app/HeaderIconButton";
 import { PageActions } from "@/components/PageActions";
 import { useChat } from "./useChat";
 import { EmptyChatState } from "./EmptyChatState";
+import { AgentMessageNote } from "./AgentMessageNote";
+import {
+  groupAgentNotesByMessageIndex,
+  type AgentNoteGroup,
+} from "./agentMessageNotes";
 import { ActiveTurn, AgentTurn, FailureBubble, UserTurn } from "./TurnView";
 import { turnLayout } from "./turnLayout";
 import { isOutgoingRecorded, type OutgoingMessage } from "./outgoingMessage";
@@ -44,6 +50,7 @@ import { BotDirectChat } from "./BotDirectChat";
 import { BotProfilePanel } from "./BotProfilePanel";
 import { dinoStatus, liveTeammateCount } from "./dinoStatus";
 import { messageOf } from "../../lib/http";
+import { isLoopbackHost, useSustainedOffline } from "../../lib/connectionState";
 import type { Message } from "./api";
 import { type ChatComposerHandle, ChatComposer } from "./ChatComposer";
 import "./chat-layout.css";
@@ -57,16 +64,27 @@ export function ChatPage() {
   const agentsQuery = useQuery({
     queryKey: agentKeys.all,
     queryFn: ({ signal }) => agentsApi.list(signal),
-    enabled: Boolean(activeAgentId),
-    refetchInterval: activeAgentId ? 5000 : false,
+    refetchInterval: activeAgentId ? 5000 : 15_000,
+    refetchIntervalInBackground: false,
     retry: 1,
   });
-  const selectedAgent = useMemo(
+  const teamActivityQuery = useQuery({
+    queryKey: ["team-activity", "chat-notes"],
+    queryFn: ({ signal }) =>
+      teamActivityApi.list("", "", null, null, signal, { limit: 100 }),
+    enabled: !activeAgentId,
+    refetchInterval: 10_000,
+    refetchIntervalInBackground: false,
+    retry: 1,
+  });
+  const agentLookup = useMemo(
     () =>
-      activeAgentId
-        ? agentsQuery.data?.items.find((item) => item.id === activeAgentId)
-        : undefined,
-    [activeAgentId, agentsQuery.data?.items],
+      new Map((agentsQuery.data?.items ?? []).map((item) => [item.id, item])),
+    [agentsQuery.data?.items],
+  );
+  const selectedAgent = useMemo(
+    () => (activeAgentId ? agentLookup.get(activeAgentId) : undefined),
+    [activeAgentId, agentLookup],
   );
   const composerRef = useRef<ChatComposerHandle>(null);
   const [sendScrollRequest, setSendScrollRequest] = useState(0);
@@ -113,10 +131,17 @@ export function ChatPage() {
       ) ?? [],
     [data?.messages],
   );
-  const lastUserIndex = messages.map((m) => m.role).lastIndexOf("user");
   const layout = useMemo(
     () => turnLayout(messages, activeRun?.traceId),
     [messages, activeRun?.traceId],
+  );
+  const agentNotesByIndex = useMemo(
+    () =>
+      groupAgentNotesByMessageIndex(
+        messages,
+        teamActivityQuery.data?.items ?? [],
+      ),
+    [messages, teamActivityQuery.data?.items],
   );
   const latest = runs.data?.items?.[0];
   const pendingSend = usePendingSend();
@@ -141,7 +166,6 @@ export function ChatPage() {
       ? outgoingRun.error || "Run ended before the message was saved"
       : null);
   const awaitingMessage = !!outgoing && !sendError;
-  const busy = submit.isPending || !!outgoing || !!activeRun;
   const onSend = useCallback(
     (body: OutgoingMessage["body"]) => {
       const settled = beginPendingSend({
@@ -167,11 +191,20 @@ export function ChatPage() {
       );
     }
   };
+  const browserOffline = !chat.online && !isLoopbackHost();
+  const conversationOffline = useSustainedOffline({
+    isError: conversation.isError,
+    isFetching: conversation.isFetching,
+    hasData: !!conversation.data,
+    errorUpdateCount: conversation.errorUpdateCount,
+    dataUpdatedAt: conversation.dataUpdatedAt,
+    threshold: 2,
+  });
   const connectionLost =
-    !chat.online ||
-    (conversation.isError && !conversation.isFetching) ||
-    (chat.profiles.isError && !chat.profiles.isFetching) ||
-    (chat.config.isError && !chat.config.isFetching);
+    browserOffline ||
+    conversationOffline ||
+    (chat.profiles.isError && !chat.profiles.isFetching && !chat.profiles.data) ||
+    (chat.config.isError && !chat.config.isFetching && !chat.config.data);
   return (
     <div className="chat-workspace flex min-h-0 flex-1">
       <div className="relative flex min-w-0 min-h-0 flex-1 flex-col">
@@ -288,12 +321,9 @@ export function ChatPage() {
                         >
                           <MessageList
                             messages={messages}
-                            lastUserIndex={lastUserIndex}
-                            busy={busy}
-                            failed={latest?.state === "failed"}
-                            onCopyToComposer={pickDraft}
-                            onSendAgain={handleSendAgain}
                             layout={layout}
+                            agentNotesByIndex={agentNotesByIndex}
+                            agents={agentLookup}
                           />
                           {outgoing && (
                             <MessageScrollerItem messageId="outgoing">
@@ -447,26 +477,20 @@ function formatDateSeparator(isoString: string, today: Date): string | null {
 
 function MessageList({
   messages,
-  lastUserIndex,
-  busy,
-  failed,
-  onCopyToComposer,
-  onSendAgain,
   layout,
+  agentNotesByIndex,
+  agents,
 }: {
   messages: Message[];
-  lastUserIndex: number;
-  busy: boolean;
-  failed: boolean;
-  onCopyToComposer: (content: string) => void;
-  onSendAgain: () => void;
   layout: ReturnType<typeof turnLayout>;
+  agentNotesByIndex: Map<number, AgentNoteGroup[]>;
+  agents: Map<string, Agent>;
 }) {
   const today = new Date();
   let previous: string | null = null;
   return messages.map((message, index) => {
     const traceId = layout.traceIds.get(index) ?? null;
-    const compactActions = layout.consecutive.has(index + 1);
+    const notes = agentNotesByIndex.get(index);
     const date = new Date(message.created_at);
     const key = Number.isNaN(date.getTime()) ? null : localDateKey(date);
     const separator =
@@ -488,26 +512,20 @@ function MessageList({
           consecutive={layout.consecutive.has(index)}
         >
           {message.role === "user" ? (
-            <UserTurn
-              message={message}
-              compactActions={compactActions}
-              onCopyToComposer={
-                !busy && index === lastUserIndex ? onCopyToComposer : undefined
-              }
-            />
+            <UserTurn message={message} />
           ) : (
-            <AgentTurn
-              message={message}
-              traceId={traceId}
-              compactActions={compactActions}
-              onSendAgain={
-                !busy && !failed && index === messages.length - 1
-                  ? onSendAgain
-                  : undefined
-              }
-            />
+            <AgentTurn message={message} traceId={traceId} />
           )}
         </MessageScrollerItem>
+        {notes?.map((group) => (
+          <MessageScrollerItem key={group.id} messageId={group.id}>
+            <AgentMessageNote
+              targetAgentIds={group.targetAgentIds}
+              items={group.items}
+              agents={agents}
+            />
+          </MessageScrollerItem>
+        ))}
       </Fragment>
     );
   });

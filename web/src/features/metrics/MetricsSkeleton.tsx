@@ -30,7 +30,7 @@ export function MetricsSkeleton({
   view?: string;
   label?: string;
 }) {
-  const rows = ["compare", "bottlenecks", "epochs"].includes(view);
+  const rows = ["compare", "bottlenecks"].includes(view);
   return (
     <div
       className="metrics-skeleton"
@@ -42,7 +42,7 @@ export function MetricsSkeleton({
       <div aria-hidden="true">
         {rows ? (
           <div className="metrics-skeleton-grid">
-            {Array.from({ length: view === "epochs" ? 1 : 2 }, (_, i) => (
+            {Array.from({ length: 2 }, (_, i) => (
               <div className="space-y-5" key={i}>
                 <Skeleton className="h-5 w-32" />
                 <RowsPlaceholder />

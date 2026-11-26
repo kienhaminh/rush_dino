@@ -224,25 +224,17 @@ impl Harness {
             .collect()
     }
 
-    async fn turn(&self, message: &str) -> (Value, String) {
+    async fn turn(&self, message: &str) -> Value {
         signed::Signed::new(self.base.clone(), SECRET)
             .turn("desktop", message)
             .await;
-        let detail = self
-            .request(reqwest::Method::GET, "/api/conversations/desktop")
-            .await;
-        let body = self
-            .provider
+        self.provider
             .requests
             .lock()
             .unwrap()
             .last()
             .cloned()
-            .expect("a provider request");
-        (
-            body,
-            detail["epochId"].as_str().expect("epochId").to_owned(),
-        )
+            .expect("a provider request")
     }
 }
 
@@ -304,7 +296,7 @@ async fn mcp_tool_set_changes_are_picked_up_live() {
     };
 
     h.wait_for_status("connected", 1).await;
-    let (first, epoch_one) = h.turn("first").await;
+    let first = h.turn("first").await;
     assert_eq!(
         tool_names(&first)
             .iter()
@@ -316,18 +308,9 @@ async fn mcp_tool_set_changes_are_picked_up_live() {
     mcp.set_tools(&["lookup", "search"]);
     mcp.notify_list_changed();
     h.wait_for_status("connected", 2).await;
-    let (added, epoch_added) = h.turn("after add").await;
-    assert_eq!(
-        epoch_added, epoch_one,
-        "rediscovery changed the bound prompt"
-    );
+    let added = h.turn("after add").await;
     assert!(tool_names(&added).contains(&"probe__search".to_owned()));
-    assert_eq!(system_of(&added), system_of(&first));
-    h.request(reqwest::Method::POST, "/api/sessions/desktop/reset")
-        .await;
-    let (refreshed, epoch_refreshed) = h.turn("after reset").await;
-    assert_ne!(epoch_refreshed, epoch_added);
-    assert!(system_of(&refreshed).contains("probe__search"));
+    assert!(system_of(&added).contains("probe__search"));
 
     let lists = mcp.lists.load(Ordering::SeqCst);
     mcp.notify_list_changed();
@@ -342,21 +325,21 @@ async fn mcp_tool_set_changes_are_picked_up_live() {
         "list_changed did not trigger a rediscovery"
     );
     tokio::time::sleep(Duration::from_millis(200)).await;
-    let (unchanged, epoch_unchanged) = h.turn("after unchanged").await;
-    assert_eq!(epoch_unchanged, epoch_refreshed, "unchanged set rebound");
+    let unchanged = h.turn("after unchanged").await;
     assert_eq!(
-        unchanged["tools"], refreshed["tools"],
+        unchanged["tools"], added["tools"],
         "tools bytes changed"
+    );
+    assert_eq!(
+        system_of(&unchanged),
+        system_of(&added),
+        "system prompt changed when tools did not"
     );
 
     mcp.set_tools(&["search"]);
     mcp.notify_list_changed();
     h.wait_for_status("connected", 1).await;
-    let (removed, epoch_removed) = h.turn("after remove").await;
-    assert_eq!(
-        epoch_removed, epoch_unchanged,
-        "tool removal changed the bound prompt"
-    );
+    let removed = h.turn("after remove").await;
     assert!(!tool_names(&removed).contains(&"probe__lookup".to_owned()));
     let registered = h.registered_tools().await;
     assert!(
@@ -367,19 +350,10 @@ async fn mcp_tool_set_changes_are_picked_up_live() {
 
     mcp.go_down();
     let status = h.wait_for_status("error", 1).await;
-    let (down, epoch_down) = h.turn("while down").await;
-    assert_eq!(epoch_down, epoch_removed, "an unreachable server rebound");
+    let down = h.turn("while down").await;
     assert_eq!(down["tools"], removed["tools"], "down server changed tools");
 
     let artifact = json!({
-        "epochs": {
-            "initial": epoch_one,
-            "added": epoch_added,
-            "reset": epoch_refreshed,
-            "unchanged": epoch_unchanged,
-            "removed": epoch_removed,
-            "down": epoch_down,
-        },
         "toolsAfterAdd": tool_names(&added),
         "toolsAfterRemove": tool_names(&removed),
         "statusWhileDown": status,

@@ -3,9 +3,9 @@
 //! Against a mock OpenAI-compatible endpoint:
 //! - a turn that reads one skill's `SKILL.md` and fetches a large page ranks
 //!   `web_fetch` first among tools and that skill first among skills, with
-//!   result, carried, read and index-entry tokens equal to what the spans and
-//!   the Epoch recorded;
-//! - a prefix forced to change under the same Epoch shows up under cache
+//!   result, carried, read and index-entry tokens equal to what the spans
+//!   recorded;
+//! - a prefix changed by adding a pinned instruction shows up under cache
 //!   breaks with the conversation id;
 //! - every ranked item links to a trace the trace API opens.
 //!
@@ -184,20 +184,6 @@ async fn turn_calls(pool: &sqlx::SqlitePool, trace: &str) -> i64 {
     .unwrap()
 }
 
-async fn force_prefix_change(pool: &sqlx::SqlitePool, epoch: &str) {
-    let changed = sqlx::query(
-        "UPDATE prompt_epochs SET layers_json = \
-         json_set(layers_json, '$.l3_fast', json_extract(layers_json, '$.l3_fast') || ' FORCED_PREFIX_CHANGE') \
-         WHERE id = ?",
-    )
-    .bind(epoch)
-    .execute(pool)
-    .await
-    .expect("rewrite epoch layers")
-    .rows_affected();
-    assert_eq!(changed, 1, "epoch {epoch} not found");
-}
-
 fn estimate(text: &str) -> i64 {
     (text.chars().count() as i64 / 4).max(1)
 }
@@ -255,12 +241,12 @@ async fn a_turn_that_reads_a_skill_and_fetches_a_large_page_ranks_both_first() {
     .await;
     assert_eq!(later_calls, 1, "one answer after the tools");
 
-    let epoch = api.get("/api/conversations/desktop").await["epochId"]
-        .as_str()
-        .expect("bound epoch")
-        .to_owned();
     tokio::time::sleep(Duration::from_millis(300)).await;
-    force_prefix_change(&pool, &epoch).await;
+    api.post(
+        "/api/pinned-instructions",
+        json!({ "text": "Always answer concisely in plain text." }),
+    )
+    .await;
     api.turn("desktop", "Anything else?").await;
     wait_until("the forced prefix change", || async {
         let found: i64 = sqlx::query_scalar(
@@ -309,7 +295,7 @@ async fn a_turn_that_reads_a_skill_and_fetches_a_large_page_ranks_both_first() {
     let parts = ranked["promptParts"].as_array().unwrap();
     assert!(!parts.is_empty());
     let skill_index = item(&ranked["promptParts"], "part", "skillIndex");
-    assert_eq!(skill_index["within"], "l2Slow");
+    assert_eq!(skill_index["within"], "l1Static");
 
     let breaks = item(&ranked["cacheBreaks"], "conversationId", "desktop");
     assert_eq!(breaks["breaks"], 1, "{ranked}");

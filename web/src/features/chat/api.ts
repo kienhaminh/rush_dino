@@ -114,9 +114,7 @@ export type DisplayMessage = {
   message: Message;
   order: { createdAtText: string; stream: number; position: string };
 };
-export type ConversationState = Omit<Conversation, "id" | "messages"> & {
-  epochId?: string | null;
-};
+export type ConversationState = Omit<Conversation, "id" | "messages">;
 export type ConversationUpdates =
   | {
       kind: "snapshot";

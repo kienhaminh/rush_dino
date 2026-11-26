@@ -270,7 +270,6 @@ impl SpaceHost {
             .collect();
         engine.agent_manager().set_space_teammates(teammates);
         engine.skill_manager().set_space_skills(skills);
-        engine.invalidate_pending_epoch_cache();
     }
 
     /// Executes one read-only query function of an enabled Space for the operator UI.

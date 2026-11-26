@@ -37,7 +37,6 @@ test("chat merges ordered deltas with concurrent history, retries without losing
     activeRun: null,
     pendingInputRequests: [],
     latestMetrics: null,
-    epochId: null,
   };
   const requests: string[] = [];
   let delta = 0;

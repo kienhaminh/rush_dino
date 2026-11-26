@@ -186,10 +186,6 @@ impl ConversationManager {
                 && previous_model.is_some()
                 && !legacy_model_alias(previous_model.as_deref(), model)
             {
-                sqlx::query("DELETE FROM conversation_epochs WHERE conversation_id = ?")
-                    .bind(id)
-                    .execute(&mut *tx)
-                    .await?;
                 start_id = sqlx::query_scalar(
                     "SELECT id FROM messages WHERE conversation_id = ?1 AND role = 'user' \
                      ORDER BY created_at DESC LIMIT 1 OFFSET ?2",
@@ -302,8 +298,6 @@ impl ConversationManager {
         model: &str,
         start_message_id: &str,
         summary: &str,
-        variant: crate::epoch::PromptVariant,
-        fresh: Option<crate::epoch::EpochSnapshot>,
         idle: Option<(
             &str,
             &str,
@@ -350,15 +344,6 @@ impl ConversationManager {
             ));
         }
 
-        if let Some(fresh) = fresh {
-            crate::epoch::EpochStore::rebind_conversation_on(
-                &mut tx,
-                conversation_id,
-                variant,
-                fresh,
-            )
-            .await?;
-        }
         sqlx::query(
             "UPDATE conversations SET context_model = ?1, context_start_id = ?2, \
              context_summary = ?3, updated_at = ?4, context_compacted_at = ?4 WHERE id = ?5",
@@ -465,10 +450,6 @@ impl ConversationManager {
             .execute(&mut *tx)
             .await?;
         sqlx::query("DELETE FROM messages WHERE conversation_id = ?1")
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
-        sqlx::query("DELETE FROM conversation_epochs WHERE conversation_id = ?")
             .bind(id)
             .execute(&mut *tx)
             .await?;

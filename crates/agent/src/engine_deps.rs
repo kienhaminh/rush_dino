@@ -66,7 +66,6 @@ pub struct EngineDeps {
     pub session_ctx: Arc<SessionToolContext>,
     pub home_dir: std::path::PathBuf,
     pub message_notify: Arc<tokio::sync::Notify>,
-    pub epochs: Arc<crate::epoch::EpochStore>,
     pub tracer: Arc<TraceStore>,
     pub spans: SpanOpener,
     pub turn_ctx: AgentTurnCtx,
@@ -100,7 +99,6 @@ pub fn build_engine_deps(
     } = input;
     let usage_store = Arc::new(ServiceUsageStore::new(pool.clone()));
     let jev = jev.map(|client| Arc::new((*client).clone().with_usage_store(usage_store.clone())));
-    let epochs = Arc::new(crate::epoch::EpochStore::new(pool.clone()));
     let tool_metrics = Arc::new(crate::tool_call_metrics::ToolCallMetricsStore::new(
         pool.clone(),
         jev.clone().filter(|_| config.tool_evaluation),
@@ -206,7 +204,6 @@ pub fn build_engine_deps(
             memory: memory.clone(),
             skill_manager: skills.clone(),
             config: config.clone(),
-            epochs: epochs.clone(),
             spans: spans.clone(),
         };
         turn_out = Some(turn_ctx);
@@ -234,7 +231,6 @@ pub fn build_engine_deps(
         session_ctx,
         home_dir,
         message_notify,
-        epochs,
         tracer,
         spans,
         turn_ctx: turn_out.expect("session context built"),

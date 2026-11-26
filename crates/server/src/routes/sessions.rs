@@ -1,5 +1,5 @@
 use axum::{
-    extract::{Path, Query, State},
+    extract::{Path, State},
     Json,
 };
 use serde::Serialize;
@@ -28,13 +28,12 @@ pub async fn get_session(
     Path(id): Path<String>,
     State(state): State<AppState>,
     agent: crate::routes::RequestCaller,
-    Query(query): Query<super::conversations::EpochQuery>,
 ) -> Result<Json<SessionDetail>> {
     let caller = agent.caller();
     Ok(Json(
         state
             .engine()?
-            .session_detail(&id, caller.as_ref(), query.pending)
+            .session_detail(&id, caller.as_ref())
             .await?,
     ))
 }

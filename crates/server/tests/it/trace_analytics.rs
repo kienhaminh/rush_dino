@@ -513,7 +513,7 @@ async fn prompt_breakdown_sums_to_reported_tokens_and_tracks_changes() {
         chat_two.attributes,
         chat_one.attributes
     );
-    assert!(part(chat_two, "l2Slow") > part(chat_one, "l2Slow"));
+    assert!(part(chat_two, "l1Static") > part(chat_one, "l1Static"));
     let (tools_one, tools_two) = (
         part(chat_one, "toolDefinitions"),
         part(chat_two, "toolDefinitions"),

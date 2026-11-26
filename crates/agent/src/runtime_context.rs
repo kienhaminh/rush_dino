@@ -12,7 +12,9 @@ pub(crate) fn system_time_zone() -> Option<(String, Tz)> {
         .or_else(|| iana_time_zone::get_timezone().ok().and_then(named))
 }
 
-pub(crate) fn current_time_message_at(now: chrono::DateTime<Utc>) -> Message {
+/// Deterministic timestamp header derived from a user message's persisted `created_at` so
+/// cross-turn model prefixes stay byte-identical without mutating stored display text.
+pub(crate) fn format_user_turn_time(now: chrono::DateTime<Utc>) -> String {
     let (name, local) = match system_time_zone() {
         Some((name, zone)) => (name, now.with_timezone(&zone).fixed_offset()),
         None => {
@@ -20,35 +22,29 @@ pub(crate) fn current_time_message_at(now: chrono::DateTime<Utc>) -> Message {
             (format!("UTC{}", local.offset()), local)
         }
     };
-    let content = format!(
-        "[runtime context — ephemeral]\n## Current time\n\
-         Local time: {}\nUTC time: {}\nTime zone: {}\n\
-         These values come from the machine's clock at this model request. \
-         Use this date and time for today, now and relative dates, rather than dates \
-         from your training data or earlier conversation. Use the local time zone \
-         unless the user specifies another one.",
+    format!(
+        "[sent {} | {}]\n",
         local.to_rfc3339_opts(SecondsFormat::Secs, false),
-        now.to_rfc3339_opts(SecondsFormat::Secs, true),
         name,
-    );
-    let mut message = Message::new(uuid::Uuid::new_v4().to_string(), Role::User, content);
-    message.is_ephemeral = Some(true);
-    message
+    )
 }
 
-/// Builds the turn's clock message from the latest non-ephemeral user message's `created_at`
-/// (the timestamp when the user sent the prompt), falling back to `Utc::now()`.
-pub(crate) fn current_time_message_for(messages: &[Message]) -> Message {
-    let now = messages
-        .iter()
-        .rev()
-        .find(|message| message.role == Role::User && message.is_ephemeral != Some(true))
-        .map(|message| message.created_at)
-        .unwrap_or_else(Utc::now);
-    current_time_message_at(now)
+/// Stamps every persisted (non-ephemeral) user message in `request` with `[sent ...]` if not
+/// already stamped, leaving stored SQLite history clean while keeping prompt prefixes stable
+/// across turns.
+pub(crate) fn stamp_user_message_times(request: &mut ChatRequest) {
+    for msg in &mut request.messages {
+        if msg.role == Role::User
+            && msg.is_ephemeral != Some(true)
+            && !msg.content.starts_with("[sent ")
+        {
+            let prefix = format_user_turn_time(msg.created_at);
+            msg.content = format!("{prefix}{}", msg.content);
+        }
+    }
 }
 
-pub(crate) fn insert_time_message(request: &mut ChatRequest, message: Message) {
+pub(crate) fn insert_ephemeral_before_last_user(request: &mut ChatRequest, message: Message) {
     let index = request
         .messages
         .iter()

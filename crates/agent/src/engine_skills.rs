@@ -10,15 +10,11 @@ impl crate::engine::AgentEngine {
     }
 
     pub fn save_skill(&self, skill: &Skill) -> Result<PathBuf> {
-        let path = self.skill_manager.save(skill)?;
-        self.invalidate_pending_epoch_cache();
-        Ok(path)
+        self.skill_manager.save(skill)
     }
 
     pub fn delete_skill(&self, name: &str) -> Result<()> {
-        self.skill_manager.delete(name)?;
-        self.invalidate_pending_epoch_cache();
-        Ok(())
+        self.skill_manager.delete(name)
     }
 
     /// The skills a run was asked to load: at most 8 distinct, each installed and enabled.

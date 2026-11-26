@@ -164,7 +164,6 @@ impl ServerServices {
             tracing::warn!(%error, "interrupted shells were not surfaced");
         }
         crate::trace_retention::spawn_trace_retention(runtime_state.clone());
-        crate::epoch_retention::spawn_epoch_retention(runtime_state.clone());
 
         let rate_limiters = Some(Arc::new(EndpointLimiters::new()));
 

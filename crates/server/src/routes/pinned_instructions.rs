@@ -95,9 +95,6 @@ pub async fn create(
             ..NewPin::default()
         })
         .await?;
-    if let Some(engine) = state.engine_opt() {
-        engine.invalidate_pending_epoch_cache();
-    }
     Ok(Json(pin))
 }
 
@@ -114,9 +111,6 @@ pub async fn edit(
     let pin = store(&state)
         .edit(&id, request.text.as_deref(), request.attribute.as_deref())
         .await?;
-    if let Some(engine) = state.engine_opt() {
-        engine.invalidate_pending_epoch_cache();
-    }
     Ok(Json(pin))
 }
 
@@ -127,8 +121,5 @@ pub async fn remove(
 ) -> std::result::Result<StatusCode, PilotApiError> {
     state.operator.owner(principal)?;
     store(&state).remove(&id).await?;
-    if let Some(engine) = state.engine_opt() {
-        engine.invalidate_pending_epoch_cache();
-    }
     Ok(StatusCode::NO_CONTENT)
 }

@@ -233,14 +233,17 @@ impl Consolidator<'_> {
         request: &str,
         plan: &mut Plan,
     ) -> Checked<Option<bool>> {
-        let mut layers = self.epoch.clone();
-        layers.guidance = records::guidance_section(
+        let guidance = records::guidance_section(
             others
                 .iter()
                 .map(String::as_str)
                 .chain(std::iter::once(text)),
         );
-        let system = layers.full_prompt();
+        let system = if guidance.trim().is_empty() {
+            self.base_prompt.to_owned()
+        } else {
+            format!("{}\n\n{guidance}", self.base_prompt)
+        };
         let asked = format!(
             "[dreaming:comprehend]\nOne item of your learned guidance reads: \"{text}\"\n\
              A new request arrives:\n{request}\n\

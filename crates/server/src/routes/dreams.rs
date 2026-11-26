@@ -171,9 +171,6 @@ pub async fn approve(
     state.operator.owner(principal)?;
     let change =
         dreaming::records::approve(state.pool().as_ref(), &id, request.expected_version).await?;
-    if let Some(engine) = state.engine_opt() {
-        engine.invalidate_pending_epoch_cache();
-    }
     Ok(Json(change))
 }
 
@@ -198,9 +195,6 @@ pub async fn undo(
 ) -> std::result::Result<Json<dreaming::records::DreamChange>, PilotApiError> {
     state.operator.owner(principal)?;
     let change = dreaming::records::undo(state.pool().as_ref(), &id, &request.reason).await?;
-    if let Some(engine) = state.engine_opt() {
-        engine.invalidate_pending_epoch_cache();
-    }
     Ok(Json(change))
 }
 

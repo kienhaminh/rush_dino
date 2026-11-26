@@ -44,7 +44,6 @@ pub struct ConversationUpdateState {
     pub usage: Option<crate::UsageMetricSnapshot>,
     pub response_time_ms: Option<i64>,
     pub active_run: Option<RunSnapshot>,
-    pub epoch_id: Option<String>,
 }
 
 pub fn resync_required() -> AppError {
@@ -306,17 +305,11 @@ impl<'a> ConversationUpdateReader<'a> {
             Some((end - start).num_milliseconds())
         });
         let usage = crate::UsageMetricsStore::latest_usage_on(&mut self.tx, &self.id).await?;
-        let epoch_id =
-            sqlx::query_scalar("SELECT epoch_id FROM conversation_epochs WHERE conversation_id=?")
-                .bind(&self.id)
-                .fetch_optional(&mut *self.tx)
-                .await?;
         Ok(ConversationUpdateState {
             pending_input_requests: live,
             usage,
             response_time_ms,
             active_run,
-            epoch_id,
         })
     }
 }

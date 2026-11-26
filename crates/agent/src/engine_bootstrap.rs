@@ -1,19 +1,19 @@
 use uuid::Uuid;
 
-use rushdino_common::models::{Message, Role};
+use rushdino_common::models::{Message, Role, DESKTOP_CONVERSATION_ID};
+use rushdino_common::Result;
 use rushdino_providers::types::ToolDefinition;
 
 use crate::{
     agent_manager::AgentTemplate,
     engine::AgentConfig,
     memory::MemoryManager,
-    skill_manager::SkillManager,
-    system_prompt::{build_prompt_layers, PromptLayers, SkillEntry, SystemPromptParams},
+    skill_manager::{LoadedSkill, SkillManager},
+    system_prompt::{build_system_prompt, SkillEntry, SystemPromptParams},
     tool_registry::SessionToolContext,
 };
 
 /// Resolve skills for the system prompt: flat list of all registered skills sorted by name.
-/// Installed skills the live configuration offers.
 pub async fn resolve_skills_for_prompt(skill_manager: &SkillManager) -> Vec<SkillEntry> {
     installed_skills(skill_manager)
         .await
@@ -41,25 +41,6 @@ pub fn title_from(input: &str) -> &str {
         return input;
     }
     &input[..input.floor_char_boundary(60)]
-}
-
-pub fn system_prompt_layers(
-    config: &AgentConfig,
-    memory: &MemoryManager,
-    skills: Vec<SkillEntry>,
-    session_ctx: &SessionToolContext,
-    main_bot: Option<&AgentTemplate>,
-    agents: &[AgentTemplate],
-) -> PromptLayers {
-    let params = system_prompt_params(
-        config,
-        memory,
-        skills,
-        session_ctx.active_definitions(),
-        main_bot,
-        agents,
-    );
-    build_prompt_layers(params)
 }
 
 /// Legacy OpenClaw onboarding files are retired; main runs directly from SQLite `bots`.
@@ -125,6 +106,8 @@ pub fn system_prompt_params(
         truncation_warnings: vec![],
         workspace_dir: Some(memory.root().display().to_string()),
         user_preference_summary: None,
+        guidance: None,
+        pinned_instructions: None,
     }
 }
 
@@ -136,15 +119,111 @@ pub fn system_message(
     main_bot: Option<&AgentTemplate>,
     agents: &[AgentTemplate],
 ) -> Message {
-    let layers = system_prompt_layers(config, memory, skills, session_ctx, main_bot, agents);
-    let content = layers.full_prompt();
+    let params = system_prompt_params(
+        config,
+        memory,
+        skills,
+        session_ctx.active_definitions(),
+        main_bot,
+        agents,
+    );
+    let content = build_system_prompt(params);
     let mut msg = Message::new(Uuid::new_v4().to_string(), Role::System, content);
-    msg.system_layers = Some(layers.as_vec());
+    msg.cache_breakpoint = Some(true);
     msg
 }
 
 pub fn user_message(input: &str) -> Message {
     Message::new(Uuid::new_v4().to_string(), Role::User, input.to_owned())
+}
+
+impl crate::engine::AgentEngine {
+    /// Main's basic tools (ADR 0045).
+    pub(crate) fn main_tooling(&self) -> std::sync::Arc<SessionToolContext> {
+        std::sync::Arc::new(self.session_ctx.for_main())
+    }
+
+    pub(crate) fn retire_bootstrap(&self) {
+        if onboarding_done(&self.memory) {
+            self.memory.delete_named("BOOTSTRAP.md");
+        }
+    }
+
+    /// Main's base prompt without guidance/pins — used by Dreaming comprehension tests so
+    /// candidate guidance can be substituted cleanly.
+    pub(crate) async fn build_main_base_prompt_without_guidance(&self) -> Result<String> {
+        let skills = resolve_skills_for_prompt(self.skill_manager.as_ref()).await;
+        let main_bot = self.agent_manager.get_main();
+        let agents = self.agent_manager.list();
+        let tools = self.main_tooling();
+        let params = system_prompt_params(
+            &self.config,
+            self.memory.as_ref(),
+            skills,
+            tools.active_definitions(),
+            Some(&main_bot),
+            &agents,
+        );
+        Ok(build_system_prompt(params))
+    }
+
+    /// Builds a deterministic flat system prompt directly from live SQLite bots, skills,
+    /// guidance, pinned instructions, reply surface, host security mode, and selected run skills.
+    pub(crate) async fn build_conversation_system_prompt(
+        &self,
+        conversation_id: &str,
+        selected_skills: &[LoadedSkill],
+        background: Option<crate::background_scope::BackgroundKind>,
+        source: Option<&str>,
+    ) -> Result<Message> {
+        self.retire_bootstrap();
+        let skills = resolve_skills_for_prompt(self.skill_manager.as_ref()).await;
+        let main_bot = self.agent_manager.get_main();
+        let agents = self.agent_manager.list();
+        let tools = match background {
+            Some(kind) => self.background_tooling(kind),
+            None if conversation_id == DESKTOP_CONVERSATION_ID => self.session_ctx.for_main_chat(),
+            None => self.session_ctx.for_main(),
+        };
+        let mut params = system_prompt_params(
+            &self.config,
+            self.memory.as_ref(),
+            skills,
+            tools.active_definitions(),
+            Some(&main_bot),
+            &agents,
+        );
+        let guidance = crate::dreaming::records::global_guidance_section(&self.pool, "main").await?;
+        if !guidance.trim().is_empty() {
+            params.guidance = Some(guidance);
+        }
+        if let Some(body) = self.pinned_instructions().section().await? {
+            params.pinned_instructions = Some(crate::pinned_instructions::titled(&body));
+        }
+
+        let mut content = build_system_prompt(params);
+        if source == Some("background") {
+            content.push_str("\n\nYou are executing a UI action in a dedicated background session. Complete the requested work and report its result in this session. This is separate from the operator's Main conversation.");
+        }
+        if let Some(hint) = source.and_then(crate::reply_surface::reply_surface_hint) {
+            content.push_str("\n\n");
+            content.push_str(hint);
+        }
+        let security_mode = match self.process_launcher.guard.policy() {
+            crate::caller::PermissionPolicy::Standard => "Standard",
+            crate::caller::PermissionPolicy::AutoReview => "Auto Review",
+            crate::caller::PermissionPolicy::FullAccess => "Full Access",
+        };
+        content.push_str(&format!("\n\nHost security mode: {security_mode}."));
+        if let Some(selected_prompt) = crate::engine_assistant_runs::selected_skills_prompt(selected_skills) {
+            content.push_str("\n\n");
+            content.push_str(&selected_prompt);
+        }
+
+        let mut msg = Message::new(Uuid::new_v4().to_string(), Role::System, content);
+        msg.cache_breakpoint = Some(true);
+        Ok(msg)
+    }
 }
 
 #[cfg(test)]

@@ -1,4 +1,4 @@
-use std::{collections::HashSet, future::Future};
+use std::collections::HashSet;
 
 use chrono::Utc;
 use rushdino_common::{
@@ -6,10 +6,7 @@ use rushdino_common::{
     timing, Result,
 };
 
-use crate::{
-    conversation::ConversationManager,
-    epoch::{EpochSnapshot, EpochStore, PromptVariant},
-};
+use crate::conversation::ConversationManager;
 
 pub(crate) enum TranscriptPolicy {
     Preserve,
@@ -24,15 +21,11 @@ pub(crate) struct TurnCompletion<'a> {
 }
 
 impl ConversationManager {
-    pub(crate) async fn complete_turn<F>(
+    pub(crate) async fn complete_turn(
         &self,
         conversation_id: &str,
         turn: TurnCompletion<'_>,
-        fresh: F,
-    ) -> Result<Vec<Message>>
-    where
-        F: Future<Output = Result<Option<(PromptVariant, EpochSnapshot)>>>,
-    {
+    ) -> Result<Vec<Message>> {
         let opening: HashSet<&str> = turn.opening_ids.iter().map(String::as_str).collect();
         let summary = turn
             .messages
@@ -45,11 +38,6 @@ impl ConversationManager {
                 }
                 crate::compaction::summary_of(message).map(|summary| (index, summary))
             });
-        let refresh = if summary.is_some() {
-            fresh.await?
-        } else {
-            None
-        };
         let synthetic: HashSet<&str> = turn
             .messages
             .iter()
@@ -154,9 +142,6 @@ impl ConversationManager {
                     .await?;
                 }
             }
-        }
-        if let Some((variant, snapshot)) = refresh {
-            EpochStore::rebind_conversation_on(&mut tx, conversation_id, variant, snapshot).await?;
         }
         sqlx::query("UPDATE conversations SET updated_at=? WHERE id=?")
             .bind(Utc::now().to_rfc3339())

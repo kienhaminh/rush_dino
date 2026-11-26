@@ -106,38 +106,6 @@ impl crate::engine::AgentEngine {
         messages
     }
 
-    /// Rebinds the conversation to the current prompt snapshot without clearing history.
-    /// Returns whether it changed and its bound Epoch ID under the same admission lock.
-    pub async fn refresh_conversation_prompt(
-        &self,
-        owner_id: &str,
-        conversation_id: &str,
-    ) -> Result<(bool, Option<String>)> {
-        self.conversation
-            .get_owned_conversation(owner_id, conversation_id)
-            .await?;
-        self.runtime
-            .with_idle_conversation_lane(conversation_id, async {
-                let Some(binding) = self.epochs.conversation_binding(conversation_id).await? else {
-                    return Ok((false, None));
-                };
-                let fresh = self
-                    .conversation_snapshot(conversation_id, binding.variant)
-                    .await?;
-                self.invalidate_pending_epoch_cache();
-                if binding.epoch.digest == fresh.digest() {
-                    return Ok((false, Some(binding.epoch.id)));
-                }
-                self.retire_bootstrap();
-                let epoch = self
-                    .epochs
-                    .rebind_conversation(conversation_id, binding.variant, fresh)
-                    .await?;
-                Ok((true, Some(epoch.id)))
-            })
-            .await
-    }
-
     /// Manually summarize older context while preserving the transcript. Returns `false` when
     /// there is only the latest exchange or no eligible history to summarize.
     pub async fn compact_conversation(
@@ -325,17 +293,6 @@ impl crate::engine::AgentEngine {
                             )
                         })?;
 
-                    let fresh = if conversation.kind == ConversationKind::User {
-                        Some(
-                            self.conversation_snapshot(
-                                conversation_id,
-                                crate::epoch::PromptVariant::Operator,
-                            )
-                            .await?,
-                        )
-                    } else {
-                        None
-                    };
                     let compacted = self
                         .conversation
                         .persist_context_compaction(
@@ -343,8 +300,6 @@ impl crate::engine::AgentEngine {
                             &context_model,
                             &start_message_id,
                             summary,
-                            crate::epoch::PromptVariant::Operator,
-                            fresh,
                             idle.map(|settings| (provider.label(), model, max_tokens, settings)),
                         )
                         .await?;

@@ -40,13 +40,16 @@ pub struct AgentConfig {
     pub pinned_instructions_max_chars: usize,
     /// Write a one-line reply when a chat turn starts tool work silently.
     pub acknowledge_tool_work: bool,
+    /// Server-owned recovery: wake Main in one bounded recovery turn when a run hits a
+    /// recoverable failure, and escalate teammate failures to Main.
+    pub auto_recovery: bool,
 }
 
 impl Default for AgentConfig {
     fn default() -> Self {
         Self {
             tool_evaluation: false,
-            max_iterations: 10,
+            max_iterations: 25,
             max_context_tokens: rushdino_providers::catalog::DEFAULT_CONTEXT_CAP,
             tool_timeout_secs: 30,
             model_override: None,
@@ -59,6 +62,7 @@ impl Default for AgentConfig {
             compaction: Default::default(),
             pinned_instructions_max_chars: crate::pinned_instructions::DEFAULT_BUDGET_CHARS,
             acknowledge_tool_work: true,
+            auto_recovery: true,
         }
     }
 }
@@ -89,13 +93,11 @@ pub struct AgentEngine {
     pub(crate) safety: Arc<crate::safety::Safety>,
     pub(crate) pending_assistant_runs: crate::engine_assistant_runs::PendingAssistantRuns,
     pub(crate) tracer: Arc<crate::tracing::TraceStore>,
-    pub(crate) epochs: Arc<crate::epoch::EpochStore>,
     pub(crate) background: crate::background_model::BackgroundModels,
     pub(crate) images: Arc<crate::images::ImageGenerator>,
     pub(crate) process_launcher: Arc<crate::engine_background_processes::ProcessLauncher>,
     pub(crate) inbox_dispatcher: Arc<crate::inbox_dispatcher::InboxDispatcher>,
     inbox_task: std::sync::Mutex<Option<crate::inbox_dispatcher::InboxTask>>,
-    pub(crate) pending_epoch_cache: Arc<crate::pending_epoch_cache::PendingEpochCache>,
 }
 
 pub(crate) struct AssistantRunJob {
@@ -113,6 +115,7 @@ pub(crate) struct AssistantRunJob {
     pub(crate) permission_verified: bool,
     pub(crate) mission_id: Option<String>,
     pub(crate) oversight: Option<crate::agent_manager::OversightLevel>,
+    pub(crate) recovery_attempt: u8,
     pub(crate) completion_tx:
         Option<oneshot::Sender<std::result::Result<AssistantRunOutput, String>>>,
 }
@@ -129,6 +132,7 @@ pub struct AssistantRunOverrides {
     pub thinking_level: Option<ThinkingLevel>,
     pub model_routing: Option<crate::model_routing::RoutingPolicy>,
     pub selected_skills: Vec<crate::skill_manager::LoadedSkill>,
+    pub recovery_attempt: u8,
 }
 
 pub(crate) async fn persist_usage_metric_from_execution(
@@ -256,16 +260,10 @@ impl AgentEngine {
             safety,
             pending_assistant_runs: Default::default(),
             tracer: deps.tracer,
-            epochs: deps.epochs,
             background,
             images: deps.images,
             process_launcher: deps.process_launcher,
-            pending_epoch_cache: Arc::new(crate::pending_epoch_cache::PendingEpochCache::default()),
         })
-    }
-
-    pub fn invalidate_pending_epoch_cache(&self) {
-        self.pending_epoch_cache.bump();
     }
 
     /// The recall hint for `user_input` (ADR 0051): a pointer at the tail of the context to the
@@ -287,11 +285,6 @@ impl AgentEngine {
             self.pool.clone(),
             self.config.pinned_instructions_max_chars,
         )
-    }
-
-    /// The body of the pinned instructions delivered.
-    pub(crate) async fn pinned_section(&self) -> Option<String> {
-        self.pinned_instructions().brief().await
     }
 
     /// The attribute a pin of `text` sets, chosen by Jev when it is available.

@@ -11,7 +11,7 @@ const { createRoot } = await import("react-dom/client");
 const { QueryClient, QueryClientProvider } =
   await import("@tanstack/react-query");
 const { MemoryRouter } = await import("react-router-dom");
-const { ActiveTurn, UserTurn } = await import("./TurnView");
+const { ActiveTurn, AgentTurn, UserTurn } = await import("./TurnView");
 const { shortRunError } = await import("./runError");
 
 (
@@ -117,5 +117,79 @@ test("without Developer mode a message has no trace button", async () => {
   } finally {
     await view.close();
     localStorage.setItem("rushdino-web-developer-mode-v1", "on");
+  }
+});
+
+test("UserTurn places 3-dot actions on the left with no hover footer", async () => {
+  const userMessage = {
+    id: "user-msg-42",
+    role: "user",
+    content: "Hello Dino",
+    created_at: new Date(start).toISOString(),
+  };
+  const view = await render(<UserTurn message={userMessage} />);
+  try {
+    expect(view.host.querySelector('[data-slot="message-footer"]')).toBeNull();
+    const row = view.host.querySelector("div.flex.items-center.justify-end");
+    expect(row).not.toBeNull();
+    const first = row!.firstElementChild as HTMLElement | null;
+    const second = row!.lastElementChild as HTMLElement | null;
+    expect(first?.getAttribute("aria-label")).toBe("Message actions");
+    expect(second?.dataset.slot).toBe("bubble");
+  } finally {
+    await view.close();
+  }
+});
+
+test("AgentTurn places 3-dot actions on the right and popup menu copies content and ID", async () => {
+  const copied: string[] = [];
+  const originalClipboard = navigator.clipboard;
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: {
+      writeText: async (text: string) => {
+        copied.push(text);
+      },
+    },
+  });
+  const agentMessage = {
+    id: "agent-msg-99",
+    role: "assistant",
+    content: "All checks passed.",
+    created_at: new Date(start).toISOString(),
+  };
+  const view = await render(<AgentTurn message={agentMessage} />);
+  try {
+    expect(view.host.querySelector('[data-slot="message-footer"]')).toBeNull();
+    const row = view.host.querySelector("div.flex.max-w-full.min-w-0.items-center");
+    expect(row).not.toBeNull();
+    const first = row!.firstElementChild as HTMLElement | null;
+    const second = row!.lastElementChild as HTMLElement | null;
+    expect(first?.dataset.slot).toBe("bubble");
+    expect(second?.getAttribute("aria-label")).toBe("Message actions");
+
+    await act(async () => second!.click());
+    const items = [...document.body.querySelectorAll('[data-slot="dropdown-menu-item"]')];
+    const copyItem = items.find((el) => el.textContent?.trim() === "Copy") as
+      | HTMLElement
+      | undefined;
+    expect(copyItem).toBeDefined();
+    await act(async () => copyItem!.click());
+
+    await act(async () => second!.click());
+    const itemsAfter = [...document.body.querySelectorAll('[data-slot="dropdown-menu-item"]')];
+    const copyIdItem = itemsAfter.find((el) => el.textContent?.trim() === "Copy ID") as
+      | HTMLElement
+      | undefined;
+    expect(copyIdItem).toBeDefined();
+    await act(async () => copyIdItem!.click());
+
+    expect(copied).toEqual(["All checks passed.", "agent-msg-99"]);
+  } finally {
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: originalClipboard,
+    });
+    await view.close();
   }
 });

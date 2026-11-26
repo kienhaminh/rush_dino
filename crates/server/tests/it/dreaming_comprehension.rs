@@ -383,12 +383,12 @@ async fn guidance_waits_for_a_second_episode_then_passes_its_comprehension_test(
         "a held-out episode and a near-miss, before and after one rephrase"
     );
     assert_eq!(calls(&env, from, "rephrase").len(), 1);
-    let epoch_start: String = main_system.chars().take(300).collect();
+    let main_prefix: String = main_system.chars().take(300).collect();
     for call in &tested {
         let system = text_of(&call["messages"][0]);
         assert!(
-            system.starts_with(&epoch_start),
-            "the Epoch prompt: {system}"
+            system.starts_with(&main_prefix),
+            "the assembled live system prompt: {system}"
         );
         assert!(
             system.contains("## Learned guidance")
@@ -437,7 +437,7 @@ async fn guidance_waits_for_a_second_episode_then_passes_its_comprehension_test(
     assert_eq!(kept.len(), 2, "{kept:#?}");
     for (case, applies) in kept.iter().zip([true, false]) {
         assert_eq!(case["applies"], applies, "{case}");
-        assert_eq!(case["model"], "gpt-6.1-terra", "{case}");
+        assert_eq!(case["model"], "gpt-6.2-sol", "{case}");
         assert_eq!(case["changeId"], proposal["id"], "{case}");
     }
     assert_eq!(kept[1]["episode"], NEAR_MISS);

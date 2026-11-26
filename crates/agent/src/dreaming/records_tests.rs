@@ -42,9 +42,7 @@ async fn global_prompts_receive_only_their_target() {
 }
 
 #[tokio::test]
-async fn agent_guidance_reaches_only_its_agent_and_is_frozen_in_the_epoch() {
-    use crate::epoch::{EpochAgent, EpochSnapshot, EpochStore};
-    use crate::system_prompt::PromptLayers;
+async fn agent_guidance_reaches_only_its_agent() {
     use std::sync::Arc;
 
     let home = tempfile::tempdir().unwrap();
@@ -62,49 +60,16 @@ async fn agent_guidance_reaches_only_its_agent_and_is_frozen_in_the_epoch() {
         sqlx::query("INSERT INTO derived_records (id, scope, kind, subject, attribute, claim_scope, polarity, target, text, status, created_at, updated_at) VALUES (?1, 'global', 'guidance', 's', 'a', 'global', 'positive', ?2, ?1, ?3, 'now', 'now')")
             .bind(id).bind(target).bind(status).execute(pool.as_ref()).await.unwrap();
     }
-    let mut snapshot = EpochSnapshot {
-        layers: PromptLayers {
-            l1_static: String::new(),
-            l2_slow: String::new(),
-            l3_fast: String::new(),
-            guidance: String::new(),
-            pinned_instructions: String::new(),
-        },
-        agents: ["writer", "reviewer"]
-            .into_iter()
-            .map(|name| EpochAgent {
-                name: name.to_owned(),
-                system_prompt: "base".to_owned(),
-                tools: None,
-                rules: None,
-                temperament: None,
-                owns: None,
-                anti_jobs: None,
-                oversight: None,
-                proof_requirements: None,
-            })
-            .collect(),
-        tool_digest: String::new(),
-    };
-    super::add_agent_guidance(pool.as_ref(), false, &mut snapshot)
+    let writer = super::agent_guidance_section(pool.as_ref(), "writer", false)
         .await
         .unwrap();
-    let store = EpochStore::new(pool.clone());
-    let epoch = store.capture(snapshot).await.unwrap();
-    sqlx::query("UPDATE derived_records SET status='retired' WHERE id='writer-active'")
-        .execute(pool.as_ref())
-        .await
-        .unwrap();
-    let epoch = store.epoch(&epoch.id).await.unwrap();
-    let writer = epoch.require_agent_prompt("writer").unwrap();
-    assert!(
-        writer.contains("writer-active"),
-        "frozen at capture: {writer}"
-    );
+    assert!(writer.contains("writer-active"), "{writer}");
     for excluded in ["reviewer-active", "writer-retired", "main-guidance"] {
         assert!(!writer.contains(excluded), "{writer}");
     }
-    let reviewer = epoch.require_agent_prompt("reviewer").unwrap();
+    let reviewer = super::agent_guidance_section(pool.as_ref(), "reviewer", false)
+        .await
+        .unwrap();
     assert!(reviewer.contains("reviewer-active"));
     assert!(!reviewer.contains("writer-active"));
 }
