@@ -23,7 +23,9 @@ async function render(overrides: Partial<Props> = {}) {
     brainActive: false,
     boardActive: false,
     spacesActive: false,
-    items: [{ to: "/spaces/build", label: "Build", icon: "code", active: true }],
+    items: [
+      { to: "/spaces/build", label: "Build", icon: "code", active: true },
+    ],
     settingsActive: false,
     connection: "connected",
     ...overrides,
@@ -51,20 +53,17 @@ test("every destination is an icon link named for screen readers and ordered aro
     boardActive: true,
     spacesActive: false,
   });
-  expect(byLabel("RushDino home")?.tagName).toBe("A");
   expect(byLabel("Home")?.tagName).toBe("A");
   expect(byLabel("Brain")?.tagName).toBe("A");
   expect(byLabel("Board")?.tagName).toBe("A");
   expect(byLabel("Spaces")?.tagName).toBe("A");
   expect(byLabel("Settings")?.tagName).toBe("A");
   expect(byLabel("Settings")?.getAttribute("role")).toBeNull();
-  expect(byLabel("RushDino home")?.getAttribute("href")).toBe("/chat");
   expect(byLabel("Home")?.getAttribute("href")).toBe("/chat");
   expect(byLabel("Brain")?.getAttribute("href")).toBe("/brain");
   expect(byLabel("Board")?.getAttribute("href")).toBe("/board");
   expect(byLabel("Spaces")?.getAttribute("href")).toBe("/spaces");
   expect(byLabel("Settings")?.getAttribute("href")).toBe("/settings");
-  expect(byLabel("RushDino home")?.querySelector("img")).not.toBeNull();
   expect(byLabel("Brain")?.getAttribute("aria-current")).toBe("page");
   expect(byLabel("Board")?.getAttribute("aria-current")).toBe("page");
   expect(byLabel("Build")?.getAttribute("aria-current")).toBe("page");
@@ -73,13 +72,7 @@ test("every destination is an icon link named for screen readers and ordered aro
   const links = [...host.querySelectorAll("nav a")].map((el) =>
     el.getAttribute("aria-label"),
   );
-  expect(links.slice(0, 5)).toEqual([
-    "RushDino home",
-    "Home",
-    "Brain",
-    "Board",
-    "Spaces",
-  ]);
+  expect(links.slice(0, 4)).toEqual(["Home", "Brain", "Board", "Spaces"]);
 
   const elements = [
     ...host.querySelectorAll('nav a, nav [data-slot="separator"]'),
@@ -104,12 +97,5 @@ test("hides the divider when no extra installed spaces are present", async () =>
   const links = [...host.querySelectorAll("nav a")].map((el) =>
     el.getAttribute("aria-label"),
   );
-  expect(links).toEqual([
-    "RushDino home",
-    "Home",
-    "Brain",
-    "Board",
-    "Spaces",
-    "Settings",
-  ]);
+  expect(links).toEqual(["Home", "Brain", "Board", "Spaces", "Settings"]);
 });

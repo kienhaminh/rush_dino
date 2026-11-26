@@ -33,7 +33,7 @@ const tabsListVariants = cva(
     variants: {
       variant: {
         default: "bg-transparent group-data-horizontal/tabs:h-[32px]",
-        line: "gap-0.5 rounded-none bg-transparent group-data-horizontal/tabs:h-[36px] border-border group-data-horizontal/tabs:border-b group-data-vertical/tabs:border-r",
+        line: "gap-0.5 rounded-none bg-transparent group-data-horizontal/tabs:h-[36px] border-hair group-data-horizontal/tabs:border-b group-data-vertical/tabs:border-r",
       },
     },
     defaultVariants: {

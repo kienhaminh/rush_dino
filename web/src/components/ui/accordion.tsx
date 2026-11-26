@@ -24,9 +24,8 @@ function AccordionItem({
       data-slot="accordion-item"
       data-variant={variant}
       className={cn(
-        "group/accordion-item not-last:border-b not-last:border-border",
-        variant === "card" &&
-          "overflow-hidden rounded-xl border border-border bg-card",
+        "group/accordion-item not-last:border-b not-last:border-hair",
+        variant === "card" && "overflow-hidden rounded-xl bg-item",
         className,
       )}
       {...props}

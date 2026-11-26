@@ -14,8 +14,8 @@ const markerVariants = cva(
       variant: {
         default: "",
         separator:
-          "justify-center gap-3 text-xs text-subtle-foreground before:h-px before:min-w-4 before:flex-1 before:bg-border after:h-px after:min-w-4 after:flex-1 after:bg-border",
-        border: "border-b border-border pb-2",
+          "justify-center gap-3 text-xs text-subtle-foreground before:h-px before:min-w-4 before:flex-1 before:bg-hair after:h-px after:min-w-4 after:flex-1 after:bg-hair",
+        border: "border-b border-hair pb-2",
       },
     },
   },

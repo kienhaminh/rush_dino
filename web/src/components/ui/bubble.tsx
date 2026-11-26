@@ -14,22 +14,23 @@ function BubbleGroup({ className, ...props }: React.ComponentProps<"div">) {
   );
 }
 
-// The Design System's Bubble faces: tinted (accent-surface) is the user's
+// The Design System's Bubble faces: tinted (the accent face) is the user's
 // message at the end; default and muted are RushDino's reply at the start, on
-// surface with a 7% text hairline; ghost (no face) is for long documents only.
+// the grey item fill with no ring or shadow; ghost (no face) is for long
+// documents only.
 const bubbleVariants = cva(
   "group/bubble relative flex w-fit max-w-[80%] min-w-0 flex-col gap-1 group-data-[align=end]/message:self-end data-[align=end]:self-end data-[variant=ghost]:max-w-full",
   {
     variants: {
       variant: {
         default:
-          "*:data-[slot=bubble-content]:bg-card *:data-[slot=bubble-content]:text-foreground *:data-[slot=bubble-content]:ring-1 *:data-[slot=bubble-content]:ring-foreground/7 *:data-[slot=bubble-content]:ring-inset [&>[data-slot=bubble-content]:is(button,a):hover]:bg-muted",
+          "*:data-[slot=bubble-content]:bg-item *:data-[slot=bubble-content]:text-foreground [&>[data-slot=bubble-content]:is(button,a):hover]:bg-muted",
         secondary:
-          "*:data-[slot=bubble-content]:bg-card *:data-[slot=bubble-content]:text-muted-foreground *:data-[slot=bubble-content]:ring-1 *:data-[slot=bubble-content]:ring-foreground/7 *:data-[slot=bubble-content]:ring-inset [&>[data-slot=bubble-content]:is(button,a):hover]:bg-muted",
+          "*:data-[slot=bubble-content]:bg-item *:data-[slot=bubble-content]:text-muted-foreground [&>[data-slot=bubble-content]:is(button,a):hover]:bg-muted",
         muted:
-          "*:data-[slot=bubble-content]:bg-card *:data-[slot=bubble-content]:text-foreground *:data-[slot=bubble-content]:ring-1 *:data-[slot=bubble-content]:ring-foreground/7 *:data-[slot=bubble-content]:ring-inset [&>[data-slot=bubble-content]:is(button,a):hover]:bg-muted",
+          "*:data-[slot=bubble-content]:bg-item *:data-[slot=bubble-content]:text-foreground [&>[data-slot=bubble-content]:is(button,a):hover]:bg-muted",
         tinted:
-          "*:data-[slot=bubble-content]:bg-accent *:data-[slot=bubble-content]:text-foreground [&>[data-slot=bubble-content]:is(button,a):hover]:bg-accent/80",
+          "*:data-[slot=bubble-content]:bg-user-bubble *:data-[slot=bubble-content]:text-user-bubble-foreground [&_a]:text-user-bubble-foreground [&>[data-slot=bubble-content]:is(button,a):hover]:bg-user-bubble/90",
         outline:
           "*:data-[slot=bubble-content]:bg-transparent *:data-[slot=bubble-content]:ring-1 *:data-[slot=bubble-content]:ring-border *:data-[slot=bubble-content]:ring-inset [&>[data-slot=bubble-content]:is(button,a):hover]:bg-muted [&>[data-slot=bubble-content]:is(button,a):hover]:text-foreground",
         ghost:

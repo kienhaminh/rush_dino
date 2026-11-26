@@ -2,7 +2,7 @@
 title: "Design system"
 ---
 
-RushDino is a local platform for working with a team of AI agents on the operator's machine. The design is **quiet grey with one blue signal**: modern, minimal and professional, **comfortable over long sessions**, and unmistakable when approvals or failures need a human.
+RushDino is a local platform for working with a team of AI agents on the operator's machine. The design is **quiet grey with one blue signal**, **flat and tonal**: modern, minimal and professional, **comfortable over long sessions**, and unmistakable when approvals or failures need a human.
 
 - **Design references:** the [Design System](https://claude.ai/artifact/Sy3N6Ah5z8psCYRYcECtdC) artifact holds tokens, component cards (anatomy, variants, states), mascot and menu-bar assets; the [RushDino Mock](https://claude.ai/artifact/F5Nvbv3AnkCTgNvWC4iAB5) canvas holds light/dark artboards for every screen. This file states the rules; the artifacts show them.
 - **Implementations** carry the token values:
@@ -17,7 +17,8 @@ RushDino is a local platform for working with a team of AI agents on the operato
 **Quiet grey, one blue signal.**
 
 - **Neutral:** dark-first, near-achromatic layers (the Reason Machines palette) keep text crisp and content prominent.
-- **Primary:** the one primary action per view is an inverse pill: near-black in light, near-white in dark.
+- **Flat and tonal:** a white `canvas` work area on a grey `chrome` frame. Items stand out by a grey `item` fill, not by borders or shadows; hairlines only divide structure.
+- **Primary:** the one primary action per view is an inverse button: near-black in light, near-white in dark.
 - **Blue:** a signal, never a button face: focus, switches and tick boxes that are on, unread, running work, the selected node, the first chart series.
 - **Amber:** "needs you": approval gates and warnings.
 - **Green** and **red:** done and failed only.
@@ -30,28 +31,30 @@ Components use semantic tokens only, each with dark and light values; the values
 
 | Token | Use |
 | --- | --- |
-| `chrome` | Window frame, rail and sidebar; the darkest layer in dark mode, a light grey frame in light |
-| `canvas` | The content panel |
-| `surface` | Cards and grouped lists; white on `canvas` in light, separated by `border` hairlines |
+| `chrome` | Window frame and outer rail; the darkest layer in dark mode, a light grey frame in light |
+| `canvas` | The work area: one panel holding the page and its sidebars; white in light |
+| `item` | Cards, grouped lists, the bot's chat bubble, the ask box, Kanban columns: a grey fill on `canvas`, with no border or shadow |
+| `surface` | Control faces: secondary buttons, fields, the chosen segment, the composer |
 | `surfaceRaised` | Menus, popovers, dialogs, the command palette; separated by `shadowFloat` |
 | `surfaceSunken` | Code, traces, logs |
 | `fill`, `selection` | Hover faces, fields and select triggers; pressed and chosen rows |
-| `border`, `borderStrong` | Decorative hairlines; tick-box rings |
+| `hair`, `hairStrong` | Structural dividers (the sidebar, header and drawer edges); control and composer rings. Translucent `text`, so they read on every layer |
+| `border`, `borderStrong` | Opaque hairlines where a translucent one cannot sit; tick-box rings |
 | `text`, `textMuted`, `textSubtle` | Primary copy; secondary copy and ghost labels; section labels, counts, timestamps, placeholders |
 | `icon` | Idle icons |
-| `primary`, `onPrimary`, `primaryHover` | The inverse pill: the one primary action |
+| `primary`, `onPrimary`, `primaryHover` | The inverse button: the one primary action |
 | `accent`, `onAccent`, `accentHover` | Blue signal marks (web `--signal`) |
-| `accentText`, `accentSurface` | Links and tags; tinted badges and the user's message bubble |
+| `accentText`, `accentSurface` | Links and tags; tinted badges and avatars |
 | `attention`, `onAttention`, `attentionSurface`, `attentionFill` | Approval gates, warnings, spend; `attentionFill` for non-text marks |
 | `success`, `successFill`, `successSurface` | Completed, connected, passing |
 | `danger`, `dangerSurface` | Failures, destructive actions |
 | `series1`–`series8` | Charts, in order (slate blue first) |
 | `syntaxKeyword`, `syntaxString`, `syntaxNumber` | Code highlighting on `surfaceSunken` |
-| `shadowFloat`, `shadowComposer`, `shadowControl` | Floating layers (with their hairline ring); the composer and its queue tray; active segmented controls. Nothing else casts a shadow |
+| `shadowFloat`, `shadowControl` | Floating layers (with their hairline ring); active segmented controls. Nothing else casts a shadow, the composer included |
 
 ### 2.2 Contrast targets
 
-Measured on the worst layer (`chrome` in light, `surface` in dark):
+Measured on the worst layer (`item` in light, `surface` in dark):
 
 | Pair | Target |
 | --- | --- |
@@ -65,9 +68,10 @@ Tick-box rings (`borderStrong`) are 1.7:1, so an unchecked box always carries it
 
 ### 2.3 Rules
 
-- **One primary button per view.** Two inverse pills side by side is a bug.
-- **Blue is never a button face.** It marks state; the action is the inverse pill.
+- **One primary button per view.** Two inverse buttons side by side is a bug.
+- **Blue is never a button face.** It marks state; the action is the inverse button.
 - **Amber only for "needs you."** Running and queued work is blue.
+- **Fill, not lines.** An item is set apart by `item` fill; a hairline only separates regions (rail and work area, sidebar and page, page and drawer). No card borders, no resting card shadows.
 - **Interaction changes fill.** Hover is `fill`, pressed and chosen `selection`; opacity changes only when disabled (45%).
 - **Pair status colours with an icon or label:** a check, a cross, "Awaiting approval".
 - **No text gradients or surface glow.** Soft blue halos only on focused fields and live state.
@@ -101,7 +105,7 @@ Agent avatars use deterministic procedural SVG faces stored in `bots.avatar_json
 
 ## 4. Typography
 
-One family carries everything: Inter for headings, UI and prose, IBM Plex Mono for machine-authored text (ids, timestamps, token counts, paths, commands, terminal output). The web bundles both (`@fontsource`); macOS uses SF Pro and SF Mono at the same scale. Weights 400 and 500; 600 only for display and heading. Hierarchy comes from size and the three text colours.
+One family carries everything: Be Vietnam Pro for headings, UI and prose, JetBrains Mono for machine-authored text (ids, timestamps, token counts, paths, commands, terminal output). The web bundles both (`@fontsource`); macOS embeds the same two families (`macos/Resources/Fonts`) at the same scale. Weights 400 and 500; 600 only for display and heading. Hierarchy comes from size and the three text colours.
 
 | Role | Size / line, weight, tracking | Use |
 | --- | --- | --- |
@@ -125,7 +129,7 @@ Controls set their own type: 13 px medium at the default size, 12 px at `sm`, 14
 | Foundation | Values |
 | --- | --- |
 | Spacing | 4-pt grid: 4, 8, 12, 16, 24, 32, 48, 64. Cards and grouped lists pad 16 (6 around rows); pages pad 24 (16 on phones) |
-| Radius | `xs 4` inline marks, keycaps, tick boxes · `sm 6` icon buttons, menu items, `sm` controls · `md 10` fields, selects, rows, alerts · `lg 14` cards, grouped lists, menus, the palette, the composer, bubbles · `pill` every labelled button, pill tabs, segmented controls, chips, badges, switches |
+| Radius | `xs 4` inline marks, keycaps, tick boxes · `sm 6` labelled and icon buttons, segmented controls, menu items (5 at the `sm` size and for badges and segments; 7 for the segmented track) · `md 10` fields, selects, rows, alerts · `lg 14` cards, grouped lists, menus, the palette, the composer, bubbles · `pill` pill tabs, chips, switches |
 | Reading column | 768 pt; bubbles at most 80% of it |
 | Heights | Buttons, inputs, selects and segmented controls: `sm` 24, default 28, `lg` 32; pill tabs 32; list rows 40; menu items 32; palette items 40. Icons 16 (14 at `sm`) |
 | Lists over tables | Settings, libraries and history are grouped lists (label outside, rows inside one card, no dividers). Tables are for numbers |
@@ -137,13 +141,15 @@ Each component's card in the Design System holds its anatomy, variants and state
 Component source owns appearance and supported variants; screens compose those variants and control placement. Do not restyle shared slots from page CSS or global selectors. Keep application layout CSS separate from component skins; consumer `className` is limited to layout. `bun run lint` checks this with `@shadcn/lint` across all screens, and with Stylelint for the values in stylesheets. Fixed brand artwork keeps its palette.
 
 - **Inline feedback:** routine errors, save results, connection updates and contextual guidance sit inline with their owning form, section or action, using the shared Alert inline appearance without a border or filled panel. Boxed callouts are reserved for decisions or approvals that need a distinct boundary.
-- **Buttons:** all labelled buttons are pills. Primary is the inverse pill; secondary is a `surface` face with a `border` ring; ghost is a `textMuted` label with no face until hovered; destructive is `danger` on `dangerSurface`. Icon buttons stay square (`sm` radius, `icon` glyph).
-- **Fields and selects:** hairline `border` on a `canvas` face (deepening to `borderStrong` on hover, no drop shadow); `textSubtle` placeholder; numeric inputs use `NumberInput` (`react-number-format` with tabular numerals, locale grouping/affixes, and no native browser spinner arrows). Focus rings `accent` with a soft blue halo. Every other control focuses to a 2 px `accent` outline, offset 2 px.
+- **Buttons:** labelled buttons are `sm` (6 px) rectangles, 5 px at the `sm` size. Primary is the inverse button; secondary is a `surface` face with a `hairStrong` ring; ghost is a `textMuted` label with no face until hovered; destructive is `danger` on `dangerSurface`. Icon buttons are square with the same radius and an `icon` glyph.
+- **Fields and selects:** a `hairStrong` hairline on a `canvas` face (deepening to `borderStrong` on hover, no drop shadow); `textSubtle` placeholder; numeric inputs use `NumberInput` (`react-number-format` with tabular numerals, locale grouping/affixes, and no native browser spinner arrows). Focus rings `accent` with a soft blue halo. Every other control focuses to a 2 px `accent` outline, offset 2 px.
 - **Switch and tick box:** `accent` when on with an `onAccent` thumb or check; an unchecked tick box is a `borderStrong` ring.
-- **Navigation:** pill tabs with `textSubtle` counts for page views, a pill segmented control for in-place switches, menus for picking, ⌘K command palette for everything.
+- **Shell:** the outer rail sits on `chrome`: **Home**, **Brain**, **Board**, **Spaces**, a divider, the enabled Spaces' screens, then subscription quota rings and **Settings** (with the connection dot) at the bottom. The chosen rail item is a `canvas` face in a `hairStrong` ring. The work area is one `canvas` panel inset 8 px from the window edge with `lg` corners and no border; a page sidebar inside it is `canvas` too, divided from the page by a `hair` line.
+- **Navigation:** pill tabs with `textSubtle` counts for page views, a segmented control (a 7 px `fill` track holding 5 px segments) for in-place switches, menus for picking, ⌘K command palette for everything.
 - **Overlays:** dialogs, sheets, popovers, tooltips and menus are `surfaceRaised` with `shadowFloat` over a `chrome` scrim where modal.
 - **Status:** dots and badges are neutral unless the colour means something; chips name branches, PRs and counts. Approval gates sit on `attentionSurface`, name the agent and the exact command, "Allow" first.
-- **Chat:** bubbles on both sides: the user's `accentSurface` bubble at the end, RushDino's `surface` bubble with a hairline at the start; consecutive bubbles from one sender sit 4 px apart. Agent work traces live in Traces.
+- **Chat:** bubbles on both sides: the user's bubble at the end on an `accent` face with `onAccent` text (in dark, `accent` mixed 22% into `surface`, so it does not glare), RushDino's bubble and the ask box at the start on `item`, with no border or shadow. Consecutive bubbles from one sender sit 4 px apart; a change of sender adds 16 px. Agent work traces live in Traces.
+- **Composer:** a `surface` box with a `hairStrong` ring (deepening on focus) and no shadow; the text on top, a quiet toolbar below with the send button at the end. Every chat surface uses the same composer.
 - **Scrollbars:** a 10 px clear track and a 6 px `border` pill thumb, shown while the pointer or focus is inside the scroller; long content uses the shared ScrollArea.
 - **Icons:** Lucide on the web (1.75 stroke), 16 px in buttons and rows, 14 px in small controls; 20/24/32 only for standalone or empty-state art. No Unicode glyphs as icons.
 

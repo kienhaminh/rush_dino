@@ -1,27 +1,31 @@
-/* Quiet shell proportions from the design mockup. */
+/* Workspace shell (docs/design.md §5.2 Shell): the outer rail on chrome, and
+   one canvas work area inset 8 px with lg corners and no border. A page
+   sidebar opens inside the work area, divided from the page by a hairline. */
 [data-layout="rail"] {
   --sidebar-width: 240px;
   border-radius: 0;
+  background: var(--sidebar);
 }
 [data-layout="rail"] [data-slot="sidebar-container"] {
   padding: 0;
 }
 [data-layout="rail"] [data-slot="sidebar-inner"] {
   border-radius: 0;
+  background: var(--background);
 }
 [data-layout="rail"] [data-slot="sidebar-inset"] {
   margin: 0;
   border-radius: 0;
   box-shadow: none;
+  background: var(--background);
 }
-/* Desktop icon rail: always visible beside the sidebar. */
 .workspace-rail {
   display: none;
 }
 @media (min-width: 768px) {
   [data-layout="rail"] {
     --rail-width: 48px;
-    --header-height: 40px;
+    --shell-gap: 8px;
   }
   .workspace-rail {
     position: relative;
@@ -32,40 +36,25 @@
     flex-direction: column;
     align-items: center;
     gap: 4px;
-    /* Centre the logo on the header strip. */
-    padding: calc((var(--header-height) - 32px) / 2) 0 12px;
+    padding: 12px 0;
     background: var(--sidebar);
-  }
-  [data-layout="rail"] [data-slot="sidebar-clip"] {
-    position: fixed;
-    z-index: 30;
-    inset: var(--header-height) 0 8px var(--rail-width);
-    clip-path: inset(0 round var(--corner-lg) 0 0 var(--corner-lg));
-    pointer-events: none;
-  }
-  [data-layout="rail"] [data-slot="sidebar-clip"]::after {
-    position: absolute;
-    z-index: 40;
-    inset: 0;
-    border-top: 1px solid var(--border);
-    border-bottom: 1px solid var(--border);
-    border-left: 1px solid var(--border);
-    border-radius: var(--corner-lg) 0 0 var(--corner-lg);
-    content: "";
-    pointer-events: none;
-  }
-  [data-layout="rail"] [data-slot="sidebar-container"] {
-    pointer-events: auto;
   }
   .workspace-rail-status {
     position: absolute;
-    right: 6px;
-    bottom: 6px;
+    top: 5px;
+    right: 5px;
     width: 6px;
     height: 6px;
     border-radius: 50%;
     box-shadow: 0 0 0 1.5px var(--sidebar);
     background: var(--icon);
+  }
+  /* The dot's ring matches the button face under it. */
+  :hover > .workspace-rail-status {
+    box-shadow: 0 0 0 1.5px var(--muted);
+  }
+  [aria-current="page"] > .workspace-rail-status {
+    box-shadow: 0 0 0 1.5px var(--background);
   }
   .workspace-rail-status[data-connection="connected"] {
     background: var(--success-fill);
@@ -73,26 +62,30 @@
   .workspace-rail-status[data-connection="offline"] {
     background: var(--destructive);
   }
+  /* The sidebar opens the work area: its left corners are the panel's. */
+  [data-layout="rail"] [data-slot="sidebar-clip"] {
+    position: fixed;
+    z-index: 30;
+    inset: var(--shell-gap) 0 var(--shell-gap) var(--rail-width);
+    clip-path: inset(0 round var(--corner-lg) 0 0 var(--corner-lg));
+    pointer-events: none;
+  }
+  [data-layout="rail"] [data-slot="sidebar-container"] {
+    top: var(--shell-gap) !important;
+    left: var(--rail-width) !important;
+    height: calc(100svh - 2 * var(--shell-gap)) !important;
+    padding: 0;
+    pointer-events: auto;
+  }
   [data-layout="rail"] [data-slot="sidebar-gap"],
   [data-layout="rail"] [data-slot="sidebar-container"] {
     transition: none;
-  }
-  [data-layout="rail"] [data-slot="sidebar-container"] {
-    left: var(--rail-width) !important;
   }
   [data-layout="rail"]
     [data-collapsible="offcanvas"]
     [data-slot="sidebar-container"] {
     left: calc(var(--rail-width) - var(--sidebar-width)) !important;
     visibility: hidden;
-  }
-  /* Below the header strip, so the brand stays visible above it. The
-     sidebar opens the content card: one card, one curved corner, a
-     divider between them. */
-  [data-layout="rail"] [data-slot="sidebar-container"] {
-    top: var(--header-height) !important;
-    height: calc(100svh - var(--header-height) - 8px) !important;
-    padding: 0;
   }
   [data-layout="rail"]
     [data-slot="sidebar-container"]
@@ -103,87 +96,31 @@
     [data-slot="sidebar-container"]
     [data-slot="sidebar-inner"] {
     padding-top: 8px;
-    border-top: 1px solid var(--border);
-    border-right: 1px solid var(--border);
-    border-bottom: 1px solid var(--border);
-    border-left: 1px solid var(--border);
-    border-radius: var(--corner-lg) 0 0 var(--corner-lg);
-    background: color-mix(in srgb, var(--sidebar) 45%, var(--background));
+    border-right: 1px solid var(--hair);
+  }
+  [data-layout="rail"] [data-slot="sidebar-inset"] {
+    overflow: hidden;
+    margin: var(--shell-gap) var(--shell-gap) var(--shell-gap) 0;
+    border-radius: var(--corner-lg);
   }
   [data-layout="rail"]
     [data-slot="sidebar"][data-state="expanded"]
-    ~ [data-slot="sidebar-inset"]
-    .workspace-card {
-    border-left: 0;
+    ~ [data-slot="sidebar-inset"] {
     border-top-left-radius: 0;
     border-bottom-left-radius: 0;
   }
-  /* The content sits in a card whose top-left corner curves away from the
-     rail and sidebar chrome. */
-  [data-layout="rail"] {
-    background: var(--sidebar);
-  }
-  [data-layout="rail"] [data-slot="sidebar-inset"] {
-    background: transparent;
-  }
-  /* A low header strip on the chrome, above the content card. */
-  [data-layout="rail"] .quiet-header {
-    height: var(--header-height);
-    padding-left: 16px;
-    border-bottom: 0;
-    background: transparent;
-  }
-  /* A short divider sets the page title apart from the sidebar side. */
-  [data-layout="rail"] .quiet-header::before {
-    position: absolute;
-    top: calc(50% - 8px);
-    left: var(--header-divider-x, 0px);
-    width: 1px;
-    height: 16px;
-    background: var(--border);
-    content: "";
-  }
-  .workspace-card {
-    overflow: hidden;
-    border-top: 1px solid var(--border);
-    border-left: 1px solid var(--border);
-    border-bottom: 1px solid var(--border);
-    border-top-left-radius: var(--corner-lg);
-    border-bottom-left-radius: var(--corner-lg);
-    margin-bottom: 8px;
-    background: var(--background);
-  }
-  /* With the sidebar hidden, the header divider is omitted. */
-  [data-layout="rail"]
-    [data-slot="sidebar"][data-state="collapsed"]
-    ~ [data-slot="sidebar-inset"]
-    .quiet-header::before {
+}
+/* Settings has no header content on desktop: its sidebar names the page. */
+@media (min-width: 768px) {
+  [data-layout="rail"][data-page="settings"] .quiet-header {
     display: none;
   }
 }
+/* Chat and the Build Space draw their own header row. */
 @media (min-width: 1024px) {
-  [data-layout="rail"][data-page="chat"],
-  [data-layout="rail"][data-page="build"] {
-    --header-height: 8px;
-  }
-  [data-layout="rail"][data-page="chat"] .workspace-rail,
-  [data-layout="rail"][data-page="build"] .workspace-rail {
-    padding-top: 8px;
-  }
   [data-layout="rail"][data-page="chat"] .quiet-header,
   [data-layout="rail"][data-page="build"] .quiet-header {
     display: none;
-  }
-  [data-layout="rail"][data-page="chat"] .workspace-card,
-  [data-layout="rail"][data-page="build"] .workspace-card {
-    margin-top: 8px;
-  }
-}
-@media (min-width: 768px) and (prefers-reduced-motion: reduce) {
-  [data-layout="rail"] [data-slot="sidebar-container"],
-  [data-layout="rail"] .quiet-header,
-  [data-layout="rail"] .quiet-header::before {
-    transition: none !important;
   }
 }
 [data-layout="rail"]
@@ -193,67 +130,45 @@
 }
 [data-layout="rail"]
   [data-slot="sidebar-container"]
-  [data-slot="sidebar-header"] {
-  height: 52px;
-  flex: none;
-  justify-content: center;
-  padding: 0 12px 0 16px;
-}
-[data-layout="rail"]
-  [data-slot="sidebar-container"]
   [data-slot="sidebar-content"]
   [data-slot="scroll-area-viewport"] {
   padding-bottom: 12px;
 }
-[data-layout="rail"]
-  [data-slot="sidebar-container"]
-  [data-slot="sidebar-footer"] {
-  padding: 12px;
-}
-[data-layout="rail"] [data-slot="sidebar-container"] .workspace-connection {
+.workspace-connection {
   gap: 8px;
   font-size: var(--type-micro);
   font-weight: 400;
-  line-height: 1.2;
 }
-[data-layout="rail"]
-  [data-slot="sidebar-container"]
-  .workspace-connection
-  > span {
+.workspace-connection > span {
   width: 6px;
   height: 6px;
   flex: none;
   background: var(--icon);
 }
-[data-layout="rail"]
-  [data-slot="sidebar-container"]
-  .workspace-connection[data-connection="connected"]
-  > span {
+.workspace-connection[data-connection="connected"] > span {
   background: var(--success-fill);
 }
-[data-layout="rail"]
-  [data-slot="sidebar-container"]
-  .workspace-connection[data-connection="offline"]
-  > span {
+.workspace-connection[data-connection="offline"] > span {
   background: var(--destructive);
 }
+/* The page header row sits on the canvas, with no divider below it. */
 .quiet-header {
   position: relative;
   z-index: 4;
-  height: 44px;
-  padding: 0 16px 0 24px;
+  height: 52px;
+  padding: 0 12px 0 20px;
   gap: 8px;
-  border-bottom: 1px solid var(--border);
   background: var(--background);
   font-size: var(--type-secondary);
 }
-.quiet-header .text-sm {
-  font-size: var(--type-secondary);
+.quiet-header .workspace-page-title {
+  font-size: var(--type-body);
+  font-weight: 500;
 }
 .workspace-toolbar-actions {
   gap: 2px;
 }
-/* A page's own actions sit left of the workspace controls, like the mock. */
+/* A page's own actions sit left of the workspace controls. */
 .quiet-header .page-actions {
   gap: 8px;
 }
@@ -261,21 +176,10 @@
   margin-right: 8px;
 }
 @media (max-width: 767px) {
-  [data-layout="rail"] [data-slot="sidebar-inset"] {
-    margin: 0;
-    border-radius: 0;
-  }
   .quiet-header {
+    height: 44px;
     padding: 0 12px;
   }
-}
-[data-layout="rail"]
-  [data-slot="sidebar-container"]
-  [data-slot="sidebar-menu-button"]
-  > .chrex {
-  width: 20px;
-  height: 20px;
-  margin: 0 -2px;
 }
 .workspace-wordmark {
   color: var(--foreground);

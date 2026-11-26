@@ -59,8 +59,8 @@ export type DreamRun = {
   observations: number;
   operations: number;
   tokens: number;
-  approvals: number;
-  notifiedAt?: string | null;
+  /** @deprecated The server no longer sends it: no dream waits for approval. */
+  approvals?: number;
   traceId?: string | null;
   startedAt: string;
   finishedAt?: string | null;
@@ -81,8 +81,44 @@ export type DreamChange = {
   reason?: string | null;
   createdAt: string;
   decidedAt?: string | null;
+  /** `auto` for every change the Dreamer applied; `approval` only on older changes. */
   gate?: string | null;
   gateReason?: string | null;
+  undoneAt?: string | null;
+  /** The Pinned instruction a `pin_*` change edits. */
+  pinId?: string | null;
+};
+
+/** Why the operator undoes a change. */
+export type UndoReason = "wrong" | "unclear" | "not_now";
+
+export const UNDO_REASONS: readonly UndoReason[] = [
+  "wrong",
+  "unclear",
+  "not_now",
+];
+
+/** One entry of Brain's read-only changelog (`GET /api/brain/changes`). */
+export type BrainChange = {
+  /** The dream change id (pass it to `dreamsApi.undo`), or the pin id for a pin Main created. */
+  id: string;
+  at: string;
+  actor: "dreamer" | "main";
+  kind: "memory" | "guidance" | "pin";
+  action: "added" | "edited" | "retired" | "deleted";
+  /** The stored operation, such as `rephrase`, `delete`, `pin_merge` or `pin_add`. */
+  operation: string;
+  /** The text after the change; for a retire or delete, the text it took away. */
+  text?: string | null;
+  previousText?: string | null;
+  /** A pin's own words from the user, kept across the Dreamer's rewrites. */
+  originalText?: string | null;
+  reason?: string | null;
+  recordId?: string | null;
+  pinId?: string | null;
+  dreamId?: string | null;
+  undoable: boolean;
+  undoneAt?: string | null;
 };
 
 export type DerivedRecord = {
@@ -113,6 +149,17 @@ export const brainKeys = {
   dreamRuns: ["dreams", "runs"] as const,
   dreamJournal: ["dreams", "journal"] as const,
   dreamRecords: ["dreams", "records"] as const,
+  changes: ["brain", "changes"] as const,
+};
+
+/** The Brain is read-only: the server has no route for this any more. */
+const removed = <T>(what: string, ...args: unknown[]): Promise<T> => {
+  void args;
+  return Promise.reject(
+    new Error(
+      `${what} is no longer available: Brain is managed by the bots. Tell Main instead.`,
+    ),
+  );
 };
 
 export const soulMemoryApi = {
@@ -147,20 +194,18 @@ export const pinnedApi = {
       "/api/pinned-instructions",
       { signal },
     ),
+  /** @deprecated Removed: pins come from what the user tells Main. */
   create: (text: string, attribute?: string) =>
-    request<PinnedInstruction>("/api/pinned-instructions", {
-      method: "POST",
-      body: attribute?.trim() ? { text, attribute: attribute.trim() } : { text },
-    }),
+    removed<PinnedInstruction>(
+      "Creating a pinned instruction",
+      text,
+      attribute,
+    ),
+  /** @deprecated Removed: the Dreamer maintains pins. */
   update: (id: string, body: { text?: string; attribute?: string }) =>
-    request<PinnedInstruction>(`/api/pinned-instructions/${segment(id)}`, {
-      method: "PATCH",
-      body,
-    }),
-  remove: (id: string) =>
-    request<void>(`/api/pinned-instructions/${segment(id)}`, {
-      method: "DELETE",
-    }),
+    removed<PinnedInstruction>("Editing a pinned instruction", id, body),
+  /** @deprecated Removed: the Dreamer maintains pins. */
+  remove: (id: string) => removed<void>("Removing a pinned instruction", id),
 };
 
 export const dreamsApi = {
@@ -172,19 +217,25 @@ export const dreamsApi = {
     }),
   records: (signal?: AbortSignal) =>
     request<{ records: DerivedRecord[] }>("/api/dreams/records", { signal }),
+  /** Brain's changelog, newest first: what the bots added, edited, retired and deleted. */
+  changes: (signal?: AbortSignal, limit = 100) =>
+    request<{ changes: BrainChange[] }>(`/api/brain/changes?limit=${limit}`, {
+      signal,
+    }),
+  /** @deprecated Removed: the Dreamer applies every change by itself. */
   approve: (id: string, expectedVersion?: number | null) =>
-    request<DreamChange>(`/api/dreams/journal/${segment(id)}/approve`, {
-      method: "POST",
-      body: expectedVersion === undefined ? {} : { expectedVersion },
-    }),
+    removed<DreamChange>("Approving a dream change", id, expectedVersion),
+  /** @deprecated Removed: undo an applied change instead. */
   reject: (id: string, reason: string) =>
-    request<DreamChange>(`/api/dreams/journal/${segment(id)}/reject`, {
-      method: "POST",
-      body: { reason },
-    }),
-  undo: (id: string, reason: string) =>
+    removed<DreamChange>("Rejecting a dream change", id, reason),
+  /** Undoes a change the Dreamer applied; any reason outside `UNDO_REASONS` is sent as `wrong`. */
+  undo: (id: string, reason: UndoReason | string = "wrong") =>
     request<DreamChange>(`/api/dreams/journal/${segment(id)}/undo`, {
       method: "POST",
-      body: { reason },
+      body: {
+        reason: (UNDO_REASONS as readonly string[]).includes(reason)
+          ? reason
+          : "wrong",
+      },
     }),
 };
