@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AsyncContent, ErrorNotice } from "@/components/AsyncContent";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Input } from "@/components/ui/input";
+import { NumberInput } from "@/components/ui/number-input";
 import { Label } from "@/components/ui/label";
 import {
   Card,
@@ -140,18 +140,15 @@ function CompactionForm({
             <Label htmlFor={`${id}-running`}>
               Running context threshold (%)
             </Label>
-            <Input
+            <NumberInput
               id={`${id}-running`}
               name="runningThreshold"
-              type="number"
-              min={1}
-              max={99}
-              step={1}
+              decimalScale={0}
+              allowNegative={false}
+              thousandSeparator=","
               required
               value={values.runningThreshold}
-              onChange={(event) =>
-                change({ runningThreshold: event.target.value })
-              }
+              onValueChange={({ value }) => change({ runningThreshold: value })}
               aria-describedby={`${id}-running-help`}
             />
             <p
@@ -166,16 +163,15 @@ function CompactionForm({
             <Label htmlFor={`${id}-retention`}>
               Retained recent context (%)
             </Label>
-            <Input
+            <NumberInput
               id={`${id}-retention`}
               name="retention"
-              type="number"
-              min={1}
-              max={95}
-              step={1}
+              decimalScale={0}
+              allowNegative={false}
+              thousandSeparator=","
               required
               value={values.retention}
-              onChange={(event) => change({ retention: event.target.value })}
+              onValueChange={({ value }) => change({ retention: value })}
               aria-describedby={`${id}-retention-help`}
             />
             <p
@@ -200,16 +196,15 @@ function CompactionForm({
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="flex flex-col gap-2">
             <Label htmlFor={`${id}-idle`}>Inactivity (minutes)</Label>
-            <Input
+            <NumberInput
               id={`${id}-idle`}
               name="idleMinutes"
-              type="number"
-              min={1}
-              max={10080}
-              step={1}
+              decimalScale={0}
+              allowNegative={false}
+              thousandSeparator=","
               required
               value={values.idleMinutes}
-              onChange={(event) => change({ idleMinutes: event.target.value })}
+              onValueChange={({ value }) => change({ idleMinutes: value })}
               aria-describedby={`${id}-idle-help`}
             />
             <p id={`${id}-idle-help`} className="text-xs text-muted-foreground">
@@ -218,18 +213,15 @@ function CompactionForm({
           </div>
           <div className="flex flex-col gap-2">
             <Label htmlFor={`${id}-threshold`}>Context threshold (%)</Label>
-            <Input
+            <NumberInput
               id={`${id}-threshold`}
               name="contextThreshold"
-              type="number"
-              min={0}
-              max={99}
-              step={1}
+              decimalScale={0}
+              allowNegative={false}
+              thousandSeparator=","
               required
               value={values.contextThreshold}
-              onChange={(event) =>
-                change({ contextThreshold: event.target.value })
-              }
+              onValueChange={({ value }) => change({ contextThreshold: value })}
               aria-describedby={`${id}-threshold-help`}
             />
             <p

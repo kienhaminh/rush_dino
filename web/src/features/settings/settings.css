@@ -34,6 +34,16 @@
   font-size: var(--type-secondary);
   font-weight: 600;
 }
+.settings-group-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 8px;
+}
+.settings-group-header .settings-group-title {
+  margin: 0;
+}
 .settings-list {
   padding: 0 16px;
 }

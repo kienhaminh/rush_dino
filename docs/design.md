@@ -47,7 +47,7 @@ Components use semantic tokens only, each with dark and light values; the values
 | `danger`, `dangerSurface` | Failures, destructive actions |
 | `series1`–`series8` | Charts, in order (slate blue first) |
 | `syntaxKeyword`, `syntaxString`, `syntaxNumber` | Code highlighting on `surfaceSunken` |
-| `shadowFloat`, `shadowComposer`, `shadowControl` | Floating layers (with their hairline ring); the composer and its queue tray; fields and select triggers. Nothing else casts a shadow |
+| `shadowFloat`, `shadowComposer`, `shadowControl` | Floating layers (with their hairline ring); the composer and its queue tray; active segmented controls. Nothing else casts a shadow |
 
 ### 2.2 Contrast targets
 
@@ -138,7 +138,7 @@ Component source owns appearance and supported variants; screens compose those v
 
 - **Inline feedback:** routine errors, save results, connection updates and contextual guidance sit inline with their owning form, section or action, using the shared Alert inline appearance without a border or filled panel. Boxed callouts are reserved for decisions or approvals that need a distinct boundary.
 - **Buttons:** all labelled buttons are pills. Primary is the inverse pill; secondary is a `surface` face with a `border` ring; ghost is a `textMuted` label with no face until hovered; destructive is `danger` on `dangerSurface`. Icon buttons stay square (`sm` radius, `icon` glyph).
-- **Fields and selects:** no border; a `fill` face lifted by `shadowControl`; `textSubtle` placeholder. Focus rings `accent` with a soft blue halo. Every other control focuses to a 2 px `accent` outline, offset 2 px.
+- **Fields and selects:** hairline `border` on a `canvas` face (deepening to `borderStrong` on hover, no drop shadow); `textSubtle` placeholder; numeric inputs use `NumberInput` (`react-number-format` with tabular numerals, locale grouping/affixes, and no native browser spinner arrows). Focus rings `accent` with a soft blue halo. Every other control focuses to a 2 px `accent` outline, offset 2 px.
 - **Switch and tick box:** `accent` when on with an `onAccent` thumb or check; an unchecked tick box is a `borderStrong` ring.
 - **Navigation:** pill tabs with `textSubtle` counts for page views, a pill segmented control for in-place switches, menus for picking, ⌘K command palette for everything.
 - **Overlays:** dialogs, sheets, popovers, tooltips and menus are `surfaceRaised` with `shadowFloat` over a `chrome` scrim where modal.

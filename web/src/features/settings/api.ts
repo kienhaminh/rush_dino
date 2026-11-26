@@ -100,11 +100,29 @@ export type ProviderConnectionCheck = {
   model?: string;
   checkedAt: number;
 };
+export type LocalCliCapability = {
+  id: string;
+  binary: string;
+  available: boolean;
+  path: string | null;
+  capabilities: string[];
+  usageHint: string;
+  layer: string;
+  authMode: string;
+  boundary: string;
+};
+export type SystemCapabilities = {
+  generatedAt: string;
+  activeProvider: string | null;
+  effectiveProfileId: string | null;
+  localClis: LocalCliCapability[];
+};
 export const settingsKeys = {
   typeSafeConnection: ["typesafe-connection"] as const,
   usage: ["provider-usage"] as const,
   config: ["config"] as const,
   profiles: ["profiles"] as const,
+  capabilities: ["system", "capabilities"] as const,
   models: (profileId: string) => ["provider-models", profileId] as const,
   connection: (profileId: string) =>
     ["provider-connection", profileId] as const,
@@ -199,4 +217,6 @@ export const settingsApi = {
       `/api/providers/${segment(id)}/test-connection`,
       { method: "POST" },
     ),
+  capabilities: (signal?: AbortSignal) =>
+    request<SystemCapabilities>("/api/system/capabilities", { signal }),
 };

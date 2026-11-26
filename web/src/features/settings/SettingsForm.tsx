@@ -10,7 +10,8 @@ import {
   FieldGroup,
   FieldLabel,
 } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
+import { NumberInput } from "@/components/ui/number-input";
+import { parseFormattedNumber } from "@/lib/numberFormat";
 import {
   Select,
   SelectContent,
@@ -50,18 +51,14 @@ export function SettingsForm({ config }: { config: Config }) {
       revision: number;
       submission: number;
     }) => {
-      const parseBudget = (raw: FormDataEntryValue | null) => {
-        const text = String(raw ?? "").trim();
-        if (!text) return null;
-        return Number(text);
-      };
       return settingsApi.saveConfig({
         // Log level is a Developer mode field; when hidden it keeps its value.
         log_level: String(form.get("log_level") ?? config.log_level),
         limits: {
-          consecutive_failures_before_pause: Number(form.get("failureLimit")),
-          daily_budget_usd: parseBudget(form.get("dailyBudgetUsd")),
-          weekly_budget_usd: parseBudget(form.get("weeklyBudgetUsd")),
+          consecutive_failures_before_pause:
+            parseFormattedNumber(form.get("failureLimit")) ?? NaN,
+          daily_budget_usd: parseFormattedNumber(form.get("dailyBudgetUsd")),
+          weekly_budget_usd: parseFormattedNumber(form.get("weeklyBudgetUsd")),
           allow_over_budget: allowOverBudget,
         },
       });
@@ -104,14 +101,15 @@ export function SettingsForm({ config }: { config: Config }) {
               Failures before auto-pause
             </FieldLabel>
           </FieldContent>
-          <Input
+          <NumberInput
             className="w-36 shrink-0"
             density="compact"
             align="end"
             id="settings-failure-limit"
             name="failureLimit"
-            type="number"
-            min="1"
+            decimalScale={0}
+            allowNegative={false}
+            thousandSeparator=","
             required
             defaultValue={config.limits.consecutive_failures_before_pause}
           />
@@ -125,15 +123,16 @@ export function SettingsForm({ config }: { config: Config }) {
               Leave blank for unlimited daily spend.
             </FieldDescription>
           </FieldContent>
-          <Input
+          <NumberInput
             className="w-36 shrink-0"
             density="compact"
             align="end"
             id="settings-daily-budget"
             name="dailyBudgetUsd"
-            type="number"
-            min="0.01"
-            step="0.01"
+            prefix="$"
+            decimalScale={2}
+            allowNegative={false}
+            thousandSeparator=","
             placeholder="Unlimited"
             defaultValue={config.limits.daily_budget_usd ?? ""}
           />
@@ -147,15 +146,16 @@ export function SettingsForm({ config }: { config: Config }) {
               Rolling 7-day cap; alerts in Attention at 80%.
             </FieldDescription>
           </FieldContent>
-          <Input
+          <NumberInput
             className="w-36 shrink-0"
             density="compact"
             align="end"
             id="settings-weekly-budget"
             name="weeklyBudgetUsd"
-            type="number"
-            min="0.01"
-            step="0.01"
+            prefix="$"
+            decimalScale={2}
+            allowNegative={false}
+            thousandSeparator=","
             placeholder="Unlimited"
             defaultValue={config.limits.weekly_budget_usd ?? ""}
           />

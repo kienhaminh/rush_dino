@@ -10,6 +10,8 @@ import {
 } from "@/components/ui/card";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { NumberInput } from "@/components/ui/number-input";
+import { parseFormattedNumber } from "@/lib/numberFormat";
 import { Textarea } from "@/components/ui/textarea";
 import {
   AsyncContent,
@@ -186,7 +188,7 @@ export function AgentLoopsPanel({
       const prompt = String(form.get("prompt") ?? "").trim();
       const modelTier = String(form.get("modelTier") ?? "").trim();
       const presetCron = PRESET_CRON[preset];
-      const intervalRaw = Number(form.get("intervalSecs") ?? 300);
+      const intervalRaw = parseFormattedNumber(form.get("intervalSecs")) ?? 300;
       const cronRaw = presetCron ?? String(form.get("cronExpr") ?? "").trim();
       const isCron = preset !== "interval";
 
@@ -399,11 +401,12 @@ export function AgentLoopsPanel({
                     <FieldLabel htmlFor={`${formId}-interval`}>
                       Interval (seconds)
                     </FieldLabel>
-                    <Input
+                    <NumberInput
                       id={`${formId}-interval`}
                       name="intervalSecs"
-                      type="number"
-                      min={1}
+                      decimalScale={0}
+                      allowNegative={false}
+                      thousandSeparator=","
                       required
                       defaultValue={editingLoop?.intervalSecs ?? 300}
                     />

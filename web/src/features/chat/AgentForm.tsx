@@ -1,6 +1,7 @@
 import { useId, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { NumberInput } from "@/components/ui/number-input";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
@@ -214,23 +215,30 @@ function FormField({
         rows={3}
       />
     );
+  } else if (field.type === "number") {
+    control = (
+      <NumberInput
+        {...common}
+        placeholder={field.placeholder}
+        decimalScale={0}
+        allowNegative={field.min === undefined || field.min < 0}
+        thousandSeparator=","
+        value={
+          typeof value === "string" || typeof value === "number" ? value : ""
+        }
+        onValueChange={({ value: raw }) => onChange(raw)}
+      />
+    );
   } else {
     control = (
       <Input
         {...common}
         placeholder={field.placeholder}
-        type={
-          field.type === "number"
-            ? "number"
-            : field.type === "date"
-              ? "date"
-              : "text"
-        }
+        type={field.type === "date" ? "date" : "text"}
         value={
           typeof value === "string" || typeof value === "number" ? value : ""
         }
         onChange={(event) => onChange(event.target.value)}
-        step={field.type === "number" ? 1 : undefined}
         min={field.min}
         max={field.max}
         minLength={field.minLength}

@@ -113,11 +113,14 @@ const sidebarPages = new Set(["chat", "settings"]);
 export function WorkspaceLayout() {
   const location = useLocation();
   const page = (location.pathname.split("/")[1] || "chat").toLowerCase();
+  const isBuildSpace =
+    location.pathname === "/spaces/build" ||
+    location.pathname.startsWith("/spaces/build/");
   const hasSidebar = sidebarPages.has(page);
   return (
     <SidebarProvider
       layout="rail"
-      data-page={page}
+      data-page={isBuildSpace ? "build" : page}
       open={hasSidebar}
       onOpenChange={() => {}}
       style={

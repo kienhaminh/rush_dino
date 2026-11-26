@@ -73,6 +73,10 @@
   .workspace-rail-status[data-connection="offline"] {
     background: var(--destructive);
   }
+  [data-layout="rail"] [data-slot="sidebar-gap"],
+  [data-layout="rail"] [data-slot="sidebar-container"] {
+    transition: none;
+  }
   [data-layout="rail"] [data-slot="sidebar-container"] {
     left: var(--rail-width) !important;
   }
@@ -81,9 +85,6 @@
     [data-slot="sidebar-container"] {
     left: calc(var(--rail-width) - var(--sidebar-width)) !important;
     visibility: hidden;
-    transition:
-      left var(--motion-panel) ease-in,
-      visibility 0s var(--motion-panel);
   }
   /* Below the header strip, so the brand stays visible above it. The
      sidebar opens the content card: one card, one curved corner, a
@@ -161,16 +162,20 @@
   }
 }
 @media (min-width: 1024px) {
-  [data-layout="rail"][data-page="chat"] {
+  [data-layout="rail"][data-page="chat"],
+  [data-layout="rail"][data-page="build"] {
     --header-height: 8px;
   }
-  [data-layout="rail"][data-page="chat"] .workspace-rail {
+  [data-layout="rail"][data-page="chat"] .workspace-rail,
+  [data-layout="rail"][data-page="build"] .workspace-rail {
     padding-top: 8px;
   }
-  [data-layout="rail"][data-page="chat"] .quiet-header {
+  [data-layout="rail"][data-page="chat"] .quiet-header,
+  [data-layout="rail"][data-page="build"] .quiet-header {
     display: none;
   }
-  [data-layout="rail"][data-page="chat"] .workspace-card {
+  [data-layout="rail"][data-page="chat"] .workspace-card,
+  [data-layout="rail"][data-page="build"] .workspace-card {
     margin-top: 8px;
   }
 }

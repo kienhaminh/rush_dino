@@ -7,13 +7,13 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 
 const inputGroupVariants = cva(
-  "group/input-group relative flex h-7 w-full min-w-0 items-center rounded-lg bg-muted text-sm text-foreground shadow-control transition-shadow outline-none in-data-[slot=combobox-content]:focus-within:ring-0 in-data-[slot=combobox-content]:focus-within:inset-ring-0 has-[[data-slot=input-group-control]:disabled]:cursor-not-allowed has-[[data-slot=input-group-control]:disabled]:opacity-50 has-[[data-slot=input-group-control]:focus-visible]:inset-ring has-[[data-slot=input-group-control]:focus-visible]:inset-ring-signal has-[[data-slot=input-group-control]:focus-visible]:ring-3 has-[[data-slot=input-group-control]:focus-visible]:ring-signal/25 has-[[data-slot][aria-invalid=true]]:inset-ring has-[[data-slot][aria-invalid=true]]:inset-ring-destructive has-[[data-slot][aria-invalid=true]]:ring-3 has-[[data-slot][aria-invalid=true]]:ring-destructive/18 has-[>[data-align=block-end]]:h-auto has-[>[data-align=block-end]]:flex-col has-[>[data-align=block-start]]:h-auto has-[>[data-align=block-start]]:flex-col has-[>textarea]:h-auto has-[>[data-align=block-end]]:[&>input]:pt-3 has-[>[data-align=block-start]]:[&>input]:pb-3 has-[>[data-align=inline-end]]:[&>input]:pr-2 has-[>[data-align=inline-start]]:[&>input]:pl-2",
+  "group/input-group relative flex h-7 w-full min-w-0 items-center rounded-lg border border-border bg-background text-sm text-foreground transition-[border-color,box-shadow] outline-none hover:border-input in-data-[slot=combobox-content]:focus-within:ring-0 in-data-[slot=combobox-content]:focus-within:border-border has-[[data-slot=input-group-control]:disabled]:cursor-not-allowed has-[[data-slot=input-group-control]:disabled]:opacity-50 has-[[data-slot=input-group-control]:focus-visible]:border-signal has-[[data-slot=input-group-control]:focus-visible]:ring-3 has-[[data-slot=input-group-control]:focus-visible]:ring-signal/25 has-[[data-slot][aria-invalid=true]]:border-destructive has-[[data-slot][aria-invalid=true]]:ring-3 has-[[data-slot][aria-invalid=true]]:ring-destructive/18 has-[>[data-align=block-end]]:h-auto has-[>[data-align=block-end]]:flex-col has-[>[data-align=block-start]]:h-auto has-[>[data-align=block-start]]:flex-col has-[>textarea]:h-auto has-[>[data-align=block-end]]:[&>input]:pt-3 has-[>[data-align=block-start]]:[&>input]:pb-3 has-[>[data-align=inline-end]]:[&>input]:pr-2 has-[>[data-align=inline-start]]:[&>input]:pl-2",
   {
     variants: {
       variant: {
         default: "",
         composer:
-          "h-auto flex-col items-stretch gap-0 rounded-xl bg-card px-2.5 py-2 shadow-composer focus-within:inset-ring focus-within:inset-ring-signal focus-within:ring-3 focus-within:ring-signal/25",
+          "h-auto flex-col items-stretch gap-0 rounded-xl border-0 bg-card px-2.5 py-2 shadow-composer focus-within:inset-ring focus-within:inset-ring-signal focus-within:ring-3 focus-within:ring-signal/25",
       },
     },
     defaultVariants: {

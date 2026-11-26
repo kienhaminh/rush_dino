@@ -75,7 +75,42 @@ export function MetricsPage() {
         <PageHeading
           title="Metrics"
           subtitle="Usage, costs, and performance for the selected time range."
-        />
+        >
+          {tab === "epochs" ? (
+            <span className="metrics-muted">All history</span>
+          ) : (
+            <ToggleGroup
+              multiple={false}
+              value={[range]}
+              onValueChange={(v) => {
+                if (v[0]) setFilter("range", v[0]);
+              }}
+              size="sm"
+              variant="segmented"
+              spacing={0.5}
+              aria-label="Metrics time range"
+            >
+              {["24h", "7d", "30d"].map((r) => (
+                <ToggleGroupItem value={r} key={r} aria-label={`Last ${r}`}>
+                  {r}
+                </ToggleGroupItem>
+              ))}
+            </ToggleGroup>
+          )}
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            aria-label="Refresh metrics"
+            aria-busy={fetching}
+            onClick={refresh}
+          >
+            <QuietIcon
+              name="refresh"
+              size={16}
+              className={fetching ? "motion-safe:animate-spin" : undefined}
+            />
+          </Button>
+        </PageHeading>
       </div>
       <Tabs
         value={tab}
@@ -84,8 +119,8 @@ export function MetricsPage() {
         className="min-h-0 flex-1"
         aria-label="Metrics"
       >
-        <div className="metrics-bar">
-          {developerMode && (
+        {developerMode && (
+          <div className="metrics-bar">
             <div className="metrics-tabs">
               <TabsList aria-label="Metrics views" wrap>
                 {visibleTabs.map((t) => (
@@ -95,44 +130,8 @@ export function MetricsPage() {
                 ))}
               </TabsList>
             </div>
-          )}
-          <div className="metrics-bar-actions">
-            {tab === "epochs" ? (
-              <span className="metrics-muted">All history</span>
-            ) : (
-              <ToggleGroup
-                multiple={false}
-                value={[range]}
-                onValueChange={(v) => {
-                  if (v[0]) setFilter("range", v[0]);
-                }}
-                size="sm"
-                variant="segmented"
-                spacing={0.5}
-                aria-label="Metrics time range"
-              >
-                {["24h", "7d", "30d"].map((r) => (
-                  <ToggleGroupItem value={r} key={r} aria-label={`Last ${r}`}>
-                    {r}
-                  </ToggleGroupItem>
-                ))}
-              </ToggleGroup>
-            )}
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              aria-label="Refresh metrics"
-              aria-busy={fetching}
-              onClick={refresh}
-            >
-              <QuietIcon
-                name="refresh"
-                size={16}
-                className={fetching ? "motion-safe:animate-spin" : undefined}
-              />
-            </Button>
           </div>
-        </div>
+        )}
         <ScrollArea
           className="min-h-0 flex-1 overflow-hidden"
           viewportProps={{

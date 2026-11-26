@@ -21,7 +21,7 @@ import { AppearanceControl } from "./AppearanceControl";
 import { DeveloperModeControl } from "./DeveloperModeControl";
 import { useDeveloperMode } from "./developerMode";
 import { SecuritySettings } from "./SecuritySettings";
-import { IdentitySettings } from "./IdentitySettings";
+import { LocalClisSection } from "./LocalClisSection";
 import { OpenRouterSection } from "./OpenRouterSection";
 import { VercelFreeModels } from "./FreeModels";
 import "./settings.css";
@@ -280,9 +280,7 @@ export function SettingsPage() {
                   </div>
                 )}
               </SettingsGroup>
-              <SettingsGroup title="Primary Bot (Dino)">
-                <IdentitySettings />
-              </SettingsGroup>
+              <LocalClisSection />
               <SettingsGroup title="Appearance">
                 <div className="settings-row settings-appearance-row">
                   <div className="settings-row-content">

@@ -1,6 +1,7 @@
 // Provider marks; neutral ones are black and invert in dark appearance.
 const providerLogos: Record<string, { src: string; neutral?: boolean }> = {
   anthropic: { src: "/providers/claude-color.svg" },
+  antigravity: { src: "/providers/antigravity.svg", neutral: true },
   openai: { src: "/providers/openai.svg", neutral: true },
   opencode: { src: "/providers/opencode.svg", neutral: true },
   openrouter: { src: "/providers/openrouter.svg", neutral: true },
