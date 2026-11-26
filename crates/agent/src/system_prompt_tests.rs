@@ -5,7 +5,12 @@ use super::*;
 fn make_params() -> SystemPromptParams {
     SystemPromptParams {
         agent_prompt: "You are Dino.".to_owned(),
+        agent_temperament: None,
         agent_rules: Some("Follow peer rules.".to_owned()),
+        agent_owns: None,
+        agent_anti_jobs: None,
+        agent_oversight: None,
+        agent_proof_requirements: None,
         tool_defs: vec![ToolDefinition {
             name: "web_search".to_owned(),
             description: "Search the web".to_owned(),

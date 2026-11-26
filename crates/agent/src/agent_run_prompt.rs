@@ -9,6 +9,7 @@ use crate::agent_manager::OversightLevel;
 
 pub(crate) struct TeammateContract<'a> {
     pub system_prompt: &'a str,
+    pub temperament: Option<&'a str>,
     pub rules: Option<&'a str>,
     pub owns: Option<&'a str>,
     pub anti_jobs: Option<&'a str>,
@@ -40,6 +41,9 @@ pub(crate) fn agent_run_messages(
     let base_prompt = contract.system_prompt.trim();
     if !base_prompt.is_empty() {
         contract_sections.push(base_prompt.to_owned());
+    }
+    if let Some(temperament) = contract.temperament.map(str::trim).filter(|s| !s.is_empty()) {
+        contract_sections.push(format!("## Temperament\n{temperament}"));
     }
     if let Some(rules) = contract.rules.map(str::trim).filter(|s| !s.is_empty()) {
         contract_sections.push(format!("## Rules & Permissions\n{rules}"));

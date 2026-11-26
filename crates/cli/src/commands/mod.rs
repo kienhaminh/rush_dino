@@ -1,4 +1,5 @@
 pub mod agents;
+pub mod build;
 pub mod capabilities;
 pub mod config;
 pub mod configure;
@@ -20,6 +21,7 @@ pub mod spaces;
 pub mod start;
 pub mod status;
 pub mod stop;
+pub mod tasks;
 pub mod uninstall;
 pub mod upgrade;
 

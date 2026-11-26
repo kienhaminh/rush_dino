@@ -153,6 +153,11 @@ fn collect_md(dir: &Path, files: &mut Vec<std::path::PathBuf>) {
     for entry in entries.flatten() {
         let path = entry.path();
         if path.is_dir() {
+            if path.file_name().and_then(|ext| ext.to_str()) == Some("agents")
+                && dir.file_name().and_then(|ext| ext.to_str()) == Some("memory")
+            {
+                continue;
+            }
             collect_md(&path, files);
         } else if path.extension().and_then(|ext| ext.to_str()) == Some("md") {
             files.push(path);

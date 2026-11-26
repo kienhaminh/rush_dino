@@ -5,7 +5,7 @@ description: "Planned: the first Space, a songwriting teammate whose melody and 
 
 `music` is the first Space. The operator asks Main for a song; Main delegates to a songwriting teammate, which composes a melody and its lyrics in Vietnamese or English and checks them before it answers.
 
-<Info>**Status:** Not built. It follows the Space contract, the `/api/spaces` list route and the `[spaces]` switch, none of which is built either. Open questions are listed under the rule below.</Info>
+<Info>**Status:** Not built. The Space contract (`crates/space`), `/api/spaces` routes, and `[spaces]` switch are built; only `music` itself is not built. Open questions are listed under the rule below.</Info>
 
 ## How a song is written
 
@@ -25,7 +25,7 @@ flowchart LR
 
 ### Songs and checks
 
-Decided, not built. It is built after the Space contract of [The Space contract](spaces.md#the-contract).
+Decided, not built. It builds on the Space contract (`crates/space`), `/api/spaces`, and `[spaces]` switch described in [The Space contract](spaces.md#the-contract).
 
 - **What it does.** A songwriting teammate composes a melody and its lyrics, in Vietnamese or English. The operator asks Main; Main delegates to the teammate.
 - **A song is one voice.** It has a key, a meter, a tempo, one line of notes, lyrics attached note by note, and named sections such as verse and chorus. It has no chords and no second part.

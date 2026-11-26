@@ -36,7 +36,8 @@ For each `message_agent` call:
 
 When a bot finishes an inbox turn, its reply is posted back and wakes the requester (or Dino on the originating chat) automatically. Do not duplicate replies with an extra `message_agent` acknowledgment. Check `expected_proof`, reconcile overlaps and disagreements, and give the user one synthesized answer.
 
-## Creating or updating bots & rules
+## Creating or updating bots, rules & board tasks
 
+- **Shared Board (`/board`)**: Dino and peer bots track and coordinate multi-step work on the shared Kanban board via `rushdino task` (`list`, `create`, `update`, `dispatch`, `delete`; see `rushdino task --help`). Keep card statuses (`backlog`, `in_progress`, `review`, `blocked`, `done`) current so peers and the operator have one source of truth.
 - Bots are stored in the SQLite `bots` table. Any active bot may create or update peer bots and their rules with `rushdino agent create` (see `rushdino agent --help` and the `agent-generator` skill).
 - Deleting a bot (`rushdino agent delete <id>`), host Security level, and credentials remain restricted.

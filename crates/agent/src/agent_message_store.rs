@@ -56,6 +56,7 @@ pub struct AgentMessage {
     pub mission_id: Option<String>,
     pub root_chat_conversation_id: Option<String>,
     pub root_run_id: Option<String>,
+    pub loop_id: Option<String>,
     pub kind: String,
     pub expected_proof: Option<String>,
     pub boundaries: Option<String>,
@@ -83,6 +84,7 @@ pub struct SendMessageOptions {
     pub mission_id: Option<String>,
     pub root_chat_conversation_id: Option<String>,
     pub root_run_id: Option<String>,
+    pub loop_id: Option<String>,
     pub kind: Option<String>,
     pub expected_proof: Option<String>,
     pub boundaries: Option<String>,
@@ -153,7 +155,7 @@ pub(crate) fn inbox_conversation_id(agent_name: &str, queue_key: &str) -> String
 const SELECT_COLUMNS: &str = "id, from_agent, to_agent, content, read, created_at, state, \
     reply_to_message_id, failure_reason, permission_policy, permission_task, \
     assignment_tier, assignment_profile_id, assignment_model, \
-    mission_id, root_chat_conversation_id, root_run_id, kind, \
+    mission_id, root_chat_conversation_id, root_run_id, loop_id, kind, \
     expected_proof, boundaries, oversight_override, artifact_refs_json, \
     hop_count, permission_verified";
 
@@ -208,6 +210,7 @@ impl AgentMessageStore {
             mission_id: row.try_get("mission_id")?,
             root_chat_conversation_id: row.try_get("root_chat_conversation_id")?,
             root_run_id: row.try_get("root_run_id")?,
+            loop_id: row.try_get("loop_id")?,
             kind: row.try_get("kind")?,
             expected_proof: row.try_get("expected_proof")?,
             boundaries: row.try_get("boundaries")?,
@@ -244,6 +247,7 @@ impl AgentMessageStore {
         .await
     }
 
+    #[cfg(test)]
     pub(crate) async fn send_assignment(
         &self,
         from: &str,
@@ -359,15 +363,16 @@ impl AgentMessageStore {
         let assignment_tier = opts.assignment_tier;
         let assignment_profile_id = opts.assignment_profile_id;
         let assignment_model = opts.assignment_model;
+        let loop_id = opts.loop_id;
 
         sqlx::query(
             "INSERT INTO agent_messages \
              (id, from_agent, to_agent, content, read, created_at, state, reply_to_message_id, \
               failure_reason, queue_key, permission_policy, permission_task, assignment_tier, \
               assignment_profile_id, assignment_model, mission_id, root_chat_conversation_id, \
-              root_run_id, kind, expected_proof, boundaries, oversight_override, artifact_refs_json, \
+              root_run_id, loop_id, kind, expected_proof, boundaries, oversight_override, artifact_refs_json, \
               hop_count, permission_verified) \
-             VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6, ?7, NULL, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)",
+             VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6, ?7, NULL, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)",
         )
         .bind(&id)
         .bind(&opts.from)
@@ -385,6 +390,7 @@ impl AgentMessageStore {
         .bind(&mission_id)
         .bind(&root_chat_conversation_id)
         .bind(&root_run_id)
+        .bind(&loop_id)
         .bind(&kind)
         .bind(&opts.expected_proof)
         .bind(&opts.boundaries)
@@ -415,6 +421,7 @@ impl AgentMessageStore {
             mission_id,
             root_chat_conversation_id,
             root_run_id,
+            loop_id,
             kind,
             expected_proof: opts.expected_proof,
             boundaries: opts.boundaries,
@@ -482,12 +489,31 @@ impl AgentMessageStore {
         state: Option<AgentMessageState>,
         since: Option<&str>,
     ) -> Result<Vec<AgentMessage>> {
+        self.list_page_filtered(limit, before, agent, state, since, None, None, None)
+            .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn list_page_filtered(
+        &self,
+        limit: i64,
+        before: Option<(&str, &str)>,
+        agent: Option<&str>,
+        state: Option<AgentMessageState>,
+        since: Option<&str>,
+        until: Option<&str>,
+        kind: Option<&str>,
+        mission_id: Option<&str>,
+    ) -> Result<Vec<AgentMessage>> {
         let sql = format!(
             "SELECT {SELECT_COLUMNS} FROM agent_messages \
              WHERE (?1 IS NULL OR created_at < ?1 OR (created_at = ?1 AND id < ?2)) \
                AND (?3 IS NULL OR from_agent = ?3 OR to_agent = ?3) \
                AND (?4 IS NULL OR state = ?4) \
                AND (?6 IS NULL OR created_at >= ?6) \
+               AND (?7 IS NULL OR created_at < ?7) \
+               AND (?8 IS NULL OR kind = ?8) \
+               AND (?9 IS NULL OR mission_id = ?9) \
              ORDER BY created_at DESC, id DESC LIMIT ?5"
         );
         let rows = sqlx::query(&sql)
@@ -497,9 +523,32 @@ impl AgentMessageStore {
             .bind(state.map(AgentMessageState::as_str))
             .bind(limit)
             .bind(since)
+            .bind(until)
+            .bind(kind)
+            .bind(mission_id)
             .fetch_all(self.pool.as_ref())
             .await?;
 
+        rows.into_iter().map(Self::map_row).collect()
+    }
+
+    pub async fn list_for_chat_or_mission(
+        &self,
+        conversation_id: &str,
+        mission_id: &str,
+        limit: i64,
+    ) -> Result<Vec<AgentMessage>> {
+        let sql = format!(
+            "SELECT {SELECT_COLUMNS} FROM agent_messages \
+             WHERE mission_id = ?1 OR root_chat_conversation_id = ?2 \
+             ORDER BY created_at ASC, id ASC LIMIT ?3"
+        );
+        let rows = sqlx::query(&sql)
+            .bind(mission_id)
+            .bind(conversation_id)
+            .bind(limit)
+            .fetch_all(self.pool.as_ref())
+            .await?;
         rows.into_iter().map(Self::map_row).collect()
     }
 

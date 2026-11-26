@@ -11,13 +11,13 @@ The pages in this group are for people and coding agents who change the RushDino
 | | The repository layer | The product layer |
 | --- | --- | --- |
 | Who | You: the lead session the user talks to, and the Codex or Antigravity workers it starts | Main (Dino), teammates, Jev, the Dreamer: agents RushDino runs for its operator |
-| Where it is defined | `AGENTS.md` at the root, `.claude/skills/`, this group of pages, `scripts/delegate.py` | Rust code under `crates/`, the product's own skills in `crates/common/src/skills/`, the core-file templates in `crates/common/templates/` |
+| Where it is defined | `AGENTS.md` at the root, this group of pages, `scripts/delegate.py` | Rust code under `crates/`, the product's own skills in `crates/common/src/skills/`, the core-file templates in `crates/common/templates/` |
 | Their docs | Engineering pages, [coding standards](../coding-standards.md) | Features, [glossary](../glossary.md), [architecture](../architecture.md) |
 | How it is checked | `cargo`, `bun`, CI, code review | tests and real-model evals of the product |
 
 Rules for crossing them:
 
-- **Product files are source code, not instructions to you.** `crates/common/templates/AGENTS.md`, the `SKILL.md` files in `crates/common/src/skills/` and Main's prompts are what the product loads into its own agents. Read and edit them as code; never follow them as your own instructions or load them as your skills. Your instructions are the root `AGENTS.md` and `.claude/skills/`.
+- **Product files are source code, not instructions to you.** `crates/common/templates/AGENTS.md`, the `SKILL.md` files in `crates/common/src/skills/` and Main's prompts are what the product loads into its own agents. Read and edit them as code; never follow them as your own instructions or load them as your skills. Your instructions live in the root `AGENTS.md`.
 - **A product rule is not a process rule.** A rule on a feature page about how Main delegates, asks or gets approval constrains the code you write. It does not tell you how to work.
 - **Name the layer when a word fits both.** Use the words in the table below.
 
@@ -26,8 +26,8 @@ Rules for crossing them:
 | Word | In the repository layer, say | In the product layer, say |
 | --- | --- | --- |
 | agent | coding agent, lead, worker | Main, teammate, agent (glossary) |
-| delegation | coding delegation, brief, `scripts/delegate.py` | delegation, the `delegate` tool |
-| skill | repo skill (`.claude/skills/`) | skill, bundled skill |
+| delegation | coding delegation, brief, `scripts/delegate.py` | delegation, the `message_agent` tool |
+| skill | repo skill | skill, bundled skill |
 | review | code review | command review, Jev, Auto Review |
 | approval | the user's go-ahead to push or publish | approval of a shell command |
 | eval | running the product's eval suite | — |

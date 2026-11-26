@@ -12,12 +12,18 @@ const DEFAULT_LIMIT: u32 = 50;
 const MAX_LIMIT: u32 = 100;
 
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct TeamActivityQuery {
     limit: Option<u32>,
     before: Option<String>,
     agent: Option<String>,
     state: Option<String>,
     since: Option<String>,
+    until: Option<String>,
+    date: Option<String>,
+    tz_offset_mins: Option<i64>,
+    kind: Option<String>,
+    mission_id: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -59,8 +65,7 @@ fn parse_state(value: Option<&str>) -> Result<Option<AgentMessageState>> {
     }
 }
 
-/// Stored times are UTC RFC 3339 text, so `since` is normalized to compare as text.
-fn parse_since(value: Option<&str>) -> Result<Option<String>> {
+fn parse_time(value: Option<&str>, label: &str) -> Result<Option<String>> {
     value
         .map(|value| {
             chrono::DateTime::parse_from_rfc3339(value)
@@ -68,9 +73,33 @@ fn parse_since(value: Option<&str>) -> Result<Option<String>> {
                     at.with_timezone(&chrono::Utc)
                         .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
                 })
-                .map_err(|_| invalid_query("since must be an RFC 3339 time"))
+                .map_err(|_| invalid_query(&format!("{label} must be an RFC 3339 time")))
         })
         .transpose()
+}
+
+fn parse_date_bounds(
+    date: Option<&str>,
+    tz_offset_mins: Option<i64>,
+) -> Result<Option<(String, String)>> {
+    let Some(raw) = date.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    let naive = chrono::NaiveDate::parse_from_str(raw, "%Y-%m-%d")
+        .map_err(|_| invalid_query("date must be formatted as YYYY-MM-DD"))?;
+    let start_naive = naive
+        .and_hms_opt(0, 0, 0)
+        .ok_or_else(|| invalid_query("invalid date"))?;
+    let offset = tz_offset_mins
+        .unwrap_or(0)
+        .clamp(-840, 840);
+    // JS getTimezoneOffset() returns minutes behind UTC (e.g. Tokyo UTC+9 is -540).
+    let start_utc = start_naive.and_utc() + chrono::Duration::minutes(offset);
+    let end_utc = start_utc + chrono::Duration::days(1);
+    Ok(Some((
+        start_utc.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+        end_utc.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+    )))
 }
 
 fn decode_cursor(value: &str) -> Result<TeamActivityCursor> {
@@ -119,7 +148,23 @@ pub(crate) async fn list_team_activity(
         return Err(invalid_query("agent must not be empty"));
     }
     let state_filter = parse_state(query.state.as_deref())?;
-    let since = parse_since(query.since.as_deref())?;
+    let date_bounds = parse_date_bounds(query.date.as_deref(), query.tz_offset_mins)?;
+    let explicit_since = parse_time(query.since.as_deref(), "since")?;
+    let explicit_until = parse_time(query.until.as_deref(), "until")?;
+    let (since, until) = match date_bounds {
+        Some((day_start, day_end)) => (Some(day_start), Some(day_end)),
+        None => (explicit_since, explicit_until),
+    };
+    let kind_filter = query
+        .kind
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let mission_filter = query
+        .mission_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
     let cursor = query.before.as_deref().map(decode_cursor).transpose()?;
     let before = cursor
         .as_ref()
@@ -127,23 +172,29 @@ pub(crate) async fn list_team_activity(
     let mut items = match state.engine_opt() {
         Some(engine) => {
             engine
-                .list_team_activity_messages(
+                .list_team_activity_messages_filtered(
                     i64::from(limit) + 1,
                     before,
                     query.agent.as_deref(),
                     state_filter,
                     since.as_deref(),
+                    until.as_deref(),
+                    kind_filter,
+                    mission_filter,
                 )
                 .await?
         }
         None => {
             AgentMessageStore::new(state.pool())
-                .list_page(
+                .list_page_filtered(
                     i64::from(limit) + 1,
                     before,
                     query.agent.as_deref(),
                     state_filter,
                     since.as_deref(),
+                    until.as_deref(),
+                    kind_filter,
+                    mission_filter,
                 )
                 .await?
         }

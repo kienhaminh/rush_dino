@@ -1,6 +1,6 @@
 import type { MemoryFile, SkillRecord } from "./api";
 
-export const brainTabs = ["memory", "skills"] as const;
+export const brainTabs = ["memory", "pins", "dreams", "skills"] as const;
 export type BrainTab = (typeof brainTabs)[number];
 
 export function brainTab(value: string | undefined): BrainTab | null {

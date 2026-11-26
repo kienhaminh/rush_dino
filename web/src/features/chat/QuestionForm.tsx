@@ -32,7 +32,13 @@ export function QuestionForm({
           ? request.payload.approval?.command
           : undefined,
       ),
-    onSuccess: () => client.invalidateQueries({ queryKey: conversationKey }),
+    onSuccess: async () => {
+      await Promise.all([
+        client.invalidateQueries({ queryKey: conversationKey }),
+        client.invalidateQueries({ queryKey: ["input-requests"] }),
+        client.invalidateQueries({ queryKey: ["agents"] }),
+      ]);
+    },
   });
   return (
     <QuestionCard

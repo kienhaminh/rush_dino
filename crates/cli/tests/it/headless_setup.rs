@@ -9,7 +9,6 @@
 //! - a profile is written without being selected for chat, so nothing runs;
 //! - an API key lands in `config.toml` instead of `credentials.toml`;
 //! - `configure` without a terminal hangs on a prompt instead of failing;
-//! - retired model-routing flags remain accepted;
 //! - saving a TypeSafe key requires a provider or changes the chat model.
 use std::{
     io::Write,
@@ -143,15 +142,6 @@ fn cli_sets_up_a_headless_server() {
         Some("sk-headless-e2e\n"),
     );
     assert!(output.status.success(), "{output:?}");
-    for selection in ["auto", "manual"] {
-        let output = step(&["configure", "--model-selection", selection], None);
-        assert_eq!(output.status.code(), Some(2), "{output:?}");
-        assert!(
-            String::from_utf8_lossy(&output.stderr)
-                .contains("unexpected argument '--model-selection'"),
-            "{output:?}"
-        );
-    }
 
     let output = step(&["configure", "--typesafe-key", "ts-headless-e2e"], None);
     assert!(output.status.success(), "{output:?}");

@@ -104,18 +104,6 @@ async fn send_json(
 }
 
 #[tokio::test]
-async fn fresh_home_starts_with_main_alone() {
-    let home = std::env::temp_dir().join(format!("rushdino-empty-it-{}", uuid::Uuid::new_v4()));
-    let (app, _state) = create_test_app(&home).await;
-
-    let (status, agents) = send_json(&app, Method::GET, "/api/agents", None).await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(agents["items"].as_array().unwrap().len(), 0);
-
-    let _ = std::fs::remove_dir_all(&home);
-}
-
-#[tokio::test]
 async fn live_roster_and_progress_derive_all_six_working_moods() {
     let home = std::env::temp_dir().join(format!("rushdino-moods-it-{}", uuid::Uuid::new_v4()));
     let (app, state) = create_test_app(&home).await;
@@ -511,6 +499,9 @@ async fn disconnected_provider_allows_read_routes() {
             proof_requirements: None,
             space_owner: None,
             sandbox_policy: None,
+            avatar: None,
+            profile_id: None,
+            effort: None,
         })
         .await
         .expect("save offline bot");
@@ -558,6 +549,212 @@ async fn disconnected_provider_allows_read_routes() {
     let (install_status, _) =
         send_json(&app, Method::POST, "/api/agents/catalog/scout/install", None).await;
     assert_eq!(install_status, StatusCode::NOT_FOUND);
+
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[tokio::test]
+async fn attention_inbox_and_budget_config_patch_work_end_to_end() {
+    let home = std::env::temp_dir().join(format!(
+        "rushdino-attention-budget-{}",
+        uuid::Uuid::new_v4()
+    ));
+    let (app, state) = create_test_app(&home).await;
+
+    // Seed a paused bot, a blocker message, and a daily spend budget alert.
+    let auto_pause = state.runtime.safety().auto_pause.clone();
+    auto_pause.set_threshold(1);
+    auto_pause
+        .record_failure(ItemKind::Agent, "scout", "run-1")
+        .await
+        .unwrap();
+
+    sqlx::query(
+        "INSERT INTO agent_messages (id, from_agent, to_agent, content, kind, state, created_at) \
+         VALUES ('msg-blk-1', 'scout', 'main', 'Missing API token', 'blocker', 'pending', ?1)",
+    )
+    .bind(chrono::Utc::now().to_rfc3339())
+    .execute(state.pool().as_ref())
+    .await
+    .unwrap();
+
+    sqlx::query(
+        "INSERT INTO service_usage (service, operation, estimated_cost_usd, created_at) \
+         VALUES ('brave', 'search', 0.90, ?1)",
+    )
+    .bind(chrono::Utc::now().to_rfc3339())
+    .execute(state.pool().as_ref())
+    .await
+    .unwrap();
+
+    // Negative budget must be rejected.
+    let (bad_status, _bad) = send_json(
+        &app,
+        Method::PATCH,
+        "/api/config",
+        Some(json!({ "limits": { "daily_budget_usd": -1.0 } })),
+    )
+    .await;
+    assert_eq!(bad_status, StatusCode::BAD_REQUEST);
+
+    // Valid daily/weekly spend budget updates live Safety config.
+    let (patch_status, patched) = send_json(
+        &app,
+        Method::PATCH,
+        "/api/config",
+        Some(json!({
+            "limits": {
+                "daily_budget_usd": 1.0,
+                "weekly_budget_usd": 5.0,
+                "allow_over_budget": true
+            }
+        })),
+    )
+    .await;
+    assert_eq!(patch_status, StatusCode::OK, "{patched}");
+    assert_eq!(patched["limits"]["daily_budget_usd"], 1.0);
+    assert_eq!(patched["limits"]["weekly_budget_usd"], 5.0);
+    assert_eq!(patched["limits"]["allow_over_budget"], true);
+
+    let (att_status, att_body) = send_json(&app, Method::GET, "/api/attention", None).await;
+    assert_eq!(att_status, StatusCode::OK, "{att_body}");
+    assert_eq!(att_body["summary"]["paused"], 1);
+    assert_eq!(att_body["summary"]["blockers"], 1);
+    assert_eq!(att_body["summary"]["budgetAlerts"], 1);
+    assert!(att_body["budget"]["warning"].as_bool().unwrap());
+
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[tokio::test]
+async fn kanban_board_tasks_crud_and_dispatch_work_end_to_end() {
+    let home = std::env::temp_dir().join(format!(
+        "rushdino-board-tasks-{}",
+        uuid::Uuid::new_v4()
+    ));
+    let (app, state) = create_test_app(&home).await;
+
+    let (create_status, created) = send_json(
+        &app,
+        Method::POST,
+        "/api/tasks",
+        Some(json!({
+            "title": "Verify release notes",
+            "description": "Summarize latest commits",
+            "priority": "high",
+            "assignedAgent": "main",
+            "labels": ["docs"]
+        })),
+    )
+    .await;
+    assert_eq!(create_status, StatusCode::OK, "{created}");
+    let task_id = created["id"].as_str().unwrap().to_owned();
+    assert_eq!(created["status"], "backlog");
+    assert_eq!(created["assignedAgent"], "main");
+
+    let (list_status, listed) = send_json(&app, Method::GET, "/api/tasks", None).await;
+    assert_eq!(list_status, StatusCode::OK, "{listed}");
+    assert_eq!(listed["items"].as_array().unwrap().len(), 1);
+
+    let (patch_status, patched) = send_json(
+        &app,
+        Method::PATCH,
+        &format!("/api/tasks/{task_id}"),
+        Some(json!({ "status": "review" })),
+    )
+    .await;
+    assert_eq!(patch_status, StatusCode::OK, "{patched}");
+    assert_eq!(patched["status"], "review");
+
+    let (disp_status, dispatched) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/tasks/{task_id}/dispatch"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(disp_status, StatusCode::OK, "{dispatched}");
+    assert_eq!(dispatched["task"]["status"], "in_progress");
+    assert!(dispatched["messageId"].as_str().is_some());
+
+    let msg_count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM agent_messages WHERE id = ?1")
+            .bind(dispatched["messageId"].as_str().unwrap())
+            .fetch_one(state.pool().as_ref())
+            .await
+            .unwrap();
+    assert_eq!(msg_count, 1);
+
+    let (del_status, deleted) = send_json(
+        &app,
+        Method::DELETE,
+        &format!("/api/tasks/{task_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(del_status, StatusCode::OK, "{deleted}");
+    assert_eq!(deleted["deleted"], true);
+
+    // Peer bots can manage board tasks via caller token (Agent routes) and record createdBy.
+    let token = crate::support::caller_token(
+        &state,
+        rushdino_agent::caller::Caller {
+            actor: "scout".to_owned(),
+            conversation: Some("inbox-scout@desktop".to_owned()),
+            run: Some("run-board-1".to_owned()),
+            workspace: Some(home.to_string_lossy().into_owned()),
+            depth: 1,
+            ..Default::default()
+        },
+    );
+    let send_as_bot = |method: Method, uri: &str, body: Option<Value>| {
+        let app = app.clone();
+        let uri = uri.to_owned();
+        let token = token.secret().to_owned();
+        async move {
+            let response = app
+                .oneshot(
+                    Request::builder()
+                        .method(method)
+                        .uri(uri)
+                        .header("content-type", "application/json")
+                        .header(rushdino_agent::caller_tokens::CALLER_TOKEN_HEADER, token)
+                        .body(body.map_or_else(Body::empty, |b| Body::from(b.to_string())))
+                        .expect("build bot request"),
+                )
+                .await
+                .expect("send bot request");
+            let status = response.status();
+            let payload = to_bytes(response.into_body(), usize::MAX)
+                .await
+                .expect("read bot response body");
+            (
+                status,
+                serde_json::from_slice(&payload)
+                    .unwrap_or_else(|_| json!({ "raw": String::from_utf8_lossy(&payload) })),
+            )
+        }
+    };
+    let (bot_status, bot_created) = send_as_bot(
+        Method::POST,
+        "/api/tasks",
+        Some(json!({ "title": "Peer bot self-created task", "assignedAgent": "main" })),
+    )
+    .await;
+    assert_eq!(bot_status, StatusCode::OK, "{bot_created}");
+    assert_eq!(bot_created["createdBy"], "scout");
+    let bot_task_id = bot_created["id"].as_str().unwrap().to_owned();
+    let (bot_patch_status, bot_patched) = send_as_bot(
+        Method::PATCH,
+        &format!("/api/tasks/{bot_task_id}"),
+        Some(json!({ "status": "done" })),
+    )
+    .await;
+    assert_eq!(bot_patch_status, StatusCode::OK, "{bot_patched}");
+    assert_eq!(bot_patched["status"], "done");
+    let (bot_del_status, _) =
+        send_as_bot(Method::DELETE, &format!("/api/tasks/{bot_task_id}"), None).await;
+    assert_eq!(bot_del_status, StatusCode::OK);
 
     let _ = std::fs::remove_dir_all(&home);
 }

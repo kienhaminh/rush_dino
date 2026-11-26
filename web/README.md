@@ -13,12 +13,7 @@ origin-scoped localStorage. HTTP API calls explicitly send `x-rushdino-session`;
 dictation uses a credential WebSocket subprotocol consumed at the web boundary.
 Cookies never authenticate. Sessions last 30 days and survive gateway/backend
 restarts with the same API secret and browser origin. Rotating the API secret
-ends existing sessions. Upgrading from cookie-based sessions requires opening a
-new launch link. The new credential version and signing domain invalidate all
-legacy cookie tokens, even if replayed as an explicit header or WebSocket
-subprotocol with the unchanged API secret. Old cookies may remain in the browser,
-but no longer carry authority.
-Workspace routes use
+ends existing sessions. Workspace routes use
 `/chat` and `/settings?section=providers`. Old `/#/…` links are upgraded on entry;
 both the gateway and embedded web server support direct entry and refresh at workspace paths.
 

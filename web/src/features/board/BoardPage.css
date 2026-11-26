@@ -1,0 +1,28 @@
+.board-scroll {
+  overflow-x: auto;
+}
+
+.board-columns {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(185px, 1fr));
+  align-items: start;
+}
+
+.board-column {
+  min-height: 24rem;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--muted) 38%, transparent);
+}
+
+.board-column[data-drag-over="true"] {
+  border-color: var(--ring);
+  background: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+.board-card {
+  cursor: pointer;
+}
+
+.board-card:hover {
+  border-color: var(--ring);
+}

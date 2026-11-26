@@ -78,6 +78,9 @@ export type Config = {
   log_level: string;
   limits: {
     consecutive_failures_before_pause: number;
+    daily_budget_usd?: number | null;
+    weekly_budget_usd?: number | null;
+    allow_over_budget?: boolean;
   };
   host: string;
   port: number;

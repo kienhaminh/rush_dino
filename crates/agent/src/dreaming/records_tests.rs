@@ -77,6 +77,7 @@ async fn agent_guidance_reaches_only_its_agent_and_is_frozen_in_the_epoch() {
                 system_prompt: "base".to_owned(),
                 tools: None,
                 rules: None,
+                temperament: None,
                 owns: None,
                 anti_jobs: None,
                 oversight: None,

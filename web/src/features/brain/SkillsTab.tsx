@@ -142,19 +142,27 @@ function SkillEditor({
 }) {
   const client = useQueryClient();
   const descriptionId = useId();
+  const toolsId = useId();
   const [description, setDescription] = useState(skill.description);
+  const [toolsText, setToolsText] = useState(skill.tools.join(", "));
   const [instructions, setInstructions] = useState(skill.instructions);
   const [deleting, setDeleting] = useState(false);
   const editable = !skill.isBuiltIn;
+  const parsedTools = toolsText
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
   const dirty =
-    description !== skill.description || instructions !== skill.instructions;
+    description !== skill.description ||
+    instructions !== skill.instructions ||
+    parsedTools.join(",") !== skill.tools.join(",");
   const save = useMutation({
     mutationFn: () =>
       skillsApi.save({
         name: skill.name,
         description,
         instructions,
-        tools: skill.tools,
+        tools: parsedTools,
       }),
     // The response omits who uses the skill; refetch the list.
     onSuccess: () => client.invalidateQueries({ queryKey: brainKeys.skills }),
@@ -252,6 +260,21 @@ function SkillEditor({
                 onChange={(event) => setDescription(event.target.value)}
               />
             </Field>
+            <Field>
+              <FieldLabel htmlFor={toolsId}>Tools</FieldLabel>
+              <Input
+                id={toolsId}
+                value={toolsText}
+                placeholder="bash, web_search"
+                readOnly={!editable}
+                disabled={save.isPending}
+                onChange={(event) => setToolsText(event.target.value)}
+              />
+              <FieldDescription>
+                Comma-separated tool names allowed when this skill runs (empty =
+                any).
+              </FieldDescription>
+            </Field>
           </FieldGroup>
           <Textarea
             variant="code"
@@ -291,9 +314,11 @@ function NewSkill({
   const formId = useId();
   const nameId = useId();
   const descriptionId = useId();
+  const toolsId = useId();
   const client = useQueryClient();
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
+  const [toolsText, setToolsText] = useState("");
   const trimmed = name.trim();
   const clash = taken.includes(trimmed);
   const named = validSkillName(trimmed);
@@ -304,7 +329,10 @@ function NewSkill({
         name: trimmed,
         description: description.trim(),
         instructions: "",
-        tools: [],
+        tools: toolsText
+          .split(",")
+          .map((item) => item.trim())
+          .filter(Boolean),
       }),
     onSuccess: async () => {
       await client.invalidateQueries({ queryKey: brainKeys.skills });
@@ -365,6 +393,15 @@ function NewSkill({
               placeholder="When the skill applies, in one sentence"
               value={description}
               onChange={(event) => setDescription(event.target.value)}
+            />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor={toolsId}>Tools (optional)</FieldLabel>
+            <Input
+              id={toolsId}
+              placeholder="bash, web_search"
+              value={toolsText}
+              onChange={(event) => setToolsText(event.target.value)}
             />
           </Field>
         </FieldGroup>

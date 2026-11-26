@@ -77,7 +77,12 @@ pub struct AgentEntry {
 #[derive(Clone)]
 pub struct SystemPromptParams {
     pub agent_prompt: String,
+    pub agent_temperament: Option<String>,
     pub agent_rules: Option<String>,
+    pub agent_owns: Option<String>,
+    pub agent_anti_jobs: Option<String>,
+    pub agent_oversight: Option<String>,
+    pub agent_proof_requirements: Option<String>,
     pub tool_defs: Vec<ToolDefinition>,
     pub skills: Vec<SkillEntry>,
     pub agents: Vec<AgentEntry>,
@@ -228,6 +233,16 @@ pub fn build_prompt_layers(params: SystemPromptParams) -> PromptLayers {
         l2_lines.push(agent_prompt.to_owned());
         l2_lines.push(String::new());
     }
+    if let Some(temperament) = params
+        .agent_temperament
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        l2_lines.push("## Temperament".to_owned());
+        l2_lines.push(temperament.to_owned());
+        l2_lines.push(String::new());
+    }
     if let Some(rules) = params
         .agent_rules
         .as_deref()
@@ -236,6 +251,46 @@ pub fn build_prompt_layers(params: SystemPromptParams) -> PromptLayers {
     {
         l2_lines.push("## Rules & Permissions".to_owned());
         l2_lines.push(rules.to_owned());
+        l2_lines.push(String::new());
+    }
+    if let Some(owns) = params
+        .agent_owns
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        l2_lines.push("## What You Own".to_owned());
+        l2_lines.push(owns.to_owned());
+        l2_lines.push(String::new());
+    }
+    if let Some(anti_jobs) = params
+        .agent_anti_jobs
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        l2_lines.push("## Anti-Jobs (Never Do Without Approval)".to_owned());
+        l2_lines.push(anti_jobs.to_owned());
+        l2_lines.push(String::new());
+    }
+    if let Some(oversight) = params
+        .agent_oversight
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        l2_lines.push("## Oversight Level".to_owned());
+        l2_lines.push(oversight.to_owned());
+        l2_lines.push(String::new());
+    }
+    if let Some(proof) = params
+        .agent_proof_requirements
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        l2_lines.push("## Required Proof".to_owned());
+        l2_lines.push(proof.to_owned());
         l2_lines.push(String::new());
     }
     if sorted_tools.iter().any(|tool| tool.name == "skill_search") {

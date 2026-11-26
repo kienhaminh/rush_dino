@@ -213,6 +213,9 @@ api_routes! {
     "/api/agents/progress" {
         GET routes::agent_progress::get_agent_progress => "Progress of working agents",
     }
+    "/api/attention" {
+        GET routes::attention::get_attention => "Unified operator attention inbox across approvals, bots, blockers, routines, and spend",
+    }
     "/api/agent-loops" {
         GET routes::agent_loops::list_loops => "List recurring agent loops",
         POST routes::agent_loops::create_loop => "Create a recurring agent loop",
@@ -223,6 +226,9 @@ api_routes! {
     }
     "/api/agent-loops/:id/run" {
         POST routes::agent_loops::run_loop => "Trigger a recurring agent loop immediately",
+    }
+    "/api/agent-loops/:id/runs" {
+        GET routes::agent_loops::list_loop_runs => "List execution history of a recurring agent loop",
     }
     "/api/agents/:id" {
         DELETE routes::agents::delete_agent => Main "Delete an agent",
@@ -241,6 +247,22 @@ api_routes! {
     }
     "/api/agents/:id/files/:filename" {
         PATCH routes::agents::update_agent_file => "Edit an agent workspace file",
+    }
+    "/api/tasks" {
+        GET routes::bot_tasks::list_tasks => Agent "List Kanban board bot tasks",
+        POST routes::bot_tasks::create_task => Agent "Create a Kanban board bot task",
+    }
+    "/api/tasks/:id" {
+        GET routes::bot_tasks::get_task => Agent "Get one Kanban board bot task",
+        PATCH routes::bot_tasks::update_task => Agent "Update a Kanban board bot task",
+        DELETE routes::bot_tasks::delete_task => Agent "Delete a Kanban board bot task",
+    }
+    "/api/tasks/:id/dispatch" {
+        POST routes::bot_tasks::dispatch_task => Agent "Dispatch a Kanban board task to a bot inbox",
+    }
+    "/api/agents/:id/memory" {
+        GET routes::agents::get_agent_memory => "Read a peer bot's seat-scoped memory file",
+        PUT routes::agents::put_agent_memory => "Update a peer bot's seat-scoped memory file",
     }
     "/api/background-processes" {
         GET routes::background_processes::list => Agent "List the background processes the caller sees",
@@ -382,6 +404,9 @@ api_routes! {
     "/api/spaces" {
         GET routes::spaces::list_spaces => Agent "List installed Spaces, installed and on or not",
     }
+    "/api/spaces/catalog" {
+        GET routes::spaces::list_space_catalog => "List bundled installable Space packages",
+    }
     "/api/spaces/install" {
         POST routes::spaces::install_space => "Install a standalone Space module package from a path or git URL",
     }
@@ -393,6 +418,28 @@ api_routes! {
     }
     "/api/spaces/:id/uninstall" {
         POST routes::spaces::uninstall_space => "Uninstall a Space that is off, after a backup",
+    }
+    "/api/spaces/build/repos" {
+        GET routes::build_space::list_repos => Agent "List repositories tracked by Space Build",
+        POST routes::build_space::register_repo => Agent "Track a local repository in Space Build",
+    }
+    "/api/spaces/build/repos/:id" {
+        DELETE routes::build_space::delete_repo => "Remove a tracked repository from Space Build",
+    }
+    "/api/spaces/build/sessions" {
+        GET routes::build_space::list_sessions => Agent "List Build Sessions",
+        POST routes::build_space::create_session => Agent "Create a Build Session with branch and conversation",
+    }
+    "/api/spaces/build/sessions/:id" {
+        GET routes::build_space::get_session => Agent "Get Build Session detail, tasks, and peer messages",
+        PATCH routes::build_space::update_session => Agent "Update Build Session mode, status, title, or summary",
+        DELETE routes::build_space::delete_session => "Delete a Build Session",
+    }
+    "/api/spaces/build/sessions/:id/messages" {
+        POST routes::build_space::send_session_message => "Send or steer an operator prompt inside a Build Session",
+    }
+    "/api/spaces/build/bootstrap-team" {
+        POST routes::build_space::bootstrap_team => "Create starter Architect, Builder, and Reviewer bots in SQLite",
     }
     "/api/profiles/:id" {
         PUT routes::providers::update_profile => "Update a provider profile",

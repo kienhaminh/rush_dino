@@ -69,7 +69,7 @@ impl RuntimeState {
         }
     }
 
-    pub(crate) fn safety(&self) -> &Arc<rushdino_agent::safety::Safety> {
+    pub fn safety(&self) -> &Arc<rushdino_agent::safety::Safety> {
         &self.safety
     }
 

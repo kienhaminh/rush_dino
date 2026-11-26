@@ -85,17 +85,24 @@ pub async fn list_agents(State(state): State<AppState>) -> Result<Json<serde_jso
         .map(|agent| {
             let workspace = agent_workspace(&agents_dir, &agent.name);
             let status = statuses.remove(&agent.name).unwrap_or_default();
-            let (resolved_model, model_source) = match engine.as_ref() {
-                Some(engine) => {
-                    let choice = engine.resolve_agent_model(&agent);
-                    (Some(choice.model), Some(choice.source))
+            let (resolved_model, model_source) = match (&agent.profile_id, &agent.model) {
+                (Some(pid), Some(m)) if !pid.trim().is_empty() && !m.trim().is_empty() => {
+                    (Some(m.clone()), Some("pinned"))
                 }
-                None => (agent.model.clone(), agent.model.as_ref().map(|_| "pinned")),
+                _ => match engine.as_ref() {
+                    Some(engine) => {
+                        let choice = engine.resolve_agent_model(&agent);
+                        (Some(choice.model), Some(choice.source))
+                    }
+                    None => (agent.model.clone(), agent.model.as_ref().map(|_| "pinned")),
+                },
             };
             AgentListItem {
                 mood: status.mood,
                 active_task: status.active_task,
                 pending_inbox_count: status.pending_inbox_count,
+                pending_approval_count: status.pending_approval_count,
+                last_completed_at: status.last_completed_at,
                 health: status.health,
                 resolved_model,
                 model_source,
@@ -133,20 +140,27 @@ pub async fn get_main_agent(State(state): State<AppState>) -> Result<Json<AgentL
         .remove(&template.name)
         .unwrap_or_default(),
     };
-    let (resolved_model, model_source) = match engine.as_ref() {
-        Some(engine) => {
-            let choice = engine.resolve_agent_model(&template);
-            (Some(choice.model), Some(choice.source))
+    let (resolved_model, model_source) = match (&template.profile_id, &template.model) {
+        (Some(pid), Some(m)) if !pid.trim().is_empty() && !m.trim().is_empty() => {
+            (Some(m.clone()), Some("pinned"))
         }
-        None => (
-            template.model.clone(),
-            template.model.as_ref().map(|_| "pinned"),
-        ),
+        _ => match engine.as_ref() {
+            Some(engine) => {
+                let choice = engine.resolve_agent_model(&template);
+                (Some(choice.model), Some(choice.source))
+            }
+            None => (
+                template.model.clone(),
+                template.model.as_ref().map(|_| "pinned"),
+            ),
+        },
     };
     Ok(Json(AgentListItem {
         mood: status.mood,
         active_task: status.active_task,
         pending_inbox_count: status.pending_inbox_count,
+        pending_approval_count: status.pending_approval_count,
+        last_completed_at: status.last_completed_at,
         health: status.health,
         resolved_model,
         model_source,
@@ -177,6 +191,8 @@ pub async fn resume_agent(
         mood: status.mood,
         active_task: status.active_task,
         pending_inbox_count: status.pending_inbox_count,
+        pending_approval_count: status.pending_approval_count,
+        last_completed_at: status.last_completed_at,
         health: status.health,
         resolved_model: Some(choice.model),
         model_source: Some(choice.source),
@@ -294,7 +310,7 @@ pub async fn update_agent_file(
                     .persist_teammate(rushdino_agent::PersistTeammateInput {
                         name: agent_id.clone(),
                         display_name: existing.display_name,
-                        description: existing.description,
+                        description: Some(existing.description),
                         system_prompt: payload.content,
                         ..Default::default()
                     })
@@ -310,7 +326,7 @@ pub async fn update_agent_file(
                     rushdino_agent::PersistTeammateInput {
                         name: agent_id.clone(),
                         display_name: existing.display_name,
-                        description: existing.description,
+                        description: Some(existing.description),
                         system_prompt: payload.content,
                         ..Default::default()
                     },
@@ -341,6 +357,70 @@ pub async fn update_agent_file(
         &agent_id,
         &file_name,
     )))
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub struct AgentMemoryPayload {
+    pub content: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentMemoryResponse {
+    pub agent_id: String,
+    pub path: String,
+    pub content: String,
+}
+
+async fn ensure_peer_bot_exists(state: &AppState, agent_id: &str) -> Result<()> {
+    if !is_valid_agent_id(agent_id) || agent_id == rushdino_agent::agent_manager::MAIN_BOT_ID {
+        return Err(AppError::Validation(
+            "per-bot scoped memory only applies to peer bots".to_owned(),
+        ));
+    }
+    let exists = match state.engine_opt() {
+        Some(engine) => engine.agent_manager().get(agent_id).is_some(),
+        None => offline_agent_manager(state).await?.get(agent_id).is_some(),
+    };
+    if !exists {
+        return Err(AppError::NotFound(format!("unknown agent: {agent_id}")));
+    }
+    Ok(())
+}
+
+pub async fn get_agent_memory(
+    Path(agent_id): Path<String>,
+    State(state): State<AppState>,
+) -> Result<Json<AgentMemoryResponse>> {
+    ensure_peer_bot_exists(&state, &agent_id).await?;
+    let store = rushdino_agent::agent_task_memory::AgentTaskMemory::new(
+        state.config().data_dir.clone(),
+    );
+    let path = store.bot_memory_path(&agent_id);
+    let content = fs::read_to_string(&path).unwrap_or_default();
+    Ok(Json(AgentMemoryResponse {
+        agent_id,
+        path: path.display().to_string(),
+        content,
+    }))
+}
+
+pub async fn put_agent_memory(
+    Path(agent_id): Path<String>,
+    State(state): State<AppState>,
+    Json(payload): Json<AgentMemoryPayload>,
+) -> Result<Json<AgentMemoryResponse>> {
+    ensure_peer_bot_exists(&state, &agent_id).await?;
+    let store = rushdino_agent::agent_task_memory::AgentTaskMemory::new(
+        state.config().data_dir.clone(),
+    );
+    store.save_bot_memory(&agent_id, &payload.content)?;
+    let path = store.bot_memory_path(&agent_id);
+    Ok(Json(AgentMemoryResponse {
+        agent_id,
+        path: path.display().to_string(),
+        content: payload.content,
+    }))
 }
 
 pub async fn delete_main_agent(State(state): State<AppState>) -> Result<Json<serde_json::Value>> {

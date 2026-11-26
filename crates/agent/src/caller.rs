@@ -50,6 +50,8 @@ pub struct Caller {
     pub hop_count: u8,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub permission_verified: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oversight: Option<crate::agent_manager::OversightLevel>,
 }
 
 fn is_zero_u8(value: &u8) -> bool {
@@ -128,6 +130,7 @@ impl Caller {
             mission_id: context.mission_id,
             hop_count: context.hop_count,
             permission_verified: context.permission_verified,
+            oversight: context.oversight,
         })
     }
 
@@ -179,6 +182,7 @@ impl Caller {
             hop_count: self.hop_count,
             permission_verified: self.permission_verified
                 || (self.turn == Turn::Main && self.permission_task.is_some()),
+            oversight: self.oversight,
         }
     }
 }
@@ -301,6 +305,7 @@ mod tests {
             mission_id: Some("mission-1".into()),
             hop_count: 1,
             permission_verified: true,
+            oversight: None,
         };
         let caller =
             crate::tools::bash::with_tool_execution_context(context, async { Caller::current() })

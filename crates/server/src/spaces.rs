@@ -89,6 +89,13 @@ impl SpaceHost {
         &self.ledger
     }
 
+    pub fn is_enabled(&self, id: &str) -> bool {
+        self.tools
+            .read()
+            .expect("space tools lock poisoned")
+            .contains_key(id)
+    }
+
     /// Clones every teammate provided by the Spaces that are currently on.
     pub fn active_teammates(&self) -> Vec<AgentTemplate> {
         self.teammates

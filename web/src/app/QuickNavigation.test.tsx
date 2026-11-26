@@ -43,15 +43,15 @@ test("QuickNavigation lists and filters peer bots, enabled Spaces, and pages", a
     if (path === "/api/spaces") {
       return Response.json([
         {
-          id: "coding",
-          description: "Coding space",
+          id: "build",
+          description: "Build space",
           installed: true,
           enabled: true,
           screens: [
             {
-              id: "coding",
-              label: "Coding",
-              route: "/spaces/coding",
+              id: "build-home",
+              label: "Build",
+              route: "/spaces/build",
               icon: "code",
             },
           ],
@@ -93,7 +93,7 @@ test("QuickNavigation lists and filters peer bots, enabled Spaces, and pages", a
 
     expect(document.body.textContent).toContain("Projects Manager");
     expect(document.body.textContent).toContain("Spaces");
-    expect(document.body.textContent).not.toContain("Open Coding");
+    expect(document.body.textContent).toContain("Build");
 
     const input = document.querySelector<HTMLInputElement>(
       'input[aria-label="Search bots, spaces, pages"]',

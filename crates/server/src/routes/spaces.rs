@@ -38,6 +38,10 @@ pub async fn list_spaces(State(state): State<AppState>) -> Result<Json<Vec<Space
     }
 }
 
+pub async fn list_space_catalog() -> Json<&'static [rushdino_space::BundledSpaceSpec]> {
+    Json(rushdino_space::bundled_space_catalog())
+}
+
 pub async fn install_space(
     State(state): State<AppState>,
     Json(payload): Json<InstallSpaceRequest>,

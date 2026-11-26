@@ -13,7 +13,7 @@ const inputGroupVariants = cva(
       variant: {
         default: "",
         composer:
-          "h-auto flex-col items-stretch gap-0 rounded-xl bg-card p-2 shadow-composer focus-within:inset-ring focus-within:inset-ring-signal focus-within:ring-3 focus-within:ring-signal/25",
+          "h-auto flex-col items-stretch gap-0 rounded-xl bg-card px-2.5 py-2 shadow-composer focus-within:inset-ring focus-within:inset-ring-signal focus-within:ring-3 focus-within:ring-signal/25",
       },
     },
     defaultVariants: {
@@ -71,7 +71,7 @@ function InputGroupAddon({
       data-align={align}
       className={cn(
         inputGroupAddonVariants({ align }),
-        "group-data-[variant=composer]/input-group:mt-2 group-data-[variant=composer]/input-group:w-full group-data-[variant=composer]/input-group:gap-1.5 group-data-[variant=composer]/input-group:p-0",
+        "group-data-[variant=composer]/input-group:mt-1 group-data-[variant=composer]/input-group:w-full group-data-[variant=composer]/input-group:gap-1.5 group-data-[variant=composer]/input-group:p-0",
         className,
       )}
       onClick={(e) => {

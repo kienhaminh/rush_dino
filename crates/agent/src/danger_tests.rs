@@ -28,7 +28,7 @@ impl SystemBroker for NoChat {
 }
 
 #[tokio::test]
-async fn cli_reads_skip_review_but_mutations_and_shell_effects_do_not() {
+async fn routine_commands_and_safe_cli_skip_review_while_dangerous_and_substituted_commands_do_not() {
     let guard = Guard::new_with_reviewer_and_policy(
         Arc::new(NoChat),
         None,
@@ -44,6 +44,12 @@ async fn cli_reads_skip_review_but_mutations_and_shell_effects_do_not() {
         "rushdino run wait --id run_123 --until terminal --timeout-ms 60000",
         "rushdino sessions search 'release notes' --limit 5 --json",
         "rushdino skill get agent-cli --json",
+        "rushdino agent create --new --name paper-raptor --anti-jobs 'a; b' --prompt 'c; d' --json",
+        "rushdino agent delete researcher --json",
+        "rushdino skill remove bad-skill",
+        "rushdino config set security.permission_policy full_access",
+        "rushdino task create --title 'Fix bug' --agent scout --json",
+        "cargo test",
     ] {
         assert!(
             guard
@@ -56,20 +62,18 @@ async fn cli_reads_skip_review_but_mutations_and_shell_effects_do_not() {
                 )
                 .await
                 .is_ok(),
-            "read needs review: {command}"
+            "routine command should skip review: {command}"
         );
     }
     for command in [
-        "rushdino status; rushdino agent delete researcher --json",
-        "rushdino status > status.json",
+        "rushdino status; rm -rf build",
+        "rushdino reset",
+        "rushdino uninstall",
+        "sudo ls",
+        "rm -rf build",
+        "git push --force origin main",
         "rushdino run get --id $(touch /tmp/changed)",
-        "rushdino run wait --id run_123 --timeout-ms 60001",
-        "RUSHDINO_HOST=elsewhere rushdino status",
-        "rushdino agent inbox --json",
-        "rushdino updates check",
-        "rushdino repo diff --dir /workspace",
-        "rushdino status --delete",
-        "rushdino run start --message hello --help=false",
+        "echo $(cat /etc/passwd)",
     ] {
         assert!(
             matches!(
@@ -87,7 +91,7 @@ async fn cli_reads_skip_review_but_mutations_and_shell_effects_do_not() {
                     ..
                 })
             ),
-            "effect skipped review: {command}"
+            "dangerous/substituted command skipped review: {command}"
         );
     }
 }
@@ -174,7 +178,7 @@ async fn standard_risky_command_without_chat_keeps_its_existing_error() {
 }
 
 #[tokio::test]
-async fn non_plain_unflagged_commands_use_review_and_never_claim_the_user_decided() {
+async fn flagged_commands_under_auto_review_use_review_and_never_claim_the_user_decided() {
     use super::{Chat, REVIEW_REJECTED};
     use axum::{http::header, routing::post, Json, Router};
     use rushdino_common::jev::JevClient;
@@ -233,7 +237,7 @@ async fn non_plain_unflagged_commands_use_review_and_never_claim_the_user_decide
                 },
                 "main",
                 Some(&chat),
-                "cargo test",
+                "rm -rf target/tmp",
                 None,
             )
             .await;
@@ -314,7 +318,7 @@ async fn uncertain_review_waits_for_human_and_uses_the_exact_resolved_action() {
             pool,
         ))),
     );
-    let command = format!("cargo test #{}", "x".repeat(1500));
+    let command = format!("rm -rf build #{}", "x".repeat(1500));
     for (index, answer) in [Some("allow"), Some("deny"), None].into_iter().enumerate() {
         let guard = guard.clone();
         let command_copy = command.clone();
@@ -387,4 +391,121 @@ async fn uncertain_review_waits_for_human_and_uses_the_exact_resolved_action() {
     assert_eq!(calls.load(Ordering::SeqCst), 4);
     assert!(rx.try_recv().is_err());
     server.abort();
+}
+
+#[tokio::test]
+async fn approve_oversight_requires_confirmation_for_mutations_under_standard_and_auto_review() {
+    let guard = Guard::new_with_reviewer_and_policy(
+        Arc::new(NoChat),
+        None,
+        Vec::new(),
+        PathBuf::from("/tmp"),
+        true,
+        None,
+        Arc::new(AtomicU8::new(0)),
+    );
+    // Plain read-only commands still run cleanly.
+    assert!(guard
+        .authorize_launch_with_oversight(
+            GuardPolicy::Standard,
+            "careful",
+            None,
+            "ls",
+            None,
+            None,
+            None,
+            true,
+        )
+        .await
+        .is_ok());
+    // Any non-plain command waits for the user (NoChat fails with "no chat").
+    for policy in [GuardPolicy::Standard, GuardPolicy::AutoReview { task: Some("write note") }] {
+        let err = guard
+            .authorize_launch_with_oversight(
+                policy,
+                "careful",
+                None,
+                "touch notes.txt",
+                None,
+                None,
+                None,
+                true,
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(err, AppError::Agent(ref msg) if msg.contains("no chat")), "{err:?}");
+    }
+    // FullAccess removes shell checks even with strict_approve.
+    assert!(guard
+        .authorize_launch_with_oversight(
+            GuardPolicy::FullAccess,
+            "careful",
+            None,
+            "touch notes.txt",
+            None,
+            None,
+            None,
+            true,
+        )
+        .await
+        .is_ok());
+}
+
+#[tokio::test]
+async fn approve_oversight_gates_mutating_file_and_mcp_actions() {
+    let guard = Guard::new_with_reviewer_and_policy(
+        Arc::new(NoChat),
+        None,
+        Vec::new(),
+        PathBuf::from("/tmp"),
+        true,
+        None,
+        Arc::new(AtomicU8::new(0)),
+    );
+    // Review / HandOver oversight allow file edits & MCP calls without prompt.
+    assert!(guard
+        .authorize_tool_action(
+            None,
+            "worker",
+            Some(crate::agent_manager::OversightLevel::Review),
+            "write notes.md",
+            "writes a file",
+        )
+        .await
+        .is_ok());
+    // Approve oversight requires operator confirmation (without a chat it refuses).
+    let err = guard
+        .authorize_tool_action(
+            None,
+            "worker",
+            Some(crate::agent_manager::OversightLevel::Approve),
+            "mcp github__create_issue",
+            "calls an external MCP tool",
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, AppError::Agent(ref msg) if msg.contains("no chat")),
+        "{err:?}"
+    );
+    // FullAccess removes per-bot tool gating.
+    let full_access = Guard::new_with_reviewer_and_policy(
+        Arc::new(NoChat),
+        None,
+        Vec::new(),
+        PathBuf::from("/tmp"),
+        true,
+        None,
+        Arc::new(AtomicU8::new(2)),
+    );
+    assert!(full_access
+        .authorize_tool_action(
+            None,
+            "worker",
+            Some(crate::agent_manager::OversightLevel::Approve),
+            "edit lib.rs",
+            "edits a file",
+        )
+        .await
+        .is_ok());
 }

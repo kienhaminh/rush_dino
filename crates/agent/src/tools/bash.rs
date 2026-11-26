@@ -46,6 +46,8 @@ pub struct ToolExecutionContext {
     /// True only when `permission_task` came from an authenticated operator turn
     /// or was propagated through a verified message chain.
     pub permission_verified: bool,
+    /// Effective behavioral oversight level for this bot turn (`hand_over`, `review`, `approve`).
+    pub oversight: Option<crate::agent_manager::OversightLevel>,
 }
 
 tokio::task_local! {
@@ -243,8 +245,11 @@ impl Tool for ShellExecTool {
                     );
                     let chat = context.as_ref().and_then(crate::danger::Chat::of);
                     let agent = context.as_ref().map_or("main", |ctx| ctx.actor_id.as_str());
+                    let strict_approve = context.as_ref().is_some_and(|ctx| {
+                        ctx.oversight == Some(crate::agent_manager::OversightLevel::Approve)
+                    });
                     guard
-                        .authorize_launch(
+                        .authorize_launch_with_oversight(
                             policy,
                             agent,
                             chat.as_ref(),
@@ -252,6 +257,7 @@ impl Tool for ShellExecTool {
                             Some(&request.workspace),
                             Some(&request.workspace),
                             None,
+                            strict_approve,
                         )
                         .await?;
                 }
@@ -268,8 +274,11 @@ impl Tool for ShellExecTool {
                 );
                 let chat = context.as_ref().and_then(crate::danger::Chat::of);
                 let agent = context.as_ref().map_or("main", |ctx| ctx.actor_id.as_str());
+                let strict_approve = context.as_ref().is_some_and(|ctx| {
+                    ctx.oversight == Some(crate::agent_manager::OversightLevel::Approve)
+                });
                 guard
-                    .authorize_launch(
+                    .authorize_launch_with_oversight(
                         policy,
                         agent,
                         chat.as_ref(),
@@ -277,6 +286,7 @@ impl Tool for ShellExecTool {
                         Some(&launch.workspace),
                         Some(&launch.cwd),
                         launch.fence.as_ref(),
+                        strict_approve,
                     )
                     .await?;
                 let shell_id = crate::shell_inflight::new_id();

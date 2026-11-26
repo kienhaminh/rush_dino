@@ -86,6 +86,7 @@ pub struct AgentEngine {
     /// Shared runtime override — same Arc as RuntimeState.thinking_level_override.
     pub(crate) thinking_level_override: Arc<RwLock<Option<ThinkingLevel>>>,
     pub(crate) runtime: Arc<AgentRuntime>,
+    pub(crate) safety: Arc<crate::safety::Safety>,
     pub(crate) pending_assistant_runs: crate::engine_assistant_runs::PendingAssistantRuns,
     pub(crate) tracer: Arc<crate::tracing::TraceStore>,
     pub(crate) epochs: Arc<crate::epoch::EpochStore>,
@@ -111,6 +112,7 @@ pub(crate) struct AssistantRunJob {
     pub(crate) permission_task: Option<String>,
     pub(crate) permission_verified: bool,
     pub(crate) mission_id: Option<String>,
+    pub(crate) oversight: Option<crate::agent_manager::OversightLevel>,
     pub(crate) completion_tx:
         Option<oneshot::Sender<std::result::Result<AssistantRunOutput, String>>>,
 }
@@ -119,6 +121,7 @@ pub(crate) struct AssistantRunJob {
 pub struct AssistantRunOverrides {
     pub permission_policy: crate::caller::PermissionPolicy,
     pub permission_task: Option<String>,
+    pub oversight: Option<crate::agent_manager::OversightLevel>,
     pub provider: Option<Arc<Provider>>,
     pub provider_name: Option<String>,
     pub model: Option<String>,
@@ -225,9 +228,10 @@ impl AgentEngine {
                 deps.task_memory.clone(),
                 deps.home_dir.clone(),
                 deps.message_notify.clone(),
-                safety,
+                safety.clone(),
             )
-            .with_background(background.clone()),
+            .with_background(background.clone())
+            .with_runtime(runtime.clone()),
         );
 
         Ok(Self {
@@ -249,6 +253,7 @@ impl AgentEngine {
             config,
             thinking_level_override: Arc::new(RwLock::new(None)),
             runtime,
+            safety,
             pending_assistant_runs: Default::default(),
             tracer: deps.tracer,
             epochs: deps.epochs,

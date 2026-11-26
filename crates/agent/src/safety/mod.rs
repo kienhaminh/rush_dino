@@ -1,30 +1,61 @@
-//! Update-maintenance admission and auto-pause of failing Agents.
+//! Update-maintenance admission, auto-pause of failing Agents, and spend budgets.
 mod auto_pause;
+mod budget;
 mod maintenance;
 
 pub use auto_pause::{AutoPause, ItemHealth, ItemKind, AUTO_PAUSED_FAILURES};
+pub use budget::SpendBudgetStatus;
 pub use maintenance::MaintenanceAdmission;
 
-use rushdino_common::{AppError, HaltReason};
+use std::sync::{Arc, RwLock};
+
+use rushdino_common::{config::LimitsConfig, AppError, HaltReason};
+use sqlx::SqlitePool;
 
 pub fn agent_paused(agent: &str) -> AppError {
     AppError::Halted(HaltReason::AgentPaused, format!("agent {agent} is paused"))
 }
 
 pub struct Safety {
-    pub maintenance: std::sync::Arc<MaintenanceAdmission>,
-    pub auto_pause: std::sync::Arc<AutoPause>,
+    pool: SqlitePool,
+    limits: RwLock<LimitsConfig>,
+    pub maintenance: Arc<MaintenanceAdmission>,
+    pub auto_pause: Arc<AutoPause>,
 }
 
 impl Safety {
     pub async fn load(
-        pool: sqlx::SqlitePool,
+        pool: SqlitePool,
         failures_before_pause: u32,
     ) -> rushdino_common::Result<Self> {
+        let limits = LimitsConfig {
+            consecutive_failures_before_pause: failures_before_pause,
+            ..Default::default()
+        };
         Ok(Self {
-            maintenance: std::sync::Arc::new(MaintenanceAdmission::default()),
-            auto_pause: std::sync::Arc::new(AutoPause::new(pool, failures_before_pause)),
+            auto_pause: Arc::new(AutoPause::new(pool.clone(), failures_before_pause)),
+            maintenance: Arc::new(MaintenanceAdmission::default()),
+            limits: RwLock::new(limits),
+            pool,
         })
+    }
+
+    pub fn with_limits(self, limits: LimitsConfig) -> Self {
+        self.set_limits(limits);
+        self
+    }
+
+    pub fn set_limits(&self, limits: LimitsConfig) {
+        self.auto_pause
+            .set_threshold(limits.consecutive_failures_before_pause);
+        *self.limits.write().expect("safety limits lock poisoned") = limits;
+    }
+
+    pub fn limits(&self) -> LimitsConfig {
+        self.limits
+            .read()
+            .expect("safety limits lock poisoned")
+            .clone()
     }
 
     /// Counts one Agent run toward its auto-pause; logs instead of failing the caller.

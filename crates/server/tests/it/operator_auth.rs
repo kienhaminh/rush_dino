@@ -111,12 +111,6 @@ async fn a_fresh_or_upgraded_home_is_authenticated_from_its_first_start() {
         let api = Signed::new(server.base.clone(), &secret);
         let (status, _) = api.call(Method::GET, "/api/config", None).await;
         assert_eq!(status, StatusCode::OK, "{case}: the written secret signs");
-        let (status, _) = api.call(Method::GET, "/api/ws/chat", None).await;
-        assert_eq!(
-            status,
-            StatusCode::NOT_FOUND,
-            "retired authenticated chat socket"
-        );
         let mut events = api.events("desktop").await;
         assert_eq!(events.status(), StatusCode::OK);
         assert_eq!(events.headers()["content-type"], "text/event-stream");
@@ -149,7 +143,6 @@ async fn a_fresh_or_upgraded_home_is_authenticated_from_its_first_start() {
             "unsigned": unsigned.as_u16(),
             "unsignedWrite": unsigned_write.as_u16(),
             "unsignedEvents": events_status.as_u16(),
-            "retiredChatSocket": 404,
             "signedWithWrittenSecret": 200,
         }));
         drop(server);

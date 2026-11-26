@@ -11,7 +11,7 @@ const { createRoot } = await import("react-dom/client");
 const { QueryClient, QueryClientProvider } =
   await import("@tanstack/react-query");
 const { MemoryRouter } = await import("react-router-dom");
-const { ActiveTurn, AgentTurn, UserTurn } = await import("./TurnView");
+const { ActiveTurn, UserTurn } = await import("./TurnView");
 const { shortRunError } = await import("./runError");
 
 (
@@ -30,63 +30,30 @@ async function render(node: React.ReactNode) {
       </QueryClientProvider>,
     ),
   );
-  return host;
+  return {
+    host,
+    close: async () => {
+      await act(async () => view.unmount());
+      host.remove();
+    },
+  };
 }
 
 for (const traceId of [undefined, "tr_1"]) {
   test(`working status stays compact ${traceId ? "with" : "without"} a trace`, async () => {
-    const host = await render(<ActiveTurn traceId={traceId} />);
-    expect(
-      host.querySelector('[aria-label="RushDino is working"]'),
-    ).not.toBeNull();
-    expect(host.querySelector(".thinking-trace")).toBeNull();
-    expect(!!host.querySelector('[aria-label="View message trace"]')).toBe(
-      !!traceId,
-    );
+    const view = await render(<ActiveTurn traceId={traceId} />);
+    try {
+      expect(
+        view.host.querySelector('[aria-label="RushDino is working"]'),
+      ).not.toBeNull();
+      expect(
+        !!view.host.querySelector('[aria-label="View message trace"]'),
+      ).toBe(!!traceId);
+    } finally {
+      await view.close();
+    }
   });
 }
-
-test("an agent answer uses a surface bubble with trace access only on demand", async () => {
-  const host = await render(
-    <AgentTurn
-      message={{
-        id: "m1",
-        role: "assistant",
-        content: "All 6 recovery tests pass.",
-        created_at: "2026-10-20T15:00:08Z",
-        traceId: "tr_1",
-      }}
-    />,
-  );
-  expect(host.querySelector(".thinking-trace")).toBeNull();
-  expect(host.textContent).not.toContain("Worked for");
-  expect(
-    host.querySelector('[aria-label="View message trace"]'),
-  ).not.toBeNull();
-  const answer = host.querySelector("[data-agent-answer]");
-  expect(answer?.textContent).toContain("All 6 recovery tests pass.");
-  expect(
-    answer?.closest('[data-slot="bubble"]')?.getAttribute("data-variant"),
-  ).toBe("default");
-});
-
-test("a delivered progress message renders Markdown without a final answer", async () => {
-  const host = await render(
-    <AgentTurn
-      message={{
-        id: "m2",
-        role: "assistant",
-        content: "Checking **teammates**.",
-        created_at: "2026-10-20T15:00:08Z",
-        traceId: "tr_1",
-      }}
-    />,
-  );
-  expect(host.querySelector("[data-agent-answer] strong")?.textContent).toBe(
-    "teammates",
-  );
-  expect(host.querySelector(".thinking-step")).toBeNull();
-});
 
 test("a run error keeps only the provider's message", () => {
   const raw =
@@ -105,37 +72,50 @@ const outgoing = {
 };
 
 test("a message being sent shows at once, marked Sending", async () => {
-  const host = await render(<UserTurn message={outgoing} sending />);
-  expect(host.querySelector('[aria-label="You: hello"]')).not.toBeNull();
-  expect(host.querySelector('[role="status"]')?.textContent).toBe("Sending…");
-  expect(host.querySelector("[data-pinned]")).not.toBeNull();
+  const view = await render(<UserTurn message={outgoing} sending />);
+  try {
+    expect(view.host.querySelector('[aria-label="You: hello"]')).not.toBeNull();
+    expect(view.host.querySelector('[role="status"]')?.textContent).toBe(
+      "Sending…",
+    );
+    expect(view.host.querySelector("[data-pinned]")).not.toBeNull();
+  } finally {
+    await view.close();
+  }
 });
 
 test("a message that was not sent offers Retry", async () => {
   let retried = 0;
-  const host = await render(
+  const view = await render(
     <UserTurn
       message={outgoing}
       error='HTTP 429: {"error":{"message":"Slow down."}}'
       onRetry={() => retried++}
     />,
   );
-  expect(host.querySelector('[role="alert"]')?.textContent).toBe(
-    "Not sent · Slow down.",
-  );
-  const retry = [...host.querySelectorAll("button")].find(
-    (button) => button.textContent === "Retry",
-  );
-  await act(async () => retry?.click());
-  expect(retried).toBe(1);
+  try {
+    expect(view.host.querySelector('[role="alert"]')?.textContent).toBe(
+      "Not sent · Slow down.",
+    );
+    const retry = [...view.host.querySelectorAll("button")].find(
+      (button) => button.textContent === "Retry",
+    );
+    await act(async () => retry?.click());
+    expect(retried).toBe(1);
+  } finally {
+    await view.close();
+  }
 });
 
 test("without Developer mode a message has no trace button", async () => {
   localStorage.removeItem("rushdino-web-developer-mode-v1");
+  const view = await render(<ActiveTurn traceId="tr_1" />);
   try {
-    const host = await render(<ActiveTurn traceId="tr_1" />);
-    expect(host.querySelector('[aria-label="View message trace"]')).toBeNull();
+    expect(
+      view.host.querySelector('[aria-label="View message trace"]'),
+    ).toBeNull();
   } finally {
+    await view.close();
     localStorage.setItem("rushdino-web-developer-mode-v1", "on");
   }
 });

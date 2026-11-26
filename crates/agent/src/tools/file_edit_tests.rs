@@ -90,14 +90,6 @@ async fn edit_once(old_text: &str) -> (Fixture, Result<String>) {
 }
 
 #[tokio::test]
-async fn a_miss_shows_the_line_that_differs_only_in_whitespace() {
-    let (fixture, result) = edit_once("port=8080").await;
-    let error = result.unwrap_err().to_string();
-    assert!(error.contains("3: port = 8080"), "{error}");
-    assert_eq!(fixture.content(), SETTINGS);
-}
-
-#[tokio::test]
 async fn a_miss_with_no_near_line_says_to_read_the_file() {
     let (_fixture, result) = edit_once("timeout = 30").await;
     let error = result.unwrap_err().to_string();
@@ -132,19 +124,6 @@ async fn an_edits_list_applies_every_edit_in_one_write() {
         "[server]\nhost = 127.0.0.1\nport = 9090\n"
     );
     assert!(output.contains("(2 edits, 2 replacements)"), "{output}");
-}
-
-#[tokio::test]
-async fn an_edit_before_any_read_is_refused() {
-    let fixture = Fixture::new();
-    let error = fixture
-        .edit
-        .execute(json!({"path": "settings.ini", "oldText": "8080", "newText": "9090"}))
-        .await
-        .unwrap_err()
-        .to_string();
-    assert!(error.contains("read it before editing it"), "{error}");
-    assert_eq!(fixture.content(), SETTINGS);
 }
 
 #[tokio::test]

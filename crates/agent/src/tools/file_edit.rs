@@ -17,11 +17,21 @@ pub struct FileEditTool {
     /// The workspace root. All edits are restricted to this directory.
     workspace: PathBuf,
     states: Arc<FileStateStore>,
+    guard: Option<Arc<crate::danger::Guard>>,
 }
 
 impl FileEditTool {
     pub fn new(workspace: PathBuf, states: Arc<FileStateStore>) -> Self {
-        Self { workspace, states }
+        Self {
+            workspace,
+            states,
+            guard: None,
+        }
+    }
+
+    pub fn with_guard(mut self, guard: Arc<crate::danger::Guard>) -> Self {
+        self.guard = Some(guard);
+        self
     }
 }
 
@@ -131,6 +141,20 @@ impl Tool for FileEditTool {
         let target = validate_path(&raw, std::slice::from_ref(&effective_workspace))
             .map_err(|e| AppError::Validation(format!("invalid path: {e}")))?;
         file_edit_ops::protect_runtime_config(&target, &self.workspace)?;
+        if let Some(guard) = &self.guard {
+            let chat = context.as_ref().and_then(crate::danger::Chat::of);
+            let agent = context.as_ref().map_or("main", |ctx| ctx.actor_id.as_str());
+            let oversight = context.as_ref().and_then(|ctx| ctx.oversight);
+            guard
+                .authorize_tool_action(
+                    chat.as_ref(),
+                    agent,
+                    oversight,
+                    &format!("edit {}", target.display()),
+                    "edits a file while this bot has approve oversight",
+                )
+                .await?;
+        }
 
         let changed = file_edit_ops::edit_file_in_home(
             &self.states,

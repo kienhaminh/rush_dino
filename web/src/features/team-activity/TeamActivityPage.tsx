@@ -1,6 +1,6 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -50,10 +50,36 @@ function When({ value }: { value: string }) {
   );
 }
 
+const kindOptions = [
+  { value: "", label: "All types" },
+  { value: "request", label: "Requests" },
+  { value: "handoff", label: "Handoffs" },
+  { value: "deliverable", label: "Deliverables" },
+  { value: "question", label: "Questions" },
+  { value: "review_request", label: "Reviews" },
+  { value: "blocker", label: "Blockers" },
+];
+
+function localDateIso(offsetDays = 0): string {
+  const d = new Date();
+  d.setDate(d.getDate() + offsetDays);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
 export function TeamActivityPage() {
-  const [agent, setAgent] = useState("");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [agent, setAgent] = useState(() => searchParams.get("agent") ?? "");
   const [state, setState] = useState("");
   const [range, setRange] = useState("");
+  const [date, setDate] = useState("");
+  const [kind, setKind] = useState("");
+  const updateAgent = (next: string) => {
+    setAgent(next);
+    const params = new URLSearchParams(searchParams);
+    if (next) params.set("agent", next);
+    else params.delete("agent");
+    setSearchParams(params, { replace: true });
+  };
   const agents = useQuery({
     queryKey: agentKeys.all,
     queryFn: ({ signal }) => agentsApi.list(signal),
@@ -99,18 +125,20 @@ export function TeamActivityPage() {
         </p>
       )}
       <ActivityFeed
-        key={`${agent}:${state}:${range}`}
+        key={`${agent}:${state}:${range}:${date}:${kind}`}
         agent={agent}
         state={state}
         range={range}
+        date={date}
+        kind={kind}
         agents={agents.data?.items ?? []}
-        setAgent={setAgent}
+        setAgent={updateAgent}
         filters={
           <>
             <Select
               items={agentOptions}
               value={agent}
-              onValueChange={(value) => setAgent(value ?? "")}
+              onValueChange={(value) => updateAgent(value ?? "")}
             >
               <SelectTrigger
                 size="sm"
@@ -130,9 +158,82 @@ export function TeamActivityPage() {
               </SelectContent>
             </Select>
             <Select
+              items={kindOptions}
+              value={kind}
+              onValueChange={(value) => setKind(value ?? "")}
+            >
+              <SelectTrigger
+                size="sm"
+                aria-label="Filter by message type"
+                className="w-32"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent align="end" alignItemWithTrigger={false}>
+                <SelectGroup>
+                  {kindOptions.map((option) => (
+                    <SelectItem key={option.value} value={option.value}>
+                      {option.label}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+            <div className="flex items-center gap-1">
+              <Button
+                type="button"
+                size="xs"
+                variant={date === localDateIso(0) ? "default" : "outline"}
+                onClick={() =>
+                  setDate((cur) =>
+                    cur === localDateIso(0) ? "" : localDateIso(0),
+                  )
+                }
+              >
+                Today
+              </Button>
+              <Button
+                type="button"
+                size="xs"
+                variant={date === localDateIso(-1) ? "default" : "outline"}
+                onClick={() =>
+                  setDate((cur) =>
+                    cur === localDateIso(-1) ? "" : localDateIso(-1),
+                  )
+                }
+              >
+                Yesterday
+              </Button>
+              <input
+                type="date"
+                aria-label="Filter by day"
+                className="h-7 rounded-md border border-input bg-transparent px-2 text-xs outline-none focus-visible:border-ring"
+                value={date}
+                onChange={(event) => {
+                  setDate(event.target.value);
+                  if (event.target.value) setRange("");
+                }}
+              />
+              {date ? (
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  aria-label="Clear day filter"
+                  onClick={() => setDate("")}
+                >
+                  Clear
+                </Button>
+              ) : null}
+            </div>
+            <Select
               items={timeRanges}
               value={range}
-              onValueChange={(value) => setRange(value ?? "")}
+              onValueChange={(value) => {
+                const next = value ?? "";
+                setRange(next);
+                if (next) setDate("");
+              }}
             >
               <SelectTrigger
                 size="sm"
@@ -184,6 +285,8 @@ function ActivityFeed({
   agent,
   state,
   range,
+  date,
+  kind,
   agents,
   setAgent,
   filters,
@@ -192,6 +295,8 @@ function ActivityFeed({
   state: string;
   /** A `timeRanges` value; the window slides forward on each refresh. */
   range: string;
+  date: string;
+  kind: string;
   agents: Agent[];
   setAgent: (id: string) => void;
   /** The agent and status filters, at the end of the summary row. */
@@ -199,9 +304,20 @@ function ActivityFeed({
 }) {
   const [selected, setSelected] = useState<string | null>(null);
   const feed = useInfiniteQuery({
-    queryKey: ["team-activity", "list", agent, state, range],
+    queryKey: ["team-activity", "list", agent, state, range, date, kind],
     queryFn: ({ pageParam, signal }) =>
-      teamActivityApi.list(agent, state, pageParam, sinceFor(range), signal),
+      teamActivityApi.list(
+        agent,
+        state,
+        pageParam,
+        date ? null : sinceFor(range),
+        signal,
+        {
+          date: date || undefined,
+          tzOffsetMins: date ? new Date().getTimezoneOffset() : undefined,
+          kind: kind || undefined,
+        },
+      ),
     initialPageParam: null as string | null,
     getNextPageParam: (page) => page.nextCursor ?? undefined,
     refetchInterval: 5000,

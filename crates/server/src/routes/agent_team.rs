@@ -14,22 +14,26 @@ use crate::state::AppState;
 pub struct PersistTeammateRequest {
     pub name: String,
     pub display_name: Option<String>,
-    #[serde(default)]
-    pub description: String,
+    pub description: Option<String>,
     #[serde(default)]
     pub system_prompt: String,
     pub rules: Option<String>,
     pub icon: Option<String>,
     pub tools: Option<String>,
     pub skills: Option<String>,
+    pub color: Option<String>,
+    pub avatar: Option<rushdino_agent::BotAvatarSpec>,
     pub inbox_enabled: Option<bool>,
     #[serde(default)]
     pub data_capable: bool,
     pub claim_tags: Option<String>,
     pub temperament: Option<String>,
+    pub profile_id: Option<String>,
     pub model: Option<String>,
     /// fast, balanced or deep; omitted keeps the agent's current tier.
     pub model_tier: Option<String>,
+    /// Optional reasoning effort (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `adaptive`).
+    pub effort: Option<String>,
     /// What this teammate owns (deliverables and definition of done).
     pub owns: Option<String>,
     /// Actions prohibited without explicit approval.
@@ -101,12 +105,16 @@ pub async fn persist_agent(
         icon: payload.icon,
         tools: payload.tools,
         skills: payload.skills,
+        color: payload.color,
+        avatar: payload.avatar,
         inbox_enabled: payload.inbox_enabled,
         data_capable: payload.data_capable,
         claim_tags: payload.claim_tags,
         temperament: payload.temperament,
+        profile_id: payload.profile_id,
         model: payload.model,
         model_tier: payload.model_tier,
+        effort: payload.effort,
         owns: payload.owns,
         anti_jobs: payload.anti_jobs,
         oversight: payload.oversight,
@@ -138,20 +146,27 @@ pub async fn persist_agent(
         .remove(&template.name)
         .unwrap_or_default(),
     };
-    let (resolved_model, model_source) = match engine.as_ref() {
-        Some(engine) => {
-            let choice = engine.resolve_agent_model(&template);
-            (Some(choice.model), Some(choice.source))
+    let (resolved_model, model_source) = match (&template.profile_id, &template.model) {
+        (Some(pid), Some(m)) if !pid.trim().is_empty() && !m.trim().is_empty() => {
+            (Some(m.clone()), Some("pinned"))
         }
-        None => (
-            template.model.clone(),
-            template.model.as_ref().map(|_| "pinned"),
-        ),
+        _ => match engine.as_ref() {
+            Some(engine) => {
+                let choice = engine.resolve_agent_model(&template);
+                (Some(choice.model), Some(choice.source))
+            }
+            None => (
+                template.model.clone(),
+                template.model.as_ref().map(|_| "pinned"),
+            ),
+        },
     };
     let mut item = agent_to_list_item(template, workspace);
     item.mood = status.mood;
     item.active_task = status.active_task;
     item.pending_inbox_count = status.pending_inbox_count;
+    item.pending_approval_count = status.pending_approval_count;
+    item.last_completed_at = status.last_completed_at;
     item.health = status.health;
     item.resolved_model = resolved_model;
     item.model_source = model_source;

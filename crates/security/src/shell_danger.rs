@@ -54,6 +54,104 @@ pub fn dangerous(command: &str) -> Option<&'static str> {
     classify(command, 0)
 }
 
+/// Whether `command` contains an unquoted/double-quoted shell substitution (`$(`, backtick,
+/// `<(`, `>(`) or unclosed quotes (treated conservatively as potentially containing one).
+/// Text inside single quotes `'...'` is literal in POSIX shells and returns `false`.
+pub fn has_shell_substitution(command: &str) -> bool {
+    let mut chars = command.chars().peekable();
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Quote {
+        None,
+        Single,
+        Double,
+    }
+    let mut quote = Quote::None;
+    while let Some(c) = chars.next() {
+        match quote {
+            Quote::Single => {
+                if c == '\'' {
+                    quote = Quote::None;
+                }
+            }
+            Quote::Double => match c {
+                '\\' => {
+                    chars.next();
+                }
+                '"' => quote = Quote::None,
+                '`' => return true,
+                '$' if chars.peek() == Some(&'(') => return true,
+                _ => {}
+            },
+            Quote::None => match c {
+                '\\' => {
+                    chars.next();
+                }
+                '\'' => quote = Quote::Single,
+                '"' => quote = Quote::Double,
+                '`' => return true,
+                '$' | '<' | '>' if chars.peek() == Some(&'(') => return true,
+                _ => {}
+            },
+        }
+    }
+    quote != Quote::None
+}
+
+fn has_unquoted_redirection(command: &str) -> bool {
+    let mut chars = command.chars().peekable();
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Quote {
+        None,
+        Single,
+        Double,
+    }
+    let mut quote = Quote::None;
+    while let Some(c) = chars.next() {
+        match quote {
+            Quote::Single => {
+                if c == '\'' {
+                    quote = Quote::None;
+                }
+            }
+            Quote::Double => match c {
+                '\\' => {
+                    chars.next();
+                }
+                '"' => quote = Quote::None,
+                _ => {}
+            },
+            Quote::None => match c {
+                '\\' => {
+                    chars.next();
+                }
+                '\'' => quote = Quote::Single,
+                '"' => quote = Quote::Double,
+                '<' | '>' => return true,
+                _ => {}
+            },
+        }
+    }
+    quote != Quote::None
+}
+
+/// Whether `command` is one plain non-destructive `rushdino <subcommand> ...` invocation:
+/// single command segment, literal `rushdino` binary (no path or env prefix), no unquoted
+/// redirections or substitutions, no trailing `&`, and not flagged by `dangerous`.
+pub fn safe_rushdino_cli(command: &str) -> bool {
+    if has_shell_substitution(command)
+        || has_unquoted_redirection(command)
+        || command.trim_end().ends_with('&')
+    {
+        return false;
+    }
+    let segments = parse(command);
+    let [segment] = segments.as_slice() else {
+        return false;
+    };
+    let words = &segment.words;
+    words.len() >= 2 && words[0] == "rushdino" && dangerous(command).is_none()
+}
+
 /// Whether `command` is only a few read-only programs, chained or piped, with nothing that writes a
 /// file, runs another program or expands a substitution: safe to run without judging it.
 pub fn plain(command: &str) -> bool {
@@ -217,6 +315,13 @@ fn cli_read_only(args: &[&str]) -> bool {
             (rest, 1, &["--for-output", "--timeout", "--since"], &[])
         }
         ["capabilities", rest @ ..] | ["space" | "spaces", "list", rest @ ..] => (rest, 0, &[], &[]),
+        ["task" | "tasks", "list", rest @ ..] => {
+            (rest, 0, &["--status", "--agent", "--q"], &[])
+        }
+        ["task" | "tasks", "get", rest @ ..] => (rest, 1, &[], &[]),
+        ["build", "list", rest @ ..] => (rest, 0, &["--status"], &[]),
+        ["build", "repos", rest @ ..] => (rest, 0, &[], &[]),
+        ["build", "get", rest @ ..] => (rest, 1, &[], &[]),
         ["config", "get", rest @ ..] => (rest, 1, &[], &[]),
         ["memory", "search", rest @ ..] => (rest, 1, &["--limit"], &[]),
         ["catalog", "list", rest @ ..] => (
@@ -552,12 +657,6 @@ fn rushdino(args: &[String]) -> Option<&'static str> {
     match words.as_slice() {
         ["reset", ..] => Some("deletes RushDino data"),
         ["uninstall", ..] => Some("removes RushDino"),
-        ["skill" | "skills", "remove", ..] | ["agent" | "agents", "delete", ..] => {
-            Some("deletes data")
-        }
-        ["config", "set", key, ..] if key.starts_with("security") => {
-            Some("changes security settings")
-        }
         _ => None,
     }
 }

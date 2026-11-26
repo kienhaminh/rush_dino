@@ -181,8 +181,6 @@ mod tests {
 
     #[tokio::test]
     async fn list_background_actions_returns_child_runs_with_their_parent_title() {
-        use crate::session_hook::{ChildRunStartParams, ToolSessionHook};
-
         let cases = [
             ParentTitleCase {
                 label: "stored parent conversation",
@@ -228,16 +226,27 @@ mod tests {
             .await
             .unwrap();
 
-            let hook = crate::session_hook::RuntimeSessionHook::new(pool.clone());
-            hook.on_child_run_started(ChildRunStartParams {
-                run_id: case.run_id,
-                child_session_id: case.child_id,
-                title: case.child_title,
-                input_text: "Task input",
-                parent_session_id: Some(case.parent_session_id),
-                parent_run_id: case.parent_run_id,
-                source: "tool:delegate",
-            })
+            sqlx::query(
+                r#"
+                INSERT INTO runtime_runs (
+                  id, kind, state, source, session_id, conversation_id, title, input_text,
+                  output_text, provider, model, fallback_profile_id, queue_position, active_tool,
+                  policy_decision, approval_state, sandbox_state, effective_scope, reason, error,
+                  abort_requested, trace_id, parent_session_id, parent_run_id, created_at, started_at, completed_at, updated_at
+                ) VALUES (
+                  ?1, 'assistant', 'running', 'tool:delegate', ?2, ?2, ?3, 'Task input',
+                  NULL, 'internal', 'agent', NULL, NULL, NULL,
+                  'allow', 'not_required', 'unknown', 'workspace', NULL, NULL,
+                  0, NULL, ?4, ?5, '2026-10-06T12:01:00Z', '2026-10-06T12:01:00Z', NULL, '2026-10-06T12:01:00Z'
+                )
+                "#,
+            )
+            .bind(case.run_id)
+            .bind(case.child_id)
+            .bind(case.child_title)
+            .bind(case.parent_session_id)
+            .bind(case.parent_run_id)
+            .execute(pool.as_ref())
             .await
             .unwrap();
 

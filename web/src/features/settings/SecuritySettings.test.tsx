@@ -75,7 +75,6 @@ test("selection saves immediately and restores the saved policy on failure", asy
       client.getQueryData<typeof config>(settingsKeys.config)?.security
         .permission_policy,
     ).toBe("standard");
-    expect(host.textContent).not.toContain("Save security settings");
     fail = false;
     await choosePolicy(host, "Full Access");
     await waitFor(

@@ -48,21 +48,39 @@ pub(crate) async fn resolve_runtime_run_overrides(
     thinking_mode: Option<ThinkingLevel>,
 ) -> rushdino_common::Result<AssistantRunOverrides> {
     let config = runtime.config();
-    let requested_profile = profile_id.filter(|value| !value.trim().is_empty());
-    if requested_profile.is_none() && model.is_none() {
-        return resolve_main_run_overrides(runtime, thinking_mode).await;
+    let main_bot = runtime.engine_opt().map(|e| e.agent_manager().get_main());
+    let requested_profile = profile_id
+        .filter(|value| !value.trim().is_empty())
+        .or_else(|| {
+            main_bot
+                .as_ref()
+                .and_then(|bot| bot.profile_id.clone())
+                .filter(|value| !value.trim().is_empty())
+        });
+    let requested_model = model
+        .filter(|value| !value.trim().is_empty())
+        .or_else(|| {
+            main_bot
+                .as_ref()
+                .and_then(|bot| bot.model.clone())
+                .filter(|value| !value.trim().is_empty())
+        });
+    let effective_thinking = thinking_mode
+        .or_else(|| main_bot.as_ref().and_then(|bot| bot.effort.clone()));
+    if requested_profile.is_none() && requested_model.is_none() {
+        return resolve_main_run_overrides(runtime, effective_thinking).await;
     }
     let profile_id = match &requested_profile {
         Some(profile_id) => profile_id.clone(),
         None => runtime.background_choices().resolve().await?.profile_id,
     };
-    let model = model.or_else(|| config.chat_model_for(&profile_id).map(str::to_owned));
+    let model = requested_model.or_else(|| config.chat_model_for(&profile_id).map(str::to_owned));
     resolve_profile_override(
         config.as_ref(),
         runtime.credentials_path(),
         &profile_id,
         model.as_deref(),
-        thinking_mode,
+        effective_thinking,
     )
     .await
 }
@@ -111,6 +129,7 @@ pub(crate) async fn resolve_profile_override(
         model_routing: None,
         permission_policy: Default::default(),
         permission_task: None,
+        oversight: None,
     })
 }
 

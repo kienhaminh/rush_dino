@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { Link } from "react-router-dom";
 import { ChevronDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { InputGroupButton } from "@/components/ui/input-group";
@@ -40,11 +41,19 @@ export function ModelPicker({
   choice,
   onChange,
   disabled,
+  triggerVariant = "composer",
+  autoLabel = "Auto",
+  autoDescription,
+  side = "top",
 }: {
   profiles: ProviderProfile[];
   choice: ChatModelChoice;
   onChange: (choice: ChatModelChoice) => void;
   disabled: boolean;
+  triggerVariant?: "composer" | "panel";
+  autoLabel?: string;
+  autoDescription?: string;
+  side?: "top" | "bottom" | "left" | "right";
 }) {
   const [open, setOpen] = useState(false);
   const [browsing, setBrowsing] = useState("");
@@ -58,6 +67,7 @@ export function ModelPicker({
     queryFn: ({ signal }) => settingsApi.models(profile!.id, signal),
     enabled: open && !!profile,
   });
+  const modelList = Array.isArray(models.data) ? models.data : [];
   const pick = (next: ChatModelChoice) => {
     onChange(next);
     setOpen(false);
@@ -72,33 +82,49 @@ export function ModelPicker({
     <Popover open={open && !disabled} onOpenChange={setOpen}>
       <PopoverTrigger
         render={
-          <InputGroupButton
-            size="sm"
-            variant="outline"
-            disabled={disabled}
-            aria-label="Choose model"
-            title={
-              choice
-                ? `${choice.model} · ${profiles.find((p) => p.id === choice.profileId)?.name ?? "Provider unavailable"}`
-                : "Auto · Main’s default model"
-            }
-            className="min-w-0 max-w-32 sm:max-w-44"
-          />
+          triggerVariant === "panel" ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={disabled}
+              aria-label="Choose model"
+              title={
+                choice
+                  ? `${choice.model} · ${profiles.find((p) => p.id === choice.profileId)?.name ?? "Provider unavailable"}`
+                  : `${autoLabel} · Bot default model`
+              }
+              className="w-full justify-between"
+            />
+          ) : (
+            <InputGroupButton
+              size="sm"
+              variant="outline"
+              disabled={disabled}
+              aria-label="Choose model"
+              title={
+                choice
+                  ? `${choice.model} · ${profiles.find((p) => p.id === choice.profileId)?.name ?? "Provider unavailable"}`
+                  : `${autoLabel} · Main’s default model`
+              }
+              className="min-w-0 max-w-32 sm:max-w-44"
+            />
+          )
         }
       >
-        <span className="truncate">{choice?.model ?? "Auto"}</span>
+        <span className="truncate">{choice?.model ?? autoLabel}</span>
         <ChevronDown data-icon="inline-end" />
       </PopoverTrigger>
       <PopoverContent
-        side="top"
+        side={side}
         align="end"
         collisionPadding={16}
         className="w-80 max-w-[calc(100vw-2rem)]"
       >
         <PopoverTitle>Choose model</PopoverTitle>
         <PopoverDescription>
-          Applies to the next turn. Auto uses Main’s default model and
-          connection.
+          {autoDescription ??
+            "Applies to the next turn. Auto uses the harness default model and connection."}
         </PopoverDescription>
         {profile && (
           <Select
@@ -148,7 +174,7 @@ export function ModelPicker({
             <CommandGroup heading={profile?.name ?? "Models"}>
               {canType &&
                 typed &&
-                !models.data?.some((m) => m.id === typed) && (
+                !modelList.some((m) => m.id === typed) && (
                   <CommandItem
                     value={`Use ${typed}`}
                     onSelect={() =>
@@ -158,7 +184,7 @@ export function ModelPicker({
                     Use “{typed}”
                   </CommandItem>
                 )}
-              {models.data?.map((model) => (
+              {modelList.map((model) => (
                 <CommandItem
                   key={model.id}
                   value={model.id}
@@ -191,7 +217,12 @@ export function ModelPicker({
             Retry models
           </Button>
         )}
-        <a href="/settings?section=providers">Manage providers</a>
+        <Link
+          to="/settings?section=providers"
+          className="text-xs underline text-muted-foreground hover:text-foreground"
+        >
+          Manage providers
+        </Link>
       </PopoverContent>
     </Popover>
   );

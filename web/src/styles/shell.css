@@ -14,8 +14,7 @@
   border-radius: 0;
   box-shadow: none;
 }
-/* Desktop icon rail: always visible; the sidebar pins open beside it or
-   peeks over the content while Home is hovered. */
+/* Desktop icon rail: always visible beside the sidebar. */
 .workspace-rail {
   display: none;
 }
@@ -79,21 +78,16 @@
   }
   [data-layout="rail"]
     [data-collapsible="offcanvas"]
-    [data-slot="sidebar-container"]:not([data-peek]) {
+    [data-slot="sidebar-container"] {
     left: calc(var(--rail-width) - var(--sidebar-width)) !important;
     visibility: hidden;
     transition:
       left var(--motion-panel) ease-in,
       visibility 0s var(--motion-panel);
   }
-  /* The toggle slides the sidebar; a peek shows and hides it at once. */
-  [data-layout="rail"] [data-slot="sidebar-container"][data-peek],
-  [data-layout="rail"] [data-slot="sidebar-container"][data-hide-now] {
-    transition: none !important;
-  }
-  /* Below the header strip, so the brand stays visible above it. Pinned,
-     the sidebar opens the content card: one card, one curved corner, a
-     divider between them. Peeking, it floats over the page. */
+  /* Below the header strip, so the brand stays visible above it. The
+     sidebar opens the content card: one card, one curved corner, a
+     divider between them. */
   [data-layout="rail"] [data-slot="sidebar-container"] {
     top: var(--header-height) !important;
     height: calc(100svh - var(--header-height) - 8px) !important;
@@ -122,22 +116,6 @@
     border-left: 0;
     border-top-left-radius: 0;
     border-bottom-left-radius: 0;
-  }
-  /* Peeking stands apart from the rail and the header strip. */
-  [data-layout="rail"] [data-slot="sidebar-container"][data-peek] {
-    z-index: 30;
-    padding: 8px 0 8px 8px;
-  }
-  /* 12px sits concentric inside the card's 18px corner, 6px in. */
-  [data-layout="rail"]
-    [data-slot="sidebar-container"][data-peek]
-    [data-slot="sidebar-inner"] {
-    border: 0;
-    border-radius: var(--corner-lg);
-    background: var(--background);
-    box-shadow:
-      0 0 0 1px var(--border),
-      var(--elevation-float);
   }
   /* The content sits in a card whose top-left corner curves away from the
      rail and sidebar chrome. */
@@ -174,35 +152,26 @@
     margin-bottom: 8px;
     background: var(--background);
   }
-  /* The sidebar toggle sits on the header strip, above the sidebar card. */
-  .workspace-sidebar-toggle {
-    position: fixed;
-    z-index: 35;
-    top: calc((var(--header-height) - 32px) / 2);
-    left: calc(var(--rail-width) + 8px);
-  }
-  /* With the sidebar hidden, the page title starts after the toggle, or at
-     the card's edge on pages without a sidebar. */
+  /* With the sidebar hidden, the header divider is omitted. */
   [data-layout="rail"]
     [data-slot="sidebar"][data-state="collapsed"]
     ~ [data-slot="sidebar-inset"]
     .quiet-header::before {
     display: none;
   }
-  [data-layout="rail"]
-    .workspace-sidebar-toggle
-    ~ [data-slot="sidebar"][data-state="collapsed"]
-    ~ [data-slot="sidebar-inset"]
-    .quiet-header {
-    --header-divider-x: 48px;
-    padding-left: 60px;
+}
+@media (min-width: 1024px) {
+  [data-layout="rail"][data-page="chat"] {
+    --header-height: 8px;
   }
-  [data-layout="rail"]
-    .workspace-sidebar-toggle
-    ~ [data-slot="sidebar"][data-state="collapsed"]
-    ~ [data-slot="sidebar-inset"]
-    .quiet-header::before {
-    display: block;
+  [data-layout="rail"][data-page="chat"] .workspace-rail {
+    padding-top: 8px;
+  }
+  [data-layout="rail"][data-page="chat"] .quiet-header {
+    display: none;
+  }
+  [data-layout="rail"][data-page="chat"] .workspace-card {
+    margin-top: 8px;
   }
 }
 @media (min-width: 768px) and (prefers-reduced-motion: reduce) {
@@ -302,11 +271,6 @@
   width: 20px;
   height: 20px;
   margin: 0 -2px;
-}
-@media (max-width: 767px) {
-  .workspace-sidebar-toggle {
-    display: none;
-  }
 }
 .workspace-wordmark {
   color: var(--foreground);

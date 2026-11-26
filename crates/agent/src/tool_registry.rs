@@ -43,6 +43,8 @@ pub struct ToolRegistry {
     external: RwLock<BTreeMap<String, Vec<Arc<dyn Tool>>>>,
     /// Installed tools the live configuration leaves out.
     disabled: Arc<RwLock<Vec<String>>>,
+    /// Optional security guard used to gate external MCP tool calls under `approve` oversight.
+    guard: RwLock<Option<Arc<crate::danger::Guard>>>,
 }
 
 impl ToolRegistry {
@@ -51,7 +53,30 @@ impl ToolRegistry {
             tools: RwLock::new(HashMap::new()),
             external: RwLock::new(BTreeMap::new()),
             disabled: Arc::new(RwLock::new(Vec::new())),
+            guard: RwLock::new(None),
         }
+    }
+
+    pub fn set_guard(&self, guard: Arc<crate::danger::Guard>) {
+        *self.guard.write().expect("tool registry guard lock poisoned") = Some(guard);
+    }
+
+    pub fn guard(&self) -> Option<Arc<crate::danger::Guard>> {
+        self.guard
+            .read()
+            .expect("tool registry guard lock poisoned")
+            .clone()
+    }
+
+    pub fn is_mcp_tool(&self, name: &str) -> bool {
+        self.external
+            .read()
+            .expect("tool registry lock poisoned")
+            .iter()
+            .any(|(source, tools)| {
+                !source.starts_with(SPACE_SOURCE_PREFIX)
+                    && tools.iter().any(|tool| tool.name() == name)
+            })
     }
 
     pub fn set_disabled(&self, names: Vec<String>) {
@@ -508,24 +533,6 @@ mod session_ctx_tests {
             .map(|d| d.name)
             .collect();
         assert_eq!(names, ["bash", "message_agent", "read"]);
-    }
-
-    fn make_pool() -> Vec<Arc<dyn Tool>> {
-        vec![
-            Arc::new(FakeTool { n: "read" }),
-            Arc::new(FakeTool { n: "agent_list" }),
-            Arc::new(FakeTool { n: "web_search" }),
-        ]
-    }
-
-    #[test]
-    fn active_definitions_sorted_by_name() {
-        let ctx = SessionToolContext::new(make_pool());
-        let defs = ctx.active_definitions();
-        let names: Vec<&str> = defs.iter().map(|d| d.name.as_str()).collect();
-        let mut sorted = names.clone();
-        sorted.sort();
-        assert_eq!(names, sorted);
     }
 }
 

@@ -67,9 +67,7 @@ pub fn sign_as_operator(app: Router, secret: Vec<u8>) -> Router {
             let secret = secret.clone();
             async move {
                 let headers = request.headers();
-                if headers.contains_key(rushdino_agent::caller_tokens::CALLER_TOKEN_HEADER)
-                    || headers.contains_key("x-rushdino-task-token")
-                {
+                if headers.contains_key(rushdino_agent::caller_tokens::CALLER_TOKEN_HEADER) {
                     return next.run(request).await;
                 }
                 let (mut parts, body) = request.into_parts();

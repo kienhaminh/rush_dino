@@ -24,16 +24,86 @@ import {
 import { request } from "../lib/http";
 import { MascotAvatar } from "../features/chat/MascotAvatar";
 import { HomeBotsSidebar } from "../features/home/HomeBotsSidebar";
+import { spaceKeys, spacesApi, type SpaceView } from "../features/spaces/api";
 import { QuickNavigation } from "./QuickNavigation";
-import { SidebarToggle, WorkspaceRail } from "./WorkspaceRail";
-import { useSidebarPeek } from "./useSidebarPeek";
+import { type RailItem, WorkspaceRail } from "./WorkspaceRail";
 import { WorkspaceControls } from "./WorkspaceControls";
+
+const KNOWN_SPACE_ICONS: ReadonlySet<QuietIconName> = new Set([
+  "code",
+  "spaces",
+  "kanban",
+  "folder",
+  "book",
+  "term",
+  "web",
+  "file",
+  "activity",
+  "task",
+  "agents",
+  "brain",
+  "tool",
+  "metrics",
+  "connector",
+  "chat",
+  "home",
+]);
+
+function resolveSpaceIcon(
+  icon: string | undefined,
+  spaceId: string,
+): QuietIconName {
+  if (icon && KNOWN_SPACE_ICONS.has(icon as QuietIconName)) {
+    return icon as QuietIconName;
+  }
+  return spaceId === "coding" || spaceId === "build" ? "code" : "spaces";
+}
+
+function formatSpaceLabel(id: string): string {
+  return id
+    .split(/[-_\s]+/)
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(" ");
+}
+
+function buildInstalledSpaceRailItems(
+  spaces: SpaceView[],
+  pathname: string,
+  selectedSpace: string | null,
+): RailItem[] {
+  const items: RailItem[] = [];
+  for (const space of spaces) {
+    if (!space.installed || !space.enabled) {
+      continue;
+    }
+    if (space.screens.length > 0) {
+      for (const screen of space.screens) {
+        items.push({
+          to: screen.route,
+          label: screen.label,
+          icon: resolveSpaceIcon(screen.icon, space.id),
+          active:
+            pathname === screen.route ||
+            pathname.startsWith(`${screen.route}/`),
+        });
+      }
+    } else {
+      items.push({
+        to: `/spaces?space=${encodeURIComponent(space.id)}`,
+        label: formatSpaceLabel(space.id),
+        icon: resolveSpaceIcon(undefined, space.id),
+        active: pathname === "/spaces" && selectedSpace === space.id,
+      });
+    }
+  }
+  return items;
+}
 
 /** The title bar names each page with its sidebar icon, as in the mock. */
 const pageIcon: Record<string, QuietIconName> = {
   "team-activity": "agents",
   brain: "brain",
-  spaces: "spaces",
   settings: "settings",
 };
 
@@ -44,15 +114,12 @@ export function WorkspaceLayout() {
   const location = useLocation();
   const page = (location.pathname.split("/")[1] || "chat").toLowerCase();
   const hasSidebar = sidebarPages.has(page);
-  // Whether the reader keeps the sidebar pinned where there is one.
-  const [pinned, setPinned] = useState(true);
   return (
     <SidebarProvider
       layout="rail"
-      open={hasSidebar && (page === "settings" || pinned)}
-      onOpenChange={(open) =>
-        hasSidebar && page !== "settings" && setPinned(open)
-      }
+      data-page={page}
+      open={hasSidebar}
+      onOpenChange={() => {}}
       style={
         {
           "--sidebar-width": page === "chat" ? "256px" : "240px",
@@ -60,12 +127,12 @@ export function WorkspaceLayout() {
       }
       className="h-dvh min-h-0 overflow-hidden"
     >
-      <WorkspaceShell hasSidebar={hasSidebar} />
+      <WorkspaceShell />
     </SidebarProvider>
   );
 }
-function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
-  const { open, setOpenMobile, toggleSidebar } = useSidebar();
+function WorkspaceShell() {
+  const { setOpenMobile } = useSidebar();
   const [searching, setSearching] = useState(false);
   const location = useLocation();
   const health = useQuery({
@@ -80,8 +147,6 @@ function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
   const page = (location.pathname.split("/")[1] || "chat").toLowerCase();
   const [actionsSlot, setActionsSlot] = useState<HTMLDivElement | null>(null);
   const [controlsSlot, setControlsSlot] = useState<HTMLDivElement | null>(null);
-  const here = location.pathname + location.search;
-  const { peeking, hideNow, peek } = useSidebarPeek(open, here);
   const connection = health.isPending
     ? "connecting"
     : health.isSuccess
@@ -89,6 +154,24 @@ function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
       : "offline";
   const isChat = page === "chat";
   const isSettings = page === "settings";
+  const isSpaces = page === "spaces";
+  const isBoard = page === "board";
+  const hideHeaderTitle = isChat || isSettings || isSpaces || isBoard;
+  const spacesQuery = useQuery({
+    queryKey: spaceKeys.all,
+    queryFn: ({ signal }) => spacesApi.list(signal),
+    retry: false,
+    staleTime: 10_000,
+  });
+  const selectedSpace = isSpaces
+    ? new URLSearchParams(location.search).get("space")
+    : null;
+  const installedSpaceItems = buildInstalledSpaceRailItems(
+    spacesQuery.data ?? [],
+    location.pathname,
+    selectedSpace,
+  );
+  const hasActiveSpaceItem = installedSpaceItems.some((item) => item.active);
   const rawAgentSegment = isChat
     ? location.pathname.slice("/chat".length).replace(/^\/+/, "").split("/")[0]
     : "";
@@ -151,34 +234,15 @@ function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
         Skip to content
       </a>
       <WorkspaceRail
-        open={open}
-        onPeek={(show) => hasSidebar && peek(show)}
         homeActive={isChat}
         brainActive={page === "brain"}
-        items={[
-          {
-            to: "/spaces",
-            label: "Spaces",
-            icon: "spaces",
-            active: location.pathname === "/spaces",
-          },
-        ]}
+        boardActive={isBoard}
+        spacesActive={isSpaces && !hasActiveSpaceItem}
+        items={installedSpaceItems}
         settingsActive={isSettings}
         connection={connection}
       />
-      {/* The toggle stays put on the header strip whether the sidebar is
-          pinned, peeking or hidden; the sidebar header keeps its room. */}
-      {hasSidebar && !isSettings && (
-        <SidebarToggle open={open} onToggle={toggleSidebar} />
-      )}
-      <Sidebar
-        variant="inset"
-        aria-label="Workspace navigation"
-        data-peek={peeking ? "" : undefined}
-        data-hide-now={hideNow ? "" : undefined}
-        onMouseEnter={() => hasSidebar && !open && peek(true)}
-        onMouseLeave={() => hasSidebar && !open && peek(false)}
-      >
+      <Sidebar variant="inset" aria-label="Workspace navigation">
         <SidebarHeader>
           <div className="flex items-center justify-between gap-2">
             <Link
@@ -272,14 +336,37 @@ function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
                       page === "brain",
                     )}
                     {nav(
+                      "/board",
+                      "Board",
+                      <QuietIcon name="kanban" />,
+                      location.pathname === "/board",
+                    )}
+                    {nav(
                       "/spaces",
                       "Spaces",
                       <QuietIcon name="spaces" />,
-                      location.pathname === "/spaces",
+                      isSpaces && !hasActiveSpaceItem,
                     )}
                   </SidebarMenu>
                 </SidebarGroupContent>
               </SidebarGroup>
+              {installedSpaceItems.length > 0 ? (
+                <SidebarGroup className="md:hidden">
+                  <SidebarGroupLabel>Installed Spaces</SidebarGroupLabel>
+                  <SidebarGroupContent>
+                    <SidebarMenu>
+                      {installedSpaceItems.map((item) =>
+                        nav(
+                          item.to,
+                          item.label,
+                          <QuietIcon name={item.icon} />,
+                          item.active,
+                        ),
+                      )}
+                    </SidebarMenu>
+                  </SidebarGroupContent>
+                </SidebarGroup>
+              ) : null}
               {isChat ? (
                 <HomeBotsSidebar
                   activeAgentId={activeAgentId}
@@ -332,20 +419,19 @@ function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
             className="md:hidden"
             size="icon"
           />
-          {isChat || isSettings ? null : pageIcon[page] ? (
+          {hideHeaderTitle ? null : pageIcon[page] ? (
             <QuietIcon
               name={pageIcon[page]}
               className="size-[16px] text-muted-foreground"
             />
           ) : null}
           <span className="shrink-0 text-sm font-semibold">
-            {isChat || isSettings
+            {hideHeaderTitle
               ? ""
               : ((
                   {
                     "team-activity": "Team Activity",
                     brain: "Brain",
-                    spaces: "Spaces",
                     settings: "Settings",
                   } as Record<string, string>
                 )[page] ?? "RushDino")}

@@ -223,25 +223,13 @@ impl DreamEnv {
 
     /// The global journal of dream changes, newest first.
     pub async fn journal(&self) -> Value {
-        self.journal_of("global").await
-    }
-
-    /// The journal of `scope`, newest first.
-    pub async fn journal_of(&self, scope: &str) -> Value {
-        self.api()
-            .get(&format!("/api/dreams/journal?scope={scope}"))
-            .await
+        self.api().get("/api/dreams/journal?scope=global").await
     }
 
     /// The global derived records.
     pub async fn records(&self) -> Vec<Value> {
-        self.records_of("global").await
-    }
-
-    /// The derived records of `scope`.
-    pub async fn records_of(&self, scope: &str) -> Vec<Value> {
         self.api()
-            .get(&format!("/api/dreams/records?scope={scope}"))
+            .get("/api/dreams/records?scope=global")
             .await["records"]
             .as_array()
             .cloned()

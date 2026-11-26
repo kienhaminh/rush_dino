@@ -366,7 +366,7 @@ pub(crate) fn protect_runtime_config(path: &Path, runtime_home: &Path) -> Result
     let home = runtime_home
         .canonicalize()
         .unwrap_or_else(|_| runtime_home.to_path_buf());
-    for name in ["config.toml", "config.tmp", "config.lock"] {
+    for name in ["config.toml", "config.tmp", "config.lock", "credentials.toml"] {
         let protected = home.join(name);
         if path == protected
             || protected

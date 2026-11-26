@@ -30,6 +30,8 @@ pub struct CreateAgentLoopRequest {
     pub cron_expr: Option<String>,
     pub enabled: Option<bool>,
     pub model_tier: Option<String>,
+    pub timezone: Option<String>,
+    pub quiet_if_empty: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -44,6 +46,9 @@ pub struct UpdateAgentLoopRequest {
     pub enabled: Option<bool>,
     #[serde(default, deserialize_with = "deserialize_double_option")]
     pub model_tier: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub timezone: Option<Option<String>>,
+    pub quiet_if_empty: Option<bool>,
 }
 
 #[derive(Debug, Serialize)]
@@ -91,6 +96,8 @@ pub async fn create_loop(
         cron_expr: payload.cron_expr,
         enabled: payload.enabled,
         model_tier: payload.model_tier,
+        timezone: payload.timezone,
+        quiet_if_empty: payload.quiet_if_empty,
     };
     let created = match state.engine_opt() {
         Some(engine) => engine.create_agent_loop(input).await?,
@@ -116,6 +123,8 @@ pub async fn update_loop(
         cron_expr: payload.cron_expr,
         enabled: payload.enabled,
         model_tier: payload.model_tier,
+        timezone: payload.timezone,
+        quiet_if_empty: payload.quiet_if_empty,
     };
     let updated = match state.engine_opt() {
         Some(engine) => engine.update_agent_loop(&id, input).await?,
@@ -146,4 +155,22 @@ pub async fn run_loop(
     let engine = state.engine()?;
     let (loop_item, message) = engine.run_agent_loop_now(&id).await?;
     Ok(Json(RunAgentLoopResponse { loop_item, message }))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ListLoopRunsQuery {
+    pub limit: Option<i64>,
+}
+
+pub async fn list_loop_runs(
+    Path(id): Path<String>,
+    State(state): State<AppState>,
+    Query(query): Query<ListLoopRunsQuery>,
+) -> Result<Json<serde_json::Value>> {
+    let limit = query.limit.unwrap_or(20);
+    let items = match state.engine_opt() {
+        Some(engine) => engine.list_agent_loop_runs(&id, limit).await?,
+        None => AgentLoopStore::new(state.pool()).list_runs(&id, limit).await?,
+    };
+    Ok(Json(serde_json::json!({ "items": items })))
 }

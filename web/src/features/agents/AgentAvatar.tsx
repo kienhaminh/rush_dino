@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { AnimationItem } from "lottie-web";
-import { cn } from "@/lib/utils";
 import { MascotAvatar } from "../chat/MascotAvatar";
+import type { AgentMood } from "./api";
+import type { BotAvatarSpec } from "./botAvatarData";
+import { BotAvatar } from "./BotAvatar";
 
 const reducedMotion = () =>
   window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -17,24 +19,32 @@ const subscribeVisibility = (notify: () => void) => {
 
 export function AgentAvatar({
   id,
-  name = id,
+  avatar,
+  mood,
+  pendingApprovalCount,
+  lastCompletedAt,
   size = 44,
 }: {
   id: string;
   name?: string;
+  avatar?: BotAvatarSpec | null;
+  mood?: AgentMood;
+  pendingApprovalCount?: number;
+  lastCompletedAt?: string | null;
   size?: number;
 }) {
+  if (id === "main") {
+    return <MascotAvatar size={size} />;
+  }
   return (
-    <span
-      aria-hidden="true"
-      className={cn(
-        "grid shrink-0 place-items-center rounded-xl bg-muted font-semibold text-muted-foreground",
-        size >= 48 ? "text-2xl" : size >= 36 ? "text-lg" : "text-xs",
-      )}
-      style={{ width: size, height: size }}
-    >
-      {Array.from(name.trim() || id.trim())[0]?.toLocaleUpperCase() ?? "?"}
-    </span>
+    <BotAvatar
+      id={id}
+      avatar={avatar}
+      mood={mood}
+      pendingApprovalCount={pendingApprovalCount}
+      lastCompletedAt={lastCompletedAt}
+      size={size}
+    />
   );
 }
 function Fallback({ size }: { size: number }) {

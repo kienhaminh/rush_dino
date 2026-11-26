@@ -14,6 +14,5 @@ mod headless_setup;
 mod legacy_config;
 mod machine_health;
 mod operator_auth_cli;
-mod schema_baseline;
 mod session_cli;
 mod unified_management;

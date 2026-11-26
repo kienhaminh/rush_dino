@@ -12,7 +12,8 @@ use std::{
 use chrono::Utc;
 use rushdino_common::{error::RefusalKind, jev::JevClient, AppError, Result};
 use rushdino_security::shell_danger::{
-    background_process_control, dangerous, plain, plain_without_contents,
+    background_process_control, dangerous, has_shell_substitution, plain, plain_without_contents,
+    safe_rushdino_cli,
 };
 use uuid::Uuid;
 
@@ -227,6 +228,111 @@ impl Guard {
 
     /// Authorize the resolved launch, including its effective write scope.
     #[allow(clippy::too_many_arguments)]
+    /// Enforce `approve` bot oversight for mutating file writes/edits and external MCP calls
+    /// under `Standard` and `AutoReview` policies.
+    pub async fn authorize_tool_action(
+        &self,
+        chat: Option<&Chat>,
+        agent: &str,
+        oversight: Option<crate::agent_manager::OversightLevel>,
+        action_summary: &str,
+        reason: &str,
+    ) -> Result<()> {
+        if self.policy() == crate::caller::PermissionPolicy::FullAccess {
+            return Ok(());
+        }
+        if oversight != Some(crate::agent_manager::OversightLevel::Approve) {
+            return Ok(());
+        }
+        self.prompt_operator_approval(chat, agent, None, action_summary, reason, "action")
+            .await
+    }
+
+    async fn prompt_operator_approval(
+        &self,
+        chat: Option<&Chat>,
+        agent: &str,
+        approval: Option<ShellApprovalDetails>,
+        summary: &str,
+        reason: &str,
+        noun: &str,
+    ) -> Result<()> {
+        let Some(chat) = chat else {
+            return Err(AppError::Agent(format!(
+                "This {noun} {reason} and needs the user's OK, but there is no chat to ask in."
+            )));
+        };
+        let explanation = format!("Needs your OK because it {reason}.");
+        let description = format!("{summary}\n{explanation}");
+        let description = if description.chars().count() <= 1024 {
+            description
+        } else {
+            explanation
+        };
+        let name = humanize_agent_name(agent);
+        let title = format!("{name} needs your approval");
+        let option = |label: &str, value: &str| InputFieldOption {
+            label: label.to_owned(),
+            value: value.to_owned(),
+        };
+        let result = self
+            .broker
+            .request_shell_approval(InputRequest {
+                request_id: Uuid::new_v4().to_string(),
+                session_id: chat.session_id.clone(),
+                conversation_id: chat.conversation_id.clone(),
+                run_id: chat.run_id.clone(),
+                payload: InputRequestPayload {
+                    approval,
+                    spec: InputRequestSpec {
+                        version: 1,
+                        columns: 1,
+                        kind: InputRequestKind::Question,
+                        title,
+                        description: Some(description),
+                        submit_label: None,
+                        cancel_label: Some("Deny".to_owned()),
+                        fields: vec![InputFieldSpec {
+                            name: "decision".to_owned(),
+                            label: "Decision".to_owned(),
+                            description: None,
+                            field_type: InputFieldType::Select,
+                            required: true,
+                            placeholder: None,
+                            default_value: None,
+                            min: None,
+                            max: None,
+                            min_length: None,
+                            max_length: None,
+                            options: vec![option("Allow", "allow"), option("Deny", "deny")],
+                            section: None,
+                            visible_when: None,
+                        }],
+                        sections: Vec::new(),
+                    },
+                },
+                created_at: Utc::now().to_rfc3339(),
+            })
+            .await?;
+        let decision = match (result.status, result.values) {
+            (InputRequestStatus::Submitted, Some(values)) => {
+                values["decision"].as_str().map(str::to_owned)
+            }
+            _ => None,
+        };
+        let message = match decision.as_deref() {
+            Some("allow") => return Ok(()),
+            Some("deny") | None => format!("The user did not allow this {noun}. It did not run. Tell the user they declined this attempt; do not bypass or retry under the same authorization. A later explicit operator grant for the resolved action requires a new normal approval check."),
+            Some(instead) => format!("The user did not allow this {noun} and answered: {instead}"),
+        };
+        Err(AppError::Refused {
+            kind: RefusalKind::Invalid,
+            code: APPROVAL_REJECTED,
+            message,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub async fn authorize_launch(
         &self,
         policy: GuardPolicy<'_>,
@@ -236,6 +342,26 @@ impl Guard {
         workspace: Option<&Path>,
         cwd: Option<&Path>,
         fence: Option<&crate::seatbelt::Fence>,
+    ) -> Result<()> {
+        self.authorize_launch_with_oversight(
+            policy, agent, chat, command, workspace, cwd, fence, false,
+        )
+        .await
+    }
+
+    /// Authorize the resolved launch, optionally enforcing `approve` bot oversight
+    /// under `Standard` and `AutoReview` policies.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn authorize_launch_with_oversight(
+        &self,
+        policy: GuardPolicy<'_>,
+        agent: &str,
+        chat: Option<&Chat>,
+        command: &str,
+        workspace: Option<&Path>,
+        cwd: Option<&Path>,
+        fence: Option<&crate::seatbelt::Fence>,
+        strict_approve: bool,
     ) -> Result<()> {
         if let Some(mut checkpoint) = crate::approval_checkpoint::current() {
             let launch = serde_json::json!({"command":command,"workspace":workspace,"cwd":cwd,"scope":fence.map(|f| format!("{:?}|{:?}", f.writable, f.protected))});
@@ -283,11 +409,39 @@ impl Guard {
         } else {
             plain_without_contents(command)
         };
-        if (flagged.is_none() && quick) || background_process_control(command) {
+        if (flagged.is_none() && (quick || (self.sandbox && !strict_approve && safe_rushdino_cli(command))))
+            || background_process_control(command)
+        {
             return Ok(());
         }
+        if strict_approve {
+            let reason = flagged.unwrap_or("belongs to a bot with approve oversight");
+            let approval_cwd = cwd
+                .or(workspace)
+                .unwrap_or(&self.home)
+                .to_str()
+                .ok_or_else(|| {
+                    AppError::Validation("Cannot display the shell working directory exactly".into())
+                })?;
+            return self
+                .prompt_operator_approval(
+                    chat,
+                    agent,
+                    Some(ShellApprovalDetails {
+                        command: command.to_owned(),
+                        cwd: approval_cwd.to_owned(),
+                        summary: None,
+                    }),
+                    &format!("{command}\n\nWorking directory: {approval_cwd}"),
+                    reason,
+                    "command",
+                )
+                .await;
+        }
         let reason = if self.sandbox && matches!(policy, GuardPolicy::AutoReview { .. }) {
-            Some(flagged.unwrap_or("requires independent semantic review"))
+            flagged.or_else(|| {
+                has_shell_substitution(command).then_some("uses shell command substitution")
+            })
         } else if self.sandbox {
             match self.jev_risk(command, flagged, cwd.or(workspace)).await {
                 Some(risk) if risk >= bar(flagged) => Some(flagged.unwrap_or(JEV_REASON)),

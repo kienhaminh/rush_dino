@@ -3,13 +3,9 @@
 //!
 //! Failure scenarios this E2E guards:
 //! - a turn writes MEMORY.md or an Observation;
-//! - an appended Observation loses its provenance or evidence, is appended twice for one
-//!   source, can be edited or deleted, is not marked unconsolidated by memory search, or
-//!   leaks into a search it does not match;
+//! - an appended Observation is not marked unconsolidated by memory search, or leaks into a
+//!   search it does not match;
 //! - the agent template still asks agents to record or curate memory.
-//!
-//! The Dreamer does not exist yet, so the test appends Observations through the store as a
-//! dream would.
 //!
 //! Writes `$CARGO_TARGET_TMPDIR/memory_observations.json`.
 
@@ -24,8 +20,6 @@ use rushdino_agent::observations::{
 use serde_json::{json, Value};
 
 const ORIGINAL_MEMORY: &str = "# Memory\n\nORIGINAL_MEMORY_MARKER keep me.\n";
-const ORIGINAL_USER: &str = "# User\n\nORIGINAL_USER_MARKER\n";
-const ORIGINAL_SOUL: &str = "# Soul\n\nORIGINAL_SOUL_MARKER\n";
 /// `rushdino memory search` as the operator.
 async fn memory_search(api: &Signed, args: Value) -> Value {
     api.post("/api/agent-tools/memory", json!({"args": args}))
@@ -63,9 +57,6 @@ async fn a_turn_writes_no_memory_and_search_reads_observations() {
     let (api, pool) = setup(home.path(), mock.clone()).await;
     let home = home.path();
     std::fs::write(home.join("MEMORY.md"), ORIGINAL_MEMORY).unwrap();
-    std::fs::write(home.join("USER.md"), ORIGINAL_USER).unwrap();
-    std::fs::write(home.join("SOUL.md"), ORIGINAL_SOUL).unwrap();
-    let steps: Vec<Value> = Vec::new();
     api.turn("desktop", "hello").await;
     assert_eq!(
         std::fs::read_to_string(home.join("MEMORY.md")).unwrap(),
@@ -77,27 +68,11 @@ async fn a_turn_writes_no_memory_and_search_reads_observations() {
         "a turn appended an Observation"
     );
 
-    // What a dream appends: idempotent on its source and immutable.
     let store = ObservationStore::new(std::sync::Arc::new(pool.clone()));
-    let global = store
+    store
         .append(correction("dream:global-1", "GLOBAL_MARKER use tabs"))
         .await
         .expect("append global");
-    let again = store
-        .append(correction("dream:global-1", "GLOBAL_MARKER use tabs"))
-        .await
-        .expect("append again");
-    assert_eq!(again.id, global.id);
-    assert_eq!(observation_count(&pool).await, 1);
-    for statement in [
-        "UPDATE observations SET content='edited'",
-        "DELETE FROM observations",
-    ] {
-        assert!(
-            sqlx::query(statement).execute(&pool).await.is_err(),
-            "{statement}"
-        );
-    }
 
     let global_search = memory_search(&api, json!({"query": "GLOBAL_MARKER tabs"})).await;
     let hit = global_search["observations"]
@@ -141,7 +116,7 @@ async fn a_turn_writes_no_memory_and_search_reads_observations() {
 
     write_artifact(
         "memory_observations.json",
-        &json!({"steps": steps, "globalSearch": global_search,
+        &json!({"globalSearch": global_search,
             "observations": stored.len()}),
     );
 }

@@ -161,7 +161,7 @@ pub async fn build_configured_test_app(
 }
 
 /// Seeds a peer bot row directly in SQLite `bots` for tests.
-pub async fn seed_bot(
+async fn seed_bot(
     pool: Arc<sqlx::SqlitePool>,
     home: &Path,
     template: rushdino_agent::AgentTemplate,
@@ -189,8 +189,11 @@ pub fn bot_template(name: &str, description: &str, system_prompt: &str) -> rushd
         tools: None,
         skills: None,
         color: None,
+        avatar: None,
+        profile_id: None,
         model: None,
         model_tier: None,
+        effort: None,
         inbox_enabled: true,
         claim_tags: None,
         temperament: None,

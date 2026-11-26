@@ -135,7 +135,7 @@ impl ProcessLauncher {
                     .operation_id
                     .clone()
                     .unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
-                self.guard.authorize_launch(
+                self.guard.authorize_launch_with_oversight(
                     policy,
                     &caller.actor,
                     chat.as_ref(),
@@ -143,6 +143,7 @@ impl ProcessLauncher {
                     Some(&launch.workspace),
                     Some(&launch.cwd),
                     launch.fence.as_ref(),
+                    caller.oversight == Some(crate::agent_manager::OversightLevel::Approve),
                 ),
             ),
         )

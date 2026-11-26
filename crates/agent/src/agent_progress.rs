@@ -50,6 +50,9 @@ pub struct AgentLiveStatus {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub active_task: Option<String>,
     pub pending_inbox_count: usize,
+    pub pending_approval_count: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_completed_at: Option<String>,
     pub health: ItemHealth,
 }
 
@@ -294,11 +297,60 @@ pub async fn derive_agent_statuses(
         });
     }
 
+    let mut last_completed_map = HashMap::<String, String>::new();
+    let completed_run_rows = sqlx::query(
+        "SELECT conversation_id, session_id, source, COALESCE(completed_at, updated_at) AS done_at \
+         FROM runtime_runs \
+         WHERE state = 'completed' \
+         ORDER BY done_at DESC LIMIT 200",
+    )
+    .fetch_all(pool)
+    .await?;
+    for row in completed_run_rows {
+        let conv: Option<String> = row.try_get("conversation_id")?;
+        let sess: Option<String> = row.try_get("session_id")?;
+        let src: Option<String> = row.try_get("source")?;
+        let done_at: String = row.try_get("done_at")?;
+        for agent_id in agent_ids {
+            if last_completed_map.contains_key(agent_id) {
+                continue;
+            }
+            if run_matches_agent(conv.as_deref(), sess.as_deref(), src.as_deref(), agent_id) {
+                last_completed_map.insert(agent_id.clone(), done_at.clone());
+            }
+        }
+    }
+    let processed_msg_rows = sqlx::query(
+        "SELECT from_agent, to_agent, created_at FROM agent_messages \
+         WHERE state = 'processed' \
+         ORDER BY created_at DESC LIMIT 200",
+    )
+    .fetch_all(pool)
+    .await?;
+    for row in processed_msg_rows {
+        let from_agent: String = row.try_get("from_agent")?;
+        let to_agent: String = row.try_get("to_agent")?;
+        let created_at: String = row.try_get("created_at")?;
+        for agent_id in [&from_agent, &to_agent] {
+            if agent_id != "operator" && agent_id != "user" && agent_id != "loop" {
+                last_completed_map
+                    .entry(agent_id.clone())
+                    .and_modify(|existing| {
+                        if created_at > *existing {
+                            *existing = created_at.clone();
+                        }
+                    })
+                    .or_insert_with(|| created_at.clone());
+            }
+        }
+    }
+
     let mut statuses = HashMap::with_capacity(agent_ids.len());
     for agent_id in agent_ids {
         let health = health_map.get(agent_id).cloned().unwrap_or_default();
-        let status =
+        let mut status =
             derive_agent_live_status(agent_id, health, &runs, &messages, pending_input_requests);
+        status.last_completed_at = last_completed_map.remove(agent_id);
         statuses.insert(agent_id.clone(), status);
     }
     Ok(statuses)
@@ -332,6 +384,7 @@ pub(crate) fn derive_agent_live_status(
         .iter()
         .filter(|req| input_request_matches_agent(req, agent_id, &run_ids))
         .collect();
+    let pending_approval_count = matching_inputs.len();
 
     // 1. Blocked: auto-paused or explicit blocked run.
     if health.paused() {
@@ -342,6 +395,8 @@ pub(crate) fn derive_agent_live_status(
                 .clone()
                 .map(|reason| summarize_task(&reason)),
             pending_inbox_count,
+            pending_approval_count,
+            last_completed_at: None,
             health,
         };
     }
@@ -350,6 +405,8 @@ pub(crate) fn derive_agent_live_status(
             mood: AgentMood::Blocked,
             active_task: non_empty_task(&blocked_run.title),
             pending_inbox_count,
+            pending_approval_count,
+            last_completed_at: None,
             health,
         };
     }
@@ -360,6 +417,8 @@ pub(crate) fn derive_agent_live_status(
             mood: AgentMood::WaitingApproval,
             active_task: non_empty_task(&req.payload.spec.title),
             pending_inbox_count,
+            pending_approval_count,
+            last_completed_at: None,
             health,
         };
     }
@@ -373,6 +432,8 @@ pub(crate) fn derive_agent_live_status(
             mood: AgentMood::WaitingApproval,
             active_task: non_empty_task(&awaiting_run.title),
             pending_inbox_count,
+            pending_approval_count: pending_approval_count.max(1),
+            last_completed_at: None,
             health,
         };
     }
@@ -385,6 +446,8 @@ pub(crate) fn derive_agent_live_status(
             mood: AgentMood::Researching,
             active_task: non_empty_task(&research_run.title),
             pending_inbox_count,
+            pending_approval_count,
+            last_completed_at: None,
             health,
         };
     }
@@ -401,6 +464,8 @@ pub(crate) fn derive_agent_live_status(
             mood: AgentMood::Collaborating,
             active_task: non_empty_task(&collab_run.title),
             pending_inbox_count,
+            pending_approval_count,
+            last_completed_at: None,
             health,
         };
     }
@@ -412,6 +477,8 @@ pub(crate) fn derive_agent_live_status(
             mood: AgentMood::Collaborating,
             active_task: non_empty_task(&collab_msg.content),
             pending_inbox_count,
+            pending_approval_count,
+            last_completed_at: None,
             health,
         };
     }
@@ -425,6 +492,8 @@ pub(crate) fn derive_agent_live_status(
             mood: AgentMood::Focused,
             active_task: non_empty_task(&active_run.title),
             pending_inbox_count,
+            pending_approval_count,
+            last_completed_at: None,
             health,
         };
     }
@@ -436,6 +505,8 @@ pub(crate) fn derive_agent_live_status(
             mood: AgentMood::Focused,
             active_task: non_empty_task(&processing_msg.content),
             pending_inbox_count,
+            pending_approval_count,
+            last_completed_at: None,
             health,
         };
     }
@@ -445,6 +516,8 @@ pub(crate) fn derive_agent_live_status(
         mood: AgentMood::Idle,
         active_task: None,
         pending_inbox_count,
+        pending_approval_count,
+        last_completed_at: None,
         health,
     }
 }
@@ -486,6 +559,18 @@ fn run_matches_agent(
     source: Option<&str>,
     agent_id: &str,
 ) -> bool {
+    if agent_id == crate::agent_manager::MAIN_BOT_ID {
+        let is_main_conv = conversation_id.is_some_and(|val| {
+            val == rushdino_common::models::DESKTOP_CONVERSATION_ID || matches_agent_key(val, agent_id)
+        });
+        let is_main_src = source.is_some_and(|val| {
+            matches!(val, "desktop" | "session" | "main") || matches_agent_key(val, agent_id)
+        });
+        let is_main_sess = session_id.is_some_and(|val| {
+            val == rushdino_common::models::DESKTOP_CONVERSATION_ID || matches_agent_key(val, agent_id)
+        });
+        return is_main_conv || is_main_src || is_main_sess;
+    }
     conversation_id.is_some_and(|val| matches_agent_key(val, agent_id))
         || session_id.is_some_and(|val| matches_agent_key(val, agent_id))
         || source.is_some_and(|val| matches_agent_key(val, agent_id))
@@ -497,7 +582,7 @@ fn input_request_matches_agent(
     agent_run_ids: &HashSet<&str>,
 ) -> bool {
     let humanized = humanize_agent_name(agent_id);
-    matches_agent_key(&req.conversation_id, agent_id)
+    if matches_agent_key(&req.conversation_id, agent_id)
         || matches_agent_key(&req.session_id, agent_id)
         || req
             .run_id
@@ -505,6 +590,18 @@ fn input_request_matches_agent(
             .is_some_and(|run_id| agent_run_ids.contains(run_id))
         || req.payload.spec.title == format!("{humanized} needs your approval")
         || req.payload.spec.title == format!("{humanized} wants to run a risky command")
+    {
+        return true;
+    }
+    if agent_id == crate::agent_manager::MAIN_BOT_ID {
+        let is_peer_title = (req.payload.spec.title.ends_with(" needs your approval")
+            || req.payload.spec.title.ends_with(" wants to run a risky command"))
+            && !req.payload.spec.title.starts_with(&format!("{humanized} "));
+        let on_desktop = req.conversation_id == rushdino_common::models::DESKTOP_CONVERSATION_ID
+            || req.session_id == rushdino_common::models::DESKTOP_CONVERSATION_ID;
+        return on_desktop && !is_peer_title;
+    }
+    false
 }
 
 fn non_empty_task(raw: &str) -> Option<String> {

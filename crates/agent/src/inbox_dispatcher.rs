@@ -48,6 +48,7 @@ pub struct InboxDispatcher {
     pub message_notify: Arc<tokio::sync::Notify>,
     pub safety: Arc<crate::safety::Safety>,
     pub background: Option<crate::background_model::BackgroundModels>,
+    pub runtime: Option<Arc<crate::runtime::AgentRuntime>>,
     main_wake: std::sync::Mutex<Option<std::sync::Weak<crate::engine::AgentEngine>>>,
 }
 
@@ -68,8 +69,14 @@ impl InboxDispatcher {
             message_notify,
             safety,
             background: None,
+            runtime: None,
             main_wake: std::sync::Mutex::new(None),
         }
+    }
+
+    pub fn with_runtime(mut self, runtime: Arc<crate::runtime::AgentRuntime>) -> Self {
+        self.runtime = Some(runtime);
+        self
     }
 
     pub(crate) fn set_engine(&self, engine: std::sync::Weak<crate::engine::AgentEngine>) {
@@ -100,10 +107,15 @@ impl InboxDispatcher {
         template: &crate::agent_manager::AgentTemplate,
         config: &AgentConfig,
     ) -> (Arc<rushdino_providers::Provider>, AgentConfig) {
+        let thinking_level = template
+            .effort
+            .clone()
+            .unwrap_or_else(|| config.thinking_level.clone());
         let Some(background) = &self.background else {
             let config = AgentConfig {
                 model_override: crate::model_choice::model_override(template, &self.turn.provider)
                     .or_else(|| config.model_override.clone()),
+                thinking_level,
                 ..config.clone()
             };
             return (self.turn.provider.clone(), config);
@@ -111,6 +123,7 @@ impl InboxDispatcher {
         let choice = background.choose(template).await;
         let config = AgentConfig {
             model_override: Some(choice.model),
+            thinking_level,
             ..config.clone()
         };
         (choice.provider, config)
@@ -208,6 +221,22 @@ impl InboxDispatcher {
     }
 
     async fn fail_message(&self, message: &str, error: &str) -> Result<()> {
+        if let Ok(Some(msg)) = self.store.get(message).await {
+            if let Some(loop_id) = msg.loop_id.as_deref() {
+                let store =
+                    crate::agent_loops::AgentLoopStore::new(self.turn.conversation.pool().clone());
+                let _ = store
+                    .finish_run_by_message(
+                        loop_id,
+                        message,
+                        "failed",
+                        None,
+                        Some(error),
+                        chrono::Utc::now(),
+                    )
+                    .await;
+            }
+        }
         self.store.mark_failed(message, error).await?;
         Ok(())
     }
@@ -242,10 +271,10 @@ impl InboxDispatcher {
     pub async fn tick_agent_loops(&self) -> Result<usize> {
         let store = crate::agent_loops::AgentLoopStore::new(self.turn.conversation.pool().clone());
         store
-            .dispatch_due(
+            .dispatch_due_with_safety(
                 self.turn.agent_manager.as_ref(),
                 self.store.as_ref(),
-                self.safety.auto_pause.as_ref(),
+                self.safety.as_ref(),
                 self.background.as_ref(),
                 chrono::Utc::now(),
             )
@@ -278,11 +307,16 @@ impl InboxDispatcher {
             }
             let processed =
                 Box::pin(self.process_message(&agent_id, queue_key, message.clone())).await;
-            self.safety
-                .record_agent_outcome(&agent_id, &message.id, &processed)
-                .await;
+            if agent_id != crate::agent_manager::MAIN_BOT_ID {
+                self.safety
+                    .record_agent_outcome(&agent_id, &message.id, &processed)
+                    .await;
+            }
             if let Err(err) = processed {
                 self.fail_message(&message.id, &err.to_string()).await?;
+                let _ = crate::bot_tasks::BotTaskStore::new(self.turn.conversation.pool().clone())
+                    .sync_from_message(&message.id, crate::bot_tasks::BotTaskStatus::Blocked)
+                    .await;
                 tracing::warn!(
                     agent = %agent_id,
                     queue_key,
@@ -307,12 +341,48 @@ impl InboxDispatcher {
                 .lock()
                 .ok()
                 .and_then(|guard| guard.as_ref().and_then(std::sync::Weak::upgrade));
-            if let Some(engine) = engine {
-                engine.wake_main_from_inbox(&message).await?;
+            let reply = if let Some(engine) = engine {
+                engine.wake_main_from_inbox(&message).await?
+            } else {
+                String::new()
+            };
+            if let Some(loop_id) = message.loop_id.as_deref() {
+                let store =
+                    crate::agent_loops::AgentLoopStore::new(self.turn.conversation.pool().clone());
+                let quiet = store
+                    .get(loop_id)
+                    .await
+                    .ok()
+                    .flatten()
+                    .is_some_and(|l| l.quiet_if_empty)
+                    && crate::agent_loops::is_quiet_reply(&reply);
+                let status = if quiet { "quiet" } else { "completed" };
+                let summary = if quiet {
+                    None
+                } else if reply.trim().is_empty() {
+                    Some("Dispatched to Dino".to_owned())
+                } else {
+                    Some(crate::engine_bootstrap::title_from(&reply).to_owned())
+                };
+                let _ = store
+                    .finish_run_by_message(
+                        loop_id,
+                        &message.id,
+                        status,
+                        summary.as_deref(),
+                        None,
+                        chrono::Utc::now(),
+                    )
+                    .await;
             }
             self.store.mark_processed(&message.id).await?;
+            let _ = crate::bot_tasks::BotTaskStore::new(self.turn.conversation.pool().clone())
+                .sync_from_message(&message.id, crate::bot_tasks::BotTaskStatus::Done)
+                .await;
             return Ok(());
         }
+
+        self.safety.check_spend_budget().await?;
 
         let template = self
             .turn
@@ -334,6 +404,10 @@ impl InboxDispatcher {
         let refs: Vec<&str> = allowed.iter().map(String::as_str).collect();
         let scoped_ctx = Arc::new(session_ctx.for_teammate(&refs));
 
+        let bot_thinking = template
+            .effort
+            .clone()
+            .unwrap_or_else(|| self.turn.config.thinking_level.clone());
         let (provider, child_config, identity) = if let Some(raw) =
             message.assignment_tier.as_deref()
         {
@@ -357,6 +431,21 @@ impl InboxDispatcher {
             let provider = choice.provider;
             let config = AgentConfig {
                 model_override: Some(selected.model),
+                thinking_level: bot_thinking,
+                ..self.turn.config.clone()
+            };
+            (provider, config, identity)
+        } else if let (Some(pid), Some(pinned_model), Some(background)) = (
+            template.profile_id.as_deref().filter(|s| !s.trim().is_empty()),
+            template.model.as_deref().filter(|s| !s.trim().is_empty()),
+            self.background.as_ref(),
+        ) {
+            let choice = background.assignment_pinned(pid, pinned_model).await?;
+            let identity = Some(choice.trace_identity());
+            let provider = choice.provider;
+            let config = AgentConfig {
+                model_override: Some(choice.model),
+                thinking_level: bot_thinking,
                 ..self.turn.config.clone()
             };
             (provider, config, identity)
@@ -370,6 +459,35 @@ impl InboxDispatcher {
                 let provider = choice.provider;
                 let config = AgentConfig {
                     model_override: Some(choice.model),
+                    thinking_level: bot_thinking,
+                    ..self.turn.config.clone()
+                };
+                (provider, config, identity)
+            } else {
+                let (provider, config) = self.background_turn(&template, &self.turn.config).await;
+                (provider, config, None)
+            }
+        } else if let (Some(pinned_model), Some(background)) = (
+            template.model.as_deref().filter(|s| !s.trim().is_empty()),
+            self.background.as_ref(),
+        ) {
+            if let Ok(selected) = background.selected_profile().await {
+                let preview = background
+                    .assignment_pinned(&selected.profile_id, pinned_model)
+                    .await?;
+                let effective_model = crate::model_choice::resolve_agent_model(
+                    &template,
+                    &preview.provider,
+                )
+                .model;
+                let choice = background
+                    .assignment_pinned(&selected.profile_id, &effective_model)
+                    .await?;
+                let identity = Some(choice.trace_identity());
+                let provider = choice.provider;
+                let config = AgentConfig {
+                    model_override: Some(choice.model),
+                    thinking_level: bot_thinking,
                     ..self.turn.config.clone()
                 };
                 (provider, config, identity)
@@ -420,11 +538,23 @@ impl InboxDispatcher {
         .brief()
         .await;
         let agent = epoch.require_agent(agent_name)?;
-        let effective_oversight = message
+        let baseline_oversight = agent.oversight.or(template.oversight);
+        let requested_oversight = message
             .oversight_override
             .as_deref()
-            .and_then(OversightLevel::parse)
-            .or(agent.oversight.or(template.oversight));
+            .and_then(OversightLevel::parse);
+        let effective_oversight = match (baseline_oversight, requested_oversight) {
+            (Some(base), Some(req)) => {
+                if req.is_stricter_or_equal(base) {
+                    Some(req)
+                } else {
+                    Some(base)
+                }
+            }
+            (Some(base), None) => Some(base),
+            (None, Some(req)) => Some(req),
+            (None, None) => None,
+        };
         let extra_proof = message
             .expected_proof
             .as_deref()
@@ -448,8 +578,31 @@ impl InboxDispatcher {
                 ),
             )
         });
-        let mut extra_sections: Vec<(&str, Option<String>)> =
-            vec![(crate::pinned_instructions::TITLE, pins)];
+        let mut extra_sections: Vec<(&str, Option<String>)> = vec![
+            (crate::pinned_instructions::TITLE, pins),
+            ("Bot Memory", self.task_memory.load_bot_memory(agent_name)),
+            (
+                "Recent Task Log",
+                self.task_memory.load_recent_task_log(agent_name, 2000),
+            ),
+        ];
+        let loaded_skills: Vec<_> = template
+            .skills
+            .as_deref()
+            .unwrap_or("")
+            .split(',')
+            .map(str::trim)
+            .filter(|name| !name.is_empty() && !self.turn.skill_manager.is_disabled(name))
+            .filter_map(|name| self.turn.skill_manager.load(name).ok())
+            .collect();
+        if !loaded_skills.is_empty() {
+            let formatted = loaded_skills
+                .iter()
+                .map(|skill| format!("### {}\n{}", skill.name, skill.instructions.trim()))
+                .collect::<Vec<_>>()
+                .join("\n\n");
+            extra_sections.push(("Assigned Skills", Some(formatted)));
+        }
         if let Some(section) = extra_proof {
             extra_sections.push(section);
         }
@@ -478,6 +631,7 @@ impl InboxDispatcher {
         let mut prompt_messages = agent_run_messages(
             crate::agent_run_prompt::TeammateContract {
                 system_prompt: &agent.system_prompt,
+                temperament: agent.temperament.as_deref().or(template.temperament.as_deref()),
                 rules: agent.rules.as_deref(),
                 owns: agent.owns.as_deref(),
                 anti_jobs: agent.anti_jobs.as_deref(),
@@ -547,30 +701,6 @@ impl InboxDispatcher {
                 session_id: Some(conversation_id.to_owned()),
                 conversation_id: conversation_id.to_owned(),
             });
-        let child_ctx = ToolExecutionContext {
-            actor_id: agent_name.to_owned(),
-            session_id: Some(conv_id.clone()),
-            conversation_id: Some(conv_id.clone()),
-            run_id: None,
-            delegation_depth: 0,
-            turn: crate::caller::Turn::Agent,
-            permission_policy: message.permission_policy,
-            permission_task: message
-                .permission_verified
-                .then(|| message.permission_task.clone())
-                .flatten(),
-            workspace_override: Some(agent_workspace),
-            root_run_id: message.root_run_id.clone(),
-            root_chat,
-            parent_context: Some(format!(
-                "Inbox message from {} ({})",
-                message.from_agent, message.id
-            )),
-            mission_id: message.mission_id.clone(),
-            hop_count: message.hop_count,
-            permission_verified: message.permission_verified,
-        };
-
         let span_name = format!("inbox: {agent_name}");
         let opener = match identity {
             Some(identity) => self.turn.spans.with_identity(identity),
@@ -597,6 +727,76 @@ impl InboxDispatcher {
             ..SpanStart::new(SpanKind::Request, &span_name)
         });
         trace.bind_epoch(&epoch.id);
+
+        let (tracked_run_id, event_tx, forwarder) = if let Some(runtime) = self.runtime.as_ref() {
+            let run_id = Uuid::new_v4().to_string();
+            let registered = runtime
+                .insert_assistant_run(
+                    &run_id,
+                    crate::runtime::AssistantRunParams {
+                        session_id: &conv_id,
+                        conversation_id: &conv_id,
+                        title: &format!("{agent_name}: {}", crate::engine_bootstrap::title_from(&message.content)),
+                        input_text: &message.content,
+                        provider: &provider_kind,
+                        model: active_model,
+                        fallback_profile_id: template
+                            .profile_id
+                            .as_deref()
+                            .or(message.assignment_profile_id.as_deref()),
+                        origin: crate::runtime::RunOriginMetadata {
+                            source: Some(format!("agent:{agent_name}")),
+                        },
+                        parent_session_id: message.root_chat_conversation_id.as_deref(),
+                        parent_run_id: message.root_run_id.as_deref(),
+                        selected_skills: &[],
+                    },
+                )
+                .await
+                .is_ok();
+            if registered {
+                let _ = runtime
+                    .mark_running(&run_id, "Inbox message entered active execution.")
+                    .await;
+                let (tx, rx) = tokio::sync::mpsc::channel(64);
+                let rt = runtime.clone();
+                let rid = run_id.clone();
+                let handle = tokio::spawn(async move {
+                    crate::engine_assistant_runs::forward_runtime_events(rt, rid, rx).await;
+                });
+                (Some(run_id), Some(tx), Some(handle))
+            } else {
+                (None, None, None)
+            }
+        } else {
+            (None, None, None)
+        };
+
+        let child_ctx = ToolExecutionContext {
+            actor_id: agent_name.to_owned(),
+            session_id: Some(conv_id.clone()),
+            conversation_id: Some(conv_id.clone()),
+            run_id: tracked_run_id.clone(),
+            delegation_depth: 0,
+            turn: crate::caller::Turn::Agent,
+            permission_policy: message.permission_policy,
+            permission_task: message
+                .permission_verified
+                .then(|| message.permission_task.clone())
+                .flatten(),
+            workspace_override: Some(agent_workspace),
+            root_run_id: message.root_run_id.clone(),
+            root_chat,
+            parent_context: Some(format!(
+                "Inbox message from {} ({})",
+                message.from_agent, message.id
+            )),
+            mission_id: message.mission_id.clone(),
+            hop_count: message.hop_count,
+            permission_verified: message.permission_verified,
+            oversight: effective_oversight,
+        };
+
         let run = crate::model_choice::with_provider(
             Some(provider.clone()),
             with_tool_execution_context(
@@ -607,7 +807,7 @@ impl InboxDispatcher {
                     scoped_ctx,
                     messages,
                     &child_config,
-                    None,
+                    event_tx,
                     None,
                     Some(&trace),
                 )),
@@ -615,10 +815,20 @@ impl InboxDispatcher {
         );
         let result =
             crate::tracing::purpose::within(crate::tracing::Purpose::Inbox, Box::pin(run)).await;
+        if let Some(handle) = forwarder {
+            let _ = handle.await;
+        }
         if let Err(error) = &result {
-            trace.finish_error(Some(&error.to_string()));
+            let msg = error.to_string();
+            trace.finish_error(Some(&msg));
+            if let (Some(runtime), Some(rid)) = (self.runtime.as_ref(), tracked_run_id.as_deref()) {
+                let _ = runtime.mark_failed(rid, &msg).await;
+            }
         }
         let (response, all_messages, _timing) = result?;
+        if let (Some(runtime), Some(rid)) = (self.runtime.as_ref(), tracked_run_id.as_deref()) {
+            let _ = runtime.mark_completed(rid, &response.content).await;
+        }
 
         self.turn
             .conversation
@@ -647,6 +857,46 @@ impl InboxDispatcher {
         trace.finish_ok(Some(&response.content));
 
         self.store.mark_processed(&message.id).await?;
+        let mut quiet_routine = false;
+        if let Some(loop_id) = message.loop_id.as_deref() {
+            let store =
+                crate::agent_loops::AgentLoopStore::new(self.turn.conversation.pool().clone());
+            let quiet = store
+                .get(loop_id)
+                .await
+                .ok()
+                .flatten()
+                .is_some_and(|l| l.quiet_if_empty)
+                && crate::agent_loops::is_quiet_reply(&response.content);
+            quiet_routine = quiet;
+            let status = if quiet { "quiet" } else { "completed" };
+            let summary = if quiet {
+                None
+            } else {
+                Some(crate::engine_bootstrap::title_from(&response.content))
+            };
+            let _ = store
+                .finish_run_by_message(
+                    loop_id,
+                    &message.id,
+                    status,
+                    summary,
+                    None,
+                    chrono::Utc::now(),
+                )
+                .await;
+        }
+        if quiet_routine {
+            return Ok(());
+        }
+        let synced_status = if effective_oversight == Some(OversightLevel::HandOver) {
+            crate::bot_tasks::BotTaskStatus::Done
+        } else {
+            crate::bot_tasks::BotTaskStatus::Review
+        };
+        let _ = crate::bot_tasks::BotTaskStore::new(self.turn.conversation.pool().clone())
+            .sync_from_message(&message.id, synced_status)
+            .await;
         let sender_is_enabled_teammate = message.from_agent != crate::agent_manager::MAIN_BOT_ID
             && self
                 .turn
@@ -661,9 +911,14 @@ impl InboxDispatcher {
         } else {
             AgentMessageState::Processed
         };
+        let deliverable_to = if message.loop_id.is_some() {
+            crate::team_ops::OPERATOR_ID.to_owned()
+        } else {
+            message.from_agent.clone()
+        };
         let reply_opts = SendMessageOptions {
             from: agent_name.to_owned(),
-            to: message.from_agent.clone(),
+            to: deliverable_to,
             content: response.content.clone(),
             state: reply_state,
             reply_to_message_id: Some(message.id.clone()),
@@ -796,8 +1051,11 @@ mod tests {
                 tools: Some("read, write".to_owned()),
                 skills: None,
                 color: None,
+                avatar: None,
+                profile_id: None,
                 model: None,
                 model_tier: None,
+                effort: None,
                 inbox_enabled,
                 claim_tags: None,
                 temperament: None,

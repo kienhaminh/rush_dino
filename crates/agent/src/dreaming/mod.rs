@@ -259,7 +259,7 @@ fn embedded_json(content: &str) -> Option<&str> {
 
 /// Main's operator conversations, which the dream reads.
 pub(crate) const CONVERSATIONS: &str =
-    "SELECT id FROM conversations WHERE kind='user' AND source IN ('desktop','session')";
+    "SELECT id FROM conversations WHERE (kind='user' AND source IN ('desktop','session')) OR kind='agent'";
 
 /// Messages in Main's operator conversations.
 pub(crate) fn messages_of() -> String {

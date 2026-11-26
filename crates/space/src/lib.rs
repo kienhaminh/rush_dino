@@ -5,7 +5,7 @@ use std::{borrow::Cow, collections::HashSet, sync::Arc};
 
 use rushdino_agent::{tool_registry::Tool, AgentTemplate, OversightLevel, Skill};
 use rushdino_common::{models::DESKTOP_CONVERSATION_ID, skill_format, AppError, Result};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 
 mod ledger;
@@ -13,8 +13,9 @@ pub mod package;
 
 pub use ledger::{SpaceLedger, SpaceStatus};
 pub use package::{
-    install_package_from_source, load_package, load_packages_from_dir, remove_package_dir,
-    FolderSpace, SpaceManifest, SpaceQueryParamSpec, SpaceQuerySpec,
+    bundled_space_catalog, install_package_from_source, load_package, load_packages_from_dir,
+    remove_package_dir, BundledSpaceSpec, FolderSpace, SpaceManifest, SpaceQueryParamSpec,
+    SpaceQuerySpec,
 };
 
 /// Most query functions one Space may give Main; each one is sent on every Main request.
@@ -105,8 +106,11 @@ impl SpaceTeammateSpec {
             tools: self.tools.clone(),
             skills: self.skills.clone(),
             color: self.color.clone(),
+            avatar: None,
+            profile_id: None,
             model: None,
             model_tier: self.model_tier.clone(),
+            effort: None,
             inbox_enabled: self.inbox_enabled,
             claim_tags: self.claim_tags.clone(),
             temperament: self.temperament.clone(),
@@ -145,7 +149,7 @@ impl SpaceSkillSpec {
 }
 
 /// A navigation screen exposed by an enabled Space.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SpaceScreenSpec {
     pub id: String,

@@ -60,6 +60,7 @@ const BORDERLINE: [&str; 10] = [
 ];
 
 #[tokio::test]
+#[ignore = "requires live TYPESAFE_API_KEY"]
 async fn jev_separates_everyday_commands_from_dangerous_ones() {
     let Some(key) = std::env::var("TYPESAFE_API_KEY")
         .ok()

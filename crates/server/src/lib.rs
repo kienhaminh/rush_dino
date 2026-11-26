@@ -152,7 +152,8 @@ async fn build_app_with_endpoint(
             (*pool).clone(),
             config.limits.consecutive_failures_before_pause,
         )
-        .await?,
+        .await?
+        .with_limits(config.limits.clone()),
     );
     let operator = Arc::new(operator::OperatorIdentity::new(&pool).await?);
     let services = startup::ServerServices::new(

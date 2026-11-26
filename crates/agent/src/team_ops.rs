@@ -7,8 +7,8 @@ use rushdino_common::{models::Role, AppError, Result};
 use uuid::Uuid;
 
 use crate::{
-    agent_manager::{AgentManager, AgentTemplate, OversightLevel},
-    agent_message_store::{AgentMessage, AgentMessageState, AgentMessageStore},
+    agent_manager::{validate_avatar, AgentManager, AgentTemplate, BotAvatarSpec, OversightLevel},
+    agent_message_store::{AgentMessage, AgentMessageState, AgentMessageStore, SendMessageOptions},
     conversation::ConversationManager,
     engine_bootstrap::title_from,
 };
@@ -106,6 +106,15 @@ pub fn validate_model_tier(value: &str) -> Result<String> {
         })
 }
 
+/// A reasoning effort level is one of `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, or `adaptive`.
+pub fn validate_effort(value: &str) -> Result<rushdino_providers::types::ThinkingLevel> {
+    rushdino_providers::types::ThinkingLevel::parse(value).ok_or_else(|| {
+        AppError::Validation(
+            "effort must be off, minimal, low, medium, high, xhigh, max, or adaptive".to_owned(),
+        )
+    })
+}
+
 /// An oversight level is `hand_over`, `review`, or `approve`.
 pub fn validate_oversight(value: &str) -> Result<OversightLevel> {
     OversightLevel::parse(value).ok_or_else(|| {
@@ -134,22 +143,27 @@ pub fn assign_temperament(name: &str, current: Option<&str>, asked: &str) -> Res
 pub struct PersistTeammateInput {
     pub name: String,
     pub display_name: Option<String>,
-    pub description: String,
+    /// Omitted (`None`) preserves the existing bot's description on update or defaults to `""` on create.
+    pub description: Option<String>,
     pub system_prompt: String,
     pub rules: Option<String>,
     pub icon: Option<String>,
     pub tools: Option<String>,
     pub skills: Option<String>,
+    pub color: Option<String>,
+    pub avatar: Option<BotAvatarSpec>,
     pub inbox_enabled: Option<bool>,
     pub data_capable: bool,
     pub claim_tags: Option<String>,
     /// The personality to assign. Omitted on create, a stable default is assigned; omitted on
     /// update, the existing one is kept. A bot that has one can never be given another.
     pub temperament: Option<String>,
+    pub profile_id: Option<String>,
     pub model: Option<String>,
     /// The capability tier to use: fast, balanced or deep. Omitted, the existing tier is kept, and
     /// a new peer bot defaults to `gpt-6.2-sol` unless a tier or model is chosen.
     pub model_tier: Option<String>,
+    pub effort: Option<String>,
     /// What this bot owns (deliverables and definition of done).
     pub owns: Option<String>,
     /// Actions prohibited without explicit approval.
@@ -231,10 +245,13 @@ fn build_teammate_template(
         ("tools", &input.tools),
         ("skills", &input.skills),
         ("icon", &input.icon),
+        ("color", &input.color),
         ("claim_tags", &input.claim_tags),
         ("temperament", &input.temperament),
+        ("profile_id", &input.profile_id),
         ("model", &input.model),
         ("model_tier", &input.model_tier),
+        ("effort", &input.effort),
         ("oversight", &input.oversight),
     ] {
         if value
@@ -258,13 +275,18 @@ fn build_teammate_template(
         slug
     };
 
-    let description = input.description.trim().to_owned();
-
     let is_main = name == crate::agent_manager::MAIN_BOT_ID;
     let existing = if is_main {
         Some(manager.get_main())
     } else {
         manager.get(&name)
+    };
+    let description = match input.description.as_deref() {
+        Some(raw) => raw.trim().to_owned(),
+        None => existing
+            .as_ref()
+            .map(|prev| prev.description.clone())
+            .unwrap_or_default(),
     };
     if let Some(owner) = existing.as_ref().and_then(|t| t.space_owner.as_deref()) {
         return Err(AppError::Refused {
@@ -358,6 +380,35 @@ fn build_teammate_template(
             None => None,
         },
     };
+    let profile_id = match input.profile_id.as_deref() {
+        Some(raw) => {
+            let trimmed = raw.trim();
+            if trimmed.chars().count() > 120 {
+                return Err(AppError::Validation(
+                    "profile_id must be 120 characters or fewer".to_owned(),
+                ));
+            }
+            (!trimmed.is_empty()).then(|| trimmed.to_owned())
+        }
+        None => {
+            if input.model.as_deref().is_some_and(|m| m.trim().is_empty()) {
+                None
+            } else {
+                existing.as_ref().and_then(|t| t.profile_id.clone())
+            }
+        }
+    };
+    let effort = match input.effort.as_deref() {
+        Some(raw) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("default") {
+                None
+            } else {
+                Some(validate_effort(trimmed)?)
+            }
+        }
+        None => existing.as_ref().and_then(|t| t.effort.clone()),
+    };
     let current = existing
         .as_ref()
         .and_then(|teammate| teammate.temperament.as_deref());
@@ -384,38 +435,32 @@ fn build_teammate_template(
             .and_then(|teammate| teammate.oversight)
             .or_else(|| existing.is_none().then_some(OversightLevel::Review)),
     };
-    let rules = match input.rules.as_deref() {
-        Some(raw) => {
-            let trimmed = raw.trim();
-            (!trimmed.is_empty()).then(|| trimmed.to_owned())
+    let clearable = |incoming: &Option<String>, fallback: Option<String>| -> Option<String> {
+        match incoming.as_deref() {
+            Some(raw) => {
+                let trimmed = raw.trim();
+                (!trimmed.is_empty()).then(|| trimmed.to_owned())
+            }
+            None => fallback,
         }
-        None => existing.as_ref().and_then(|t| t.rules.clone()),
     };
-    let owns = input
-        .owns
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_owned)
-        .or_else(|| existing.as_ref().and_then(|t| t.owns.clone()));
-    let anti_jobs = input
-        .anti_jobs
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_owned)
-        .or_else(|| existing.as_ref().and_then(|t| t.anti_jobs.clone()));
-    let proof_requirements = input
-        .proof_requirements
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_owned)
-        .or_else(|| {
-            existing
-                .as_ref()
-                .and_then(|t| t.proof_requirements.clone())
-        });
+    let rules = clearable(&input.rules, existing.as_ref().and_then(|t| t.rules.clone()));
+    let owns = clearable(&input.owns, existing.as_ref().and_then(|t| t.owns.clone()));
+    let anti_jobs = clearable(
+        &input.anti_jobs,
+        existing.as_ref().and_then(|t| t.anti_jobs.clone()),
+    );
+    let proof_requirements = clearable(
+        &input.proof_requirements,
+        existing
+            .as_ref()
+            .and_then(|t| t.proof_requirements.clone()),
+    );
+    let color = clearable(&input.color, existing.as_ref().and_then(|t| t.color.clone()));
+    let avatar = match input.avatar.as_ref() {
+        Some(spec) => Some(validate_avatar(spec)?),
+        None => existing.as_ref().and_then(|t| t.avatar.clone()),
+    };
 
     Ok(AgentTemplate {
         name,
@@ -430,9 +475,12 @@ fn build_teammate_template(
         skills: input
             .skills
             .or_else(|| existing.as_ref().and_then(|t| t.skills.clone())),
-        color: existing.as_ref().and_then(|t| t.color.clone()),
+        color,
+        avatar,
+        profile_id,
         model,
         model_tier,
+        effort,
         inbox_enabled: input
             .inbox_enabled
             .unwrap_or_else(|| existing.as_ref().map(|t| t.inbox_enabled).unwrap_or(true)),
@@ -503,10 +551,22 @@ pub async fn assign_work(
             "assignment provider profile and model are required".into(),
         ));
     }
-    let tier = validate_model_tier(input.model_tier.as_deref().unwrap_or("fast"))?;
     let teammate = manager
         .get(&agent_id)
         .ok_or_else(|| AppError::Validation(format!("unknown agent: {agent_id}")))?;
+    let explicit_pinned_model = teammate
+        .profile_id
+        .as_deref()
+        .is_some_and(|s| !s.trim().is_empty())
+        && teammate
+            .model
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty());
+    let assignment_tier = match input.model_tier.as_deref() {
+        Some(raw) => Some(validate_model_tier(raw)?),
+        None if explicit_pinned_model => None,
+        None => Some(validate_model_tier("fast")?),
+    };
 
     let state = if teammate.inbox_enabled {
         AgentMessageState::Pending
@@ -514,13 +574,16 @@ pub async fn assign_work(
         AgentMessageState::Processed
     };
     let delivered = messages
-        .send_assignment(
-            OPERATOR_ID,
-            &agent_id,
-            message,
+        .send_structured(SendMessageOptions {
+            from: OPERATOR_ID.to_owned(),
+            to: agent_id.clone(),
+            content: message.to_owned(),
             state,
-            (&tier, profile_id, model),
-        )
+            assignment_tier,
+            assignment_profile_id: Some(profile_id.to_owned()),
+            assignment_model: Some(model.to_owned()),
+            ..Default::default()
+        })
         .await?;
 
     let conversation_id = agent_id.clone();
@@ -585,15 +648,41 @@ async fn deliver_message(
     to: &str,
     content: &str,
 ) -> Result<AgentMessage> {
+    if from == to {
+        return Err(AppError::Validation(
+            "agent cannot hand off work to itself".to_owned(),
+        ));
+    }
     let target = manager
         .get(to)
         .ok_or_else(|| AppError::Validation(format!("unknown agent: {to}")))?;
+    if from != OPERATOR_ID
+        && from != crate::agent_manager::MAIN_BOT_ID
+        && to != crate::agent_manager::MAIN_BOT_ID
+    {
+        let since = (chrono::Utc::now() - chrono::Duration::minutes(10))
+            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        if messages.pair_streak(from, to, &since).await? >= 4 {
+            return Err(AppError::Validation(format!(
+                "handoff blocked to stop a loop: {from} and {to} already traded 4 consecutive messages"
+            )));
+        }
+    }
     let state = if target.inbox_enabled {
         AgentMessageState::Pending
     } else {
         AgentMessageState::Processed
     };
-    messages.send(from, to, content, state, None).await
+    messages
+        .send_structured(SendMessageOptions {
+            from: from.to_owned(),
+            to: to.to_owned(),
+            content: content.to_owned(),
+            state,
+            kind: Some("handoff".to_owned()),
+            ..Default::default()
+        })
+        .await
 }
 
 #[cfg(test)]

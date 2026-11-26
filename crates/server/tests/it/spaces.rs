@@ -9,7 +9,7 @@ use rushdino_common::{
     config::{AuthMethod, ChatModelChoice, ProfileSecrets, Provider, ProviderProfile},
     AppConfig, CredentialsConfig,
 };
-use rushdino_space::{Space, SpaceMigration, SpaceReader};
+use rushdino_space::{Space, SpaceMigration, SpaceReader, SpaceScreenSpec};
 use serde_json::{json, Value};
 
 use crate::support::{
@@ -64,9 +64,24 @@ impl Space for Notes {
     fn main_tools(&self, reader: SpaceReader) -> Vec<Arc<dyn Tool>> {
         vec![Arc::new(Count(reader, self.tool))]
     }
+    fn screens(&self) -> Vec<SpaceScreenSpec> {
+        if self.id == "notes" {
+            vec![SpaceScreenSpec {
+                id: "notes".to_owned(),
+                label: "Notes".to_owned(),
+                route: "/spaces/notes".to_owned(),
+                icon: "file-text".to_owned(),
+            }]
+        } else {
+            Vec::new()
+        }
+    }
 }
 
-async fn start(home: &Path) -> (Signed, rushdino_server::AppState) {
+async fn start_with_spaces(
+    home: &Path,
+    spaces: Vec<Arc<dyn Space>>,
+) -> (Signed, rushdino_server::AppState) {
     rushdino_common::init::ensure_rushdino_dir_at(home).expect("home");
     let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("config");
     // An engine is built from this profile; nothing in these tests asks it for a reply.
@@ -94,19 +109,26 @@ async fn start(home: &Path) -> (Signed, rushdino_server::AppState) {
             token_expires_at: None,
         },
     );
-    let spaces: Vec<Arc<dyn Space>> = vec![
-        Arc::new(Notes {
-            id: "notes",
-            tool: "notes_count",
-        }),
-        // Its function breaks the naming rule, so it can never switch on.
-        Arc::new(Notes {
-            id: "broken",
-            tool: "count",
-        }),
-    ];
     let (app, state) = support::build_test_app_with_spaces(home, config, credentials, spaces).await;
     (Signed::new(serve(app).await, SECRET), state)
+}
+
+async fn start(home: &Path) -> (Signed, rushdino_server::AppState) {
+    start_with_spaces(
+        home,
+        vec![
+            Arc::new(Notes {
+                id: "notes",
+                tool: "notes_count",
+            }),
+            // Its function breaks the naming rule, so it can never switch on.
+            Arc::new(Notes {
+                id: "broken",
+                tool: "count",
+            }),
+        ],
+    )
+    .await
 }
 
 fn main_functions(state: &rushdino_server::AppState) -> Vec<String> {
@@ -147,6 +169,7 @@ async fn a_space_switched_through_config_reaches_main_and_uninstalls_only_when_o
     let (api, state) = start(home.path()).await;
     let spaces = api.get("/api/spaces").await;
     assert_eq!(view(&spaces, "notes")["installed"], false, "{spaces}");
+    assert_eq!(view(&spaces, "notes")["screens"], json!([]));
     assert!(main_functions(&state).is_empty());
 
     switch(&api, &["notes", "broken"]).await;
@@ -155,6 +178,10 @@ async fn a_space_switched_through_config_reaches_main_and_uninstalls_only_when_o
     assert_eq!(
         (&notes["installed"], &notes["enabled"]),
         (&json!(true), &json!(true))
+    );
+    assert_eq!(
+        notes["screens"],
+        json!([{ "id": "notes", "label": "Notes", "route": "/spaces/notes", "icon": "file-text" }])
     );
     let broken = view(&spaces, "broken");
     assert_eq!(broken["enabled"], false, "{spaces}");
@@ -188,6 +215,10 @@ async fn a_space_switched_through_config_reaches_main_and_uninstalls_only_when_o
 
     switch(&api, &[]).await;
     assert!(main_functions(&state).is_empty());
+    assert_eq!(
+        view(&api.get("/api/spaces").await, "notes")["screens"],
+        json!([])
+    );
     let (status, body) = api
         .call(Method::POST, "/api/spaces/notes/uninstall", None)
         .await;
@@ -228,41 +259,7 @@ sql = "SELECT COUNT(*) AS count FROM todo_items"
     )
     .unwrap();
 
-    rushdino_common::init::ensure_rushdino_dir_at(home.path()).expect("home");
-    let mut config = AppConfig::load_from_path(&home.path().join("config.toml")).expect("config");
-    config.profiles = vec![ProviderProfile {
-        id: "mock".to_owned(),
-        name: "mock".to_owned(),
-        provider_kind: Provider::OpenAI,
-        auth_method: AuthMethod::ApiKey,
-        base_url: Some("http://127.0.0.1:9/v1".to_owned()),
-    }];
-    config.chat_model_choice = Some(ChatModelChoice {
-        profile_id: "mock".to_owned(),
-        model: "gpt-4.1-mini".to_owned(),
-    });
-    let mut credentials = CredentialsConfig {
-        api_secret: Some(SECRET.to_owned()),
-        ..Default::default()
-    };
-    credentials.profiles.insert(
-        "mock".to_owned(),
-        ProfileSecrets {
-            api_key: Some("test-key".to_owned()),
-            access_token: None,
-            refresh_token: None,
-            token_expires_at: None,
-        },
-    );
-
-    let (app, state) = support::build_test_app_with_spaces(
-        home.path(),
-        config,
-        credentials,
-        Vec::new(),
-    )
-    .await;
-    let api = Signed::new(serve(app).await, SECRET);
+    let (api, state) = start_with_spaces(home.path(), Vec::new()).await;
 
     assert_eq!(api.get("/api/spaces").await, json!([]));
 
@@ -307,4 +304,125 @@ sql = "SELECT COUNT(*) AS count FROM todo_items"
     assert_eq!(status, StatusCode::OK, "{uninst}");
     assert!(!home.path().join("spaces/todo").exists());
     assert_eq!(api.get("/api/spaces").await, json!([]));
+}
+
+#[tokio::test]
+async fn builtin_build_space_installs_enforces_skill_screens_and_rejects_routes_when_off() {
+    let home = tempfile::tempdir().unwrap();
+    let repo_dir = tempfile::tempdir().unwrap();
+    let (api, state) = start_with_spaces(home.path(), Vec::new()).await;
+
+    // Build routes refuse cleanly with 409 space_disabled while Build is not enabled.
+    let (status, off_res) = api.call(Method::GET, "/api/spaces/build/sessions", None).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{off_res}");
+    assert!(
+        off_res["error"]
+            .as_str()
+            .is_some_and(|msg| msg.starts_with("space_disabled")),
+        "{off_res}"
+    );
+
+    let (status, installed) = api
+        .call(
+            Method::POST,
+            "/api/spaces/install",
+            Some(json!({ "source": "builtin:build" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{installed}");
+    assert_eq!(installed["id"], "build");
+    assert_eq!(installed["installed"], true);
+    assert_eq!(installed["enabled"], true);
+    assert_eq!(installed["screens"][0]["route"], "/spaces/build");
+
+    let skills = api.get("/api/skills").await;
+    let workflow = skills["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|skill| skill["name"] == "build-workflow")
+        .expect("build-workflow skill active");
+    assert_eq!(workflow["isBuiltIn"], true);
+    let loaded = state
+        .engine()
+        .unwrap()
+        .skill_manager()
+        .snapshot("build-workflow")
+        .unwrap();
+    assert!(loaded.instructions.contains("message_agent"));
+    let (status, body) = api
+        .call(Method::DELETE, "/api/skills/build-workflow", None)
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+
+    let (status, repos) = api
+        .call(
+            Method::POST,
+            "/api/spaces/build/query",
+            Some(json!({ "tool": "build_list_repos", "args": {} })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{repos}");
+
+    let (status, repo) = api
+        .call(
+            Method::POST,
+            "/api/spaces/build/repos",
+            Some(json!({ "path": repo_dir.path().to_str().unwrap(), "name": "demo" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{repo}");
+    assert_eq!(repo["name"], "demo");
+
+    let (status, session) = api
+        .call(
+            Method::POST,
+            "/api/spaces/build/sessions",
+            Some(json!({ "title": "Auth overhaul", "repoId": repo["id"], "mode": "confirm_plan" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{session}");
+    assert_eq!(session["mode"], "confirm_plan");
+    assert_eq!(session["status"], "intake");
+
+    let (status, team) = api
+        .call(Method::POST, "/api/spaces/build/bootstrap-team", Some(json!({})))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{team}");
+    assert_eq!(team["created"].as_array().unwrap().len(), 3);
+
+    let (status, off) = api
+        .call(
+            Method::POST,
+            "/api/spaces/build/toggle",
+            Some(json!({ "enabled": false })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{off}");
+    assert_eq!(off["enabled"], false);
+    assert_eq!(off["screens"], json!([]));
+
+    let (status, body) = api
+        .call(
+            Method::POST,
+            "/api/spaces/build/query",
+            Some(json!({ "tool": "build_list_repos", "args": {} })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+
+    let (status, sess_off) = api.call(Method::GET, "/api/spaces/build/sessions", None).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{sess_off}");
+
+    let skills_after = api.get("/api/skills").await;
+    assert!(!skills_after["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|skill| skill["name"] == "build-workflow"));
+
+    let (status, uninst) = api
+        .call(Method::POST, "/api/spaces/build/uninstall", None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{uninst}");
 }

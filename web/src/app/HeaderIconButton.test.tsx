@@ -33,16 +33,3 @@ test("every header control is the same named icon button", async () => {
   await act(async () => button.click());
   expect(clicks).toBe(1);
 });
-
-test("a toggle reports whether its panel is open", async () => {
-  const button = await render(
-    <HeaderIconButton
-      label="Hide runtime status"
-      icon="panelR"
-      aria-controls="chat-runtime-status"
-      aria-expanded
-    />,
-  );
-  expect(button.getAttribute("aria-expanded")).toBe("true");
-  expect(button.getAttribute("aria-controls")).toBe("chat-runtime-status");
-});

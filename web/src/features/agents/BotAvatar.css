@@ -1,0 +1,145 @@
+.bot-avatar {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  border-radius: 50%;
+}
+
+.bot-avatar-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  transition: transform var(--motion-press) ease-out;
+}
+
+.bot-avatar-eyes {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.bot-avatar[data-state="idle"] .bot-avatar-eyes {
+  animation-name: bot-avatar-blink;
+  animation-duration: var(--motion-live);
+  animation-timing-function: ease-in-out;
+  animation-iteration-count: infinite;
+}
+
+.bot-avatar[data-state="thinking"] .bot-avatar-svg,
+.bot-avatar[data-state="orbit"] .bot-avatar-svg {
+  animation-name: bot-avatar-bob;
+  animation-duration: var(--motion-shimmer);
+  animation-timing-function: ease-in-out;
+  animation-iteration-count: infinite;
+}
+
+.bot-avatar[data-state="orbit"]::before {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border: 2px dashed color-mix(in oklab, var(--signal) 65%, transparent);
+  border-radius: 50%;
+  animation-name: bot-avatar-orbit;
+  animation-duration: var(--motion-live);
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+  pointer-events: none;
+}
+
+.bot-avatar-notification {
+  position: absolute;
+  right: -2px;
+  top: -2px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--signal);
+  box-shadow: 0 0 0 2px var(--background);
+  animation-name: bot-avatar-pulse;
+  animation-duration: var(--motion-pulse);
+  animation-timing-function: ease-in-out;
+  animation-iteration-count: infinite;
+}
+
+.bot-avatar-badge {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  display: grid;
+  place-items: center;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 4px;
+  border-radius: var(--corner-pill);
+  font-size: var(--type-eyebrow);
+  font-weight: 600;
+  line-height: 1;
+  box-shadow: 0 0 0 2px var(--background);
+}
+
+.bot-avatar-badge[data-kind="thinking"] {
+  background: var(--foreground);
+  color: var(--background);
+  letter-spacing: 0.5px;
+}
+
+.bot-avatar-badge[data-kind="blocked"] {
+  background: var(--destructive);
+  color: var(--signal-foreground);
+}
+
+.bot-avatar-badge[data-kind="done"] {
+  background: var(--success);
+  color: var(--signal-foreground);
+}
+
+@keyframes bot-avatar-blink {
+  0%,
+  90%,
+  100% {
+    transform: scaleY(1);
+  }
+  95% {
+    transform: scaleY(0.15);
+  }
+}
+
+@keyframes bot-avatar-bob {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-2px);
+  }
+}
+
+@keyframes bot-avatar-orbit {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes bot-avatar-pulse {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(1.2);
+    opacity: 0.8;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bot-avatar-svg,
+  .bot-avatar-eyes,
+  .bot-avatar[data-state="orbit"]::before,
+  .bot-avatar-notification {
+    animation: none;
+  }
+}

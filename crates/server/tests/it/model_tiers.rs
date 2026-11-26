@@ -109,8 +109,6 @@ async fn an_agents_tier_decides_the_model_of_its_turns() {
     )
     .await;
     rushdino_common::init::ensure_rushdino_dir_at(home).expect("create home");
-    std::fs::write(home.join("IDENTITY.md"), "Name: Probe").expect("finish onboarding");
-    std::fs::remove_file(home.join("BOOTSTRAP.md")).expect("finish onboarding");
     seed_tier_agent(home, "scout", Some("fast"), None, true).await;
     seed_tier_agent(home, "thinker", Some("deep"), None, true).await;
     seed_tier_agent(home, "plain", None, None, true).await;
@@ -215,8 +213,6 @@ async fn an_agents_tier_decides_the_model_of_its_turns() {
 async fn queued_assignment_uses_the_originating_main_profile() {
     let home = tempfile::tempdir().expect("disposable home");
     rushdino_common::init::ensure_rushdino_dir_at(home.path()).expect("create home");
-    std::fs::write(home.path().join("IDENTITY.md"), "Name: Probe").unwrap();
-    std::fs::remove_file(home.path().join("BOOTSTRAP.md")).unwrap();
     seed_tier_agent(home.path(), "profile-worker", None, None, true).await;
 
     let (origin, origin_server) = support::tool_llm::serve_llm().await;

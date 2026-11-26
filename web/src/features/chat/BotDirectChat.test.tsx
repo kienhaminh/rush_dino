@@ -137,13 +137,7 @@ test("direct bot view shows bot info panel, messages, routines, and assigns work
     }
     if (path === "/api/profiles") return Response.json([{ id: "p1", name: "Default" }]);
     if (path === "/api/config") return Response.json({ agent: {} });
-    if (path === "/api/spaces") return Response.json([]);
-    if (path === "/api/mcp/status") return Response.json([]);
-    if (path === "/api/system/capabilities") return Response.json({ localClis: [] });
-    if (path === "/api/agents/main") {
-      return Response.json({ id: "main", name: "Dino", description: "Primary bot", emoji: "🦕", workspace: "" });
-    }
-    if (path.startsWith("/api/runs") || path.startsWith("/api/background-runs")) {
+    if (path.startsWith("/api/runs")) {
       return Response.json({ items: [] });
     }
     if (path.startsWith("/api/conversations/desktop/updates")) {
@@ -250,16 +244,14 @@ test("AsyncContent guides operators when browser session is missing", async () =
   }
 });
 
-test("Main chat omits duplicate header pill, Context when Developer mode is off, and redundant quick actions", async () => {
-  localStorage.removeItem("rushdino-developer-mode");
+test("Main chat omits Context when Developer mode is off and shows two starter buttons", async () => {
+  localStorage.removeItem("rushdino-web-developer-mode-v1");
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const path = String(input);
     if (path === "/api/profiles") return Response.json([{ id: "p1", name: "Default" }]);
     if (path === "/api/config") return Response.json({ agent: {} });
-    if (path === "/api/spaces") return Response.json([]);
     if (path === "/api/mcp/status") return Response.json([]);
     if (path === "/api/system/capabilities") return Response.json({ localClis: [] });
-    if (path === "/api/agents") return Response.json({ items: [] });
     if (path.startsWith("/api/runs") || path.startsWith("/api/background-runs")) {
       return Response.json({ items: [] });
     }
@@ -299,11 +291,7 @@ test("Main chat omits duplicate header pill, Context when Developer mode is off,
     );
     await waitFor(() => Boolean(host.textContent?.includes("Talk to Dino")));
 
-    expect(host.querySelector(".chat-floating-pill")).toBeNull();
     expect(host.textContent).not.toContain("Compact session");
-    expect(host.textContent).not.toContain("Browse bots & routines");
-    expect(host.textContent).not.toContain("Manage Spaces");
-    expect(host.textContent).not.toContain("More ideas");
     const starterButtons = host.querySelectorAll(
       '[aria-label="Conversation start"] button',
     );
@@ -361,12 +349,7 @@ test("peer bot profile panel supports inline edit and delete", async () => {
     }
     if (path === "/api/profiles") return Response.json([{ id: "p1", name: "Default" }]);
     if (path === "/api/config") return Response.json({ agent: {} });
-    if (path === "/api/spaces") return Response.json([]);
     if (path === "/api/mcp/status") return Response.json([]);
-    if (path === "/api/system/capabilities") return Response.json({ localClis: [] });
-    if (path === "/api/agents/main") {
-      return Response.json({ id: "main", name: "Dino", description: "Primary bot", emoji: "🦕", workspace: "" });
-    }
     if (path.startsWith("/api/runs") || path.startsWith("/api/background-runs")) {
       return Response.json({ items: [] });
     }
@@ -406,7 +389,6 @@ test("peer bot profile panel supports inline edit and delete", async () => {
       ),
     );
     await waitFor(() => Boolean(host.textContent?.includes("Edit bot")));
-    expect(host.textContent).not.toContain("Open files & settings");
 
     const editBtn = [...host.querySelectorAll("button")].find(
       (btn) => btn.textContent?.trim() === "Edit bot",

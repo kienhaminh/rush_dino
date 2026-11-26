@@ -81,11 +81,21 @@ pub fn system_prompt_params(
         .map(str::to_owned)
         .unwrap_or_else(|| config.system_prompt.clone());
 
-    let agent_rules = main_bot
-        .and_then(|bot| bot.rules.as_deref())
-        .map(str::trim)
-        .filter(|rules| !rules.is_empty())
-        .map(str::to_owned);
+    let trim_opt = |value: Option<&str>| {
+        value
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_owned)
+    };
+    let agent_temperament = main_bot.and_then(|bot| trim_opt(bot.temperament.as_deref()));
+    let agent_rules = main_bot.and_then(|bot| trim_opt(bot.rules.as_deref()));
+    let agent_owns = main_bot.and_then(|bot| trim_opt(bot.owns.as_deref()));
+    let agent_anti_jobs = main_bot.and_then(|bot| trim_opt(bot.anti_jobs.as_deref()));
+    let agent_oversight = main_bot
+        .and_then(|bot| bot.oversight)
+        .map(|level| level.as_str().to_owned());
+    let agent_proof_requirements =
+        main_bot.and_then(|bot| trim_opt(bot.proof_requirements.as_deref()));
 
     use crate::system_prompt::AgentEntry;
     let agent_entries: Vec<AgentEntry> = agents
@@ -102,7 +112,12 @@ pub fn system_prompt_params(
 
     SystemPromptParams {
         agent_prompt,
+        agent_temperament,
         agent_rules,
+        agent_owns,
+        agent_anti_jobs,
+        agent_oversight,
+        agent_proof_requirements,
         tool_defs,
         skills,
         agents: agent_entries,

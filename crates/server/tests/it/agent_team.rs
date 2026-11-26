@@ -671,45 +671,6 @@ async fn handoff_persists_sender_and_receiver() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
-#[tokio::test]
-async fn team_activity_keeps_teammate_handoffs_and_their_durable_messages() {
-    let home = std::env::temp_dir().join(format!(
-        "rushdino-internal-activity-{}",
-        uuid::Uuid::new_v4()
-    ));
-    let app = create_test_app(&home).await;
-    let pool = db::init_pool(&home.join("data.db")).await.unwrap();
-    sqlx::query("INSERT INTO agent_messages (id,from_agent,to_agent,content,state,created_at,queue_key) VALUES ('handoff','main','rex','task','processed','2026-01-01','rex')")
-        .execute(&pool).await.unwrap();
-    for uri in [
-        "/api/team-activity?limit=1",
-        "/api/team-activity?agent=main&state=processed",
-    ] {
-        let (status, page) = send_json(&app, Method::GET, uri, json!({})).await;
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(page["items"].as_array().unwrap().len(), 1);
-        assert_eq!(page["items"][0]["id"], "handoff");
-        assert!(page["nextCursor"].is_null());
-    }
-    let (status, _) = send_json(&app, Method::GET, "/api/team-activity/missing", json!({})).await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
-    let (status, detail) =
-        send_json(&app, Method::GET, "/api/team-activity/handoff", json!({})).await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(detail["message"]["to_agent"], "rex");
-    let remaining: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM agent_messages WHERE id='handoff'")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-    assert_eq!(
-        remaining, 1,
-        "viewing activity must retain durable messages"
-    );
-    pool.close().await;
-    let _ = std::fs::remove_dir_all(home);
-}
-
 /// `rushdino agent message` and `memory search` from a teammate's shell (ADR 0045, 0046, 0061):
 /// the shell's caller token makes the server send as that teammate, queued under the conversation
 /// it works for. A token the server did not issue, or has revoked, is refused and never becomes
@@ -954,6 +915,103 @@ async fn main_bot_is_readable_and_editable_in_db_and_protected_from_deletion() {
             .iter()
             .any(|item| item["id"] == "main"),
         "GET /api/agents should list peer bots only, not duplicate main: {listed}"
+    );
+
+    let _ = std::fs::remove_dir_all(home);
+}
+
+#[tokio::test]
+async fn per_bot_memory_api_persists_and_stays_isolated_from_global_recall() {
+    let home = std::env::temp_dir().join(format!(
+        "rushdino-bot-memory-{}",
+        uuid::Uuid::new_v4()
+    ));
+    let (app, state) = create_test_app_with_state(&home).await;
+
+    let create_req = Request::builder()
+        .method(Method::POST)
+        .uri("/api/agents")
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({
+                "name": "research-scout",
+                "description": "Monitors RFCs",
+                "create": true
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    let create_resp = app.clone().oneshot(create_req).await.unwrap();
+    assert_eq!(create_resp.status(), StatusCode::OK);
+
+    let put_req = Request::builder()
+        .method(Method::PUT)
+        .uri("/api/agents/research-scout/memory")
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({ "content": "Prefer primary RFC drafts and secret-bot-marker-77." }).to_string(),
+        ))
+        .unwrap();
+    let put_resp = app.clone().oneshot(put_req).await.unwrap();
+    assert_eq!(put_resp.status(), StatusCode::OK);
+    let put_bytes = to_bytes(put_resp.into_body(), usize::MAX).await.unwrap();
+    let body: Value = serde_json::from_slice(&put_bytes).unwrap();
+    assert_eq!(
+        body["content"],
+        "Prefer primary RFC drafts and secret-bot-marker-77."
+    );
+
+    let get_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/agents/research-scout/memory")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(get_resp.status(), StatusCode::OK);
+    let fetched_bytes = to_bytes(get_resp.into_body(), usize::MAX).await.unwrap();
+    let fetched: Value = serde_json::from_slice(&fetched_bytes).unwrap();
+    assert_eq!(
+        fetched["content"],
+        "Prefer primary RFC drafts and secret-bot-marker-77."
+    );
+
+    // Main has global MEMORY.md, not a peer-bot seat memory endpoint.
+    let main_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/agents/main/memory")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(main_resp.status(), StatusCode::BAD_REQUEST);
+
+    // Private per-bot task log under memory/agents/ must be excluded from install-wide MemoryRecall.
+    let task_memory = rushdino_agent::agent_task_memory::AgentTaskMemory::new(home.clone());
+    task_memory
+        .append_task("research-scout", "Check RFC", "private-task-token-99")
+        .unwrap();
+    let recall = rushdino_agent::recall::memory::MemoryRecall::new(
+        Arc::new(rushdino_agent::memory::MemoryManager::new(home.clone())),
+        rushdino_agent::observations::ObservationStore::new(state.pool()),
+        None,
+    );
+    let raw = recall
+        .run(json!({ "query": "private-task-token-99", "maxResults": 5 }))
+        .await
+        .expect("recall run");
+    let parsed: Value = serde_json::from_str(&raw).expect("parse recall JSON");
+    assert!(
+        parsed["files"].as_array().expect("files array").is_empty(),
+        "private per-bot task log leaked into install-wide recall: {parsed}"
     );
 
     let _ = std::fs::remove_dir_all(home);

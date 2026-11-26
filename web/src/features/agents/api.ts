@@ -1,4 +1,17 @@
 import { request, segment } from "../../lib/http";
+import type { BotAvatarSpec } from "./botAvatarData";
+
+export type { BotAvatarSpec };
+
+export type BotEffort =
+  | "off"
+  | "minimal"
+  | "low"
+  | "medium"
+  | "high"
+  | "xhigh"
+  | "max"
+  | "adaptive";
 
 export type AgentMood =
   | "idle"
@@ -17,8 +30,11 @@ export type Agent = {
   systemPrompt?: string;
   rules?: string | null;
   emoji: string;
+  color?: string | null;
+  avatar?: BotAvatarSpec | null;
   workspace: string;
   tools?: string | null;
+  skills?: string | null;
   inboxEnabled?: boolean;
   dataCapable?: boolean;
   claimTags?: string | null;
@@ -27,14 +43,18 @@ export type Agent = {
   antiJobs?: string | null;
   oversight?: OversightLevel | string | null;
   proofRequirements?: string | null;
+  profileId?: string | null;
   model?: string | null;
   resolvedModel?: string;
   modelTier?: string;
+  effort?: BotEffort | string | null;
   teamRole?: string | null;
   spaceOwner?: string | null;
   mood?: AgentMood;
   activeTask?: string | null;
   pendingInboxCount?: number;
+  pendingApprovalCount?: number;
+  lastCompletedAt?: string | null;
   pausedReason?: string | null;
 };
 
@@ -87,8 +107,13 @@ export type AgentInput = {
   description?: string;
   systemPrompt?: string;
   rules?: string;
+  skills?: string;
+  color?: string;
+  avatar?: BotAvatarSpec;
+  profileId?: string;
   model?: string;
   modelTier?: string;
+  effort?: string;
   temperament?: string;
   owns?: string;
   antiJobs?: string;
@@ -106,6 +131,8 @@ export type AgentLoop = {
   cronExpr?: string | null;
   enabled: boolean;
   modelTier?: string | null;
+  timezone?: string | null;
+  quietIfEmpty?: boolean;
   nextRunAt?: string | null;
   lastRunAt?: string | null;
   lastMessageId?: string | null;
@@ -113,6 +140,18 @@ export type AgentLoop = {
   lastError?: string | null;
   createdAt: string;
   updatedAt: string;
+};
+
+export type AgentLoopRun = {
+  id: string;
+  loopId: string;
+  agentId: string;
+  messageId?: string | null;
+  status: string;
+  summary?: string | null;
+  error?: string | null;
+  startedAt: string;
+  finishedAt?: string | null;
 };
 
 export type CreateAgentLoopInput = {
@@ -123,6 +162,8 @@ export type CreateAgentLoopInput = {
   cronExpr?: string;
   enabled?: boolean;
   modelTier?: string;
+  timezone?: string;
+  quietIfEmpty?: boolean;
 };
 
 export type UpdateAgentLoopInput = {
@@ -132,14 +173,23 @@ export type UpdateAgentLoopInput = {
   cronExpr?: string | null;
   enabled?: boolean;
   modelTier?: string | null;
+  timezone?: string | null;
+  quietIfEmpty?: boolean;
 };
 
 export const agentKeys = {
   all: ["agents"] as const,
   main: ["agents", "main"] as const,
   runtime: (id: string) => ["agents", id, "runtime"] as const,
+  memory: (id: string) => ["agents", id, "memory"] as const,
   loops: (agentId?: string) =>
     agentId ? (["agent-loops", agentId] as const) : (["agent-loops"] as const),
+};
+
+export type AgentMemory = {
+  agentId: string;
+  path: string;
+  content: string;
 };
 
 export const agentsApi = {
@@ -149,6 +199,13 @@ export const agentsApi = {
     request<Agent>("/api/agents/main", { signal }),
   runtime: (id: string, signal?: AbortSignal) =>
     request<AgentRuntime>(`/api/agents/${segment(id)}/runtime`, { signal }),
+  getMemory: (id: string, signal?: AbortSignal) =>
+    request<AgentMemory>(`/api/agents/${segment(id)}/memory`, { signal }),
+  saveMemory: (id: string, content: string) =>
+    request<AgentMemory>(`/api/agents/${segment(id)}/memory`, {
+      method: "PUT",
+      body: { content },
+    }),
   create: (body: AgentInput) =>
     request<Agent>("/api/agents", { method: "POST", body }),
   persist: (body: AgentInput) =>
@@ -188,4 +245,9 @@ export const agentsApi = {
     request<{ loop: AgentLoop }>(`/api/agent-loops/${segment(id)}/run`, {
       method: "POST",
     }),
+  listLoopRuns: (id: string, limit = 20, signal?: AbortSignal) =>
+    request<{ items: AgentLoopRun[] }>(
+      `/api/agent-loops/${segment(id)}/runs?limit=${limit}`,
+      { signal },
+    ),
 };

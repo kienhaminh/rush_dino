@@ -15,7 +15,7 @@ const { SpacesPage } = await import("./SpacesPage");
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true;
 
-test("SpacesPage starts empty, installs a package, toggles, and uninstalls without navigation links", async () => {
+test("SpacesPage starts empty, installs a package, toggles, and uninstalls", async () => {
   const originalFetch = globalThis.fetch;
   const calls: { url: string; method: string; body?: string }[] = [];
   let present = false;
@@ -28,17 +28,36 @@ test("SpacesPage starts empty, installs a package, toggles, and uninstalls witho
     const body = typeof init?.body === "string" ? init.body : undefined;
     calls.push({ url, method, body });
 
+    if (url === "/api/spaces/catalog" && method === "GET") {
+      return Response.json([
+        {
+          id: "build",
+          version: "0.2.0",
+          description: "Session-driven multi-bot software build workspace.",
+          source: "builtin:build",
+        },
+      ]);
+    }
     if (url === "/api/spaces" && method === "GET") {
       return Response.json(
         present
           ? [
               {
-                id: "coding",
-                version: "0.1.0",
-                description: "Coding Space",
+                id: "build",
+                version: "0.2.0",
+                description: "Session-driven multi-bot software build workspace.",
                 installed,
                 enabled,
-                screens: [],
+                screens: enabled
+                  ? [
+                      {
+                        id: "build-home",
+                        label: "Build",
+                        route: "/spaces/build",
+                        icon: "code",
+                      },
+                    ]
+                  : [],
                 error: null,
               },
             ]
@@ -50,35 +69,51 @@ test("SpacesPage starts empty, installs a package, toggles, and uninstalls witho
       enabled = true;
       installed = true;
       return Response.json({
-        id: "coding",
-        version: "0.1.0",
-        description: "Coding Space",
+        id: "build",
+        version: "0.2.0",
+        description: "Session-driven multi-bot software build workspace.",
         installed,
         enabled,
-        screens: [],
+        screens: [
+          {
+            id: "build-home",
+            label: "Build",
+            route: "/spaces/build",
+            icon: "code",
+          },
+        ],
         error: null,
       });
     }
-    if (url === "/api/spaces/coding/toggle" && method === "POST") {
+    if (url === "/api/spaces/build/toggle" && method === "POST") {
       const parsed = JSON.parse(body ?? "{}");
       enabled = Boolean(parsed.enabled);
       if (enabled) installed = true;
       return Response.json({
-        id: "coding",
-        version: "0.1.0",
-        description: "Coding Space",
+        id: "build",
+        version: "0.2.0",
+        description: "Session-driven multi-bot software build workspace.",
         installed,
         enabled,
-        screens: [],
+        screens: enabled
+          ? [
+              {
+                id: "build-home",
+                label: "Build",
+                route: "/spaces/build",
+                icon: "code",
+              },
+            ]
+          : [],
         error: null,
       });
     }
-    if (url === "/api/spaces/coding/uninstall" && method === "POST") {
+    if (url === "/api/spaces/build/uninstall" && method === "POST") {
       present = false;
       installed = false;
       return Response.json({
-        id: "coding",
-        backup: "/tmp/data.db.pre-uninstall-coding",
+        id: "build",
+        backup: "/tmp/data.db.pre-uninstall-build",
       });
     }
     return Response.json({});
@@ -114,22 +149,22 @@ test("SpacesPage starts empty, installs a package, toggles, and uninstalls witho
       "value",
     )!.set!;
     await act(async () => {
-      setter.call(input, "./spaces/coding");
+      setter.call(input, "./spaces/build");
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    const installBtn = Array.from(host.querySelectorAll("button")).find((btn) =>
-      btn.textContent?.includes("Install Space"),
-    );
-    expect(installBtn).toBeDefined();
 
-    await act(async () => installBtn!.click());
+    await act(async () => {
+      input.form!.dispatchEvent(
+        new Event("submit", { bubbles: true, cancelable: true }),
+      );
+    });
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
 
-    expect(host.textContent).toContain("coding");
-    expect(host.textContent).toContain("v0.1.0");
-    expect(host.textContent).not.toContain("Open Coding");
+    expect(host.textContent).toContain("build");
+    expect(host.textContent).toContain("v0.2.0");
+    expect(host.textContent).toContain("Open Build");
 
     const disableBtn = Array.from(host.querySelectorAll("button")).find((btn) =>
       btn.textContent?.includes("Disable"),
@@ -149,7 +184,7 @@ test("SpacesPage starts empty, installs a package, toggles, and uninstalls witho
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
 
-    expect(host.textContent).toContain("/tmp/data.db.pre-uninstall-coding");
+    expect(host.textContent).toContain("/tmp/data.db.pre-uninstall-build");
     expect(host.textContent).toContain("No Spaces installed");
     expect(
       calls.some(
@@ -159,14 +194,32 @@ test("SpacesPage starts empty, installs a package, toggles, and uninstalls witho
     expect(
       calls.some(
         (call) =>
-          call.url === "/api/spaces/coding/toggle" && call.method === "POST",
+          call.url === "/api/spaces/build/toggle" && call.method === "POST",
       ),
     ).toBe(true);
     expect(
       calls.some(
         (call) =>
-          call.url === "/api/spaces/coding/uninstall" &&
+          call.url === "/api/spaces/build/uninstall" &&
           call.method === "POST",
+      ),
+    ).toBe(true);
+
+    // Clicking the built-in Build catalog card installs `builtin:build`.
+    const installBuildBtn = Array.from(host.querySelectorAll("button")).find(
+      (btn) => btn.textContent?.includes("Install Build"),
+    );
+    expect(installBuildBtn).toBeDefined();
+    await act(async () => installBuildBtn!.click());
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(
+      calls.some(
+        (call) =>
+          call.url === "/api/spaces/install" &&
+          call.method === "POST" &&
+          call.body === JSON.stringify({ source: "builtin:build" }),
       ),
     ).toBe(true);
   } finally {

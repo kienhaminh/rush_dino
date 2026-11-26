@@ -83,6 +83,10 @@ export type FormSpec = {
 };
 export type InputRequest = {
   requestId: string;
+  sessionId?: string;
+  conversationId?: string;
+  runId?: string;
+  createdAt?: string;
   payload: {
     spec: FormSpec;
     approval?: { command: string; cwd: string; summary?: string };

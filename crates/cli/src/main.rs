@@ -76,6 +76,9 @@ enum Command {
     /// Teammates: list, create and assign work
     #[command(alias = "agents")]
     Agent(commands::agents::AgentsArgs),
+    /// Board tasks: list, create, update, dispatch and delete Kanban cards
+    #[command(alias = "tasks")]
+    Task(commands::tasks::TaskArgs),
     /// Generate images
     #[command(alias = "images")]
     Image(commands::images::ImageArgs),
@@ -87,6 +90,8 @@ enum Command {
     /// Spaces: list, enable, disable and uninstall modules
     #[command(alias = "spaces")]
     Space(commands::spaces::SpaceArgs),
+    /// Space Build: list, inspect and update Build Sessions and repositories
+    Build(commands::build::BuildArgs),
     /// Runs: list, start, wait for and abort
     #[command(alias = "runs")]
     Run(commands::runs::RunsArgs),
@@ -185,10 +190,12 @@ async fn run(api_secret: Option<String>) -> Result<()> {
         Command::Uninstall => commands::uninstall::run().await,
         Command::Session(args) => commands::sessions::run(args).await,
         Command::Agent(args) => commands::agents::run(args).await,
+        Command::Task(args) => commands::tasks::run(args).await,
         Command::Image(args) => commands::images::run(args).await,
         Command::Memory(args) => commands::search::memory(args).await,
         Command::Skill(args) => commands::skills::run(args).await,
         Command::Space(args) => commands::spaces::run(args).await,
+        Command::Build(args) => commands::build::run(args).await,
         Command::Run(args) => commands::runs::run(args).await,
         Command::Process(args) => commands::process::run(args).await,
         Command::Config(args) => commands::config::run(args).await,

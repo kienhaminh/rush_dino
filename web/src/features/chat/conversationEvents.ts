@@ -1,13 +1,14 @@
 import { sessionHeaders } from "../../lib/browserSession";
-
-const path = "/api/conversations/desktop/events";
+import { segment } from "../../lib/http";
 
 /** Notifications only wake the durable delta reader; they never advance its cursor. */
 export async function watchConversationChanges(
   signal: AbortSignal,
   changed: () => void,
   connection: (connected: boolean) => void,
+  conversationId = "desktop",
 ) {
+  const path = `/api/conversations/${segment(conversationId)}/events`;
   let delay = 1000;
   while (!signal.aborted) {
     const started = Date.now();

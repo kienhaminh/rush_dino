@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { connect, createServer as createTcpServer } from "node:net";
 import { join } from "node:path";
-import { after, before, test } from "node:test";
+import { after, test } from "node:test";
 import { createHash, createHmac } from "node:crypto";
 
 import { startGateway } from "./server.mjs";
@@ -304,7 +304,6 @@ test("workspace deep links serve the app while missing assets stay 404", async (
     "/assets/missing.js",
     "/settings.js",
     "/agents/missing.js",
-    "/learning",
     "/unknown",
   ]) {
     assert.equal((await browserFetch(`${url}${path}`)).status, 404, path);

@@ -60,6 +60,11 @@ export function SecuritySettings({ config }: { config: Config }) {
         <div className="settings-row-content">
           <p className="settings-row-name">Permission policy</p>
           <p className="settings-row-description">{selected?.description}</p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            All bots share this local workspace and saved connections; use each
+            bot&apos;s Oversight level (Hand over, Review, Approve) to gate
+            risky or irreversible actions.
+          </p>
         </div>
         <Select
           items={policies}

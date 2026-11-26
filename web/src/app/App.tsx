@@ -17,9 +17,19 @@ const BrainPage = lazy(() =>
     default: module.BrainPage,
   })),
 );
+const BoardPage = lazy(() =>
+  import("../features/board/BoardPage").then((module) => ({
+    default: module.BoardPage,
+  })),
+);
 const SpacesPage = lazy(() =>
   import("../features/spaces/SpacesPage").then((module) => ({
     default: module.SpacesPage,
+  })),
+);
+const BuildSpacePage = lazy(() =>
+  import("../features/build/BuildSpacePage").then((module) => ({
+    default: module.BuildSpacePage,
   })),
 );
 const SettingsPage = lazy(() =>
@@ -45,7 +55,10 @@ export function App() {
         <Route path="team-activity" element={<TeamActivityPage />} />
         <Route path="brain" element={<Navigate to="/brain/memory" replace />} />
         <Route path="brain/:tab" element={<BrainPage />} />
+        <Route path="board" element={<BoardPage />} />
         <Route path="spaces" element={<SpacesPage />} />
+        <Route path="spaces/build" element={<BuildSpacePage />} />
+        <Route path="spaces/build/:sessionId" element={<BuildSpacePage />} />
         <Route path="spaces/*" element={<Navigate to="/spaces" replace />} />
         <Route path="settings" element={<SettingsPage />} />
         <Route path="*" element={<Navigate to="/chat" replace />} />

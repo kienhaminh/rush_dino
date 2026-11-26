@@ -9,7 +9,7 @@ const { QueryClient, QueryClientProvider } =
   await import("@tanstack/react-query");
 const { MemoryRouter } = await import("react-router-dom");
 const { ChatPage } = await import("./ChatPage");
-const { ChatComposer } = await import("./ChatComposer");
+const { BotModelSettings } = await import("./BotModelSettings");
 const { settingsKeys } = await import("../settings/api");
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -27,7 +27,7 @@ async function waitFor(check: () => boolean) {
   throw new Error("Timed out waiting for chat state");
 }
 
-test("chat sends without a saved model and leaves model routing to the server", async () => {
+test("chat sends without an inline model picker and leaves model routing to the server", async () => {
   sessionStorage.setItem(
     "rushdino-web-draft-v2",
     JSON.stringify({ version: 2, text: "Hello", selectedSkills: [] }),
@@ -53,6 +53,22 @@ test("chat sends without a saved model and leaves model routing to the server", 
           auth_method: "oauth",
         },
       ];
+    else if (path === "/api/agents/main")
+      body = {
+        id: "main",
+        name: "Dino",
+        emoji: "🦕",
+        workspace: "/tmp/agents/main",
+        description: "Primary workspace bot",
+        systemPrompt: "Be concise.",
+        inboxEnabled: true,
+        dataCapable: false,
+        resolvedModel: "gpt-6.2-sol",
+        mood: "idle",
+        pendingInboxCount: 0,
+        status: "healthy",
+        consecutiveFailures: 0,
+      };
     else if (path === "/api/config") body = { agent: {} };
     else if (path === "/api/runs" && init?.method === "POST") {
       sent.push(JSON.parse(String(init.body)));
@@ -78,6 +94,18 @@ test("chat sends without a saved model and leaves model routing to the server", 
     const send = () =>
       host.querySelector<HTMLButtonElement>('[aria-label="Send message"]');
     await waitFor(() => !!send() && !send()!.disabled);
+    expect(
+      host.querySelector('.chat-composer [aria-label="Choose model"]'),
+    ).toBeNull();
+    expect(
+      host.querySelector('#chat-runtime-status [aria-label="Choose model"]'),
+    ).not.toBeNull();
+    expect(
+      host.querySelector(
+        '#chat-runtime-status [aria-label="Reasoning effort for Dino"]',
+      ),
+    ).not.toBeNull();
+
     await act(async () => send()!.click());
     await waitFor(() => sent.length === 1);
     expect(sent[0].message).toBe("Hello");
@@ -92,9 +120,37 @@ test("chat sends without a saved model and leaves model routing to the server", 
   }
 });
 
-test("manual model is pinned to new turns, survives remount, and Auto removes the override", async () => {
-  localStorage.clear();
-  sessionStorage.clear();
+test("BotModelSettings persists model, profileId, and effort updates via /api/agents", async () => {
+  const saves: Record<string, unknown>[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input);
+    if (path === "/api/agents" && init?.method === "POST") {
+      const parsed = JSON.parse(String(init.body));
+      saves.push(parsed);
+      return new Response(
+        JSON.stringify({
+          id: parsed.name,
+          name: "Tech Researcher",
+          emoji: "🤖",
+          workspace: "/tmp/agents/tech-researcher",
+          description: "Researches topics",
+          systemPrompt: "Be concise.",
+          inboxEnabled: true,
+          dataCapable: true,
+          profileId: parsed.profileId ?? "connection-b",
+          model: parsed.model ?? "chosen-model-b",
+          effort: parsed.effort ?? "high",
+          mood: "idle",
+          pendingInboxCount: 0,
+          status: "healthy",
+          consecutiveFailures: 0,
+        }),
+        { status: 200 },
+      );
+    }
+    return new Response(JSON.stringify([]), { status: 200 });
+  }) as typeof fetch;
+
   const client = new QueryClient({
     defaultOptions: { queries: { enabled: false, staleTime: Infinity } },
   });
@@ -107,105 +163,85 @@ test("manual model is pinned to new turns, survives remount, and Auto removes th
       base_url: "https://example.test/v1",
     },
   ];
+  client.setQueryData(settingsKeys.profiles, profiles);
   client.setQueryData(settingsKeys.models("connection-b"), [
-    { id: "chosen-model-b" },
-    { id: "different-model-c" },
+    {
+      id: "chosen-model-b",
+      reasoning_efforts: ["low", "medium", "high"],
+    },
   ]);
-  const bodies: Record<string, unknown>[] = [];
+
+  const bot = {
+    id: "tech-researcher",
+    name: "Tech Researcher",
+    emoji: "🤖",
+    workspace: "/tmp/agents/tech-researcher",
+    description: "Researches topics",
+    inboxEnabled: true,
+    dataCapable: true,
+    model: null,
+    resolvedModel: "chosen-model-b",
+    effort: null,
+  };
+
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
-  const render = (key: string, running = false) =>
-    root.render(
-      <QueryClientProvider client={client}>
-        <ChatComposer
-          key={key}
-          chat={
-            {
-              profiles: { data: profiles, isPending: false },
-              config: { isPending: false, isError: false },
-              submit: {
-                isPending: false,
-                mutateAsync: async (body: Record<string, unknown>) => {
-                  bodies.push(body);
-                  return { id: "run" };
-                },
-              },
-            } as never
-          }
-          activeRun={
-            running ? ({ id: "active-run", state: "running" } as never) : null
-          }
-          connectionLost={false}
-          reconnecting={false}
-          onReconnect={() => {}}
-          awaitingMessage={false}
-          runError={null}
-          onSend={() => {}}
-        />
-      </QueryClientProvider>,
+  try {
+    await act(async () =>
+      root.render(
+        <MemoryRouter>
+          <QueryClientProvider client={client}>
+            <BotModelSettings bot={bot} />
+          </QueryClientProvider>
+        </MemoryRouter>,
+      ),
     );
-  const click = async (label: string) => {
-    const button = document.querySelector<HTMLButtonElement>(
-      `[aria-label="${label}"]`,
-    );
-    expect(button).not.toBeNull();
-    await act(async () => button!.click());
-  };
-  const choose = async (value: string) => {
-    await click("Choose model");
+    const chooseBtn = host.querySelector<HTMLButtonElement>(
+      '[aria-label="Choose model"]',
+    )!;
+    expect(chooseBtn).not.toBeNull();
+    await act(async () => chooseBtn.click());
     await waitFor(
-      () => !!document.querySelector(`[cmdk-item][data-value="${value}"]`),
+      () =>
+        !!document.querySelector('[cmdk-item][data-value="chosen-model-b"]'),
     );
     await act(async () =>
       document
-        .querySelector<HTMLElement>(`[cmdk-item][data-value="${value}"]`)!
+        .querySelector<HTMLElement>('[cmdk-item][data-value="chosen-model-b"]')!
         .click(),
     );
-    await waitFor(
-      () => !document.querySelector('[aria-label="Search models"]'),
-    );
-  };
-  const send = async (label: string) => {
-    await act(async () => {
-      const input = host.querySelector<HTMLTextAreaElement>("textarea")!;
-      Object.getOwnPropertyDescriptor(
-        HTMLTextAreaElement.prototype,
-        "value",
-      )!.set!.call(input, "Asymmetric test message");
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    await click(label);
-  };
-  try {
-    await act(async () => render("first"));
-    await choose("chosen-model-b");
-    await send("Send message");
-    expect(bodies[0]).toMatchObject({
+    await waitFor(() => saves.length === 1);
+    expect(saves[0]).toMatchObject({
+      name: "tech-researcher",
       profileId: "connection-b",
       model: "chosen-model-b",
+      create: false,
     });
-    await act(async () => render("remounted", true));
-    expect(
-      host.querySelector('[aria-label="Choose model"]')?.textContent,
-    ).toContain("chosen-model-b");
-    expect(
-      host.querySelector<HTMLButtonElement>('[aria-label="Choose model"]')
-        ?.disabled,
-    ).toBe(true);
-    await send("Steer Main");
-    expect(bodies[1]).toHaveProperty("steering.runId", "active-run");
-    expect(bodies[1]).not.toHaveProperty("model");
-    expect(bodies[1]).not.toHaveProperty("profileId");
-    await act(async () => render("remounted"));
-    await choose("Auto");
-    await send("Send message");
-    expect(bodies[2]).not.toHaveProperty("model");
-    expect(bodies[2]).not.toHaveProperty("profileId");
+
+    const effortTrigger = host.querySelector<HTMLButtonElement>(
+      '[aria-label="Reasoning effort for Tech Researcher"]',
+    )!;
+    expect(effortTrigger).not.toBeNull();
+    await act(async () => effortTrigger.click());
+    await waitFor(
+      () =>
+        !!Array.from(document.querySelectorAll('[role="option"]')).find((el) =>
+          el.textContent?.includes("High"),
+        ),
+    );
+    const highOption = Array.from(
+      document.querySelectorAll<HTMLElement>('[role="option"]'),
+    ).find((el) => el.textContent?.includes("High"))!;
+    await act(async () => highOption.click());
+    await waitFor(() => saves.length === 2);
+    expect(saves[1]).toMatchObject({
+      name: "tech-researcher",
+      effort: "high",
+      create: false,
+    });
   } finally {
     await act(async () => root.unmount());
     client.clear();
     host.remove();
-    localStorage.clear();
-    sessionStorage.clear();
   }
 });

@@ -379,6 +379,10 @@ async fn routine_bounded_work_accepts_substantive_grants_without_high_risk_bars(
 async fn a_rushdino_command_with_unresolved_shell_syntax_is_never_allowed_automatically() {
     for (command, expected) in [
         ("rushdino run wait --id run-b", Verdict::Allow),
+        (
+            "rushdino agent delete paper-raptor --reason 'a; b'",
+            Verdict::Allow,
+        ),
         ("rushdino run wait $(printf run-b)", Verdict::NeedsApproval),
         ("rushdino run wait run-b > output", Verdict::NeedsApproval),
     ] {

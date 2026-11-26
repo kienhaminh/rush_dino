@@ -1,14 +1,18 @@
 import { Navigate, useNavigate, useParams } from "react-router-dom";
-import { FileText, Sparkles } from "lucide-react";
+import { FileText, Moon, Pin, Sparkles } from "lucide-react";
 import { HeaderViewSwitch } from "@/app/HeaderViewSwitch";
 import { PageActions } from "@/components/PageActions";
 import { brainTab, type BrainTab } from "./brain-model";
 import { MemoryTab } from "./MemoryTab";
+import { PinsTab } from "./PinsTab";
+import { DreamsTab } from "./DreamsTab";
 import { SkillsTab } from "./SkillsTab";
 import "./brain.css";
 
 const views = [
   { value: "memory", label: "Memory", icon: <FileText /> },
+  { value: "pins", label: "Rules & Pins", icon: <Pin /> },
+  { value: "dreams", label: "Dreams", icon: <Moon /> },
   { value: "skills", label: "Skills", icon: <Sparkles /> },
 ] as const;
 
@@ -28,7 +32,15 @@ export function BrainPage() {
           onChange={(next) => navigate(`/brain/${next}`)}
         />
       </PageActions>
-      {tab === "memory" ? <MemoryTab /> : <SkillsTab />}
+      {tab === "memory" ? (
+        <MemoryTab />
+      ) : tab === "pins" ? (
+        <PinsTab />
+      ) : tab === "dreams" ? (
+        <DreamsTab />
+      ) : (
+        <SkillsTab />
+      )}
     </>
   );
 }

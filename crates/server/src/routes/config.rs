@@ -108,12 +108,9 @@ pub async fn patch_config(
     }
     updated.auto_compaction.validate()?;
     updated.compaction.validate()?;
+    updated.limits.validate()?;
     updated.save_to_path(&state.config_path)?;
-    state
-        .runtime
-        .safety()
-        .auto_pause
-        .set_threshold(updated.limits.consecutive_failures_before_pause);
+    state.runtime.safety().set_limits(updated.limits.clone());
     if changes_permission_policy {
         let mut live = (*state.config()).clone();
         live.security.permission_policy = updated.security.permission_policy;

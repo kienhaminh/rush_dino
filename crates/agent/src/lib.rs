@@ -14,6 +14,7 @@ pub mod background_model;
 mod background_process_output;
 pub mod background_processes;
 pub mod background_scope;
+pub mod bot_tasks;
 pub mod caller;
 pub mod caller_tokens;
 pub mod command_output;
@@ -69,7 +70,6 @@ pub mod runtime;
 mod runtime_context;
 pub mod safety;
 pub mod seatbelt;
-pub mod session_hook;
 pub mod sessions;
 pub mod skill_manager;
 mod steering;
@@ -85,8 +85,13 @@ pub mod tracing;
 mod usage_accounting;
 pub mod usage_metrics_store;
 
-pub use agent_loops::{AgentLoop, AgentLoopStore, CreateAgentLoopInput, UpdateAgentLoopInput};
-pub use agent_manager::{AgentManager, AgentTemplate, OversightLevel};
+pub use agent_loops::{
+    AgentLoop, AgentLoopRun, AgentLoopStore, CreateAgentLoopInput, UpdateAgentLoopInput,
+};
+pub use agent_manager::{
+    validate_avatar, AgentManager, AgentTemplate, BotAvatarSpec, OversightLevel,
+    BOT_AVATAR_COLORS, BOT_AVATAR_EXPRESSIONS, BOT_AVATAR_SHAPES,
+};
 pub use agent_message_store::{AgentMessage, AgentMessageState, AgentMessageStore};
 pub use agent_progress::{
     derive_agent_statuses, AgentLiveStatus, AgentMood, AgentProgressAgentIdentity,
@@ -94,6 +99,9 @@ pub use agent_progress::{
     AgentProgressLane, AgentProgressSummary,
 };
 pub use background_scope::BackgroundKind;
+pub use bot_tasks::{
+    BotTask, BotTaskPriority, BotTaskStatus, BotTaskStore, CreateBotTaskInput, UpdateBotTaskInput,
+};
 pub use engine::{AgentConfig, AgentEngine, AssistantRunOutput};
 pub use engine_background::list_background_actions_in;
 pub use engine_assistant_runs::RunStart;
@@ -101,7 +109,7 @@ pub use runtime::{
     AbortRunOutcome, AgentRuntime, RunCounts, RunDetail, RunEventRecord, RunKind, RunListFilter,
     RunOriginMetadata, RunPolicySnapshot, RunSnapshot, RunState,
 };
-pub use session_hook::{ChildRunStartParams, RuntimeSessionHook, ToolSessionHook};
+pub use safety::{Safety, SpendBudgetStatus};
 pub use skill_manager::{Skill, SkillManager};
 pub use system_broker::{
     InputFieldCondition, InputFieldOption, InputFieldSpec, InputFieldType, InputFormSection,

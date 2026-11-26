@@ -166,6 +166,11 @@ fn collect_md_files(dir: &PathBuf) -> Vec<PathBuf> {
     for entry in rd.flatten() {
         let path = entry.path();
         if path.is_dir() {
+            if path.file_name().and_then(|n| n.to_str()) == Some("agents")
+                && dir.file_name().and_then(|n| n.to_str()) == Some("memory")
+            {
+                continue;
+            }
             let mut nested = collect_md_files(&path);
             files.append(&mut nested);
         } else if path.extension().and_then(|e| e.to_str()) == Some("md") {

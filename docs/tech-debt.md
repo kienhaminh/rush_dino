@@ -71,9 +71,9 @@ Order of work: the core first, following the adopted list in [Fast local chat](a
 
 Adapters that still hold rules; move each into the named domain function.
 
-- **`routes/agents.rs` reads and writes agent definition and workspace files**, validates ids and file names and builds file records in the handler; move into `AgentManager`.
+- **`routes/agents.rs` reads and writes workspace files**, validates ids and file names and builds file records in the handler; move into `AgentManager`.
 - **`routes/soul_memory.rs` checks core-file names and daily-memory dates and writes the files**; move into the `memory` module.
-- **SQL runs in handlers** in `routes/metrics*.rs`, `routes/conversations.rs`, `routes/pinned_instructions.rs` and `routes/agent_view.rs`; move each query into its store.
+- **SQL runs in handlers** in `routes/metrics*.rs`; move each query into its store.
 - **Only Run start/get/wait have migrated to the unified management contract**. Config and skill management still use legacy CLI/domain outcomes; Run list/abort and other namespaces are not advertised as migrated.
 - **Run admission has a conservative uncertain window**. Reservation, enqueue and receipt completion are separate durable commits. An interrupted reservation returns unknown and never re-enqueues, but has no automatic reconciliation to an admitted Run.
 - **Nested approval frames refuse managed mutations.** Their parent may discard child frames, so they cannot yet promise durable managed-command identity. Read operations and current domain authority remain unchanged.
@@ -96,7 +96,6 @@ Adapters that still hold rules; move each into the named domain function.
 
 ## Tests and tooling
 
-- **The default browser smoke fails at “More ideas”:** the five-item pool excludes the three visible suggestions, leaving two, while the scenario requires three. Resolve the suggestion-count contract without dropping the assertion.
 - **Linux test runs never exercise Seatbelt.** Confinement itself is tested only on a Mac, and `jev_shell::the_server_asks_when_jev_rates_a_command_risky` is ignored off macOS: without the fence every command asks and Jev is never consulted.
 - **Untested: the fence's deny-all fallback.**
 - **Eval scenarios share one desktop conversation.**
@@ -108,7 +107,7 @@ Adapters that still hold rules; move each into the named domain function.
 - **The rail shell restyles shadcn sidebar slots** with `data-slot` selectors and `!important` in `web/src/styles/shell.css`, outside the component variants `@shadcn/lint` checks.
 - **macOS and landing still draw the previous indigo design.** The web moved to the Design System palette, Inter/IBM Plex Mono and the 13/14 px scale; `Theme.swift` and `landing/app/globals.css` keep the old indigo tokens, type and radius until the macOS work resumes. The web's `data-platform="native"` block keeps the old surfaces and accent tint for native embeds, so those embeds mix them with the new inverse-pill primary and blue signal.
 - **`shadcn/no-arbitrary-values` forces small departures from the Design System in `web/src/components/ui/`:** 12 px badges and chart axis labels (DS 11), 15 px command input (DS 16), `xs` buttons kept at 20 px, inset-ring hairlines, Tailwind `ease-out` instead of the DS curve, and no 32 px `lg` input or select.
-- **Web screens are only partly re-laid out to the Mock.** Tokens and the shared components follow the Design System; screen layouts (Chat, Agents, Settings) still need porting from their Mock artboards.
+- **Web screens are only partly re-laid out to the Mock.** Tokens and the shared components follow the Design System; screen layouts (Chat, Settings) still need porting from their Mock artboards.
 - **Context inspection is text-only and bounded.** Per-call snapshots omit media and keep at most 256 KiB of redacted text; truncated sections are labelled. Historical traces without snapshots retain only their short input excerpt. Provider-specific wire formatting is outside this view.
 - **Legacy tool logs lack outcome detail and are excluded from tool activity charts.**
 - **Web Brain saves are last-write-wins:** the soul-memory and skill routes take no version, and saving a skill resets its `metadata`, `license` and `compatibility` frontmatter.

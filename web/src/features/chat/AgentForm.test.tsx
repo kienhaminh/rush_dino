@@ -38,9 +38,9 @@ test("ordinary text fields with defaults do not require omitted choice metadata"
   }
 });
 
-for (const kind of ["question", "form", undefined] as const) {
+for (const kind of ["question", "form"] as const) {
   for (const type of ["select", "multiselect"] as const) {
-    test(`${kind ?? "legacy"} ${type} only supports Other for questions`, async () => {
+    test(`${kind} ${type} only supports Other for questions`, async () => {
       const host = document.body.appendChild(document.createElement("div"));
       const root = createRoot(host);
       const submitted: unknown[] = [];

@@ -4,7 +4,6 @@
 //! Failure modes this guards:
 //! - Main still receives `task`, `project`, `command` or `tool_search` schemas;
 //! - the prompt still asks Main to discover schemas with `tool_search`;
-//! - switching `agent.tool_scope` through the config API does not reach the next turn;
 //! - Memory is imported into the turn instead of loading passively: a related memory line must
 //!   reach the model only as a short recall hint just before the user's message (ADR 0051).
 
@@ -89,17 +88,6 @@ async fn main_turns_send_the_basic_tools_and_point_at_the_cli() {
     .unwrap();
     let base = serve(app).await;
     let client = reqwest::Client::new();
-    let patched = client
-        .patch(format!("{base}/api/config"))
-        .json(&json!({"agent": {"tool_scope": "basic"}}))
-        .send()
-        .await
-        .expect("set tool scope");
-    assert!(
-        patched.status().is_success(),
-        "{}",
-        patched.text().await.unwrap()
-    );
 
     let turn = client
         .post(format!("{base}/api/chat"))

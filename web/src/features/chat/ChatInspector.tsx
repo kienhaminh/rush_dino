@@ -17,11 +17,13 @@ import { AsyncContent } from "@/components/AsyncContent";
 import { request } from "@/lib/http";
 import { agentKeys, agentsApi } from "@/features/agents/api";
 import { AgentEditor } from "@/features/agents/AgentEditor";
+import { AgentLoopsPanel } from "@/features/agents/AgentLoopsPanel";
 import { AgentMoodBadge } from "@/features/agents/AgentMoodBadge";
 import { spaceKeys, spacesApi } from "@/features/spaces/api";
 import { HostActivity, type HostMetrics } from "./HostActivity";
 import { ContextWindow } from "./ContextWindow";
 import { DinoStatusCard } from "./DinoStatusCard";
+import { BotModelSettings } from "./BotModelSettings";
 import { BackgroundWorkDialog } from "../background-work/BackgroundWorkDialog";
 import type { Conversation } from "./api";
 import { useDeveloperMode } from "../settings/developerMode";
@@ -63,7 +65,7 @@ function Stack({
   return (
     <AccordionItem className="mb-2 last:mb-0" value={id} variant="card">
       <AccordionTrigger aria-label={title}>
-        <span>{title}</span>
+        <span className="shrink-0 whitespace-nowrap">{title}</span>
         {summary && <div data-slot="accordion-trigger-summary">{summary}</div>}
       </AccordionTrigger>
       <AccordionContent>{children}</AccordionContent>
@@ -84,7 +86,9 @@ export function ChatInspector({
   liveTeammates?: number;
   onClose: () => void;
 }) {
-  const [tab, setTab] = useState<"activity" | "contract">("activity");
+  const [tab, setTab] = useState<"activity" | "contract" | "routines">(
+    "activity",
+  );
   const [expanded, setExpanded] = useState<string[]>([]);
   const [backgroundOpen, setBackgroundOpen] = useState(false);
   const [editingMain, setEditingMain] = useState(false);
@@ -134,7 +138,7 @@ export function ChatInspector({
   const mainBot = useQuery({
     queryKey: agentKeys.main,
     queryFn: ({ signal }) => agentsApi.getMain(signal),
-    enabled: open && tab === "contract",
+    enabled: open,
     retry: false,
   });
   const spaces = useQuery({
@@ -165,7 +169,16 @@ export function ChatInspector({
         enabled={open}
         liveTeammates={liveTeammates}
       />
-      <div className="mb-2 flex justify-center">
+      {mainBot.data ? (
+        <div className="mb-2.5">
+          <BotModelSettings
+            bot={mainBot.data}
+            disabled={Boolean(conversation?.activeRun)}
+            disabledReason="Finish current turn to change model or effort"
+          />
+        </div>
+      ) : null}
+      <div className="mb-2.5 flex justify-center">
         <ToggleGroup
           variant="segmented"
           size="sm"
@@ -173,11 +186,18 @@ export function ChatInspector({
           aria-label="Main bot panel view"
           onValueChange={(values) => {
             const next = values[0];
-            if (next === "activity" || next === "contract") setTab(next);
+            if (
+              next === "activity" ||
+              next === "contract" ||
+              next === "routines"
+            ) {
+              setTab(next);
+            }
           }}
         >
           <ToggleGroupItem value="activity">Activity</ToggleGroupItem>
           <ToggleGroupItem value="contract">Contract</ToggleGroupItem>
+          <ToggleGroupItem value="routines">Routines</ToggleGroupItem>
         </ToggleGroup>
       </div>
 
@@ -316,7 +336,7 @@ export function ChatInspector({
             )}
           </Accordion>
         </div>
-      ) : (
+      ) : tab === "contract" ? (
         <div className="bot-panel-meta">
           {mainBot.data?.rules ? (
             <div className="bot-panel-row">
@@ -389,6 +409,13 @@ export function ChatInspector({
               Edit Dino
             </Button>
           </div>
+        </div>
+      ) : (
+        <div className="bot-panel-row">
+          <AgentLoopsPanel
+            agentId="main"
+            agents={agents.data?.items ?? (mainBot.data ? [mainBot.data] : [])}
+          />
         </div>
       )}
     </ScrollArea>

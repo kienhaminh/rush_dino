@@ -33,9 +33,10 @@ const skill = (patch: Partial<SkillRecord> = {}): SkillRecord => ({
   ...patch,
 });
 
-test("reads a tab from the route and falls back to memory", () => {
-  expect(brainTab("knowledge")).toBeNull();
+test("reads a tab from the route and returns null for unknown tabs", () => {
   expect(brainTab("skills")).toBe("skills");
+  expect(brainTab("pins")).toBe("pins");
+  expect(brainTab("dreams")).toBe("dreams");
   expect(brainTab("memory")).toBe("memory");
   expect(brainTab("other")).toBeNull();
   expect(brainTab(undefined)).toBeNull();

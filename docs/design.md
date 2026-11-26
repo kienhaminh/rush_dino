@@ -97,7 +97,7 @@ Tick-box rings (`borderStrong`) are 1.7:1, so an unchecked box always carries it
 
 Edit the mascot drawing in `scripts/mascot-avatar.py` and run `python3 scripts/mascot-avatar.py`; it writes `head.svg`, `head.lottie.json`, `character.json` and `macos/Sources/RushDinoMac/MascotLottie.swift`. Never edit the generated files by hand. The macOS menu-bar icon is an 18 pt monochrome template rendered from `MenuBarIconContours.swift`.
 
-Agent avatars use uppercase display-name initials in the existing muted rounded frame, with ID fallback. They do not load generated drawings or animate. Dino's branded mascot is unchanged and also appears as the pinned Main Bot avatar in Home's Bots sidebar and the Dino header in the right-hand Bot Info panel (while remaining out of dense tables, traces, and individual chat turns).
+Agent avatars use deterministic procedural SVG faces stored in `bots.avatar_json` (customizable shape, expression, and colour, animated by live working mood), with uppercase display-name initials (falling back to ID) when no procedural avatar is rendered. Dino's branded mascot is unchanged and also appears as the pinned Main Bot avatar in Home's Bots sidebar and the Dino header in the right-hand Bot Info panel (while remaining out of dense tables, traces, and individual chat turns).
 
 ## 4. Typography
 

@@ -350,19 +350,3 @@ async fn invalid_arguments_do_not_attempt_a_backend_and_exhaustion_reports_conne
         unconnected.assert_no_image();
     }
 }
-
-#[tokio::test]
-async fn image_skill_is_installed_offline() {
-    let home = tempfile::tempdir().unwrap();
-    rushdino_common::init::ensure_rushdino_dir_at(home.path()).unwrap();
-    let skill = home.path().join("skills/image-generator/SKILL.md");
-    let installed = std::fs::read_to_string(&skill).unwrap();
-    assert_eq!(
-        installed,
-        include_str!("../../../common/src/skills/image-generator/SKILL.md")
-    );
-    rushdino_common::skill_format::parse_installed("image-generator", &installed).unwrap();
-    let artifact =
-        std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("image_generator_installed.md");
-    std::fs::write(artifact, installed).unwrap();
-}

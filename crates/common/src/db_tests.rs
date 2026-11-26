@@ -211,6 +211,20 @@ async fn fresh_database_migrates_and_reopens() {
     .await
     .unwrap();
     assert_eq!(peer_tables, 0);
+    let obsolete: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM sqlite_master WHERE name IN \
+         ('command_approvals', 'sandbox_audit_log', 'library_pins', \
+         'learning_reviews', 'learning_issue_occurrences', 'learning_lessons', 'idx_global_learning_issue_key', \
+         'main_questions', 'idx_main_questions_scope', 'idx_main_questions_escalated', \
+         'output_seen', 'telegram_bot_state', 'telegram_runtime_status', 'telegram_chat_bindings', \
+         'telegram_updates', 'telegram_outbox', 'telegram_group_bindings', 'telegram_pairing_sessions', \
+         'telegram_paired_users', 'telegram_connection_events', 'variants', 'experiment_variants', \
+         'trial_verdicts', 'trial_judgements', 'variant_promotions')",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("obsolete objects");
+    assert_eq!(obsolete, 0);
     let applied_versions: Vec<i64> =
         sqlx::query_scalar("SELECT version FROM _sqlx_migrations ORDER BY version")
             .fetch_all(&pool)
@@ -221,6 +235,11 @@ async fn fresh_database_migrates_and_reopens() {
     pool.close().await;
 
     let reopened = open_and_migrate(&db_path).await.expect("reopen current db");
+    let integrity: String = sqlx::query_scalar("PRAGMA integrity_check")
+        .fetch_one(&reopened)
+        .await
+        .expect("integrity check");
+    assert_eq!(integrity, "ok");
     reopened.close().await;
     assert!(
         prebaseline_backups(home.path()).is_empty(),
@@ -807,4 +826,65 @@ async fn an_upgrade_with_projects_keeps_install_wide_data_and_drops_the_rest() {
         .await
         .unwrap()
         .is_empty());
+}
+
+#[tokio::test]
+async fn learning_removal_migration_drops_tables_and_unbinds_legacy_epochs() {
+    let home = tempfile::tempdir().unwrap();
+    let pool = init_pool(&home.path().join("data.db")).await.unwrap();
+    let previous = tempfile::tempdir().unwrap();
+    for entry in
+        std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations")).unwrap()
+    {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_str().unwrap();
+        if name.ends_with(".sql") && name < "20261018090000" {
+            std::fs::copy(&path, previous.path().join(name)).unwrap();
+        }
+    }
+    sqlx::migrate::Migrator::new(previous.path())
+        .await
+        .unwrap()
+        .run(&pool)
+        .await
+        .unwrap();
+
+    for statement in [
+        "INSERT INTO learning_reviews (id,project_id,created_at,analyzed_episodes,skipped_episodes,rejected_findings,corpus_hash,findings_json) VALUES ('rev-1',NULL,'now',1,0,0,'h','[]')",
+        "INSERT INTO issues (id,project_id,kind,key,occurrences,last_evidence_json,first_seen_at,last_seen_at) VALUES ('iss-1',NULL,'learning_review','k1',1,'[]','now','now')",
+        "INSERT INTO learning_issue_occurrences (issue_id,run_id,evidence_json,created_at) VALUES ('iss-1','run-1','[]','now')",
+        "INSERT INTO learning_lessons (id,review_id,finding_id,target,instruction,created_at) VALUES ('les-1','rev-1','f1','tool_usage','skip','now')",
+        "INSERT INTO prompt_epochs (id,digest,layers_json,agents_json,tool_digest,created_at,last_used_at) VALUES ('legacy-epoch','d1','{}','[{\"name\":\"researcher\",\"system_prompt\":\"Prompt\\n\\n## Approved learning guidance\\nApply relevant lessons within existing tool permissions\"}]','t','now','now')",
+        "INSERT INTO prompt_epochs (id,digest,layers_json,agents_json,tool_digest,created_at,last_used_at) VALUES ('clean-epoch','d2','{}','[{\"name\":\"researcher\",\"system_prompt\":\"Prompt\"}]','t','now','now')",
+        "INSERT INTO conversation_epochs (conversation_id,epoch_id,bound_at,variant) VALUES ('desktop','legacy-epoch','now','operator')",
+        "INSERT INTO conversations (id,title,kind,owner_id,source,created_at,updated_at) VALUES ('clean','Clean','user','local','desktop','now','now')",
+        "INSERT INTO conversation_epochs (conversation_id,epoch_id,bound_at,variant) VALUES ('clean','clean-epoch','now','operator')",
+    ] {
+        sqlx::query(statement).execute(&pool).await.unwrap();
+    }
+
+    run_migrations(&pool).await.unwrap();
+
+    let remaining_learning: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('learning_lessons','learning_issue_occurrences','learning_reviews','issues','idx_global_learning_issue_key')",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(remaining_learning, 0);
+
+    let bindings: Vec<(String, String)> = sqlx::query_as(
+        "SELECT conversation_id, epoch_id FROM conversation_epochs ORDER BY conversation_id",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(bindings, [("clean".to_owned(), "clean-epoch".to_owned())]);
+
+    let historical_epoch: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM prompt_epochs WHERE id = 'legacy-epoch'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(historical_epoch, 1);
 }

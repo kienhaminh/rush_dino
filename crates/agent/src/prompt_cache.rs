@@ -15,30 +15,3 @@ pub fn prepare_chat_request(req: &mut ChatRequest) {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use rushdino_common::models::Message;
-
-    #[test]
-    fn copies_system_layers_from_system_message() {
-        let mut msg = Message::new("1", Role::System, "sys");
-        msg.system_layers = Some(vec!["layer1".into(), "layer2".into()]);
-        let mut req = ChatRequest {
-            messages: vec![msg],
-            tools: None,
-            temperature: None,
-            max_tokens: None,
-            model: None,
-            thinking_level: None,
-            prompt_cache_key: None,
-            system_layers: None,
-        };
-        prepare_chat_request(&mut req);
-        assert_eq!(
-            req.system_layers,
-            Some(vec!["layer1".into(), "layer2".into()])
-        );
-    }
-}

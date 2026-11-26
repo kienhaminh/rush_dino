@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use chrono::{DateTime, Datelike, Duration, Timelike, Utc};
+use chrono::{DateTime, Datelike, Duration, Local, TimeZone, Timelike, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqlitePool};
 use uuid::Uuid;
@@ -36,6 +36,9 @@ pub struct AgentLoop {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model_tier: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub timezone: Option<String>,
+    pub quiet_if_empty: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub next_run_at: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_run_at: Option<String>,
@@ -49,6 +52,24 @@ pub struct AgentLoop {
     pub updated_at: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentLoopRun {
+    pub id: String,
+    pub loop_id: String,
+    pub agent_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message_id: Option<String>,
+    pub status: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    pub started_at: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub finished_at: Option<String>,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct CreateAgentLoopInput {
     pub agent_id: String,
@@ -58,6 +79,8 @@ pub struct CreateAgentLoopInput {
     pub cron_expr: Option<String>,
     pub enabled: Option<bool>,
     pub model_tier: Option<String>,
+    pub timezone: Option<String>,
+    pub quiet_if_empty: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -68,6 +91,8 @@ pub struct UpdateAgentLoopInput {
     pub cron_expr: Option<Option<String>>,
     pub enabled: Option<bool>,
     pub model_tier: Option<Option<String>>,
+    pub timezone: Option<Option<String>>,
+    pub quiet_if_empty: Option<bool>,
 }
 
 pub struct AgentLoopStore {
@@ -89,6 +114,8 @@ impl AgentLoopStore {
             cron_expr: row.try_get("cron_expr")?,
             enabled: row.try_get::<i64, _>("enabled")? != 0,
             model_tier: row.try_get("model_tier")?,
+            timezone: row.try_get("timezone").unwrap_or(None),
+            quiet_if_empty: row.try_get::<i64, _>("quiet_if_empty").unwrap_or(0) != 0,
             next_run_at: row.try_get("next_run_at")?,
             last_run_at: row.try_get("last_run_at")?,
             last_message_id: row.try_get("last_message_id")?,
@@ -104,7 +131,7 @@ impl AgentLoopStore {
             Some(agent_id) => {
                 sqlx::query(
                     "SELECT id, agent_id, name, prompt, interval_secs, cron_expr, enabled, \
-                     model_tier, next_run_at, last_run_at, last_message_id, last_status, \
+                     model_tier, timezone, quiet_if_empty, next_run_at, last_run_at, last_message_id, last_status, \
                      last_error, created_at, updated_at \
                      FROM agent_loops WHERE agent_id = ?1 ORDER BY created_at DESC, name ASC",
                 )
@@ -115,7 +142,7 @@ impl AgentLoopStore {
             None => {
                 sqlx::query(
                     "SELECT id, agent_id, name, prompt, interval_secs, cron_expr, enabled, \
-                     model_tier, next_run_at, last_run_at, last_message_id, last_status, \
+                     model_tier, timezone, quiet_if_empty, next_run_at, last_run_at, last_message_id, last_status, \
                      last_error, created_at, updated_at \
                      FROM agent_loops ORDER BY created_at DESC, name ASC",
                 )
@@ -129,7 +156,7 @@ impl AgentLoopStore {
     pub async fn get(&self, id: &str) -> Result<Option<AgentLoop>> {
         let row = sqlx::query(
             "SELECT id, agent_id, name, prompt, interval_secs, cron_expr, enabled, \
-             model_tier, next_run_at, last_run_at, last_message_id, last_status, \
+             model_tier, timezone, quiet_if_empty, next_run_at, last_run_at, last_message_id, last_status, \
              last_error, created_at, updated_at \
              FROM agent_loops WHERE id = ?1",
         )
@@ -176,17 +203,19 @@ impl AgentLoopStore {
             .filter(|s| !s.is_empty())
             .map(validate_model_tier)
             .transpose()?;
+        let timezone = normalize_timezone(input.timezone.as_deref())?;
+        let quiet_if_empty = input.quiet_if_empty.unwrap_or(false);
 
         let enabled = input.enabled.unwrap_or(true);
-        let next_run_at = enabled.then(|| format_utc(schedule.next_after(now)));
+        let next_run_at = enabled.then(|| format_utc(schedule.next_after_in_tz(now, timezone.as_deref())));
         let now_str = format_utc(now);
         let id = Uuid::new_v4().to_string();
 
         sqlx::query(
             "INSERT INTO agent_loops \
              (id, agent_id, name, prompt, interval_secs, cron_expr, enabled, model_tier, \
-              next_run_at, last_run_at, last_message_id, last_status, last_error, created_at, updated_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, NULL, NULL, NULL, NULL, ?10, ?10)",
+              timezone, quiet_if_empty, next_run_at, last_run_at, last_message_id, last_status, last_error, created_at, updated_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, NULL, NULL, NULL, NULL, ?12, ?12)",
         )
         .bind(&id)
         .bind(&agent_id)
@@ -196,6 +225,8 @@ impl AgentLoopStore {
         .bind(&cron_expr)
         .bind(i64::from(enabled))
         .bind(&model_tier)
+        .bind(&timezone)
+        .bind(i64::from(quiet_if_empty))
         .bind(&next_run_at)
         .bind(&now_str)
         .execute(self.pool.as_ref())
@@ -260,14 +291,21 @@ impl AgentLoopStore {
                 .transpose()?,
             None => current.model_tier,
         };
+        let previous_timezone = current.timezone.clone();
+        let timezone = match input.timezone {
+            Some(val) => normalize_timezone(val.as_deref())?,
+            None => current.timezone,
+        };
+        let quiet_if_empty = input.quiet_if_empty.unwrap_or(current.quiet_if_empty);
         let enabled = input.enabled.unwrap_or(current.enabled);
         let schedule_changed = interval_secs != current.interval_secs
             || cron_expr != previous_cron_expr
+            || timezone != previous_timezone
             || (enabled && !current.enabled);
         let next_run_at = if !enabled {
             None
         } else if schedule_changed || current.next_run_at.is_none() {
-            Some(format_utc(schedule.next_after(now)))
+            Some(format_utc(schedule.next_after_in_tz(now, timezone.as_deref())))
         } else {
             current.next_run_at
         };
@@ -276,7 +314,7 @@ impl AgentLoopStore {
         sqlx::query(
             "UPDATE agent_loops \
              SET name = ?2, prompt = ?3, interval_secs = ?4, cron_expr = ?5, enabled = ?6, \
-                 model_tier = ?7, next_run_at = ?8, updated_at = ?9 \
+                 model_tier = ?7, timezone = ?8, quiet_if_empty = ?9, next_run_at = ?10, updated_at = ?11 \
              WHERE id = ?1",
         )
         .bind(id)
@@ -286,6 +324,8 @@ impl AgentLoopStore {
         .bind(&cron_expr)
         .bind(i64::from(enabled))
         .bind(&model_tier)
+        .bind(&timezone)
+        .bind(i64::from(quiet_if_empty))
         .bind(&next_run_at)
         .bind(&now_str)
         .execute(self.pool.as_ref())
@@ -307,7 +347,8 @@ impl AgentLoopStore {
         Ok(())
     }
 
-    /// Dispatches all due enabled loops into `AgentMessageStore`, respecting `auto_pause`.
+    /// Dispatches all due enabled loops into `AgentMessageStore`, respecting `auto_pause`
+    /// and spend budgets.
     pub async fn dispatch_due(
         &self,
         agent_manager: &AgentManager,
@@ -316,10 +357,42 @@ impl AgentLoopStore {
         background: Option<&BackgroundModels>,
         now: DateTime<Utc>,
     ) -> Result<usize> {
+        self.dispatch_due_inner(agent_manager, message_store, auto_pause, None, background, now)
+            .await
+    }
+
+    pub async fn dispatch_due_with_safety(
+        &self,
+        agent_manager: &AgentManager,
+        message_store: &AgentMessageStore,
+        safety: &crate::safety::Safety,
+        background: Option<&BackgroundModels>,
+        now: DateTime<Utc>,
+    ) -> Result<usize> {
+        self.dispatch_due_inner(
+            agent_manager,
+            message_store,
+            safety.auto_pause.as_ref(),
+            Some(safety),
+            background,
+            now,
+        )
+        .await
+    }
+
+    async fn dispatch_due_inner(
+        &self,
+        agent_manager: &AgentManager,
+        message_store: &AgentMessageStore,
+        auto_pause: &AutoPause,
+        safety: Option<&crate::safety::Safety>,
+        background: Option<&BackgroundModels>,
+        now: DateTime<Utc>,
+    ) -> Result<usize> {
         let now_str = format_utc(now);
         let rows = sqlx::query(
             "SELECT id, agent_id, name, prompt, interval_secs, cron_expr, enabled, \
-             model_tier, next_run_at, last_run_at, last_message_id, last_status, \
+             model_tier, timezone, quiet_if_empty, next_run_at, last_run_at, last_message_id, last_status, \
              last_error, created_at, updated_at \
              FROM agent_loops \
              WHERE enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= ?1 \
@@ -338,6 +411,7 @@ impl AgentLoopStore {
                     agent_manager,
                     message_store,
                     auto_pause,
+                    safety,
                     background,
                     now,
                 )
@@ -367,9 +441,10 @@ impl AgentLoopStore {
             .get(id)
             .await?
             .ok_or_else(|| AppError::NotFound(format!("unknown agent loop: {id}")))?;
-        if auto_pause
-            .is_paused(ItemKind::Agent, &loop_item.agent_id)
-            .await?
+        if loop_item.agent_id != crate::agent_manager::MAIN_BOT_ID
+            && auto_pause
+                .is_paused(ItemKind::Agent, &loop_item.agent_id)
+                .await?
         {
             self.record_outcome(
                 &loop_item,
@@ -399,6 +474,7 @@ impl AgentLoopStore {
         let msg = self
             .send_loop_message(&loop_item, message_store, background)
             .await?;
+        self.record_run_start(&loop_item, &msg.id, now).await?;
         let updated = self
             .record_outcome(
                 &loop_item,
@@ -412,18 +488,21 @@ impl AgentLoopStore {
         Ok((updated, msg))
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn execute_dispatch(
         &self,
         loop_item: &AgentLoop,
         agent_manager: &AgentManager,
         message_store: &AgentMessageStore,
         auto_pause: &AutoPause,
+        safety: Option<&crate::safety::Safety>,
         background: Option<&BackgroundModels>,
         now: DateTime<Utc>,
     ) -> Result<Option<AgentMessage>> {
-        if auto_pause
-            .is_paused(ItemKind::Agent, &loop_item.agent_id)
-            .await?
+        if loop_item.agent_id != crate::agent_manager::MAIN_BOT_ID
+            && auto_pause
+                .is_paused(ItemKind::Agent, &loop_item.agent_id)
+                .await?
         {
             self.record_outcome(
                 loop_item,
@@ -435,6 +514,21 @@ impl AgentLoopStore {
             )
             .await?;
             return Ok(None);
+        }
+
+        if let Some(safety) = safety {
+            if let Err(err) = safety.check_spend_budget().await {
+                self.record_outcome(
+                    loop_item,
+                    None,
+                    None,
+                    "skipped_budget",
+                    Some(&err.to_string()),
+                    now,
+                )
+                .await?;
+                return Ok(None);
+            }
         }
 
         let Some(template) = agent_manager.get(&loop_item.agent_id) else {
@@ -467,6 +561,7 @@ impl AgentLoopStore {
             .await
         {
             Ok(msg) => {
+                self.record_run_start(loop_item, &msg.id, now).await?;
                 self.record_outcome(loop_item, Some(&msg.id), Some(now), "dispatched", None, now)
                     .await?;
                 Ok(Some(msg))
@@ -499,9 +594,14 @@ impl AgentLoopStore {
                 },
                 _ => (None, None, None),
             };
+        let quiet_hint = if loop_item.quiet_if_empty {
+            "\n\nQuiet mode is enabled: if there is nothing actionable or new to report, reply with `[NO_UPDATE]`."
+        } else {
+            ""
+        };
         let content = format!(
-            "[Recurring loop: {}]\n\n{}",
-            loop_item.name, loop_item.prompt
+            "[Recurring loop: {}]\n\n{}{}",
+            loop_item.name, loop_item.prompt, quiet_hint
         );
         message_store
             .send_structured(SendMessageOptions {
@@ -513,9 +613,97 @@ impl AgentLoopStore {
                 assignment_tier,
                 assignment_profile_id,
                 assignment_model,
+                loop_id: Some(loop_item.id.clone()),
                 ..Default::default()
             })
             .await
+    }
+
+    pub async fn record_run_start(
+        &self,
+        loop_item: &AgentLoop,
+        message_id: &str,
+        now: DateTime<Utc>,
+    ) -> Result<()> {
+        let run_id = Uuid::new_v4().to_string();
+        let now_str = format_utc(now);
+        sqlx::query(
+            "INSERT INTO agent_loop_runs \
+             (id, loop_id, agent_id, message_id, status, summary, error, started_at, finished_at) \
+             VALUES (?1, ?2, ?3, ?4, 'dispatched', NULL, NULL, ?5, NULL)",
+        )
+        .bind(&run_id)
+        .bind(&loop_item.id)
+        .bind(&loop_item.agent_id)
+        .bind(message_id)
+        .bind(&now_str)
+        .execute(self.pool.as_ref())
+        .await?;
+        Ok(())
+    }
+
+    pub async fn finish_run_by_message(
+        &self,
+        loop_id: &str,
+        message_id: &str,
+        status: &str,
+        summary: Option<&str>,
+        error: Option<&str>,
+        now: DateTime<Utc>,
+    ) -> Result<()> {
+        let now_str = format_utc(now);
+        sqlx::query(
+            "UPDATE agent_loop_runs \
+             SET status = ?2, summary = ?3, error = ?4, finished_at = ?5 \
+             WHERE message_id = ?1",
+        )
+        .bind(message_id)
+        .bind(status)
+        .bind(summary)
+        .bind(error)
+        .bind(&now_str)
+        .execute(self.pool.as_ref())
+        .await?;
+
+        sqlx::query(
+            "UPDATE agent_loops \
+             SET last_status = ?2, last_error = ?3, updated_at = ?4 \
+             WHERE id = ?1",
+        )
+        .bind(loop_id)
+        .bind(status)
+        .bind(error)
+        .bind(&now_str)
+        .execute(self.pool.as_ref())
+        .await?;
+        Ok(())
+    }
+
+    pub async fn list_runs(&self, loop_id: &str, limit: i64) -> Result<Vec<AgentLoopRun>> {
+        let clamped = limit.clamp(1, 100);
+        let rows = sqlx::query(
+            "SELECT id, loop_id, agent_id, message_id, status, summary, error, started_at, finished_at \
+             FROM agent_loop_runs WHERE loop_id = ?1 ORDER BY started_at DESC LIMIT ?2",
+        )
+        .bind(loop_id)
+        .bind(clamped)
+        .fetch_all(self.pool.as_ref())
+        .await?;
+        rows.into_iter()
+            .map(|row| {
+                Ok(AgentLoopRun {
+                    id: row.try_get("id")?,
+                    loop_id: row.try_get("loop_id")?,
+                    agent_id: row.try_get("agent_id")?,
+                    message_id: row.try_get("message_id")?,
+                    status: row.try_get("status")?,
+                    summary: row.try_get("summary")?,
+                    error: row.try_get("error")?,
+                    started_at: row.try_get("started_at")?,
+                    finished_at: row.try_get("finished_at")?,
+                })
+            })
+            .collect()
     }
 
     async fn record_outcome(
@@ -530,7 +718,7 @@ impl AgentLoopStore {
         let next_run_at = if loop_item.enabled {
             validate_schedule(loop_item.interval_secs, loop_item.cron_expr.as_deref())
                 .ok()
-                .map(|schedule| format_utc(schedule.next_after(now)))
+                .map(|schedule| format_utc(schedule.next_after_in_tz(now, loop_item.timezone.as_deref())))
         } else {
             None
         };
@@ -575,11 +763,32 @@ enum LoopSchedule {
 }
 
 impl LoopSchedule {
-    fn next_after(&self, after: DateTime<Utc>) -> DateTime<Utc> {
+    fn next_after_in_tz(&self, after: DateTime<Utc>, timezone: Option<&str>) -> DateTime<Utc> {
         match self {
             Self::Interval(secs) => after + Duration::seconds(*secs),
-            Self::Cron(cron) => cron.next_after(after),
+            Self::Cron(cron) => {
+                if timezone.is_some_and(|tz| tz.eq_ignore_ascii_case("local")) {
+                    cron.next_after_local(after)
+                } else {
+                    cron.next_after(after)
+                }
+            }
         }
+    }
+}
+
+fn normalize_timezone(raw: Option<&str>) -> Result<Option<String>> {
+    let Some(trimmed) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    if trimmed.eq_ignore_ascii_case("local") {
+        Ok(Some("local".to_owned()))
+    } else if trimmed.eq_ignore_ascii_case("utc") {
+        Ok(Some("UTC".to_owned()))
+    } else {
+        Err(AppError::Validation(
+            "timezone must be either \"UTC\" or \"local\"".to_owned(),
+        ))
     }
 }
 
@@ -693,6 +902,17 @@ pub struct CronSchedule {
     dow: CronField,
 }
 
+/// Returns `true` when an agent routine response signals nothing actionable occurred.
+pub fn is_quiet_reply(content: &str) -> bool {
+    let trimmed = content.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    let normalized = trimmed.trim_matches('`').trim();
+    normalized.eq_ignore_ascii_case("[NO_UPDATE]")
+        || normalized.eq_ignore_ascii_case("NO_UPDATE")
+}
+
 impl CronSchedule {
     pub fn parse(expr: &str) -> Result<Self> {
         let fields: Vec<&str> = expr.split_whitespace().collect();
@@ -712,19 +932,49 @@ impl CronSchedule {
     }
 
     pub fn next_after(&self, after: DateTime<Utc>) -> DateTime<Utc> {
+        self.next_after_naive(after.naive_utc()).and_utc()
+    }
+
+    pub fn next_after_local(&self, after: DateTime<Utc>) -> DateTime<Utc> {
+        let mut cursor = after.with_timezone(&Local).naive_local();
+        for _ in 0..8 {
+            let next_naive = self.next_after_naive(cursor);
+            let mapped = Local.from_local_datetime(&next_naive);
+            for candidate in [mapped.earliest(), mapped.latest()].into_iter().flatten() {
+                let utc = candidate.with_timezone(&Utc);
+                if utc > after {
+                    return utc;
+                }
+            }
+            if mapped.earliest().is_none() {
+                // Spring-forward gap: the scheduled wall time does not exist on this day.
+                if let Some(shifted) = Local
+                    .from_local_datetime(&(next_naive + Duration::hours(1)))
+                    .earliest()
+                {
+                    let utc = shifted.with_timezone(&Utc);
+                    if utc > after {
+                        return utc;
+                    }
+                }
+            }
+            cursor = next_naive;
+        }
+        self.next_after(after)
+    }
+
+    fn next_after_naive(&self, after: chrono::NaiveDateTime) -> chrono::NaiveDateTime {
         let truncated = after
             .with_second(0)
             .and_then(|dt| dt.with_nanosecond(0))
             .unwrap_or(after);
         let mut candidate = truncated + Duration::minutes(1);
-        // Bound search to 4 years (~2.1M minutes; fast day/hour skipping keeps this < 2k iterations).
         let limit = truncated + Duration::days(366 * 4);
         while candidate <= limit {
             if !self.month.matches(candidate.month()) {
                 candidate = (candidate + Duration::days(1))
-                    .date_naive()
+                    .date()
                     .and_hms_opt(0, 0, 0)
-                    .map(|naive| naive.and_utc())
                     .unwrap_or(candidate + Duration::days(1));
                 continue;
             }
@@ -737,9 +987,8 @@ impl CronSchedule {
             };
             if !day_matches {
                 candidate = (candidate + Duration::days(1))
-                    .date_naive()
+                    .date()
                     .and_hms_opt(0, 0, 0)
-                    .map(|naive| naive.and_utc())
                     .unwrap_or(candidate + Duration::days(1));
                 continue;
             }

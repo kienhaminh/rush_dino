@@ -21,7 +21,6 @@ mod capabilities;
 mod cli_approval_restart;
 #[cfg(target_os = "macos")]
 mod codex_images;
-mod coding_space;
 mod config_concurrency;
 mod conversation_updates;
 mod dangerous_commands;
@@ -42,7 +41,6 @@ mod fresh_home;
 mod host_metrics;
 mod jev_memory;
 mod jev_shell;
-mod learning_removed;
 mod loop_stall;
 mod manual_compaction;
 mod mcp_rediscovery;

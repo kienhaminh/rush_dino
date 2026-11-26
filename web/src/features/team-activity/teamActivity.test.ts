@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 import {
   bursts,
   exactTime,
-  messageStatus,
   relativeTime,
   sequenceLayout,
   sinceFor,
@@ -63,13 +62,6 @@ test("rows read oldest to newest, with lane indexes and a day break", () => {
     ["m3", 2, 1, true],
   ]);
   expect(rows.map((r) => !!r.day)).toEqual([true, true, false]);
-});
-
-test("the timeline and the lanes share one status palette", () => {
-  expect(messageStatus.processing.badge).toBe("positive");
-  expect(messageStatus.pending.badge).toBe("attention");
-  expect(messageStatus.failed.badge).toBe("destructive");
-  expect(messageStatus.processed.label).toBe("Processed");
 });
 
 test("times read relative to now", () => {

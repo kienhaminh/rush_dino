@@ -3,7 +3,9 @@ use std::collections::HashMap;
 use rushdino_common::Result;
 
 use crate::{
-    agent_loops::{AgentLoop, AgentLoopStore, CreateAgentLoopInput, UpdateAgentLoopInput},
+    agent_loops::{
+        AgentLoop, AgentLoopRun, AgentLoopStore, CreateAgentLoopInput, UpdateAgentLoopInput,
+    },
     agent_manager::AgentTemplate,
     agent_message_store::AgentMessage,
     agent_progress::{
@@ -14,6 +16,23 @@ use crate::{
 };
 
 impl crate::engine::AgentEngine {
+    #[allow(clippy::too_many_arguments)]
+    pub async fn list_team_activity_messages_filtered(
+        &self,
+        limit: i64,
+        before: Option<(&str, &str)>,
+        agent: Option<&str>,
+        state: Option<crate::agent_message_store::AgentMessageState>,
+        since: Option<&str>,
+        until: Option<&str>,
+        kind: Option<&str>,
+        mission_id: Option<&str>,
+    ) -> Result<Vec<crate::agent_message_store::AgentMessage>> {
+        self.message_store
+            .list_page_filtered(limit, before, agent, state, since, until, kind, mission_id)
+            .await
+    }
+
     pub async fn list_team_activity_messages(
         &self,
         limit: i64,
@@ -209,6 +228,12 @@ impl crate::engine::AgentEngine {
 
     pub async fn delete_agent_loop(&self, id: &str) -> Result<()> {
         AgentLoopStore::new(self.pool.clone()).delete(id).await
+    }
+
+    pub async fn list_agent_loop_runs(&self, id: &str, limit: i64) -> Result<Vec<AgentLoopRun>> {
+        AgentLoopStore::new(self.pool.clone())
+            .list_runs(id, limit)
+            .await
     }
 
     pub async fn run_agent_loop_now(&self, id: &str) -> Result<(AgentLoop, AgentMessage)> {

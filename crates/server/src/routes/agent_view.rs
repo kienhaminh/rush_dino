@@ -34,13 +34,23 @@ pub struct AgentListItem {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub proof_requirements: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<rushdino_agent::BotAvatarSpec>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub space_owner: Option<String>,
     /// The capability tier chosen for this agent: fast, balanced or deep.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model_tier: Option<String>,
+    /// An optional provider profile id paired with a pinned model on this agent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile_id: Option<String>,
     /// An exact model name pinned on this agent, which wins over the tier.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// Optional reasoning effort override configured on this agent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
     /// The model the next turn runs on, and whether it is `pinned`, from the `tier` or the `default`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resolved_model: Option<String>,
@@ -50,6 +60,9 @@ pub struct AgentListItem {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub active_task: Option<String>,
     pub pending_inbox_count: usize,
+    pub pending_approval_count: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_completed_at: Option<String>,
     #[serde(flatten)]
     pub health: rushdino_agent::safety::ItemHealth,
 }
@@ -86,14 +99,20 @@ pub(crate) fn agent_to_list_item(
         anti_jobs: agent.anti_jobs,
         oversight: agent.oversight.map(|level| level.as_str().to_owned()),
         proof_requirements: agent.proof_requirements,
+        color: agent.color,
+        avatar: agent.avatar,
         space_owner: agent.space_owner,
         model_tier: agent.model_tier,
+        profile_id: agent.profile_id,
         model: agent.model,
+        effort: agent.effort.map(|level| level.as_str().to_owned()),
         resolved_model: None,
         model_source: None,
         mood: rushdino_agent::AgentMood::Idle,
         active_task: None,
         pending_inbox_count: 0,
+        pending_approval_count: 0,
+        last_completed_at: None,
         health: Default::default(),
     }
 }

@@ -333,3 +333,13 @@ async fn a_credentials_file_needs_no_read_and_is_never_echoed() {
     .to_string();
     assert!(!error.contains("SECRET=new"), "{error}");
 }
+
+#[test]
+fn protect_runtime_config_blocks_credentials_toml() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    std::fs::write(home.join("credentials.toml"), "secret = 'x'\n").unwrap();
+    let err = super::protect_runtime_config(&home.join("credentials.toml"), home).unwrap_err();
+    assert!(err.to_string().contains("operator-owned"), "{err}");
+    assert!(super::protect_runtime_config(&home.join("notes.md"), home).is_ok());
+}

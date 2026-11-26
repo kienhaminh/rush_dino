@@ -15,7 +15,7 @@ RushDino learns from what the user already says in conversation. It never asks f
 - **High-risk changes wait for the operator's approval:** Main's prompt, agent permissions or tools, and deleting important Memory. Guidance changes wait too; Memory follows the rule in [Guidance](#guidance) for what is applied and what is asked.
 - **The user's own signal is the judge.** Personalisation comes from implicit signals in conversation: the user correcting, contradicting or restating a request, or giving an instruction. The user is never asked to rate replies, and silence counts as acceptance only for output the user actually saw.
 - **What is rolled back automatically.** A Guidance item measured as harmful is reverted. Nothing else is rolled back without the operator.
-- **Unattended safety.** An agent is paused after repeated failures, and the user is notified only when needed, apart from requested work progress. There are no spend budgets.
+- **Unattended safety.** An agent is paused after repeated failures, optional daily/weekly spend limits (`limits.daily_budget_usd`, `limits.weekly_budget_usd`) bound spend unless `limits.allow_over_budget` is enabled, and the user is notified only when needed, apart from requested work progress.
 
 Why: replaying past runs is costly and has side effects, since agents act on the real machine; a canary split fails because per-agent volume is too low and the user's judgement is the ground truth; approving everything conflicts with running unattended with minimal user involvement.
 
@@ -36,8 +36,8 @@ Partly built. [docs/tech-debt.md](../tech-debt.md) lists the gaps that touch eve
 
 - **Foreground work writes no derived records.** Agent tools cannot write, overwrite, summarize or merge derived Memory, and prompts do not ask agents to curate it.
 - **One background Dreamer owns every derived Memory record and Guidance item.**
-- **Hand-authored files stay with the user and Main.** The Dreamer never edits SOUL.md, IDENTITY.md, USER.md, AGENTS.md or a SKILL.md; an AGENTS.md change is a proposal that waits for approval.
-- **One install-wide scope.** Facts about the user and how the team should behave live in one Memory and one set of Guidance, with no layers, shared by the whole team and by every Space.
+- **Hand-authored files and bot prompts stay with the user and Main.** The Dreamer never directly edits `SKILL.md` or bot prompts without operator approval.
+- **Install-wide store + per-bot seat notes.** Shared user facts and Guidance live in the install-wide store (`MEMORY.md`, `memory/*.md`, Dreaming over both operator `desktop`/`session` conversations and peer-bot `kind='agent'` turns); per-bot seat memory stays isolated per [Shared by the team](#shared-by-the-team).
 - **Dreams run on one periodic schedule,** overnight or while idle, never continuously and never on a manual trigger. One dream runs at a time; with no new activity it is skipped, and an interrupted dream resumes without duplicate effects.
 - **Edits are bounded.** The Dreamer adds, merges, splits, rephrases, retires, reclassifies or flags a conflict on a derived record. It never rewrites a whole file and never deletes.
 - **New text is written from the original sources,** not from earlier derived text. It keeps every qualifier and adds nothing the sources do not say. A claim already recorded gains evidence instead of new text, and claims merge only when polarity, conditions and scope are equal.
@@ -64,7 +64,7 @@ Why: asking the user to rate replies fails because users rarely have time, and r
 - **Comprehension test before proposal.** The runtime model must apply the item to a held-out episode it was not written from and must not apply it to a near-miss from the same Issue. An item that keeps failing after rephrasing is dropped.
 - **Measured in use.** Each item records the turns where it applied, whether it was followed and whether it caused harm. Too little data leaves the item in place; repeated harm reverts it automatically; persistently low compliance retires it.
 - **The Dreamer applies by itself only Memory the user stated in Main,** including a move between short-term and long-term, with a changelog entry and an authenticated undo.
-- **Everything else waits for the operator's approval:** every Guidance item, user preferences, Memory the user did not state in Main, AGENTS.md edits and the high-risk changes of [Improvement tiers](#improvement-tiers). Approval does not widen an item's target or permissions.
+- **Everything else waits for the operator's approval:** every Guidance item, user preferences, Memory the user did not state in Main, bot prompt or skill edits, and the high-risk changes of [Improvement tiers](#improvement-tiers). Approval does not widen an item's target or permissions.
 - **Active Guidance stays active until explicitly changed or undone.**
 - **An undone or rejected change records a reason** and is not proposed again until two distinct later runs support it or the user states it. A pending proposal blocks its Issue and expires as "not now".
 - **Approval, rejection and undo are authenticated operator operations.** Approvals are the only non-silent part of dreaming, batched into one notification per dream.
@@ -73,9 +73,8 @@ Why: unmeasured guidance accumulates, and the comprehension test catches items t
 
 ### Shared by the team
 
-- **One store, one view.** Main and every teammate read the same Memory, Observations and task logs with the same tools. No member keeps a private Memory, and none sees less because of who it is.
-- **A team agent reads Memory directly,** through the `rushdino` CLI, from the user conversation it works for, exactly as Main would there. It does not route a question through Main.
-- **A search returns one flat result** from the install-wide scope: Memory records, memory-file excerpts and Observations not yet consolidated.
+- **Install-wide facts, per-bot seat memory.** Main and teammates query install-wide Memory records, Observations and daily notes through the `rushdino` CLI directly without asking Main; each peer bot also keeps an isolated role memory (`agents/<id>/MEMORY.md`) and recent task log (`memory/agents/<id>/tasks.md`) scoped to its own seat.
+- **Global search excludes private task logs.** Install-wide `MemoryRecall` and `recall_hint` exclude `memory/agents/**` so per-bot task logs stay isolated to that bot's own turns.
 - **Main's delegation brief carries the preferences and constraints relevant to the task.**
 - **What Memory does not answer goes back to the requester** as a blocking question in the agent's result. The agent does not ask the user itself.
 - **Recall across conversations belongs to the desktop Main conversation,** which finds all of the operator's history. Any other conversation, a background session included, recalls only itself.
@@ -105,4 +104,4 @@ Why: a bounded review-only pilot tests whether recurring evidence produces usefu
 | `crates/agent/src/pinned_instructions.rs` | Pinned instructions |
 | `crates/server/src/dream_schedule.rs` | When a dream starts |
 | `crates/server/src/routes/dreams.rs` | Dream journal and approval routes |
-| `web/src/features/brain` | The Brain screen: core files, Memory and skills |
+| `web/src/features/brain` | The Brain screen: Memory, Rules & Pins, Dreams, and Skills |

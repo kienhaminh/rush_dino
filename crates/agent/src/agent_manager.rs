@@ -10,6 +10,85 @@ use sqlx::{Row, SqlitePool};
 
 use rushdino_common::{error::RefusalKind, models::DESKTOP_CONVERSATION_ID, AppError, Result};
 
+/// Supported procedural avatar shapes matching the GrokBot avatar system.
+pub const BOT_AVATAR_SHAPES: [&str; 8] = [
+    "circle", "pebble", "squircle", "capsule", "triangle", "hexagon", "cloud", "droplet",
+];
+
+/// Supported procedural avatar facial expressions.
+pub const BOT_AVATAR_EXPRESSIONS: [&str; 16] = [
+    "neutral",
+    "attentive",
+    "surprised",
+    "excited",
+    "happy",
+    "laughing",
+    "angry",
+    "sad",
+    "scared",
+    "suspicious",
+    "confused",
+    "curious",
+    "proud",
+    "shy",
+    "unimpressed",
+    "sleepy",
+];
+
+/// Supported avatar palette colors.
+pub const BOT_AVATAR_COLORS: [&str; 12] = [
+    "ink",
+    "brown",
+    "red",
+    "orange",
+    "amber",
+    "green",
+    "turquoise",
+    "blue",
+    "purple",
+    "pink",
+    "grey",
+    "cream",
+];
+
+/// Procedural face configuration stored per bot in `bots.avatar_json`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct BotAvatarSpec {
+    pub shape: String,
+    pub expression: String,
+    pub color: String,
+}
+
+pub fn validate_avatar(spec: &BotAvatarSpec) -> Result<BotAvatarSpec> {
+    let shape = spec.shape.trim().to_ascii_lowercase();
+    let expression = spec.expression.trim().to_ascii_lowercase();
+    let color = spec.color.trim().to_ascii_lowercase();
+    if !BOT_AVATAR_SHAPES.contains(&shape.as_str()) {
+        return Err(AppError::Validation(format!(
+            "invalid avatar shape: {}",
+            spec.shape
+        )));
+    }
+    if !BOT_AVATAR_EXPRESSIONS.contains(&expression.as_str()) {
+        return Err(AppError::Validation(format!(
+            "invalid avatar expression: {}",
+            spec.expression
+        )));
+    }
+    if !BOT_AVATAR_COLORS.contains(&color.as_str()) {
+        return Err(AppError::Validation(format!(
+            "invalid avatar color: {}",
+            spec.color
+        )));
+    }
+    Ok(BotAvatarSpec {
+        shape,
+        expression,
+        color,
+    })
+}
+
 /// Database ID of the seeded primary bot (`Dino`).
 pub const MAIN_BOT_ID: &str = "main";
 
@@ -28,8 +107,11 @@ pub fn default_main_template() -> AgentTemplate {
         tools: None,
         skills: None,
         color: None,
+        avatar: None,
+        profile_id: None,
         model: None,
         model_tier: None,
+        effort: None,
         inbox_enabled: true,
         claim_tags: None,
         temperament: None,
@@ -107,12 +189,21 @@ pub struct AgentTemplate {
     /// UI hint — a hex color or named color string for the bot's visual identity.
     #[serde(default)]
     pub color: Option<String>,
-    /// Optional model identifier (e.g. "gpt-4o", "claude-sonnet-4-20250514").
+    /// Procedural GrokBot face settings (shape, expression, color).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<BotAvatarSpec>,
+    /// Optional provider profile identifier for pinned model execution.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_id: Option<String>,
+    /// Optional model identifier (e.g. "gpt-6.2-sol", "claude-opus-5-5").
     #[serde(default)]
     pub model: Option<String>,
     /// Capability tier: "fast", "balanced" or "deep".
     #[serde(default)]
     pub model_tier: Option<String>,
+    /// Reasoning effort level (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `adaptive`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<rushdino_providers::types::ThinkingLevel>,
     /// Whether this bot auto-consumes inbox messages (defaults to true).
     #[serde(default = "default_inbox_enabled")]
     pub inbox_enabled: bool,
@@ -191,8 +282,8 @@ impl AgentManager {
         };
         let rows = sqlx::query(
             "SELECT id, display_name, description, system_prompt, rules, icon, tools, skills, \
-             color, model, model_tier, inbox_enabled, claim_tags, temperament, owns, anti_jobs, \
-             oversight, proof_requirements \
+             color, avatar_json, profile_id, model, model_tier, effort, inbox_enabled, claim_tags, temperament, \
+             owns, anti_jobs, oversight, proof_requirements \
              FROM bots ORDER BY id",
         )
         .fetch_all(pool.as_ref())
@@ -203,6 +294,11 @@ impl AgentManager {
             let name: String = row.get("id");
             let display_raw: String = row.get("display_name");
             let oversight_raw: Option<String> = row.get("oversight");
+            let effort_raw: Option<String> = row.get("effort");
+            let avatar_raw: Option<String> = row.get("avatar_json");
+            let avatar = avatar_raw
+                .as_deref()
+                .and_then(|raw| serde_json::from_str::<BotAvatarSpec>(raw).ok());
             let mut template = AgentTemplate {
                 name: name.clone(),
                 display_name: non_empty_opt(display_raw),
@@ -213,8 +309,13 @@ impl AgentManager {
                 tools: row.get("tools"),
                 skills: row.get("skills"),
                 color: row.get("color"),
+                avatar,
+                profile_id: row.get("profile_id"),
                 model: row.get("model"),
                 model_tier: row.get("model_tier"),
+                effort: effort_raw
+                    .as_deref()
+                    .and_then(rushdino_providers::types::ThinkingLevel::parse),
                 inbox_enabled: row.get::<i64, _>("inbox_enabled") != 0,
                 claim_tags: row.get("claim_tags"),
                 temperament: row.get("temperament"),
@@ -354,12 +455,16 @@ impl AgentManager {
 
         if let Some(pool) = &self.pool {
             let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+            let avatar_json = template
+                .avatar
+                .as_ref()
+                .and_then(|avatar| serde_json::to_string(avatar).ok());
             sqlx::query(
                 "INSERT INTO bots (
                     id, display_name, description, system_prompt, rules, icon, tools, skills,
-                    color, model, model_tier, inbox_enabled, claim_tags, temperament, owns,
-                    anti_jobs, oversight, proof_requirements, created_at, updated_at
-                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    color, avatar_json, profile_id, model, model_tier, effort, inbox_enabled, claim_tags,
+                    temperament, owns, anti_jobs, oversight, proof_requirements, created_at, updated_at
+                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                  ON CONFLICT(id) DO UPDATE SET
                     display_name = excluded.display_name,
                     description = excluded.description,
@@ -369,8 +474,11 @@ impl AgentManager {
                     tools = excluded.tools,
                     skills = excluded.skills,
                     color = excluded.color,
+                    avatar_json = excluded.avatar_json,
+                    profile_id = excluded.profile_id,
                     model = excluded.model,
                     model_tier = excluded.model_tier,
+                    effort = excluded.effort,
                     inbox_enabled = excluded.inbox_enabled,
                     claim_tags = excluded.claim_tags,
                     temperament = excluded.temperament,
@@ -389,8 +497,11 @@ impl AgentManager {
             .bind(template.tools.as_deref())
             .bind(template.skills.as_deref())
             .bind(template.color.as_deref())
+            .bind(avatar_json.as_deref())
+            .bind(template.profile_id.as_deref())
             .bind(template.model.as_deref())
             .bind(template.model_tier.as_deref())
+            .bind(template.effort.as_ref().map(|level| level.as_str()))
             .bind(i64::from(template.inbox_enabled))
             .bind(template.claim_tags.as_deref())
             .bind(template.temperament.as_deref())

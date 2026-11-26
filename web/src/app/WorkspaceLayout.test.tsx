@@ -15,7 +15,7 @@ const { WorkspaceLayout } = await import("./WorkspaceLayout");
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true;
 
-test("the shell keeps Background work without a global autonomy control or request", async () => {
+test("the shell renders installed spaces in the rail, HomeBotsSidebar on /chat, and Background work on /brain", async () => {
   const originalFetch = globalThis.fetch;
   const paths: string[] = [];
   globalThis.fetch = (async (input: RequestInfo | URL) => {
@@ -29,15 +29,15 @@ test("the shell keeps Background work without a global autonomy control or reque
           : path === "/api/spaces"
               ? [
                   {
-                    id: "coding",
-                    description: "Coding space",
+                    id: "build",
+                    description: "Build space",
                     installed: true,
                     enabled: true,
                     screens: [
                       {
-                        id: "coding-home",
-                        label: "Coding",
-                        route: "/spaces/coding",
+                        id: "build-home",
+                        label: "Build",
+                        route: "/spaces/build",
                         icon: "code",
                       },
                     ],
@@ -85,8 +85,6 @@ test("the shell keeps Background work without a global autonomy control or reque
           );
         });
         expect(host.textContent).toContain("Page content");
-        expect(host.querySelector('[aria-label="Master switch"]')).toBeNull();
-        expect(host.textContent).not.toContain("Autonomous work is off");
         const background = host.querySelector<HTMLButtonElement>(
           '[aria-label="Background work"]',
         );
@@ -95,25 +93,10 @@ test("the shell keeps Background work without a global autonomy control or reque
             await new Promise((resolve) => setTimeout(resolve, 15));
           });
           const rail = host.querySelector('nav[aria-label="Workspace shortcuts"]');
-          const railLinks = [...(rail?.querySelectorAll("a") ?? [])].map((el) =>
-            el.getAttribute("aria-label"),
+          expect(rail?.querySelector('a[aria-label="Build"]')?.getAttribute("href")).toBe(
+            "/spaces/build",
           );
-          expect(railLinks).toEqual([
-            "RushDino home",
-            "Home",
-            "Brain",
-            "Spaces",
-            "Settings",
-          ]);
-          expect(rail?.querySelector('[aria-label="Search workspace"]')).toBeNull();
-          expect(rail?.querySelector('[aria-label="Agents"]')).toBeNull();
-          expect(rail?.querySelector('[aria-label="Learning"]')).toBeNull();
           const sidebar = host.querySelector('[aria-label="Home bots workspace"]');
-          expect(sidebar?.textContent).not.toContain("Catalog");
-          expect(sidebar?.textContent).not.toContain("Learning");
-          expect(sidebar?.textContent).not.toContain("Main starts alone");
-          expect(sidebar?.textContent).not.toContain("Manage bots");
-          expect(sidebar?.querySelector(".home-bots-section-label")).toBeNull();
           expect(sidebar?.querySelector('button[aria-label="New bot"]')).not.toBeNull();
           expect(
             host.querySelector('[aria-label="Dino · Main bot"]')?.getAttribute("href"),
@@ -148,8 +131,6 @@ test("the shell keeps Background work without a global autonomy control or reque
       }
     }
     expect(paths).toContain("/api/background-runs");
-    expect(paths.some((path) => path.includes("kill-switch"))).toBe(false);
-    expect(paths.some((path) => path.includes("pending-skill-reviews"))).toBe(false);
   } finally {
     globalThis.fetch = originalFetch;
   }

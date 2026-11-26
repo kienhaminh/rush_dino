@@ -22,11 +22,9 @@ import type { ChatSkill, Conversation, Run } from "./api";
 import type { OutgoingMessage } from "./outgoingMessage";
 import { useDictation } from "./useDictation";
 import { DictationWaveform } from "./DictationWaveform";
-import { ModelPicker, type ChatModelChoice } from "./ModelPicker";
 
 const draftKey = "rushdino-web-draft-v2";
 const legacyDraftKey = "rushdino-web-draft-v1";
-const modelChoiceKey = "rushdino-chat-model-choice";
 type ComposerDraft = {
   version: 2;
   text: string;
@@ -123,33 +121,6 @@ export function ChatComposer({
 }) {
   const [savedDraft] = useState(readComposerDraft);
   const [draft, setDraft] = useState(savedDraft.text);
-  const [modelChoice, setModelChoice] = useState<ChatModelChoice>(() => {
-    try {
-      const choice = JSON.parse(localStorage.getItem(modelChoiceKey) ?? "null");
-      if (
-        choice &&
-        typeof choice.profileId === "string" &&
-        typeof choice.model === "string" &&
-        choice.model.trim()
-      )
-        return { profileId: choice.profileId, model: choice.model };
-    } catch {
-      /* Default to Auto when browser storage is unavailable. */
-    }
-    return null;
-  });
-  const changeModel = (choice: ChatModelChoice) => {
-    setModelChoice(choice);
-    try {
-      localStorage.setItem(modelChoiceKey, JSON.stringify(choice));
-    } catch {
-      /* Keep the in-memory choice. */
-    }
-  };
-  const modelUnavailable =
-    !!modelChoice &&
-    !!profiles.data &&
-    !profiles.data.some((profile) => profile.id === modelChoice.profileId);
   const dictationSelection = useRef<{ before: string; after: string } | null>(
     null,
   );
@@ -266,7 +237,6 @@ export function ChatComposer({
     !profiles.isPending &&
     !config.isPending &&
     !config.isError &&
-    (!modelUnavailable || !!activeRun) &&
     !skillPickerOpen &&
     !unresolvedSend &&
     !busy;
@@ -288,7 +258,6 @@ export function ChatComposer({
       (text === undefined && unresolvedSend) ||
       config.isPending ||
       config.isError ||
-      (modelUnavailable && !activeRun && !modelOverride) ||
       skillPickerOpen
     )
       return;
@@ -296,7 +265,7 @@ export function ChatComposer({
     const body = {
       message,
       skillNames: skills,
-      ...(!steering && !activeRun && (modelOverride ?? modelChoice)),
+      ...(!steering && !activeRun && modelOverride),
       ...((steering || activeRun) && {
         steering: steering ?? {
           runId: activeRun!.id,
@@ -374,11 +343,6 @@ export function ChatComposer({
         </div>
       )}
       <InputGroup ref={composerRef} variant="composer">
-        {modelUnavailable && !activeRun && (
-          <p role="alert" className="px-2 pt-2 text-xs text-destructive">
-            The selected provider is unavailable. Choose another model or Auto.
-          </p>
-        )}
         {selectedSkills.length > 0 && (
           <div
             className="flex flex-wrap gap-1 px-2 pt-1"
@@ -408,8 +372,8 @@ export function ChatComposer({
         <InputGroupTextarea
           className="max-h-40 overflow-y-auto"
           ref={textareaRef}
-          aria-label="Message RushDino"
-          placeholder="Message RushDino…"
+          aria-label="Message Dino"
+          placeholder="Message Dino…"
           value={draft}
           readOnly={dictating}
           onChange={(e) => {
@@ -528,12 +492,6 @@ export function ChatComposer({
               </span>
             ))}
           <div className="ml-auto flex min-w-0 shrink-0 items-center gap-1.5">
-            <ModelPicker
-              profiles={profiles.data ?? []}
-              choice={modelChoice}
-              onChange={changeModel}
-              disabled={!!activeRun || busy || dictating || unresolvedSend}
-            />
             <InputGroupButton
               size="icon-sm"
               disabled={
@@ -573,11 +531,11 @@ export function ChatComposer({
                 submit.isPending
                   ? "Sending message"
                   : activeRun
-                    ? "Steer Main"
+                    ? "Steer Dino"
                     : "Send message"
               }
               title={
-                activeRun ? "Steer Main at the next safe step" : "Send message"
+                activeRun ? "Steer Dino at the next safe step" : "Send message"
               }
             >
               <span

@@ -63,8 +63,8 @@ pub struct CreateAgentArgs {
     pub name: String,
     #[arg(long)]
     pub display_name: Option<String>,
-    #[arg(long, default_value = "")]
-    pub description: String,
+    #[arg(long)]
+    pub description: Option<String>,
     #[arg(long)]
     pub prompt: Option<String>,
     /// Self-declared operating rules and peer permissions
@@ -80,12 +80,18 @@ pub struct CreateAgentArgs {
     /// One personality trait, optionally a second after a comma; set once, never replaced
     #[arg(long)]
     pub temperament: Option<String>,
+    /// Provider profile id to pair with `--model`
+    #[arg(long)]
+    pub profile: Option<String>,
     /// Exact model name (defaults to gpt-6.2-sol on create when no model tier is set)
     #[arg(long)]
     pub model: Option<String>,
     /// fast, balanced or deep
     #[arg(long)]
     pub model_tier: Option<String>,
+    /// Reasoning effort: off, minimal, low, medium, high, xhigh, max, adaptive
+    #[arg(long)]
+    pub effort: Option<String>,
     /// What this teammate owns (deliverables and definition of done)
     #[arg(long)]
     pub owns: Option<String>,
@@ -148,8 +154,10 @@ pub async fn run(args: AgentsArgs) -> Result<()> {
                 tools,
                 skills,
                 temperament,
+                profile,
                 model,
                 model_tier,
+                effort,
                 owns,
                 anti_jobs,
                 oversight,
@@ -160,7 +168,6 @@ pub async fn run(args: AgentsArgs) -> Result<()> {
             let mut body = json!({
                 "name": name,
                 "displayName": display_name,
-                "description": description,
                 "rules": rules,
                 "skills": skills,
                 "temperament": temperament,
@@ -171,6 +178,9 @@ pub async fn run(args: AgentsArgs) -> Result<()> {
                 "proofRequirements": proof,
                 "create": new,
             });
+            if let Some(description) = description {
+                body["description"] = json!(description);
+            }
             if let Some(prompt) = prompt {
                 body["systemPrompt"] = json!(prompt);
             }
@@ -180,8 +190,14 @@ pub async fn run(args: AgentsArgs) -> Result<()> {
             if let Some(tools) = tools {
                 body["tools"] = json!(tools);
             }
+            if let Some(profile) = profile {
+                body["profileId"] = json!(profile);
+            }
             if let Some(model) = model {
                 body["model"] = json!(model);
+            }
+            if let Some(effort) = effort {
+                body["effort"] = json!(effort);
             }
             let data = client.post("/api/agents", body).await?;
             if json {

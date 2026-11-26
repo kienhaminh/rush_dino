@@ -73,10 +73,6 @@ const call = (overrides = {}) => ({
       ...parts,
       toolDefinitions: {
         total: 300,
-        loaded: [
-          { name: "bash", tokens: 180 },
-          { name: "mcp_docs_search", tokens: 120 },
-        ],
       },
     },
   },
@@ -138,8 +134,6 @@ test("last primary call shows unscaled estimates despite aggregate turn usage an
     expect(view.text).toContain("System prompt");
     expect(view.text).toContain("Tool definitions");
     expect(view.text).toContain("≈300");
-    expect(view.text).not.toContain("Detailed allocation unavailable");
-    expect(view.text).not.toContain("Measured usage");
   } finally {
     await view.close();
   }
@@ -158,7 +152,6 @@ test("provider-reported latest input is matched per call, with estimated allocat
             ...parts,
             toolDefinitions: {
               total: 300,
-              top: [{ name: "legacy_tool", tokens: 300 }],
             },
           },
         },
@@ -196,7 +189,6 @@ test("missing latest-call breakdown does not borrow an older call's tools or tre
     },
   );
   try {
-    expect(view.text).not.toContain("bash");
     expect(view.text).not.toContain("1.8K");
     expect(view.text).toContain("unavailable");
   } finally {
@@ -437,25 +429,5 @@ test("compacted sessions do not present the previous turn's occupancy as current
     expect(view.host.querySelector('[role="meter"]')).toBeNull();
   } finally {
     await view.close();
-  }
-});
-
-test("without Developer mode the context shows only its share and Compact session", async () => {
-  localStorage.removeItem("rushdino-web-developer-mode-v1");
-  const view = await render([root, call()], {
-    ...conversation,
-    latestMetrics: { ...conversation.latestMetrics!, limitTokens: 10_000 },
-  });
-  try {
-    expect(view.text).toContain("10.8% used");
-    expect(view.host.querySelectorAll('[role="meter"] i')).toHaveLength(1);
-    expect(view.text).toContain("Compact session");
-    expect(view.text).not.toContain("System prompt");
-    expect(view.text).not.toContain("Free space");
-    expect(view.text).not.toContain("cached");
-    expect(view.text).not.toContain("View context");
-  } finally {
-    await view.close();
-    localStorage.setItem("rushdino-web-developer-mode-v1", "on");
   }
 });

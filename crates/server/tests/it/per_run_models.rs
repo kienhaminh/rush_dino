@@ -412,21 +412,7 @@ async fn runs_without_a_model_use_harness_default_without_a_typesafe_key() {
         .json()
         .await
         .unwrap();
-    assert!(shown["agent"].get("model_selection").is_none());
-    assert!(shown["agent"].get("effective_model_selection").is_none());
     assert_eq!(shown["agent"]["typesafe_key_set"], false);
-
-    let updated = client
-        .patch(format!("{base}/api/config"))
-        .json(&json!({"agent": {"model_selection": "auto"}}))
-        .send()
-        .await
-        .unwrap();
-    assert!(updated.status().is_success());
-    let updated: Value = updated.json().await.unwrap();
-    assert!(updated["agent"].get("model_selection").is_none());
-    let saved = std::fs::read_to_string(home.path().join("config.toml")).unwrap();
-    assert!(!saved.contains("model_selection"));
 
     for (case, body, expected) in [
         (

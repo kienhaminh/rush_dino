@@ -11,7 +11,7 @@
 //!   updatable;
 //! - a skill whose name does not match its folder is loaded;
 //! - a restart overwrites an operator's edit, or does not restore a deleted file;
-//! - Main's frozen prompt gains Project context or a stale skill index;
+//! - Main's frozen prompt gains a stale skill index;
 //! - a built-in skill can be overwritten through the API.
 use std::collections::BTreeSet;
 
@@ -58,14 +58,7 @@ fn turn_context(request: &Value) -> String {
         .as_array()
         .expect("provider messages")
         .iter()
-        .filter(|message| {
-            message["role"] == "system"
-                || message["role"] == "developer"
-                || (message["role"] == "user"
-                    && message["content"].as_str().is_some_and(|content| {
-                        content.contains("## Project\n") || content.contains("# Project context")
-                    }))
-        })
+        .filter(|message| message["role"] == "system" || message["role"] == "developer")
         .filter_map(|message| message["content"].as_str())
         .collect::<Vec<_>>()
         .join("\n\n")
@@ -241,7 +234,6 @@ async fn bundled_skills_install_and_survive_restarts() {
     );
 
     let main = system_prompt(&h, rushdino_common::models::DESKTOP_CONVERSATION_ID).await;
-    assert!(!main.contains("# Project context"));
     assert!(
         !main.contains("\n- implement: "),
         "installed skills are discovered live rather than frozen into the prompt"

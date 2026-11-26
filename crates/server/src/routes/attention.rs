@@ -1,0 +1,249 @@
+use axum::{extract::State, Json};
+use chrono::{Duration, SecondsFormat, Utc};
+use serde::Serialize;
+use sqlx::Row;
+
+use rushdino_agent::safety::{ItemKind, SpendBudgetStatus};
+use rushdino_common::Result;
+
+use crate::state::AppState;
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AttentionSummary {
+    pub total: usize,
+    pub approvals: usize,
+    pub paused: usize,
+    pub blockers: usize,
+    pub failed_routines: usize,
+    pub budget_alerts: usize,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AttentionItem {
+    pub id: String,
+    pub kind: String,
+    pub severity: String,
+    pub title: String,
+    pub detail: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub conversation_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub loop_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<String>,
+    pub timestamp: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AttentionResponse {
+    pub summary: AttentionSummary,
+    pub budget: SpendBudgetStatus,
+    pub items: Vec<AttentionItem>,
+}
+
+/// `GET /api/attention` — unified inbox of approvals, paused bots, active blockers/reviews,
+/// failed recurring routines, and spend-budget alerts.
+pub async fn get_attention(State(state): State<AppState>) -> Result<Json<AttentionResponse>> {
+    let mut items = Vec::new();
+    let mut approvals = 0usize;
+    let mut paused = 0usize;
+    let mut blockers = 0usize;
+    let mut failed_routines = 0usize;
+    let mut budget_alerts = 0usize;
+
+    // 1. Pending approval / question input requests.
+    for req in state.input_gate.list_pending().await {
+        approvals += 1;
+        let kind = if req.payload.approval.is_some() {
+            "approval"
+        } else {
+            "question"
+        };
+        let detail = req
+            .payload
+            .spec
+            .description
+            .clone()
+            .unwrap_or_else(|| "Waiting for operator input".to_owned());
+        items.push(AttentionItem {
+            id: format!("input:{}", req.request_id),
+            kind: kind.to_owned(),
+            severity: "high".to_owned(),
+            title: req.payload.spec.title.clone(),
+            detail,
+            agent_id: None,
+            conversation_id: Some(req.conversation_id.clone()),
+            loop_id: None,
+            request_id: Some(req.request_id),
+            timestamp: req.created_at,
+        });
+    }
+
+    // 2. Auto-paused bots waiting for operator resume.
+    let health_map = state
+        .runtime
+        .safety()
+        .auto_pause
+        .health_map(ItemKind::Agent)
+        .await?;
+    for (agent_id, health) in health_map {
+        if !health.paused() {
+            continue;
+        }
+        paused += 1;
+        let reason = health
+            .paused_reason
+            .unwrap_or_else(|| "auto-paused after repeated failures".to_owned());
+        items.push(AttentionItem {
+            id: format!("paused:{agent_id}"),
+            kind: "paused_bot".to_owned(),
+            severity: "high".to_owned(),
+            title: format!("{agent_id} is paused"),
+            detail: format!(
+                "{reason} ({} consecutive failures)",
+                health.consecutive_failures
+            ),
+            agent_id: Some(agent_id),
+            conversation_id: None,
+            loop_id: None,
+            request_id: None,
+            timestamp: health.paused_at.unwrap_or_else(|| Utc::now().to_rfc3339()),
+        });
+    }
+
+    // 3. Active blockers, questions, and review requests from bots.
+    let pool = state.pool();
+    let cutoff = (Utc::now() - Duration::hours(24))
+        .to_rfc3339_opts(SecondsFormat::Secs, true);
+    let msg_rows = sqlx::query(
+        "SELECT id, from_agent, to_agent, content, kind, state, created_at \
+         FROM agent_messages \
+         WHERE kind IN ('blocker', 'question', 'review_request') \
+           AND (state = 'pending' OR created_at >= ?1) \
+         ORDER BY created_at DESC LIMIT 20",
+    )
+    .bind(&cutoff)
+    .fetch_all(pool.as_ref())
+    .await?;
+    for row in msg_rows {
+        blockers += 1;
+        let id: String = row.get("id");
+        let from_agent: String = row.get("from_agent");
+        let to_agent: String = row.get("to_agent");
+        let content: String = row.get("content");
+        let kind: String = row.get("kind");
+        let created_at: String = row.get("created_at");
+        items.push(AttentionItem {
+            id: format!("msg:{id}"),
+            kind: kind.clone(),
+            severity: if kind == "blocker" {
+                "high".to_owned()
+            } else {
+                "medium".to_owned()
+            },
+            title: format!("{from_agent} → {to_agent} ({})", kind.replace('_', " ")),
+            detail: content,
+            agent_id: Some(from_agent),
+            conversation_id: None,
+            loop_id: None,
+            request_id: None,
+            timestamp: created_at,
+        });
+    }
+
+    // 4. Recent failed recurring routines (latest run per loop when currently failed).
+    let loop_rows = sqlx::query(
+        "SELECT id, agent_id, name, last_status, last_error, last_run_at, updated_at \
+         FROM agent_loops \
+         WHERE last_status IN ('failed', 'skipped_budget') \
+         ORDER BY updated_at DESC LIMIT 20",
+    )
+    .fetch_all(pool.as_ref())
+    .await?;
+    for row in loop_rows {
+        failed_routines += 1;
+        let loop_id: String = row.get("id");
+        let agent_id: String = row.get("agent_id");
+        let name: String = row.get("name");
+        let last_status: Option<String> = row.get("last_status");
+        let last_error: Option<String> = row.get("last_error");
+        let last_run_at: Option<String> = row.get("last_run_at");
+        let updated_at: String = row.get("updated_at");
+        let is_budget = last_status.as_deref() == Some("skipped_budget");
+        items.push(AttentionItem {
+            id: format!("loop:{loop_id}"),
+            kind: if is_budget {
+                "budget_skipped_routine".to_owned()
+            } else {
+                "failed_routine".to_owned()
+            },
+            severity: "medium".to_owned(),
+            title: format!("Routine `{name}` ({agent_id})"),
+            detail: last_error.unwrap_or_else(|| {
+                last_status.unwrap_or_else(|| "routine run failed".to_owned())
+            }),
+            agent_id: Some(agent_id),
+            conversation_id: None,
+            loop_id: Some(loop_id),
+            request_id: None,
+            timestamp: last_run_at.unwrap_or(updated_at),
+        });
+    }
+
+    // 5. Spend budget alerts (>= 80% warning or >= 100% exceeded).
+    let budget = state.runtime.safety().budget_status().await?;
+    if budget.warning {
+        budget_alerts += 1;
+        let detail = if budget.exceeded {
+            if budget.allow_over_budget {
+                "Spend limit reached (over-budget override enabled)".to_owned()
+            } else {
+                "Spend limit reached — new turns and routines are paused until limit increases or override is enabled".to_owned()
+            }
+        } else {
+            "Spend has crossed 80% of the configured budget".to_owned()
+        };
+        items.push(AttentionItem {
+            id: "budget:spend".to_owned(),
+            kind: "budget_alert".to_owned(),
+            severity: if budget.exceeded {
+                "high".to_owned()
+            } else {
+                "medium".to_owned()
+            },
+            title: if budget.exceeded {
+                "Spend budget reached".to_owned()
+            } else {
+                "Spend approaching budget".to_owned()
+            },
+            detail,
+            agent_id: None,
+            conversation_id: None,
+            loop_id: None,
+            request_id: None,
+            timestamp: Utc::now().to_rfc3339(),
+        });
+    }
+
+    items.sort_by(|a, b| b.timestamp.cmp(&a.timestamp));
+
+    let summary = AttentionSummary {
+        total: items.len(),
+        approvals,
+        paused,
+        blockers,
+        failed_routines,
+        budget_alerts,
+    };
+
+    Ok(Json(AttentionResponse {
+        summary,
+        budget,
+        items,
+    }))
+}

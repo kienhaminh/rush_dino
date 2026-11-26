@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { Star } from "lucide-react";
+import { Bell, Star } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { QuietIcon } from "@/components/QuietIcon";
 import { AgentAvatar } from "@/features/agents/AgentAvatar";
@@ -11,6 +11,8 @@ import { chatKeys, type Conversation } from "@/features/chat/api";
 import { MascotAvatar } from "@/features/chat/MascotAvatar";
 import { dinoStatus } from "@/features/chat/dinoStatus";
 import { teamActivityApi } from "@/features/team-activity/api";
+import { AttentionDialog } from "./AttentionDialog";
+import { attentionApi, attentionKeys } from "./attentionApi";
 import "./HomeBotsSidebar.css";
 
 function byAgentOrder(a: Agent, b: Agent) {
@@ -24,7 +26,7 @@ function byAgentOrder(a: Agent, b: Agent) {
 }
 
 function compactPreview(raw: string): string {
-  return raw.replace(/\s+/g, " ").trim();
+  return raw.replace(/\s+/g, " ").trim().replace(/^[-*#>\s]+/, "");
 }
 
 export function HomeBotsSidebar({
@@ -37,6 +39,13 @@ export function HomeBotsSidebar({
   onSearch: () => void;
 }) {
   const [creating, setCreating] = useState(false);
+  const [attentionOpen, setAttentionOpen] = useState(false);
+  const attentionQuery = useQuery({
+    queryKey: attentionKeys.all,
+    queryFn: ({ signal }) => attentionApi.get(signal),
+    refetchInterval: 5000,
+    retry: 1,
+  });
   const agentsQuery = useQuery({
     queryKey: agentKeys.all,
     queryFn: ({ signal }) => agentsApi.list(signal),
@@ -45,7 +54,8 @@ export function HomeBotsSidebar({
   });
   const activityQuery = useQuery({
     queryKey: ["team-activity", "sidebar-previews"],
-    queryFn: ({ signal }) => teamActivityApi.list("", "", null, null, signal),
+    queryFn: ({ signal }) =>
+      teamActivityApi.list("", "", null, null, signal, { limit: 100 }),
     refetchInterval: 10000,
     retry: false,
   });
@@ -75,7 +85,15 @@ export function HomeBotsSidebar({
     return snippets;
   }, [activityQuery.data?.items]);
 
-  const mainStatus = dinoStatus(mainConversation.data?.activeRun, 0);
+  const liveActiveTeammates = useMemo(
+    () =>
+      teammates.filter((agent) => agent.mood && agent.mood !== "idle").length,
+    [teammates],
+  );
+  const mainStatus = dinoStatus(
+    mainConversation.data?.activeRun,
+    liveActiveTeammates,
+  );
   const mainActive = !activeAgentId || activeAgentId === "main";
 
   return (
@@ -83,6 +101,21 @@ export function HomeBotsSidebar({
       <div className="home-bots-topbar">
         <span className="home-bots-title">Bots</span>
         <div className="home-bots-actions">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            className="relative"
+            aria-label="Attention"
+            onClick={() => setAttentionOpen(true)}
+          >
+            <Bell className="size-4" />
+            {(attentionQuery.data?.summary?.total ?? 0) > 0 ? (
+              <span className="bg-attention text-background absolute -top-0.5 -right-0.5 flex size-4 items-center justify-center rounded-full text-xs font-medium">
+                {attentionQuery.data?.summary?.total}
+              </span>
+            ) : null}
+          </Button>
           <Button
             type="button"
             variant="ghost"
@@ -113,7 +146,7 @@ export function HomeBotsSidebar({
         onClick={onNavigate}
       >
         <span className="home-dino-avatar">
-          <MascotAvatar size={60} />
+          <MascotAvatar size={46} />
           <span className="home-dino-star" aria-hidden="true">
             <Star size={11} strokeWidth={2.2} fill="currentColor" />
           </span>
@@ -140,14 +173,18 @@ export function HomeBotsSidebar({
                 className="home-bot-row"
                 data-active={active || undefined}
                 aria-current={active ? "page" : undefined}
+                title={agent.activeTask || `Status: ${(agent.mood ?? "idle").replaceAll("_", " ")}`}
                 onClick={onNavigate}
               >
                 <span className="home-bot-avatar-wrap">
-                  <AgentAvatar id={agent.id} name={agent.name} size={36} />
-                  <span
-                    className="home-bot-mood-dot"
-                    data-mood={agent.mood ?? "idle"}
-                    aria-hidden="true"
+                  <AgentAvatar
+                    id={agent.id}
+                    name={agent.name}
+                    avatar={agent.avatar}
+                    mood={agent.mood}
+                    pendingApprovalCount={agent.pendingApprovalCount}
+                    lastCompletedAt={agent.lastCompletedAt}
+                    size={36}
                   />
                 </span>
                 <span className="home-bot-meta">
@@ -156,6 +193,21 @@ export function HomeBotsSidebar({
                     {agent.spaceOwner ? (
                       <span className="home-bot-space-tag">
                         {agent.spaceOwner}
+                      </span>
+                    ) : null}
+                    {(agent.pendingApprovalCount ?? 0) > 0 ? (
+                      <span
+                        className="home-bot-attention-pill"
+                        title="Waiting on your approval"
+                      >
+                        Needs you
+                      </span>
+                    ) : (agent.pendingInboxCount ?? 0) > 0 ? (
+                      <span
+                        className="home-bot-inbox-pill"
+                        title={`${agent.pendingInboxCount} queued`}
+                      >
+                        {agent.pendingInboxCount}
                       </span>
                     ) : null}
                   </span>
@@ -174,6 +226,15 @@ export function HomeBotsSidebar({
             setCreating(false);
             onNavigate();
           }}
+        />
+      ) : null}
+      {attentionOpen ? (
+        <AttentionDialog
+          data={attentionQuery.data}
+          isPending={attentionQuery.isPending}
+          error={attentionQuery.error}
+          onClose={() => setAttentionOpen(false)}
+          onNavigate={onNavigate}
         />
       ) : null}
     </div>

@@ -1,6 +1,5 @@
 import { cloneElement, type ReactElement, type ReactNode } from "react";
 import { SubscriptionQuotaRail } from "./SubscriptionQuotaRail";
-import { CommandIcon } from "lucide-react";
 import { Link } from "react-router-dom";
 import { QuietIcon, type QuietIconName } from "@/components/QuietIcon";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -53,31 +52,25 @@ function RailButton({
 }
 
 /**
- * The always-visible icon rail on desktop, topped by the RushDino logo. The
- * sidebar belongs to the pages that have one (Chat, Settings): hovering
- * Home peeks at it, and `SidebarToggle` pins it open beside the rail.
+ * The always-visible icon rail on desktop, topped by the RushDino logo.
  */
 export function WorkspaceRail({
-  open,
-  onPeek,
   homeActive,
   brainActive = false,
+  boardActive = false,
+  spacesActive = false,
   items,
   settingsActive,
   connection,
 }: {
-  /** Whether the sidebar is pinned open. */
-  open: boolean;
-  onPeek: (show: boolean) => void;
   homeActive: boolean;
   brainActive?: boolean;
+  boardActive?: boolean;
+  spacesActive?: boolean;
   items: RailItem[];
   settingsActive: boolean;
   connection: "connecting" | "connected" | "offline";
 }) {
-  const peek = (show: boolean) => {
-    if (!open) onPeek(show);
-  };
   return (
     <nav className="workspace-rail" aria-label="Workspace shortcuts">
       <Tooltip>
@@ -108,8 +101,6 @@ export function WorkspaceRail({
             to="/chat"
             aria-label="Home"
             aria-current={homeActive ? "page" : undefined}
-            onMouseOver={() => peek(true)}
-            onMouseOut={() => peek(false)}
           />
         }
       >
@@ -128,23 +119,53 @@ export function WorkspaceRail({
       >
         <QuietIcon name="brain" />
       </RailButton>
-      <Separator className="my-1 max-w-5" aria-hidden="true" />
-      {items.map((item) => (
-        <RailButton
-          key={item.to}
-          label={item.label}
-          active={item.active}
-          render={
-            <Link
-              to={item.to}
-              aria-label={item.label}
-              aria-current={item.active ? "page" : undefined}
-            />
-          }
-        >
-          <QuietIcon name={item.icon} />
-        </RailButton>
-      ))}
+      <RailButton
+        label="Board"
+        active={boardActive}
+        render={
+          <Link
+            to="/board"
+            aria-label="Board"
+            aria-current={boardActive ? "page" : undefined}
+          />
+        }
+      >
+        <QuietIcon name="kanban" />
+      </RailButton>
+      <RailButton
+        label="Spaces"
+        active={spacesActive}
+        render={
+          <Link
+            to="/spaces"
+            aria-label="Spaces"
+            aria-current={spacesActive ? "page" : undefined}
+          />
+        }
+      >
+        <QuietIcon name="spaces" />
+      </RailButton>
+      {items.length > 0 ? (
+        <>
+          <Separator className="my-1 max-w-5" aria-hidden="true" />
+          {items.map((item) => (
+            <RailButton
+              key={item.to}
+              label={item.label}
+              active={item.active}
+              render={
+                <Link
+                  to={item.to}
+                  aria-label={item.label}
+                  aria-current={item.active ? "page" : undefined}
+                />
+              }
+            >
+              <QuietIcon name={item.icon} />
+            </RailButton>
+          ))}
+        </>
+      ) : null}
       <div className="mt-auto flex flex-col items-center gap-1">
         <SubscriptionQuotaRail />
         <RailButton
@@ -169,51 +190,5 @@ export function WorkspaceRail({
         </RailButton>
       </div>
     </nav>
-  );
-}
-
-/** Pins the sidebar open or hides it; shown only on pages with a sidebar. */
-export function SidebarToggle({
-  open,
-  onToggle,
-}: {
-  open: boolean;
-  onToggle: () => void;
-}) {
-  const label = open ? "Hide sidebar" : "Show sidebar";
-  return (
-    <Tooltip>
-      <div className="workspace-sidebar-toggle">
-        <TooltipTrigger
-          render={
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-lg"
-              aria-label={label}
-              aria-expanded={open}
-              onClick={onToggle}
-            />
-          }
-        >
-          <QuietIcon name="side" />
-        </TooltipTrigger>
-        <TooltipContent side="bottom" sideOffset={6}>
-          {label}
-          <kbd
-            data-slot="kbd"
-            className="inline-flex items-center gap-0.5 font-sans text-xs leading-none"
-            aria-label="Command B"
-          >
-            <CommandIcon
-              className="size-[12px]"
-              strokeWidth={1.5}
-              aria-hidden="true"
-            />
-            <span>B</span>
-          </kbd>
-        </TooltipContent>
-      </div>
-    </Tooltip>
   );
 }

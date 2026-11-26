@@ -47,7 +47,7 @@ A bot's operating scope and self-declared governance: custom `rules` (free-form 
 A bot's behavioral autonomy tier — `hand_over` (runs alone within scope), `review` (drafts/checks for review before external effect; default for new bots), or `approve` (stops for explicit confirmation before mutations or sends) — bounded by and never widening the install-wide Security level.
 
 **Write scope**:
-An area a teammate may change: its workspace, or the temporary directories shared by agent shells in one runtime home. See [Team messaging](features/team.md#team-messaging).
+An area a teammate may change: its workspace, or the temporary directories shared by agent shells in one runtime home. See [Team messaging](features/team.md#peer-messaging).
 
 **Mission**:
 One linked chain of inter-agent messages (`mission_id`) started from a turn, carrying the originating chat, verified operator task provenance, and a bounded hop count (`max_mission_hops`).
@@ -84,7 +84,7 @@ Live operational state of an Agent (`idle`, `focused`, `researching`, `collabora
 An operator-configured recurring schedule (interval or 5-field UTC cron) that dispatches prompts into a teammate's durable inbox when due, respecting `auto_pause`.
 
 **Avatar**:
-An Agent's uppercase display-name initial, falling back to its ID. The branded Dino mascot is separate.
+An Agent's deterministic procedural SVG avatar (`bots.avatar_json`), falling back to its uppercase display-name initial or ID. The branded Dino mascot is separate.
 _Avoid_: Icon, profile picture
 
 ### Sessions

@@ -9,6 +9,7 @@ import {
   CommandItem,
 } from "@/components/ui/command";
 import { agentKeys, agentsApi } from "@/features/agents/api";
+import { spaceKeys, spacesApi } from "@/features/spaces/api";
 import { Modal } from "../components/Modal";
 
 export function QuickNavigation({ onClose }: { onClose: () => void }) {
@@ -19,23 +20,43 @@ export function QuickNavigation({ onClose }: { onClose: () => void }) {
     retry: false,
     staleTime: 10000,
   });
+  const spacesQuery = useQuery({
+    queryKey: spaceKeys.all,
+    queryFn: ({ signal }) => spacesApi.list(signal),
+    retry: false,
+    staleTime: 10000,
+  });
 
   const peerBots = (agentsQuery.data?.items ?? []).filter(
     (agent) => agent.id !== "main",
   );
+  const installedSpaces = (spacesQuery.data ?? []).filter(
+    (space) => space.installed && space.screens.length > 0,
+  );
   const pages = [
     {
       label: "Team Activity",
-      detail: "Bot communication",
+      detail: "Daily bot log",
       to: "/team-activity",
     },
-    { label: "Brain", detail: "Memory, skills", to: "/brain" },
+    { label: "Brain", detail: "Memory, pins, dreams, skills", to: "/brain" },
+    { label: "Board", detail: "Kanban tasks for bots", to: "/board" },
     { label: "Spaces", detail: "Domain modules", to: "/spaces" },
     { label: "General", detail: "Settings", to: "/settings" },
     {
       label: "Providers",
       detail: "Settings",
       to: "/settings?section=providers",
+    },
+    {
+      label: "Security & approvals",
+      detail: "Settings",
+      to: "/settings?section=security",
+    },
+    {
+      label: "Usage & metrics",
+      detail: "Settings",
+      to: "/settings?section=metrics",
     },
   ];
 
@@ -92,6 +113,24 @@ export function QuickNavigation({ onClose }: { onClose: () => void }) {
               </CommandItem>
             ))}
           </CommandGroup>
+          {installedSpaces.length > 0 ? (
+            <CommandGroup heading="Spaces">
+              {installedSpaces.flatMap((space) =>
+                space.screens.map((screen) => (
+                  <CommandItem
+                    key={`${space.id}:${screen.id}`}
+                    value={`space ${space.id} ${screen.label} ${space.description}`}
+                    onSelect={() => select(screen.route)}
+                  >
+                    <span>{screen.label}</span>
+                    <span className="ml-auto text-muted-foreground">
+                      {space.id}
+                    </span>
+                  </CommandItem>
+                )),
+              )}
+            </CommandGroup>
+          ) : null}
         </CommandList>
       </Command>
     </Modal>

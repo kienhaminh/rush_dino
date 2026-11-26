@@ -84,14 +84,12 @@ async function setup(available: boolean, reason: string | null = null) {
     },
     config: {
       data: {
-        chat_model_choice: { profile_id: "profile", model: "model" },
         agent: {},
       },
       isPending: false,
       isError: false,
       error: null,
     },
-    saveModelChoice: { isPending: false, error: null },
     submit: {
       isPending: false,
       mutateAsync: async (body: unknown) => {
@@ -120,7 +118,7 @@ async function setup(available: boolean, reason: string | null = null) {
   const button = (label: string) =>
     host.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!;
   const textarea = host.querySelector<HTMLTextAreaElement>(
-    'textarea[aria-label="Message RushDino"]',
+    'textarea[aria-label="Message Dino"]',
   )!;
   return {
     host,

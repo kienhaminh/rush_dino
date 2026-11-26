@@ -4,14 +4,16 @@
   flex: 1;
   flex-direction: column;
   gap: 8px;
+  padding: 4px 12px 0;
 }
 
 .home-bots-topbar {
   display: flex;
+  min-height: 28px;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 0 4px;
+  padding: 0 2px;
 }
 
 .home-bots-title {
@@ -33,7 +35,7 @@
   flex-direction: column;
   align-items: center;
   gap: 8px;
-  padding: 12px 12px 12px;
+  padding: 12px;
   border-radius: var(--corner-lg);
   color: var(--foreground);
   text-align: center;
@@ -54,8 +56,8 @@
   position: relative;
   display: grid;
   place-items: center;
-  width: 72px;
-  height: 72px;
+  width: 56px;
+  height: 56px;
   border-radius: 50%;
   background: var(--muted);
 }
@@ -175,6 +177,32 @@
   color: var(--text-subtle);
   font-size: var(--type-eyebrow);
   font-family: var(--font-code);
+}
+
+.home-bot-attention-pill {
+  flex: none;
+  margin-left: auto;
+  padding: 0 4px;
+  border-radius: var(--corner-pill);
+  background: var(--accent);
+  color: var(--signal);
+  font-size: var(--type-eyebrow);
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.home-bot-inbox-pill {
+  flex: none;
+  margin-left: auto;
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: var(--corner-pill);
+  background: var(--muted);
+  color: var(--muted-foreground);
+  font-size: var(--type-eyebrow);
+  font-weight: 600;
+  line-height: 1.5;
+  text-align: center;
 }
 
 .home-bot-preview {

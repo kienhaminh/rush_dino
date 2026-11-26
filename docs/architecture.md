@@ -124,7 +124,7 @@ Literal catalog Run calls likewise preserve the authenticated Caller and execute
 their domain owners. Mutations retain the shell approval policy and run cancellation. Their
 private canonical requests are execution state, not skill instructions or compaction summaries;
 pending projections are rebuilt for each model request.
-Rules: [Approvals](features/safety.md#approvals), [Team messaging](features/team.md#team-messaging).
+Rules: [Approvals](features/safety.md#approvals), [Team messaging](features/team.md#peer-messaging).
 
 ### Display feed
 
@@ -199,7 +199,7 @@ The ideas below come from static inspection of the Reason and Grok Bot desktop b
 
 #### Adopted
 
-Not built; [tech-debt.md](../tech-debt.md) lists each gap. A built item is decided in its owning section, not here.
+Not built; [tech-debt.md](tech-debt.md) lists each gap. A built item is decided in its owning section, not here.
 
 1. **An agent's shell starts from a scrubbed environment,** so shell and git startup files cannot change what a command does; then the fence stops reads of secrets outside the workspace. *Observed*: a deny-by-default profile with network denied and startup files pointed at `/dev/null`. RushDino keeps its allow-by-default fence for ordinary work and narrows it; it does not switch ordinary shells to deny-by-default. Owner: [Write fence](features/safety.md#write-fence).
 2. **The operator secret moves to the OS keychain on macOS,** so reading a file is no longer enough to sign as the operator. *Observed*: a non-extractable device key held in the keychain. Owner: [Operator authentication](features/safety.md#operator-authentication).

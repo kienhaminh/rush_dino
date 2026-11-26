@@ -23,7 +23,7 @@ Why: stable contents preserve the cached system prefix between turns, and a turn
 
 ### Recall hint
 
-- **Nothing from Memory is imported up front.** Identity files stay in the prompt: they are standing instructions, not recall.
+- **Nothing from Memory is imported up front.**
 - **One pointer, not content.** After the user's message a cheap lexical pass, with no model call, looks for the single most related Memory item. When one clearly relates, a short hint says where it lives and how to read it.
 - **The hint is ephemeral.** It sits just before the user's message, is never saved and never reaches a later turn. The agent searches and reads further itself.
 
@@ -36,7 +36,7 @@ Why: importing the top Memory snippets on every turn spends tokens on material m
 - **Discovery is live.** Agents search installed skills by name and description and load what is relevant; search and load read the installed files, not a catalog frozen in the Epoch. A session without discovery tools keeps a static index in its Epoch.
 - **A skill never grants tools.** Selecting or loading one registers and authorizes nothing; disabled skills and tools and agent allowlists stay authoritative.
 - **Updating bundled skills never destroys the operator's edits.** A skill file that is no longer shipped is removed only when its hash still matches its installed manifest; customized and untracked files stay.
-- **A switched-off Space's skills are not discoverable**. Not built.
+- **A switched-off Space's skills are not discoverable**.
 
 Why: a catalog frozen in the Epoch goes stale until the next compaction, while a run must execute exactly what was admitted. Lexical search avoids a graph service or a model-backed ranker.
 
@@ -75,7 +75,6 @@ Why: free-form summaries drop boundaries and blur verified evidence with unconfi
 | `crates/agent/src/system_prompt.rs` | Assembly of the system prompt |
 | `crates/agent/src/compaction.rs` | Context compaction |
 | `crates/agent/src/idle_compaction.rs` | Idle maintenance eligibility |
-| `crates/common/src/core_files.rs` | Core files and their size limits |
 | `crates/agent/src/recall_hint.rs` | The recall hint |
 | `crates/agent/src/skill_manager.rs` | Installed skills |
 | `crates/common/src/skills` | The bundled skills |

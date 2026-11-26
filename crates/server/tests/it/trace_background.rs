@@ -2,18 +2,13 @@
 //!
 //! - A message delivered to an inbox-enabled Agent is one `request` root,
 //!   attributed to that Agent, with its `llm_call` children.
-//! - A delegation made inside that inbox turn is a `delegation` span under it.
-//! - A delegation chain at the maximum depth runs on a worker-sized stack.
+//! - A `message_agent` delegation made inside that inbox turn traces both actors.
 //!
 //! Failure modes this guards:
 //! - the dispatcher runs its loop untraced, so the Agent's work is invisible;
 //! - the inbox root lacks the Agent, so filtering by Agent misses it;
-//! - a delegate inside the inbox turn has no scope and records no span;
-//! - a nested span never closes, leaving the tree `running`;
-//! - nested ReAct loops outgrow a 2 MiB stack and abort the process.
 //!
-//! Writes `trace_inbox.json`, `trace_inbox_delegation.json` and
-//! `trace_inbox_max_depth_delegation.json` to `$CARGO_TARGET_TMPDIR`.
+//! Writes `trace_inbox.json` and `trace_inbox_message_agent.json` to `$CARGO_TARGET_TMPDIR`.
 use std::time::Duration;
 
 use axum::{response::Response, routing::post, Json, Router};
@@ -51,15 +46,6 @@ async fn mock_completions(Json(body): Json<Value>) -> Response {
     }
     if last["role"] == "tool" {
         return text("nested work done");
-    }
-    if last_user.contains("relay ping") {
-        return text("relay pong");
-    }
-    if last_user.contains("relay to side session") {
-        return tool_call(
-            "session_send",
-            json!({"sessionId": "side-session", "message": "relay ping"}),
-        );
     }
     text("done")
 }

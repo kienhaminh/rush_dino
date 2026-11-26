@@ -489,14 +489,83 @@ impl Reviewer {
 /// Whether every `rushdino` invocation in `command` is plain words: no substitution or
 /// redirection that could change what the documented CLI operation does.
 fn rushdino_cli_parses(command: &str) -> bool {
-    command.match_indices("rushdino ").all(|(start, _)| {
-        command[start..]
-            .split([';', '`', '\n', '&', '|'])
-            .next()
-            .is_some_and(|invocation| {
-                rushdino_common::commands::split_cli_words(invocation).is_some()
-            })
-    })
+    split_unquoted_segments(command)
+        .into_iter()
+        .filter(|segment| {
+            let trimmed = segment.trim_start();
+            trimmed
+                .split_whitespace()
+                .next()
+                .is_some_and(|word| word == "rushdino" || word.ends_with("/rushdino"))
+        })
+        .all(|invocation| {
+            let trimmed = invocation.trim();
+            !rushdino_security::shell_danger::has_shell_substitution(trimmed)
+                && rushdino_common::commands::split_cli_words(trimmed).is_some()
+        })
+}
+
+fn split_unquoted_segments(command: &str) -> Vec<String> {
+    let mut segments = Vec::new();
+    let mut current = String::new();
+    let mut chars = command.chars();
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Quote {
+        None,
+        Single,
+        Double,
+    }
+    let mut quote = Quote::None;
+    while let Some(c) = chars.next() {
+        match quote {
+            Quote::Single => {
+                current.push(c);
+                if c == '\'' {
+                    quote = Quote::None;
+                }
+            }
+            Quote::Double => {
+                current.push(c);
+                match c {
+                    '\\' => {
+                        if let Some(next) = chars.next() {
+                            current.push(next);
+                        }
+                    }
+                    '"' => quote = Quote::None,
+                    _ => {}
+                }
+            }
+            Quote::None => match c {
+                '\\' => {
+                    current.push(c);
+                    if let Some(next) = chars.next() {
+                        current.push(next);
+                    }
+                }
+                '\'' => {
+                    quote = Quote::Single;
+                    current.push(c);
+                }
+                '"' => {
+                    quote = Quote::Double;
+                    current.push(c);
+                }
+                ';' | '\n' | '&' | '|' => {
+                    if !current.trim().is_empty() {
+                        segments.push(std::mem::take(&mut current));
+                    } else {
+                        current.clear();
+                    }
+                }
+                _ => current.push(c),
+            },
+        }
+    }
+    if !current.trim().is_empty() {
+        segments.push(current);
+    }
+    segments
 }
 
 fn cli_reference() -> Value {

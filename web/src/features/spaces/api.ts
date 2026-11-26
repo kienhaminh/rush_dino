@@ -7,6 +7,13 @@ export type SpaceScreen = {
   icon: string;
 };
 
+export type SpaceCatalogItem = {
+  id: string;
+  version?: string;
+  description: string;
+  source: string;
+};
+
 export type SpaceView = {
   id: string;
   version?: string;
@@ -19,11 +26,14 @@ export type SpaceView = {
 
 export const spaceKeys = {
   all: ["spaces"] as const,
+  catalog: ["spaces", "catalog"] as const,
 };
 
 export const spacesApi = {
   list: (signal?: AbortSignal) =>
     request<SpaceView[]>("/api/spaces", { signal }),
+  catalog: (signal?: AbortSignal) =>
+    request<SpaceCatalogItem[]>("/api/spaces/catalog", { signal }),
   install: (source: string) =>
     request<SpaceView>("/api/spaces/install", {
       method: "POST",

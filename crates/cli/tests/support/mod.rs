@@ -36,7 +36,7 @@ impl Cli {
     }
 }
 
-pub fn run_cli_env(home: &Path, env: &[(&str, &str)], args: &[&str]) -> Cli {
+fn run_cli_env(home: &Path, env: &[(&str, &str)], args: &[&str]) -> Cli {
     let mut command = Command::new(env!("CARGO_BIN_EXE_rushdino"));
     command.env("RUSHDINO_HOME", home);
     for (key, value) in env {
@@ -198,8 +198,11 @@ async fn build_server(
         tools: None,
         skills: None,
         color: None,
+        avatar: None,
+        profile_id: None,
         model: None,
         model_tier: None,
+        effort: None,
         inbox_enabled: true,
         claim_tags: None,
         temperament: None,

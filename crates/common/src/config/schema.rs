@@ -196,10 +196,37 @@ pub struct LimitsConfig {
     pub consecutive_failures_before_pause: u32,
     /// Identical tool calls in a row that stop a turn as `loop_stall`.
     pub repeated_tool_calls: usize,
+    /// Optional soft/hard daily spend cap in USD across LLM and metered service usage.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub daily_budget_usd: Option<f64>,
+    /// Optional soft/hard rolling 7-day spend cap in USD across LLM and metered service usage.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weekly_budget_usd: Option<f64>,
+    /// When true, exceeding a configured budget logs an alert instead of blocking runs.
+    #[serde(default)]
+    pub allow_over_budget: bool,
 }
 
 fn default_consecutive_failures_before_pause() -> u32 {
     6
+}
+
+impl LimitsConfig {
+    pub fn validate(&self) -> crate::Result<()> {
+        for (label, value) in [
+            ("limits.daily_budget_usd", self.daily_budget_usd),
+            ("limits.weekly_budget_usd", self.weekly_budget_usd),
+        ] {
+            if let Some(budget) = value {
+                if !budget.is_finite() || budget <= 0.0 {
+                    return Err(crate::AppError::Validation(format!(
+                        "{label} must be a positive finite USD amount"
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 impl Default for LimitsConfig {
@@ -207,6 +234,9 @@ impl Default for LimitsConfig {
         Self {
             consecutive_failures_before_pause: default_consecutive_failures_before_pause(),
             repeated_tool_calls: 3,
+            daily_budget_usd: None,
+            weekly_budget_usd: None,
+            allow_over_budget: false,
         }
     }
 }

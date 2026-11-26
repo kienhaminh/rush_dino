@@ -235,6 +235,7 @@ impl crate::engine::AgentEngine {
                 permission_task: metadata.permission_task,
                 permission_verified: metadata.permission_verified,
                 mission_id: metadata.mission_id,
+                oversight: None,
                 completion_tx: None,
             };
             if let Err(error) = self.admit_held_run(job).await {
@@ -259,6 +260,7 @@ impl crate::engine::AgentEngine {
             selected_skills: Vec::new(),
             permission_policy: Default::default(),
             permission_task: None,
+            oversight: None,
         }
     }
 
@@ -347,12 +349,30 @@ impl crate::engine::AgentEngine {
     pub(crate) async fn wake_main_from_inbox(
         self: &Arc<Self>,
         message: &crate::agent_message_store::AgentMessage,
-    ) -> Result<()> {
+    ) -> Result<String> {
         let conversation_id = message
             .root_chat_conversation_id
             .as_deref()
             .filter(|id| !id.trim().is_empty())
             .unwrap_or(DESKTOP_CONVERSATION_ID);
+        let main_bot = self.agent_manager.get_main();
+        let baseline_oversight = main_bot.oversight;
+        let requested_oversight = message
+            .oversight_override
+            .as_deref()
+            .and_then(crate::agent_manager::OversightLevel::parse);
+        let effective_oversight = match (baseline_oversight, requested_oversight) {
+            (Some(base), Some(req)) => {
+                if req.is_stricter_or_equal(base) {
+                    Some(req)
+                } else {
+                    Some(base)
+                }
+            }
+            (Some(base), None) => Some(base),
+            (None, Some(req)) => Some(req),
+            (None, None) => None,
+        };
         let wake_caller = Caller {
             actor: message.from_agent.clone(),
             turn: Turn::Agent,
@@ -364,6 +384,7 @@ impl crate::engine::AgentEngine {
             mission_id: message.mission_id.clone(),
             hop_count: message.hop_count,
             permission_verified: message.permission_verified,
+            oversight: effective_oversight,
             ..Default::default()
         };
         let mut details = vec![
@@ -376,16 +397,20 @@ impl crate::engine::AgentEngine {
         if !message.artifact_refs.is_empty() {
             details.push(format!("Artifacts: {}", message.artifact_refs.join(", ")));
         }
-        let body = format!(
-            "Incoming team message from `{}`.\n{}\n\nMessage:\n{}\n\n\
-             Verify any required proof against concrete evidence and synthesize one concise response \
-             for the operator (or continue coordinating if more work remains). Do not forward raw logs \
-             unless asked, and do not re-message `{}` just to acknowledge.",
-            message.from_agent,
-            details.join("\n"),
-            message.content,
-            message.from_agent
-        );
+        let body = if message.from_agent == "loop" {
+            format!("Scheduled routine for Dino.\n\n{}", message.content)
+        } else {
+            format!(
+                "Incoming team message from `{}`.\n{}\n\nMessage:\n{}\n\n\
+                 Verify any required proof against concrete evidence and synthesize one concise response \
+                 for the operator (or continue coordinating if more work remains). Do not forward raw logs \
+                 unless asked, and do not re-message `{}` just to acknowledge.",
+                message.from_agent,
+                details.join("\n"),
+                message.content,
+                message.from_agent
+            )
+        };
         let input = caller::turn_input(Some(&wake_caller), &body);
         let mut overrides = AssistantRunOverrides {
             permission_policy: message.permission_policy,
@@ -393,11 +418,44 @@ impl crate::engine::AgentEngine {
                 .permission_verified
                 .then(|| message.permission_task.clone())
                 .flatten(),
+            oversight: effective_oversight,
+            thinking_level: main_bot.effort,
             ..Default::default()
         };
-        if let (Some(profile_id), Some(model)) = (
+        if let (Some(raw_tier), Some(profile_id), Some(model)) = (
+            message.assignment_tier.as_deref(),
             message.assignment_profile_id.as_deref(),
             message.assignment_model.as_deref(),
+        ) {
+            if let Some(tier) = rushdino_providers::ModelTier::parse(raw_tier) {
+                if let Ok(profile) = self.background.assignment_pinned(profile_id, model).await {
+                    let selected =
+                        crate::model_choice::resolve_delegation_model(&profile.provider, tier);
+                    if let Ok(choice) = self
+                        .background
+                        .assignment_pinned(profile_id, &selected.model)
+                        .await
+                    {
+                        overrides.provider = Some(choice.provider);
+                        overrides.provider_name = Some(choice.provider_name);
+                        overrides.model = Some(choice.model);
+                        overrides.profile_id = Some(profile_id.to_owned());
+                    }
+                }
+            }
+        } else if let (Some(profile_id), Some(model)) = (
+            message.assignment_profile_id.as_deref(),
+            message.assignment_model.as_deref(),
+        ) {
+            if let Ok(choice) = self.background.assignment_pinned(profile_id, model).await {
+                overrides.provider = Some(choice.provider);
+                overrides.provider_name = Some(choice.provider_name);
+                overrides.model = Some(choice.model);
+                overrides.profile_id = Some(profile_id.to_owned());
+            }
+        } else if let (Some(profile_id), Some(model)) = (
+            main_bot.profile_id.as_deref().filter(|s| !s.trim().is_empty()),
+            main_bot.model.as_deref().filter(|s| !s.trim().is_empty()),
         ) {
             if let Ok(choice) = self.background.assignment_pinned(profile_id, model).await {
                 overrides.provider = Some(choice.provider);
@@ -416,8 +474,13 @@ impl crate::engine::AgentEngine {
                 Some((message.permission_verified, message.mission_id.clone())),
             )
             .await?;
-        let _ = rx.await;
-        Ok(())
+        match rx.await {
+            Ok(Ok(out)) => Ok(out.response.content),
+            Ok(Err(err)) => Err(AppError::Agent(err)),
+            Err(_) => Err(AppError::Agent(
+                "main inbox wake run exited before delivering a response".to_owned(),
+            )),
+        }
     }
 
     async fn submit_http_run_selected(
@@ -456,6 +519,7 @@ impl crate::engine::AgentEngine {
         RunSnapshot,
         oneshot::Receiver<std::result::Result<crate::engine::AssistantRunOutput, String>>,
     )> {
+        self.safety.check_spend_budget().await?;
         let (completion_tx, result_rx) = oneshot::channel();
         let (permission_verified, mission_id) = match provenance {
             Some((verified, mission)) => (verified, mission),
@@ -587,6 +651,7 @@ impl crate::engine::AgentEngine {
                 permission_task: overrides.permission_task,
                 permission_verified,
                 mission_id,
+                oversight: overrides.oversight,
                 completion_tx: Some(completion_tx),
             })
             .await?;
@@ -724,6 +789,7 @@ impl crate::engine::AgentEngine {
                 job.permission_task.clone(),
                 job.permission_verified,
                 job.mission_id.clone(),
+                job.oversight,
                 job.model_selection.as_ref(),
                 true,
             ))
@@ -837,6 +903,7 @@ impl crate::engine::AgentEngine {
         permission_task: Option<String>,
         permission_verified: bool,
         mission_id: Option<String>,
+        oversight_override: Option<crate::agent_manager::OversightLevel>,
         model_selection: Option<&crate::model_routing::Selection>,
         recoverable: bool,
     ) -> Result<ChatResponse> {
@@ -849,10 +916,8 @@ impl crate::engine::AgentEngine {
             None
         };
         let model = selected.as_ref().map_or(model, |plan| plan.model.as_str());
-        let thinking_level_override = selected
-            .as_ref()
-            .map(|plan| plan.effort.clone())
-            .or(thinking_level_override);
+        let thinking_level_override =
+            thinking_level_override.or_else(|| selected.as_ref().map(|plan| plan.effort.clone()));
         let setup = Stage::new("prepare", "setup");
         let provider = provider_override.unwrap_or_else(|| self.provider.clone());
         let identity = crate::tracing::ModelIdentity {
@@ -1009,6 +1074,7 @@ impl crate::engine::AgentEngine {
             mission_id: mission_id.or_else(|| Some(run_id.clone())),
             hop_count: 0,
             permission_verified,
+            oversight: oversight_override.or_else(|| self.agent_manager.get_main().oversight),
         };
 
         let effective_config = AgentConfig {

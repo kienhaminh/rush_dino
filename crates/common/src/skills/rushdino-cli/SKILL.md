@@ -49,6 +49,8 @@ It waits minutes: give the `bash` call a `timeoutSeconds` of 200.
 | `rushdino agent delete <id> [--json]` | **Main.** Delete a teammate's definition | `rushdino agent delete scout --json` |
 | `rushdino capabilities [--json]` | List installed local CLIs and configured providers | `rushdino capabilities --json` |
 | `rushdino space list [--json]` | List available Spaces | `rushdino space list --json` |
+| `rushdino build list\|get\|update\|repos [--json]` | Inspect and update Space Build sessions and tracked repos (`/spaces/build`) | `rushdino build update sess-123 --status building` |
+| `rushdino task list\|get\|create\|update\|dispatch\|delete [--json]` | Manage Kanban cards on the shared Bot Board (`/board`) | `rushdino task create --title "Audit diffs" --agent reviewer --json` |
 
 ---
 
@@ -73,7 +75,7 @@ It waits minutes: give the `bash` call a `timeoutSeconds` of 200.
 | `rushdino memory search <query>` | Search Memory: distilled records, Observations not yet consolidated, and memory-file excerpts | `rushdino memory search "currency" --json` |
 
 - Run start/get/wait use the catalog contract.
-- `agent delete` and `skill remove` use the existing destructive-command check.
+- `agent delete` and `skill remove` are enforced by the server's **Main** route tier (operator or Main only; refused as `operator_only` for teammates and background runs).
 
 ---
 

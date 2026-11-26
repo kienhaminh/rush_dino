@@ -10,7 +10,7 @@ use std::{
 use async_trait::async_trait;
 use rushdino_agent::tool_registry::Tool;
 use rushdino_common::{skill_format, AppError, Result};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use sqlx::{Column, Row, TypeInfo, ValueRef};
 use tokio::process::Command;
@@ -22,6 +22,32 @@ use crate::{
 
 const MANIFEST_FILE: &str = "space.toml";
 
+const BUILD_SPACE_TOML: &str = include_str!("../../../spaces/build/space.toml");
+const BUILD_MIGRATION_001: &str =
+    include_str!("../../../spaces/build/migrations/001_build_tables.sql");
+const BUILD_WORKFLOW_SKILL: &str =
+    include_str!("../../../spaces/build/skills/build-workflow/SKILL.md");
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BundledSpaceSpec {
+    pub id: &'static str,
+    pub version: &'static str,
+    pub description: &'static str,
+    pub source: &'static str,
+}
+
+const BUNDLED_SPACE_CATALOG: &[BundledSpaceSpec] = &[BundledSpaceSpec {
+    id: "build",
+    version: "0.2.0",
+    description: "Session-driven multi-bot software build workspace with tracked repositories, per-session branches, and autonomous team orchestration.",
+    source: "builtin:build",
+}];
+
+/// Built-in Space packages bundled in the binary for optional one-click installation.
+pub fn bundled_space_catalog() -> &'static [BundledSpaceSpec] {
+    BUNDLED_SPACE_CATALOG
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SpaceManifest {
@@ -31,6 +57,8 @@ pub struct SpaceManifest {
     pub description: String,
     #[serde(default)]
     pub queries: Vec<SpaceQuerySpec>,
+    #[serde(default)]
+    pub screens: Vec<SpaceScreenSpec>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -66,6 +94,7 @@ pub struct FolderSpace {
     migrations: Vec<SpaceMigration>,
     queries: Vec<SpaceQuerySpec>,
     skills: Vec<SpaceSkillSpec>,
+    screens: Vec<SpaceScreenSpec>,
     root: PathBuf,
 }
 
@@ -110,7 +139,7 @@ impl Space for FolderSpace {
     }
 
     fn screens(&self) -> Vec<SpaceScreenSpec> {
-        Vec::new()
+        self.screens.clone()
     }
 }
 
@@ -354,6 +383,7 @@ pub fn load_package(dir: &Path) -> Result<FolderSpace> {
         migrations,
         queries: manifest.queries,
         skills,
+        screens: manifest.screens,
         root: dir.to_path_buf(),
     };
 
@@ -417,7 +447,22 @@ pub async fn install_package_from_source(
         .tempdir_in(spaces_dir)?;
     let staged_pkg = staging.path().join("pkg");
 
-    if is_remote_git_url(source) {
+    if source == "builtin:build" {
+        fs::create_dir_all(staged_pkg.join("migrations"))?;
+        fs::create_dir_all(staged_pkg.join("skills").join("build-workflow"))?;
+        fs::write(staged_pkg.join(MANIFEST_FILE), BUILD_SPACE_TOML)?;
+        fs::write(
+            staged_pkg.join("migrations").join("001_build_tables.sql"),
+            BUILD_MIGRATION_001,
+        )?;
+        fs::write(
+            staged_pkg
+                .join("skills")
+                .join("build-workflow")
+                .join("SKILL.md"),
+            BUILD_WORKFLOW_SKILL,
+        )?;
+    } else if is_remote_git_url(source) {
         let output = Command::new("git")
             .env("GIT_TERMINAL_PROMPT", "0")
             .args(["clone", "--depth", "1", "--", source])

@@ -2,9 +2,11 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Field,
   FieldContent,
+  FieldDescription,
   FieldGroup,
   FieldLabel,
 } from "@/components/ui/field";
@@ -37,6 +39,9 @@ export function SettingsForm({ config }: { config: Config }) {
   const submissionRef = useRef(0);
   const [editRevision, setEditRevision] = useState(0);
   const [savedRevision, setSavedRevision] = useState<number | null>(null);
+  const [allowOverBudget, setAllowOverBudget] = useState(
+    Boolean(config.limits.allow_over_budget),
+  );
   const mutation = useMutation({
     mutationFn: ({
       form,
@@ -45,11 +50,19 @@ export function SettingsForm({ config }: { config: Config }) {
       revision: number;
       submission: number;
     }) => {
+      const parseBudget = (raw: FormDataEntryValue | null) => {
+        const text = String(raw ?? "").trim();
+        if (!text) return null;
+        return Number(text);
+      };
       return settingsApi.saveConfig({
         // Log level is a Developer mode field; when hidden it keeps its value.
         log_level: String(form.get("log_level") ?? config.log_level),
         limits: {
           consecutive_failures_before_pause: Number(form.get("failureLimit")),
+          daily_budget_usd: parseBudget(form.get("dailyBudgetUsd")),
+          weekly_budget_usd: parseBudget(form.get("weeklyBudgetUsd")),
+          allow_over_budget: allowOverBudget,
         },
       });
     },
@@ -101,6 +114,69 @@ export function SettingsForm({ config }: { config: Config }) {
             min="1"
             required
             defaultValue={config.limits.consecutive_failures_before_pause}
+          />
+        </Field>
+        <Field density="compact-row" orientation="horizontal">
+          <FieldContent>
+            <FieldLabel htmlFor="settings-daily-budget">
+              Daily spend cap (USD)
+            </FieldLabel>
+            <FieldDescription>
+              Leave blank for unlimited daily spend.
+            </FieldDescription>
+          </FieldContent>
+          <Input
+            className="w-36 shrink-0"
+            density="compact"
+            align="end"
+            id="settings-daily-budget"
+            name="dailyBudgetUsd"
+            type="number"
+            min="0.01"
+            step="0.01"
+            placeholder="Unlimited"
+            defaultValue={config.limits.daily_budget_usd ?? ""}
+          />
+        </Field>
+        <Field density="compact-row" orientation="horizontal">
+          <FieldContent>
+            <FieldLabel htmlFor="settings-weekly-budget">
+              Weekly spend cap (USD)
+            </FieldLabel>
+            <FieldDescription>
+              Rolling 7-day cap; alerts in Attention at 80%.
+            </FieldDescription>
+          </FieldContent>
+          <Input
+            className="w-36 shrink-0"
+            density="compact"
+            align="end"
+            id="settings-weekly-budget"
+            name="weeklyBudgetUsd"
+            type="number"
+            min="0.01"
+            step="0.01"
+            placeholder="Unlimited"
+            defaultValue={config.limits.weekly_budget_usd ?? ""}
+          />
+        </Field>
+        <Field density="compact-row" orientation="horizontal">
+          <FieldContent>
+            <FieldLabel htmlFor="settings-allow-over-budget">
+              Continue running over budget
+            </FieldLabel>
+            <FieldDescription>
+              Log a warning instead of pausing new runs and routines when a cap
+              is reached.
+            </FieldDescription>
+          </FieldContent>
+          <Checkbox
+            id="settings-allow-over-budget"
+            checked={allowOverBudget}
+            onCheckedChange={(checked) => {
+              setAllowOverBudget(Boolean(checked));
+              markEdited();
+            }}
           />
         </Field>
         {developerMode && (

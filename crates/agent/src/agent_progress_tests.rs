@@ -125,3 +125,36 @@ fn derives_all_six_working_moods_with_clear_precedence() {
     );
     assert_eq!(blocked.mood, AgentMood::Blocked);
 }
+
+#[test]
+fn main_bot_tracks_desktop_runs_and_pending_approvals() {
+    let mut main_run = run_signal(RunState::Running, Some("web_search"));
+    main_run.conversation_id = Some("desktop".to_owned());
+    main_run.session_id = Some("desktop".to_owned());
+    main_run.source = Some("desktop".to_owned());
+    let researching = derive_agent_live_status("main", ItemHealth::default(), &[main_run], &[], &[]);
+    assert_eq!(researching.mood, AgentMood::Researching);
+
+    let waiting = derive_agent_live_status(
+        "main",
+        ItemHealth::default(),
+        &[],
+        &[],
+        &[
+            input_req("desktop", "Confirm shell command"),
+            input_req("desktop", "Scout wants to run a risky command"),
+        ],
+    );
+    assert_eq!(waiting.mood, AgentMood::WaitingApproval);
+    assert_eq!(waiting.pending_approval_count, 1);
+
+    let scout_waiting = derive_agent_live_status(
+        "scout",
+        ItemHealth::default(),
+        &[],
+        &[],
+        &[input_req("desktop", "Scout wants to run a risky command")],
+    );
+    assert_eq!(scout_waiting.mood, AgentMood::WaitingApproval);
+    assert_eq!(scout_waiting.pending_approval_count, 1);
+}

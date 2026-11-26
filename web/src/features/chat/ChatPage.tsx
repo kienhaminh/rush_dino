@@ -71,24 +71,23 @@ export function ChatPage() {
   const composerRef = useRef<ChatComposerHandle>(null);
   const [sendScrollRequest, setSendScrollRequest] = useState(0);
   const isMobile = useIsMobile(1024);
-  const [inspectorOpen, setInspectorOpen] = useState(true);
   const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
-  const inspectorVisible = isMobile ? mobileInspectorOpen : inspectorOpen;
-  const closeInspector = () =>
-    isMobile ? setMobileInspectorOpen(false) : setInspectorOpen(false);
+  const inspectorVisible = isMobile ? mobileInspectorOpen : true;
+  const closeInspector = () => {
+    if (isMobile) setMobileInspectorOpen(false);
+  };
   useEffect(() => {
+    if (!isMobile) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.altKey && event.metaKey && event.code === "Digit0") {
         event.preventDefault();
-        if (isMobile) setMobileInspectorOpen((value) => !value);
-        else setInspectorOpen((value) => !value);
+        setMobileInspectorOpen((value) => !value);
       } else if (
         event.key === "Escape" &&
         inspectorVisible &&
         !document.querySelector('[role="dialog"]')
       ) {
-        if (isMobile) setMobileInspectorOpen(false);
-        else setInspectorOpen(false);
+        setMobileInspectorOpen(false);
         document
           .querySelector<HTMLButtonElement>(
             '[aria-controls="chat-runtime-status"]',
@@ -190,30 +189,29 @@ export function ChatPage() {
                 ? runStatus.label
                 : "Ready"}
         </Badge>
-        <PageActions at="controls">
-          <HeaderIconButton
-            label={
-              inspectorVisible
-                ? activeAgentId
-                  ? "Hide bot details"
-                  : "Hide runtime status"
-                : activeAgentId
-                  ? "Show bot details"
-                  : "Show runtime status"
-            }
-            hint="Runtime status (⌥⌘0)"
-            icon="panelR"
-            aria-controls="chat-runtime-status"
-            aria-expanded={inspectorVisible}
-            onClick={() =>
-              isMobile
-                ? setMobileInspectorOpen((v) => !v)
-                : setInspectorOpen((v) => !v)
-            }
-          />
-        </PageActions>
+        {isMobile ? (
+          <PageActions at="controls">
+            <HeaderIconButton
+              label={
+                inspectorVisible
+                  ? activeAgentId
+                    ? "Hide bot details"
+                    : "Hide runtime status"
+                  : activeAgentId
+                    ? "Show bot details"
+                    : "Show runtime status"
+              }
+              hint="Runtime status (⌥⌘0)"
+              icon="panelR"
+              aria-controls="chat-runtime-status"
+              aria-expanded={inspectorVisible}
+              onClick={() => setMobileInspectorOpen((v) => !v)}
+            />
+          </PageActions>
+        ) : null}
         {activeAgentId ? (
           <BotDirectChat
+            key={activeAgentId}
             agentId={activeAgentId}
             agent={selectedAgent}
             agentsLoading={agentsQuery.isPending}

@@ -58,7 +58,6 @@ rushdino-workspace-hack = { version = "0.1", path = "../workspace-hack" }
 [dev-dependencies]
 rushdino-common = { path = "../common", features = ["test-support"] }
 rushdino-agent = { path = "../agent", features = ["test-support"] }
-rushdino-space-coding = { path = "../space-coding" }
 rushdino-server = { path = ".", features = ["test-support"] }
 walkdir.workspace = true
 uuid.workspace = true

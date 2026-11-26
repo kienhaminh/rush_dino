@@ -134,3 +134,24 @@ sql = "DELETE FROM badsql_items"
         assert!(matches!(err, AppError::Validation(_)));
     }
 }
+
+#[tokio::test]
+async fn installs_bundled_build_space_from_catalog_source() {
+    let catalog = crate::bundled_space_catalog();
+    assert_eq!(catalog.len(), 1);
+    assert_eq!(catalog[0].id, "build");
+    assert_eq!(catalog[0].source, "builtin:build");
+
+    let spaces_dir = tempfile::tempdir().unwrap();
+    let (pkg, pkg_dir) = install_package_from_source("builtin:build", spaces_dir.path())
+        .await
+        .expect("install builtin:build");
+    assert_eq!(pkg.id(), "build");
+    assert_eq!(pkg.version(), Some("0.2.0"));
+    assert!(!pkg.migrations().is_empty());
+    assert_eq!(pkg.skills().len(), 1);
+    assert_eq!(pkg.skills()[0].name, "build-workflow");
+    assert_eq!(pkg.screens().len(), 1);
+    assert_eq!(pkg.screens()[0].route, "/spaces/build");
+    assert!(pkg_dir.ends_with("build"));
+}
