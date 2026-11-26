@@ -153,13 +153,13 @@ A short, ephemeral pointer placed just before the user's message when Memory cle
 The scheduled overnight or idle background pass that is the only writer of derived Memory and Guidance items. See [Dreaming](features/memory.md#dreaming).
 
 **Pinned instruction**:
-An explicit user instruction or correction that reaches briefs and Main's context verbatim without waiting for Dreaming, install-wide; a newer one on the same claim key supersedes it. Only the user edits or removes it; Dreaming never rephrases, merges or retires it.
+An explicit user instruction or correction that reaches briefs and Main's context verbatim without waiting for Dreaming, install-wide; a newer one on the same claim key supersedes it. Dreaming maintains it: it may rephrase, merge, retire or delete it, keeping the user's original words in the changelog.
 
 **Observation**:
 An immutable record a dream extracts from a turn in the day's messages or work that carries feedback (a user correction or instruction, a rejected approval or a failed tool), linked to that turn and its speaker's provenance; foreground work writes none.
 
 **Guidance item**:
-One learned instruction in the form "when ‹condition›, ‹action›" with a target, evidence and Issue, admitted once it passes a comprehension test (the runtime prompt applies it to a held-out episode and not to a near-miss; it is dropped after two failed rephrases). Targets are `main`, `team`, `agent:*`, `skill:*` and `tool:*`; only `main` Guidance is delivered, and every item waits for operator approval in the dream journal. Applied items reach prompts from the next Epoch. Dreams measure items, revert harmful ones, retire weak ones and keep each scope within its Guidance budget.
+One learned instruction in the form "when ‹condition›, ‹action›" with a target, evidence and Issue, admitted once it passes a comprehension test (the runtime prompt applies it to a held-out episode and not to a near-miss; it is dropped after two failed rephrases). Targets are `main`, `team`, `agent:*`, `skill:*` and `tool:*`; only `main` Guidance is delivered, and Dreaming applies items by itself, with a changelog entry and an operator undo. Applied items reach prompts from the next Epoch. Dreams measure items, revert harmful ones, retire weak ones and keep each scope within its Guidance budget.
 _Avoid_: Lesson
 
 ### Quality and improvement
