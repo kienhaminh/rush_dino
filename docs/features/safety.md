@@ -40,6 +40,7 @@ Why: with no approval of ordinary tool calls, nothing else stands between an age
 ### Write fence
 
 - **Writes are fenced; reads and network are not.** Under Standard and Auto Review each shell command runs under macOS Seatbelt, or Landlock on Linux, with every file write denied except the agent's workspace, the temp directories and known package caches. Full Access removes the fence.
+- **An agent shell's `PATH` is the server's, with the `rushdino` CLI first and the user's existing toolchain folders last** (`/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin`, `~/.bun/bin`, `~/.cargo/bin`, `~/.volta/bin`, `~/.npm-global/bin`, the newest nvm Node), since a server started by launchd does not inherit the login shell's `PATH`. None of these folders is writable inside the fence.
 - **Runtime state is closed.** The runtime home's credentials, database and state can be neither read nor written, by any name a command builds.
 - **Commands start in the workspace.** A working directory outside it is readable but not writable, and a refused write says where the command can write.
 - **A delegate is fenced to one folder,** its own workspace. That confinement comes from the caller the server issued, never from the request, and survives Full Access.

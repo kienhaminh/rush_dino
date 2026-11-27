@@ -289,9 +289,21 @@ fn fence_profile(fence: &Fence) -> std::result::Result<String, String> {
     Ok(rules.join("\n") + "\n")
 }
 
+/// Toolchain folders a login shell usually adds to `PATH` but a server started by launchd does not
+/// inherit. None is writable inside the fence.
+const SYSTEM_TOOL_DIRS: [&str; 2] = ["/opt/homebrew/bin", "/usr/local/bin"];
+const HOME_TOOL_DIRS: [&str; 5] = [
+    ".local/bin",
+    ".bun/bin",
+    ".cargo/bin",
+    ".volta/bin",
+    ".npm-global/bin",
+];
+
 /// `PATH` for an agent shell. The CLI next to the running server (or, under
 /// `cargo test`, next to the `deps` directory) is first, so a plain `rushdino`
-/// command resolves without an absolute path.
+/// command resolves without an absolute path. Existing toolchain folders the server's own `PATH`
+/// lacks come last, so a project's checks find `bun`, `cargo` or `node` without a `PATH` export.
 fn shell_path() -> OsString {
     let mut dirs: Vec<PathBuf> =
         std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect();
@@ -300,7 +312,30 @@ fn shell_path() -> OsString {
             dirs.insert(0, dir);
         }
     }
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    for dir in tool_dirs(home.as_deref()) {
+        if dir.is_dir() && !dirs.contains(&dir) {
+            dirs.push(dir);
+        }
+    }
     std::env::join_paths(&dirs).unwrap_or_else(|_| std::env::var_os("PATH").unwrap_or_default())
+}
+
+/// The toolchain folders to look for, newest Node from nvm last.
+fn tool_dirs(home: Option<&Path>) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = SYSTEM_TOOL_DIRS.iter().map(PathBuf::from).collect();
+    if let Some(home) = home {
+        dirs.extend(HOME_TOOL_DIRS.iter().map(|dir| home.join(dir)));
+        let mut nodes: Vec<PathBuf> = std::fs::read_dir(home.join(".nvm/versions/node"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| entry.path().join("bin"))
+            .collect();
+        nodes.sort();
+        dirs.extend(nodes.pop());
+    }
+    dirs
 }
 
 fn cli_directory() -> Option<PathBuf> {

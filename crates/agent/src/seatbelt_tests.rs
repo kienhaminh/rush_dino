@@ -353,3 +353,25 @@ async fn shell_launch_refuses_hard_linked_runtime_config() {
     );
     assert_eq!(std::fs::read_to_string(config).unwrap(), "safe");
 }
+
+#[test]
+fn agent_shells_find_user_toolchains_a_launchd_server_lacks() {
+    let home = tempfile::tempdir().unwrap();
+    for node in ["v20.1.0", "v24.2.0"] {
+        std::fs::create_dir_all(
+            home.path()
+                .join(".nvm/versions/node")
+                .join(node)
+                .join("bin"),
+        )
+        .unwrap();
+    }
+    let dirs = super::tool_dirs(Some(home.path()));
+    assert!(dirs.contains(&home.path().join(".bun/bin")));
+    assert!(dirs.contains(&home.path().join(".cargo/bin")));
+    assert_eq!(
+        dirs.last(),
+        Some(&home.path().join(".nvm/versions/node/v24.2.0/bin"))
+    );
+    assert!(super::tool_dirs(None).iter().all(|dir| dir.is_absolute()));
+}
