@@ -39,6 +39,8 @@ import {
 import { comparison, isLiveRun, titleFromPrompt } from "./researchMeta";
 
 const SPACE_ID = "research";
+/** Bots record runs and papers outside the conversation, so the open screen re-reads them. */
+const REFRESH_MS = 10_000;
 
 export function ResearchSpacePage() {
   const { experimentId } = useParams<{ experimentId?: string }>();
@@ -187,6 +189,7 @@ function ResearchWorkspace({
   const projectsQuery = useQuery({
     queryKey: researchKeys.projects(),
     queryFn: () => researchApi.listProjects(),
+    refetchInterval: REFRESH_MS,
   });
   const agentsQuery = useQuery({
     queryKey: agentKeys.all,
@@ -209,6 +212,7 @@ function ResearchWorkspace({
   const projectQuery = useQuery({
     queryKey: researchKeys.project(projectId ?? ""),
     queryFn: () => researchApi.getProject(projectId ?? ""),
+    refetchInterval: REFRESH_MS,
     enabled: Boolean(projectId),
   });
   const projectDetail = projectQuery.data;
@@ -227,6 +231,7 @@ function ResearchWorkspace({
   const experimentQuery = useQuery({
     queryKey: researchKeys.experiment(activeExperimentId ?? ""),
     queryFn: () => researchApi.getExperiment(activeExperimentId ?? ""),
+    refetchInterval: REFRESH_MS,
     enabled: Boolean(activeExperimentId),
   });
   const detail = experimentQuery.data;

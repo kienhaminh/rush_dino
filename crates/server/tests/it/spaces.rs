@@ -618,6 +618,21 @@ async fn builtin_research_space_branches_experiments_and_records_runs_and_papers
     assert_eq!(detail["runs"][0]["series"], json!([60.0, 70.0]));
     assert_eq!(detail["papers"][0]["title"], "Agents that learn");
 
+    // Runs recorded within the same second still read newest first.
+    let (status, _) = api
+        .call(
+            Method::POST,
+            &format!("/api/spaces/research/experiments/{child_id}/runs"),
+            Some(json!({ "metrics": { "success": 80.0 } })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let detail = api
+        .get(&format!("/api/spaces/research/experiments/{child_id}"))
+        .await;
+    assert_eq!(detail["experiment"]["metrics"]["success"], 80.0);
+    assert_eq!(detail["runs"][0]["label"], "r-0002");
+
     let (status, updated) = api
         .call(
             Method::PATCH,

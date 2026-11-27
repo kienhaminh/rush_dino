@@ -394,7 +394,7 @@ const EXPERIMENT_COLUMNS: &str = "e.id, e.project_id, e.parent_id, e.title, e.hy
     e.created_at, e.updated_at, \
     (SELECT COUNT(*) FROM research_runs r WHERE r.experiment_id = e.id) AS run_count, \
     (SELECT r.metrics FROM research_runs r WHERE r.experiment_id = e.id AND r.metrics <> '{}' \
-     ORDER BY r.created_at DESC, r.id DESC LIMIT 1) AS latest_metrics";
+     ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1) AS latest_metrics";
 
 fn map_experiment(
     row: sqlx::sqlite::SqliteRow,
@@ -498,7 +498,7 @@ async fn list_runs(
         "SELECT {RUN_COLUMNS} FROM research_runs r \
          JOIN research_experiments e ON e.id = r.experiment_id \
          WHERE (?1 IS NULL OR e.project_id = ?1) AND (?2 IS NULL OR r.experiment_id = ?2) \
-         ORDER BY r.created_at DESC, r.id DESC LIMIT 200"
+         ORDER BY r.created_at DESC, r.rowid DESC LIMIT 200"
     ))
     .bind(project_id)
     .bind(experiment_id)
@@ -515,7 +515,7 @@ async fn list_papers(
     let rows = sqlx::query(
         "SELECT id, project_id, experiment_id, title, source, url, quote, created_at \
          FROM research_papers WHERE (?1 IS NULL OR project_id = ?1) \
-         AND (?2 IS NULL OR experiment_id = ?2) ORDER BY created_at DESC, id DESC LIMIT 200",
+         AND (?2 IS NULL OR experiment_id = ?2) ORDER BY created_at DESC, rowid DESC LIMIT 200",
     )
     .bind(project_id)
     .bind(experiment_id)

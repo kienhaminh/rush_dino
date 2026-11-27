@@ -45,7 +45,7 @@ required = false
 [[queries]]
 name = "research_list_runs"
 description = "List runs recorded for Research experiments, optionally filtered by experiment_id or status; metrics and series are JSON (read-only)."
-sql = "SELECT id, experiment_id, label, backend, status, sessions_done, sessions_total, metrics, series, created_at, updated_at, finished_at FROM research_runs WHERE (?1 IS NULL OR experiment_id = ?1) AND (?2 IS NULL OR status = ?2) ORDER BY created_at DESC, id ASC LIMIT COALESCE(?3, 50)"
+sql = "SELECT id, experiment_id, label, backend, status, sessions_done, sessions_total, metrics, series, created_at, updated_at, finished_at FROM research_runs WHERE (?1 IS NULL OR experiment_id = ?1) AND (?2 IS NULL OR status = ?2) ORDER BY created_at DESC, rowid DESC LIMIT COALESCE(?3, 50)"
 
 [[queries.params]]
 name = "experiment_id"
@@ -68,7 +68,7 @@ required = false
 [[queries]]
 name = "research_list_papers"
 description = "List papers recorded for a Research project or experiment (read-only)."
-sql = "SELECT id, project_id, experiment_id, title, source, url, quote, created_at FROM research_papers WHERE (?1 IS NULL OR project_id = ?1) AND (?2 IS NULL OR experiment_id = ?2) ORDER BY created_at DESC, id ASC LIMIT COALESCE(?3, 50)"
+sql = "SELECT id, project_id, experiment_id, title, source, url, quote, created_at FROM research_papers WHERE (?1 IS NULL OR project_id = ?1) AND (?2 IS NULL OR experiment_id = ?2) ORDER BY created_at DESC, rowid DESC LIMIT COALESCE(?3, 50)"
 
 [[queries.params]]
 name = "project_id"

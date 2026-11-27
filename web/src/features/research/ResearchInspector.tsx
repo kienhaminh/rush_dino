@@ -2,14 +2,6 @@ import { GitBranch, Lock } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { StatusDot } from "@/components/ui/status-dot";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
 import { InspectorSection } from "../build/InspectorSection";
 import type {
   ResearchExperiment,
@@ -186,39 +178,41 @@ export function ResearchInspector({
             No runs recorded yet.
           </p>
         ) : (
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Run</TableHead>
-                <TableHead>Backend</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead className="text-right">
+          <table className="w-full table-fixed text-xs">
+            <thead className="text-subtle-foreground">
+              <tr>
+                <th className="w-20 px-3 py-1.5 text-left font-normal">Run</th>
+                <th className="px-1 py-1.5 text-left font-normal">Backend</th>
+                <th className="px-1 py-1.5 text-left font-normal">Status</th>
+                <th className="w-14 px-3 py-1.5 text-right font-normal">
                   {metricLabel(primary)}
-                </TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
+                </th>
+              </tr>
+            </thead>
+            <tbody className="text-foreground">
               {runs.map((run) => (
-                <TableRow key={run.id}>
-                  <TableCell>
-                    <span className="font-mono">{run.label}</span>
-                  </TableCell>
-                  <TableCell>{backendLabel(run.backend)}</TableCell>
-                  <TableCell>
-                    <span className="flex items-center gap-1.5">
+                <tr key={run.id}>
+                  <td className="truncate px-3 py-1.5 font-mono">
+                    {run.label}
+                  </td>
+                  <td className="truncate px-1 py-1.5">
+                    {backendLabel(run.backend)}
+                  </td>
+                  <td className="px-1 py-1.5">
+                    <span className="flex min-w-0 items-center gap-1.5">
                       <StatusDot status={runDot(run.status)} size="sm" />
-                      {runStatusLabel[run.status]}
+                      <span className="truncate">
+                        {runStatusLabel[run.status]}
+                      </span>
                     </span>
-                  </TableCell>
-                  <TableCell className="text-right">
-                    <span className="font-mono tabular-nums">
-                      {formatMetric(run.metrics[primary], true)}
-                    </span>
-                  </TableCell>
-                </TableRow>
+                  </td>
+                  <td className="px-3 py-1.5 text-right font-mono tabular-nums">
+                    {formatMetric(run.metrics[primary], true)}
+                  </td>
+                </tr>
               ))}
-            </TableBody>
-          </Table>
+            </tbody>
+          </table>
         )}
       </InspectorSection>
 

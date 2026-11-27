@@ -39,6 +39,7 @@ Why: runs execute in the bots' own fenced shells or on machines the bots reach w
 ### Screen
 
 - **`/spaces/research`** shows, left to right: the Projects list (each with its experiment count), the selected project's experiment tree (each with its branch, a lock on `frozen` ones) and the project tabs Compare runs, Literature and Compute; the selected experiment's team feed, with the operator's messages, Main's replies, team messages on its mission, a live comparison card while a run is active, and a composer that sends to Main and steers its active run; and the Experiment inspector with status, branch and parent branch, hypothesis, command, metric tiles with deltas, the primary metric over sessions, the Runs table (run, backend, status, primary metric) and Evidence. The New child button creates an experiment whose parent is the selected one.
+- **Fresh while open.** Bots record runs and papers outside the conversation, so the open screen re-reads the project and the selected experiment every 10 seconds, besides refreshing on every conversation event.
 - **No bundled bots.** The names in the feed are the operator's own bots; the Space bundles none.
 
 ## Code
