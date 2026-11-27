@@ -252,7 +252,7 @@ async fn recorded_reply(llm: Llm, body: Value) -> String {
     format!("data: {chunk}\n\ndata: {usage}\n\ndata: [DONE]\n\n")
 }
 
-fn strip_sent_header(content: &str) -> &str {
+pub fn strip_sent_header(content: &str) -> &str {
     if let Some(rest) = content.strip_prefix("[sent ") {
         if let Some((_, body)) = rest.split_once("]\n") {
             return body;
@@ -474,7 +474,11 @@ impl ToolHarness {
                 };
                 all.iter()
                     .rfind(|entry| entry["role"] == "user")
-                    .is_some_and(|entry| entry["content"] == message)
+                    .is_some_and(|entry| {
+                        entry["content"]
+                            .as_str()
+                            .is_some_and(|content| strip_sent_header(content) == message)
+                    })
                     && all.last().is_some_and(|entry| entry["role"] == "tool")
             })
             .expect("provider request with the current tool result")

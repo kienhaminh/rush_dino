@@ -202,11 +202,16 @@ async fn run(home: &Path) -> Value {
     .await;
     assert_eq!(turn_roots.len(), 2, "{turn_roots:?}");
 
-    api.post(
-        "/api/pinned-instructions",
-        json!({ "text": "Always keep answers concise." }),
+    // Pins come from Main or the Dreamer; a new one changes the live prefix.
+    let pool = support::server::open_db(home).await;
+    sqlx::query(
+        "INSERT INTO pinned_instructions (id, text, original_text, attribute, created_at, updated_at, instructed_at) \
+         VALUES ('probe-pin', ?1, ?1, 'response tone', datetime('now'), datetime('now'), datetime('now'))",
     )
-    .await;
+    .bind("Always keep answers concise.")
+    .execute(&pool)
+    .await
+    .expect("seed a pin");
     api.turn("desktop", "hello after the change").await;
     let changed = wait_for(&api, 4, desktop_calls).await;
     let forced = changed.last().expect("forced call");

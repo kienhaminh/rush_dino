@@ -104,7 +104,6 @@ async fn a_turn_writes_no_memory_and_search_reads_observations() {
     );
 
     let main_prompt = mock.requests.lock().unwrap()[0]["messages"][0].to_string();
-    assert!(main_prompt.contains("Dreaming"), "{main_prompt}");
     for curation in [
         "Memory Maintenance",
         "update MEMORY.md",

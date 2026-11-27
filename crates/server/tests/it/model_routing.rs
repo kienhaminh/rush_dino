@@ -22,7 +22,7 @@ use crate::support::{
 
 const SECRET: &str = "model-routing-operator-secret";
 const DEFAULT_MODEL: &str = "recorded-default";
-const MAIN_MODEL: &str = "gpt-6.1-terra";
+const MAIN_MODEL: &str = "gpt-6.2-sol";
 
 type Routed = Arc<Mutex<Vec<Value>>>;
 
@@ -362,6 +362,9 @@ mod opt_in {
         config::{ModelRoutingCandidate, ModelRoutingConfig},
         jev::JevClient,
     };
+
+    /// The routing fixture's own baseline profile model, distinct from Main's harness default.
+    const BASELINE_MODEL: &str = "gpt-6.1-terra";
     use rushdino_providers::{
         types::{OpenAIAuth, ProviderConfig, ThinkingLevel},
         ProviderService,
@@ -432,7 +435,7 @@ mod opt_in {
             auth: OpenAIAuth::ApiKey {
                 api_key: "offline-key".into(),
             },
-            model: MAIN_MODEL.into(),
+            model: BASELINE_MODEL.into(),
             base_url: None,
         })
         .unwrap();
@@ -441,12 +444,12 @@ mod opt_in {
             profile_id: "recorded".into(),
             candidates: vec![
                 ModelRoutingCandidate {
-                    model: MAIN_MODEL.into(),
+                    model: BASELINE_MODEL.into(),
                     effort: "low".into(),
                     description: "Legacy pair excluded by the routing floor".into(),
                 },
                 ModelRoutingCandidate {
-                    model: MAIN_MODEL.into(),
+                    model: BASELINE_MODEL.into(),
                     effort: "medium".into(),
                     description: "Simple bounded work".into(),
                 },
@@ -489,7 +492,7 @@ mod opt_in {
                 auth_method: AuthMethod::ApiKey,
                 base_url: Some(format!("{}/v1", server.base)),
             }],
-            chat_model_choice: Some(crate::support::chat_on("recorded", MAIN_MODEL)),
+            chat_model_choice: Some(crate::support::chat_on("recorded", BASELINE_MODEL)),
             ..Default::default()
         };
         config.agent.jev = false;
@@ -549,44 +552,44 @@ mod opt_in {
             (
                 "pinned medium",
                 Some(ThinkingLevel::Medium),
-                MAIN_MODEL,
+                BASELINE_MODEL,
                 "medium",
                 "selected",
             ),
             (
                 "pinned low",
                 Some(ThinkingLevel::Low),
-                MAIN_MODEL,
+                BASELINE_MODEL,
                 "low",
                 "no_eligible_pair",
             ),
             (
                 "uncertain",
                 None,
-                MAIN_MODEL,
+                BASELINE_MODEL,
                 "medium",
                 "insufficient_context",
             ),
-            ("malformed", None, MAIN_MODEL, "medium", "invalid_response"),
+            ("malformed", None, BASELINE_MODEL, "medium", "invalid_response"),
             (
                 "rate-limit",
                 None,
-                MAIN_MODEL,
+                BASELINE_MODEL,
                 "medium",
                 "decision_unavailable",
             ),
-            ("slow", None, MAIN_MODEL, "medium", "timeout"),
+            ("slow", None, BASELINE_MODEL, "medium", "timeout"),
             (
                 oversized.as_str(),
                 None,
-                MAIN_MODEL,
+                BASELINE_MODEL,
                 "medium",
                 "request_too_large",
             ),
             (
                 "routing-fixture-secret",
                 None,
-                MAIN_MODEL,
+                BASELINE_MODEL,
                 "medium",
                 "sensitive_context",
             ),

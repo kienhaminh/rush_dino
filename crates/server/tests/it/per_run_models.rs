@@ -38,12 +38,15 @@ async fn anthropic(State(captured): State<Captured>, Json(body): Json<Value>) ->
         .as_array()
         .and_then(|messages| messages.last())
         .is_some_and(|message| {
-            message["content"] == "message with this provider"
-                || message["content"].as_array().is_some_and(|blocks| {
-                    blocks
-                        .iter()
-                        .any(|block| block["text"] == "message with this provider")
+            let asked = |text: &Value| {
+                text.as_str().is_some_and(|text| {
+                    support::tool_llm::strip_sent_header(text) == "message with this provider"
                 })
+            };
+            asked(&message["content"])
+                || message["content"]
+                    .as_array()
+                    .is_some_and(|blocks| blocks.iter().any(|block| asked(&block["text"])))
         })
     {
         return Json(

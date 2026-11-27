@@ -69,7 +69,11 @@ fn user_texts(request: &Value) -> Vec<String> {
         .expect("messages")
         .iter()
         .filter(|m| m["role"] == "user" && !support::is_runtime_context(m))
-        .filter_map(|m| m["content"].as_str().map(str::to_owned))
+        .filter_map(|m| {
+            m["content"]
+                .as_str()
+                .map(|content| support::tool_llm::strip_sent_header(content).to_owned())
+        })
         .collect()
 }
 

@@ -242,11 +242,15 @@ async fn a_turn_that_reads_a_skill_and_fetches_a_large_page_ranks_both_first() {
     assert_eq!(later_calls, 1, "one answer after the tools");
 
     tokio::time::sleep(Duration::from_millis(300)).await;
-    api.post(
-        "/api/pinned-instructions",
-        json!({ "text": "Always answer concisely in plain text." }),
+    // Pins come from Main or the Dreamer; a new one changes the live prefix.
+    sqlx::query(
+        "INSERT INTO pinned_instructions (id, text, original_text, attribute, created_at, updated_at, instructed_at) \
+         VALUES ('probe-pin', ?1, ?1, 'response tone', datetime('now'), datetime('now'), datetime('now'))",
     )
-    .await;
+    .bind("Always answer concisely in plain text.")
+    .execute(&pool)
+    .await
+    .expect("seed a pin");
     api.turn("desktop", "Anything else?").await;
     wait_until("the forced prefix change", || async {
         let found: i64 = sqlx::query_scalar(
