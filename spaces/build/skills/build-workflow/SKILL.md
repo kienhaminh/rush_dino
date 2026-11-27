@@ -1,12 +1,18 @@
 ---
 name: build-workflow
 description: "Handle a Build Session as Main, delegating larger requests to teammates and reporting verified results."
-allowed-tools: message_agent read glob grep bash send_user
+allowed-tools: message_agent read write edit glob grep bash send_user
 ---
 
 # Build Session Team Workflow
 
 Read the operator's request and the Build Session header for the project folder, branch, mission, and `build:<id>` Board label. Follow the project's own conventions in files such as `AGENTS.md` and `README`. Every turn in the session, including teammate turns, can write only inside the project folder, temp directories, and known package caches.
+
+Work habits that keep the session moving without the operator:
+
+- Change files with `write` and `edit`, not shell heredocs, `sed -i` or inline scripts.
+- Keep shell commands plain: one program per step, no `$(...)` or backticks. Commands with substitutions go to review and may wait for the operator.
+- Your own turn has a budget of tool rounds. Spend it on scoping, briefing, review and the report; hand implementation that touches more than a couple of files to a teammate.
 
 1. Set the current status with `rushdino build update <id> --status <status>`. Inspect the selected project's files and decide the scope. Do small requests yourself and verify the result.
 2. For larger work, split it into non-overlapping tasks. Use `message_agent` to brief teammates on their ownership, acceptance criteria, and the proof to return. Track each task with `rushdino task create --title "..." --agent <bot_id> --labels build:<id> --proof "..." --description "..."` and dispatch it with `rushdino task dispatch <task_id>`. When the change is large or risky and you judge that the operator should confirm the plan, set the status to `waiting_user`, share the plan via `send_user`, and wait before starting the work.
