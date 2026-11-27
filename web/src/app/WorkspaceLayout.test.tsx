@@ -44,6 +44,8 @@ test("the shell renders installed spaces in the rail, HomeBotsSidebar on /chat, 
                     error: null,
                   },
                 ]
+              : path === "/api/attention"
+                ? { items: [{ id: "approval" }] }
               : path === "/api/agents"
                 ? {
                     items: [
@@ -98,9 +100,12 @@ test("the shell renders installed spaces in the rail, HomeBotsSidebar on /chat, 
           );
           const sidebar = host.querySelector('[aria-label="Home bots workspace"]');
           expect(sidebar?.querySelector('button[aria-label="New bot"]')).not.toBeNull();
+          expect(sidebar?.querySelector('button[aria-label^="Attention"]')).toBeNull();
+          const dino = sidebar?.querySelector('[aria-label="Dino · Main bot · Waiting on you"]');
           expect(
-            host.querySelector('[aria-label="Dino · Main bot"]')?.getAttribute("href"),
+            dino?.getAttribute("href"),
           ).toBe("/chat");
+          expect(dino?.querySelector('[data-status="waiting"]')).not.toBeNull();
           expect(
             host.querySelector('[aria-label="Peer bots"]')?.textContent,
           ).toContain("Coding Architect");

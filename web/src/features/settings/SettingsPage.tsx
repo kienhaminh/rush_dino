@@ -20,6 +20,7 @@ import { DeveloperModeControl } from "./DeveloperModeControl";
 import { useDeveloperMode } from "./developerMode";
 import { SecuritySettings } from "./SecuritySettings";
 import { LocalClisSection } from "./LocalClisSection";
+import { ConnectorsSection } from "./ConnectorsSection";
 import { OpenRouterSection } from "./OpenRouterSection";
 import { VercelFreeModels } from "./FreeModels";
 import "./settings.css";
@@ -265,6 +266,7 @@ export function SettingsPage() {
                   </div>
                 )}
               </SettingsGroup>
+              <ConnectorsSection />
               <LocalClisSection />
               <SettingsGroup title="Appearance">
                 <div className="settings-row settings-row-wrap">
