@@ -49,6 +49,7 @@
         "group": "Spaces",
         "pages": [
           "features/spaces",
+          "features/research",
           "features/music"
         ]
       },

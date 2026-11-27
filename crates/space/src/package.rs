@@ -32,6 +32,16 @@ const BUILD_MIGRATION_003: &str =
 const BUILD_WORKFLOW_SKILL: &str =
     include_str!("../../../spaces/build/skills/build-workflow/SKILL.md");
 
+const RESEARCH_SPACE_TOML: &str = include_str!("../../../spaces/research/space.toml");
+const RESEARCH_MIGRATIONS: &[(&str, &str)] = &[(
+    "001_research_tables.sql",
+    include_str!("../../../spaces/research/migrations/001_research_tables.sql"),
+)];
+const RESEARCH_SKILLS: &[(&str, &str)] = &[(
+    "research-workflow",
+    include_str!("../../../spaces/research/skills/research-workflow/SKILL.md"),
+)];
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct BundledSpaceSpec {
     pub id: &'static str,
@@ -40,12 +50,46 @@ pub struct BundledSpaceSpec {
     pub source: &'static str,
 }
 
-const BUNDLED_SPACE_CATALOG: &[BundledSpaceSpec] = &[BundledSpaceSpec {
-    id: "build",
-    version: "0.4.0",
-    description: "Project folders, per-session branches and a Main-led build team.",
-    source: "builtin:build",
-}];
+const BUNDLED_SPACE_CATALOG: &[BundledSpaceSpec] = &[
+    BundledSpaceSpec {
+        id: "build",
+        version: "0.4.0",
+        description: "Project folders, per-session branches and a Main-led build team.",
+        source: "builtin:build",
+    },
+    BundledSpaceSpec {
+        id: "research",
+        version: "0.1.0",
+        description: "Experiment projects, one branch per experiment, and the runs, metrics and papers the team records.",
+        source: "builtin:research",
+    },
+];
+
+/// Writes the bundled `research` package files into `dir`. Existing migration files are left as
+/// they are so recorded checksums stay intact; the manifest and skills are refreshed.
+fn write_research_package(dir: &Path) -> Result<()> {
+    let migrations_dir = dir.join("migrations");
+    fs::create_dir_all(&migrations_dir)?;
+    for (name, sql) in RESEARCH_MIGRATIONS {
+        let path = migrations_dir.join(name);
+        if !path.exists() {
+            fs::write(&path, sql)?;
+        }
+    }
+    for (name, body) in RESEARCH_SKILLS {
+        let skill_dir = dir.join("skills").join(name);
+        fs::create_dir_all(&skill_dir)?;
+        let path = skill_dir.join("SKILL.md");
+        if fs::read_to_string(&path).ok().as_deref() != Some(*body) {
+            fs::write(&path, body)?;
+        }
+    }
+    let manifest_path = dir.join(MANIFEST_FILE);
+    if fs::read_to_string(&manifest_path).ok().as_deref() != Some(RESEARCH_SPACE_TOML) {
+        fs::write(&manifest_path, RESEARCH_SPACE_TOML)?;
+    }
+    Ok(())
+}
 
 /// Built-in Space packages bundled in the binary for optional one-click installation.
 pub fn bundled_space_catalog() -> &'static [BundledSpaceSpec] {
@@ -405,6 +449,14 @@ pub fn load_package(dir: &Path) -> Result<FolderSpace> {
 /// already-installed bundled Space package directory without touching existing migration files so
 /// `space_migrations` SHA-256 checksums stay intact.
 pub fn sync_bundled_space_packages(spaces_dir: &Path) -> Result<()> {
+    let research_dir = spaces_dir.join("research");
+    if research_dir.exists() {
+        let meta = fs::symlink_metadata(&research_dir)?;
+        if !meta.file_type().is_symlink() && meta.is_dir() {
+            write_research_package(&research_dir)?;
+        }
+    }
+
     let build_dir = spaces_dir.join("build");
     if !build_dir.exists() {
         return Ok(());
@@ -510,6 +562,8 @@ pub async fn install_package_from_source(
                 .join("SKILL.md"),
             BUILD_WORKFLOW_SKILL,
         )?;
+    } else if source == "builtin:research" {
+        write_research_package(&staged_pkg)?;
     } else if is_remote_git_url(source) {
         let output = Command::new("git")
             .env("GIT_TERMINAL_PROMPT", "0")

@@ -452,3 +452,200 @@ async fn builtin_build_space_installs_enforces_skill_screens_and_rejects_routes_
         .await;
     assert_eq!(status, StatusCode::OK, "{uninst}");
 }
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .expect("git");
+    assert!(out.status.success(), "git {args:?}: {out:?}");
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+}
+
+#[tokio::test]
+async fn builtin_research_space_branches_experiments_and_records_runs_and_papers() {
+    let home = tempfile::tempdir().unwrap();
+    let repo_dir = tempfile::tempdir().unwrap();
+    let repo = repo_dir.path();
+    git(repo, &["init", "-q", "-b", "main"]);
+    git(
+        repo,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "init",
+        ],
+    );
+    let (api, _state) = start_with_spaces(home.path(), Vec::new()).await;
+
+    let (status, off) = api
+        .call(Method::GET, "/api/spaces/research/projects", None)
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{off}");
+
+    let (status, installed) = api
+        .call(
+            Method::POST,
+            "/api/spaces/install",
+            Some(json!({ "source": "builtin:research" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{installed}");
+    assert_eq!(installed["enabled"], true);
+    assert_eq!(installed["screens"][0]["route"], "/spaces/research");
+
+    let (status, refused) = api
+        .call(
+            Method::POST,
+            "/api/spaces/research/projects",
+            Some(json!({ "path": home.path() })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+
+    let (status, project) = api
+        .call(
+            Method::POST,
+            "/api/spaces/research/projects",
+            Some(json!({ "path": repo.to_str().unwrap(), "name": "Oversight" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{project}");
+    assert_eq!(project["primaryMetric"], "success");
+    let project_id = project["id"].as_str().unwrap();
+
+    let create = |title: &str, parent: Option<&str>| {
+        json!({ "projectId": project_id, "title": title, "parentId": parent,
+                "hypothesis": "Asking first helps", "command": "uv run eval.py" })
+    };
+    let (status, base) = api
+        .call(
+            Method::POST,
+            "/api/spaces/research/experiments",
+            Some(create("Baseline", None)),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{base}");
+    assert_eq!(base["branchName"], "orx/baseline");
+    assert_eq!(base["baseBranch"], "main");
+    assert_eq!(base["status"], "planned");
+    let (status, child) = api
+        .call(
+            Method::POST,
+            "/api/spaces/research/experiments",
+            Some(create("Ask first", base["id"].as_str())),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{child}");
+    assert_eq!(child["branchName"], "orx/ask-first");
+    assert_eq!(child["baseBranch"], "orx/baseline");
+    // Branches are created without a checkout: the working tree stays on main.
+    assert_eq!(git(repo, &["rev-parse", "--abbrev-ref", "HEAD"]), "main");
+    assert!(git(repo, &["branch", "--list", "orx/*"]).contains("orx/ask-first"));
+
+    let child_id = child["id"].as_str().unwrap();
+    let (status, run) = api
+        .call(
+            Method::POST,
+            &format!("/api/spaces/research/experiments/{child_id}/runs"),
+            Some(json!({ "backend": "Modal", "sessionsTotal": 40,
+                         "metrics": { "success": 70.0 }, "series": [60.0, 70.0] })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{run}");
+    assert_eq!(run["label"], "r-0001");
+    assert_eq!(run["backend"], "modal");
+    assert_eq!(run["status"], "running");
+    let (status, bad) = api
+        .call(
+            Method::POST,
+            &format!("/api/spaces/research/experiments/{child_id}/runs"),
+            Some(json!({ "status": "exploded" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}");
+
+    let project_view = api
+        .get(&format!("/api/spaces/research/projects/{project_id}"))
+        .await;
+    assert_eq!(project_view["project"]["experimentCount"], 2);
+    assert_eq!(project_view["project"]["liveRunCount"], 1);
+
+    let (status, done) = api
+        .call(
+            Method::PATCH,
+            &format!("/api/spaces/research/runs/{}", run["id"].as_str().unwrap()),
+            Some(json!({ "status": "done", "sessionsDone": 40, "metrics": { "success": 75.1 } })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    assert!(done["finishedAt"].is_string());
+
+    let (status, bad_paper) = api
+        .call(
+            Method::POST,
+            &format!("/api/spaces/research/projects/{project_id}/papers"),
+            Some(json!({ "title": "Agents", "url": "javascript:alert(1)" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{bad_paper}");
+    let (status, paper) = api
+        .call(
+            Method::POST,
+            &format!("/api/spaces/research/projects/{project_id}/papers"),
+            Some(
+                json!({ "title": "Agents that learn", "source": "arXiv 2026",
+                         "url": "https://arxiv.org/abs/1", "quote": "Ask first.",
+                         "experimentId": child_id }),
+            ),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{paper}");
+
+    let detail = api
+        .get(&format!("/api/spaces/research/experiments/{child_id}"))
+        .await;
+    assert_eq!(detail["experiment"]["metrics"]["success"], 75.1);
+    assert_eq!(detail["parent"]["id"], base["id"]);
+    assert_eq!(detail["runs"][0]["series"], json!([60.0, 70.0]));
+    assert_eq!(detail["papers"][0]["title"], "Agents that learn");
+
+    let (status, updated) = api
+        .call(
+            Method::PATCH,
+            &format!(
+                "/api/spaces/research/experiments/{}",
+                base["id"].as_str().unwrap()
+            ),
+            Some(json!({ "status": "frozen" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    assert_eq!(updated["status"], "frozen");
+
+    let (status, deleted) = api
+        .call(
+            Method::DELETE,
+            &format!("/api/spaces/research/experiments/{child_id}"),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{deleted}");
+    let (status, _) = api
+        .call(
+            Method::DELETE,
+            &format!("/api/spaces/research/projects/{project_id}"),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(repo.join(".git").exists());
+}

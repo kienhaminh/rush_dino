@@ -419,6 +419,39 @@ api_routes! {
     "/api/spaces/build/sessions/:id/messages" {
         POST routes::build_space::send_session_message => "Send or steer an operator prompt inside a Build Session",
     }
+    "/api/spaces/research/projects" {
+        GET routes::research_space::list_projects => Agent "List Research projects",
+        POST routes::research_space::create_project => "Add a local folder as a Research project",
+    }
+    "/api/spaces/research/projects/:id" {
+        GET routes::research_space::get_project => Agent "Get a Research project with its experiments, runs, and papers",
+        PATCH routes::research_space::update_project => "Rename a Research project or change its primary metric",
+        DELETE routes::research_space::delete_project => "Remove a Research project without touching its folder",
+    }
+    "/api/spaces/research/projects/:id/papers" {
+        POST routes::research_space::create_paper => Agent "Record a paper for a Research project",
+    }
+    "/api/spaces/research/papers/:id" {
+        DELETE routes::research_space::delete_paper => "Remove a recorded Research paper",
+    }
+    "/api/spaces/research/experiments" {
+        GET routes::research_space::list_experiments => Agent "List Research experiments",
+        POST routes::research_space::create_experiment => "Create a Research experiment with its branch and conversation",
+    }
+    "/api/spaces/research/experiments/:id" {
+        GET routes::research_space::get_experiment => Agent "Get a Research experiment with runs, papers, and team messages",
+        PATCH routes::research_space::update_experiment => Agent "Update a Research experiment's status, hypothesis, command, or summary",
+        DELETE routes::research_space::delete_experiment => "Delete a Research experiment",
+    }
+    "/api/spaces/research/experiments/:id/messages" {
+        POST routes::research_space::send_experiment_message => "Send or steer an operator prompt inside a Research experiment",
+    }
+    "/api/spaces/research/experiments/:id/runs" {
+        POST routes::research_space::create_run => Agent "Record a run of a Research experiment",
+    }
+    "/api/spaces/research/runs/:id" {
+        PATCH routes::research_space::update_run => Agent "Update a recorded Research run",
+    }
     "/api/spaces/build/bootstrap-team" {
         POST routes::build_space::bootstrap_team => "Create starter Architect, Builder, and Reviewer bots in SQLite",
     }

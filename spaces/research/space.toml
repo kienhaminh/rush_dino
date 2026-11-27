@@ -1,0 +1,89 @@
+id = "research"
+version = "0.1.0"
+description = "Experiment projects, one branch per experiment, and the runs, metrics and papers the team records."
+
+[[screens]]
+id = "research-home"
+label = "Research"
+route = "/spaces/research"
+icon = "search"
+
+[[queries]]
+name = "research_list_projects"
+description = "List Research projects (read-only)."
+sql = "SELECT id, name, path, default_branch, primary_metric, created_at, updated_at FROM research_projects ORDER BY updated_at DESC, id ASC LIMIT COALESCE(?1, 50)"
+
+[[queries.params]]
+name = "limit"
+description = "Maximum number of projects to return (default 50)"
+kind = "integer"
+required = false
+
+[[queries]]
+name = "research_list_experiments"
+description = "List Research experiments, optionally filtered by project_id or status (read-only)."
+sql = "SELECT id, project_id, parent_id, title, hypothesis, command, base_branch, branch_name, mission_id, status, summary, created_at, updated_at FROM research_experiments WHERE (?1 IS NULL OR project_id = ?1) AND (?2 IS NULL OR status = ?2) ORDER BY created_at ASC, id ASC LIMIT COALESCE(?3, 100)"
+
+[[queries.params]]
+name = "project_id"
+description = "Filter by project id"
+kind = "string"
+required = false
+
+[[queries.params]]
+name = "status"
+description = "Filter by experiment status"
+kind = "string"
+required = false
+
+[[queries.params]]
+name = "limit"
+description = "Maximum number of experiments to return (default 100)"
+kind = "integer"
+required = false
+
+[[queries]]
+name = "research_list_runs"
+description = "List runs recorded for Research experiments, optionally filtered by experiment_id or status; metrics and series are JSON (read-only)."
+sql = "SELECT id, experiment_id, label, backend, status, sessions_done, sessions_total, metrics, series, created_at, updated_at, finished_at FROM research_runs WHERE (?1 IS NULL OR experiment_id = ?1) AND (?2 IS NULL OR status = ?2) ORDER BY created_at DESC, id ASC LIMIT COALESCE(?3, 50)"
+
+[[queries.params]]
+name = "experiment_id"
+description = "Filter by experiment id"
+kind = "string"
+required = false
+
+[[queries.params]]
+name = "status"
+description = "Filter by run status"
+kind = "string"
+required = false
+
+[[queries.params]]
+name = "limit"
+description = "Maximum number of runs to return (default 50)"
+kind = "integer"
+required = false
+
+[[queries]]
+name = "research_list_papers"
+description = "List papers recorded for a Research project or experiment (read-only)."
+sql = "SELECT id, project_id, experiment_id, title, source, url, quote, created_at FROM research_papers WHERE (?1 IS NULL OR project_id = ?1) AND (?2 IS NULL OR experiment_id = ?2) ORDER BY created_at DESC, id ASC LIMIT COALESCE(?3, 50)"
+
+[[queries.params]]
+name = "project_id"
+description = "Filter by project id"
+kind = "string"
+required = false
+
+[[queries.params]]
+name = "experiment_id"
+description = "Filter by experiment id"
+kind = "string"
+required = false
+
+[[queries.params]]
+name = "limit"
+description = "Maximum number of papers to return (default 50)"
+kind = "integer"
+required = false

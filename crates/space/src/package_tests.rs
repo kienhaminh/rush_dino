@@ -141,7 +141,6 @@ sql = "DELETE FROM badsql_items"
 #[tokio::test]
 async fn installs_bundled_build_space_from_catalog_source() {
     let catalog = crate::bundled_space_catalog();
-    assert_eq!(catalog.len(), 1);
     assert_eq!(catalog[0].id, "build");
     assert_eq!(catalog[0].source, "builtin:build");
     assert_eq!(catalog[0].version, "0.4.0");
@@ -158,6 +157,70 @@ async fn installs_bundled_build_space_from_catalog_source() {
     assert_eq!(pkg.screens().len(), 1);
     assert_eq!(pkg.screens()[0].route, "/spaces/build");
     assert!(pkg_dir.ends_with("build"));
+}
+
+#[tokio::test]
+async fn installs_bundled_research_space_and_its_queries_read_its_tables() {
+    let entry = crate::bundled_space_catalog()
+        .iter()
+        .find(|spec| spec.id == "research")
+        .expect("research in catalog");
+    assert_eq!(entry.source, "builtin:research");
+
+    let spaces_dir = tempfile::tempdir().unwrap();
+    let db_dir = tempfile::tempdir().unwrap();
+    let (pkg, pkg_dir) = install_package_from_source("builtin:research", spaces_dir.path())
+        .await
+        .expect("install builtin:research");
+    assert_eq!(pkg.id(), "research");
+    assert_eq!(pkg.version(), Some(entry.version));
+    assert_eq!(pkg.skills()[0].name, "research-workflow");
+    assert_eq!(pkg.screens()[0].route, "/spaces/research");
+    assert!(pkg_dir.ends_with("research"));
+
+    let db_path = db_dir.path().join("data.db");
+    let pool = db::open_and_migrate(&db_path).await.unwrap();
+    let ledger = SpaceLedger::new(
+        pool.clone(),
+        &db_path,
+        load_packages_from_dir(spaces_dir.path()).unwrap(),
+    )
+    .await
+    .unwrap();
+    ledger.install("research").await.unwrap();
+    sqlx::raw_sql(
+        "INSERT INTO research_projects (id, name, path) VALUES ('p', 'Oversight', '/x');
+         INSERT INTO research_experiments (id, project_id, title, conversation_id, mission_id)
+         VALUES ('base', 'p', 'Baseline', 'c1', 'm1');
+         INSERT INTO research_experiments (id, project_id, parent_id, title, conversation_id, mission_id)
+         VALUES ('child', 'p', 'base', 'Ask first', 'c2', 'm2');
+         INSERT INTO research_runs (id, experiment_id, label, metrics)
+         VALUES ('r', 'child', 'r-1', '{\"success\":75.1}');",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    crate::sync_bundled_space_packages(spaces_dir.path()).unwrap();
+    let space = load_package(&pkg_dir).unwrap();
+    let tools = space.main_tools(ledger.reader().await.unwrap());
+    let query = |name| tools.iter().find(|tool| tool.name() == name).unwrap();
+    let experiments: Value = serde_json::from_str(
+        &query("research_list_experiments")
+            .execute(json!({ "project_id": "p" }))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(experiments["rows"][1]["parent_id"], "base");
+    let runs: Value = serde_json::from_str(
+        &query("research_list_runs")
+            .execute(json!({ "experiment_id": "child" }))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(runs["rows"][0]["label"], "r-1");
 }
 
 #[tokio::test]
