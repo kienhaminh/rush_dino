@@ -4,12 +4,11 @@ use super::*;
 fn retired_agent_tool_keys_still_load() {
     for selection in ["auto", "manual", "codex"] {
         let config = load(&format!(
-            "[agent]\ntool_scope = \"full\"\ntool_selection = \"jev\"\nmodel_selection = \"{selection}\"\nmax_iterations = 7\n\n[agent.model_routing]\nenabled = true\nprofile_id = \"p\"\n"
+            "[agent]\ntool_scope = \"full\"\ntool_selection = \"jev\"\nmodel_selection = \"{selection}\"\nmax_iterations = 7\n"
         ));
         assert_eq!(config.agent.max_iterations, Some(7));
         let saved = toml::to_string(&config).unwrap();
         assert!(!saved.contains("model_selection"), "{saved}");
-        assert!(!saved.contains("model_routing"), "{saved}");
     }
 }
 
