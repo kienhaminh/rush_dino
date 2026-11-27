@@ -40,6 +40,8 @@ export interface BuildSession {
   repoPath: string;
   baseBranch: string;
   branchName?: string | null;
+  /** The session's own git worktree inside its project; absent when it works in place. */
+  worktreePath?: string | null;
   conversationId: string;
   missionId: string;
   status: BuildSessionStatus;
@@ -49,6 +51,12 @@ export interface BuildSession {
   activeRunState?: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface BuildSessionDisk {
+  sessionId: string;
+  worktreePath?: string | null;
+  bytes: number;
 }
 
 export interface BuildAgentMessage {
@@ -315,6 +323,10 @@ export const buildApi = {
       method: "POST",
       body: input,
     });
+  },
+
+  sessionDisk(id: string): Promise<BuildSessionDisk> {
+    return request(`/api/spaces/build/sessions/${segment(id)}/disk`);
   },
 
   deleteSession(id: string): Promise<{ deleted: boolean; id: string }> {

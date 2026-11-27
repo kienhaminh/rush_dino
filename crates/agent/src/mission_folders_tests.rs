@@ -53,6 +53,20 @@ async fn a_pinned_mission_resolves_its_folder_until_unpinned_or_gone() {
         Some(folder.canonicalize().unwrap())
     );
 
+    #[cfg(unix)]
+    {
+        let elsewhere = root.path().join("elsewhere");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        std::fs::rename(&folder, root.path().join("moved")).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &folder).unwrap();
+        assert!(
+            folder_for(&pool, Some("m1")).await.is_err(),
+            "a folder swapped for a link fails instead of fencing where the link leads"
+        );
+        std::fs::remove_file(&folder).unwrap();
+        std::fs::rename(root.path().join("moved"), &folder).unwrap();
+    }
+
     std::fs::remove_dir_all(&folder).unwrap();
     assert!(
         folder_for(&pool, Some("m1")).await.is_err(),
@@ -71,4 +85,27 @@ fn build_turns_get_more_tool_rounds_but_never_fewer() {
     assert_eq!(iteration_limit(false, 25), 25);
     assert_eq!(iteration_limit(true, 25), BUILD_MAX_ITERATIONS);
     assert_eq!(iteration_limit(true, 400), 400);
+}
+
+#[tokio::test]
+async fn a_folder_is_pinned_over_by_a_live_mission_on_it_or_above_it() {
+    let pool = SqlitePool::connect(":memory:").await.unwrap();
+    rushdino_common::db::run_migrations(&pool).await.unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let project = root.path().join("project");
+    let worktree = project.join(".rushdino/worktrees/s-1");
+    std::fs::create_dir_all(&worktree).unwrap();
+    let project = project.canonicalize().unwrap();
+
+    pin(&pool, "inside", &worktree).await.unwrap();
+    assert!(
+        !pinned_over(&pool, &project).await.unwrap(),
+        "a working copy inside the project cannot write the project's .git"
+    );
+    pin(&pool, "in-place", &project).await.unwrap();
+    assert!(pinned_over(&pool, &project).await.unwrap());
+    retire(&pool, "in-place").await.unwrap();
+    assert!(!pinned_over(&pool, &project).await.unwrap());
+    pin(&pool, "above", root.path()).await.unwrap();
+    assert!(pinned_over(&pool, &project).await.unwrap());
 }

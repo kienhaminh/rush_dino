@@ -116,6 +116,15 @@ impl SystemBroker for LocalSystemBroker {
                 request.workspace.display()
             ))
         })?;
+        // A pinned Build folder is stored canonical; one that now resolves elsewhere was swapped
+        // for a link by a command, and the fence must not follow it.
+        if request.workspace_fenced && workspace != request.workspace {
+            return Err(AppError::Validation(format!(
+                "this session's folder `{}` now leads to `{}`; its work stops here",
+                request.workspace.display(),
+                workspace.display()
+            )));
+        }
         let cwd = resolve_cwd(request.host_cwd.as_deref(), &workspace)?;
         let full_access =
             request.permission_policy == rushdino_agent::caller::PermissionPolicy::FullAccess;

@@ -167,9 +167,30 @@ async fn the_inspector_reads_the_session_branch_changes_from_git() {
         .unwrap()
         .starts_with("build/edit-a-"));
 
-    // Only commits on the branch count; an uncommitted edit does not.
-    std::fs::write(repo.join("a.txt"), "one\n2\nthree\n").unwrap();
-    git(&["commit", "--quiet", "-am", "edit"]);
+    // Only commits on the branch count, made in the session's own working copy; an uncommitted
+    // edit does not.
+    let worktree = std::path::PathBuf::from(session["worktreePath"].as_str().unwrap());
+    std::fs::write(worktree.join("a.txt"), "one\n2\nthree\n").unwrap();
+    let in_worktree = std::process::Command::new("git")
+        .args([
+            "-c",
+            "user.email=a@b",
+            "-c",
+            "user.name=a",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .arg("-C")
+        .arg(&worktree)
+        .args(["commit", "--quiet", "-am", "edit"])
+        .output()
+        .unwrap();
+    assert!(
+        in_worktree.status.success(),
+        "{}",
+        String::from_utf8_lossy(&in_worktree.stderr)
+    );
+    std::fs::write(worktree.join("draft.txt"), "wip").unwrap();
     std::fs::write(repo.join("draft.txt"), "wip").unwrap();
 
     let id = session["id"].as_str().unwrap();
@@ -200,7 +221,9 @@ async fn the_inspector_reads_the_session_branch_changes_from_git() {
     let file = api
         .get(&format!("/api/spaces/build/sessions/{id}/file?path=a.txt"))
         .await;
-    assert_eq!(file["content"], "one\n2\nthree\n");
+    // The file view still reads the project's own checkout; the side panel moves to the
+    // session's working copy separately.
+    assert_eq!(file["content"], "one\ntwo\n");
     let diff = api
         .get(&format!("/api/spaces/build/sessions/{id}/diff?path=a.txt"))
         .await;

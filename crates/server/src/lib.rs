@@ -5,6 +5,7 @@ mod background_workers;
 pub mod build_git_status;
 pub mod build_project_files;
 pub mod build_project_source;
+pub mod build_worktrees;
 #[cfg(target_os = "macos")]
 mod codex_app_server;
 mod codex_dictation;

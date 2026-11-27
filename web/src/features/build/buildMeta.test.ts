@@ -1,5 +1,10 @@
 import { expect, test } from "bun:test";
-import { clockTime, operatorText, sessionTitleFromPrompt } from "./buildMeta";
+import {
+  clockTime,
+  diskSize,
+  operatorText,
+  sessionTitleFromPrompt,
+} from "./buildMeta";
 
 test("clockTime shows the time today and adds the day otherwise", () => {
   const now = new Date(2026, 10, 27, 15, 0);
@@ -24,4 +29,11 @@ test("operatorText drops only the leading Build Session header", () => {
   expect(operatorText("Fix [Build Session: x]\n\nlogin")).toBe(
     "Fix [Build Session: x]\n\nlogin",
   );
+});
+
+test("diskSize reads as a short size", () => {
+  expect(diskSize(0)).toBe("0 B");
+  expect(diskSize(512)).toBe("512 B");
+  expect(diskSize(3.4 * 1024 * 1024)).toBe("3.4 MB");
+  expect(diskSize(12 * 1024 ** 3)).toBe("12 GB");
 });

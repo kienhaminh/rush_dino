@@ -138,3 +138,16 @@ export function sessionBotCount(
 export function operatorText(content: string): string {
   return content.replace(/^\[Build Session: [^\]\n]*\]\n\n/, "");
 }
+
+/** Bytes on disk as a short size: `512 B`, `3.4 MB`, `12 GB`. */
+export function diskSize(bytes: number): string {
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let value = Math.max(0, bytes);
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  const digits = unit === 0 || value >= 10 ? 0 : 1;
+  return `${value.toFixed(digits)} ${units[unit]}`;
+}

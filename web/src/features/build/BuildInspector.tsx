@@ -16,6 +16,7 @@ import { BuildGitSections } from "./BuildGitSections";
 import {
   botName,
   clockTime,
+  diskSize,
   repoNameFromPath,
   sessionBotCount,
 } from "./buildMeta";
@@ -35,6 +36,33 @@ const countKey: Record<
   blocked: "blocked",
   done: "done",
 };
+
+/** The session's own worktree and what it takes on disk, measured when shown. */
+function WorktreeSection({ session }: { session: BuildSession }) {
+  const disk = useQuery({
+    queryKey: ["build", "session-disk", session.id],
+    queryFn: () => buildApi.sessionDisk(session.id),
+    staleTime: 60_000,
+  });
+  return (
+    <InspectorSection label="Worktree">
+      <Row>
+        <span
+          className="min-w-0 flex-1 truncate font-mono text-xs text-foreground"
+          title={session.worktreePath ?? undefined}
+        >
+          {session.worktreePath}
+        </span>
+      </Row>
+      <Row>
+        <span className="flex-1 text-muted-foreground">On disk</span>
+        <span className="font-mono text-xs text-foreground">
+          {disk.data ? diskSize(disk.data.bytes) : disk.isError ? "—" : "…"}
+        </span>
+      </Row>
+    </InspectorSection>
+  );
+}
 
 /** How often the inspector rereads git and `gh` while it is open. */
 const GIT_REFRESH_MS = 30_000;
@@ -99,6 +127,8 @@ export function BuildInspector({
           onOpenDiff={onOpenDiff}
         />
       ) : null}
+
+      {session?.worktreePath ? <WorktreeSection session={session} /> : null}
 
       <InspectorSection
         label="Session Tasks"

@@ -407,6 +407,9 @@ api_routes! {
         PATCH routes::build_space::update_repo => "Rename a Build project",
         DELETE routes::build_space::delete_repo => "Remove a tracked repository from Space Build",
     }
+    "/api/spaces/build/repos/:id/disk" {
+        GET routes::build_space::repo_disk => Agent "Measure a Build project's session worktrees on disk",
+    }
     "/api/spaces/build/sessions" {
         GET routes::build_space::list_sessions => Agent "List Build Sessions",
         POST routes::build_space::create_session => "Create a Build Session with branch and conversation",
@@ -427,6 +430,9 @@ api_routes! {
     }
     "/api/spaces/build/sessions/:id/diff" {
         GET routes::build_space::get_session_diff => "Read one file's diff on a Build Session branch",
+    }
+    "/api/spaces/build/sessions/:id/disk" {
+        GET routes::build_space::session_disk => Agent "Measure a Build Session's worktree on disk",
     }
     "/api/spaces/build/sessions/:id/messages" {
         POST routes::build_space::send_session_message => "Send or steer an operator prompt inside a Build Session",

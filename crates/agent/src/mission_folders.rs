@@ -56,6 +56,19 @@ pub async fn retire(pool: &SqlitePool, mission_id: &str) -> Result<()> {
     Ok(())
 }
 
+/// Whether a live mission is pinned to `folder` (canonical) or to a folder above it, so its turns
+/// may write `folder`'s files and its `.git`. A Build working copy inside such a folder is not
+/// safe for the server to fetch from or remove.
+pub async fn pinned_over(pool: &SqlitePool, folder: &Path) -> Result<bool> {
+    let pinned: Vec<String> =
+        sqlx::query_scalar("SELECT folder FROM mission_folders WHERE folder <> ''")
+            .fetch_all(pool)
+            .await?;
+    Ok(pinned
+        .iter()
+        .any(|pinned| folder.starts_with(Path::new(pinned))))
+}
+
 /// The folder `mission_id` is pinned to, if any. A pinned folder that no longer exists fails, so
 /// the turn stops instead of running unfenced.
 pub async fn folder_for(pool: &SqlitePool, mission_id: Option<&str>) -> Result<Option<PathBuf>> {
@@ -80,6 +93,14 @@ pub async fn folder_for(pool: &SqlitePool, mission_id: Option<&str>) -> Result<O
             "this session's project folder `{folder}` is not available: {error}"
         ))
     })?;
+    // The folder was stored canonical. A turn can replace it, or a folder above it that it may
+    // write, with a link elsewhere; following that link would move the fence there.
+    if canonical != Path::new(&folder) {
+        return Err(AppError::Validation(format!(
+            "this session's project folder `{folder}` now leads to `{}`; its work stops here",
+            canonical.display()
+        )));
+    }
     Ok(Some(canonical))
 }
 
