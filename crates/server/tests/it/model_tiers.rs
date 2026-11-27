@@ -288,7 +288,7 @@ async fn queued_assignment_uses_the_originating_main_profile() {
             token.secret(),
             reqwest::Method::POST,
             "/api/agents/profile-worker/assign",
-            json!({"message": marker, "modelTier": "balanced"}),
+            json!({"message": marker}),
         )
         .await;
     assert!(status.is_success(), "{assigned}");

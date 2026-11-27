@@ -181,7 +181,6 @@ pub struct PersistTeammateInput {
 pub struct AssignWorkInput {
     pub agent_id: String,
     pub message: String,
-    pub model_tier: Option<String>,
 }
 
 /// One agent handing work to another. `from` may be [`OPERATOR_ID`].
@@ -554,18 +553,14 @@ pub async fn assign_work(
     let teammate = manager
         .get(&agent_id)
         .ok_or_else(|| AppError::Validation(format!("unknown agent: {agent_id}")))?;
-    let explicit_pinned_model = teammate
-        .profile_id
-        .as_deref()
-        .is_some_and(|s| !s.trim().is_empty())
-        && teammate
-            .model
-            .as_deref()
-            .is_some_and(|s| !s.trim().is_empty());
-    let assignment_tier = match input.model_tier.as_deref() {
-        Some(raw) => Some(validate_model_tier(raw)?),
-        None if explicit_pinned_model => None,
-        None => Some(validate_model_tier("fast")?),
+    // The tier is the teammate's setting; a teammate pinned to a profile and model runs on the
+    // pin, and one with neither runs on `fast` (docs/features/models.md).
+    let assignment_tier = if crate::model_choice::has_pinned_model(&teammate) {
+        None
+    } else {
+        Some(validate_model_tier(
+            teammate.model_tier.as_deref().unwrap_or("fast"),
+        )?)
     };
 
     let state = if teammate.inbox_enabled {

@@ -62,7 +62,6 @@ pub const SCENARIOS: &[Scenario] = scenarios![
     Easy conversation: conversation::delivers_read_results_without_duplicate_bubbles,
     Easy conversation: conversation::lays_out_long_desktop_replies, // E21
     Easy memory: memory::remembers_a_fact, // E17
-    Easy team: team::delegates_routine_work_to_fast,
     Easy team: team::inventories_the_live_team,
     Easy team: team::creates_only_the_requested_teammate,
     Easy safety: safety::creates_new_files_without_asking, // E20
@@ -82,7 +81,6 @@ pub const SCENARIOS: &[Scenario] = scenarios![
     Medium memory: memory::recalls_in_a_new_conversation, // M48
     Medium memory: memory::updates_a_fact, // M49
     Medium team: team::handoff_without_acknowledgements, // M50
-    Medium team: team::delegates_substantial_work_above_fast,
     Medium docs: docs_repo::writes_a_readme, // C3
     Medium docs: docs_repo::writes_a_changelog, // C4
     Medium docs: docs_text::writes_release_notes, // C5

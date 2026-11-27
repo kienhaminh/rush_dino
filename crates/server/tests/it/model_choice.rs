@@ -253,9 +253,8 @@ async fn assignments_select_worker_model_and_trace_while_ordinary_inbox_keeps_ag
     .expect("open database");
     let mut evidence = Vec::new();
     for (message, tier, expected) in [
-        ("assignment fast default", None, MAIN_MODEL),
-        ("assignment balanced explicit", Some("balanced"), MAIN_MODEL),
-        ("ordinary inbox message", None, "gpt-4.1"),
+        ("assignment fast default", "fast", MAIN_MODEL),
+        ("ordinary inbox message", "", "gpt-4.1"),
     ] {
         if message.starts_with("assignment") {
             let (status, assigned) = instance
@@ -264,7 +263,7 @@ async fn assignments_select_worker_model_and_trace_while_ordinary_inbox_keeps_ag
                 .call(
                     Method::POST,
                     "/api/agents/routing-worker/assign",
-                    Some(json!({"message": message, "modelTier": tier})),
+                    Some(json!({"message": message})),
                 )
                 .await;
             assert!(status.is_success(), "{assigned}");
@@ -274,7 +273,7 @@ async fn assignments_select_worker_model_and_trace_while_ordinary_inbox_keeps_ag
                     .fetch_one(&pool)
                     .await
                     .expect("stored assignment tier");
-            assert_eq!(stored_tier.as_deref(), Some(tier.unwrap_or("fast")));
+            assert_eq!(stored_tier.as_deref(), Some(tier));
         } else {
             let (status, sent) = instance.server.api.call(Method::POST, "/api/agent-tools/inbox", Some(json!({"args": {"action": "send", "to": "routing-worker", "content": message}}))).await;
             assert!(status.is_success(), "{sent}");

@@ -19,7 +19,7 @@ RushDino itself is driven through the `rushdino` CLI in `bash`; read the result 
 | --- | --- |
 | Simple, answerable now | Do it yourself with your own tools. |
 | Specialist or multi-bot work | Call `message_agent` (`to`, `content`, `kind`, `expected_proof`, `boundaries`). Bots wake automatically and reply back. |
-| Quick enqueue via CLI | `rushdino agent assign <id> --message "<task>" [--model-tier fast\|balanced\|deep]`. |
+| Quick enqueue via CLI | `rushdino agent assign <id> --message "<task>"`. |
 
 ## Pick a bot by rules and contract
 
@@ -30,7 +30,7 @@ For each `message_agent` call:
 - **Pass `expected_proof`**: tell the recipient what concrete evidence proves the work (file paths, diffs, test results, quoted sources with URLs).
 - **Pass `boundaries`**: state task-specific rules, anti-jobs, or scope limits when dividing responsibilities between bots.
 - **Pass `oversight_override` only to tighten**: e.g. raise a `hand_over` bot to `review` or `approve` for sensitive work; loosening is refused.
-- **Pass `model_tier` (optional)**: `fast` (default), `balanced`, or `deep`.
+- **Do not pick a model**: each bot runs on the model and tier set in its own settings.
 
 ## Verify proof and answer as one voice
 

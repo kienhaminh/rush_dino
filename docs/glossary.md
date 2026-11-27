@@ -53,7 +53,7 @@ An area a teammate may change: its workspace, or the temporary directories share
 One linked chain of inter-agent messages (`mission_id`) started from a turn, carrying the originating chat, verified operator task provenance, and a bounded hop count (`max_mission_hops`).
 
 **Model tier**:
-A capability level (`fast`, `balanced`, `deep`) the sending bot selects for teammate work. See [Teammate model tiers](features/models.md#teammate-model-tiers).
+A capability level (`fast`, `balanced`, `deep`) set in a bot's or loop's settings. See [Teammate model tiers](features/models.md#teammate-model-tiers).
 _Avoid_: Model level, model size
 
 **Model selection**:
