@@ -792,6 +792,22 @@ pub async fn get_session(
     })))
 }
 
+/// The session branch's changes, pull request, checks and reviews, read from git and `gh`.
+pub async fn get_session_git(
+    AxumPath(id): AxumPath<String>,
+    State(state): State<AppState>,
+) -> Result<Json<crate::build_git_status::GitStatus>> {
+    require_build_enabled(&state)?;
+    let session = load_session_row(&state, &id).await?;
+    let status = crate::build_git_status::read(
+        Path::new(&session.repo_path),
+        &session.base_branch,
+        session.branch_name.as_deref(),
+    )
+    .await;
+    Ok(Json(status))
+}
+
 pub async fn update_session(
     AxumPath(id): AxumPath<String>,
     State(state): State<AppState>,

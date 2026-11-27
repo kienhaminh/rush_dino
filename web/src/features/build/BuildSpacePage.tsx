@@ -512,6 +512,7 @@ function BuildWorkspace({
     <BuildInspector
       session={activeSession}
       tasks={sessionDetailQuery.data?.tasks ?? []}
+      teamMessages={sessionDetailQuery.data?.teamMessages ?? []}
       agentsById={agentsById}
     >
       <ProjectSettingsPanel
@@ -528,7 +529,7 @@ function BuildWorkspace({
   );
 
   return (
-    <div className="grid h-full min-h-0 grid-cols-1 lg:grid-cols-[17rem_minmax(0,1fr)_20rem]">
+    <div className="grid h-full min-h-0 grid-cols-1 lg:grid-cols-[17rem_minmax(0,1fr)_300px]">
       {compact ? (
         <>
           <Sheet open={sessionsOpen} onOpenChange={setSessionsOpen}>

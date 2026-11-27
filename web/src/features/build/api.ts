@@ -71,6 +71,72 @@ export interface BuildSessionDetail {
   teamMessages: BuildAgentMessage[];
 }
 
+/** Why the inspector has no changes or pull request to show. */
+export type BuildGitUnavailableReason =
+  | "no_branch"
+  | "invalid_branch"
+  | "no_folder"
+  | "git_missing"
+  | "git_failed"
+  | "no_github_remote"
+  | "gh_missing"
+  | "gh_signed_out"
+  | "gh_failed";
+
+export interface BuildFileChange {
+  path: string;
+  /** `null` for a binary file. */
+  added: number | null;
+  deleted: number | null;
+}
+
+export type BuildChangesStatus =
+  | { state: "unavailable"; reason: BuildGitUnavailableReason }
+  | { state: "ready"; files: BuildFileChange[]; totalFiles: number };
+
+export type BuildCheckResult =
+  "passed" | "failed" | "pending" | "skipped" | "neutral" | "cancelled";
+
+export interface BuildCheck {
+  name: string;
+  workflow?: string | null;
+  result: BuildCheckResult;
+  url?: string | null;
+  startedAt?: string | null;
+  completedAt?: string | null;
+}
+
+export interface BuildReview {
+  author: string;
+  state: "approved" | "changes_requested" | "commented" | "dismissed" | string;
+  submittedAt?: string | null;
+}
+
+export interface BuildPullRequest {
+  number: number;
+  title: string;
+  url?: string | null;
+  state: "open" | "closed" | "merged" | string;
+  isDraft: boolean;
+  mergeable: "mergeable" | "conflicting" | "unknown" | string;
+  mergeState: string;
+  headBranch: string;
+  baseBranch: string;
+  checks: BuildCheck[];
+  reviews: BuildReview[];
+}
+
+export type BuildPullRequestStatus =
+  | { state: "unavailable"; reason: BuildGitUnavailableReason }
+  | { state: "none" }
+  | { state: "found"; pr: BuildPullRequest };
+
+/** The session branch as git and `gh` see it (`GET /api/spaces/build/sessions/:id/git`). */
+export interface BuildGitStatus {
+  changes: BuildChangesStatus;
+  pullRequest: BuildPullRequestStatus;
+}
+
 /** A local folder (`path`), or a GitHub repository (`url`) cloned into `cloneInto`. */
 export interface CreateBuildRepoInput {
   path?: string;
@@ -128,6 +194,8 @@ export const buildKeys = {
   sessions: (filters?: { status?: string; repoId?: string }) =>
     ["spaces", "build", "sessions", filters ?? {}] as const,
   session: (id: string) => ["spaces", "build", "session", id] as const,
+  /** Not under `session(id)`, so a chat refetch does not rerun `git` and `gh`. */
+  sessionGit: (id: string) => ["spaces", "build", "git", id] as const,
   conversation: (conversationId: string) =>
     ["conversations", conversationId, "updates"] as const,
 };
@@ -181,6 +249,10 @@ export const buildApi = {
 
   getSession(id: string): Promise<BuildSessionDetail> {
     return request(`/api/spaces/build/sessions/${segment(id)}`);
+  },
+
+  getSessionGit(id: string): Promise<BuildGitStatus> {
+    return request(`/api/spaces/build/sessions/${segment(id)}/git`);
   },
 
   updateSession(

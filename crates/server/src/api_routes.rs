@@ -416,6 +416,9 @@ api_routes! {
         PATCH routes::build_space::update_session => Agent "Update Build Session status, title, or summary",
         DELETE routes::build_space::delete_session => "Delete a Build Session",
     }
+    "/api/spaces/build/sessions/:id/git" {
+        GET routes::build_space::get_session_git => "Read a Build Session branch's changes, pull request, checks and reviews",
+    }
     "/api/spaces/build/sessions/:id/messages" {
         POST routes::build_space::send_session_message => "Send or steer an operator prompt inside a Build Session",
     }

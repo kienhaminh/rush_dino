@@ -2,6 +2,7 @@ pub mod antigravity_images;
 pub mod api_routes;
 mod background_choice;
 mod background_workers;
+pub mod build_git_status;
 pub mod build_project_source;
 #[cfg(target_os = "macos")]
 mod codex_app_server;

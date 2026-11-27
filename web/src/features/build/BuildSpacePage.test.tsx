@@ -316,6 +316,45 @@ test("BuildSpacePage renames the project and guards IME Enter when sending to Ma
       });
     }
 
+    if (url === "/api/spaces/build/sessions/sess-1/git") {
+      return Response.json({
+        changes: {
+          state: "ready",
+          totalFiles: 2,
+          files: [
+            { path: "crates/server/src/routes/auth.rs", added: 9, deleted: 3 },
+            { path: "assets/logo.png", added: null, deleted: null },
+          ],
+        },
+        pullRequest: {
+          state: "found",
+          pr: {
+            number: 491,
+            title: "Refactor auth middleware",
+            url: "https://github.com/example/rushdino/pull/491",
+            state: "open",
+            isDraft: false,
+            mergeable: "mergeable",
+            mergeState: "clean",
+            headBranch: "build/refactor-auth-sess1",
+            baseBranch: "main",
+            checks: [
+              {
+                name: "web",
+                workflow: "ci",
+                result: "passed",
+                url: "https://github.com/example/rushdino/runs/1",
+                startedAt: "2026-11-26T00:00:00Z",
+                completedAt: "2026-11-26T00:01:04Z",
+              },
+              { name: "server", workflow: "ci", result: "pending" },
+            ],
+            reviews: [{ author: "tri", state: "approved" }],
+          },
+        },
+      });
+    }
+
     if (url === "/api/spaces/build/sessions/sess-1" && method === "GET") {
       return new Response(
         JSON.stringify({
@@ -485,6 +524,19 @@ test("BuildSpacePage renames the project and guards IME Enter when sending to Ma
     expect(
       host.querySelector('button[aria-current="page"]')?.textContent,
     ).toContain("Refactor auth middleware");
+    // The inspector shows the branch's pull request, checks, reviews and changes from git.
+    expect(host.textContent).toContain("#491 Refactor auth middleware");
+    expect(host.textContent).toContain("Ready to merge");
+    expect(host.textContent).toContain("1/2 passed");
+    expect(host.textContent).toContain("Passed · 1m 04s");
+    expect(host.textContent).toContain("Approved");
+    expect(host.textContent).toContain("auth.rs+9 −3");
+    expect(host.textContent).toContain("binary");
+    expect(
+      host.querySelector(
+        'a[href="https://github.com/example/rushdino/pull/491"]',
+      )?.textContent,
+    ).toBe("GitHub ↗");
     // Session Tasks shows the task counts by board status.
     const counts = host.querySelector('dl[aria-label="Task counts"]')!;
     const inProgress = Array.from(counts.querySelectorAll("dt")).find(
