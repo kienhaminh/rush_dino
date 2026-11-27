@@ -484,7 +484,7 @@ async fn builtin_research_space_branches_experiments_and_records_runs_and_papers
             "init",
         ],
     );
-    let (api, _state) = start_with_spaces(home.path(), Vec::new()).await;
+    let (api, state) = start_with_spaces(home.path(), Vec::new()).await;
 
     let (status, off) = api
         .call(Method::GET, "/api/spaces/research/projects", None)
@@ -646,6 +646,84 @@ async fn builtin_research_space_branches_experiments_and_records_runs_and_papers
     assert_eq!(status, StatusCode::OK, "{updated}");
     assert_eq!(updated["status"], "frozen");
 
+    // A HEAD the folder's turns could plant never reaches git as an option.
+    let marker = repo_dir.path().join("editor-ran");
+    let sha = git(repo, &["rev-parse", "HEAD"]);
+    std::fs::write(
+        repo.join(".git/refs/heads/--edit-description"),
+        format!("{sha}\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        repo.join(".git/HEAD"),
+        "ref: refs/heads/--edit-description\n",
+    )
+    .unwrap();
+    git(
+        repo,
+        &[
+            "config",
+            "core.editor",
+            &format!("touch {}", marker.display()),
+        ],
+    );
+    let (status, planted) = api
+        .call(
+            Method::POST,
+            "/api/spaces/research/experiments",
+            Some(create("Planted head", None)),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{planted}");
+    assert_eq!(planted["branchName"], "orx/planted-head");
+    assert!(!marker.exists(), "git ran the repository's editor");
+    std::fs::write(repo.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+
+    // While a teammate task on one experiment's mission is open, another cannot start.
+    let pool = state.pool();
+    sqlx::query(
+        "INSERT INTO agent_messages (id, from_agent, to_agent, content, state, created_at, mission_id) \
+         VALUES ('busy-1', 'main', 'scout', 'run it', 'pending', '2026-01-01T00:00:00Z', ?1)",
+    )
+    .bind(base["missionId"].as_str().unwrap())
+    .execute(pool.as_ref())
+    .await
+    .unwrap();
+    let (status, busy) = api
+        .call(
+            Method::POST,
+            &format!("/api/spaces/research/experiments/{child_id}/messages"),
+            Some(json!({ "message": "run it" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{busy}");
+    assert!(busy.to_string().contains("experiment_busy"), "{busy}");
+    let before = api
+        .get(&format!("/api/spaces/research/projects/{project_id}"))
+        .await["project"]["experimentCount"]
+        .clone();
+    let (status, refused) = api
+        .call(
+            Method::POST,
+            "/api/spaces/research/experiments",
+            Some(json!({ "projectId": project_id, "title": "Too soon", "initialMessage": "go" })),
+        )
+        .await;
+    assert_ne!(status, StatusCode::OK, "{refused}");
+    let after = api
+        .get(&format!("/api/spaces/research/projects/{project_id}"))
+        .await["project"]["experimentCount"]
+        .clone();
+    assert_eq!(
+        before, after,
+        "a refused first turn left an experiment behind"
+    );
+    assert!(!git(repo, &["branch", "--list", "orx/*"]).contains("too-soon"));
+
+    let child_mission = child["missionId"].as_str().unwrap();
+    rushdino_agent::mission_folders::pin(pool.as_ref(), child_mission, repo)
+        .await
+        .unwrap();
     let (status, deleted) = api
         .call(
             Method::DELETE,
@@ -654,6 +732,12 @@ async fn builtin_research_space_branches_experiments_and_records_runs_and_papers
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{deleted}");
+    // A deleted experiment's turns lose their folder: they stop rather than run unfenced.
+    assert!(
+        rushdino_agent::mission_folders::folder_for(pool.as_ref(), Some(child_mission))
+            .await
+            .is_err()
+    );
     let (status, _) = api
         .call(
             Method::DELETE,

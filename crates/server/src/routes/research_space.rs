@@ -280,27 +280,58 @@ fn is_repo_top_level(folder: &Path) -> bool {
     top.is_some() && top == folder.canonicalize().ok()
 }
 
+/// The branch the folder has checked out, for display only: it is never passed back to git, since
+/// the folder is writable to the experiment's turns and a branch name there could read as an option.
 fn current_branch(folder: &Path) -> String {
     git_stdout(folder, &["rev-parse", "--abbrev-ref", "HEAD"])
         .filter(|branch| branch != "HEAD")
         .unwrap_or_else(|| "main".to_owned())
 }
 
-/// Creates `orx/<slug>` from `base` with `git branch` (never a checkout, so no file in the folder
-/// changes). Returns `None` when the folder is not a repository's top level or git refuses.
-fn create_experiment_branch(folder: &Path, title: &str, id: &str, base: &str) -> Option<String> {
+/// A branch name the server created, safe to name a ref: `orx/` plus a slug.
+fn is_experiment_branch(name: &str) -> bool {
+    name.strip_prefix("orx/").is_some_and(|slug| {
+        !slug.is_empty()
+            && !slug.starts_with('-')
+            && slug
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+    })
+}
+
+/// Creates `orx/<slug>` with `git branch` (never a checkout, so no file in the folder changes),
+/// from the parent's branch or else from `HEAD`. The start point is `HEAD` or a
+/// `refs/heads/orx/...` ref the server made, never a name read from the repository, and
+/// `--end-of-options` keeps it from reading as an option. Returns `None` when the folder is not a
+/// repository's top level or git refuses.
+fn create_experiment_branch(
+    folder: &Path,
+    title: &str,
+    id: &str,
+    parent_branch: Option<&str>,
+) -> Option<String> {
     if !is_repo_top_level(folder) {
         return None;
     }
+    let start = match parent_branch {
+        Some(branch) if is_experiment_branch(branch) => format!("refs/heads/{branch}"),
+        Some(_) => return None,
+        None => "HEAD".to_owned(),
+    };
     let slug = slugify(title);
     let short_id = &id[..id.len().min(6)];
     for name in [format!("orx/{slug}"), format!("orx/{slug}-{short_id}")] {
-        let created = git(folder).args(["branch", &name, base]).output();
+        if !is_experiment_branch(&name) {
+            continue;
+        }
+        let created = git(folder)
+            .args(["branch", "--end-of-options", &name, &start])
+            .output();
         if created.is_ok_and(|out| out.status.success()) {
             return Some(name);
         }
     }
-    tracing::warn!(folder = %folder.display(), base, "could not create research experiment branch");
+    tracing::warn!(folder = %folder.display(), start, "could not create research experiment branch");
     None
 }
 
@@ -373,13 +404,7 @@ async fn active_runs_map(state: &AppState) -> HashMap<String, (String, String)> 
     };
     let mut map = HashMap::new();
     for run in runs {
-        if matches!(
-            run.state,
-            rushdino_agent::RunState::Queued
-                | rushdino_agent::RunState::Running
-                | rushdino_agent::RunState::AwaitingApproval
-                | rushdino_agent::RunState::AwaitingInput
-        ) {
+        if is_active_run(run.state) {
             if let Some(conversation_id) = run.conversation_id {
                 map.entry(conversation_id)
                     .or_insert_with(|| (run.id, format!("{:?}", run.state).to_ascii_lowercase()));
@@ -716,15 +741,17 @@ pub async fn create_experiment(
         .filter(|m| !m.is_empty())
         .map(str::to_owned);
     if initial_message.is_some() {
+        // Checked before anything is made, so a refused first turn leaves no experiment behind.
         state.engine()?;
+        ensure_project_free(&state, &project.id, None).await?;
     }
 
     let id = Uuid::new_v4().to_string();
-    let base_branch = parent
-        .as_ref()
-        .and_then(|p| p.branch_name.clone())
+    let parent_branch = parent.as_ref().and_then(|p| p.branch_name.clone());
+    let base_branch = parent_branch
+        .clone()
         .unwrap_or_else(|| current_branch(&folder));
-    let branch_name = create_experiment_branch(&folder, &title, &id, &base_branch);
+    let branch_name = create_experiment_branch(&folder, &title, &id, parent_branch.as_deref());
     let conversation = ConversationManager::new(state.pool())
         .create_owned_conversation(
             LOCAL_CONVERSATION_OWNER_ID,
@@ -874,25 +901,70 @@ fn experiment_prompt(
     )
 }
 
+fn is_active_run(state: rushdino_agent::RunState) -> bool {
+    matches!(
+        state,
+        rushdino_agent::RunState::Queued
+            | rushdino_agent::RunState::Running
+            | rushdino_agent::RunState::AwaitingApproval
+            | rushdino_agent::RunState::AwaitingInput
+    )
+}
+
+/// Refuses with `experiment_busy` while another experiment in the project is working: a run on its
+/// conversation is active, or a teammate task on its mission is still pending or processing.
+async fn ensure_project_free(
+    state: &AppState,
+    project_id: &str,
+    except: Option<&str>,
+) -> Result<()> {
+    let rows = sqlx::query(
+        "SELECT e.id, e.title, e.conversation_id, \
+         EXISTS (SELECT 1 FROM agent_messages m WHERE m.mission_id = e.mission_id \
+                 AND m.state IN ('pending', 'processing')) AS team_busy \
+         FROM research_experiments e WHERE e.project_id = ?1",
+    )
+    .bind(project_id)
+    .fetch_all(state.pool().as_ref())
+    .await?;
+    for row in rows {
+        let id: String = row.get("id");
+        if except == Some(id.as_str()) {
+            continue;
+        }
+        let mut busy: bool = row.get("team_busy");
+        if !busy {
+            let runs = state
+                .runtime
+                .agent_runtime()
+                .list_runs(RunListFilter {
+                    conversation_id: Some(row.get("conversation_id")),
+                    limit: 20,
+                    ..Default::default()
+                })
+                .await?;
+            busy = runs.iter().any(|run| is_active_run(run.state));
+        }
+        if busy {
+            let title: String = row.get("title");
+            return Err(AppError::Refused {
+                kind: RefusalKind::Conflict,
+                code: "experiment_busy",
+                message: format!(
+                    "experiment `{title}` is still running in this project; wait for it or stop it first"
+                ),
+            });
+        }
+    }
+    Ok(())
+}
+
 /// Starts Main on the experiment's conversation and mission, fenced to the project folder. Refuses
 /// while another experiment in the same project has an active run.
 async fn send_to_main(state: &AppState, id: &str, message: &str) -> Result<Value> {
     let experiment = load_experiment(state, id).await?;
     let project = load_project(state.pool().as_ref(), &experiment.project_id).await?;
-    let siblings = list_experiment_rows(state, Some(&project.id), None).await?;
-    if let Some(busy) = siblings
-        .iter()
-        .find(|other| other.id != experiment.id && other.active_run_id.is_some())
-    {
-        return Err(AppError::Refused {
-            kind: RefusalKind::Conflict,
-            code: "experiment_busy",
-            message: format!(
-                "experiment `{}` is still running in this project; wait for it or stop it first",
-                busy.title
-            ),
-        });
-    }
+    ensure_project_free(state, &project.id, Some(&experiment.id)).await?;
     // Re-checked on every turn so a folder removed or moved since never runs unfenced.
     let folder = validate_folder(state, &project.path)?;
     rushdino_agent::mission_folders::pin(state.pool().as_ref(), &experiment.mission_id, &folder)

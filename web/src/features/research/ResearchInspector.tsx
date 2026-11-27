@@ -62,7 +62,7 @@ export function ResearchInspector({
   }
   const primary = project.primaryMetric;
   const names = metricNames(experiment.metrics, primary);
-  const latestSeries = runs.find((run) => run.series.length > 0)?.series ?? [];
+  const latestSeries = runs[0]?.series ?? [];
   return (
     <div className="flex flex-col gap-5 p-4">
       <div className="flex items-center gap-2">
