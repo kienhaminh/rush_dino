@@ -18,8 +18,8 @@ final class DreamJournalModelsTests: XCTestCase {
     func testAProposalShowsTheComprehensionCasesItPassed() throws {
         let journal = try fixture("dreaming_comprehension")
 
-        let proposal = try XCTUnwrap(journal.proposals.first)
-        XCTAssertEqual(journal.proposals.count, 1)
+        let proposal = try XCTUnwrap(journal.entries { $0.status == "proposed" }.first)
+        XCTAssertEqual(journal.entries { $0.status == "proposed" }.count, 1)
         XCTAssertEqual(proposal.title, "Rephrase guidance")
         XCTAssertEqual(proposal.text, "When writing summaries, write them in English.")
         XCTAssertNil(proposal.replaces, "a rephrase back to the record's wording replaces nothing")
@@ -33,7 +33,7 @@ final class DreamJournalModelsTests: XCTestCase {
     func testGuidanceWithOneEpisodeWaitsAndIsNotAProposal() throws {
         let journal = try fixture("dreaming_journal")
 
-        XCTAssertEqual(journal.proposals, [])
+        XCTAssertEqual(journal.entries { $0.status == "proposed" }, [])
         XCTAssertEqual(journal.waiting.map(\.text), [
             "When writing summaries, write them in English.",
             "When writing summaries, do not write them in English.",
@@ -50,7 +50,7 @@ final class DreamJournalModelsTests: XCTestCase {
     func testARephraseShowsTheWordingItReplaces() throws {
         let journal = try fixture("dreaming_operations")
 
-        let rephrase = try XCTUnwrap(journal.proposals.first { $0.change.operation == "rephrase" })
+        let rephrase = try XCTUnwrap(journal.entries { $0.status == "proposed" }.first { $0.change.operation == "rephrase" })
         XCTAssertEqual(rephrase.text, "When replying, always use British spelling.")
         XCTAssertEqual(rephrase.replaces, "When replying, use British spelling.")
     }
@@ -58,18 +58,18 @@ final class DreamJournalModelsTests: XCTestCase {
     func testProposalsTitleMergesAndExplainRetirements() throws {
         let journal = try fixture("dreaming_operations")
 
-        XCTAssertEqual(journal.proposals.map(\.title), ["Retire memory", "Rephrase guidance", "Merge 2 items"])
-        let retire = try XCTUnwrap(journal.proposals.first)
+        XCTAssertEqual(journal.entries { $0.status == "proposed" }.map(\.title), ["Retire memory", "Rephrase guidance", "Merge 2 items"])
+        let retire = try XCTUnwrap(journal.entries { $0.status == "proposed" }.first)
         XCTAssertEqual(retire.text, "The user's laptop is a ThinkPad.")
         XCTAssertEqual(retire.note, "the laptop was replaced")
-        XCTAssertEqual(journal.proposals.last?.text, "The user has a dog called Rex.")
+        XCTAssertEqual(journal.entries { $0.status == "proposed" }.last?.text, "The user has a dog called Rex.")
     }
 
     /// `dreaming_undo.json`: `dreaming_gate::undo_restores_a_record_and_its_claim_waits_for_two_root_runs`.
     func testAppliedChangesComeFirstAndBlockedOnesAreHousekeeping() throws {
         let journal = try fixture("dreaming_undo")
 
-        XCTAssertEqual(journal.proposals, [])
+        XCTAssertEqual(journal.entries { $0.status == "proposed" }, [])
         XCTAssertEqual(journal.behavior.map(\.change.status), ["applied", "undone", "applied"])
         XCTAssertEqual(journal.behavior[1].note, "Reason: Wrong")
         XCTAssertEqual(journal.housekeeping.map(\.change.operation), ["rephrase"])
@@ -104,8 +104,8 @@ final class DreamJournalModelsTests: XCTestCase {
     func testAReturningItemIsAProposalWithItsIssue() throws {
         let journal = try fixture("dreaming_return")
 
-        let proposal = try XCTUnwrap(journal.proposals.first)
-        XCTAssertEqual(journal.proposals.count, 1)
+        let proposal = try XCTUnwrap(journal.entries { $0.status == "proposed" }.first)
+        XCTAssertEqual(journal.entries { $0.status == "proposed" }.count, 1)
         XCTAssertEqual(proposal.title, "Return guidance")
         XCTAssertEqual(proposal.note, "its Issue recurs: summaries in the wrong language")
         XCTAssertEqual(proposal.effect, "Not measured yet")

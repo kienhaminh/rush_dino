@@ -76,13 +76,6 @@ struct DreamsView: View {
             } else if let journal {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
-                        if !journal.proposals.isEmpty {
-                            journalSection(
-                                "Proposed changes",
-                                caption: "These changes reach Main or the team, so nothing changes until they are approved. Unanswered ones expire as not now.",
-                                entries: journal.proposals
-                            )
-                        }
                         if !journal.waiting.isEmpty {
                             journalSection(
                                 "Waiting for another example",
@@ -93,7 +86,7 @@ struct DreamsView: View {
                         if !journal.behavior.isEmpty {
                             journalSection(
                                 "Changes",
-                                caption: "What dreams applied and what was decided.",
+                                caption: "What dreams added, edited and deleted.",
                                 entries: Array(journal.behavior.prefix(30))
                             )
                         }
@@ -119,7 +112,7 @@ struct DreamsView: View {
     }
 
     private func isEmpty(_ journal: DreamJournal) -> Bool {
-        journal.proposals.isEmpty && journal.waiting.isEmpty && journal.behavior.isEmpty && journal.housekeeping.isEmpty
+        journal.waiting.isEmpty && journal.behavior.isEmpty && journal.housekeeping.isEmpty
     }
 
     private func journalSection(_ title: String, caption: String, entries: [JournalEntry]) -> some View {
