@@ -248,7 +248,8 @@ fn detect_default_branch(repo: &Path) -> String {
         .unwrap_or_else(|| "main".to_owned())
 }
 
-/// Starts the session's `build/<slug>-<id>` branch at the current HEAD. Only a new branch is
+/// Starts the session's `build/<slug>-<id>` branch at the current HEAD of a folder that is a
+/// repository's top level. Only a new branch is
 /// created: checking out an existing one could rewrite files and run the repository's filters.
 fn prepare_session_branch(
     repo_path: &str,
@@ -259,7 +260,11 @@ fn prepare_session_branch(
     if repo_path.trim().is_empty() || !path.is_dir() {
         return ("main".to_owned(), None);
     }
-    if git_stdout(path, &["rev-parse", "--is-inside-work-tree"]).as_deref() != Some("true") {
+    // Only a folder that is itself a repository's top level gets a branch: a project inside
+    // another repository must never switch that repository's branch.
+    let top_level = git_stdout(path, &["rev-parse", "--show-toplevel"])
+        .and_then(|top| Path::new(&top).canonicalize().ok());
+    if top_level.is_none() || top_level != path.canonicalize().ok() {
         return ("main".to_owned(), None);
     }
     let base_branch = detect_default_branch(path);

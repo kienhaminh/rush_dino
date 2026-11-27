@@ -5,6 +5,7 @@
 //!   or with the `write` tool's absolute path, under Full Access too;
 //! - the teammate's turn keeps its own workspace instead of the project folder, so its work
 //!   lands somewhere the operator never looks;
+//! - a project folder inside another repository switches that repository's branch;
 //! - removing the project leaves the mission pinned, or a new turn runs on a removed project.
 //!
 //! Skips where no shell fence is available. Writes `build_project_fence.json` to
@@ -80,6 +81,12 @@ async fn session_turns_write_only_in_the_project_folder_even_under_full_access()
     std::fs::create_dir_all(&sibling).unwrap();
     let project = project.canonicalize().unwrap();
     let sibling = sibling.canonicalize().unwrap();
+    // The folder sits inside this checkout; a session there must not touch the checkout's branch.
+    let checkout_branch = std::process::Command::new("git")
+        .args(["-C", env!("CARGO_MANIFEST_DIR"), "rev-parse", "--abbrev-ref", "HEAD"])
+        .output()
+        .unwrap()
+        .stdout;
 
     let home = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let h = ToolHarness::start(home.path(), |_| {}).await;
@@ -133,6 +140,13 @@ async fn session_turns_write_only_in_the_project_folder_even_under_full_access()
         .await;
     assert_eq!(status, StatusCode::OK, "{session}");
     let session_id = session["id"].as_str().unwrap().to_owned();
+    assert!(session["branchName"].is_null(), "{session}");
+    let after = std::process::Command::new("git")
+        .args(["-C", env!("CARGO_MANIFEST_DIR"), "rev-parse", "--abbrev-ref", "HEAD"])
+        .output()
+        .unwrap()
+        .stdout;
+    assert_eq!(after, checkout_branch, "a project inside another repository switched its branch");
 
     let scout_task = json!({"steps": [
         step("bash", json!({"command": "echo scout > scout.txt && pwd -P"})),
