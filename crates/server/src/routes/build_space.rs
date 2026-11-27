@@ -220,13 +220,15 @@ fn slugify(raw: &str) -> String {
     }
 }
 
-/// `git -C <repo>` with the repository's own hooks and fsmonitor turned off. A project folder is
-/// writable to its session's turns, so its `.git/hooks` or `.git/config` may hold code a bot
-/// planted; the server runs these commands outside the fence and must not run that code.
+/// `git -C <repo>` with the repository's own hooks, fsmonitor and lazy fetches turned off. A
+/// project folder is writable to its session's turns, so its `.git/hooks` or `.git/config` may
+/// hold code a bot planted; the server runs these commands outside the fence and must not run it.
 fn git(repo: &Path) -> Command {
     let mut command = Command::new("git");
     command
         .env("GIT_TERMINAL_PROMPT", "0")
+        // A planted partial-clone "promisor" remote would otherwise run its command on fetch.
+        .env("GIT_NO_LAZY_FETCH", "1")
         .args(["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"])
         .arg("-C")
         .arg(repo);
