@@ -1,0 +1,487 @@
+//! The Office Space's pages (`office_pages`): what a page may hold, Trash and restore.
+//! Rules: docs/features/office.md.
+
+use std::collections::BTreeMap;
+
+use chrono::{NaiveDate, SecondsFormat, Utc};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sqlx::{Row, SqlitePool};
+use uuid::Uuid;
+
+use rushdino_common::{AppError, Result};
+
+pub const MAX_BLOCKS: usize = 2_000;
+pub const MAX_BLOCKS_BYTES: usize = 1024 * 1024;
+pub const MAX_TABLE_COLUMNS: usize = 12;
+pub const MAX_TABLE_ROWS: usize = 200;
+pub const MAX_TAGS: usize = 10;
+pub const MAX_TAG_CHARS: usize = 40;
+const MAX_TITLE_CHARS: usize = 200;
+const MAX_ID_CHARS: usize = 64;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Section {
+    #[default]
+    Team,
+    Private,
+}
+
+impl Section {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Team => "team",
+            Self::Private => "private",
+        }
+    }
+
+    fn parse(raw: &str) -> Self {
+        if raw == "private" {
+            Self::Private
+        } else {
+            Self::Team
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PageStatus {
+    NotStarted,
+    InProgress,
+    InReview,
+    Done,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Properties {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<PageStatus>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reviewer: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ship_date: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BlockKind {
+    Paragraph,
+    Heading,
+    Todo,
+    Callout,
+    Table,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum TableView {
+    #[default]
+    Table,
+    Board,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TableColumn {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TableRow {
+    pub id: String,
+    #[serde(default)]
+    pub cells: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TableBlock {
+    #[serde(default)]
+    pub name: String,
+    pub columns: Vec<TableColumn>,
+    #[serde(default)]
+    pub rows: Vec<TableRow>,
+    #[serde(default)]
+    pub view: TableView,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_by: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Block {
+    pub id: String,
+    #[serde(rename = "type")]
+    pub kind: BlockKind,
+    #[serde(default)]
+    pub text: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub checked: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub table: Option<TableBlock>,
+}
+
+/// A page in the tree, without its blocks.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PageSummary {
+    pub id: String,
+    pub parent_id: Option<String>,
+    pub section: Section,
+    pub title: String,
+    pub trashed: bool,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Page {
+    #[serde(flatten)]
+    pub summary: PageSummary,
+    pub properties: Properties,
+    pub blocks: Vec<Block>,
+    pub conversation_id: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewPage {
+    #[serde(default)]
+    pub title: String,
+    pub section: Option<Section>,
+    pub parent_id: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PagePatch {
+    pub title: Option<String>,
+    pub properties: Option<Value>,
+    pub blocks: Option<Value>,
+    pub trashed: Option<bool>,
+}
+
+fn now_iso() -> String {
+    Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true)
+}
+
+fn to_json<T: Serialize>(value: &T) -> Result<String> {
+    serde_json::to_string(value).map_err(|err| AppError::Agent(err.to_string()))
+}
+
+fn invalid(message: impl Into<String>) -> AppError {
+    AppError::Validation(message.into())
+}
+
+/// Kept as typed: the title autosaves while the operator types, so a trailing space is not
+/// trimmed away under the cursor.
+fn check_title(title: &str) -> Result<String> {
+    if title.chars().count() > MAX_TITLE_CHARS {
+        return Err(invalid(format!(
+            "a page title is at most {MAX_TITLE_CHARS} characters"
+        )));
+    }
+    Ok(title.to_owned())
+}
+
+fn check_id(kind: &str, id: &str) -> Result<()> {
+    if id.trim().is_empty() || id.chars().count() > MAX_ID_CHARS {
+        return Err(invalid(format!(
+            "{kind} id must be 1 to {MAX_ID_CHARS} characters"
+        )));
+    }
+    Ok(())
+}
+
+/// Parses and checks a page's properties.
+pub fn check_properties(raw: Value) -> Result<Properties> {
+    let mut props: Properties =
+        serde_json::from_value(raw).map_err(|err| invalid(format!("invalid properties: {err}")))?;
+    for bot in [&mut props.owner, &mut props.reviewer] {
+        if let Some(id) = bot.as_deref().map(str::trim) {
+            if id.is_empty() {
+                *bot = None;
+            } else {
+                check_id("bot", id)?;
+                *bot = Some(id.to_owned());
+            }
+        }
+    }
+    props.tags = props
+        .tags
+        .iter()
+        .map(|tag| tag.trim().to_owned())
+        .filter(|tag| !tag.is_empty())
+        .collect();
+    if props.tags.len() > MAX_TAGS {
+        return Err(invalid(format!("a page has at most {MAX_TAGS} tags")));
+    }
+    if props
+        .tags
+        .iter()
+        .any(|tag| tag.chars().count() > MAX_TAG_CHARS)
+    {
+        return Err(invalid(format!(
+            "a tag is at most {MAX_TAG_CHARS} characters"
+        )));
+    }
+    if let Some(date) = props.ship_date.as_deref() {
+        if date.is_empty() {
+            props.ship_date = None;
+        } else if NaiveDate::parse_from_str(date, "%Y-%m-%d").is_err() {
+            return Err(invalid("ship date must be YYYY-MM-DD"));
+        }
+    }
+    Ok(props)
+}
+
+/// Parses and checks a page's blocks.
+pub fn check_blocks(raw: Value) -> Result<Vec<Block>> {
+    let blocks: Vec<Block> =
+        serde_json::from_value(raw).map_err(|err| invalid(format!("invalid blocks: {err}")))?;
+    if blocks.len() > MAX_BLOCKS {
+        return Err(invalid(format!("a page holds at most {MAX_BLOCKS} blocks")));
+    }
+    for block in &blocks {
+        check_id("block", &block.id)?;
+        match (block.kind, &block.table) {
+            (BlockKind::Table, Some(table)) => check_table(table)?,
+            (BlockKind::Table, None) => return Err(invalid("a table block needs its table")),
+            (_, Some(_)) => return Err(invalid("only a table block carries a table")),
+            _ => {}
+        }
+    }
+    let bytes = to_json(&blocks)?.len();
+    if bytes > MAX_BLOCKS_BYTES {
+        return Err(invalid("a page's blocks are at most 1 MB"));
+    }
+    Ok(blocks)
+}
+
+fn check_table(table: &TableBlock) -> Result<()> {
+    if table.columns.is_empty() || table.columns.len() > MAX_TABLE_COLUMNS {
+        return Err(invalid(format!(
+            "a table has 1 to {MAX_TABLE_COLUMNS} columns"
+        )));
+    }
+    if table.rows.len() > MAX_TABLE_ROWS {
+        return Err(invalid(format!(
+            "a table has at most {MAX_TABLE_ROWS} rows"
+        )));
+    }
+    for column in &table.columns {
+        check_id("column", &column.id)?;
+    }
+    for row in &table.rows {
+        check_id("row", &row.id)?;
+        if row
+            .cells
+            .keys()
+            .any(|key| !table.columns.iter().any(|c| &c.id == key))
+        {
+            return Err(invalid(
+                "a table cell names a column the table does not have",
+            ));
+        }
+    }
+    if let Some(group) = table.group_by.as_deref() {
+        if !table.columns.iter().any(|c| c.id == group) {
+            return Err(invalid(
+                "a board groups by a column the table does not have",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn summary_from_row(row: &sqlx::sqlite::SqliteRow) -> Result<PageSummary> {
+    let trashed_at: Option<String> = row.try_get("trashed_at")?;
+    Ok(PageSummary {
+        id: row.try_get("id")?,
+        parent_id: row.try_get("parent_id")?,
+        section: Section::parse(&row.try_get::<String, _>("section")?),
+        title: row.try_get("title")?,
+        trashed: trashed_at.is_some(),
+        created_at: row.try_get("created_at")?,
+        updated_at: row.try_get("updated_at")?,
+    })
+}
+
+/// Every page, Trash included, in creation order.
+pub async fn list(pool: &SqlitePool) -> Result<Vec<PageSummary>> {
+    let rows = sqlx::query(
+        "SELECT id, parent_id, section, title, trashed_at, created_at, updated_at \
+         FROM office_pages ORDER BY created_at ASC, rowid ASC",
+    )
+    .fetch_all(pool)
+    .await?;
+    rows.iter().map(summary_from_row).collect()
+}
+
+pub async fn get(pool: &SqlitePool, id: &str) -> Result<Page> {
+    let row = sqlx::query(
+        "SELECT id, parent_id, section, title, properties, blocks, conversation_id, trashed_at, \
+         created_at, updated_at FROM office_pages WHERE id = ?1",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await?
+    .ok_or_else(|| AppError::NotFound(format!("unknown office page: {id}")))?;
+    let properties: String = row.try_get("properties")?;
+    let blocks: String = row.try_get("blocks")?;
+    Ok(Page {
+        summary: summary_from_row(&row)?,
+        properties: serde_json::from_str(&properties).unwrap_or_default(),
+        blocks: serde_json::from_str(&blocks).unwrap_or_default(),
+        conversation_id: row.try_get("conversation_id")?,
+    })
+}
+
+/// Whether the page or one of its ancestors is in Trash.
+pub async fn in_trash(pool: &SqlitePool, id: &str) -> Result<bool> {
+    let trashed: i64 = sqlx::query_scalar(
+        "WITH RECURSIVE up(id, parent_id, trashed_at) AS ( \
+           SELECT id, parent_id, trashed_at FROM office_pages WHERE id = ?1 \
+           UNION ALL \
+           SELECT p.id, p.parent_id, p.trashed_at FROM office_pages p JOIN up ON p.id = up.parent_id \
+         ) SELECT COUNT(*) FROM up WHERE trashed_at IS NOT NULL",
+    )
+    .bind(id)
+    .fetch_one(pool)
+    .await?;
+    Ok(trashed > 0)
+}
+
+pub async fn create(pool: &SqlitePool, input: NewPage) -> Result<Page> {
+    let title = check_title(&input.title)?;
+    let parent_id = input
+        .parent_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty());
+    let section = match parent_id {
+        Some(parent) => {
+            let parent_page = get(pool, parent).await?;
+            if in_trash(pool, parent).await? {
+                return Err(invalid("restore the parent page from Trash first"));
+            }
+            parent_page.summary.section
+        }
+        None => input.section.unwrap_or_default(),
+    };
+    let id = Uuid::new_v4().to_string();
+    let now = now_iso();
+    sqlx::query(
+        "INSERT INTO office_pages (id, parent_id, section, title, created_at, updated_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
+    )
+    .bind(&id)
+    .bind(parent_id)
+    .bind(section.as_str())
+    .bind(&title)
+    .bind(&now)
+    .execute(pool)
+    .await?;
+    get(pool, &id).await
+}
+
+/// Writes only what the patch names, so a save and a trash sent back to back never undo each
+/// other.
+pub async fn update(pool: &SqlitePool, id: &str, patch: PagePatch) -> Result<Page> {
+    let current = get(pool, id).await?;
+    let title = patch.title.as_deref().map(check_title).transpose()?;
+    let properties = match patch.properties {
+        Some(raw) => Some(to_json(&check_properties(raw)?)?),
+        None => None,
+    };
+    let blocks = match patch.blocks {
+        Some(raw) => Some(to_json(&check_blocks(raw)?)?),
+        None => None,
+    };
+    // Restored under a parent that is still in Trash, a page goes to the top of its section.
+    let detach = match (patch.trashed, current.summary.parent_id.as_deref()) {
+        (Some(false), Some(parent)) => in_trash(pool, parent).await?,
+        _ => false,
+    };
+    sqlx::query(
+        "UPDATE office_pages SET \
+           title = COALESCE(?1, title), \
+           properties = COALESCE(?2, properties), \
+           blocks = COALESCE(?3, blocks), \
+           parent_id = CASE WHEN ?4 THEN NULL ELSE parent_id END, \
+           trashed_at = CASE WHEN ?5 IS NULL THEN trashed_at \
+                             WHEN ?5 THEN COALESCE(trashed_at, ?6) ELSE NULL END, \
+           updated_at = ?6 \
+         WHERE id = ?7",
+    )
+    .bind(title)
+    .bind(properties)
+    .bind(blocks)
+    .bind(detach)
+    .bind(patch.trashed)
+    .bind(now_iso())
+    .bind(id)
+    .execute(pool)
+    .await?;
+    get(pool, id).await
+}
+
+/// Deletes a page in Trash for good, with its children.
+pub async fn delete_forever(pool: &SqlitePool, id: &str) -> Result<()> {
+    get(pool, id).await?;
+    // A child is in Trash when its parent is, even without its own trash time.
+    if !in_trash(pool, id).await? {
+        return Err(AppError::Refused {
+            kind: rushdino_common::error::RefusalKind::Conflict,
+            code: "page_not_in_trash",
+            message: "move the page to Trash before deleting it for good".into(),
+        });
+    }
+    sqlx::query(
+        "DELETE FROM office_pages WHERE id IN ( \
+           WITH RECURSIVE sub(id) AS ( \
+             SELECT ?1 UNION ALL SELECT p.id FROM office_pages p JOIN sub ON p.parent_id = sub.id \
+           ) SELECT id FROM sub)",
+    )
+    .bind(id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Records the page's conversation with Main, created on the first question. When two first
+/// questions race, the one recorded first wins; returns the conversation the page keeps.
+pub async fn set_conversation(
+    pool: &SqlitePool,
+    id: &str,
+    conversation_id: &str,
+) -> Result<String> {
+    sqlx::query(
+        "UPDATE office_pages SET conversation_id = ?1 WHERE id = ?2 AND conversation_id IS NULL",
+    )
+    .bind(conversation_id)
+    .bind(id)
+    .execute(pool)
+    .await?;
+    let kept: Option<String> =
+        sqlx::query_scalar("SELECT conversation_id FROM office_pages WHERE id = ?1")
+            .bind(id)
+            .fetch_one(pool)
+            .await?;
+    Ok(kept.unwrap_or_else(|| conversation_id.to_owned()))
+}
+
+#[cfg(test)]
+#[path = "office_pages_tests.rs"]
+mod tests;

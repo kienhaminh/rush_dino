@@ -119,11 +119,14 @@ export function WorkspaceLayout() {
   const isBuildSpace =
     location.pathname === "/spaces/build" ||
     location.pathname.startsWith("/spaces/build/");
+  const isOfficeSpace =
+    location.pathname === "/spaces/office" ||
+    location.pathname.startsWith("/spaces/office/");
   const hasSidebar = sidebarPages.has(page);
   return (
     <SidebarProvider
       layout="rail"
-      data-page={isBuildSpace ? "build" : page}
+      data-page={isBuildSpace ? "build" : isOfficeSpace ? "office" : page}
       open={hasSidebar}
       onOpenChange={() => {}}
       style={

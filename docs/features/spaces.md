@@ -6,7 +6,7 @@ description: "Modules that plug into the core through one contract: installed, s
 
 A Space is a module for one kind of work. It brings its own tables, the query functions it offers Main, and its own teammates, skills and screens. It connects to the core through one contract. The core never imports a Space, and no Space imports another.
 
-<Info>**Status:** Built (contract crate, folder-package loader/installer with declarative `[[screens]]`, bundled `build` catalog, Space ledger, lifecycle routes/CLI, `/api/spaces/build/*`, `rushdino build`, and `/spaces` + `/spaces/build` UIs). Not built: Shared records, remote registry discovery, and `music` itself.</Info>
+<Info>**Status:** Built (contract crate, folder-package loader/installer with declarative `[[screens]]`, bundled `build` and `office` catalog, Space ledger, lifecycle routes/CLI, `/api/spaces/build/*`, `rushdino build`, and `/spaces` + `/spaces/build` UIs; [Office](office.md)). Not built: Shared records, remote registry discovery, and `music` itself.</Info>
 
 ## Rules
 
@@ -37,7 +37,7 @@ Why: keeping Space skills and screens tied to the live `[spaces]` switch ensures
 ### The contract
 
 - **`crates/space`** holds the `Space` trait (id, optional version, description, migrations, query functions, teammates, skills, screens) and the declarative folder-package loader/installer (`package.rs`). It depends on `common` and `agent`, never on `server`. A Space depends on the contract, the core on no Space, and no Space on another.
-- **Zero pre-installed Spaces, with one-click built-in options.** RushDino starts with an empty Space list. Users install optional standalone Space packages (`~/.rushdino/spaces/<id>/`) on demand from a local directory, git URL (`https://`, `ssh://`, `git@`), or built-in catalog source (`builtin:build`) containing `space.toml`, `migrations/*.sql`, and optional `skills/<name>/SKILL.md` and `[[screens]]`. The bundled `build` Space lives in `spaces/build/` (formerly `coding`), exposes the `/spaces/build` screen, and is offered for one-click install on `/spaces`.
+- **Zero pre-installed Spaces, with one-click built-in options.** RushDino starts with an empty Space list. Users install optional standalone Space packages (`~/.rushdino/spaces/<id>/`) on demand from a local directory, git URL (`https://`, `ssh://`, `git@`), or built-in catalog source (`builtin:build`) containing `space.toml`, `migrations/*.sql`, and optional `skills/<name>/SKILL.md` and `[[screens]]`. The bundled `build` Space lives in `spaces/build/` (formerly `coding`), exposes the `/spaces/build` screen, and is offered for one-click install on `/spaces`. The bundled `office` Space (`spaces/office/`, `builtin:office`) is offered the same way; see [Office](office.md).
 - **Routes and CLI.** `GET /api/spaces` lists each installed Space's id, optional version, description, whether it is installed in SQLite, whether it is on, its active screens, and the error that kept it off; it is an `Agent` route so bots (`rushdino space list`) can inspect enabled Spaces. `GET /api/spaces/catalog` lists bundled installable Space packages (such as `build` via `builtin:build`). `POST /api/spaces/install` installs a standalone package from `source` (local path, git URL, or `builtin:<id>`) into `~/.rushdino/spaces/<id>/` and enables it. `POST /api/spaces/<id>/toggle` switches a Space on or off in `config.toml` and live runtime, `POST /api/spaces/<id>/query` runs an enabled Space's read-only query function, and `POST /api/spaces/<id>/uninstall` drops its tables after a `VACUUM INTO` backup and removes its package folder (or reverts built-in Spaces to uninstalled); mutations remain operator-only. When enabled, `/api/spaces/build/*` powers project-first Build Space management (`build_repos`, `build_sessions`, `build_runs`), per-session git branches, starter Build team bootstrap, and `rushdino build` CLI (refusing with `409 space_disabled` when off).
 
 ### Build Space (`builtin:build`, v0.4.0)
@@ -51,7 +51,11 @@ Why: keeping Space skills and screens tied to the live `[spaces]` switch ensures
 
 Why: a project is where the code lives, not a second place to configure a team. Settings that duplicate what Main decides per request (who takes the work, whether to show a plan first) only add switches the operator must keep in sync, and a file boundary written into a prompt is a request, not a limit; the OS fence is.
 
-#### Open questions
+### Office Space (`builtin:office`, v0.1.0)
+
+A page tree, a block editor and Main beside each page: [Office](office.md).
+
+### Open questions
 
 - **Shared records** between Spaces, now that Main can query each Space directly.
 - **Community Spaces** written by other people: a file per Space, a declared schema and host-mediated access are the likely shape.
@@ -71,4 +75,5 @@ Why: the operator wants each Space to be a module that plugs in, adds what Main 
 | `crates/server/src/spaces.rs` | The `[spaces]` switch, Space package install/remove lifecycle, teammates/skills and Main's `space:<id>` tool source |
 | `crates/server/src/routes/spaces.rs` | `/api/spaces` routes |
 | `crates/cli/src/commands/spaces.rs` | `rushdino space` commands |
+| `spaces/office/`, `crates/server/src/office_pages.rs`, `crates/server/src/routes/office_space.rs` | The bundled `office` Space; see [Office](office.md#code) |
 | `web/src/features/spaces/` | Spaces install/enable/disable/uninstall UI |

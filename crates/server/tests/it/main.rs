@@ -55,6 +55,7 @@ mod model_switch_context;
 mod model_tiers;
 mod oauth_callback;
 mod oauth_refresh;
+mod office_space;
 mod opencode;
 mod openrouter;
 mod openrouter_discovery;

@@ -32,6 +32,12 @@ const BUILD_MIGRATION_003: &str =
 const BUILD_WORKFLOW_SKILL: &str =
     include_str!("../../../spaces/build/skills/build-workflow/SKILL.md");
 
+const OFFICE_SPACE_TOML: &str = include_str!("../../../spaces/office/space.toml");
+const OFFICE_MIGRATION_001: &str =
+    include_str!("../../../spaces/office/migrations/001_office_pages.sql");
+const OFFICE_WRITER_SKILL: &str =
+    include_str!("../../../spaces/office/skills/office-writer/SKILL.md");
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct BundledSpaceSpec {
     pub id: &'static str,
@@ -40,12 +46,47 @@ pub struct BundledSpaceSpec {
     pub source: &'static str,
 }
 
-const BUNDLED_SPACE_CATALOG: &[BundledSpaceSpec] = &[BundledSpaceSpec {
-    id: "build",
-    version: "0.4.0",
-    description: "Project folders, per-session branches and a Main-led build team.",
-    source: "builtin:build",
-}];
+const BUNDLED_SPACE_CATALOG: &[BundledSpaceSpec] = &[
+    BundledSpaceSpec {
+        id: "build",
+        version: "0.4.0",
+        description: "Project folders, per-session branches and a Main-led build team.",
+        source: "builtin:build",
+    },
+    BundledSpaceSpec {
+        id: "office",
+        version: "0.1.0",
+        description:
+            "Pages in a tree, a block editor with to-dos and inline tables, and Dino beside every page.",
+        source: "builtin:office",
+    },
+];
+
+/// The files of the bundled `office` package, as (path inside the package, contents).
+const OFFICE_PACKAGE_FILES: &[(&str, &str)] = &[
+    (MANIFEST_FILE, OFFICE_SPACE_TOML),
+    ("migrations/001_office_pages.sql", OFFICE_MIGRATION_001),
+    ("skills/office-writer/SKILL.md", OFFICE_WRITER_SKILL),
+];
+
+/// Writes the bundled `office` files into `dir`. Existing migrations are never rewritten, so
+/// their recorded checksums stay intact; the manifest and skill are refreshed.
+fn write_office_package(dir: &Path) -> Result<()> {
+    for (rel, contents) in OFFICE_PACKAGE_FILES {
+        let path = dir.join(rel);
+        if rel.starts_with("migrations/") && path.exists() {
+            continue;
+        }
+        if fs::read_to_string(&path).ok().as_deref() == Some(*contents) {
+            continue;
+        }
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(&path, contents)?;
+    }
+    Ok(())
+}
 
 /// Built-in Space packages bundled in the binary for optional one-click installation.
 pub fn bundled_space_catalog() -> &'static [BundledSpaceSpec] {
@@ -405,6 +446,12 @@ pub fn load_package(dir: &Path) -> Result<FolderSpace> {
 /// already-installed bundled Space package directory without touching existing migration files so
 /// `space_migrations` SHA-256 checksums stay intact.
 pub fn sync_bundled_space_packages(spaces_dir: &Path) -> Result<()> {
+    let office_dir = spaces_dir.join("office");
+    if fs::symlink_metadata(&office_dir)
+        .is_ok_and(|meta| meta.is_dir() && !meta.file_type().is_symlink())
+    {
+        write_office_package(&office_dir)?;
+    }
     let build_dir = spaces_dir.join("build");
     if !build_dir.exists() {
         return Ok(());
@@ -510,6 +557,9 @@ pub async fn install_package_from_source(
                 .join("SKILL.md"),
             BUILD_WORKFLOW_SKILL,
         )?;
+    } else if source == "builtin:office" {
+        fs::create_dir_all(&staged_pkg)?;
+        write_office_package(&staged_pkg)?;
     } else if is_remote_git_url(source) {
         let output = Command::new("git")
             .env("GIT_TERMINAL_PROMPT", "0")

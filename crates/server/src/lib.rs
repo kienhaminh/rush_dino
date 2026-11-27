@@ -21,6 +21,7 @@ mod local_cli;
 pub mod mcp_manager;
 pub mod middleware;
 mod oauth_callback;
+mod office_pages;
 mod opencode_catalog;
 mod openrouter_catalog;
 pub mod operator;

@@ -422,6 +422,18 @@ api_routes! {
     "/api/spaces/build/bootstrap-team" {
         POST routes::build_space::bootstrap_team => "Create starter Architect, Builder, and Reviewer bots in SQLite",
     }
+    "/api/spaces/office/pages" {
+        GET routes::office_space::list_pages => Agent "List Office pages, Trash included",
+        POST routes::office_space::create_page => "Create an Office page",
+    }
+    "/api/spaces/office/pages/:id" {
+        GET routes::office_space::get_page => Agent "Get an Office page with its properties and blocks",
+        PATCH routes::office_space::update_page => "Edit an Office page, or move it to or from Trash",
+        DELETE routes::office_space::delete_page => "Delete an Office page in Trash for good",
+    }
+    "/api/spaces/office/pages/:id/messages" {
+        POST routes::office_space::ask_about_page => "Ask Main about an Office page, or steer its turn",
+    }
     "/api/profiles/:id" {
         PUT routes::providers::update_profile => "Update a provider profile",
         DELETE routes::providers::delete_profile => "Delete a provider profile",

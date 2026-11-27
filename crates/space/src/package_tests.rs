@@ -141,7 +141,6 @@ sql = "DELETE FROM badsql_items"
 #[tokio::test]
 async fn installs_bundled_build_space_from_catalog_source() {
     let catalog = crate::bundled_space_catalog();
-    assert_eq!(catalog.len(), 1);
     assert_eq!(catalog[0].id, "build");
     assert_eq!(catalog[0].source, "builtin:build");
     assert_eq!(catalog[0].version, "0.4.0");
@@ -158,6 +157,68 @@ async fn installs_bundled_build_space_from_catalog_source() {
     assert_eq!(pkg.screens().len(), 1);
     assert_eq!(pkg.screens()[0].route, "/spaces/build");
     assert!(pkg_dir.ends_with("build"));
+}
+
+#[tokio::test]
+async fn installs_bundled_office_space_and_reads_its_pages() {
+    let entry = crate::bundled_space_catalog()
+        .iter()
+        .find(|spec| spec.id == "office")
+        .expect("office in the catalog");
+    assert_eq!(entry.source, "builtin:office");
+
+    let spaces_dir = tempfile::tempdir().unwrap();
+    let (pkg, pkg_dir) = install_package_from_source("builtin:office", spaces_dir.path())
+        .await
+        .expect("install builtin:office");
+    assert_eq!(pkg.version(), Some(entry.version));
+    assert_eq!(pkg.migrations().len(), 1);
+    assert_eq!(pkg.skills()[0].name, "office-writer");
+    assert_eq!(pkg.screens()[0].route, "/spaces/office");
+
+    // The migration passes the ledger's schema checks, and the query functions read the table.
+    let db_dir = tempfile::tempdir().unwrap();
+    let db_path = db_dir.path().join("data.db");
+    let pool = db::open_and_migrate(&db_path).await.unwrap();
+    let ledger = SpaceLedger::new(
+        pool.clone(),
+        &db_path,
+        load_packages_from_dir(spaces_dir.path()).unwrap(),
+    )
+    .await
+    .unwrap();
+    ledger.install("office").await.unwrap();
+    sqlx::raw_sql(
+        "INSERT INTO office_pages (id, title) VALUES ('p1', 'Roadmap');
+         INSERT INTO office_pages (id, title, trashed_at) VALUES ('p2', 'Old', '2026-01-01T00:00:00Z');
+         INSERT INTO office_pages (id, title, parent_id) VALUES ('p3', 'Child of old', 'p2');",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let space = load_package(&pkg_dir).unwrap();
+    let tools = space.main_tools(ledger.reader().await.unwrap());
+    let query = |name| tools.iter().find(|tool| tool.name() == name).unwrap();
+    let pages: Value =
+        serde_json::from_str(&query("office_list_pages").execute(json!({})).await.unwrap())
+            .unwrap();
+    // A page in Trash leaves with its children.
+    assert_eq!(pages["rows"].as_array().unwrap().len(), 1);
+    assert_eq!(pages["rows"][0]["id"], "p1");
+    let page: Value = serde_json::from_str(
+        &query("office_get_page")
+            .execute(json!({ "id": "p1" }))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(page["rows"][0]["blocks"], "[]");
+
+    // A re-sync keeps the recorded migration as it was.
+    let migration = pkg_dir.join("migrations/001_office_pages.sql");
+    fs::write(&migration, "-- edited").unwrap();
+    crate::sync_bundled_space_packages(spaces_dir.path()).unwrap();
+    assert_eq!(fs::read_to_string(&migration).unwrap(), "-- edited");
 }
 
 #[tokio::test]
