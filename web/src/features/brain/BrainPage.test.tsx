@@ -36,6 +36,19 @@ const record: DerivedRecord = {
   updatedAt: "2026-11-13T08:00:00Z",
 };
 
+const mainRecord: DerivedRecord = {
+  ...record,
+  id: "rec-lint",
+  text: "Run lint before submitting.",
+};
+
+const retiredRecord: DerivedRecord = {
+  ...record,
+  id: "rec-old",
+  text: "Use the old build command.",
+  status: "retired",
+};
+
 const changes: BrainChange[] = [
   {
     id: "chg-edit",
@@ -73,6 +86,17 @@ const changes: BrainChange[] = [
     pinId: "pin-1",
     undoable: false,
   },
+  {
+    id: "chg-main",
+    at: "2026-11-10T08:00:00Z",
+    actor: "main",
+    kind: "memory",
+    action: "added",
+    operation: "add",
+    text: mainRecord.text,
+    recordId: mainRecord.id,
+    undoable: false,
+  },
 ];
 
 function Where() {
@@ -90,7 +114,7 @@ async function mount(path: string) {
       body: typeof init?.body === "string" ? init.body : undefined,
     });
     if (url === "/api/dreams/records")
-      return Response.json({ records: [record] });
+      return Response.json({ records: [record, mainRecord, retiredRecord] });
     if (url.startsWith("/api/brain/changes")) return Response.json({ changes });
     if (url === "/api/pinned-instructions")
       return Response.json({ pins: [], budgetChars: 600 });
@@ -221,5 +245,50 @@ test("Memory is read-only: records, recent changes, inspector and undo", async (
   expect(row?.textContent).toContain(
     "Can't undo this: record rec-bun changed since this change",
   );
+  await page.unmount();
+});
+
+test("Memory filters records and changes by learner and reveals retired records on demand", async () => {
+  const page = await mount("/brain/memory");
+  const list = () => page.container.querySelector(".brain-list")?.textContent;
+  const feed = () => page.container.querySelector(".brain-feed")?.textContent;
+  const main = page.container.querySelector(
+    '[role="group"][aria-label="Learned by"] button[aria-label="Main"]',
+  );
+  const retired = buttonNamed("Retired");
+
+  expect(list()).toContain(record.text);
+  expect(list()).toContain(mainRecord.text);
+  expect(list()).toContain("MEMORY.md");
+  expect(list()).not.toContain(retiredRecord.text);
+
+  await click(buttonNamed("View all"));
+  expect(buttonNamed("Show fewer")).toBeDefined();
+  expect(feed()).toContain(mainRecord.text);
+  await click(buttonNamed("Show fewer"));
+
+  await click(main);
+  expect(main?.getAttribute("aria-pressed")).toBe("true");
+  expect(list()).toContain(mainRecord.text);
+  expect(list()).not.toContain(record.text);
+  expect(list()).not.toContain("MEMORY.md");
+  expect(feed()).toContain(mainRecord.text);
+  expect(feed()).not.toContain(record.text);
+  expect(buttonNamed("View all")).toBeUndefined();
+
+  await click(main);
+  expect(main?.getAttribute("aria-pressed")).toBe("false");
+  expect(list()).toContain(record.text);
+  expect(list()).toContain("MEMORY.md");
+
+  await click(retired);
+  expect(retired?.getAttribute("aria-pressed")).toBe("true");
+  expect(list()).toContain(retiredRecord.text);
+  expect(list()).not.toContain(record.text);
+
+  await click(retired);
+  expect(retired?.getAttribute("aria-pressed")).toBe("false");
+  expect(list()).toContain(record.text);
+  expect(list()).not.toContain(retiredRecord.text);
   await page.unmount();
 });
