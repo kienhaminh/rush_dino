@@ -48,6 +48,7 @@ const KNOWN_SPACE_ICONS: ReadonlySet<QuietIconName> = new Set([
   "connector",
   "chat",
   "home",
+  "palette",
 ]);
 
 function resolveSpaceIcon(

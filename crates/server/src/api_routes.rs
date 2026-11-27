@@ -422,6 +422,21 @@ api_routes! {
     "/api/spaces/build/bootstrap-team" {
         POST routes::build_space::bootstrap_team => "Create starter Architect, Builder, and Reviewer bots in SQLite",
     }
+    "/api/spaces/design/files" {
+        GET routes::design_space::list_files => Agent "List Design files",
+        POST routes::design_space::register_file => "Register a local folder as a Design file",
+    }
+    "/api/spaces/design/files/:id" {
+        GET routes::design_space::get_file => Agent "Get a Design file with its pages and frames",
+        PATCH routes::design_space::update_file => "Rename a Design file",
+        DELETE routes::design_space::delete_file => "Remove a Design file without touching its folder",
+    }
+    "/api/spaces/design/files/:id/frame" {
+        GET routes::design_space::get_frame => Agent "Read one listed frame of a Design file",
+    }
+    "/api/spaces/design/files/:id/messages" {
+        POST routes::design_space::send_message => "Send or steer a message to Main on a Design file",
+    }
     "/api/profiles/:id" {
         PUT routes::providers::update_profile => "Update a provider profile",
         DELETE routes::providers::delete_profile => "Delete a provider profile",

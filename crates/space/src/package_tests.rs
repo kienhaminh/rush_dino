@@ -141,10 +141,9 @@ sql = "DELETE FROM badsql_items"
 #[tokio::test]
 async fn installs_bundled_build_space_from_catalog_source() {
     let catalog = crate::bundled_space_catalog();
-    assert_eq!(catalog.len(), 1);
-    assert_eq!(catalog[0].id, "build");
-    assert_eq!(catalog[0].source, "builtin:build");
-    assert_eq!(catalog[0].version, "0.4.0");
+    let build = catalog.iter().find(|spec| spec.id == "build").unwrap();
+    assert_eq!(build.source, "builtin:build");
+    assert_eq!(build.version, "0.4.0");
 
     let spaces_dir = tempfile::tempdir().unwrap();
     let (pkg, pkg_dir) = install_package_from_source("builtin:build", spaces_dir.path())
@@ -158,6 +157,47 @@ async fn installs_bundled_build_space_from_catalog_source() {
     assert_eq!(pkg.screens().len(), 1);
     assert_eq!(pkg.screens()[0].route, "/spaces/build");
     assert!(pkg_dir.ends_with("build"));
+}
+
+#[tokio::test]
+async fn installs_bundled_design_space_and_its_table() {
+    let catalog = crate::bundled_space_catalog();
+    let design = catalog.iter().find(|spec| spec.id == "design").unwrap();
+    assert_eq!(design.source, "builtin:design");
+
+    let spaces_dir = tempfile::tempdir().unwrap();
+    let (pkg, pkg_dir) = install_package_from_source("builtin:design", spaces_dir.path())
+        .await
+        .expect("install builtin:design");
+    assert_eq!(pkg.id(), "design");
+    assert_eq!(pkg.version(), Some(design.version));
+    assert_eq!(pkg.skills()[0].name, "design-workflow");
+    assert_eq!(pkg.screens()[0].route, "/spaces/design");
+    assert!(pkg_dir.ends_with("design"));
+
+    let db_dir = tempfile::tempdir().unwrap();
+    let db_path = db_dir.path().join("data.db");
+    let pool = db::open_and_migrate(&db_path).await.unwrap();
+    let packages = load_packages_from_dir(spaces_dir.path()).unwrap();
+    let ledger = SpaceLedger::new(pool.clone(), &db_path, packages)
+        .await
+        .unwrap();
+    ledger.install("design").await.unwrap();
+    sqlx::raw_sql(
+        "INSERT INTO design_files (id, name, path, conversation_id, mission_id)
+         VALUES ('f1', 'Landing', '/designs/landing', 'chat', 'design-f1');",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let space = load_package(&pkg_dir).unwrap();
+    let tools = space.main_tools(ledger.reader().await.unwrap());
+    let list = tools
+        .iter()
+        .find(|tool| tool.name() == "design_list_files")
+        .unwrap();
+    let rows: Value = serde_json::from_str(&list.execute(json!({})).await.unwrap()).unwrap();
+    assert_eq!(rows["rows"][0]["name"], "Landing");
 }
 
 #[tokio::test]
