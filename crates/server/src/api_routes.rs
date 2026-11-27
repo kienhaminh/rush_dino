@@ -404,7 +404,12 @@ api_routes! {
         POST routes::build_space::register_repo => Agent "Track a local repository in Space Build",
     }
     "/api/spaces/build/repos/:id" {
+        PATCH routes::build_space::update_repo => "Update a Build project's settings and instructions",
         DELETE routes::build_space::delete_repo => "Remove a tracked repository from Space Build",
+    }
+    "/api/spaces/build/repos/:id/assignments" {
+        GET routes::build_space::list_project_assignments => Agent "List bot assignments for a Build project",
+        PUT routes::build_space::replace_project_assignments => "Replace bot assignments for a Build project",
     }
     "/api/spaces/build/sessions" {
         GET routes::build_space::list_sessions => Agent "List Build Sessions",

@@ -15,6 +15,7 @@ mod background_process_output;
 pub mod background_processes;
 pub mod background_scope;
 pub mod bot_tasks;
+pub mod build_dispatch;
 pub mod caller;
 pub mod caller_tokens;
 pub mod command_output;
@@ -97,6 +98,7 @@ pub use background_scope::BackgroundKind;
 pub use bot_tasks::{
     BotTask, BotTaskPriority, BotTaskStatus, BotTaskStore, CreateBotTaskInput, UpdateBotTaskInput,
 };
+pub use build_dispatch::{BuildBotDispatchItem, BuildBotDispatchRequest, BuildBotDispatchTarget};
 pub use engine::{AgentConfig, AgentEngine, AssistantRunOutput};
 pub use engine_background::list_background_actions_in;
 pub use engine_assistant_runs::RunStart;

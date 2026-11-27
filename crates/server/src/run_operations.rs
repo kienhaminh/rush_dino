@@ -169,6 +169,17 @@ pub async fn start(
     request_id: &str,
     input: StartRunInput,
 ) -> Result<RunOperationResult> {
+    start_with_mission(state, logical_owner, caller, request_id, input, None).await
+}
+
+pub async fn start_with_mission(
+    state: &RuntimeState,
+    logical_owner: &str,
+    caller: Option<&Caller>,
+    request_id: &str,
+    input: StartRunInput,
+    mission_id: Option<String>,
+) -> Result<RunOperationResult> {
     input.validate()?;
     nonempty(logical_owner, "authenticated owner")?;
     nonempty(request_id, "requestId")?;
@@ -209,6 +220,7 @@ pub async fn start(
     )
     .await?;
     overrides.selected_skills = selected_skills;
+    overrides.mission_id = mission_id.filter(|s| !s.trim().is_empty());
     let admission = match runtime
         .reserve_run_command(logical_owner, request_id, &digest)
         .await

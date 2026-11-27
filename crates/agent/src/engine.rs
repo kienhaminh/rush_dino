@@ -122,6 +122,7 @@ pub(crate) struct AssistantRunJob {
 pub struct AssistantRunOverrides {
     pub permission_policy: crate::caller::PermissionPolicy,
     pub permission_task: Option<String>,
+    pub mission_id: Option<String>,
     pub oversight: Option<crate::agent_manager::OversightLevel>,
     pub provider: Option<Arc<Provider>>,
     pub provider_name: Option<String>,
@@ -315,6 +316,11 @@ impl AgentEngine {
 
     pub fn session_ctx(&self) -> &SessionToolContext {
         &self.session_ctx
+    }
+
+    /// Wakes the background inter-agent inbox dispatcher so pending bot messages start promptly.
+    pub fn notify_inbox(&self) {
+        self.inbox_dispatcher.notify();
     }
 }
 

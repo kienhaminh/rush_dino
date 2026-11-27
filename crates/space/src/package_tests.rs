@@ -147,11 +147,61 @@ async fn installs_bundled_build_space_from_catalog_source() {
         .await
         .expect("install builtin:build");
     assert_eq!(pkg.id(), "build");
-    assert_eq!(pkg.version(), Some("0.2.0"));
-    assert!(!pkg.migrations().is_empty());
+    assert_eq!(pkg.version(), Some("0.3.0"));
+    assert_eq!(pkg.migrations().len(), 2);
     assert_eq!(pkg.skills().len(), 1);
     assert_eq!(pkg.skills()[0].name, "build-workflow");
     assert_eq!(pkg.screens().len(), 1);
     assert_eq!(pkg.screens()[0].route, "/spaces/build");
     assert!(pkg_dir.ends_with("build"));
+}
+
+#[tokio::test]
+async fn syncs_and_upgrades_existing_build_space_package() {
+    let spaces_dir = tempfile::tempdir().unwrap();
+    let db_dir = tempfile::tempdir().unwrap();
+    let build_dir = spaces_dir.path().join("build");
+    fs::create_dir_all(build_dir.join("migrations")).unwrap();
+    fs::create_dir_all(build_dir.join("skills/build-workflow")).unwrap();
+    fs::write(
+        build_dir.join("space.toml"),
+        "id = \"build\"\nversion = \"0.2.0\"\ndescription = \"old\"\n",
+    )
+    .unwrap();
+    fs::write(
+        build_dir.join("migrations/001_build_tables.sql"),
+        include_str!("../../../spaces/build/migrations/001_build_tables.sql"),
+    )
+    .unwrap();
+    fs::write(
+        build_dir.join("skills/build-workflow/SKILL.md"),
+        "---\nname: build-workflow\ndescription: old\n---\n\nOld body.\n",
+    )
+    .unwrap();
+
+    // Install v1 first in SQLite ledger
+    let db_path = db_dir.path().join("data.db");
+    let pool = db::open_and_migrate(&db_path).await.unwrap();
+    let v1_loaded = load_packages_from_dir(spaces_dir.path()).unwrap();
+    let v1_ledger = SpaceLedger::new(pool.clone(), &db_path, v1_loaded).await.unwrap();
+    v1_ledger.install("build").await.unwrap();
+
+    // Sync bundled assets and upgrade through SpaceLedger without modifying 001 checksum
+    crate::sync_bundled_space_packages(spaces_dir.path()).unwrap();
+    let v2_loaded = load_packages_from_dir(spaces_dir.path()).unwrap();
+    assert_eq!(v2_loaded[0].version(), Some("0.3.0"));
+    let v2_ledger = SpaceLedger::new(pool.clone(), &db_path, v2_loaded).await.unwrap();
+    v2_ledger.install("build").await.unwrap();
+
+    // Verify new query works against upgraded schema
+    let reader = v2_ledger.reader().await.unwrap();
+    let space = load_package(&build_dir).unwrap();
+    let tools = space.main_tools(reader);
+    assert_eq!(tools.len(), 5);
+    let assignments_tool = tools
+        .iter()
+        .find(|t| t.name() == "build_list_project_assignments")
+        .unwrap();
+    let out: Value = serde_json::from_str(&assignments_tool.execute(json!({})).await.unwrap()).unwrap();
+    assert_eq!(out["rows"].as_array().unwrap().len(), 0);
 }

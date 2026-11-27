@@ -1,6 +1,6 @@
 import type { StatusDotStatus } from "@/components/ui/status-dot";
 import type { Agent } from "@/features/agents/api";
-import type { BuildSessionStatus } from "./api";
+import type { BuildDispatchMode, BuildSessionStatus } from "./api";
 
 export function statusLabel(status: BuildSessionStatus): string {
   switch (status) {
@@ -99,4 +99,11 @@ export function botName(
   if (id === "main") return "Dino";
   if (id === "operator" || id === "user") return "You";
   return agents.get(id)?.name ?? id;
+}
+
+/** What a dispatch mode does with the operator's prompt. */
+export function dispatchLabel(mode: BuildDispatchMode): string {
+  return mode === "assigned_bots"
+    ? "The project's auto-read bots get the prompt directly, in parallel."
+    : "Main reads the project instructions and delegates to the team.";
 }

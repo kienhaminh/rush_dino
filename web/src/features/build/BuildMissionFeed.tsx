@@ -160,6 +160,7 @@ function PeerEntry({
           />
           <span className="font-medium text-foreground">{to}</span>
           <Badge variant="outline">{message.kind}</Badge>
+          <Badge variant="secondary">{message.state}</Badge>
         </div>
         <div className="w-fit max-w-full rounded-lg bg-item px-3 py-2 text-sm">
           <MarkdownContent content={message.content} />

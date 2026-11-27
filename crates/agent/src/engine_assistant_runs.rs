@@ -275,6 +275,7 @@ impl crate::engine::AgentEngine {
             selected_skills: Vec::new(),
             permission_policy: Default::default(),
             permission_task: None,
+            mission_id: None,
             oversight: None,
             recovery_attempt: 0,
         }
@@ -539,7 +540,10 @@ impl crate::engine::AgentEngine {
         let (completion_tx, result_rx) = oneshot::channel();
         let (permission_verified, mission_id) = match provenance {
             Some((verified, mission)) => (verified, mission),
-            None => (matches!(origin, AdmissionOrigin::DirectOperator), None),
+            None => (
+                matches!(origin, AdmissionOrigin::DirectOperator),
+                overrides.mission_id.clone(),
+            ),
         };
         let run_id = Uuid::new_v4().to_string();
         timing::scope(&run_id, "admission", async {

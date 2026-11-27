@@ -497,6 +497,7 @@ const AGENT_ROUTES: &[&str] = &[
     "GET /api/spaces",
     "GET /api/spaces/build/repos",
     "POST /api/spaces/build/repos",
+    "GET /api/spaces/build/repos/:id/assignments",
     "GET /api/spaces/build/sessions",
     "POST /api/spaces/build/sessions",
     "GET /api/spaces/build/sessions/:id",
