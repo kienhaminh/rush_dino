@@ -800,7 +800,7 @@ pub async fn get_session_git(
     require_build_enabled(&state)?;
     let session = load_session_row(&state, &id).await?;
     let status = crate::build_git_status::read(
-        Path::new(&session.repo_path),
+        session_folder(&session),
         &session.base_branch,
         session.branch_name.as_deref(),
     )
@@ -813,6 +813,12 @@ pub struct ProjectPathQuery {
     path: String,
 }
 
+/// The folder the inspector and side panel read for a session: today the project folder. When
+/// sessions get their own work folder, this is the one place that picks it.
+fn session_folder(session: &BuildSession) -> &Path {
+    Path::new(&session.repo_path)
+}
+
 /// The project's files for the side panel's Files and Docs views.
 pub async fn get_session_tree(
     AxumPath(id): AxumPath<String>,
@@ -821,7 +827,7 @@ pub async fn get_session_tree(
     require_build_enabled(&state)?;
     let session = load_session_row(&state, &id).await?;
     Ok(Json(
-        crate::build_project_files::list_files(Path::new(&session.repo_path)).await?,
+        crate::build_project_files::list_files(session_folder(&session)).await?,
     ))
 }
 
@@ -834,7 +840,7 @@ pub async fn get_session_file(
     require_build_enabled(&state)?;
     let session = load_session_row(&state, &id).await?;
     Ok(Json(
-        crate::build_project_files::read_file(Path::new(&session.repo_path), &query.path).await?,
+        crate::build_project_files::read_file(session_folder(&session), &query.path).await?,
     ))
 }
 
@@ -846,12 +852,13 @@ pub async fn get_session_diff(
 ) -> Result<Json<crate::build_project_files::FileDiff>> {
     require_build_enabled(&state)?;
     let session = load_session_row(&state, &id).await?;
-    let branch = session.branch_name.as_deref().ok_or_else(|| {
-        AppError::Validation("this session has no branch to compare".into())
-    })?;
+    let branch = session
+        .branch_name
+        .as_deref()
+        .ok_or_else(|| AppError::Validation("this session has no branch to compare".into()))?;
     Ok(Json(
         crate::build_project_files::file_diff(
-            Path::new(&session.repo_path),
+            session_folder(&session),
             &session.base_branch,
             branch,
             &query.path,
