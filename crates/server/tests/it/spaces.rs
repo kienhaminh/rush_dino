@@ -683,7 +683,7 @@ async fn builtin_research_space_branches_experiments_and_records_runs_and_papers
     let pool = state.pool();
     sqlx::query(
         "INSERT INTO agent_messages (id, from_agent, to_agent, content, state, created_at, mission_id) \
-         VALUES ('busy-1', 'main', 'scout', 'run it', 'pending', '2026-01-01T00:00:00Z', ?1)",
+         VALUES ('busy-1', 'scout', 'main', 'run it', 'pending', '2026-01-01T00:00:00Z', ?1)",
     )
     .bind(base["missionId"].as_str().unwrap())
     .execute(pool.as_ref())
@@ -709,7 +709,8 @@ async fn builtin_research_space_branches_experiments_and_records_runs_and_papers
             Some(json!({ "projectId": project_id, "title": "Too soon", "initialMessage": "go" })),
         )
         .await;
-    assert_ne!(status, StatusCode::OK, "{refused}");
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    assert!(refused.to_string().contains("experiment_busy"), "{refused}");
     let after = api
         .get(&format!("/api/spaces/research/projects/{project_id}"))
         .await["project"]["experimentCount"]
@@ -719,6 +720,23 @@ async fn builtin_research_space_branches_experiments_and_records_runs_and_papers
         "a refused first turn left an experiment behind"
     );
     assert!(!git(repo, &["branch", "--list", "orx/*"]).contains("too-soon"));
+
+    // A task waiting for a teammate who cannot take it never locks the project.
+    sqlx::query("UPDATE agent_messages SET to_agent = 'gone' WHERE id = 'busy-1'")
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+    let (status, free) = api
+        .call(
+            Method::POST,
+            &format!("/api/spaces/research/experiments/{child_id}/messages"),
+            Some(json!({ "message": "run it" })),
+        )
+        .await;
+    assert!(
+        !free.to_string().contains("experiment_busy"),
+        "{status} {free}"
+    );
 
     let child_mission = child["missionId"].as_str().unwrap();
     rushdino_agent::mission_folders::pin(pool.as_ref(), child_mission, repo)

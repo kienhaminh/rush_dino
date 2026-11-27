@@ -742,8 +742,8 @@ pub async fn create_experiment(
         .map(str::to_owned);
     if initial_message.is_some() {
         // Checked before anything is made, so a refused first turn leaves no experiment behind.
-        state.engine()?;
         ensure_project_free(&state, &project.id, None).await?;
+        state.engine()?;
     }
 
     let id = Uuid::new_v4().to_string();
@@ -912,27 +912,45 @@ fn is_active_run(state: rushdino_agent::RunState) -> bool {
 }
 
 /// Refuses with `experiment_busy` while another experiment in the project is working: a run on its
-/// conversation is active, or a teammate task on its mission is still pending or processing.
+/// conversation is active, a teammate is working a task on its mission, or such a task waits for
+/// Main or an inbox-enabled teammate. A task left for a teammate who cannot take it never blocks.
 async fn ensure_project_free(
     state: &AppState,
     project_id: &str,
     except: Option<&str>,
 ) -> Result<()> {
+    let pool = state.pool();
     let rows = sqlx::query(
-        "SELECT e.id, e.title, e.conversation_id, \
-         EXISTS (SELECT 1 FROM agent_messages m WHERE m.mission_id = e.mission_id \
-                 AND m.state IN ('pending', 'processing')) AS team_busy \
-         FROM research_experiments e WHERE e.project_id = ?1",
+        "SELECT id, title, conversation_id, mission_id FROM research_experiments WHERE project_id = ?1",
     )
     .bind(project_id)
-    .fetch_all(state.pool().as_ref())
+    .fetch_all(pool.as_ref())
     .await?;
+    let engine = state.engine().ok();
+    let takes_tasks = |agent: &str| {
+        agent == rushdino_agent::agent_manager::MAIN_BOT_ID
+            || engine.as_ref().is_some_and(|engine| {
+                engine
+                    .agent_manager()
+                    .get(agent)
+                    .is_some_and(|teammate| teammate.inbox_enabled)
+            })
+    };
     for row in rows {
         let id: String = row.get("id");
         if except == Some(id.as_str()) {
             continue;
         }
-        let mut busy: bool = row.get("team_busy");
+        let open: Vec<(String, String)> = sqlx::query_as(
+            "SELECT to_agent, state FROM agent_messages \
+             WHERE mission_id = ?1 AND state IN ('pending', 'processing')",
+        )
+        .bind(row.get::<String, _>("mission_id"))
+        .fetch_all(pool.as_ref())
+        .await?;
+        let mut busy = open
+            .iter()
+            .any(|(to, st)| st == "processing" || takes_tasks(to));
         if !busy {
             let runs = state
                 .runtime
