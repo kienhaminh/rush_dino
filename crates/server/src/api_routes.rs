@@ -401,23 +401,19 @@ api_routes! {
     }
     "/api/spaces/build/repos" {
         GET routes::build_space::list_repos => Agent "List repositories tracked by Space Build",
-        POST routes::build_space::register_repo => Agent "Track a local repository in Space Build",
+        POST routes::build_space::register_repo => "Track a local folder in Space Build",
     }
     "/api/spaces/build/repos/:id" {
-        PATCH routes::build_space::update_repo => "Update a Build project's settings and instructions",
+        PATCH routes::build_space::update_repo => "Rename a Build project",
         DELETE routes::build_space::delete_repo => "Remove a tracked repository from Space Build",
-    }
-    "/api/spaces/build/repos/:id/assignments" {
-        GET routes::build_space::list_project_assignments => Agent "List bot assignments for a Build project",
-        PUT routes::build_space::replace_project_assignments => "Replace bot assignments for a Build project",
     }
     "/api/spaces/build/sessions" {
         GET routes::build_space::list_sessions => Agent "List Build Sessions",
-        POST routes::build_space::create_session => Agent "Create a Build Session with branch and conversation",
+        POST routes::build_space::create_session => "Create a Build Session with branch and conversation",
     }
     "/api/spaces/build/sessions/:id" {
         GET routes::build_space::get_session => Agent "Get Build Session detail, tasks, and peer messages",
-        PATCH routes::build_space::update_session => Agent "Update Build Session mode, status, title, or summary",
+        PATCH routes::build_space::update_session => Agent "Update Build Session status, title, or summary",
         DELETE routes::build_space::delete_session => "Delete a Build Session",
     }
     "/api/spaces/build/sessions/:id/messages" {

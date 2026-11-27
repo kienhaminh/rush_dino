@@ -15,7 +15,6 @@ mod background_process_output;
 pub mod background_processes;
 pub mod background_scope;
 pub mod bot_tasks;
-pub mod build_dispatch;
 pub mod caller;
 pub mod caller_tokens;
 pub mod command_output;
@@ -51,6 +50,7 @@ mod landlock_fence;
 pub mod managed_commands;
 pub mod memory;
 pub mod memory_bootstrap;
+pub mod mission_folders;
 pub mod model_choice;
 pub mod observations;
 pub mod pinned_instructions;
@@ -85,8 +85,8 @@ pub use agent_loops::{
     AgentLoop, AgentLoopRun, AgentLoopStore, CreateAgentLoopInput, UpdateAgentLoopInput,
 };
 pub use agent_manager::{
-    validate_avatar, AgentManager, AgentTemplate, BotAvatarSpec, OversightLevel,
-    BOT_AVATAR_COLORS, BOT_AVATAR_EXPRESSIONS, BOT_AVATAR_SHAPES,
+    validate_avatar, AgentManager, AgentTemplate, BotAvatarSpec, OversightLevel, BOT_AVATAR_COLORS,
+    BOT_AVATAR_EXPRESSIONS, BOT_AVATAR_SHAPES,
 };
 pub use agent_message_store::{AgentMessage, AgentMessageState, AgentMessageStore};
 pub use agent_progress::{
@@ -98,10 +98,9 @@ pub use background_scope::BackgroundKind;
 pub use bot_tasks::{
     BotTask, BotTaskPriority, BotTaskStatus, BotTaskStore, CreateBotTaskInput, UpdateBotTaskInput,
 };
-pub use build_dispatch::{BuildBotDispatchItem, BuildBotDispatchRequest, BuildBotDispatchTarget};
 pub use engine::{AgentConfig, AgentEngine, AssistantRunOutput};
-pub use engine_background::list_background_actions_in;
 pub use engine_assistant_runs::RunStart;
+pub use engine_background::list_background_actions_in;
 pub use runtime::{
     AbortRunOutcome, AgentRuntime, RunCounts, RunDetail, RunEventRecord, RunKind, RunListFilter,
     RunOriginMetadata, RunPolicySnapshot, RunSnapshot, RunState,

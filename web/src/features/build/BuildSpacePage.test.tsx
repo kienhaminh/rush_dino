@@ -46,9 +46,10 @@ function setFormValue(
   el.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
-test("BuildSpacePage guards disabled Build Space and lets operator toggle on", async () => {
+test("BuildSpacePage enables Build Space and starts a session in the new project folder", async () => {
   const originalFetch = globalThis.fetch;
   let enabled = false;
+  let project: { id: string; name: string; path: string } | undefined;
   const calls: { url: string; method: string; body?: string }[] = [];
 
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -100,8 +101,13 @@ test("BuildSpacePage guards disabled Build Space and lets operator toggle on", a
       );
     }
 
+    if (url === "/api/spaces/build/repos" && method === "POST") {
+      const { path, name = "project" } = JSON.parse(String(init?.body));
+      project = { id: "repo-new", name, path };
+      return Response.json(project);
+    }
     if (url === "/api/spaces/build/repos") {
-      return new Response(JSON.stringify({ items: [] }), { status: 200 });
+      return Response.json({ items: project ? [project] : [] });
     }
     if (url === "/api/spaces/build/sessions" && method === "POST") {
       return Response.json({ id: "sess-new", title: "Add a health check" });
@@ -154,7 +160,31 @@ test("BuildSpacePage guards disabled Build Space and lets operator toggle on", a
     expect(host.textContent).toContain("Build Sessions");
     expect(host.textContent).toContain("Start a Build Session");
 
-    // With no session yet, the first prompt creates one that carries it.
+    const newProject = host.querySelector<HTMLButtonElement>(
+      'button[aria-controls="build-new-project"]',
+    )!;
+    await act(async () => newProject.click());
+    const form = host.querySelector<HTMLFormElement>("#build-new-project")!;
+    await act(async () => {
+      setFormValue(
+        form.querySelector<HTMLInputElement>("#new-project-path")!,
+        "/tmp/project",
+      );
+    });
+    await act(async () =>
+      form.querySelector<HTMLButtonElement>('button[type="submit"]')!.click(),
+    );
+    await flushUi();
+    expect(
+      JSON.parse(
+        calls.find(
+          (call) =>
+            call.url === "/api/spaces/build/repos" && call.method === "POST",
+        )?.body ?? "{}",
+      ),
+    ).toEqual({ path: "/tmp/project" });
+
+    // With no session yet, the first prompt creates one in the selected project.
     const textarea = host.querySelector<HTMLTextAreaElement>(
       'textarea[aria-label="Build prompt"]',
     )!;
@@ -173,7 +203,7 @@ test("BuildSpacePage guards disabled Build Space and lets operator toggle on", a
     );
     expect(JSON.parse(created?.body ?? "{}")).toMatchObject({
       title: "Add a health check",
-      mode: "auto_run",
+      repoId: "repo-new",
       initialMessage: "Add a health check\nwith a test",
     });
     expect(host.querySelector('[data-testid="location"]')?.textContent).toBe(
@@ -192,39 +222,18 @@ test("BuildSpacePage guards disabled Build Space and lets operator toggle on", a
   }
 });
 
-test("BuildSpacePage loads project, edits assignments, switches to assigned_bots, and guards IME Enter", async () => {
+test("BuildSpacePage renames the project and guards IME Enter when sending to Main", async () => {
   const originalFetch = globalThis.fetch;
   const calls: { url: string; method: string; body?: string }[] = [];
-  let sessionMode: "auto_run" | "confirm_plan" = "auto_run";
-  let sessionDispatchMode: "main_coordinator" | "assigned_bots" =
-    "main_coordinator";
-  let projectInstructions = "Always verify SQLite migrations.";
-  let projectAssignments = [
-    {
-      id: "asg-1",
-      repoId: "repo-1",
-      agentId: "build-architect",
-      roleLabel: "Architect",
-      responsibilities: "Inspect module boundaries",
-      fileScope: "crates/server/**",
-      autoRead: true,
-      priority: 0,
-      createdAt: "2026-11-26T00:00:00Z",
-      updatedAt: "2026-11-26T00:00:00Z",
-    },
-  ];
+  let projectName = "rushdino";
   let starterBootstrapped = false;
 
   const sampleProject = () => ({
     id: "repo-1",
-    name: "rushdino",
+    name: projectName,
     path: "/tmp/rushdino",
     defaultBranch: "main",
-    description: "Main repo",
-    instructions: projectInstructions,
-    defaultDispatchMode: sessionDispatchMode,
-    defaultExecutionMode: sessionMode,
-    assignments: projectAssignments,
+    sourceUrl: "https://github.com/example/rushdino",
     sessionCount: 1,
     createdAt: "2026-11-26T00:00:00Z",
     updatedAt: "2026-11-26T00:00:00Z",
@@ -240,8 +249,6 @@ test("BuildSpacePage loads project, edits assignments, switches to assigned_bots
     branchName: "build/refactor-auth-sess1",
     conversationId: "build-sess-1",
     missionId: "mission-sess-1",
-    mode: sessionMode,
-    dispatchMode: sessionDispatchMode,
     status: "analyzing",
     summary: "",
     taskCounts: {
@@ -299,35 +306,8 @@ test("BuildSpacePage loads project, edits assignments, switches to assigned_bots
 
     if (url === "/api/spaces/build/repos/repo-1" && method === "PATCH") {
       const parsed = JSON.parse(body ?? "{}");
-      if (parsed.instructions !== undefined) {
-        projectInstructions = parsed.instructions;
-      }
-      return new Response(JSON.stringify(sampleProject()), { status: 200 });
-    }
-
-    if (
-      url === "/api/spaces/build/repos/repo-1/assignments" &&
-      method === "PUT"
-    ) {
-      const parsed = JSON.parse(body ?? "{}");
-      projectAssignments = (parsed.assignments ?? []).map(
-        (item: Record<string, unknown>, idx: number) => ({
-          id: `asg-${idx + 1}`,
-          repoId: "repo-1",
-          agentId: item.agentId,
-          roleLabel: item.roleLabel ?? "",
-          responsibilities: item.responsibilities ?? "",
-          fileScope: item.fileScope ?? "",
-          autoRead: Boolean(item.autoRead ?? true),
-          priority: idx,
-          createdAt: "2026-11-26T00:00:00Z",
-          updatedAt: "2026-11-26T00:00:00Z",
-        }),
-      );
-      return new Response(
-        JSON.stringify({ repoId: "repo-1", items: projectAssignments }),
-        { status: 200 },
-      );
+      projectName = parsed.name;
+      return Response.json(sampleProject());
     }
 
     if (url === "/api/spaces/build/sessions") {
@@ -374,17 +354,6 @@ test("BuildSpacePage loads project, edits assignments, switches to assigned_bots
       );
     }
 
-    if (url === "/api/spaces/build/sessions/sess-1" && method === "PATCH") {
-      const parsed = JSON.parse(body ?? "{}");
-      if (parsed.mode) {
-        sessionMode = parsed.mode;
-      }
-      if (parsed.dispatchMode) {
-        sessionDispatchMode = parsed.dispatchMode;
-      }
-      return new Response(JSON.stringify(sampleSession()), { status: 200 });
-    }
-
     if (
       url === "/api/spaces/build/sessions/sess-1/messages" &&
       method === "POST"
@@ -392,17 +361,7 @@ test("BuildSpacePage loads project, edits assignments, switches to assigned_bots
       return new Response(
         JSON.stringify({
           session: sampleSession(),
-          run: null,
-          dispatched: [
-            {
-              agentId: "build-architect",
-              roleLabel: "Architect",
-              messageId: "msg-out-1",
-              taskId: "task-out-1",
-            },
-          ],
-          effectiveDispatchMode: "assigned_bots",
-          fallbackReason: null,
+          run: { id: "main-run" },
         }),
         { status: 200 },
       );
@@ -533,33 +492,11 @@ test("BuildSpacePage loads project, edits assignments, switches to assigned_bots
     );
     expect(inProgress?.nextElementSibling?.textContent).toBe("1");
 
-    // Switch session dispatch mode to assigned_bots
-    const assignedBtn = Array.from(host.querySelectorAll("button")).find(
-      (btn) => btn.textContent?.includes("Assigned bots auto-read"),
-    );
-    expect(assignedBtn).toBeDefined();
-    await act(async () => assignedBtn!.click());
-    await flushUi();
     expect(host.textContent).toContain(
-      "Direct auto-read (1): Architect (@build-architect)",
+      "Main reads your request and splits it across the team.",
     );
-
-    // Switch execution mode to confirm_plan
-    const reviewBtn = Array.from(host.querySelectorAll("button")).find((btn) =>
-      btn.textContent?.includes("Review plan first"),
-    );
-    expect(reviewBtn).toBeDefined();
-    await act(async () => reviewBtn!.click());
-    await flushUi();
-
-    expect(
-      calls.some(
-        (call) =>
-          call.url === "/api/spaces/build/sessions/sess-1" &&
-          call.method === "PATCH" &&
-          call.body?.includes("confirm_plan"),
-      ),
-    ).toBe(true);
+    expect(host.textContent).toContain("/tmp/rushdino");
+    expect(host.textContent).toContain("https://github.com/example/rushdino");
 
     // IME composition Enter must not submit
     const textarea = host.querySelector<HTMLTextAreaElement>(
@@ -594,7 +531,7 @@ test("BuildSpacePage loads project, edits assignments, switches to assigned_bots
       ),
     ).toBe(false);
 
-    // Explicit Send dispatches to assigned bots and renders status notice
+    // Explicit Send submits the prompt.
     const sendBtn = host.querySelector<HTMLButtonElement>(
       'button[aria-label="Send"]',
     );
@@ -602,38 +539,32 @@ test("BuildSpacePage loads project, edits assignments, switches to assigned_bots
     await act(async () => sendBtn!.click());
     await flushUi();
 
-    expect(
-      calls.some(
-        (call) =>
-          call.url === "/api/spaces/build/sessions/sess-1/messages" &&
-          call.method === "POST" &&
-          call.body?.includes("Add unit tests for revoked tokens"),
-      ),
-    ).toBe(true);
-    expect(host.textContent).toContain(
-      "Dispatched directly to 1 project bot(s): Architect.",
+    const sent = calls.find(
+      (call) =>
+        call.url === "/api/spaces/build/sessions/sess-1/messages" &&
+        call.method === "POST",
     );
-
-    // Save project instructions
-    const instrInput = host.querySelector<HTMLTextAreaElement>(
-      "#project-instructions-input",
-    )!;
-    await act(async () => {
-      setFormValue(instrInput, "Run cargo test after migrations.");
+    expect(JSON.parse(sent?.body ?? "{}")).toEqual({
+      message: "Add unit tests for revoked tokens",
     });
+
+    const nameInput = host.querySelector<HTMLInputElement>(
+      "#project-name-input",
+    )!;
+    await act(async () => setFormValue(nameInput, "RushDino Platform"));
     const saveProjBtn = Array.from(host.querySelectorAll("button")).find(
       (btn) => btn.textContent?.includes("Save project"),
     );
     await act(async () => saveProjBtn!.click());
     await flushUi();
-    expect(
-      calls.some(
-        (call) =>
-          call.url === "/api/spaces/build/repos/repo-1" &&
-          call.method === "PATCH" &&
-          call.body?.includes("Run cargo test after migrations."),
-      ),
-    ).toBe(true);
+    const renamed = calls.find(
+      (call) =>
+        call.url === "/api/spaces/build/repos/repo-1" &&
+        call.method === "PATCH",
+    );
+    expect(JSON.parse(renamed?.body ?? "{}")).toEqual({
+      name: "RushDino Platform",
+    });
 
     // Bootstrap starter team
     const bootstrapBtn = Array.from(host.querySelectorAll("button")).find(
@@ -669,7 +600,6 @@ test("BuildSpacePage steers the active run instead of starting a new one", async
     branchName: null,
     conversationId: "build-sess-2",
     missionId: "mission-sess-2",
-    mode: "auto_run",
     status: "building",
     summary: "",
     taskCounts: {
@@ -783,11 +713,6 @@ test("BuildSpacePage starts the next prompt in a selected project that has no se
     name,
     path: `/tmp/${id}`,
     defaultBranch: "main",
-    description: "",
-    instructions: "",
-    defaultDispatchMode: id === "repo-2" ? "assigned_bots" : "main_coordinator",
-    defaultExecutionMode: id === "repo-2" ? "confirm_plan" : "auto_run",
-    assignments: [],
     sessionCount,
     createdAt: "2026-11-26T00:00:00Z",
     updatedAt: "2026-11-26T00:00:00Z",
@@ -801,8 +726,6 @@ test("BuildSpacePage starts the next prompt in a selected project that has no se
     branchName: null,
     conversationId: "build-sess-1",
     missionId: "mission-sess-1",
-    mode: "auto_run",
-    dispatchMode: "main_coordinator",
     status: "done",
     summary: "",
     taskCounts: {
@@ -888,9 +811,6 @@ test("BuildSpacePage starts the next prompt in a selected project that has no se
 
     // The old project's session is not shown, so the prompt cannot land in it.
     expect(host.querySelector("h1")?.textContent).toBe("Build Workspace");
-    expect(host.textContent).toContain(
-      "No auto-read bots assigned to Two — prompts fall back to Main coordinator.",
-    );
     const textarea = host.querySelector<HTMLTextAreaElement>(
       'textarea[aria-label="Build prompt"]',
     )!;
@@ -907,8 +827,6 @@ test("BuildSpacePage starts the next prompt in a selected project that has no se
     );
     expect(JSON.parse(created?.body ?? "{}")).toMatchObject({
       repoId: "repo-2",
-      mode: "confirm_plan",
-      dispatchMode: "assigned_bots",
       initialMessage: "Add a changelog",
     });
   } finally {

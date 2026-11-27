@@ -43,6 +43,7 @@ Why: with no approval of ordinary tool calls, nothing else stands between an age
 - **Runtime state is closed.** The runtime home's credentials, database and state can be neither read nor written, by any name a command builds.
 - **Commands start in the workspace.** A working directory outside it is readable but not writable, and a refused write says where the command can write.
 - **A delegate is fenced to one folder,** its own workspace. That confinement comes from the caller the server issued, never from the request, and survives Full Access.
+- **A Build Session's turns are fenced to its project folder.** Main's turn and every teammate turn on that session's mission use the project folder as their workspace: the shell and file tools may write there, in the temp directories and in known package caches, and nowhere else, Full Access included; MCP servers run outside the fence. The folder comes from the project the operator registered, looked up by the mission the server issued, never from a request or tool argument ([Spaces](spaces.md#build-space-builtinbuild-v040)).
 - **Background processes run in the same fence** as the agent's `bash`.
 - **A partial fence counts as none.** On Linux the fence needs a Landlock version that also fences truncation; an older kernel is treated as unfenced. Landlock does not fence `chmod`, `chown`, timestamps or extended attributes.
 - **Where no fence can be applied,** the server detects it at start and every shell command waits for Allow or Deny in Main's chat, unless it is plainly read-only and reads no file contents. A run with no chat fails the command. Health reports which fence applies.
@@ -122,6 +123,7 @@ Why: default-deny alone would take from Main the CLI commands it drives RushDino
 | `crates/agent/src/tools/bash.rs` | The `bash` tool |
 | `crates/agent/src/durable_shell.rs` | Shells that outlive a server replacement |
 | `crates/agent/src/caller_tokens.rs` | Caller tokens |
+| `crates/agent/src/mission_folders.rs` | Build Session missions pinned to their project folder |
 | `crates/server/src/api_routes.rs` | The route table and each route's access |
 | `crates/server/src/request_auth.rs` | Request authentication |
 | `crates/security/src/auth_hmac.rs` | API request signing |

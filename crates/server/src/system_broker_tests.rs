@@ -42,6 +42,7 @@ fn request(
 ) -> ShellExecRequest {
     ShellExecRequest {
         workspace_only: false,
+        workspace_fenced: false,
         permission_policy: PermissionPolicy::Standard,
         command: command.to_owned(),
         workspace: home.to_path_buf(),

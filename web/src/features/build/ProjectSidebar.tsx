@@ -14,34 +14,14 @@ import {
 import { StatusDot } from "@/components/ui/status-dot";
 import { cn } from "@/lib/utils";
 import type {
-  BuildDispatchMode,
-  BuildExecutionMode,
   BuildRepo,
   BuildSession,
+  CreateBuildRepoInput,
+  CreateBuildSessionInput,
 } from "./api";
-import {
-  dispatchLabel,
-  repoNameFromPath,
-  statusLabel,
-  statusTone,
-} from "./buildMeta";
+import { isGithubUrl } from "./api";
+import { repoNameFromPath, statusLabel, statusTone } from "./buildMeta";
 import { FormField } from "./InspectorSection";
-import { DispatchSwitch, ModeSwitch } from "./ModeSwitch";
-
-export type NewProjectInput = {
-  path: string;
-  name?: string;
-  description?: string;
-  defaultDispatchMode: BuildDispatchMode;
-};
-
-export type NewSessionInput = {
-  title: string;
-  repoId?: string;
-  repoPath?: string;
-  mode: BuildExecutionMode;
-  dispatchMode: BuildDispatchMode;
-};
 
 const rowClass =
   "flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left transition-colors duration-(--motion-press) outline-none hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
@@ -67,9 +47,9 @@ export function ProjectSidebar({
   activeSessionId?: string;
   onSelectProject: (projectId: string | "all") => void;
   onSelectSession: (sessionId: string) => void;
-  onCreateProject: (input: NewProjectInput) => Promise<unknown>;
+  onCreateProject: (input: CreateBuildRepoInput) => Promise<unknown>;
   creatingProject: boolean;
-  onCreateSession: (input: NewSessionInput) => Promise<unknown>;
+  onCreateSession: (input: CreateBuildSessionInput) => Promise<unknown>;
   creatingSession: boolean;
   /** Off inside the mobile Sheet, whose title already names the list. */
   showHeading?: boolean;
@@ -170,44 +150,33 @@ export function ProjectSidebar({
               </span>
             </button>
           </li>
-          {repos.map((repo) => {
-            const autoRead = repo.assignments.filter((a) => a.autoRead).length;
-            return (
-              <li key={repo.id}>
-                <button
-                  type="button"
-                  aria-pressed={selectedProjectId === repo.id}
-                  onClick={() => onSelectProject(repo.id)}
-                  className={cn(rowClass, "aria-pressed:bg-sidebar-accent")}
-                >
-                  <FolderGit2
-                    className="mt-0.5 size-4 shrink-0 text-icon"
-                    strokeWidth={1.75}
-                    aria-hidden="true"
-                  />
-                  <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <span className="truncate text-sm text-foreground">
-                      {repo.name}
-                    </span>
-                    <span className="flex min-w-0 items-center gap-1.5 text-xs text-subtle-foreground">
-                      <span className="truncate font-mono">
-                        {repo.defaultBranch}
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span className="truncate">
-                        {repo.defaultDispatchMode === "assigned_bots"
-                          ? `Bots auto-read (${autoRead})`
-                          : `Main (${repo.assignments.length} bots)`}
-                      </span>
-                    </span>
+          {repos.map((repo) => (
+            <li key={repo.id}>
+              <button
+                type="button"
+                aria-pressed={selectedProjectId === repo.id}
+                onClick={() => onSelectProject(repo.id)}
+                className={cn(rowClass, "aria-pressed:bg-sidebar-accent")}
+              >
+                <FolderGit2
+                  className="mt-0.5 size-4 shrink-0 text-icon"
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                />
+                <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <span className="truncate text-sm text-foreground">
+                    {repo.name}
                   </span>
-                  <span className="font-mono text-xs text-subtle-foreground">
-                    {repo.sessionCount}
+                  <span className="truncate font-mono text-xs text-subtle-foreground">
+                    {repo.defaultBranch}
                   </span>
-                </button>
-              </li>
-            );
-          })}
+                </span>
+                <span className="font-mono text-xs text-subtle-foreground">
+                  {repo.sessionCount}
+                </span>
+              </button>
+            </li>
+          ))}
         </ul>
       </section>
 
@@ -287,12 +256,6 @@ function SessionRow({
           <span className="shrink-0 font-mono">
             {session.taskCounts.done}/{session.taskCounts.total} tasks
           </span>
-          {session.dispatchMode === "assigned_bots" ? (
-            <>
-              <span aria-hidden="true">·</span>
-              <span className="shrink-0">Auto-read</span>
-            </>
-          ) : null}
           {session.branchName ? (
             <span className="inline-flex min-w-0 items-center gap-1 font-mono">
               <GitBranch className="size-3 shrink-0" aria-hidden="true" />
@@ -322,23 +285,22 @@ function NewProjectForm({
 }: {
   creating: boolean;
   onCancel: () => void;
-  onCreate: (input: NewProjectInput) => Promise<void>;
+  onCreate: (input: CreateBuildRepoInput) => Promise<void>;
 }) {
-  const [path, setPath] = useState("");
+  const [source, setSource] = useState("");
+  const [cloneInto, setCloneInto] = useState("");
   const [name, setName] = useState("");
-  const [description, setDescription] = useState("");
-  const [dispatchMode, setDispatchMode] =
-    useState<BuildDispatchMode>("main_coordinator");
-
+  const github = isGithubUrl(source);
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (!path.trim()) return;
+    const trimmed = source.trim();
+    if (!trimmed) return;
     try {
       await onCreate({
-        path: path.trim(),
+        ...(github
+          ? { url: trimmed, cloneInto: cloneInto.trim() || undefined }
+          : { path: trimmed }),
         name: name.trim() || undefined,
-        description: description.trim() || undefined,
-        defaultDispatchMode: dispatchMode,
       });
     } catch {
       // The page shows the error; the form stays open to retry.
@@ -351,15 +313,25 @@ function NewProjectForm({
       onSubmit={submit}
       className="mx-2 mb-2 flex flex-col gap-2 rounded-xl bg-item p-3"
     >
-      <FormField id="new-project-path" label="Project folder path">
+      <FormField id="new-project-path" label="Folder or GitHub URL">
         <Input
           id="new-project-path"
           required
-          placeholder="/path/to/repository"
-          value={path}
-          onChange={(event) => setPath(event.target.value)}
+          placeholder="/path/to/folder or https://github.com/owner/repo"
+          value={source}
+          onChange={(event) => setSource(event.target.value)}
         />
       </FormField>
+      {github ? (
+        <FormField id="new-project-clone-into" label="Clone into">
+          <Input
+            id="new-project-clone-into"
+            placeholder="~/RushDino/<repo> (default)"
+            value={cloneInto}
+            onChange={(event) => setCloneInto(event.target.value)}
+          />
+        </FormField>
+      ) : null}
       <FormField id="new-project-name" label="Project name">
         <Input
           id="new-project-name"
@@ -368,19 +340,6 @@ function NewProjectForm({
           onChange={(event) => setName(event.target.value)}
         />
       </FormField>
-      <FormField id="new-project-desc" label="Description">
-        <Input
-          id="new-project-desc"
-          placeholder="Short summary (optional)"
-          value={description}
-          onChange={(event) => setDescription(event.target.value)}
-        />
-      </FormField>
-      <DispatchSwitch
-        label="Default dispatch"
-        mode={dispatchMode}
-        onChange={setDispatchMode}
-      />
       <div className="flex items-center justify-end gap-1.5">
         <Button type="button" size="sm" variant="ghost" onClick={onCancel}>
           Cancel
@@ -389,9 +348,9 @@ function NewProjectForm({
           type="submit"
           size="sm"
           variant="secondary"
-          disabled={creating || !path.trim()}
+          disabled={creating || !source.trim()}
         >
-          Save project
+          {creating && github ? "Cloning…" : "Save project"}
         </Button>
       </div>
     </form>
@@ -409,36 +368,28 @@ function NewSessionForm({
   selectedProjectId: string | "all";
   creating: boolean;
   onCancel: () => void;
-  onCreate: (input: NewSessionInput) => Promise<void>;
+  onCreate: (input: CreateBuildSessionInput) => Promise<void>;
 }) {
-  // Opens on the selected project (or the first) with that project's defaults.
+  // Opens on the selected project, or the first one.
   const initial =
     repos.find((repo) => repo.id === selectedProjectId) ?? repos[0];
   const [title, setTitle] = useState("");
   const [repoId, setRepoId] = useState(initial?.id ?? "");
-  const [repoPath, setRepoPath] = useState("");
-  const [mode, setMode] = useState<BuildExecutionMode>(
-    initial?.defaultExecutionMode ?? "auto_run",
-  );
-  const [dispatchMode, setDispatchMode] = useState<BuildDispatchMode>(
-    initial?.defaultDispatchMode ?? "main_coordinator",
-  );
-
   const repoItems = repos.map((repo) => ({
     value: repo.id,
     label: `${repo.name} (${repo.defaultBranch})`,
   }));
-  const chosenRepoId = repoId || repos[0]?.id || "";
+  const chosenRepoId = repos.some((repo) => repo.id === repoId)
+    ? repoId
+    : (repos[0]?.id ?? "");
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
+    if (!chosenRepoId) return;
     try {
       await onCreate({
         title: title.trim() || "New build session",
-        repoId: chosenRepoId || undefined,
-        repoPath: chosenRepoId ? undefined : repoPath.trim() || undefined,
-        mode,
-        dispatchMode,
+        repoId: chosenRepoId,
       });
     } catch {
       // The page shows the error; the form stays open to retry.
@@ -464,11 +415,6 @@ function NewSessionForm({
           onValueChange={(value) => {
             if (typeof value !== "string") return;
             setRepoId(value);
-            const found = repos.find((repo) => repo.id === value);
-            if (found) {
-              setMode(found.defaultExecutionMode);
-              setDispatchMode(found.defaultDispatchMode);
-            }
           }}
         >
           <SelectTrigger aria-label="Select project" className="w-full">
@@ -485,27 +431,20 @@ function NewSessionForm({
           </SelectContent>
         </Select>
       ) : (
-        <Input
-          aria-label="Repository path"
-          placeholder="Repo path (optional, defaults to workspace)"
-          value={repoPath}
-          onChange={(event) => setRepoPath(event.target.value)}
-        />
+        <p className="text-xs text-subtle-foreground">
+          Add a project folder before starting a session.
+        </p>
       )}
-      <DispatchSwitch
-        label="New session dispatch"
-        mode={dispatchMode}
-        onChange={setDispatchMode}
-      />
-      <ModeSwitch label="New session mode" mode={mode} onChange={setMode} />
-      <p className="text-xs text-subtle-foreground">
-        {dispatchLabel(dispatchMode)}
-      </p>
       <div className="flex items-center justify-end gap-1.5">
         <Button type="button" size="sm" variant="ghost" onClick={onCancel}>
           Cancel
         </Button>
-        <Button type="submit" size="sm" variant="secondary" disabled={creating}>
+        <Button
+          type="submit"
+          size="sm"
+          variant="secondary"
+          disabled={creating || !chosenRepoId}
+        >
           Create session
         </Button>
       </div>

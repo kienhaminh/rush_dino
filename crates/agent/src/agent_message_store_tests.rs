@@ -48,6 +48,7 @@ async fn messages_to_one_teammate_from_two_conversations_land_in_two_queues() {
         permission_policy: crate::caller::PermissionPolicy::default(),
         permission_task: None,
         workspace_override: None,
+        workspace_fenced: false,
         root_run_id: None,
         root_chat: None,
         parent_context: None,

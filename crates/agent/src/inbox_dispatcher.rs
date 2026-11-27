@@ -589,6 +589,16 @@ impl InboxDispatcher {
             .join("workspace");
         std::fs::create_dir_all(&agent_workspace)
             .map_err(|e| AppError::Agent(format!("failed to create agent workspace: {e}")))?;
+        // A turn on a Build Session's mission works in, and writes only to, the project folder.
+        let (agent_workspace, workspace_fenced) = match crate::mission_folders::folder_for(
+            self.turn.conversation.pool().as_ref(),
+            message.mission_id.as_deref(),
+        )
+        .await?
+        {
+            Some(folder) => (folder, true),
+            None => (agent_workspace, false),
+        };
 
         let conv_id = crate::agent_message_store::inbox_conversation_id(agent_name, queue_key);
         self.turn
@@ -860,6 +870,7 @@ impl InboxDispatcher {
                 .then(|| message.permission_task.clone())
                 .flatten(),
             workspace_override: Some(agent_workspace),
+            workspace_fenced,
             root_run_id: message.root_run_id.clone(),
             root_chat,
             parent_context: Some(format!(

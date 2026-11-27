@@ -23,6 +23,7 @@ fn context(actor: &str) -> ToolExecutionContext {
         permission_policy: rushdino_agent::caller::PermissionPolicy::default(),
         permission_task: None,
         workspace_override: None,
+        workspace_fenced: false,
         root_run_id: None,
         root_chat: None,
         parent_context: None,

@@ -124,7 +124,14 @@ impl SystemBroker for LocalSystemBroker {
                 "delegated workspace requires an available shell fence".into(),
             ));
         }
-        let fence = (request.workspace_only || !full_access && seatbelt::shell_fence().is_some())
+        if request.workspace_fenced && seatbelt::shell_fence().is_none() {
+            return Err(AppError::Agent(
+                "a Build project folder requires an available shell fence".into(),
+            ));
+        }
+        let fence = (request.workspace_only
+            || request.workspace_fenced
+            || !full_access && seatbelt::shell_fence().is_some())
             .then(|| {
                 let mut fence = seatbelt::Fence::for_workspace(&workspace, &request.runtime_home);
                 if request.workspace_only {

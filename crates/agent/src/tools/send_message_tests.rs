@@ -18,6 +18,7 @@ fn context() -> ToolExecutionContext {
         run_id: Some("run-1".into()),
         delegation_depth: 0,
         workspace_override: None,
+        workspace_fenced: false,
         root_run_id: None,
         root_chat: None,
         parent_context: None,

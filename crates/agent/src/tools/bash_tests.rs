@@ -90,6 +90,7 @@ async fn shell_exec_forwards_request_to_broker() {
         permission_policy: crate::caller::PermissionPolicy::FullAccess,
         permission_task: None,
         workspace_override: None,
+        workspace_fenced: false,
         root_run_id: None,
         root_chat: None,
         parent_context: None,

@@ -36,6 +36,10 @@ pub struct Caller {
     /// The shell writes only in the workspace, (ADR 0056).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub workspace_only: bool,
+    /// `workspace` is a Build project folder the mission is pinned to; writes stay inside it,
+    /// temp and package caches under any permission policy (`crate::mission_folders`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub workspace_fenced: bool,
     /// Which turn the command ran in; only `Turn::Main` can make the caller Main.
     #[serde(default, skip_serializing_if = "Turn::is_agent")]
     pub turn: Turn,
@@ -124,6 +128,7 @@ impl Caller {
             span: turn.map(|turn| turn.span_id.clone()),
             workspace,
             workspace_only: crate::tools::bash::writes_workspace_only(),
+            workspace_fenced: context.workspace_fenced,
             turn: context.turn,
             permission_policy: context.permission_policy,
             permission_task: context.permission_task,
@@ -165,7 +170,12 @@ impl Caller {
             conversation_id: self.conversation.clone(),
             run_id: self.run.clone(),
             delegation_depth: self.depth,
-            workspace_override: None,
+            workspace_override: self
+                .workspace
+                .as_ref()
+                .filter(|_| self.workspace_fenced)
+                .map(std::path::PathBuf::from),
+            workspace_fenced: self.workspace_fenced,
             root_run_id: self.root_run.clone(),
             root_chat: self
                 .root_conversation
@@ -293,6 +303,7 @@ mod tests {
             run_id: Some("r1".into()),
             delegation_depth: 1,
             workspace_override: None,
+            workspace_fenced: false,
             root_run_id: Some("root".into()),
             root_chat: Some(RootChat {
                 session_id: Some("s0".into()),

@@ -27,12 +27,10 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import {
   buildApi,
   buildKeys,
-  type BuildDispatchMode,
-  type BuildExecutionMode,
-  type BuildProjectAssignmentInput,
+  type CreateBuildRepoInput,
+  type CreateBuildSessionInput,
   type BuildRepo,
   type BuildSession,
-  type SendBuildSessionMessageResponse,
   type UpdateBuildRepoInput,
 } from "./api";
 import { BuildInspector } from "./BuildInspector";
@@ -42,9 +40,8 @@ import {
   statusBadgeVariant,
   statusLabel,
 } from "./buildMeta";
-import { DispatchSwitch, ModeSwitch } from "./ModeSwitch";
 import { ProjectSettingsPanel } from "./ProjectSettingsPanel";
-import { ProjectSidebar, type NewProjectInput } from "./ProjectSidebar";
+import { ProjectSidebar } from "./ProjectSidebar";
 
 export function BuildSpacePage() {
   const { sessionId } = useParams<{ sessionId?: string }>();
@@ -210,13 +207,7 @@ function BuildWorkspace({
   const [selectedProjectId, setSelectedProjectId] = useState<string | "all">(
     "all",
   );
-  // Before a session exists the modes follow the project's defaults until
-  // the operator picks one (null = follow the project).
-  const [draftMode, setDraftMode] = useState<BuildExecutionMode | null>(null);
-  const [draftDispatchMode, setDraftDispatchMode] =
-    useState<BuildDispatchMode | null>(null);
   const [composerText, setComposerText] = useState("");
-  const [dispatchNotice, setDispatchNotice] = useState<string | null>(null);
 
   const reposQuery = useQuery({
     queryKey: buildKeys.repos(),
@@ -315,11 +306,9 @@ function BuildWorkspace({
   };
 
   const addRepoMutation = useMutation({
-    mutationFn: (input: NewProjectInput) => buildApi.createRepo(input),
+    mutationFn: (input: CreateBuildRepoInput) => buildApi.createRepo(input),
     onSuccess: async (created) => {
       setSelectedProjectId(created.id);
-      setDraftMode(null);
-      setDraftDispatchMode(null);
       await client.invalidateQueries({ queryKey: buildKeys.repos() });
     },
   });
@@ -335,26 +324,9 @@ function BuildWorkspace({
     onSuccess: invalidateProject,
   });
 
-  const replaceAssignmentsMutation = useMutation({
-    mutationFn: ({
-      repoId,
-      assignments,
-    }: {
-      repoId: string;
-      assignments: BuildProjectAssignmentInput[];
-    }) => buildApi.replaceProjectAssignments(repoId, assignments),
-    onSuccess: invalidateProject,
-  });
-
   const createSessionMutation = useMutation({
-    mutationFn: (payload: {
-      title: string;
-      repoId?: string;
-      repoPath?: string;
-      mode?: BuildExecutionMode;
-      dispatchMode?: BuildDispatchMode;
-      initialMessage?: string;
-    }) => buildApi.createSession(payload),
+    mutationFn: (payload: CreateBuildSessionInput) =>
+      buildApi.createSession(payload),
     onSuccess: async (created) => {
       if (created.repoId) setSelectedProjectId(created.repoId);
       setSessionsOpen(false);
@@ -367,41 +339,18 @@ function BuildWorkspace({
     },
   });
 
-  const updateSessionMutation = useMutation({
-    mutationFn: ({
-      id,
-      mode,
-      dispatchMode,
-    }: {
-      id: string;
-      mode?: BuildExecutionMode;
-      dispatchMode?: BuildDispatchMode;
-    }) => buildApi.updateSession(id, { mode, dispatchMode }),
-    onSuccess: async (updated) => {
-      await Promise.all([
-        client.invalidateQueries({ queryKey: buildKeys.sessions() }),
-        client.invalidateQueries({ queryKey: buildKeys.session(updated.id) }),
-      ]);
-    },
-  });
-
   const sendMessageMutation = useMutation({
     mutationFn: ({
       id,
       message,
-      mode,
-      dispatchMode,
       steering,
     }: {
       id: string;
       message: string;
-      mode: BuildExecutionMode;
-      dispatchMode: BuildDispatchMode;
       steering?: { runId: string };
-    }) => buildApi.sendMessage(id, { message, mode, dispatchMode, steering }),
-    onSuccess: async (res: SendBuildSessionMessageResponse, variables) => {
+    }) => buildApi.sendMessage(id, { message, steering }),
+    onSuccess: async (_response, variables) => {
       setComposerText("");
-      setDispatchNotice(dispatchNoticeFor(res));
       await Promise.all([
         client.invalidateQueries({ queryKey: buildKeys.sessions() }),
         client.invalidateQueries({ queryKey: buildKeys.session(variables.id) }),
@@ -475,21 +424,6 @@ function BuildWorkspace({
     activeSession?.activeRunState,
   ]);
 
-  const selectedMode: BuildExecutionMode =
-    activeSession?.mode ??
-    draftMode ??
-    activeProject?.defaultExecutionMode ??
-    "auto_run";
-  const selectedDispatchMode: BuildDispatchMode =
-    activeSession?.dispatchMode ??
-    draftDispatchMode ??
-    activeProject?.defaultDispatchMode ??
-    "main_coordinator";
-
-  const autoReadBots = (activeProject?.assignments ?? []).filter(
-    (item) => item.autoRead,
-  );
-
   const hasStarterRoles =
     agentsById.has("build-architect") &&
     agentsById.has("build-engineer") &&
@@ -500,9 +434,6 @@ function BuildWorkspace({
 
   const handleSelectProject = (projectId: string | "all") => {
     setSelectedProjectId(projectId);
-    setDraftMode(null);
-    setDraftDispatchMode(null);
-    setDispatchNotice(null);
     if (projectId === "all") return;
     // Show the project's first session, or none so a prompt starts one there.
     const first = allSessions.find((item) => item.repoId === projectId);
@@ -518,13 +449,10 @@ function BuildWorkspace({
     if (!text || sending) return;
 
     if (!activeSession) {
-      const repoId =
-        selectedProjectId !== "all" ? selectedProjectId : activeProject?.id;
+      if (!activeProject) return;
       createSessionMutation.mutate({
         title: sessionTitleFromPrompt(text),
-        repoId,
-        mode: selectedMode,
-        dispatchMode: selectedDispatchMode,
+        repoId: activeProject.id,
         initialMessage: text,
       });
       setComposerText("");
@@ -534,8 +462,6 @@ function BuildWorkspace({
     sendMessageMutation.mutate({
       id: activeSession.id,
       message: text,
-      mode: activeSession.mode,
-      dispatchMode: activeSession.dispatchMode ?? selectedDispatchMode,
       steering:
         isRunActive && activeSession.activeRunId
           ? { runId: activeSession.activeRunId }
@@ -553,32 +479,14 @@ function BuildWorkspace({
     }
   };
 
-  const changeMode = (mode: BuildExecutionMode) => {
-    if (activeSession) {
-      updateSessionMutation.mutate({ id: activeSession.id, mode });
-    } else {
-      setDraftMode(mode);
-    }
-  };
-
-  const changeDispatchMode = (dispatchMode: BuildDispatchMode) => {
-    if (activeSession) {
-      updateSessionMutation.mutate({ id: activeSession.id, dispatchMode });
-    } else {
-      setDraftDispatchMode(dispatchMode);
-    }
-  };
-
   const combinedError =
     sessionsQuery.error ||
     reposQuery.error ||
     sessionDetailQuery.error ||
     createSessionMutation.error ||
     sendMessageMutation.error ||
-    updateSessionMutation.error ||
     addRepoMutation.error ||
     updateRepoMutation.error ||
-    replaceAssignmentsMutation.error ||
     bootstrapTeamMutation.error;
 
   const sessionList = (
@@ -590,7 +498,6 @@ function BuildWorkspace({
       onSelectProject={handleSelectProject}
       onSelectSession={(id) => {
         setSessionsOpen(false);
-        setDispatchNotice(null);
         onSelectSession(id);
       }}
       onCreateProject={(input) => addRepoMutation.mutateAsync(input)}
@@ -609,30 +516,16 @@ function BuildWorkspace({
     >
       <ProjectSettingsPanel
         project={activeProject}
-        agents={agents}
         hasStarterRoles={hasStarterRoles}
         onSaveProject={(repoId, input) =>
           updateRepoMutation.mutateAsync({ repoId, input })
         }
         savingProject={updateRepoMutation.isPending}
-        onSaveAssignments={(repoId, assignments) =>
-          replaceAssignmentsMutation.mutateAsync({ repoId, assignments })
-        }
-        savingAssignments={replaceAssignmentsMutation.isPending}
         onBootstrapTeam={() => bootstrapTeamMutation.mutate()}
         bootstrappingTeam={bootstrapTeamMutation.isPending}
       />
     </BuildInspector>
   );
-
-  const dispatchHint =
-    selectedDispatchMode === "assigned_bots"
-      ? autoReadBots.length > 0
-        ? `Direct auto-read (${autoReadBots.length}): ${autoReadBots
-            .map((bot) => `${bot.roleLabel || bot.agentId} (@${bot.agentId})`)
-            .join(", ")}`
-        : `No auto-read bots assigned to ${activeProject?.name ?? "this project"} — prompts fall back to Main coordinator.`
-      : "Main coordinator reads project instructions and delegates to your team.";
 
   return (
     <div className="grid h-full min-h-0 grid-cols-1 lg:grid-cols-[17rem_minmax(0,1fr)_20rem]">
@@ -748,20 +641,6 @@ function BuildWorkspace({
               <QuietIcon name="panelR" />
             </Button>
           ) : null}
-          <div className="flex flex-wrap items-center gap-2">
-            <DispatchSwitch
-              label="Dispatch mode"
-              mode={selectedDispatchMode}
-              onChange={changeDispatchMode}
-              disabled={updateSessionMutation.isPending}
-            />
-            <ModeSwitch
-              label="Execution mode"
-              mode={selectedMode}
-              onChange={changeMode}
-              disabled={updateSessionMutation.isPending}
-            />
-          </div>
         </header>
 
         <ScrollArea className="min-h-0 flex-1">
@@ -770,7 +649,11 @@ function BuildWorkspace({
             {!activeSession ? (
               <EmptyState
                 title="Start a Build Session"
-                description="Write your requirement in the composer below. The project's assigned bots read it directly, or Main splits it into tasks on an isolated git branch."
+                description={
+                  activeProject
+                    ? "Describe the work you want to start in this project."
+                    : "Add a project folder to start a session."
+                }
               />
             ) : timeline.length === 0 &&
               pendingRequests.length === 0 &&
@@ -802,27 +685,17 @@ function BuildWorkspace({
                   className="size-3.5 shrink-0 text-icon"
                   aria-hidden="true"
                 />
-                <span className="min-w-0">{dispatchHint}</span>
-              </span>
-              {dispatchNotice ? (
-                <span
-                  role="status"
-                  aria-live="polite"
-                  className="text-foreground"
-                >
-                  {dispatchNotice}
+                <span className="min-w-0">
+                  Main reads your request and splits it across the team.
                 </span>
-              ) : null}
+              </span>
             </div>
             <Composer
               label="Build prompt"
               placeholder={
                 isRunActive
                   ? "Steer the active build run…"
-                  : selectedDispatchMode === "assigned_bots" &&
-                      autoReadBots.length > 0
-                    ? `Describe the work for ${autoReadBots.length} assigned bot(s)…`
-                    : "Describe what to build, fix, or refactor…"
+                  : "Describe what to build, fix, or refactor…"
               }
               value={composerText}
               onValueChange={setComposerText}
@@ -831,6 +704,10 @@ function BuildWorkspace({
               textareaProps={{ onKeyDown: handleComposerKeyDown }}
               sendLabel={isRunActive ? "Steer" : "Send"}
               sending={sending}
+              canSubmit={
+                Boolean(activeSession || activeProject) &&
+                Boolean(composerText.trim())
+              }
               rows={2}
               tools={
                 isRunActive ? (
@@ -855,21 +732,4 @@ function BuildWorkspace({
       )}
     </div>
   );
-}
-
-/** The line under the composer after a send: who got the prompt. */
-function dispatchNoticeFor(
-  res: SendBuildSessionMessageResponse,
-): string | null {
-  const dispatched = res.dispatched ?? [];
-  if (dispatched.length > 0) {
-    const names = dispatched
-      .map((item) => item.roleLabel || item.agentId)
-      .join(", ");
-    return `Dispatched directly to ${dispatched.length} project bot(s): ${names}.`;
-  }
-  if (res.fallbackReason === "no_assigned_bots") {
-    return "No auto-read bots assigned to this project — routed to Main coordinator.";
-  }
-  return null;
 }

@@ -27,6 +27,10 @@ pub struct ToolExecutionContext {
     /// Per-agent workspace directory override. When set, file tools resolve
     /// relative paths against this directory instead of the engine's default.
     pub workspace_override: Option<PathBuf>,
+    /// `workspace_override` is a Build project folder the turn's mission is pinned to: shell and
+    /// file tools write only there, temp and package caches, even under Full Access
+    /// (`crate::mission_folders`).
+    pub workspace_fenced: bool,
     /// The top-level run an actor context acts for; limits on that run apply to its
     /// teammate turns too.
     pub root_run_id: Option<String>,
@@ -185,6 +189,7 @@ impl Tool for ShellExecTool {
             workspace,
             runtime_home: self.home.clone(),
             workspace_only: writes_workspace_only(),
+            workspace_fenced: context.as_ref().is_some_and(|ctx| ctx.workspace_fenced),
             permission_policy,
             host_cwd: cwd,
             timeout_secs,

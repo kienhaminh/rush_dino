@@ -496,10 +496,7 @@ const AGENT_ROUTES: &[&str] = &[
     "POST /api/background-processes/:id/stop",
     "GET /api/spaces",
     "GET /api/spaces/build/repos",
-    "POST /api/spaces/build/repos",
-    "GET /api/spaces/build/repos/:id/assignments",
     "GET /api/spaces/build/sessions",
-    "POST /api/spaces/build/sessions",
     "GET /api/spaces/build/sessions/:id",
     "PATCH /api/spaces/build/sessions/:id",
 ];
@@ -969,7 +966,13 @@ async fn main_manages_the_workspace_but_never_widens_its_own_authority() {
         "/api/mcp/status",
     ] {
         let (status, body) = env
-            .unsigned("Main system read", Method::GET, path, &[bearer(&main)], None)
+            .unsigned(
+                "Main system read",
+                Method::GET,
+                path,
+                &[bearer(&main)],
+                None,
+            )
             .await;
         assert_eq!(status, StatusCode::OK, "{path}: {body}");
         assert!(
