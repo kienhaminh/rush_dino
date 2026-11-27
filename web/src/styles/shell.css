@@ -116,6 +116,18 @@
     display: none;
   }
 }
+/* A header row with nothing in it is not drawn: no title, no page pieces
+   and no workspace controls (the sidebar trigger is mobile only). */
+@media (min-width: 768px) {
+  [data-layout="rail"]
+    .quiet-header:has(> .workspace-page-title:empty):has(
+      > .page-leading:empty
+    ):has(> .page-actions:empty):not(
+      :has(> .workspace-toolbar-actions > :not(:empty))
+    ) {
+    display: none;
+  }
+}
 /* Chat and the Build Space draw their own header row. */
 @media (min-width: 1024px) {
   [data-layout="rail"][data-page="chat"] .quiet-header,
@@ -174,6 +186,13 @@
 }
 .quiet-header .page-actions:not(:empty) {
   margin-right: 8px;
+}
+/* View tabs follow the page title. */
+.quiet-header .page-leading {
+  gap: 8px;
+}
+.quiet-header .page-leading:not(:empty) {
+  margin-left: 12px;
 }
 @media (max-width: 767px) {
   .quiet-header {

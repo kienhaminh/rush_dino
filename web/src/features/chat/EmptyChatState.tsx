@@ -39,11 +39,11 @@ export function EmptyChatState({
         </EmptyDescription>
       </EmptyHeader>
       <EmptyContent className="w-full max-w-[420px]">
-        <div className="flex w-full flex-col gap-2">
+        <div className="flex w-full flex-col rounded-xl bg-item p-1">
           {STARTER_PROMPTS.map((prompt) => (
             <Button
               key={prompt}
-              variant="outline"
+              variant="ghost"
               size="row"
               className="w-full justify-start text-left"
               onClick={() => onPick(prompt)}

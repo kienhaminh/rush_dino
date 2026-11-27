@@ -23,13 +23,13 @@ export function DownloadSoon({ size = "lg" }: { size?: "lg" | "md" }) {
       type="button"
       aria-disabled
       title="The Mac download is coming soon"
-      className={`inline-flex cursor-not-allowed items-center gap-2.5 rounded-xl border border-accent/30 bg-accent-surface font-semibold text-accent-text ${
+      className={`inline-flex cursor-not-allowed items-center gap-2.5 rounded-xl border border-line-strong bg-surface font-semibold text-fg-muted ${
         size === "lg" ? "h-12 pr-2 pl-4" : "h-10 pr-1.5 pl-3.5 text-sm"
       }`}
     >
       <DownloadIcon className="size-[18px]" />
       Download for Mac
-      <span className="rounded-lg bg-accent px-2 py-1 text-[12px] font-semibold text-on-accent">Coming soon</span>
+      <span className="rounded-lg bg-accent-surface px-2 py-1 text-[12px] font-semibold text-accent-text">Coming soon</span>
     </button>
   );
 }

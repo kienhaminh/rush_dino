@@ -104,6 +104,8 @@ function buildInstalledSpaceRailItems(
 const pageTitle: Record<string, string> = {
   "team-activity": "Team Activity",
   brain: "Brain",
+  board: "Board",
+  spaces: "Spaces",
   settings: "Settings",
 };
 
@@ -125,7 +127,7 @@ export function WorkspaceLayout() {
       onOpenChange={() => {}}
       style={
         {
-          "--sidebar-width": page === "chat" ? "256px" : "240px",
+          "--sidebar-width": page === "chat" ? "288px" : "240px",
         } as React.CSSProperties
       }
       className="h-dvh min-h-0 overflow-hidden"
@@ -148,6 +150,7 @@ function WorkspaceShell() {
     retry: false,
   });
   const page = (location.pathname.split("/")[1] || "chat").toLowerCase();
+  const [leadingSlot, setLeadingSlot] = useState<HTMLDivElement | null>(null);
   const [actionsSlot, setActionsSlot] = useState<HTMLDivElement | null>(null);
   const [controlsSlot, setControlsSlot] = useState<HTMLDivElement | null>(null);
   const connection = health.isPending
@@ -159,7 +162,9 @@ function WorkspaceShell() {
   const isSettings = page === "settings";
   const isSpaces = page === "spaces";
   const isBoard = page === "board";
-  const hideHeaderTitle = isChat || isSettings || isSpaces || isBoard;
+  // A Space's own screen (/spaces/<id>) names itself; /spaces is the list.
+  const isSpaceScreen = isSpaces && Boolean(location.pathname.split("/")[2]);
+  const hideHeaderTitle = isChat || isSettings || isSpaceScreen;
   const spacesQuery = useQuery({
     queryKey: spaceKeys.all,
     queryFn: ({ signal }) => spacesApi.list(signal),
@@ -187,14 +192,23 @@ function WorkspaceShell() {
         }
       })()
     : undefined;
-  const settingsSection =
-    new URLSearchParams(location.search).get("section") === "providers"
-      ? "providers"
-      : new URLSearchParams(location.search).get("section") === "security"
-        ? "security"
-        : new URLSearchParams(location.search).get("section") === "metrics"
-          ? "metrics"
-          : "general";
+  const settingsParams = new URLSearchParams(location.search);
+  // Settings sends the old Metrics quota and usage tabs to Providers; the
+  // sidebar follows that before the page has loaded and redirected.
+  const settingsSection = (():
+    "general" | "security" | "metrics" | "providers" => {
+    const section = settingsParams.get("section");
+    if (
+      section === "metrics" &&
+      ["quota", "usage"].includes(settingsParams.get("tab") ?? "")
+    )
+      return "providers";
+    return section === "providers" ||
+      section === "security" ||
+      section === "metrics"
+      ? section
+      : "general";
+  })();
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
@@ -426,6 +440,10 @@ function WorkspaceShell() {
             {hideHeaderTitle ? "" : (pageTitle[page] ?? "RushDino")}
           </span>
           <div
+            ref={setLeadingSlot}
+            className="page-leading flex min-w-0 items-center"
+          />
+          <div
             ref={setActionsSlot}
             className="page-actions ml-auto flex min-w-0 items-center"
           />
@@ -440,7 +458,11 @@ function WorkspaceShell() {
             portalled title-bar actions would linger over the next one. */}
           <Suspense key={page} fallback={<ContentLoading />}>
             <PageActionsSlot.Provider
-              value={{ actions: actionsSlot, controls: controlsSlot }}
+              value={{
+                leading: leadingSlot,
+                actions: actionsSlot,
+                controls: controlsSlot,
+              }}
             >
               <Outlet />
             </PageActionsSlot.Provider>

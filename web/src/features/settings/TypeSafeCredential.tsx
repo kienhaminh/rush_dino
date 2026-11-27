@@ -93,7 +93,7 @@ export function TypeSafeCredential({ config }: { config: Config }) {
         <div className="settings-row-content">
           <div className="flex flex-wrap items-center gap-2">
             <strong className="settings-row-name">TypeSafe</strong>
-            <span className="text-sm text-muted-foreground">Jev</span>
+            <span className="settings-row-meta">Jev</span>
             {(connected || verification.isPending) && (
               <ConnectionIndicator
                 key={verification.submittedAt}
@@ -120,13 +120,12 @@ export function TypeSafeCredential({ config }: { config: Config }) {
         </div>
         <div className="settings-provider-actions">
           {!keySet && (
-            <Button size="lg" variant="outline" onClick={openEditor}>
+            <Button variant="secondary" onClick={openEditor}>
               Connect
             </Button>
           )}
           <Button
-            size="lg"
-            variant="outline"
+            variant="secondary"
             aria-label="Test connection for TypeSafe"
             disabled={!keySet || verification.isPending || saveKey.isPending}
             onClick={() => verification.mutate()}

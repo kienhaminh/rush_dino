@@ -179,7 +179,7 @@ function Notes({ lines, next, onClose }: NotesProps) {
             <button
               type="button"
               onClick={forward}
-              className="h-6 rounded-full bg-accent px-2.5 text-xs font-medium text-on-accent transition-colors hover:bg-accent-hover sm:h-7 sm:px-3"
+              className="h-6 rounded-full bg-primary px-2.5 text-xs font-medium text-on-primary transition-colors hover:bg-primary-hover sm:h-7 sm:px-3"
             >
               {next ? `Next: ${next.label} ↓` : "Back to top ↑"}
             </button>
@@ -188,7 +188,7 @@ function Notes({ lines, next, onClose }: NotesProps) {
               type="button"
               onClick={forward}
               aria-label="Next point"
-              className="flex size-6 items-center justify-center rounded-full bg-accent-surface text-accent-text transition-colors hover:bg-accent hover:text-on-accent sm:size-7"
+              className="flex size-6 items-center justify-center rounded-full border border-line-strong bg-surface text-fg transition-colors hover:bg-fill sm:size-7"
             >
               <Chevron />
             </button>

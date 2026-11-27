@@ -56,11 +56,11 @@ export function SecuritySettings({ config }: { config: Config }) {
   const selected = policies.find((option) => option.value === policy);
   return (
     <div>
-      <div className="settings-row">
+      <div className="settings-row settings-row-wrap">
         <div className="settings-row-content">
           <p className="settings-row-name">Permission policy</p>
           <p className="settings-row-description">{selected?.description}</p>
-          <p className="mt-1 text-xs text-muted-foreground">
+          <p className="settings-row-note">
             All bots share this local workspace and saved connections; use each
             bot&apos;s Oversight level (Hand over, Review, Approve) to gate
             risky or irreversible actions.
@@ -103,7 +103,11 @@ export function SecuritySettings({ config }: { config: Config }) {
         </Select>
       </div>
       <ErrorNotice error={mutation.error} />
-      {mutation.isPending && <p role="status">Saving…</p>}
+      {mutation.isPending && (
+        <p className="settings-row-description" role="status">
+          Saving…
+        </p>
+      )}
     </div>
   );
 }

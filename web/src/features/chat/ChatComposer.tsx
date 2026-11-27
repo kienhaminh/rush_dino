@@ -8,12 +8,8 @@ import {
 import { CircleAlert, WifiOff } from "lucide-react";
 import { QuietIcon } from "@/components/QuietIcon";
 import { Button } from "@/components/ui/button";
-import {
-  InputGroup,
-  InputGroupTextarea,
-  InputGroupAddon,
-  InputGroupButton,
-} from "@/components/ui/input-group";
+import { Composer } from "@/components/ui/composer";
+import { InputGroupButton } from "@/components/ui/input-group";
 import { Spinner } from "@/components/ui/spinner";
 import { messageOf, request } from "@/lib/http";
 import type { useChat } from "./useChat";
@@ -342,64 +338,50 @@ export function ChatComposer({
           </Button>
         </div>
       )}
-      <InputGroup ref={composerRef} variant="composer">
-        {selectedSkills.length > 0 && (
-          <div
-            className="flex flex-wrap gap-1 px-2 pt-1"
-            role="list"
-            aria-label="Selected skills"
-          >
-            {selectedSkills.map((name) => (
-              <span
-                key={name}
-                className="inline-flex max-w-full items-center gap-1 rounded-md bg-secondary px-2 py-1 text-xs text-secondary-foreground"
-                role="listitem"
-              >
-                <span className="truncate">{name}</span>
-                <Button
-                  variant="ghost"
-                  size="icon-xs"
-                  aria-label={`Remove skill ${name}`}
-                  disabled={submit.isPending}
-                  onClick={() => removeSkill(name)}
-                >
-                  <QuietIcon name="close" size={12} />
-                </Button>
-              </span>
-            ))}
-          </div>
-        )}
-        <InputGroupTextarea
-          className="max-h-40 overflow-y-auto"
-          ref={textareaRef}
-          aria-label="Message Dino"
-          placeholder="Message Dino…"
-          value={draft}
-          readOnly={dictating}
-          onChange={(e) => {
-            const value = e.target.value;
-            const cursor = e.target.selectionStart;
-            setDraft(value);
-            const match = /(?:^|\s)\/([^\s/]*)$/.exec(value.slice(0, cursor));
-            const query = match?.[1];
-            if (query !== undefined && !submit.isPending && !activeRun) {
-              skillCommandRange.current = {
-                start: cursor - query.length - 1,
-                end: cursor,
-              };
-              setSkillSearch(query);
-              setSkillPickerOpen(true);
-            } else {
-              skillCommandRange.current = null;
-              setSkillPickerOpen(false);
-            }
-          }}
-          aria-expanded={skillPickerOpen}
-          role={skillPickerOpen ? "combobox" : undefined}
-          aria-autocomplete={skillPickerOpen ? "list" : undefined}
-          rows={1}
-          maxLength={100000}
-          onKeyDown={(e) => {
+      <Composer
+        ref={composerRef}
+        label="Message Dino"
+        placeholder="Message Dino…"
+        value={draft}
+        onValueChange={(value) => {
+          const cursor = textareaRef.current?.selectionStart ?? value.length;
+          setDraft(value);
+          const match = /(?:^|\s)\/([^\s/]*)$/.exec(value.slice(0, cursor));
+          const query = match?.[1];
+          if (query !== undefined && !submit.isPending && !activeRun) {
+            skillCommandRange.current = {
+              start: cursor - query.length - 1,
+              end: cursor,
+            };
+            setSkillSearch(query);
+            setSkillPickerOpen(true);
+          } else {
+            skillCommandRange.current = null;
+            setSkillPickerOpen(false);
+          }
+        }}
+        onSubmit={() => send()}
+        canSubmit={canSend}
+        sending={submit.isPending}
+        sendLabel={
+          submit.isPending
+            ? "Sending message"
+            : activeRun
+              ? "Steer Dino"
+              : "Send message"
+        }
+        sendTitle={
+          activeRun ? "Steer Dino at the next safe step" : "Send message"
+        }
+        textareaProps={{
+          ref: textareaRef,
+          className: "max-h-40 overflow-y-auto",
+          readOnly: dictating,
+          maxLength: 100000,
+          role: skillPickerOpen ? "combobox" : undefined,
+          "aria-expanded": skillPickerOpen,
+          "aria-autocomplete": skillPickerOpen ? "list" : undefined,
+          onKeyDown: (e) => {
             const cursor = e.currentTarget.selectionStart;
             const atCommandBoundary =
               cursor === e.currentTarget.selectionEnd &&
@@ -420,78 +402,105 @@ export function ChatComposer({
               return;
             }
             if (skillPickerOpen) {
+              // Enter picks a skill in the open picker, never sends.
               if (e.key === "Enter") e.preventDefault();
               if (e.key === "Escape") {
                 e.preventDefault();
                 changeSkillPickerOpen(false);
                 requestAnimationFrame(() => textareaRef.current?.focus());
               }
-              return;
             }
-            if (
-              e.key === "Enter" &&
-              !e.shiftKey &&
-              !e.nativeEvent.isComposing
-            ) {
-              e.preventDefault();
-              send();
-            }
-          }}
-        />
-        {runError && (
-          <div className="flex items-start gap-2 px-2 pt-1 text-xs text-destructive">
-            <CircleAlert className="mt-1 size-3 shrink-0" aria-hidden="true" />
-            <p role="alert" className="min-w-0 flex-1 py-1">
-              {messageOf(runError)}
-            </p>
-          </div>
-        )}
-        {!dictationErrorDismissed && (dictationError || dictation.error) && (
-          <div className="flex items-start gap-2 px-2 pt-1 text-xs text-muted-foreground">
-            <CircleAlert className="mt-1 size-3 shrink-0" aria-hidden="true" />
-            <p role="alert" className="min-w-0 flex-1 py-1">
-              {dictationError || dictation.error}
-            </p>
-            <InputGroupButton
-              variant="ghost"
-              size="icon-xs"
-              aria-label="Dismiss dictation message"
-              onClick={() => setDictationErrorDismissed(true)}
-            >
-              <QuietIcon name="close" size={12} />
-            </InputGroupButton>
-          </div>
-        )}
-        <InputGroupAddon align="block-end">
-          <SkillPicker
-            open={skillPickerOpen}
-            onOpenChange={changeSkillPickerOpen}
-            selectedNames={selectedSkills}
-            onSelectSkill={addSkill}
-            query={skillSearch}
-            textareaRef={textareaRef}
-            composerRef={composerRef}
-            disabled={submit.isPending || dictating || !!activeRun}
-          />
-          {dictating &&
-            (dictation.phase === "listening" ? (
-              <DictationWaveform stream={dictation.stream} />
-            ) : (
-              <span
-                role="status"
-                className="flex min-w-0 flex-1 items-center gap-2 text-xs text-muted-foreground"
-              >
-                <Spinner className="size-3 shrink-0" />
-                <span>
-                  {checkingDictation
-                    ? "Checking dictation…"
-                    : dictation.phase === "connecting"
-                      ? "Connecting microphone…"
-                      : "Finishing dictation…"}
-                </span>
-              </span>
-            ))}
-          <div className="ml-auto flex min-w-0 shrink-0 items-center gap-1.5">
+          },
+        }}
+        tools={
+          <>
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
+              {runError && (
+                <div className="flex min-w-0 basis-full items-start gap-2 text-xs whitespace-normal text-destructive">
+                  <CircleAlert
+                    className="mt-1 size-3 shrink-0"
+                    aria-hidden="true"
+                  />
+                  <p role="alert" className="min-w-0 flex-1 py-1">
+                    {messageOf(runError)}
+                  </p>
+                </div>
+              )}
+              {!dictationErrorDismissed &&
+                (dictationError || dictation.error) && (
+                  <div className="flex min-w-0 basis-full items-start gap-2 text-xs whitespace-normal text-muted-foreground">
+                    <CircleAlert
+                      className="mt-1 size-3 shrink-0"
+                      aria-hidden="true"
+                    />
+                    <p role="alert" className="min-w-0 flex-1 py-1">
+                      {dictationError || dictation.error}
+                    </p>
+                    <InputGroupButton
+                      variant="ghost"
+                      size="icon-xs"
+                      aria-label="Dismiss dictation message"
+                      onClick={() => setDictationErrorDismissed(true)}
+                    >
+                      <QuietIcon name="close" size={12} />
+                    </InputGroupButton>
+                  </div>
+                )}
+              <SkillPicker
+                open={skillPickerOpen}
+                onOpenChange={changeSkillPickerOpen}
+                selectedNames={selectedSkills}
+                onSelectSkill={addSkill}
+                query={skillSearch}
+                textareaRef={textareaRef}
+                composerRef={composerRef}
+                disabled={submit.isPending || dictating || !!activeRun}
+              />
+              {selectedSkills.length > 0 && (
+                <div
+                  className="flex min-w-0 flex-wrap gap-1"
+                  role="list"
+                  aria-label="Selected skills"
+                >
+                  {selectedSkills.map((name) => (
+                    <span
+                      key={name}
+                      className="inline-flex h-6 max-w-full items-center gap-1 rounded-full bg-muted pr-0.5 pl-2.5 text-xs text-foreground"
+                      role="listitem"
+                    >
+                      <span className="truncate">{name}</span>
+                      <Button
+                        variant="ghost"
+                        size="icon-xs"
+                        aria-label={`Remove skill ${name}`}
+                        disabled={submit.isPending}
+                        onClick={() => removeSkill(name)}
+                      >
+                        <QuietIcon name="close" size={12} />
+                      </Button>
+                    </span>
+                  ))}
+                </div>
+              )}
+              {dictating &&
+                (dictation.phase === "listening" ? (
+                  <DictationWaveform stream={dictation.stream} />
+                ) : (
+                  <span
+                    role="status"
+                    className="flex min-w-0 flex-1 items-center gap-2 text-xs text-muted-foreground"
+                  >
+                    <Spinner className="size-3 shrink-0" />
+                    <span>
+                      {checkingDictation
+                        ? "Checking dictation…"
+                        : dictation.phase === "connecting"
+                          ? "Connecting microphone…"
+                          : "Finishing dictation…"}
+                    </span>
+                  </span>
+                ))}
+            </div>
             <InputGroupButton
               size="icon-sm"
               disabled={
@@ -522,32 +531,9 @@ export function ChatComposer({
                 name={dictation.phase === "listening" ? "stop" : "mic"}
               />
             </InputGroupButton>
-            <InputGroupButton
-              variant="default"
-              size="icon-sm"
-              disabled={!canSend}
-              onClick={() => send()}
-              aria-label={
-                submit.isPending
-                  ? "Sending message"
-                  : activeRun
-                    ? "Steer Dino"
-                    : "Send message"
-              }
-              title={
-                activeRun ? "Steer Dino at the next safe step" : "Send message"
-              }
-            >
-              <span
-                className="chat-state-icon"
-                key={submit.isPending ? "sending" : "send"}
-              >
-                {submit.isPending ? <Spinner /> : <QuietIcon name="up" />}
-              </span>
-            </InputGroupButton>
-          </div>
-        </InputGroupAddon>
-      </InputGroup>
+          </>
+        }
+      />
     </div>
   );
 }

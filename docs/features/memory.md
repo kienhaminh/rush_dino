@@ -5,7 +5,7 @@ description: "One Memory for the install and a background Dreamer that learns fr
 
 RushDino learns from what the user already says in conversation. It never asks for ratings.
 
-<Info>**Status:** Partly built. Pausing Memory writes when storage runs short is not built. Only Guidance targeted at `main` is delivered. Skill proposals are a pilot limited to the `handoff` skill. The bot-managed Brain is built in the server, but the web and macOS Brain screens still show the old approve, reject and pin edit actions, which the server no longer accepts, until they are rebuilt read-only. The Dreamer does not merge Pinned instructions: active pins are unique per subject and attribute, so there are never two to join. Other gaps are in [tech debt](../tech-debt.md).</Info>
+<Info>**Status:** Partly built. Pausing Memory writes when storage runs short is not built. Only Guidance targeted at `main` is delivered. Skill proposals are a pilot limited to the `handoff` skill. The bot-managed Brain is built in the server, and the web and macOS Brain screens are read-only apart from Undo. The Dreamer does not merge Pinned instructions: active pins are unique per subject and attribute, so there are never two to join. Other gaps are in [tech debt](../tech-debt.md).</Info>
 
 ## Rules
 
@@ -69,7 +69,7 @@ Why: asking the user to rate replies fails because users rarely have time, and r
 - **Active Guidance stays active until explicitly changed or undone.**
 - **An undone or rejected change records a reason** and is not applied again until two distinct later runs support it or the user states it.
 - **Undo, approval and rejection are authenticated operator operations.** Dreaming is silent apart from approvals for high-risk changes, batched into one notification per dream.
-- **The Brain screen is read-only.** It shows Memory, Rules & Pins, Dreams and Skills and a changelog of what the bots added, edited and deleted. The operator corrects Brain by telling Main, which becomes a Pinned instruction or evidence for the next dream.
+- **The Brain screen is read-only apart from Undo.** It shows Memory, Rules & Pins, Dreams and Skills and a changelog of what the bots added, edited and deleted; the operator's one action there is undoing a change. The operator corrects Brain by telling Main, which becomes a Pinned instruction or evidence for the next dream.
 
 Why: unmeasured guidance accumulates, and the comprehension test catches items the runtime model would misread or over-apply. Asking the operator to review every Memory and Guidance change conflicts with running unattended. Accepted cost: Guidance can express arbitrary actions and no command detector can reliably tell a harmless instruction from an executable one, so a Guidance item can steer an agent before the operator sees it. Memory supported only by agent output or third-party content also applies without review, and a retirement or deletion takes text out of prompts at once. The user-and-system provenance rule, the comprehension test, measurement with automatic revert of harmful items, the `main`-only target and the changelog with undo are what bound it.
 

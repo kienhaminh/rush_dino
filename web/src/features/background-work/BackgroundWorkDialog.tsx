@@ -369,9 +369,13 @@ function RunRow({
               className="shrink-0"
               data-state={run.state}
               variant={
-                run.state === "failed" || run.state === "blocked"
+                run.state === "failed"
                   ? "destructive"
-                  : "outline"
+                  : run.state === "blocked" ||
+                      run.state === "awaiting_input" ||
+                      run.state === "awaiting_approval"
+                    ? "attention"
+                    : "outline"
               }
             >
               {stateLabel(run.state)}
@@ -434,7 +438,7 @@ function RunRow({
           </RunSection>
           {children.length > 0 ? (
             <RunSection title={`Child runs (${children.length})`}>
-              <ul className="flex flex-col divide-y">
+              <ul className="flex flex-col divide-y divide-hair">
                 {children.map((child) => (
                   <li
                     className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2 text-sm"

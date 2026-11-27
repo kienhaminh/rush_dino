@@ -4,6 +4,7 @@ import { LottieAvatar } from "../agents/AgentAvatar";
 import mascotAnimation from "../../../../assets/mascot/head.lottie.json";
 import { dinoStatus } from "./dinoStatus";
 import { chatApi, chatKeys, type Conversation } from "./api";
+import { StatusDot } from "@/components/ui/status-dot";
 import "./DinoStatusCard.css";
 
 /** Dino's profile in the runtime panel: what it is doing now and short
@@ -43,34 +44,48 @@ export function DinoStatusCard({
   });
   const recent = (runs.data ?? []).filter((run) => run.summary);
   return (
-    <section className="dino-card" aria-label="Dino status">
-      <div className="dino-card-head">
+    <>
+      <section className="dino-card" aria-label="Dino status">
         <span className="dino-card-avatar" data-tone={status.tone}>
           <LottieAvatar data={mascotAnimation} size={56} framed={false} />
         </span>
-        <div className="min-w-0">
-          <h2>Dino</h2>
-          <p role="status" data-tone={status.tone}>
-            <span className="dino-card-dot" aria-hidden="true" />
-            <span key={status.label} className="chat-state-label">
-              {status.label}
-              {status.tone === "working" && "…"}
-            </span>
-          </p>
-        </div>
-      </div>
+        <h2>Dino</h2>
+        <p role="status" data-tone={status.tone}>
+          <span className="dino-card-dot">
+            <StatusDot
+              status={
+                status.tone === "working"
+                  ? "running"
+                  : status.tone === "waiting"
+                    ? "waiting"
+                    : "done"
+              }
+            />
+          </span>
+          <span key={status.label} className="chat-state-label">
+            {status.label}
+            {status.tone === "working" && "…"}
+          </span>
+        </p>
+      </section>
       {recent.length > 0 && (
-        <div className="dino-card-recent">
-          <h3>Recent activity</h3>
-          <ul>
+        <section className="panel-section" aria-label="Recent activity">
+          <h3 className="panel-section-label">Recent activity</h3>
+          <ul className="panel-box">
             {recent.map((run) => (
-              <li key={run.id} title={run.summary ?? undefined}>
-                {run.summary}
+              <li
+                key={run.id}
+                className="panel-row"
+                title={run.summary ?? undefined}
+              >
+                <span className="panel-row-text">
+                  <span>{run.summary}</span>
+                </span>
               </li>
             ))}
           </ul>
-        </div>
+        </section>
       )}
-    </section>
+    </>
   );
 }

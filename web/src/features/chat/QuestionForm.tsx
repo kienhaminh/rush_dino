@@ -13,6 +13,7 @@ import { HelpCircle } from "lucide-react";
 import { AgentForm } from "./AgentForm";
 import { chatApi, chatKeys } from "./api";
 import type { InputRequest } from "./api";
+import "./QuestionForm.css";
 
 export function QuestionForm({
   request,
@@ -70,59 +71,48 @@ export function QuestionCard({
     approval && (!approval.command.trim() || !approval.cwd.trim());
   if (approval)
     return (
-      <div className="w-4/5 max-w-[540px] min-w-0 max-md:w-full">
-        <Card>
-          <CardHeader>
-            <Badge variant="attention">
-              <HelpCircle data-icon="inline-start" />
-              Approval needed
-            </Badge>
-            <CardTitle>{spec.title}</CardTitle>
-            {approval.summary && (
-              <CardDescription className="whitespace-pre-wrap break-words">
-                {approval.summary}
-              </CardDescription>
-            )}
-          </CardHeader>
-          <CardContent className="min-w-0">
-            <div className="flex min-w-0 flex-col gap-3">
-              <div className="min-w-0 text-sm">
-                <p className="font-medium">Working directory</p>
-                <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">
-                  {approval.cwd}
-                </p>
-              </div>
-              <div className="min-w-0 text-sm">
-                <p className="font-medium">Command</p>
-                <pre className="min-w-0 whitespace-pre-wrap rounded-md bg-muted p-3 text-xs [overflow-wrap:anywhere]">
-                  {approval.command}
-                </pre>
-              </div>
-              {!!error && (
-                <p role="alert" className="text-sm text-destructive">
-                  {messageOf(error)}
-                </p>
-              )}
-              {actionUnavailable && (
-                <p role="alert" className="text-sm text-destructive">
-                  Action details are unavailable. Deny this request.
-                </p>
-              )}
-              <div className="flex gap-2">
-                <Button
-                  disabled={pending || actionUnavailable}
-                  onClick={() => onSubmit({ decision: "allow" })}
-                >
-                  Allow
-                </Button>
-                <Button variant="outline" disabled={pending} onClick={onCancel}>
-                  Deny
-                </Button>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-      </div>
+      <section
+        className="approval-gate w-4/5 max-w-[540px] min-w-0 max-md:w-full"
+        aria-label={spec.title}
+      >
+        <p className="approval-gate-eyebrow">
+          <HelpCircle aria-hidden="true" />
+          Approval needed
+        </p>
+        <h3 className="approval-gate-title">{spec.title}</h3>
+        {approval.summary && (
+          <p className="approval-gate-summary">{approval.summary}</p>
+        )}
+        <div className="approval-gate-field">
+          <p>Working directory</p>
+          <code>{approval.cwd}</code>
+        </div>
+        <div className="approval-gate-field">
+          <p>Command</p>
+          <pre>{approval.command}</pre>
+        </div>
+        {!!error && (
+          <p role="alert" className="text-sm text-destructive">
+            {messageOf(error)}
+          </p>
+        )}
+        {actionUnavailable && (
+          <p role="alert" className="text-sm text-destructive">
+            Action details are unavailable. Deny this request.
+          </p>
+        )}
+        <div className="flex gap-2">
+          <Button
+            disabled={pending || actionUnavailable}
+            onClick={() => onSubmit({ decision: "allow" })}
+          >
+            Allow
+          </Button>
+          <Button variant="outline" disabled={pending} onClick={onCancel}>
+            Deny
+          </Button>
+        </div>
+      </section>
     );
   if ((spec.version ?? 1) !== 1)
     return (

@@ -1,4 +1,5 @@
 import { useId, useState } from "react";
+import { FormSelect } from "./FormSelect";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -8,6 +9,7 @@ import {
   CardDescription,
   CardTitle,
 } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { NumberInput } from "@/components/ui/number-input";
@@ -20,9 +22,6 @@ import {
 } from "../../components/AsyncContent";
 import { agentsApi, agentKeys } from "./api";
 import type { Agent, AgentLoop, AgentLoopRun } from "./api";
-
-const selectClassName =
-  "h-8 w-full rounded-md border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50";
 
 type SchedulePreset =
   | "hourly"
@@ -84,9 +83,7 @@ function LoopHistory({ loopId }: { loopId: string }) {
 
   if (runsQuery.isPending) {
     return (
-      <p className="mt-2 text-xs text-muted-foreground">
-        Loading run history…
-      </p>
+      <p className="mt-2 text-xs text-muted-foreground">Loading run history…</p>
     );
   }
   if (runsQuery.error) {
@@ -95,11 +92,13 @@ function LoopHistory({ loopId }: { loopId: string }) {
   const runs: AgentLoopRun[] = runsQuery.data?.items ?? [];
   if (runs.length === 0) {
     return (
-      <p className="mt-2 text-xs text-muted-foreground">No runs recorded yet.</p>
+      <p className="mt-2 text-sm text-muted-foreground">
+        No runs recorded yet.
+      </p>
     );
   }
   return (
-    <div className="mt-2 flex flex-col gap-1.5 border-t border-border/70 pt-2">
+    <div className="mt-2 flex flex-col gap-1.5 border-t border-hair pt-2">
       {runs.map((run) => (
         <div
           key={run.id}
@@ -261,8 +260,8 @@ export function AgentLoopsPanel({
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="text-sm font-semibold">Routines</h2>
-          <p className="text-xs text-muted-foreground">
+          <h2 className="text-base font-medium">Routines</h2>
+          <p className="text-sm text-muted-foreground">
             Scheduled jobs dispatched into this bot&apos;s inbox when due.
           </p>
         </div>
@@ -300,19 +299,16 @@ export function AgentLoopsPanel({
                 {!agentId && !editingLoop ? (
                   <Field>
                     <FieldLabel htmlFor={`${formId}-agent`}>Bot</FieldLabel>
-                    <select
+                    <FormSelect
                       id={`${formId}-agent`}
                       name="agentId"
                       required
-                      className={selectClassName}
+                      options={availableAgents.map((a) => ({
+                        value: a.id,
+                        label: a.name,
+                      }))}
                       defaultValue={availableAgents[0]?.id ?? ""}
-                    >
-                      {availableAgents.map((a) => (
-                        <option key={a.id} value={a.id}>
-                          {a.name}
-                        </option>
-                      ))}
-                    </select>
+                    />
                   </Field>
                 ) : null}
                 <div
@@ -338,17 +334,17 @@ export function AgentLoopsPanel({
                     <FieldLabel htmlFor={`${formId}-tier`}>
                       Model tier
                     </FieldLabel>
-                    <select
+                    <FormSelect
                       id={`${formId}-tier`}
                       name="modelTier"
-                      className={selectClassName}
+                      options={[
+                        { value: "", label: "Agent default" },
+                        { value: "fast", label: "Fast" },
+                        { value: "balanced", label: "Balanced" },
+                        { value: "deep", label: "Deep" },
+                      ]}
                       defaultValue={editingLoop?.modelTier ?? ""}
-                    >
-                      <option value="">Agent default</option>
-                      <option value="fast">Fast</option>
-                      <option value="balanced">Balanced</option>
-                      <option value="deep">Deep</option>
-                    </select>
+                    />
                   </Field>
                 </div>
                 <div
@@ -362,37 +358,35 @@ export function AgentLoopsPanel({
                     <FieldLabel htmlFor={`${formId}-preset`}>
                       Cadence
                     </FieldLabel>
-                    <select
+                    <FormSelect
                       id={`${formId}-preset`}
-                      className={selectClassName}
+                      options={[
+                        { value: "hourly", label: "Every hour" },
+                        { value: "daily_morning", label: "Daily at 07:00" },
+                        { value: "weekdays_9am", label: "Weekdays at 09:00" },
+                        { value: "weekly_friday", label: "Weekly on Friday" },
+                        { value: "interval", label: "Custom interval (s)" },
+                        { value: "cron", label: "Custom cron" },
+                      ]}
                       value={preset}
-                      onChange={(event) =>
-                        setPreset(event.target.value as SchedulePreset)
+                      onValueChange={(value) =>
+                        setPreset(value as SchedulePreset)
                       }
-                    >
-                      <option value="hourly">Every hour</option>
-                      <option value="daily_morning">Daily at 07:00</option>
-                      <option value="weekdays_9am">Weekdays at 09:00</option>
-                      <option value="weekly_friday">Weekly on Friday</option>
-                      <option value="interval">Custom interval (s)</option>
-                      <option value="cron">Custom cron</option>
-                    </select>
+                    />
                   </Field>
                   <Field className="min-w-0">
                     <FieldLabel htmlFor={`${formId}-tz`}>Timezone</FieldLabel>
-                    <select
+                    <FormSelect
                       id={`${formId}-tz`}
-                      className={selectClassName}
+                      options={[
+                        { value: "local", label: "Local time" },
+                        { value: "UTC", label: "UTC" },
+                      ]}
                       value={timezone}
-                      onChange={(event) =>
-                        setTimezone(
-                          event.target.value === "UTC" ? "UTC" : "local",
-                        )
+                      onValueChange={(value) =>
+                        setTimezone(value === "UTC" ? "UTC" : "local")
                       }
-                    >
-                      <option value="local">Local time</option>
-                      <option value="UTC">UTC</option>
-                    </select>
+                    />
                   </Field>
                 </div>
 
@@ -442,14 +436,16 @@ export function AgentLoopsPanel({
                   />
                 </Field>
 
-                <label className="flex items-center gap-2 text-xs text-muted-foreground">
-                  <input
-                    type="checkbox"
+                <Field orientation="horizontal">
+                  <Checkbox
+                    id={`${formId}-quiet`}
                     checked={quietIfEmpty}
-                    onChange={(event) => setQuietIfEmpty(event.target.checked)}
+                    onCheckedChange={(checked) => setQuietIfEmpty(checked)}
                   />
-                  Stay quiet if nothing new
-                </label>
+                  <FieldLabel htmlFor={`${formId}-quiet`}>
+                    Stay quiet if nothing new
+                  </FieldLabel>
+                </Field>
               </FieldGroup>
               <ErrorNotice error={saveMutation.error} />
               <div className="flex justify-end gap-2">
@@ -538,7 +534,9 @@ export function AgentLoopsPanel({
                           ) : null}
                         </div>
                         <CardDescription>
-                          <span className="mt-1 line-clamp-2">{loop.prompt}</span>
+                          <span className="mt-1 line-clamp-2">
+                            {loop.prompt}
+                          </span>
                         </CardDescription>
                         {(loop.lastRunAt || loop.nextRunAt) && (
                           <p className="mt-1 text-xs text-muted-foreground">

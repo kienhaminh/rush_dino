@@ -1,42 +1,48 @@
+/* Home bots sidebar (RushDino Mock, Home board): actions at the top end,
+ * Dino pinned and centred, then one flat row per peer bot. */
 .home-bots-shell {
   display: flex;
   min-height: 0;
   flex: 1;
   flex-direction: column;
-  gap: 8px;
-  padding: 4px 12px 0;
+  gap: 4px;
+  padding: 4px 8px 8px;
 }
 
 .home-bots-topbar {
   display: flex;
   min-height: 28px;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 0 2px;
+  justify-content: flex-end;
+  gap: 2px;
 }
 
-.home-bots-title {
-  color: var(--foreground);
-  font-size: var(--type-headline);
-  font-weight: 600;
-  letter-spacing: -0.01em;
-}
-
-.home-bots-actions {
-  display: flex;
-  align-items: center;
-  gap: 4px;
+.home-bots-count {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  display: grid;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  place-items: center;
+  border-radius: var(--corner-pill);
+  background: var(--attention-fill);
+  box-shadow: 0 0 0 2px var(--background);
+  color: var(--on-attention);
+  font-size: var(--type-eyebrow);
+  font-weight: 500;
+  line-height: 16px;
 }
 
 .home-dino-hero {
-  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
-  padding: 12px;
-  border-radius: var(--corner-lg);
+  gap: 4px;
+  margin: 0 0 8px;
+  padding: 8px;
+  border-radius: var(--corner-md);
   color: var(--foreground);
   text-align: center;
   text-decoration: none;
@@ -48,8 +54,7 @@
 }
 
 .home-dino-hero[data-active="true"] {
-  background: var(--card);
-  box-shadow: 0 0 0 1px var(--border);
+  background: var(--sidebar-accent);
 }
 
 .home-dino-avatar {
@@ -58,38 +63,37 @@
   place-items: center;
   width: 56px;
   height: 56px;
-  border-radius: 50%;
-  background: var(--muted);
 }
 
-.home-dino-hero[data-active="true"] .home-dino-avatar {
-  box-shadow: 0 0 0 2px var(--signal);
-}
-
-.home-dino-star {
+/* The ring around Dino's status dot follows the face behind it. */
+.home-status-dot {
   position: absolute;
   right: 0;
   bottom: 0;
-  display: grid;
-  place-items: center;
-  width: 20px;
-  height: 20px;
+  display: flex;
+  padding: 2px;
   border-radius: 50%;
-  background: var(--attention-surface);
-  color: var(--attention);
-  box-shadow: 0 0 0 2px var(--background);
+  background: var(--background);
+}
+
+.home-dino-hero:hover .home-status-dot {
+  background: var(--muted);
+}
+
+.home-dino-hero[data-active="true"] .home-status-dot {
+  background: var(--sidebar-accent);
 }
 
 .home-dino-name {
   font-size: var(--type-body);
-  font-weight: 600;
-  line-height: 1.25;
+  font-weight: 500;
+  line-height: 20px;
 }
 
 .home-dino-sub {
-  color: var(--muted-foreground);
-  font-size: var(--type-micro);
-  line-height: 1.2;
+  color: var(--text-subtle);
+  font-size: var(--type-secondary);
+  line-height: 18px;
 }
 
 .home-bots-list {
@@ -102,7 +106,7 @@
   display: flex;
   min-width: 0;
   align-items: center;
-  gap: 8px;
+  gap: 12px;
   padding: 8px;
   border-radius: var(--corner-md);
   color: var(--foreground);
@@ -123,94 +127,57 @@
   flex: none;
 }
 
-.home-bot-mood-dot {
-  position: absolute;
-  right: -1px;
-  bottom: -1px;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--icon);
-  box-shadow: 0 0 0 2px var(--sidebar);
-}
-
-.home-bot-mood-dot[data-mood="focused"],
-.home-bot-mood-dot[data-mood="researching"],
-.home-bot-mood-dot[data-mood="collaborating"] {
-  background: var(--signal);
-}
-
-.home-bot-mood-dot[data-mood="waiting_approval"] {
-  background: var(--attention-fill);
-}
-
-.home-bot-mood-dot[data-mood="blocked"] {
-  background: var(--destructive);
-}
-
 .home-bot-meta {
   display: flex;
   min-width: 0;
   flex: 1;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
 }
 
 .home-bot-name-row {
   display: flex;
   min-width: 0;
-  align-items: center;
+  align-items: baseline;
   gap: 4px;
 }
 
 .home-bot-name {
   overflow: hidden;
-  font-size: var(--type-secondary);
+  font-size: var(--type-body);
   font-weight: 500;
-  line-height: 1.25;
+  line-height: 20px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .home-bot-space-tag {
   flex: none;
+  margin-left: auto;
   color: var(--text-subtle);
-  font-size: var(--type-eyebrow);
   font-family: var(--font-code);
-}
-
-.home-bot-attention-pill {
-  flex: none;
-  margin-left: auto;
-  padding: 0 4px;
-  border-radius: var(--corner-pill);
-  background: var(--accent);
-  color: var(--signal);
-  font-size: var(--type-eyebrow);
-  font-weight: 600;
-  line-height: 1.5;
-}
-
-.home-bot-inbox-pill {
-  flex: none;
-  margin-left: auto;
-  min-width: 16px;
-  padding: 0 4px;
-  border-radius: var(--corner-pill);
-  background: var(--muted);
-  color: var(--muted-foreground);
-  font-size: var(--type-eyebrow);
-  font-weight: 600;
-  line-height: 1.5;
-  text-align: center;
+  font-size: var(--type-micro);
 }
 
 .home-bot-preview {
   overflow: hidden;
   color: var(--muted-foreground);
-  font-size: var(--type-micro);
-  line-height: 1.3;
+  font-size: var(--type-secondary);
+  line-height: 18px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.home-bot-preview[data-attention="true"] {
+  color: var(--foreground);
+}
+
+.home-bot-inbox-count {
+  flex: none;
+  min-width: 18px;
+  color: var(--text-subtle);
+  font-family: var(--font-code);
+  font-size: var(--type-micro);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}

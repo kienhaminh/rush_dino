@@ -2,16 +2,16 @@ import { useId, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AsyncContent, ErrorNotice } from "@/components/AsyncContent";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
+import { Switch } from "@/components/ui/switch";
 import { NumberInput } from "@/components/ui/number-input";
-import { Label } from "@/components/ui/label";
 import {
-  Card,
-  CardHeader,
-  CardTitle,
-  CardDescription,
-  CardContent,
-} from "@/components/ui/card";
+  Field,
+  FieldContent,
+  FieldDescription,
+  FieldGroup,
+  FieldLabel,
+} from "@/components/ui/field";
+import { SettingsGroup } from "./SettingsGroup";
 import {
   settingsApi,
   settingsKeys,
@@ -33,35 +33,67 @@ export function AutoCompactionSettings() {
     queryFn: ({ signal }) => settingsApi.config(signal),
   });
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Automatic compaction</CardTitle>
-        <CardDescription>
-          Summarize older session context across the system without deleting
-          chat history. Changes apply on the next agent turn or idle check.
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        <AsyncContent
-          pending={config.isPending}
-          error={config.error}
-          retry={config.refetch}
-        >
-          {config.data?.auto_compaction && config.data.compaction ? (
-            <CompactionForm
-              config={config.data.auto_compaction}
-              compaction={config.data.compaction}
-            />
-          ) : (
-            <p className="text-sm text-muted-foreground">
+    <SettingsGroup
+      title="Automatic compaction"
+      description="Summarize older session context across the system without deleting chat history. Changes apply on the next agent turn or idle check."
+    >
+      <AsyncContent
+        pending={config.isPending}
+        error={config.error}
+        retry={config.refetch}
+      >
+        {config.data?.auto_compaction && config.data.compaction ? (
+          <CompactionForm
+            config={config.data.auto_compaction}
+            compaction={config.data.compaction}
+          />
+        ) : (
+          <div className="settings-row">
+            <p className="settings-row-description">
               Auto compaction settings are unavailable. Refresh to try again.
             </p>
-          )}
-        </AsyncContent>
-      </CardContent>
-    </Card>
+          </div>
+        )}
+      </AsyncContent>
+    </SettingsGroup>
   );
 }
+
+function NumberRow({
+  id,
+  label,
+  help,
+  ...input
+}: {
+  id: string;
+  label: string;
+  help: string;
+  name: string;
+  value: string;
+  onValueChange: (values: { value: string }) => void;
+}) {
+  return (
+    <Field density="compact-row" orientation="horizontal">
+      <FieldContent>
+        <FieldLabel htmlFor={id}>{label}</FieldLabel>
+        <FieldDescription id={`${id}-help`}>{help}</FieldDescription>
+      </FieldContent>
+      <NumberInput
+        className="w-28 shrink-0 sm:w-36"
+        density="compact"
+        align="end"
+        id={id}
+        decimalScale={0}
+        allowNegative={false}
+        thousandSeparator=","
+        required
+        aria-describedby={`${id}-help`}
+        {...input}
+      />
+    </Field>
+  );
+}
+
 function CompactionForm({
   config,
   compaction,
@@ -114,7 +146,6 @@ function CompactionForm({
   return (
     <form
       aria-label="System auto compaction"
-      className="flex flex-col gap-4"
       onSubmit={(event) => {
         event.preventDefault();
         if (!valid || !dirty || mutation.isPending) return;
@@ -131,123 +162,68 @@ function CompactionForm({
         });
       }}
     >
-      <fieldset
-        disabled={mutation.isPending}
-        className="flex min-w-0 flex-col gap-4"
-      >
-        <div className="grid gap-4 sm:grid-cols-2">
-          <div className="flex flex-col gap-2">
-            <Label htmlFor={`${id}-running`}>
-              Running context threshold (%)
-            </Label>
-            <NumberInput
-              id={`${id}-running`}
-              name="runningThreshold"
-              decimalScale={0}
-              allowNegative={false}
-              thousandSeparator=","
-              required
-              value={values.runningThreshold}
-              onValueChange={({ value }) => change({ runningThreshold: value })}
-              aria-describedby={`${id}-running-help`}
-            />
-            <p
-              id={`${id}-running-help`}
-              className="text-xs text-muted-foreground"
-            >
-              Compact a running agent when usage exceeds this share of its
-              context window.
-            </p>
-          </div>
-          <div className="flex flex-col gap-2">
-            <Label htmlFor={`${id}-retention`}>
-              Retained recent context (%)
-            </Label>
-            <NumberInput
-              id={`${id}-retention`}
-              name="retention"
-              decimalScale={0}
-              allowNegative={false}
-              thousandSeparator=","
-              required
-              value={values.retention}
-              onValueChange={({ value }) => change({ retention: value })}
-              aria-describedby={`${id}-retention-help`}
-            />
-            <p
-              id={`${id}-retention-help`}
-              className="text-xs text-muted-foreground"
-            >
-              Keep this share of recent context plus a summary (1–95%, below the
-              running threshold). Running compaction uses the context window;
-              idle and manual compaction use current history capped by the
-              window.
-            </p>
-          </div>
-        </div>
-        <div className="flex items-center gap-3">
-          <Checkbox
-            id={`${id}-enabled`}
-            checked={values.enabled}
-            onCheckedChange={(enabled) => change({ enabled })}
+      <fieldset disabled={mutation.isPending} className="min-w-0">
+        <FieldGroup spacing="none">
+          <NumberRow
+            id={`${id}-running`}
+            label="Running context threshold (%)"
+            help="Compact a running agent when usage exceeds this share of its context window."
+            name="runningThreshold"
+            value={values.runningThreshold}
+            onValueChange={({ value }) => change({ runningThreshold: value })}
           />
-          <Label htmlFor={`${id}-enabled`}>Auto compact idle sessions</Label>
-        </div>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <div className="flex flex-col gap-2">
-            <Label htmlFor={`${id}-idle`}>Inactivity (minutes)</Label>
-            <NumberInput
-              id={`${id}-idle`}
-              name="idleMinutes"
-              decimalScale={0}
-              allowNegative={false}
-              thousandSeparator=","
-              required
-              value={values.idleMinutes}
-              onValueChange={({ value }) => change({ idleMinutes: value })}
-              aria-describedby={`${id}-idle-help`}
+          <NumberRow
+            id={`${id}-retention`}
+            label="Retained recent context (%)"
+            help="Keep this share of recent context plus a summary (1–95%, below the running threshold). Running compaction uses the context window; idle and manual compaction use current history capped by the window."
+            name="retention"
+            value={values.retention}
+            onValueChange={({ value }) => change({ retention: value })}
+          />
+          <Field density="compact-row" orientation="horizontal">
+            <FieldContent>
+              <FieldLabel htmlFor={`${id}-enabled`}>
+                Auto compact idle sessions
+              </FieldLabel>
+            </FieldContent>
+            <Switch
+              id={`${id}-enabled`}
+              checked={values.enabled}
+              onCheckedChange={(enabled) => change({ enabled })}
             />
-            <p id={`${id}-idle-help`} className="text-xs text-muted-foreground">
-              1–10,080 minutes (up to 7 days).
-            </p>
-          </div>
-          <div className="flex flex-col gap-2">
-            <Label htmlFor={`${id}-threshold`}>Context threshold (%)</Label>
-            <NumberInput
-              id={`${id}-threshold`}
-              name="contextThreshold"
-              decimalScale={0}
-              allowNegative={false}
-              thousandSeparator=","
-              required
-              value={values.contextThreshold}
-              onValueChange={({ value }) => change({ contextThreshold: value })}
-              aria-describedby={`${id}-threshold-help`}
-            />
-            <p
-              id={`${id}-threshold-help`}
-              className="text-xs text-muted-foreground"
-            >
-              0 means no minimum: compact after inactivity regardless of usage.
-              Otherwise, compact when usage exceeds this value (1–99%).
-            </p>
-          </div>
-        </div>
+          </Field>
+          <NumberRow
+            id={`${id}-idle`}
+            label="Inactivity (minutes)"
+            help="1–10,080 minutes (up to 7 days)."
+            name="idleMinutes"
+            value={values.idleMinutes}
+            onValueChange={({ value }) => change({ idleMinutes: value })}
+          />
+          <NumberRow
+            id={`${id}-threshold`}
+            label="Context threshold (%)"
+            help="0 means no minimum: compact after inactivity regardless of usage. Otherwise, compact when usage exceeds this value (1–99%)."
+            name="contextThreshold"
+            value={values.contextThreshold}
+            onValueChange={({ value }) => change({ contextThreshold: value })}
+          />
+        </FieldGroup>
       </fieldset>
       <ErrorNotice error={mutation.error} />
-      <div className="flex items-center gap-3">
+      <div className="settings-save-row">
+        {mutation.isSuccess && (
+          <p role="status" className="settings-save-status">
+            Saved
+          </p>
+        )}
         <Button
           type="submit"
-          size="sm"
+          variant="secondary"
           disabled={!valid || !dirty || mutation.isPending}
         >
           {mutation.isPending ? "Saving…" : "Save changes"}
         </Button>
-        {mutation.isSuccess && (
-          <p role="status" className="text-sm text-muted-foreground">
-            Saved
-          </p>
-        )}
       </div>
     </form>
   );

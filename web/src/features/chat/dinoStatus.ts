@@ -1,3 +1,5 @@
+/** `waiting` is amber, so only states that wait on the operator use it;
+ * queued work reads as working (blue). */
 export type DinoTone = "idle" | "working" | "waiting";
 export type DinoStatus = { label: string; tone: DinoTone };
 
@@ -62,7 +64,7 @@ export function dinoStatus(
   if (run.abortRequested) return { label: "Stopping", tone: "working" };
   switch (run.state) {
     case "queued":
-      return { label: "Queued", tone: "waiting" };
+      return { label: "Queued", tone: "working" };
     case "awaiting_approval":
       return { label: "Waiting for your approval", tone: "waiting" };
     case "awaiting_input":

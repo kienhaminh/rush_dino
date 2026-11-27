@@ -41,7 +41,7 @@ export function AvatarStudioPicker({
 
   return (
     <div
-      className="flex flex-col gap-3 rounded-lg border border-border bg-muted/30 p-3"
+      className="flex flex-col gap-3 rounded-xl bg-item p-3"
       aria-label="Avatar studio"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -136,17 +136,13 @@ export function AvatarStudioPicker({
                   })
                 }
                 className={cn(
-                  "flex flex-col items-center justify-center gap-1 rounded-md border p-1.5 text-xs transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  "flex flex-col items-center justify-center gap-1 rounded-md p-1.5 text-xs transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
                   active
-                    ? "border-foreground bg-card text-foreground"
-                    : "border-border bg-transparent text-muted-foreground",
+                    ? "bg-sidebar-accent text-foreground"
+                    : "bg-transparent text-muted-foreground",
                 )}
               >
-                <svg
-                  viewBox="0 0 64 64"
-                  className="size-6"
-                  aria-hidden="true"
-                >
+                <svg viewBox="0 0 64 64" className="size-6" aria-hidden="true">
                   <path
                     d={SHAPE_PATHS[shape]}
                     fill="currentColor"
@@ -188,10 +184,10 @@ export function AvatarStudioPicker({
                   })
                 }
                 className={cn(
-                  "flex items-center gap-1.5 rounded-md border px-2 py-1 text-left text-xs transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  "flex items-center gap-1.5 rounded-md px-2 py-1 text-left text-xs transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
                   active
-                    ? "border-foreground bg-card font-medium text-foreground"
-                    : "border-border bg-transparent text-muted-foreground",
+                    ? "bg-sidebar-accent font-medium text-foreground"
+                    : "bg-transparent text-muted-foreground",
                 )}
               >
                 <BotAvatar
@@ -240,7 +236,7 @@ export function AvatarStudioPicker({
                   })
                 }
                 className={cn(
-                  "grid size-6 place-items-center rounded-full border border-border transition-transform hover:scale-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  "grid size-6 place-items-center rounded-full ring-1 ring-hair-strong transition-transform hover:scale-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
                   active &&
                     "ring-2 ring-foreground ring-offset-2 ring-offset-background",
                 )}

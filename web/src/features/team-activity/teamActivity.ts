@@ -5,14 +5,16 @@ export const messageStatus: Record<
   MessageState,
   {
     label: string;
-    badge: "positive" | "attention" | "destructive" | "secondary";
-    dot: string;
+    badge: "outline" | "destructive" | "secondary";
   }
 > = {
-  pending: { label: "Queued", badge: "attention", dot: "team-dot-queued" },
-  processing: { label: "Processing", badge: "positive", dot: "team-dot-live" },
-  processed: { label: "Processed", badge: "secondary", dot: "" },
-  failed: { label: "Failed", badge: "destructive", dot: "team-dot-failed" },
+  // Badges stay neutral apart from failures: queued is outline, processing
+  // and processed are secondary, failed is destructive. The blue for queued
+  // and running work is on the diagram's arrows and dots, not the badges.
+  pending: { label: "Queued", badge: "outline" },
+  processing: { label: "Processing", badge: "secondary" },
+  processed: { label: "Processed", badge: "secondary" },
+  failed: { label: "Failed", badge: "destructive" },
 };
 
 export type SequenceRow = {

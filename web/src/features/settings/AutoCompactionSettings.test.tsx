@@ -68,7 +68,7 @@ test("global maintenance loads saved values, validates edits and saves only its 
     );
     for (let i = 0; i < 50 && !host.querySelector('input[name="idleMinutes"]'); i++)
       await flush();
-    const check = host.querySelector<HTMLButtonElement>('[role="checkbox"]')!;
+    const check = host.querySelector<HTMLButtonElement>('[role="switch"]')!;
     const idle = host.querySelector<HTMLInputElement>(
       'input[name="idleMinutes"]',
     )!;

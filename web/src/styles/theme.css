@@ -32,6 +32,7 @@
   --color-popover-foreground: var(--popover-foreground);
   --color-surface-sunken: var(--surface-sunken);
   --color-item: var(--item);
+  --color-item-raised: var(--item-raised);
   --color-hair: var(--hair);
   --color-hair-strong: var(--hair-strong);
   --color-primary: var(--primary);

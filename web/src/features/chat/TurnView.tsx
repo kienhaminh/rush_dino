@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AlertCircle, Check, Copy, RotateCw } from "lucide-react";
+import { cn } from "@/lib/utils";
 import { MessageTraceButton } from "./MessageTrace";
 import { shortRunError } from "./runError";
 import { CodeBlock } from "./CodeBlock";
@@ -56,67 +57,71 @@ export function UserTurn({
   return (
     <Message align="end" tabIndex={compactActions ? 0 : undefined}>
       <MessageContent>
-        <Bubble variant="tinted" align="end">
-          <BubbleContent
-            role="article"
-            aria-label={`${authorLabel}: ${message.content}`}
-            className="whitespace-pre-wrap"
+        <TurnRow align="end" pinned={sending || failed}>
+          <Bubble variant="tinted" align="end">
+            <BubbleContent
+              role="article"
+              aria-label={`${authorLabel}: ${message.content}`}
+              className="whitespace-pre-wrap"
+            >
+              {message.content}
+            </BubbleContent>
+          </Bubble>
+          {/* A message still sending, or not sent, keeps its footer in view. */}
+          <MessageFooter
+            compact={compactActions}
+            data-pinned={sending || failed || undefined}
           >
-            {message.content}
-          </BubbleContent>
-        </Bubble>
-        {/* A message still sending, or not sent, keeps its footer in view. */}
-        <MessageFooter
-          compact={compactActions}
-          data-pinned={sending || failed || undefined}
-        >
-          {sending && <span role="status">Sending…</span>}
-          {failed && (
-            <span
-              role="alert"
-              className="flex min-w-0 items-center gap-1 text-destructive"
-              title={error}
-            >
-              <AlertCircle
-                className="size-[12px] shrink-0"
-                aria-hidden="true"
-              />
-              <span className="truncate">
-                {unconfirmed ? "Not confirmed" : "Not sent"} ·{" "}
-                {shortRunError(error)}
+            {sending && <span role="status">Sending…</span>}
+            {failed && (
+              <span
+                role="alert"
+                className="flex min-w-0 items-center gap-1 text-destructive"
+                title={error}
+              >
+                <AlertCircle
+                  className="size-[12px] shrink-0"
+                  aria-hidden="true"
+                />
+                <span className="truncate">
+                  {unconfirmed ? "Not confirmed" : "Not sent"} ·{" "}
+                  {shortRunError(error)}
+                </span>
               </span>
-            </span>
-          )}
-          {failed && onRetry && (
-            <Button
-              variant="ghost"
-              size="xs"
-              onClick={() => (unconfirmed ? setConfirmRetry(true) : onRetry())}
-            >
-              <RotateCw data-icon="inline-start" />
-              Retry
-            </Button>
-          )}
-          {failed && onDismiss && (
-            <Button variant="ghost" size="xs" onClick={onDismiss}>
-              Dismiss
-            </Button>
-          )}
-          {!sending && !failed && time && <span>{time}</span>}
-          <CopyButton content={message.content} />
-          <MessageTraceButton traceId={message.traceId} />
-          {onCopyToComposer && (
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              onClick={() => onCopyToComposer(message.content)}
-              aria-label="Copy to composer"
-              title="Copy to composer"
-            >
-              <Copy />
-            </Button>
-          )}
-        </MessageFooter>
+            )}
+            {failed && onRetry && (
+              <Button
+                variant="ghost"
+                size="xs"
+                onClick={() =>
+                  unconfirmed ? setConfirmRetry(true) : onRetry()
+                }
+              >
+                <RotateCw data-icon="inline-start" />
+                Retry
+              </Button>
+            )}
+            {failed && onDismiss && (
+              <Button variant="ghost" size="xs" onClick={onDismiss}>
+                Dismiss
+              </Button>
+            )}
+            {!sending && !failed && time && <span>{time}</span>}
+            <CopyButton content={message.content} />
+            <MessageTraceButton traceId={message.traceId} />
+            {onCopyToComposer && (
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                onClick={() => onCopyToComposer(message.content)}
+                aria-label="Copy to composer"
+                title="Copy to composer"
+              >
+                <Copy />
+              </Button>
+            )}
+          </MessageFooter>
+        </TurnRow>
         {confirmRetry && unconfirmed && (
           <Alert appearance="inline">
             <AlertDescription>
@@ -160,73 +165,104 @@ export function AgentTurn({
   return (
     <Message tabIndex={compactActions ? 0 : undefined}>
       <MessageContent>
-        <Bubble>
-          <BubbleContent
-            data-agent-answer
-            role="article"
-            aria-label={`RushDino: ${message.content}`}
-          >
-            {message.rich_content?.blocks?.length ? (
-              message.rich_content.blocks.map((block, index) => {
-                if (block.type === "formatted_text")
-                  return block.format === "markdown" ? (
-                    <MarkdownContent key={index} content={block.text} />
-                  ) : (
-                    <p key={index} className="whitespace-pre-wrap">
-                      {block.text}
-                    </p>
-                  );
-                if (block.type === "code_block")
-                  return (
-                    <CodeBlock
-                      key={index}
-                      code={block.code}
-                      language={block.language ?? undefined}
-                    />
-                  );
-                if (block.type === "link_list" || block.type === "link_buttons")
-                  return (
-                    <MarkdownContent
-                      key={index}
-                      content={block.items
-                        .map(
-                          (item) =>
-                            `[${item.label.replaceAll("[", "").replaceAll("]", "")}](${item.url})`,
-                        )
-                        .join("\n\n")}
-                    />
-                  );
-                if (block.type === "image")
-                  return (
-                    <p key={index}>
-                      {block.alt ?? "Image"}: {block.url}
-                    </p>
-                  );
-                return null;
-              })
-            ) : (
-              <MarkdownContent content={message.content} />
-            )}
-          </BubbleContent>
-        </Bubble>
-        <MessageFooter compact={compactActions}>
-          <CopyButton content={message.content} />
-          <MessageTraceButton traceId={traceId} />
-          {onSendAgain && !message.id.startsWith("plan-result-") && (
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              onClick={onSendAgain}
-              aria-label="Send again"
-              title="Send again (adds a new turn)"
+        <TurnRow>
+          <Bubble>
+            <BubbleContent
+              data-agent-answer
+              role="article"
+              aria-label={`RushDino: ${message.content}`}
             >
-              <RotateCw />
-            </Button>
-          )}
-          {time && <span>{time}</span>}
-        </MessageFooter>
+              {message.rich_content?.blocks?.length ? (
+                message.rich_content.blocks.map((block, index) => {
+                  if (block.type === "formatted_text")
+                    return block.format === "markdown" ? (
+                      <MarkdownContent key={index} content={block.text} />
+                    ) : (
+                      <p key={index} className="whitespace-pre-wrap">
+                        {block.text}
+                      </p>
+                    );
+                  if (block.type === "code_block")
+                    return (
+                      <CodeBlock
+                        key={index}
+                        code={block.code}
+                        language={block.language ?? undefined}
+                      />
+                    );
+                  if (
+                    block.type === "link_list" ||
+                    block.type === "link_buttons"
+                  )
+                    return (
+                      <MarkdownContent
+                        key={index}
+                        content={block.items
+                          .map(
+                            (item) =>
+                              `[${item.label.replaceAll("[", "").replaceAll("]", "")}](${item.url})`,
+                          )
+                          .join("\n\n")}
+                      />
+                    );
+                  if (block.type === "image")
+                    return (
+                      <p key={index}>
+                        {block.alt ?? "Image"}: {block.url}
+                      </p>
+                    );
+                  return null;
+                })
+              ) : (
+                <MarkdownContent content={message.content} />
+              )}
+            </BubbleContent>
+          </Bubble>
+          <MessageFooter compact={compactActions}>
+            <CopyButton content={message.content} />
+            <MessageTraceButton traceId={traceId} />
+            {onSendAgain && !message.id.startsWith("plan-result-") && (
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                onClick={onSendAgain}
+                aria-label="Send again"
+                title="Send again (adds a new turn)"
+              >
+                <RotateCw />
+              </Button>
+            )}
+            {time && <span>{time}</span>}
+          </MessageFooter>
+        </TurnRow>
       </MessageContent>
     </Message>
+  );
+}
+
+/** A bubble with its footer: beside the bubble from 768px, revealed on hover
+ * so it adds no height between turns; below it on phones and while a send is
+ * pending or failed. */
+export function TurnRow({
+  align = "start",
+  pinned = false,
+  children,
+}: {
+  align?: "start" | "end";
+  pinned?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <div
+      data-pinned={pinned || undefined}
+      className={cn(
+        "flex w-full min-w-0 flex-col items-stretch gap-1",
+        !pinned && "md:flex-row md:items-end",
+        !pinned && align === "end" && "md:flex-row-reverse",
+      )}
+    >
+      {children}
+    </div>
   );
 }
 
@@ -320,20 +356,22 @@ export function ActiveTurn({ traceId }: { traceId?: string | null }) {
   return (
     <Message>
       <MessageContent>
-        <Bubble variant="muted">
-          <BubbleContent role="status" aria-label="RushDino is working">
-            <span className="typing-dots" aria-hidden="true">
-              <span />
-              <span />
-              <span />
-            </span>
-          </BubbleContent>
-        </Bubble>
-        {traceId && (
-          <MessageFooter>
-            <MessageTraceButton traceId={traceId} />
-          </MessageFooter>
-        )}
+        <TurnRow>
+          <Bubble variant="muted">
+            <BubbleContent role="status" aria-label="RushDino is working">
+              <span className="typing-dots" aria-hidden="true">
+                <span />
+                <span />
+                <span />
+              </span>
+            </BubbleContent>
+          </Bubble>
+          {traceId && (
+            <MessageFooter>
+              <MessageTraceButton traceId={traceId} />
+            </MessageFooter>
+          )}
+        </TurnRow>
       </MessageContent>
     </Message>
   );

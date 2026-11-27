@@ -44,12 +44,7 @@ function findModelEfforts(
     | {
         id: string;
         reasoning_efforts?: (
-          | "minimal"
-          | "low"
-          | "medium"
-          | "high"
-          | "xhigh"
-          | "max"
+          "minimal" | "low" | "medium" | "high" | "xhigh" | "max"
         )[];
       }[]
     | undefined,
@@ -177,26 +172,26 @@ export function BotModelSettings({
   const currentEffort = bot.effort || "default";
 
   return (
-    <div
-      className="bot-panel-row"
+    <section
+      className="panel-section"
       aria-label={`${bot.name} model and effort settings`}
     >
-      <div className="flex flex-col gap-2">
-        <div className="flex flex-col gap-1">
-          <span className="bot-panel-label">Model</span>
+      <h3 className="panel-section-label">Setup</h3>
+      <div className="panel-box">
+        <div className="panel-kv">
+          <span>Model</span>
           <ModelPicker
             profiles={profiles}
             choice={choice}
             onChange={(next) => void handleModelChange(next)}
             disabled={locked || mutation.isPending}
-            triggerVariant="panel"
             autoLabel={autoLabel}
             autoDescription="Applies to the next turn. Auto uses the harness default model and connection."
             side="left"
           />
         </div>
-        <div className="flex flex-col gap-1">
-          <span className="bot-panel-label">Effort</span>
+        <div className="panel-kv">
+          <span>Effort</span>
           <Select
             items={effortOptions.map((value) => ({
               value,
@@ -215,8 +210,9 @@ export function BotModelSettings({
             }}
           >
             <SelectTrigger
+              size="sm"
               aria-label={`Reasoning effort for ${bot.name}`}
-              className="w-full"
+              className="max-w-44 min-w-0"
             >
               <SelectValue />
             </SelectTrigger>
@@ -233,11 +229,11 @@ export function BotModelSettings({
             </SelectContent>
           </Select>
         </div>
-        {disabled && disabledReason ? (
-          <p className="text-xs text-muted-foreground">{disabledReason}</p>
-        ) : null}
-        <ErrorNotice error={mutation.error} />
       </div>
-    </div>
+      {disabled && disabledReason ? (
+        <p className="panel-note">{disabledReason}</p>
+      ) : null}
+      <ErrorNotice error={mutation.error} />
+    </section>
   );
 }

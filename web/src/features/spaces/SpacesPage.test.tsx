@@ -45,7 +45,8 @@ test("SpacesPage starts empty, installs a package, toggles, and uninstalls", asy
               {
                 id: "build",
                 version: "0.2.0",
-                description: "Session-driven multi-bot software build workspace.",
+                description:
+                  "Session-driven multi-bot software build workspace.",
                 installed,
                 enabled,
                 screens: enabled
@@ -140,6 +141,17 @@ test("SpacesPage starts empty, installs a package, toggles, and uninstalls", asy
     });
 
     expect(host.textContent).toContain("No Spaces installed");
+    expect(host.textContent).toContain("Available Spaces");
+
+    // The package source field opens from "Install from package".
+    expect(
+      host.querySelector('input[aria-label="Space package source"]'),
+    ).toBeNull();
+    const fromPackage = Array.from(host.querySelectorAll("button")).find(
+      (btn) => btn.textContent?.includes("Install from package"),
+    );
+    expect(fromPackage).toBeDefined();
+    await act(async () => fromPackage!.click());
 
     const input = host.querySelector<HTMLInputElement>(
       'input[aria-label="Space package source"]',
@@ -162,9 +174,20 @@ test("SpacesPage starts empty, installs a package, toggles, and uninstalls", asy
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
 
-    expect(host.textContent).toContain("build");
+    expect(host.textContent).toContain("Build");
     expect(host.textContent).toContain("v0.2.0");
-    expect(host.textContent).toContain("Open Build");
+    expect(host.textContent).toContain("Enabled");
+    expect(host.textContent).toContain("Tables ready");
+    const openLink = host.querySelector<HTMLAnchorElement>(
+      'a[aria-label="Open Build"]',
+    );
+    expect(openLink?.getAttribute("href")).toBe("/spaces/build");
+    // Uninstall is offered only while the Space is off.
+    expect(
+      Array.from(host.querySelectorAll("button")).some((btn) =>
+        btn.textContent?.includes("Uninstall"),
+      ),
+    ).toBe(false);
 
     const disableBtn = Array.from(host.querySelectorAll("button")).find((btn) =>
       btn.textContent?.includes("Disable"),
@@ -200,16 +223,15 @@ test("SpacesPage starts empty, installs a package, toggles, and uninstalls", asy
     expect(
       calls.some(
         (call) =>
-          call.url === "/api/spaces/build/uninstall" &&
-          call.method === "POST",
+          call.url === "/api/spaces/build/uninstall" && call.method === "POST",
       ),
     ).toBe(true);
 
     // Clicking the built-in Build catalog card installs `builtin:build`.
-    const installBuildBtn = Array.from(host.querySelectorAll("button")).find(
-      (btn) => btn.textContent?.includes("Install Build"),
+    const installBuildBtn = host.querySelector<HTMLButtonElement>(
+      'button[aria-label="Install Build"]',
     );
-    expect(installBuildBtn).toBeDefined();
+    expect(installBuildBtn).not.toBeNull();
     await act(async () => installBuildBtn!.click());
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 20));
@@ -222,6 +244,64 @@ test("SpacesPage starts empty, installs a package, toggles, and uninstalls", asy
           call.body === JSON.stringify({ source: "builtin:build" }),
       ),
     ).toBe(true);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    client.clear();
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("SpacesPage marks the Space named by ?space=", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url === "/api/spaces") {
+      return Response.json([
+        {
+          id: "notes",
+          description: "Notes",
+          installed: true,
+          enabled: true,
+          screens: [],
+          error: null,
+        },
+        {
+          id: "build",
+          description: "Build",
+          installed: true,
+          enabled: false,
+          screens: [],
+          error: "migration 2 failed",
+        },
+      ]);
+    }
+    if (url === "/api/spaces/catalog") return Response.json([]);
+    return Response.json({});
+  }) as typeof fetch;
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: 0 } },
+  });
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  try {
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <MemoryRouter initialEntries={["/spaces?space=notes"]}>
+            <SpacesPage />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    const current = host.querySelector('[aria-current="true"]');
+    expect(current?.textContent).toContain("Notes");
+    expect(host.textContent).toContain("migration 2 failed");
+    // Only shows what the catalogue returns: no Available section when empty.
+    expect(host.textContent).not.toContain("Available Spaces");
   } finally {
     await act(async () => root.unmount());
     host.remove();

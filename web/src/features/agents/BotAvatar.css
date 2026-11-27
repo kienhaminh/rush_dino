@@ -53,7 +53,7 @@
   width: 10px;
   height: 10px;
   border-radius: 50%;
-  background: var(--signal);
+  background: var(--attention-fill);
   box-shadow: 0 0 0 2px var(--background);
   animation-name: bot-avatar-pulse;
   animation-duration: var(--motion-pulse);

@@ -16,13 +16,14 @@ enum Theme {
     static let sunken = Color(dark: 0x0E0E0E, light: 0xF3F3F3)
     /// Grey face of a card, grouped list, bubble or row: how an item stands out on `canvas`.
     static let item = Color(dark: 0x1F1F1F, light: 0xF3F3F3)
+    static let itemRaised = Color(dark: 0x292929, light: 0xFFFFFF)
     static let fill = Color(dark: 0x2A2A2A, light: 0xECECEC)
     static let selection = Color(dark: 0x2C2C2C, light: 0xE9E9E9)
     static let border = Color(dark: 0x292929, light: 0xE1E1E1)
     static let borderStrong = Color(dark: 0x444444, light: 0xC6C6C6)
     static let text = Color(dark: 0xF5F5F5, light: 0x1C1C1C)
     static let textMuted = Color(dark: 0xA8A8A8, light: 0x626262)
-    static let textSubtle = Color(dark: 0x8D8D8D, light: 0x6E6E6E)
+    static let textSubtle = Color(dark: 0x969696, light: 0x6E6E6E)
     static let icon = Color(dark: 0x8D8D8D, light: 0x7E7E7E)
     /// Hairlines: structural dividers (`hair`), control rings (`hair2`) and their hover (`hair3`).
     static let hair = text.opacity(0.09)

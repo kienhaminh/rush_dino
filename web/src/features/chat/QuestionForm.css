@@ -1,0 +1,62 @@
+/* A command approval in the conversation (design.md, Status): an
+ * attention-surface gate that names the exact command, "Allow" first. */
+.approval-gate {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border-radius: var(--corner-lg);
+  background: var(--attention-surface);
+  color: var(--foreground);
+}
+.approval-gate-eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--attention);
+  font-family: var(--font-code);
+  font-size: var(--type-eyebrow);
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  line-height: 16px;
+  text-transform: uppercase;
+}
+.approval-gate-eyebrow > svg {
+  width: 14px;
+  height: 14px;
+}
+.approval-gate-title {
+  font-size: var(--type-headline);
+  font-weight: 500;
+  line-height: 22px;
+}
+.approval-gate-summary {
+  color: var(--muted-foreground);
+  font-size: var(--type-secondary);
+  line-height: 18px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.approval-gate-field {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--type-secondary);
+}
+.approval-gate-field > p {
+  color: var(--muted-foreground);
+}
+.approval-gate-field > code,
+.approval-gate-field > pre {
+  display: block;
+  min-width: 0;
+  padding: 8px 12px;
+  border-radius: var(--corner-md);
+  background: var(--background);
+  font-family: var(--font-code);
+  font-size: var(--type-micro);
+  line-height: 16px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

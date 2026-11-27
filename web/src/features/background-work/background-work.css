@@ -1,7 +1,7 @@
 .background-work-toolbar {
   flex: none;
   padding: 0 24px 16px;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--hair);
   overflow-x: auto;
 }
 .background-work-list {
@@ -19,9 +19,9 @@
   min-width: 0;
 }
 .background-work-run-info > :first-child {
-  font-size: var(--type-secondary);
-  font-weight: 600;
-  line-height: 1.45;
+  font-size: var(--type-body);
+  font-weight: 500;
+  line-height: 20px;
   overflow-wrap: anywhere;
 }
 .background-work-run-meta {
@@ -38,24 +38,28 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 30px;
+  width: 32px;
+  height: 32px;
   flex: none;
-  border-radius: 50%;
-  background: var(--muted);
-  color: var(--muted-foreground);
+  border-radius: var(--corner-md);
+  background: var(--item);
+  color: var(--icon);
 }
 .background-work-state[data-state="running"],
-.background-work-state[data-state="queued"],
-.background-work-state[data-state="awaiting_input"],
-.background-work-state[data-state="awaiting_approval"] {
-  color: var(--primary);
-  background: var(--accent);
+.background-work-state[data-state="queued"] {
+  color: var(--signal);
+  background: var(--item);
 }
-.background-work-state[data-state="failed"],
+/* Amber only for what waits on the operator (design.md). */
+.background-work-state[data-state="awaiting_input"],
+.background-work-state[data-state="awaiting_approval"],
 .background-work-state[data-state="blocked"] {
+  color: var(--attention);
+  background: var(--attention-surface);
+}
+.background-work-state[data-state="failed"] {
   color: var(--destructive);
-  background: color-mix(in srgb, var(--destructive) 8%, transparent);
+  background: var(--danger-surface);
 }
 .background-work-state svg {
   width: 16px;
@@ -75,11 +79,10 @@
 }
 .background-work-section > h3,
 .background-work-section > h4 {
-  font-size: var(--type-micro);
-  font-weight: 600;
-  color: var(--muted-foreground);
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
+  font-size: var(--type-secondary);
+  font-weight: 400;
+  line-height: 18px;
+  color: var(--text-subtle);
 }
 .background-work-section .rich-text {
   font-size: var(--type-secondary);
@@ -89,12 +92,13 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px 24px;
-  padding-top: 16px;
-  border-top: 1px solid var(--border);
+  padding: 12px 16px;
+  border-radius: var(--corner-lg);
+  background: var(--item);
 }
 .background-work-metadata dt {
-  font-size: var(--type-micro);
-  color: var(--muted-foreground);
+  font-size: var(--type-secondary);
+  color: var(--text-subtle);
 }
 .background-work-metadata dd {
   margin-top: 4px;
@@ -115,9 +119,4 @@
   .background-work-details {
     padding-left: 0;
   }
-}
-.background-work-state[data-state="awaiting_input"],
-.background-work-state[data-state="awaiting_approval"] {
-  color: var(--attention);
-  background: var(--attention-surface);
 }

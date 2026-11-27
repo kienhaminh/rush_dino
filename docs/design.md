@@ -10,7 +10,7 @@ RushDino is a local platform for working with a team of AI agents on the operato
   - macOS: `macos/Sources/RushDinoMac/Theme.swift`
   - Landing: `landing/app/globals.css`
 
-  A token change updates all three and the Design System artifact in the same task. macOS and landing still carry the previous indigo palette ([tech debt](tech-debt.md)).
+  A token change updates all three and the Design System artifact in the same task.
 
 ## 1. Idea
 
@@ -34,6 +34,7 @@ Components use semantic tokens only, each with dark and light values; the values
 | `chrome` | Window frame and outer rail; the darkest layer in dark mode, a light grey frame in light |
 | `canvas` | The work area: one panel holding the page and its sidebars; white in light |
 | `item` | Cards, grouped lists, the bot's chat bubble, the ask box, Kanban columns: a grey fill on `canvas`, with no border or shadow |
+| `itemRaised` | A card sitting on `item`, such as a Kanban card in its column: `canvas` in light, a step above `item` in dark |
 | `surface` | Control faces: secondary buttons, fields, the chosen segment, the composer |
 | `surfaceRaised` | Menus, popovers, dialogs, the command palette; separated by `shadowFloat` |
 | `surfaceSunken` | Code, traces, logs |
@@ -147,7 +148,7 @@ Component source owns appearance and supported variants; screens compose those v
 - **Shell:** the outer rail sits on `chrome`: **Home**, **Brain**, **Board**, **Spaces**, a divider, the enabled Spaces' screens, then subscription quota rings and **Settings** (with the connection dot) at the bottom. The chosen rail item is a `canvas` face in a `hairStrong` ring. The work area is one `canvas` panel inset 8 px from the window edge with `lg` corners and no border; a page sidebar inside it is `canvas` too, divided from the page by a `hair` line.
 - **Navigation:** pill tabs with `textSubtle` counts for page views, a segmented control (a 7 px `fill` track holding 5 px segments) for in-place switches, menus for picking, ⌘K command palette for everything.
 - **Overlays:** dialogs, sheets, popovers, tooltips and menus are `surfaceRaised` with `shadowFloat` over a `chrome` scrim where modal.
-- **Status:** dots and badges are neutral unless the colour means something; chips name branches, PRs and counts. Approval gates sit on `attentionSurface`, name the agent and the exact command, "Allow" first.
+- **Status:** dots and badges are neutral unless the colour means something. A status dot is `accent` for running, `attentionFill` for waiting, `successFill` for done, `danger` for failed and `icon` for idle, with a label beside it; chips name branches, PRs and counts. Approval gates sit on `attentionSurface`, name the agent and the exact command, "Allow" first.
 - **Chat:** bubbles on both sides: the user's bubble at the end on an `accent` face with `onAccent` text (in dark, `accent` mixed 22% into `surface`, so it does not glare), RushDino's bubble and the ask box at the start on `item`, with no border or shadow. Consecutive bubbles from one sender sit 4 px apart; a change of sender adds 16 px. Agent work traces live in Traces.
 - **Composer:** a `surface` box with a `hairStrong` ring (deepening on focus) and no shadow; the text on top, a quiet toolbar below with the send button at the end. Every chat surface uses the same composer.
 - **Scrollbars:** a 10 px clear track and a 6 px `border` pill thumb, shown while the pointer or focus is inside the scroller; long content uses the shared ScrollArea.

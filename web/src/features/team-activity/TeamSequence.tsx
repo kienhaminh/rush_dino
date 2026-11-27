@@ -44,6 +44,7 @@ export function TeamSequence({
   older?: { loading: boolean; load: () => void };
 }) {
   const body = useRef<HTMLDivElement>(null);
+  const wide = useRef<HTMLDivElement>(null);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const toggle = (id: string) =>
     setExpanded((now) => {
@@ -64,12 +65,34 @@ export function TeamSequence({
     const node = body.current?.querySelector<HTMLElement>(
       `[data-message="${CSS.escape(selected)}"]`,
     );
-    node?.scrollIntoView({
-      block: "nearest",
-      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
-        ? "auto"
-        : "smooth",
-    });
+    const scroller = body.current;
+    if (!node || !scroller) return;
+    const behavior = window.matchMedia("(prefers-reduced-motion: reduce)")
+      .matches
+      ? "auto"
+      : "smooth";
+    // A reader who slid the diagram sideways would find the panel cut off;
+    // bring its left edge back into view.
+    const panel = scroller.querySelector(".team-seq-detail");
+    const across = wide.current;
+    if (
+      panel &&
+      across &&
+      panel.getBoundingClientRect().left < across.getBoundingClientRect().left
+    ) {
+      across.scrollTo({ left: 0, behavior });
+    }
+    // Scroll the list only vertically: scrollIntoView would also slide the
+    // wide diagram sideways on a phone and push the panel off-screen.
+    const box = scroller.getBoundingClientRect();
+    const row = node.getBoundingClientRect();
+    const delta =
+      row.top < box.top
+        ? row.top - box.top
+        : row.bottom > box.bottom
+          ? Math.min(row.bottom - box.bottom, row.top - box.top)
+          : 0;
+    if (delta) scroller.scrollBy({ top: delta, behavior });
   }, [selected]);
   const listed = rows.some((row) => row.message.id === selected);
   const opened = detail && (
@@ -132,6 +155,13 @@ export function TeamSequence({
               data-state={m.state}
               data-reply={row.reply || undefined}
               data-dir={self ? "self" : row.to > row.from ? "right" : "left"}
+              // A self-message label in the right half reads leftward, so the
+              // far-right lane does not clip it.
+              data-flip={
+                self && lanes.length > 1 && row.from >= lanes.length / 2
+                  ? "true"
+                  : undefined
+              }
               style={{
                 left: `${self ? center(row.from) : left}%`,
                 width: `${width}%`,
@@ -156,7 +186,7 @@ export function TeamSequence({
       style={columns}
       aria-label="Exchanges between agents"
     >
-      <div className="team-seq-scroll">
+      <div ref={wide} className="team-seq-scroll">
         <div className="team-seq-head">
           <span />
           {lanes.map((id) => (

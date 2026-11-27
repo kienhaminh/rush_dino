@@ -30,13 +30,6 @@ export type SkillRecord = {
   usedBy: { id: string; name: string }[];
 };
 
-export type SkillInput = {
-  name: string;
-  description: string;
-  instructions: string;
-  tools: string[];
-};
-
 export type PinnedInstruction = {
   id: string;
   text: string;
@@ -59,8 +52,6 @@ export type DreamRun = {
   observations: number;
   operations: number;
   tokens: number;
-  /** @deprecated The server no longer sends it: no dream waits for approval. */
-  approvals?: number;
   traceId?: string | null;
   startedAt: string;
   finishedAt?: string | null;
@@ -92,21 +83,16 @@ export type DreamChange = {
 /** Why the operator undoes a change. */
 export type UndoReason = "wrong" | "unclear" | "not_now";
 
-export const UNDO_REASONS: readonly UndoReason[] = [
-  "wrong",
-  "unclear",
-  "not_now",
-];
-
 /** One entry of Brain's read-only changelog (`GET /api/brain/changes`). */
 export type BrainChange = {
   /** The dream change id (pass it to `dreamsApi.undo`), or the pin id for a pin Main created. */
   id: string;
   at: string;
-  actor: "dreamer" | "main";
+  /** `operator` marks a pin made through the former operator pin route. */
+  actor: "dreamer" | "main" | "operator";
   kind: "memory" | "guidance" | "pin";
   action: "added" | "edited" | "retired" | "deleted";
-  /** The stored operation, such as `rephrase`, `delete`, `pin_merge` or `pin_add`. */
+  /** The stored operation, such as `rephrase`, `delete`, `pin_delete` or `pin_add`. */
   operation: string;
   /** The text after the change; for a retire or delete, the text it took away. */
   text?: string | null;
@@ -115,6 +101,8 @@ export type BrainChange = {
   originalText?: string | null;
   reason?: string | null;
   recordId?: string | null;
+  /** The claim attribute of the record or pin it changed. */
+  attribute?: string | null;
   pinId?: string | null;
   dreamId?: string | null;
   undoable: boolean;
@@ -140,6 +128,17 @@ export type DerivedRecord = {
   version: number;
   createdAt: string;
   updatedAt: string;
+  /** How a Guidance item fared in measured Main turns; only Guidance has one. */
+  effect?: GuidanceEffect | null;
+};
+
+export type GuidanceEffect = {
+  opportunities: number;
+  complied: number;
+  harmed: number;
+  flagged: number;
+  /** `insufficient_data`, `harmful`, `low_compliance` or `measured`. */
+  verdict: string;
 };
 
 export const brainKeys = {
@@ -152,40 +151,14 @@ export const brainKeys = {
   changes: ["brain", "changes"] as const,
 };
 
-/** The Brain is read-only: the server has no route for this any more. */
-const removed = <T>(what: string, ...args: unknown[]): Promise<T> => {
-  void args;
-  return Promise.reject(
-    new Error(
-      `${what} is no longer available: Brain is managed by the bots. Tell Main instead.`,
-    ),
-  );
-};
-
 export const soulMemoryApi = {
   state: (signal?: AbortSignal) =>
     request<SoulMemoryState>("/api/system/soul-memory", { signal }),
-  saveCoreFile: (filename: string, content: string) =>
-    request<MemoryFile>("/api/system/soul-memory/file", {
-      method: "PATCH",
-      body: { filename, content },
-    }),
-  saveDaily: (date: string, content: string) =>
-    request<MemoryFile>(`/api/system/soul-memory/daily/${segment(date)}`, {
-      method: "PUT",
-      body: { content },
-    }),
 };
 
 export const skillsApi = {
   list: (signal?: AbortSignal) =>
     request<{ items: SkillRecord[] }>("/api/skills", { signal }),
-  save: (body: SkillInput) =>
-    request<SkillRecord>("/api/skills", { method: "POST", body }),
-  remove: (name: string) =>
-    request<{ deleted: boolean }>(`/api/skills/${segment(name)}`, {
-      method: "DELETE",
-    }),
 };
 
 export const pinnedApi = {
@@ -194,18 +167,6 @@ export const pinnedApi = {
       "/api/pinned-instructions",
       { signal },
     ),
-  /** @deprecated Removed: pins come from what the user tells Main. */
-  create: (text: string, attribute?: string) =>
-    removed<PinnedInstruction>(
-      "Creating a pinned instruction",
-      text,
-      attribute,
-    ),
-  /** @deprecated Removed: the Dreamer maintains pins. */
-  update: (id: string, body: { text?: string; attribute?: string }) =>
-    removed<PinnedInstruction>("Editing a pinned instruction", id, body),
-  /** @deprecated Removed: the Dreamer maintains pins. */
-  remove: (id: string) => removed<void>("Removing a pinned instruction", id),
 };
 
 export const dreamsApi = {
@@ -222,20 +183,10 @@ export const dreamsApi = {
     request<{ changes: BrainChange[] }>(`/api/brain/changes?limit=${limit}`, {
       signal,
     }),
-  /** @deprecated Removed: the Dreamer applies every change by itself. */
-  approve: (id: string, expectedVersion?: number | null) =>
-    removed<DreamChange>("Approving a dream change", id, expectedVersion),
-  /** @deprecated Removed: undo an applied change instead. */
-  reject: (id: string, reason: string) =>
-    removed<DreamChange>("Rejecting a dream change", id, reason),
-  /** Undoes a change the Dreamer applied; any reason outside `UNDO_REASONS` is sent as `wrong`. */
-  undo: (id: string, reason: UndoReason | string = "wrong") =>
+  /** Undoes a change the Dreamer applied; a 409 means it can no longer be undone. */
+  undo: (id: string, reason: UndoReason) =>
     request<DreamChange>(`/api/dreams/journal/${segment(id)}/undo`, {
       method: "POST",
-      body: {
-        reason: (UNDO_REASONS as readonly string[]).includes(reason)
-          ? reason
-          : "wrong",
-      },
+      body: { reason },
     }),
 };

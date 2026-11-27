@@ -1,6 +1,5 @@
 /* State changes keep their footprint; only the changed label or icon moves. */
-.chat-state-label,
-.chat-state-icon {
+.chat-state-label {
   display: inline-flex;
   align-items: center;
   animation: chat-state-arrive var(--motion-press) ease-out both;
@@ -22,10 +21,6 @@
   transition-delay: 0s;
 }
 
-.dino-card-dot {
-  transition: background-color var(--motion-press) ease-out;
-}
-
 @keyframes chat-state-arrive {
   from {
     opacity: 0;
@@ -38,12 +33,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .chat-state-label,
-  .chat-state-icon {
+  .chat-state-label {
     animation: none;
   }
-  .chat-context-summary,
-  .dino-card-dot {
+  .chat-context-summary {
     transition: none;
     transform: none;
   }

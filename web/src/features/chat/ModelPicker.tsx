@@ -3,7 +3,6 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { ChevronDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { InputGroupButton } from "@/components/ui/input-group";
 import {
   Command,
   CommandInput,
@@ -41,7 +40,6 @@ export function ModelPicker({
   choice,
   onChange,
   disabled,
-  triggerVariant = "composer",
   autoLabel = "Auto",
   autoDescription,
   side = "top",
@@ -50,7 +48,6 @@ export function ModelPicker({
   choice: ChatModelChoice;
   onChange: (choice: ChatModelChoice) => void;
   disabled: boolean;
-  triggerVariant?: "composer" | "panel";
   autoLabel?: string;
   autoDescription?: string;
   side?: "top" | "bottom" | "left" | "right";
@@ -82,34 +79,19 @@ export function ModelPicker({
     <Popover open={open && !disabled} onOpenChange={setOpen}>
       <PopoverTrigger
         render={
-          triggerVariant === "panel" ? (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={disabled}
-              aria-label="Choose model"
-              title={
-                choice
-                  ? `${choice.model} · ${profiles.find((p) => p.id === choice.profileId)?.name ?? "Provider unavailable"}`
-                  : `${autoLabel} · Bot default model`
-              }
-              className="w-full justify-between"
-            />
-          ) : (
-            <InputGroupButton
-              size="sm"
-              variant="outline"
-              disabled={disabled}
-              aria-label="Choose model"
-              title={
-                choice
-                  ? `${choice.model} · ${profiles.find((p) => p.id === choice.profileId)?.name ?? "Provider unavailable"}`
-                  : `${autoLabel} · Main’s default model`
-              }
-              className="min-w-0 max-w-32 sm:max-w-44"
-            />
-          )
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={disabled}
+            aria-label="Choose model"
+            title={
+              choice
+                ? `${choice.model} · ${profiles.find((p) => p.id === choice.profileId)?.name ?? "Provider unavailable"}`
+                : `${autoLabel} · Bot default model`
+            }
+            className="max-w-44 min-w-0 justify-between"
+          />
         }
       >
         <span className="truncate">{choice?.model ?? autoLabel}</span>
@@ -172,18 +154,14 @@ export function ModelPicker({
               </CommandItem>
             </CommandGroup>
             <CommandGroup heading={profile?.name ?? "Models"}>
-              {canType &&
-                typed &&
-                !modelList.some((m) => m.id === typed) && (
-                  <CommandItem
-                    value={`Use ${typed}`}
-                    onSelect={() =>
-                      pick({ profileId: profile.id, model: typed })
-                    }
-                  >
-                    Use “{typed}”
-                  </CommandItem>
-                )}
+              {canType && typed && !modelList.some((m) => m.id === typed) && (
+                <CommandItem
+                  value={`Use ${typed}`}
+                  onSelect={() => pick({ profileId: profile.id, model: typed })}
+                >
+                  Use “{typed}”
+                </CommandItem>
+              )}
               {modelList.map((model) => (
                 <CommandItem
                   key={model.id}

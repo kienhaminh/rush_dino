@@ -2,11 +2,11 @@ import { useQuery } from "@tanstack/react-query";
 import { Terminal } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import { ProviderLogo } from "@/components/ProviderLogo";
 import { ErrorNotice } from "../../components/AsyncContent";
 import { QuietIcon } from "../../components/QuietIcon";
 import { settingsApi, settingsKeys } from "./api";
+import { SettingsGroup } from "./SettingsGroup";
 
 const CODING_CLI_META: Record<string, { label: string; logoKind: string }> = {
   codex: { label: "Codex", logoKind: "openai" },
@@ -26,12 +26,12 @@ export function LocalClisSection() {
   );
 
   return (
-    <section className="settings-group" aria-label="Coding Agent CLIs">
-      <div className="settings-group-header">
-        <h2 className="settings-group-title">Coding Agent CLIs</h2>
+    <SettingsGroup
+      title="Coding Agent CLIs"
+      action={
         <Button
           type="button"
-          variant="outline"
+          variant="ghost"
           size="sm"
           disabled={query.isFetching}
           onClick={() => void query.refetch()}
@@ -45,75 +45,70 @@ export function LocalClisSection() {
           />
           {query.isFetching ? "Checking…" : "Check again"}
         </Button>
-      </div>
-      <Card variant="flush">
-        <div className="settings-list">
-          {query.isPending ? (
-            <div className="settings-row">
-              <p className="settings-row-description">
-                Checking installed coding agent CLIs…
-              </p>
-            </div>
-          ) : null}
-
-          {query.error ? (
-            <div className="settings-row">
-              <ErrorNotice error={query.error} />
-            </div>
-          ) : null}
-
-          {!query.isPending && !query.error && clis.length === 0 ? (
-            <div className="settings-row">
-              <p className="settings-row-description">
-                No coding agent CLIs found.
-              </p>
-            </div>
-          ) : null}
-
-          {clis.map((cli) => {
-            const meta = CODING_CLI_META[cli.id];
-            return (
-              <div className="settings-row" key={cli.id}>
-                {meta ? (
-                  <ProviderLogo kind={meta.logoKind} size={20} />
-                ) : (
-                  <Terminal className="size-5 shrink-0 text-icon" />
-                )}
-                <div className="settings-row-content">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <p className="settings-row-name">
-                      {meta?.label ?? cli.binary}
-                    </p>
-                    <span className="font-mono text-xs text-muted-foreground">
-                      {cli.binary}
-                    </span>
-                    {cli.capabilities.map((cap) => (
-                      <Badge key={cap} variant="outline">
-                        {cap}
-                      </Badge>
-                    ))}
-                  </div>
-                  {cli.available && cli.path ? (
-                    <p className="settings-row-description font-mono">
-                      {cli.path}
-                    </p>
-                  ) : (
-                    <p className="settings-row-description">
-                      Not installed on PATH — {cli.usageHint}
-                    </p>
-                  )}
-                </div>
-                <span
-                  className="settings-connection"
-                  data-state={cli.available ? "connected" : "missing"}
-                >
-                  {cli.available ? "Ready" : "Missing"}
-                </span>
-              </div>
-            );
-          })}
+      }
+    >
+      {query.isPending ? (
+        <div className="settings-row">
+          <p className="settings-row-description">
+            Checking installed coding agent CLIs…
+          </p>
         </div>
-      </Card>
-    </section>
+      ) : null}
+
+      {query.error ? (
+        <div className="settings-row">
+          <ErrorNotice error={query.error} />
+        </div>
+      ) : null}
+
+      {!query.isPending && !query.error && clis.length === 0 ? (
+        <div className="settings-row">
+          <p className="settings-row-description">
+            No coding agent CLIs found.
+          </p>
+        </div>
+      ) : null}
+
+      {clis.map((cli) => {
+        const meta = CODING_CLI_META[cli.id];
+        return (
+          <div className="settings-row" key={cli.id}>
+            {meta ? (
+              <ProviderLogo kind={meta.logoKind} size={20} />
+            ) : (
+              <Terminal className="size-5 shrink-0 text-icon" />
+            )}
+            <div className="settings-row-content">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <p className="settings-row-name">{meta?.label ?? cli.binary}</p>
+                <span className="font-mono text-xs text-subtle-foreground">
+                  {cli.binary}
+                </span>
+                {cli.capabilities.map((cap) => (
+                  <Badge key={cap} variant="secondary">
+                    {cap}
+                  </Badge>
+                ))}
+              </div>
+              {cli.available && cli.path ? (
+                <p className="settings-row-description settings-mono">
+                  {cli.path}
+                </p>
+              ) : (
+                <p className="settings-row-description">
+                  Not installed on PATH — {cli.usageHint}
+                </p>
+              )}
+            </div>
+            <span
+              className="settings-connection"
+              data-state={cli.available ? "connected" : "missing"}
+            >
+              {cli.available ? "Ready" : "Missing"}
+            </span>
+          </div>
+        );
+      })}
+    </SettingsGroup>
   );
 }
