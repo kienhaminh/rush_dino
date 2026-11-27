@@ -322,3 +322,48 @@ async fn undo_refuses_a_record_that_moved_on_and_a_removal_blocks_its_twin() {
         );
     }
 }
+
+#[tokio::test]
+/// The delete is written without its text, as an older change may be: the changelog still
+/// shows the removed words.
+async fn a_deleted_guidance_item_keeps_its_kind_attribute_and_text_in_the_changelog() {
+    let home = tempfile::tempdir().unwrap();
+    let pool = rushdino_common::db::open_and_migrate(&home.path().join("data.db"))
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO dream_runs (id, scope, trigger, status, started_at) VALUES ('dream', 'global', 'manual', 'completed', 'now')").execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO derived_records (id, scope, kind, subject, attribute, claim_scope, polarity, target, text, status, version, created_at, updated_at) VALUES ('brief', 'global', 'guidance', 'team', 'reply length', 'global', 'positive', 'main', 'When replying, be brief.', 'active', 1, 'now', 'now')").execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO dream_changes (id, dream_id, scope, operation, record_id, base_version, reason, status, created_at) VALUES ('delete', 'dream', 'global', 'delete', 'brief', 1, 'withdrawn', 'proposed', 'now')").execute(&pool).await.unwrap();
+    apply(&pool, "delete").await.unwrap();
+    let changelog = super::changelog(&pool, &super::DreamScope::Global, 10)
+        .await
+        .unwrap();
+    let deleted = changelog
+        .iter()
+        .find(|change| change.id == "delete")
+        .unwrap();
+    assert_eq!(
+        (
+            deleted.kind.as_str(),
+            deleted.attribute.as_deref(),
+            deleted.action.as_str(),
+            deleted.text.as_deref()
+        ),
+        (
+            "guidance",
+            Some("reply length"),
+            "deleted",
+            Some("When replying, be brief.")
+        )
+    );
+    let stored: Option<String> =
+        sqlx::query_scalar("SELECT text FROM dream_changes WHERE id='delete'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        stored.as_deref(),
+        Some("When replying, be brief."),
+        "kept on the change"
+    );
+}

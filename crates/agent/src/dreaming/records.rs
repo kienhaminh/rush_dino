@@ -790,7 +790,14 @@ async fn apply_in(tx: &mut Transaction<'_, Sqlite>, change: &DreamChange) -> Res
         }
         "retire" => set_record(tx, &record, "retired", None, None, &change.id).await?,
         // The text moves to this change; the row stays for what references it.
-        "delete" => set_record(tx, &record, "deleted", Some(""), None, &change.id).await?,
+        "delete" => {
+            set_record(tx, &record, "deleted", Some(""), None, &change.id).await?;
+            sqlx::query("UPDATE dream_changes SET text=COALESCE(text, ?2) WHERE id=?1")
+                .bind(&change.id)
+                .bind(&record.text)
+                .execute(&mut **tx)
+                .await?;
+        }
         "return" => {
             set_record(tx, &record, "active", None, None, &change.id).await?;
             attach(tx, &record_id, &change.evidence).await?;
@@ -1450,6 +1457,8 @@ pub struct BrainChange {
     pub original_text: Option<String>,
     pub reason: Option<String>,
     pub record_id: Option<String>,
+    /// The claim attribute of the record or pin it changed.
+    pub attribute: Option<String>,
     pub pin_id: Option<String>,
     pub dream_id: Option<String>,
     /// Whether the operator can undo it now.
@@ -1470,7 +1479,9 @@ pub async fn changelog(
 ) -> Result<Vec<BrainChange>> {
     let rows = sqlx::query(&format!(
         "SELECT {CHANGE_COLUMNS}, (SELECT kind FROM derived_records WHERE id=dream_changes.record_id) \
-         AS record_kind, {UNDOABLE} AS undoable FROM dream_changes \
+         AS record_kind, COALESCE((SELECT attribute FROM derived_records \
+           WHERE id=dream_changes.record_id), (SELECT attribute FROM pinned_instructions \
+           WHERE id=dream_changes.pin_id)) AS attribute, {UNDOABLE} AS undoable FROM dream_changes \
          WHERE scope=?1 AND status IN ('applied','approved') \
          AND operation IN ({CHANGELOG_OPERATIONS}) ORDER BY decided_at DESC, rowid DESC LIMIT ?2"
     ))
@@ -1483,10 +1494,12 @@ pub async fn changelog(
         let change = map_change(row)?;
         let kind: Option<String> = row.try_get("record_kind")?;
         let undoable: bool = row.try_get("undoable")?;
-        entries.push(change_entry(change, kind, undoable));
+        let mut entry = change_entry(change, kind, undoable);
+        entry.attribute = row.try_get("attribute")?;
+        entries.push(entry);
     }
     let pins = sqlx::query(
-        "SELECT p.id, p.created_at, p.source_message_id IS NOT NULL AS from_main, \
+        "SELECT p.id, p.created_at, p.attribute, p.source_message_id IS NOT NULL AS from_main, \
          CASE WHEN p.deleted_at IS NULL THEN COALESCE(p.original_text, p.text) ELSE \
            (SELECT json_extract(c.detail_json,'$.undo.pins[0].originalText') FROM dream_changes c \
             WHERE c.pin_id=p.id AND c.operation='pin_delete' ORDER BY c.rowid DESC LIMIT 1) END \
@@ -1511,6 +1524,7 @@ pub async fn changelog(
             original_text: words,
             reason: None,
             record_id: None,
+            attribute: row.try_get("attribute")?,
             pin_id: row.try_get("id")?,
             dream_id: None,
             undoable: false,
@@ -1546,7 +1560,10 @@ fn change_entry(change: DreamChange, record_kind: Option<String>, undoable: bool
         _ => "edited",
     };
     let text = match operation {
-        "retire" | "reclassify" | "return" => change.text.clone().or_else(|| before_text.clone()),
+        // A retire or delete shows the text it took away.
+        "retire" | "reclassify" | "return" | "delete" | "pin_retire" | "pin_delete" => {
+            change.text.clone().or_else(|| before_text.clone())
+        }
         _ => change.text.clone(),
     };
     let previous_text = match operation {
@@ -1583,6 +1600,7 @@ fn change_entry(change: DreamChange, record_kind: Option<String>, undoable: bool
             .flatten(),
         reason: change.reason.clone(),
         record_id: change.record_id.clone(),
+        attribute: None,
         pin_id: change.pin_id.clone(),
         dream_id: Some(change.dream_id.clone()),
         undoable,
