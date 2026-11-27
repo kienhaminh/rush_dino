@@ -11,6 +11,19 @@ use std::path::{Path, PathBuf};
 use rushdino_common::{AppError, Result};
 use sqlx::SqlitePool;
 
+/// Tool rounds a turn on a Build Session's mission may take: a coding task reads, edits and checks
+/// far more than a chat reply. A higher `agent.max_iterations` still wins.
+pub const BUILD_MAX_ITERATIONS: usize = 150;
+
+/// The tool-round limit for a turn: Build's when the turn is pinned to a project folder.
+pub fn iteration_limit(pinned: bool, configured: usize) -> usize {
+    if pinned {
+        configured.max(BUILD_MAX_ITERATIONS)
+    } else {
+        configured
+    }
+}
+
 /// Pins `mission_id` to `folder`. The folder must exist; it is stored canonical.
 pub async fn pin(pool: &SqlitePool, mission_id: &str, folder: &Path) -> Result<()> {
     let folder = folder.canonicalize().map_err(|error| {

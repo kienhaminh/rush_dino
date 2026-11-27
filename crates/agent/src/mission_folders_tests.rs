@@ -65,3 +65,10 @@ async fn a_pinned_mission_resolves_its_folder_until_unpinned_or_gone() {
         "a retired mission fails instead of running unfenced"
     );
 }
+
+#[test]
+fn build_turns_get_more_tool_rounds_but_never_fewer() {
+    assert_eq!(iteration_limit(false, 25), 25);
+    assert_eq!(iteration_limit(true, 25), BUILD_MAX_ITERATIONS);
+    assert_eq!(iteration_limit(true, 400), 400);
+}

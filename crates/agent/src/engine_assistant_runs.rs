@@ -1216,6 +1216,8 @@ impl crate::engine::AgentEngine {
                 }
             };
 
+        let pinned_to_project = project_folder.is_some();
+
         let (internal_tx, internal_rx) = mpsc::channel(128);
         let runtime = self.runtime.clone();
         let run_id = run_id.to_owned();
@@ -1246,6 +1248,10 @@ impl crate::engine::AgentEngine {
         };
 
         let effective_config = AgentConfig {
+            max_iterations: crate::mission_folders::iteration_limit(
+                pinned_to_project,
+                self.config.max_iterations,
+            ),
             model_override: Some(model.to_owned()),
             thinking_level: thinking_level_override
                 .unwrap_or_else(|| self.effective_thinking_level()),

@@ -599,6 +599,13 @@ impl InboxDispatcher {
             Some(folder) => (folder, true),
             None => (agent_workspace, false),
         };
+        let child_config = AgentConfig {
+            max_iterations: crate::mission_folders::iteration_limit(
+                workspace_fenced,
+                child_config.max_iterations,
+            ),
+            ..child_config
+        };
 
         let conv_id = crate::agent_message_store::inbox_conversation_id(agent_name, queue_key);
         self.turn
