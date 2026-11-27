@@ -133,7 +133,6 @@ async fn drive(
     let mut all_timing: Vec<ToolTimingRecord> = Vec::new();
     let mut archived = Vec::new();
     let mut guard = TurnGuard::new(config.repeated_tool_calls);
-    let turn_time = crate::runtime_context::current_time_message_for(&messages);
 
     let context_budget = rushdino_providers::catalog::context_budget(
         config.model_override.as_deref().unwrap_or(provider.model()),
@@ -246,7 +245,7 @@ async fn drive(
             }
             let prepare = rushdino_common::timing::Stage::new("provider", "prepare");
             let mut request =
-                build_chat_request(messages.clone(), &session_ctx, config, &guard, &turn_time);
+                build_chat_request(messages.clone(), &session_ctx, config, &guard);
             request.messages.extend(continuation_messages.clone());
             let call = crate::tracing::LlmCall::start(
                 &request,
@@ -479,7 +478,6 @@ fn build_chat_request(
     session_ctx: &SessionToolContext,
     config: &AgentConfig,
     guard: &TurnGuard,
-    turn_time: &Message,
 ) -> ChatRequest {
     let tools = {
         let mut defs = session_ctx.active_definitions();
@@ -501,7 +499,6 @@ fn build_chat_request(
         system_layers: None,
     };
     crate::prompt_cache::prepare_chat_request(&mut req);
-    crate::runtime_context::insert_time_message(&mut req, turn_time.clone());
     let pending = match crate::managed_commands::pending_projection() {
         Ok(pending) if pending.is_empty() => None,
         Ok(pending) => Some(format!(
@@ -515,7 +512,7 @@ fn build_chat_request(
     if let Some(pending) = pending {
         let mut message = Message::new("managed-commands-pending", Role::User, pending);
         message.is_ephemeral = Some(true);
-        crate::runtime_context::insert_time_message(&mut req, message);
+        crate::runtime_context::insert_ephemeral_before_last_user(&mut req, message);
     }
     req
 }

@@ -293,10 +293,11 @@ impl Measurer<'_> {
         Ok(Measured::Done)
     }
 
-    /// Judges `reply` for every item its Epoch carried and commits the judgments with the
+    /// Judges `reply` for every active item and commits the judgments with the
     /// checkpoint moved to `settled`; `Some` says why Jev could not judge.
     async fn measure(&self, reply: &Reply, items: &[Item], settled: i64) -> Result<Option<String>> {
-        let (epoch, layer) = self.epoch_at(reply).await?;
+        let layer = super::records::global_guidance_section(self.pool, "main").await?;
+        let epoch: Option<String> = None;
         let present: Vec<&Item> = items
             .iter()
             .filter(|item| {
@@ -527,24 +528,6 @@ impl Measurer<'_> {
         Ok(content
             .map(|content| user_speaker(&content).own.trim().to_owned())
             .filter(|own| !own.is_empty()))
-    }
-
-    /// The Epoch `reply`'s conversation was bound to when it was written, and its Guidance.
-    async fn epoch_at(&self, reply: &Reply) -> Result<(Option<String>, String)> {
-        let row: Option<(String, Option<String>)> = sqlx::query_as(
-            "SELECT e.id, json_extract(e.layers_json,'$.guidance') FROM conversation_epoch_history h \
-             JOIN prompt_epochs e ON e.id=h.epoch_id \
-             WHERE h.conversation_id=?1 AND h.bound_at <= ?2 \
-             ORDER BY h.bound_at DESC, h.rowid DESC LIMIT 1",
-        )
-        .bind(&reply.conversation_id)
-        .bind(&reply.created_at)
-        .fetch_optional(self.pool)
-        .await?;
-        Ok(match row {
-            Some((id, guidance)) => (Some(id), guidance.unwrap_or_default()),
-            None => (None, String::new()),
-        })
     }
 
     async fn advance(&self, rowid: i64) -> Result<()> {

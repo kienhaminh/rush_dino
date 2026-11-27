@@ -140,6 +140,12 @@ async fn mock_completions(Json(body): Json<Value>) -> Response {
         }
         return tool_call(id, "glob", json!({"pattern": "*.md"}));
     }
+    if last_user.contains("Server recovery wake-up") && last_user.contains("auto recover please") {
+        return text("I hit the step limit and recovered with a summary.");
+    }
+    if last_user.contains("auto recover please") {
+        return tool_call(id, "glob", json!({"pattern": format!("*.{tool_results}")}));
+    }
     if last_user.contains("wander please") {
         return tool_call(id, "glob", json!({"pattern": format!("*.{tool_results}")}));
     }
@@ -329,7 +335,7 @@ async fn identical_tool_calls_stop_without_a_forced_answer() {
         ("in one response", "burst please", "loop_stall_burst.json"),
     ] {
         let home = tempfile::tempdir().expect("temp home");
-        let (base, _) = start_app(home.path(), "").await;
+        let (base, _) = start_app(home.path(), "[agent]\nauto_recovery = false\n").await;
         let client = reqwest::Client::new();
 
         let outcome = turn(&base, message).await;
@@ -448,7 +454,11 @@ async fn repeated_calls_fail_the_inbox_turn_without_failing_main() {
 #[tokio::test]
 async fn max_iterations_stops_without_a_forced_answer() {
     let home = tempfile::tempdir().expect("temp home");
-    let (base, _) = start_app(home.path(), "[agent]\nmax_iterations = 3\n").await;
+    let (base, _) = start_app(
+        home.path(),
+        "[agent]\nmax_iterations = 3\nauto_recovery = false\n",
+    )
+    .await;
     let client = reqwest::Client::new();
 
     let outcome = turn(&base, "wander please").await;
@@ -479,6 +489,48 @@ async fn max_iterations_stops_without_a_forced_answer() {
     write_artifact(
         "loop_max_iterations.json",
         &json!({"outcome": outcome, "trace": tree}),
+    );
+}
+
+#[tokio::test]
+async fn auto_recovery_wakes_main_after_max_iterations_without_fake_user_bubble() {
+    let home = tempfile::tempdir().expect("temp home");
+    let (base, _) = start_app(home.path(), "[agent]\nmax_iterations = 1\n").await;
+    let client = reqwest::Client::new();
+
+    let outcome = turn(&base, "auto recover please").await;
+    assert_eq!(outcome["state"], "failed", "{outcome}");
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let recovered = loop {
+        let detail = get(&client, format!("{base}/api/conversations/desktop")).await;
+        let has_recovery_reply = detail["messages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|message| {
+                message["role"] == "assistant"
+                    && text_of(message)
+                        .contains("I hit the step limit and recovered with a summary.")
+            });
+        if detail["activeRun"].is_null() && has_recovery_reply {
+            break detail;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for auto recovery reply: {detail}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+
+    let messages = recovered["messages"]
+        .as_array()
+        .expect("conversation messages");
+    assert!(
+        messages
+            .iter()
+            .all(|m| m["role"] != "user" || !text_of(m).contains("[Started by agent recovery")),
+        "recovery brief must remain ephemeral and never render as a user bubble: {recovered}"
     );
 }
 

@@ -315,6 +315,7 @@ fn cli_read_only(args: &[&str]) -> bool {
             (rest, 1, &["--for-output", "--timeout", "--since"], &[])
         }
         ["capabilities", rest @ ..] | ["space" | "spaces", "list", rest @ ..] => (rest, 0, &[], &[]),
+        ["inspect", rest @ ..] => (rest, 1, &["--query", "-q"], &["--list"]),
         ["task" | "tasks", "list", rest @ ..] => {
             (rest, 0, &["--status", "--agent", "--q"], &[])
         }

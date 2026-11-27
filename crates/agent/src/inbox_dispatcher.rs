@@ -18,12 +18,12 @@ use crate::{
     agent_task_memory::AgentTaskMemory,
     conversation_completion::{TranscriptPolicy, TurnCompletion},
     engine::AgentConfig,
-    epoch::{history_ids, PromptVariant},
+    engine_assistant_runs::history_ids,
     react_loop::run_react_loop,
     team_inbox::MAX_MISSION_HOPS,
     tool_registry::parse_tool_list,
     tools::{
-        agent_turn::{agent_turn_snapshot, AgentTurnCtx},
+        agent_turn::AgentTurnCtx,
         bash::{with_tool_execution_context, RootChat, ToolExecutionContext},
     },
     tracing::{Attribution, SpanKind, SpanStart},
@@ -215,7 +215,14 @@ impl InboxDispatcher {
         .fetch_all(self.turn.conversation.pool().as_ref())
         .await?;
         for message in messages {
+            let snapshot = self.store.get(&message).await.ok().flatten();
             self.fail_message(&message, error).await?;
+            if let Some(msg) = snapshot {
+                if msg.to_agent != crate::agent_manager::MAIN_BOT_ID {
+                    self.notify_main_of_teammate_failure(&msg.to_agent, &msg, error)
+                        .await;
+                }
+            }
         }
         Ok(())
     }
@@ -305,18 +312,42 @@ impl InboxDispatcher {
                 self.store.requeue(&message.id).await?;
                 break;
             }
-            let processed =
+            let mut processed =
                 Box::pin(self.process_message(&agent_id, queue_key, message.clone())).await;
             if agent_id != crate::agent_manager::MAIN_BOT_ID {
+                if let Err(err) = &processed {
+                    if crate::run_recovery::is_transient_provider_error(err) {
+                        tracing::info!(
+                            agent = %agent_id,
+                            message_id = %message.id,
+                            error = %err,
+                            "retrying teammate inbox message after transient provider error"
+                        );
+                        tokio::time::sleep(crate::run_recovery::transient_retry_delay()).await;
+                        processed = Box::pin(self.process_message(
+                            &agent_id,
+                            queue_key,
+                            message.clone(),
+                        ))
+                        .await;
+                    }
+                }
                 self.safety
                     .record_agent_outcome(&agent_id, &message.id, &processed)
                     .await;
             }
             if let Err(err) = processed {
-                self.fail_message(&message.id, &err.to_string()).await?;
+                let err_text = err.to_string();
+                self.fail_message(&message.id, &err_text).await?;
                 let _ = crate::bot_tasks::BotTaskStore::new(self.turn.conversation.pool().clone())
                     .sync_from_message(&message.id, crate::bot_tasks::BotTaskStatus::Blocked)
                     .await;
+                self.notify_main_of_teammate_failure(
+                    &agent_id,
+                    &message,
+                    &crate::run_recovery::humanize_error_summary(&err),
+                )
+                .await;
                 tracing::warn!(
                     agent = %agent_id,
                     queue_key,
@@ -327,6 +358,53 @@ impl InboxDispatcher {
             }
         }
         Ok(())
+    }
+
+    async fn notify_main_of_teammate_failure(
+        &self,
+        agent_id: &str,
+        message: &AgentMessage,
+        error_summary: &str,
+    ) {
+        if agent_id == crate::agent_manager::MAIN_BOT_ID
+            || message.hop_count >= MAX_MISSION_HOPS
+            || (message.from_agent != crate::agent_manager::MAIN_BOT_ID
+                && message.root_chat_conversation_id.is_none())
+        {
+            return;
+        }
+        let body = crate::run_recovery::build_teammate_blocker_message(
+            agent_id,
+            &message.content,
+            error_summary,
+        );
+        let options = SendMessageOptions {
+            from: agent_id.to_owned(),
+            to: crate::agent_manager::MAIN_BOT_ID.to_owned(),
+            content: body,
+            state: AgentMessageState::Pending,
+            kind: Some("blocker".to_owned()),
+            root_chat_conversation_id: message
+                .root_chat_conversation_id
+                .clone()
+                .or_else(|| Some(rushdino_common::models::DESKTOP_CONVERSATION_ID.to_owned())),
+            root_run_id: message.root_run_id.clone(),
+            mission_id: message.mission_id.clone(),
+            hop_count: Some(message.hop_count.saturating_add(1)),
+            permission_policy: Some(message.permission_policy),
+            permission_task: message.permission_task.clone(),
+            permission_verified: Some(false),
+            ..Default::default()
+        };
+        match self.store.send_structured(options).await {
+            Ok(_) => self.message_notify.notify_one(),
+            Err(error) => tracing::warn!(
+                agent = %agent_id,
+                message_id = %message.id,
+                %error,
+                "failed to notify main of teammate inbox failure"
+            ),
+        }
     }
 
     async fn process_message(
@@ -513,18 +591,12 @@ impl InboxDispatcher {
             .conversation
             .create_agent_conversation_with_id(&conv_id, &format!("{agent_name}: inbox"))
             .await?;
-        let mut fresh = agent_turn_snapshot(&self.turn, &session_ctx.for_main()).await;
-        crate::dreaming::records::add_agent_guidance(
+        let agent_guidance = crate::dreaming::records::agent_guidance_section(
             self.turn.conversation.pool().as_ref(),
+            agent_name,
             true,
-            &mut fresh,
         )
         .await?;
-        let epoch = self
-            .turn
-            .epochs
-            .conversation_epoch(&conv_id, PromptVariant::AgentTurn, fresh)
-            .await?;
 
         let tool_names: Vec<String> = scoped_ctx
             .active_definitions()
@@ -537,8 +609,7 @@ impl InboxDispatcher {
         )
         .brief()
         .await;
-        let agent = epoch.require_agent(agent_name)?;
-        let baseline_oversight = agent.oversight.or(template.oversight);
+        let baseline_oversight = template.oversight;
         let requested_oversight = message
             .oversight_override
             .as_deref()
@@ -630,13 +701,14 @@ impl InboxDispatcher {
 
         let mut prompt_messages = agent_run_messages(
             crate::agent_run_prompt::TeammateContract {
-                system_prompt: &agent.system_prompt,
-                temperament: agent.temperament.as_deref().or(template.temperament.as_deref()),
-                rules: agent.rules.as_deref(),
-                owns: agent.owns.as_deref(),
-                anti_jobs: agent.anti_jobs.as_deref(),
+                system_prompt: &template.system_prompt,
+                temperament: template.temperament.as_deref(),
+                rules: template.rules.as_deref(),
+                owns: template.owns.as_deref(),
+                anti_jobs: template.anti_jobs.as_deref(),
                 oversight: effective_oversight,
-                proof_requirements: agent.proof_requirements.as_deref(),
+                proof_requirements: template.proof_requirements.as_deref(),
+                guidance: (!agent_guidance.trim().is_empty()).then_some(agent_guidance.as_str()),
             },
             &agent_workspace,
             &tool_names,
@@ -726,7 +798,6 @@ impl InboxDispatcher {
             },
             ..SpanStart::new(SpanKind::Request, &span_name)
         });
-        trace.bind_epoch(&epoch.id);
 
         let (tracked_run_id, event_tx, forwarder) = if let Some(runtime) = self.runtime.as_ref() {
             let run_id = Uuid::new_v4().to_string();
@@ -840,16 +911,6 @@ impl InboxDispatcher {
                     opening_ids: &opening,
                     messages: &all_messages,
                     transcript: TranscriptPolicy::Preserve,
-                },
-                async {
-                    let mut fresh = agent_turn_snapshot(&self.turn, &session_ctx.for_main()).await;
-                    crate::dreaming::records::add_agent_guidance(
-                        self.turn.conversation.pool().as_ref(),
-                        true,
-                        &mut fresh,
-                    )
-                    .await?;
-                    Ok(Some((PromptVariant::AgentTurn, fresh)))
                 },
             )
             .await
@@ -985,7 +1046,6 @@ mod tests {
             memory: Arc::new(crate::memory::MemoryManager::new(dir.to_owned())),
             skill_manager: Arc::new(crate::skill_manager::SkillManager::new(dir.join("skills"))),
             config: AgentConfig::default(),
-            epochs: Arc::new(crate::epoch::EpochStore::new(pool.clone())),
             spans: crate::tracing::SpanOpener::new(
                 crate::tracing::TraceStore::disabled(pool.clone()),
                 Default::default(),
@@ -1184,6 +1244,74 @@ mod tests {
             replies.is_empty(),
             "failed processing should not emit a reply row"
         );
+
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[tokio::test]
+    async fn poll_once_queues_blocker_message_to_main_when_teammate_fails() {
+        let pool = make_pool().await;
+        let temp_dir =
+            std::env::temp_dir().join(format!("inbox-dispatcher-blocker-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&temp_dir).unwrap();
+        seed_agent(&pool, &temp_dir, "writer", true).await;
+
+        let store = Arc::new(AgentMessageStore::new(pool.clone()));
+        let original = store
+            .send_structured(crate::agent_message_store::SendMessageOptions {
+                from: "main".to_owned(),
+                to: "writer".to_owned(),
+                content: "Check repo metrics and summarize.".to_owned(),
+                state: AgentMessageState::Pending,
+                root_chat_conversation_id: Some("desktop".to_owned()),
+                root_run_id: Some("root-run-1".to_owned()),
+                mission_id: Some("mission-1".to_owned()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+
+        let dispatcher = InboxDispatcher::new(
+            turn_ctx(
+                &pool,
+                &temp_dir,
+                Arc::new(Provider::OpenRouter(CompletionsProvider::new(
+                    "http://127.0.0.1:0".to_owned(),
+                    "mock-model".to_owned(),
+                    Some("fixture-key".to_owned()),
+                    Some("openrouter".to_owned()),
+                ))),
+                std::sync::Weak::new(),
+                std::sync::Weak::new(),
+            )
+            .await,
+            store.clone(),
+            Arc::new(AgentTaskMemory::new(temp_dir.clone())),
+            temp_dir.clone(),
+            Arc::new(tokio::sync::Notify::new()),
+            crate::safety::test_safety().await,
+        );
+
+        dispatcher.poll_once().await.unwrap();
+
+        let source = store.get(&original.id).await.unwrap().unwrap();
+        assert_eq!(source.state, AgentMessageState::Failed);
+
+        let all = store.list_all(10).await.unwrap();
+        let blocker = all
+            .iter()
+            .find(|message| {
+                message.from_agent == "writer"
+                    && message.to_agent == "main"
+                    && message.kind == "blocker"
+            })
+            .expect("blocker message should be queued in main inbox");
+        assert_eq!(
+            blocker.root_chat_conversation_id.as_deref(),
+            Some("desktop")
+        );
+        assert_eq!(blocker.mission_id.as_deref(), Some("mission-1"));
+        assert!(blocker.content.contains("writer"));
 
         let _ = fs::remove_dir_all(&temp_dir);
     }

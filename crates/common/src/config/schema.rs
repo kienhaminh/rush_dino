@@ -86,16 +86,24 @@ pub struct AgentSection {
     pub thinking_level: Option<String>,
     /// Upper bound on the context budget. A model whose catalog window is smaller uses its window. Defaults to 272,000.
     pub max_context_tokens: Option<usize>,
-    /// Maximum number of react-loop iterations per run. Defaults to 10.
+    /// Maximum number of react-loop iterations per run. Defaults to 25.
     /// Increase this for long-running tasks that require many tool calls.
     pub max_iterations: Option<usize>,
     /// When Dino starts tool work without saying so, write a one-line reply
     /// first so the user hears back at once.
     #[serde(default = "default_acknowledge_tool_work")]
     pub acknowledge_tool_work: bool,
+    /// Server-owned recovery: wake Main in one bounded recovery turn when a run hits a
+    /// recoverable failure, and escalate teammate failures to Main. Defaults to true.
+    #[serde(default = "default_auto_recovery")]
+    pub auto_recovery: bool,
 }
 
 fn default_acknowledge_tool_work() -> bool {
+    true
+}
+
+fn default_auto_recovery() -> bool {
     true
 }
 
@@ -109,6 +117,7 @@ impl Default for AgentSection {
             max_context_tokens: None,
             max_iterations: None,
             acknowledge_tool_work: true,
+            auto_recovery: true,
         }
     }
 }

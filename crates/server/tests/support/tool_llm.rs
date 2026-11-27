@@ -235,13 +235,12 @@ async fn recorded_reply(llm: Llm, body: Value) -> String {
                 .find(|message| message["role"] == "user")
                 .and_then(|message| message["content"].as_str())
                 .unwrap_or_default();
-            let reply = llm
-                .final_replies
-                .lock()
-                .unwrap()
-                .get(user)
-                .cloned()
-                .unwrap_or_else(|| "done".into());
+            let trimmed = strip_sent_header(user);
+            let reply = {
+                let map = llm.final_replies.lock().unwrap();
+                map.get(user).or_else(|| map.get(trimmed)).cloned()
+            }
+            .unwrap_or_else(|| "done".into());
             json!({"choices": [{"index": 0, "delta": {"content": reply}, "finish_reason": "stop"}]})
         }
     };
@@ -251,6 +250,15 @@ async fn recorded_reply(llm: Llm, body: Value) -> String {
         "total_tokens": 15
     }});
     format!("data: {chunk}\n\ndata: {usage}\n\ndata: [DONE]\n\n")
+}
+
+fn strip_sent_header(content: &str) -> &str {
+    if let Some(rest) = content.strip_prefix("[sent ") {
+        if let Some((_, body)) = rest.split_once("]\n") {
+            return body;
+        }
+    }
+    content
 }
 
 fn json_in(message: &Value) -> Option<Value> {

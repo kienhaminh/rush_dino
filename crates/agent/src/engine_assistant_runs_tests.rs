@@ -191,6 +191,7 @@ mod recovery {
             permission_verified: false,
             mission_id: None,
             oversight: None,
+            recovery_attempt: 0,
             completion_tx: Some(tx),
         };
         (job, rx)

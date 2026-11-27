@@ -2,11 +2,10 @@ import { request } from "@/lib/http";
 import type { MetricsRange } from "./api";
 
 export type AnalysisGroupBy = "day" | "agent" | "model";
-export type CatalogDimension = "model" | "agent" | "epoch" | "purpose";
+export type CatalogDimension = "model" | "agent" | "purpose";
 export type CohortFilter = {
   model?: string;
   agentId?: string;
-  epochId?: string;
   purpose?: string;
 };
 
@@ -117,12 +116,7 @@ export type BottlenecksResponse = {
   }[];
 };
 
-const cohortDimensions: CatalogDimension[] = [
-  "model",
-  "agent",
-  "epoch",
-  "purpose",
-];
+const cohortDimensions: CatalogDimension[] = ["model", "agent", "purpose"];
 
 function fromParams(from: string) {
   return new URLSearchParams({ from });
@@ -182,7 +176,6 @@ export const analysisApi = {
     ] as const) {
       params.set(`${prefix}model`, cohort.model ?? "");
       params.set(`${prefix}agentId`, cohort.agentId ?? "");
-      params.set(`${prefix}epochId`, cohort.epochId ?? "");
       params.set(`${prefix}purpose`, cohort.purpose ?? "");
     }
     return request<CompareResponse>(`/api/metrics/compare?${params}`, {

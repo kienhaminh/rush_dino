@@ -11,8 +11,9 @@ use crate::{commands, routes, AppState};
 pub enum Access {
     /// The operator alone: an agent's caller token gets 403 `operator_only`.
     Operator,
-    /// Also Main's own caller token (`Caller::is_main`): workspace management Main drives through
-    /// the CLI. Any other agent's token gets 403 `operator_only`.
+    /// Also Main's own caller token (`Caller::is_main`): read-only system inspection and
+    /// workspace management Main drives through the CLI. Any other agent's token gets 403
+    /// `operator_only`.
     Main,
     /// Also any agent through its caller token; the route narrows the call to that agent.
     Agent,
@@ -89,10 +90,10 @@ api_routes! {
         GET routes::dictation::client => "Dictation client page",
     }
     "/api/dictation/capabilities" {
-        GET routes::dictation::capabilities => "Dictation engines available here",
+        GET routes::dictation::capabilities => Main "Dictation engines available here",
     }
     "/api/conversations" {
-        GET routes::conversations::list_conversations => "List conversations",
+        GET routes::conversations::list_conversations => Main "List conversations",
         POST routes::conversations::create_conversation => "Create a conversation",
     }
     "/api/sessions" {
@@ -111,25 +112,25 @@ api_routes! {
         GET routes::runs::list_session_runs => Main "List a session's runs",
     }
     "/api/logs" {
-        GET routes::logs::get_logs => "Read runtime logs",
+        GET routes::logs::get_logs => Main "Read runtime logs",
     }
     "/api/metrics" {
-        GET routes::metrics::get_metrics => "Usage and cost metrics",
+        GET routes::metrics::get_metrics => Main "Usage and cost metrics",
     }
     "/api/metrics/prompt-cache" {
-        GET routes::metrics_prompt_cache::get_prompt_cache => "Prompt cache metrics",
+        GET routes::metrics_prompt_cache::get_prompt_cache => Main "Prompt cache metrics",
     }
     "/api/metrics/compare" {
-        GET routes::metrics_compare::compare => "Compare metrics between periods",
+        GET routes::metrics_compare::compare => Main "Compare metrics between periods",
     }
     "/api/metrics/bottlenecks" {
-        GET routes::metrics_bottlenecks::bottlenecks => "Slowest tools and steps",
+        GET routes::metrics_bottlenecks::bottlenecks => Main "Slowest tools and steps",
     }
     "/api/images" {
         POST routes::images::generate_image => Agent "Generate an image as the calling agent",
     }
     "/api/input-requests" {
-        GET routes::input_requests::list_input_requests => "Questions waiting for the user",
+        GET routes::input_requests::list_input_requests => Main "Questions waiting for the user",
     }
     "/api/input-requests/:request_id" {
         POST routes::input_requests::resolve_input_request => "Answer or cancel a waiting question",
@@ -139,7 +140,7 @@ api_routes! {
         POST routes::runs::create_run => Agent "Start a run",
     }
     "/api/background-runs" {
-        GET routes::background_runs::list_background_runs => "List background runs",
+        GET routes::background_runs::list_background_runs => Main "List background runs",
         POST routes::background_runs::create_background_run => "Start a background run",
     }
     "/api/runs/:id" {
@@ -158,13 +159,13 @@ api_routes! {
         GET routes::runs::wait_for_run => Agent "Wait for a run to finish",
     }
     "/api/system/summary" {
-        GET routes::system::get_system_summary => "System summary",
+        GET routes::system::get_system_summary => Main "System summary",
     }
     "/api/system/host-metrics" {
-        GET routes::system::get_host_metrics => "Host CPU, memory and disk",
+        GET routes::system::get_host_metrics => Main "Host CPU, memory and disk",
     }
     "/api/system/doctor" {
-        GET routes::system::get_doctor_report => "Doctor report",
+        GET routes::system::get_doctor_report => Main "Doctor report",
     }
     "/api/system/capabilities" {
         GET routes::capabilities::get_capabilities => Agent "Installed local CLIs and provider connection capabilities",
@@ -182,7 +183,7 @@ api_routes! {
         POST routes::agent_tools::run => Agent "Run a recall or inbox tool as the calling agent, or as Main",
     }
     "/api/system/soul-memory" {
-        GET routes::soul_memory::get_soul_memory_state => "Soul and memory files",
+        GET routes::soul_memory::get_soul_memory_state => Main "Soul and memory files",
     }
     "/api/system/soul-memory/file" {
         PATCH routes::soul_memory::patch_core_file => "Edit a core soul or memory file",
@@ -191,10 +192,10 @@ api_routes! {
         PUT routes::soul_memory::put_daily_memory_file => "Write a daily memory file",
     }
     "/api/system/prompt" {
-        GET routes::soul_memory::get_system_prompt => "Main's system prompt",
+        GET routes::soul_memory::get_system_prompt => Main "Main's system prompt",
     }
     "/api/system/tools" {
-        GET routes::soul_memory::get_registered_tools => "Registered agent tools",
+        GET routes::soul_memory::get_registered_tools => Main "Registered agent tools",
     }
     "/api/agents" {
         GET routes::agents::list_agents => Agent "List agents",
@@ -205,19 +206,19 @@ api_routes! {
         DELETE routes::agents::delete_main_agent => Main "Reject deleting primary bot (main)",
     }
     "/api/team-activity" {
-        GET routes::team_activity::list_team_activity => "List agent team messages",
+        GET routes::team_activity::list_team_activity => Main "List agent team messages",
     }
     "/api/team-activity/:id" {
-        GET routes::team_activity::get_team_activity_message => "Get an agent team message",
+        GET routes::team_activity::get_team_activity_message => Main "Get an agent team message",
     }
     "/api/agents/progress" {
-        GET routes::agent_progress::get_agent_progress => "Progress of working agents",
+        GET routes::agent_progress::get_agent_progress => Main "Progress of working agents",
     }
     "/api/attention" {
-        GET routes::attention::get_attention => "Unified operator attention inbox across approvals, bots, blockers, routines, and spend",
+        GET routes::attention::get_attention => Main "Unified operator attention inbox across approvals, bots, blockers, routines, and spend",
     }
     "/api/agent-loops" {
-        GET routes::agent_loops::list_loops => "List recurring agent loops",
+        GET routes::agent_loops::list_loops => Main "List recurring agent loops",
         POST routes::agent_loops::create_loop => "Create a recurring agent loop",
     }
     "/api/agent-loops/:id" {
@@ -228,7 +229,7 @@ api_routes! {
         POST routes::agent_loops::run_loop => "Trigger a recurring agent loop immediately",
     }
     "/api/agent-loops/:id/runs" {
-        GET routes::agent_loops::list_loop_runs => "List execution history of a recurring agent loop",
+        GET routes::agent_loops::list_loop_runs => Main "List execution history of a recurring agent loop",
     }
     "/api/agents/:id" {
         DELETE routes::agents::delete_agent => Main "Delete an agent",
@@ -261,7 +262,7 @@ api_routes! {
         POST routes::bot_tasks::dispatch_task => Agent "Dispatch a Kanban board task to a bot inbox",
     }
     "/api/agents/:id/memory" {
-        GET routes::agents::get_agent_memory => "Read a peer bot's seat-scoped memory file",
+        GET routes::agents::get_agent_memory => Main "Read a peer bot's seat-scoped memory file",
         PUT routes::agents::put_agent_memory => "Update a peer bot's seat-scoped memory file",
     }
     "/api/background-processes" {
@@ -281,93 +282,80 @@ api_routes! {
         POST routes::background_processes::stop => Agent "Stop a background process and its process group",
     }
     "/api/conversations/:id" {
-        GET routes::conversations::get_conversation => "Get a conversation",
+        GET routes::conversations::get_conversation => Main "Get a conversation",
     }
     "/api/conversations/:id/updates" {
-        GET routes::conversations::get_updates => "Read incremental conversation display updates",
+        GET routes::conversations::get_updates => Main "Read incremental conversation display updates",
     }
     "/api/conversations/:id/events" {
         GET routes::conversations::get_events => "Watch conversation display invalidations",
     }
     "/api/conversations/:id/messages" {
-        GET routes::conversations::get_messages => "Read an older conversation display page",
+        GET routes::conversations::get_messages => Main "Read an older conversation display page",
     }
     "/api/conversations/:id/compact" {
         POST routes::conversations::compact_conversation => "Manually compact a conversation",
     }
-    "/api/conversations/:id/refresh-prompt" {
-        POST routes::conversations::refresh_conversation_prompt => "Apply pending prompt changes without clearing history",
-    }
     "/api/dreams" {
-        GET routes::dreams::list => "List a scope's dreams, newest first",
+        GET routes::dreams::list => Main "List a scope's dreams, newest first",
     }
     "/api/dreams/pending-skill-reviews" {
-        GET routes::dreams::pending_skill_reviews => "List pending skill reviews across dream scopes",
+        GET routes::dreams::pending_skill_reviews => Main "List pending skill reviews across dream scopes",
     }
     "/api/dreams/skill-proposals" {
-        GET routes::dreams::skill_proposals => "List review-only skill proposals for a dream scope",
+        GET routes::dreams::skill_proposals => Main "List review-only skill proposals for a dream scope",
     }
     "/api/dreams/skill-proposals/:id/decision" {
         POST routes::dreams::decide_skill_proposal => "Record a review decision on a skill proposal without changing the skill",
     }
     "/api/dreams/journal" {
-        GET routes::dreams::journal => "List a scope's journal of dream changes, newest first",
+        GET routes::dreams::journal => Main "List a scope's journal of dream changes, newest first",
     }
     "/api/dreams/journal/:id/undo" {
         POST routes::dreams::undo => "Undo a change the Dreamer applied, as wrong, unclear or not now",
     }
     "/api/dreams/records" {
-        GET routes::dreams::records => "List a scope's derived Memory records and Guidance items",
+        GET routes::dreams::records => Main "List a scope's derived Memory records and Guidance items",
     }
     "/api/dreams/records/:id/measurements" {
-        GET routes::dreams::measurements => "List the Main turns measured for a Guidance item",
+        GET routes::dreams::measurements => Main "List the Main turns measured for a Guidance item",
     }
     "/api/dreams/measurements/:id/label" {
         POST routes::dreams::label => "Hand-label a measured turn's opportunity and compliance",
     }
     "/api/dreams/calibration" {
-        GET routes::dreams::calibration => "Compare Jev's Guidance judgments with the hand-labeled sample",
+        GET routes::dreams::calibration => Main "Compare Jev's Guidance judgments with the hand-labeled sample",
     }
     "/api/dreams/records/:id/cases" {
-        GET routes::dreams::cases => "List the comprehension cases a Guidance item passed, rerun when the runtime model changes",
+        GET routes::dreams::cases => Main "List the comprehension cases a Guidance item passed, rerun when the runtime model changes",
     }
     "/api/dreams/:id" {
-        GET routes::dreams::get => "Read one dream",
+        GET routes::dreams::get => Main "Read one dream",
     }
     "/api/dreams/:id/observations" {
-        GET routes::dreams::observations => "List the Observations a dream extracted",
+        GET routes::dreams::observations => Main "List the Observations a dream extracted",
     }
     "/api/pinned-instructions" {
-        GET routes::pinned_instructions::list => "List the user's active pinned instructions",
+        GET routes::pinned_instructions::list => Main "List the user's active pinned instructions",
     }
     "/api/brain/changes" {
         GET routes::dreams::changes => "List Brain's changelog: what the bots added, edited, retired and deleted",
     }
-    "/api/epochs" {
-        GET routes::epochs::list_epochs => "List epochs",
-    }
-    "/api/epochs/retention" {
-        GET routes::epoch_retention::preview => "Preview epoch retention cleanup",
-        POST routes::epoch_retention::cleanup => "Delete epochs past retention",
-    }
-    "/api/epochs/:a/diff/:b" {
-        GET routes::epochs::diff_epochs => "Diff two epochs",
-    }
     "/api/traces" {
-        GET routes::traces::list_traces => "List traces",
+        GET routes::traces::list_traces => Main "List traces",
     }
     "/api/traces/:trace_id/spans/:span_id/context" {
-        GET routes::traces::get_context => "Get recorded model context",
+        GET routes::traces::get_context => Main "Get recorded model context",
     }
     "/api/traces/:trace_id" {
-        GET routes::traces::get_trace => "Get a trace",
+        GET routes::traces::get_trace => Main "Get a trace",
     }
     "/api/config" {
         GET routes::config::get_config => Main "Read config.toml; an agent gets secrets redacted",
         PATCH routes::config::patch_config => Main "Merge-patch config.toml; an agent only the keys Main may set",
     }
     "/api/typesafe/connection" {
-        GET routes::config::typesafe_connection => "Read the last TypeSafe connection test",
+        GET routes::config::typesafe_connection => Main "Read the last TypeSafe connection test",
     }
     "/api/typesafe/test-connection" {
         POST routes::config::test_typesafe_connection => "Test the TypeSafe connection",
@@ -377,7 +365,7 @@ api_routes! {
         PATCH routes::config::patch_credentials => "Merge-patch credentials.toml",
     }
     "/api/profiles" {
-        GET routes::providers::list_profiles => "List provider profiles",
+        GET routes::providers::list_profiles => Main "List provider profiles",
         POST routes::providers::create_profile => "Create a provider profile",
     }
     "/api/skills" {
@@ -391,13 +379,13 @@ api_routes! {
         DELETE routes::skills::delete_skill => Main "Remove a skill",
     }
     "/api/mcp/status" {
-        GET routes::mcp::get_mcp_status => "MCP server status",
+        GET routes::mcp::get_mcp_status => Main "MCP server status",
     }
     "/api/spaces" {
         GET routes::spaces::list_spaces => Agent "List installed Spaces, installed and on or not",
     }
     "/api/spaces/catalog" {
-        GET routes::spaces::list_space_catalog => "List bundled installable Space packages",
+        GET routes::spaces::list_space_catalog => Main "List bundled installable Space packages",
     }
     "/api/spaces/install" {
         POST routes::spaces::install_space => "Install a standalone Space module package from a path or git URL",
@@ -406,7 +394,7 @@ api_routes! {
         POST routes::spaces::toggle_space => "Switch a Space on or off in config.toml and live runtime",
     }
     "/api/spaces/:id/query" {
-        POST routes::spaces::query_space => "Execute a read-only query function on an enabled Space",
+        POST routes::spaces::query_space => Main "Execute a read-only query function on an enabled Space",
     }
     "/api/spaces/:id/uninstall" {
         POST routes::spaces::uninstall_space => "Uninstall a Space that is off, after a backup",
@@ -438,16 +426,16 @@ api_routes! {
         DELETE routes::providers::delete_profile => "Delete a provider profile",
     }
     "/api/providers/:profile_id/models" {
-        GET routes::providers::list_provider_models => "List a provider's models",
+        GET routes::providers::list_provider_models => Main "List a provider's models",
     }
     "/api/providers/usage" {
-        GET routes::metrics_subscriptions::get_usage => "Read provider subscription usage",
+        GET routes::metrics_subscriptions::get_usage => Main "Read provider subscription usage",
     }
     "/api/providers/:profile_id/verify" {
-        GET routes::providers::verify_provider_connection => "Check a provider connection",
+        GET routes::providers::verify_provider_connection => Main "Check a provider connection",
     }
     "/api/providers/:profile_id/connection" {
-        GET routes::providers::provider_connection => "Read a profile's last connection test",
+        GET routes::providers::provider_connection => Main "Read a profile's last connection test",
     }
     "/api/providers/:profile_id/test-connection" {
         POST routes::providers::test_provider_connection => "Send a short real inference request with the model Main chat picked for a profile",
@@ -459,7 +447,7 @@ api_routes! {
         POST routes::providers::connect_profile_oauth_complete => "Finish OAuth for a provider profile",
     }
     "/api/providers/:profile_id/connect-oauth/status" {
-        GET routes::providers::connect_profile_oauth_status => "Read how a provider sign-in finished at the local callback",
+        GET routes::providers::connect_profile_oauth_status => Main "Read how a provider sign-in finished at the local callback",
     }
     "/api/providers/openrouter/connect/start" {
         POST routes::openrouter_oauth::connect_start => "Start connecting OpenRouter",
@@ -471,7 +459,7 @@ api_routes! {
         POST routes::openrouter_oauth::connect_cancel => "Cancel connecting OpenRouter",
     }
     "/api/version/check" {
-        GET routes::version::check_version => "Check for a newer release",
+        GET routes::version::check_version => Main "Check for a newer release",
     }
     "/api/version/prepare" {
         POST crate::update_maintenance::prepare_handler => "Prepare an idle server for an update",

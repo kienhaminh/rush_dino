@@ -130,6 +130,7 @@ pub(crate) async fn resolve_profile_override(
         permission_policy: Default::default(),
         permission_task: None,
         oversight: None,
+        recovery_attempt: 0,
     })
 }
 

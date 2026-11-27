@@ -16,43 +16,51 @@ fn tool_assessment_task_for_a_follow_up_keeps_the_earlier_turns() {
 }
 
 #[test]
-fn build_chat_request_preserves_identical_turn_clock_message_across_iterations() {
+fn build_chat_request_keeps_cross_turn_prefix_byte_identical() {
     let session_ctx = SessionToolContext::new(Vec::new());
     let config = AgentConfig::default();
     let guard = TurnGuard::new(3);
 
-    let mut user_msg = Message::new("user-1", Role::User, "Inspect the workspace.");
-    user_msg.created_at = chrono::DateTime::parse_from_rfc3339("2026-03-15T10:30:45Z")
+    let sys = Message::new("sys", Role::System, "system prompt");
+    let mut user_1 = Message::new("user-1", Role::User, "Inspect the workspace.");
+    user_1.created_at = chrono::DateTime::parse_from_rfc3339("2026-03-15T10:30:45Z")
         .expect("valid timestamp")
         .with_timezone(&chrono::Utc);
-    let base_messages = vec![Message::new("sys", Role::System, "system prompt"), user_msg];
-    let turn_time = crate::runtime_context::current_time_message_for(&base_messages);
-    assert!(
-        turn_time.content.contains("UTC time: 2026-03-15T10:30:45Z"),
-        "turn clock must use the user message's created_at timestamp: {}",
-        turn_time.content
-    );
+    let asst_1 = Message::new("asst-1", Role::Assistant, "calling tool");
+    let tool_1 = Message::new("tool-1", Role::Tool, "large tool output");
 
-    let req_iter_0 = build_chat_request(
-        base_messages.clone(),
+    // Turn 1 Call 2: sys, user-1, asst-1, tool-1.
+    let turn_1_call_2 = build_chat_request(
+        vec![sys.clone(), user_1.clone(), asst_1.clone(), tool_1.clone()],
         &session_ctx,
         &config,
         &guard,
-        &turn_time,
     );
 
-    let mut iter_1_messages = base_messages;
-    iter_1_messages.push(Message::new("asst-1", Role::Assistant, "calling tool"));
-    iter_1_messages.push(Message::new("tool-1", Role::Tool, "result"));
-    let req_iter_1 = build_chat_request(iter_1_messages, &session_ctx, &config, &guard, &turn_time);
+    // Turn 2 Call 1: persisted Turn 1 messages + new user-2 (no ephemeral clock removed).
+    let mut user_2 = Message::new("user-2", Role::User, "Summarize what you found.");
+    user_2.created_at = chrono::DateTime::parse_from_rfc3339("2026-03-15T10:35:00Z")
+        .expect("valid timestamp")
+        .with_timezone(&chrono::Utc);
+    let turn_2_call_1 = build_chat_request(
+        vec![sys, user_1, asst_1, tool_1, user_2],
+        &session_ctx,
+        &config,
+        &guard,
+    );
 
-    // Both iterations share the exact same ephemeral clock message ID and content before User("user-1"),
-    // keeping the prompt cache prefix stable within the turn.
-    assert_eq!(req_iter_0.messages[1].id, req_iter_1.messages[1].id);
+    assert!(turn_1_call_2.messages[1].content.starts_with("[sent "));
     assert_eq!(
-        req_iter_0.messages[1].content,
-        req_iter_1.messages[1].content
+        turn_1_call_2.messages[1].content,
+        turn_2_call_1.messages[1].content
     );
-    assert_eq!(req_iter_0.messages[2].id, "user-1");
-    assert_eq!(req_iter_1.messages[2].id, "user-1");
+    assert_eq!(turn_1_call_2.messages[2].id, turn_2_call_1.messages[2].id);
+    assert_eq!(
+        turn_1_call_2.messages[3].content,
+        turn_2_call_1.messages[3].content
+    );
+    assert!(turn_2_call_1.messages[4].content.starts_with("[sent "));
+    assert!(turn_2_call_1.messages[4]
+        .content
+        .ends_with("Summarize what you found."));
 }

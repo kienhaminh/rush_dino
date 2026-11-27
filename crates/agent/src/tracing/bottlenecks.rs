@@ -7,8 +7,6 @@ use sqlx::{Row, SqlitePool};
 
 use rushdino_common::Result;
 
-use crate::system_prompt::PromptLayers;
-
 use super::rollup::RollupFilter;
 
 const TOP_ITEMS: usize = 20;
@@ -109,7 +107,6 @@ struct Span {
     name: String,
     conversation_id: Option<String>,
     agent_id: Option<String>,
-    epoch_id: Option<String>,
     attributes: serde_json::Value,
     input_excerpt: Option<String>,
     prompt_tokens: i64,
@@ -180,7 +177,6 @@ async fn load_spans(pool: &SqlitePool, filter: &RollupFilter) -> Result<Vec<Span
             name: row.get("name"),
             conversation_id: row.get("conversation_id"),
             agent_id: row.get("agent_id"),
-            epoch_id: row.get("epoch_id"),
             attributes: row
                 .get::<Option<String>, _>("attributes_json")
                 .and_then(|raw| serde_json::from_str(&raw).ok())
@@ -264,7 +260,7 @@ fn prompt_parts(spans: &[Span]) -> Vec<PromptPartItem> {
             share: (prompt_tokens > 0).then(|| tokens as f64 / prompt_tokens as f64),
             within: SUB_PARTS
                 .contains(&part.as_str())
-                .then(|| "l2Slow".to_owned()),
+                .then(|| "l1Static".to_owned()),
             trace_ids: top_traces(&weights[&part]),
             part,
             tokens,
@@ -317,34 +313,7 @@ fn tools(spans: &[Span], turns: &Turns) -> Vec<ToolItem> {
     items
 }
 
-async fn epoch_skill_entries(
-    pool: &SqlitePool,
-    spans: &[Span],
-) -> Result<HashMap<String, Vec<(String, i64)>>> {
-    let ids: BTreeSet<&str> = spans.iter().filter_map(|s| s.epoch_id.as_deref()).collect();
-    let mut out = HashMap::new();
-    for id in ids {
-        let layers: Option<String> =
-            sqlx::query_scalar("SELECT layers_json FROM prompt_epochs WHERE id = ?1")
-                .bind(id)
-                .fetch_optional(pool)
-                .await?;
-        let Some(layers) = layers.and_then(|raw| serde_json::from_str::<PromptLayers>(&raw).ok())
-        else {
-            continue;
-        };
-        let entries = layers
-            .skill_index()
-            .into_iter()
-            .map(|(name, line)| (name, rushdino_providers::estimate_tokens(&line) as i64))
-            .collect();
-        out.insert(id.to_owned(), entries);
-    }
-    Ok(out)
-}
-
-async fn skills(pool: &SqlitePool, spans: &[Span], turns: &Turns<'_>) -> Result<Vec<SkillItem>> {
-    let entries = epoch_skill_entries(pool, spans).await?;
+async fn skills(spans: &[Span], turns: &Turns<'_>) -> Result<Vec<SkillItem>> {
     #[derive(Default)]
     struct Acc<'a> {
         entry_tokens: i64,
@@ -356,13 +325,18 @@ async fn skills(pool: &SqlitePool, spans: &[Span], turns: &Turns<'_>) -> Result<
     }
     let mut by_skill: BTreeMap<String, Acc> = BTreeMap::new();
     for span in spans {
-        if span.kind == "llm_call" && span.breakdown_part("skillIndex").unwrap_or(0) > 0 {
-            let listed = span.epoch_id.as_ref().and_then(|id| entries.get(id));
-            for (name, tokens) in listed.into_iter().flatten() {
-                let acc = by_skill.entry(name.clone()).or_default();
-                acc.entry_tokens = *tokens;
-                acc.index_tokens += tokens;
-                acc.offered.insert(&span.trace_id);
+        if span.kind == "llm_call" {
+            if let Some(offered) = span.attributes["offeredSkills"].as_array() {
+                for entry in offered {
+                    let Some(name) = entry["name"].as_str() else {
+                        continue;
+                    };
+                    let tokens = entry["tokens"].as_i64().unwrap_or(0);
+                    let acc = by_skill.entry(name.to_owned()).or_default();
+                    acc.entry_tokens = tokens;
+                    acc.index_tokens += tokens;
+                    acc.offered.insert(&span.trace_id);
+                }
             }
         }
         if let Some(name) = span.skill_read() {
@@ -493,7 +467,7 @@ pub async fn rank(pool: &SqlitePool, filter: &RollupFilter) -> Result<Bottleneck
         tools: tools(&spans, &turns),
         skills: SkillSection {
             note: SKILLS_NOTE,
-            items: skills(pool, &spans, &turns).await?,
+            items: skills(&spans, &turns).await?,
         },
         cache_breaks: cache_breaks(&spans, &turns),
         loops: loops(&turns),

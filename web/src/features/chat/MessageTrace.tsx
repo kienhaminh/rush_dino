@@ -36,7 +36,6 @@ export type Span = {
   agentId: string | null;
   failureClass: string | null;
   conversationId: string | null;
-  epochId: string | null;
   authMethod: string | null;
   retentionPin: boolean;
   durationMs: number | null;
@@ -100,7 +99,7 @@ const filters: [SpanFilter, string][] = [
   ["tools", "Tool calls"],
 ];
 
-function MessageTrace({
+export function MessageTrace({
   traceId,
   onClose,
 }: {
@@ -743,7 +742,6 @@ export function SpanDetails({
       [
         ["Conversation", span.conversationId],
         ["Agent", span.agentId],
-        ["Epoch", span.epochId],
         ["Span", span.spanId],
         ["Retention", span.retentionPin ? "Pinned" : null],
       ],

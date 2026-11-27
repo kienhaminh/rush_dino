@@ -1,8 +1,8 @@
-//! Applied Guidance reaches the next Epoch (ADR 0035, #315): the Dreamer applies a Guidance
-//! item by itself, and it reaches Main from its next Epoch, in the system prompt.
+//! Applied Guidance reaches the live prompt (ADR 0035, #315): the Dreamer applies a Guidance
+//! item by itself, and it reaches Main from the next turn in the live system prompt.
 //!
 //! Failure scenarios this E2E guards:
-//! - an applied item never reaches a later Epoch;
+//! - an applied item never reaches the next turn;
 //! - a retired item keeps reaching Main;
 //! - a rephrase of active Guidance rests on someone else's words.
 //!
@@ -22,14 +22,6 @@ const SPANISH: &str = "When writing summaries, write them in Spanish.";
 
 fn system(request: &Value) -> String {
     text_of(&request["messages"][0])
-}
-
-/// The Epoch Main's conversation is bound to.
-async fn epoch_of(env: &DreamEnv) -> String {
-    env.api().get("/api/conversations/desktop").await["epochId"]
-        .as_str()
-        .expect("epoch")
-        .to_owned()
 }
 
 /// The Main request that carried `message` as the user's last words.
@@ -142,7 +134,7 @@ fn model(env: &DreamEnv) {
 }
 
 #[tokio::test]
-async fn applied_guidance_reaches_the_next_epoch() {
+async fn applied_guidance_reaches_the_next_turn() {
     let home = tempfile::tempdir().expect("temp home");
     let env = DreamEnv::start(home.path(), |_| {}).await;
     model(&env);
@@ -158,7 +150,6 @@ async fn applied_guidance_reaches_the_next_epoch() {
     env.say("turn one", "One.").await;
     let current = system(&request_with(&env, "turn one"));
     assert!(!current.contains(RULE), "{current}");
-    let before = epoch_of(&env).await;
     let dreamed = env.dream().await;
     assert_eq!(dreamed["status"], "completed", "{dreamed}");
     let journal = env.journal().await;
@@ -170,36 +161,11 @@ async fn applied_guidance_reaches_the_next_epoch() {
             .any(|change| change["operation"] == "add" && change["status"] == "applied"),
         "the Dreamer applies the item: {journal:#}"
     );
-    // The Dreamer applies the item inside the dream, so after-dream maintenance (a boundary in
-    // docs/features/context.md) may already hand an idle conversation the next Epoch.
-
-    env.api()
-        .post("/api/sessions/desktop/reset", json!({}))
-        .await;
-    env.say("turn three", "Three.").await;
-    let next = system(&request_with(&env, "turn three"));
+    env.say("turn two", "Two.").await;
+    let next = system(&request_with(&env, "turn two"));
     assert!(
         next.contains(RULE),
-        "applied Guidance reaches the next Epoch: {next}"
-    );
-    let after = epoch_of(&env).await;
-    let diff = env
-        .api()
-        .get(&format!("/api/epochs/{before}/diff/{after}"))
-        .await;
-    let layer = diff["layers"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|layer| layer["layer"] == "guidance")
-        .unwrap_or_else(|| panic!("a guidance layer: {diff}"));
-    assert_eq!(layer["changed"], true, "{diff}");
-    assert!(
-        layer["addedLines"]
-            .as_array()
-            .unwrap()
-            .contains(&json!(format!("- {RULE}"))),
-        "{layer}"
+        "applied Guidance reaches the next turn immediately: {next}"
     );
 
     env.say("Actually, forget the summary rule.", "OK.").await;
@@ -214,19 +180,16 @@ async fn applied_guidance_reaches_the_next_epoch() {
             .any(|change| change["operation"] == "retire" && change["status"] == "applied"),
         "the retirement applies: {journal:#}"
     );
-    env.api()
-        .post("/api/sessions/desktop/reset", json!({}))
-        .await;
-    env.say("turn four", "Four.").await;
-    let retired = system(&request_with(&env, "turn four"));
+    env.say("turn three", "Three.").await;
+    let retired = system(&request_with(&env, "turn three"));
     assert!(
         !retired.contains(RULE),
-        "a retired item leaves the next Epoch: {retired}"
+        "a retired item leaves immediately on the next turn: {retired}"
     );
     write_artifact(
         "dreaming_guidance.json",
         &json!({"journal": env.journal().await, "records": env.records().await,
-                "nextEpochSystem": next}),
+                "nextSystem": next}),
     );
 }
 

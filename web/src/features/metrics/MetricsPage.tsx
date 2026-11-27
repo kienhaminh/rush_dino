@@ -18,7 +18,6 @@ import {
   ComparePanel,
   BottlenecksPanel,
 } from "./MetricAnalysis";
-import { MetricsEpochs } from "./MetricsEpochs";
 import { messageOf } from "@/lib/http";
 import { useDeveloperMode } from "../settings/developerMode";
 import "./metrics.css";
@@ -29,7 +28,6 @@ const tabs = [
   "Breakdown",
   "Compare",
   "Bottlenecks",
-  "Epochs",
 ] as const;
 export function MetricsPage() {
   const [params, setParams] = useSearchParams();
@@ -55,7 +53,6 @@ export function MetricsPage() {
   const q = useQuery({
     queryKey: ["metrics", "overview", range],
     queryFn: ({ signal }) => metricsApi.overview(range, signal),
-    enabled: tab !== "epochs",
     staleTime: 30_000,
     placeholderData: (previous) => previous,
   });
@@ -76,27 +73,23 @@ export function MetricsPage() {
           title="Metrics"
           subtitle="Usage, costs, and performance for the selected time range."
         >
-          {tab === "epochs" ? (
-            <span className="metrics-muted">All history</span>
-          ) : (
-            <ToggleGroup
-              multiple={false}
-              value={[range]}
-              onValueChange={(v) => {
-                if (v[0]) setFilter("range", v[0]);
-              }}
-              size="sm"
-              variant="segmented"
-              spacing={0.5}
-              aria-label="Metrics time range"
-            >
-              {["24h", "7d", "30d"].map((r) => (
-                <ToggleGroupItem value={r} key={r} aria-label={`Last ${r}`}>
-                  {r}
-                </ToggleGroupItem>
-              ))}
-            </ToggleGroup>
-          )}
+          <ToggleGroup
+            multiple={false}
+            value={[range]}
+            onValueChange={(v) => {
+              if (v[0]) setFilter("range", v[0]);
+            }}
+            size="sm"
+            variant="segmented"
+            spacing={0.5}
+            aria-label="Metrics time range"
+          >
+            {["24h", "7d", "30d"].map((r) => (
+              <ToggleGroupItem value={r} key={r} aria-label={`Last ${r}`}>
+                {r}
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
           <Button
             variant="ghost"
             size="icon-xs"
@@ -142,8 +135,8 @@ export function MetricsPage() {
           }}
         >
           <div className="metrics-body">
-            {tab !== "epochs" && q.isPending && <MetricsSkeleton view={tab} />}
-            {tab !== "epochs" && q.isError && (
+            {q.isPending && <MetricsSkeleton view={tab} />}
+            {q.isError && (
               <div role="alert">
                 <h2>Unable to load metrics</h2>
                 <p className="metrics-muted">{messageOf(q.error)}</p>
@@ -159,9 +152,7 @@ export function MetricsPage() {
             {q.data && !q.isError && (
               <>
                 <p className="sr-only">
-                  {tab !== "epochs" && (
-                    <>Metrics since {new Date(q.data.since).toLocaleString()}</>
-                  )}
+                  Metrics since {new Date(q.data.since).toLocaleString()}
                 </p>
                 <TabsContent value="overview" keepMounted>
                   <ChartVisibility visible={tab === "overview"}>
@@ -210,9 +201,6 @@ export function MetricsPage() {
                 </TabsContent>
               </>
             )}
-            <TabsContent value="epochs" keepMounted>
-              <MetricsEpochs active={tab === "epochs"} />
-            </TabsContent>
           </div>
         </ScrollArea>
       </Tabs>

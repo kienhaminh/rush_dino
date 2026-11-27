@@ -232,7 +232,7 @@ export function ChatComposer({
     !!profiles.data?.length &&
     !profiles.isPending &&
     !config.isPending &&
-    !config.isError &&
+    (!config.isError || config.data !== undefined) &&
     !skillPickerOpen &&
     !unresolvedSend &&
     !busy;
@@ -253,7 +253,7 @@ export function ChatComposer({
       sending.current ||
       (text === undefined && unresolvedSend) ||
       config.isPending ||
-      config.isError ||
+      (config.isError && config.data === undefined) ||
       skillPickerOpen
     )
       return;

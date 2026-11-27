@@ -7,7 +7,6 @@ use crate::{
     agent_manager::AgentManager,
     conversation::ConversationManager,
     engine::AgentConfig,
-    epoch::{prompt_snapshot, EpochSnapshot, EpochStore, PromptVariant},
     memory::MemoryManager,
     skill_manager::SkillManager,
     tool_registry::{SessionToolContext, ToolRegistry},
@@ -24,23 +23,5 @@ pub struct AgentTurnCtx {
     pub memory: Arc<MemoryManager>,
     pub skill_manager: Arc<SkillManager>,
     pub config: AgentConfig,
-    pub epochs: Arc<EpochStore>,
     pub spans: SpanOpener,
-}
-
-pub(crate) async fn agent_turn_snapshot(
-    ctx: &AgentTurnCtx,
-    session_ctx: &SessionToolContext,
-) -> EpochSnapshot {
-    let main_bot = ctx.agent_manager.get_main();
-    prompt_snapshot(
-        &ctx.config,
-        ctx.memory.as_ref(),
-        ctx.skill_manager.as_ref(),
-        session_ctx,
-        Some(&main_bot),
-        ctx.agent_manager.list(),
-        PromptVariant::AgentTurn,
-    )
-    .await
 }

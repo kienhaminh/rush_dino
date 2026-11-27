@@ -243,7 +243,6 @@ const dimensions: {
 }[] = [
   { id: "model", label: "Model", field: "model" },
   { id: "agent", label: "Agent", field: "agentId" },
-  { id: "epoch", label: "Epoch", field: "epochId" },
   { id: "purpose", label: "Purpose", field: "purpose" },
 ];
 
@@ -284,11 +283,7 @@ function CohortPicker({
                     ...choices.map((choice) => ({
                       value: choice,
                       label:
-                        dimension.id === "epoch"
-                          ? `Epoch ${choice.slice(-8)}`
-                          : dimension.id === "purpose"
-                            ? label(choice)
-                            : choice,
+                        dimension.id === "purpose" ? label(choice) : choice,
                     })),
                   ]}
                   value={value}
@@ -313,11 +308,7 @@ function CohortPicker({
                       <SelectItem value="">Any</SelectItem>
                       {choices.map((choice) => (
                         <SelectItem key={choice} value={choice}>
-                          {dimension.id === "epoch"
-                            ? `Epoch ${choice.slice(-8)}`
-                            : dimension.id === "purpose"
-                              ? label(choice)
-                              : choice}
+                          {dimension.id === "purpose" ? label(choice) : choice}
                         </SelectItem>
                       ))}
                     </SelectGroup>

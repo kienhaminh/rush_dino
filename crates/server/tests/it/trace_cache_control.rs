@@ -1,9 +1,9 @@
 //! Caching and safety show up in traces and metrics. Against a mock
 //! OpenAI-compatible provider that reports cached prompt tokens:
-//! - desktop turns in one Epoch, a tool-call iteration included, record that
-//!   Epoch and one prompt-prefix digest on every `llm_call` Span, without
+//! - desktop turns with an unchanged live prefix, a tool-call iteration included,
+//!   record one prompt-prefix digest on every `llm_call` Span, without
 //!   `cache_prefix_changed`;
-//! - a prefix forced to change under the same Epoch id records
+//! - a live prefix change (adding a pinned instruction) records
 //!   `cache_prefix_changed` with the previous digest;
 //! - `/api/metrics` returns the cache hit rate per Agent and per model from the
 //!   mock usage: the main conversation at 80%.
@@ -11,13 +11,10 @@
 //! Writes the evidence to `$CARGO_TARGET_TMPDIR/trace_cache_control.json`.
 //!
 //! Failure modes this guards:
-//! - `llm_call` Spans leave `epochId` empty, or record a different Epoch than
-//!   the conversation is bound to;
 //! - the digest hashes volatile parts (history, per-turn context), so every
 //!   call looks changed;
 //! - the no-tools wrap-up or a tool-call iteration raises a false warning;
-//! - the digest is derived from the Epoch, so a real prefix change under the
-//!   same Epoch goes unnoticed;
+//! - a real prefix change goes unnoticed;
 //! - the hit rate mixes agents, counts prompt tokens twice, or divides by calls.
 use crate::support;
 
@@ -35,7 +32,7 @@ use support::{
 };
 
 // This fixture speaks Chat Completions; Responses streaming has separate coverage.
-const MODEL: &str = "gpt-6.1-terra";
+const MODEL: &str = "gpt-6.2-sol";
 const SECRET: &str = "trace-cache-control-secret";
 
 async fn mock_completions(Json(body): Json<Value>) -> String {
@@ -162,33 +159,11 @@ fn desktop_calls(span: &Value) -> bool {
     span["kind"] == "llm_call" && span["conversationId"] == "desktop"
 }
 
-async fn force_prefix_change(home: &Path, epoch: &str) {
-    let db = rushdino_common::db::init_pool(&home.join("data.db"))
-        .await
-        .expect("open database");
-    let changed = sqlx::query(
-        "UPDATE prompt_epochs SET layers_json = \
-         json_set(layers_json, '$.l3_fast', json_extract(layers_json, '$.l3_fast') || ' FORCED_PREFIX_CHANGE') \
-         WHERE id = ?",
-    )
-    .bind(epoch)
-    .execute(&db)
-    .await
-    .expect("rewrite epoch layers")
-    .rows_affected();
-    assert_eq!(changed, 1, "epoch {epoch} not found");
-    db.close().await;
-}
-
 async fn run(home: &Path) -> Value {
     let api = start(home).await;
 
     api.turn("desktop", "check the file").await;
     api.turn("desktop", "hello").await;
-    let epoch = api.get("/api/conversations/desktop").await["epochId"]
-        .as_str()
-        .expect("bound epoch")
-        .to_owned();
     let stable = wait_for(&api, 3, desktop_calls).await;
     assert_eq!(stable.len(), 3, "tool call, its follow-up, one more turn");
     let selected = &stable[0];
@@ -211,7 +186,6 @@ async fn run(home: &Path) -> Value {
         .expect("prefix digest")
         .to_owned();
     for span in &stable {
-        assert_eq!(span["epochId"], epoch.as_str(), "{span}");
         assert_eq!(
             span["attributes"]["prefixDigest"],
             digest.as_str(),
@@ -223,16 +197,19 @@ async fn run(home: &Path) -> Value {
         );
     }
     let turn_roots = wait_for(&api, 2, |s| {
-        s["kind"] == "request" && s["conversationId"] == "desktop" && s["epochId"] == epoch.as_str()
+        s["kind"] == "request" && s["conversationId"] == "desktop"
     })
     .await;
     assert_eq!(turn_roots.len(), 2, "{turn_roots:?}");
 
-    force_prefix_change(home, &epoch).await;
+    api.post(
+        "/api/pinned-instructions",
+        json!({ "text": "Always keep answers concise." }),
+    )
+    .await;
     api.turn("desktop", "hello after the change").await;
     let changed = wait_for(&api, 4, desktop_calls).await;
     let forced = changed.last().expect("forced call");
-    assert_eq!(forced["epochId"], epoch.as_str(), "{forced}");
     assert_ne!(
         forced["attributes"]["prefixDigest"],
         digest.as_str(),
@@ -275,7 +252,6 @@ async fn run(home: &Path) -> Value {
     );
 
     json!({
-        "epochId": epoch,
         "stablePrefix": {"digest": digest, "calls": stable.len()},
         "forcedChange": forced["attributes"],
         "cacheMetrics": cache,
@@ -283,7 +259,7 @@ async fn run(home: &Path) -> Value {
 }
 
 #[tokio::test]
-async fn spans_record_epoch_prefix_and_control_events_and_metrics_expose_cache_hit_rate() {
+async fn spans_record_prefix_and_control_events_and_metrics_expose_cache_hit_rate() {
     let home = tempfile::tempdir().expect("temp home");
     let artifact = run(home.path()).await;
     let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("trace_cache_control.json");

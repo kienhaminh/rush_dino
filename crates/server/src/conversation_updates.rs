@@ -167,7 +167,6 @@ pub struct UpdateState {
     pub pending_input_requests: Vec<InputRequest>,
     pub latest_metrics: Option<ConversationMetrics>,
     pub active_run: Option<RunSnapshot>,
-    pub epoch_id: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -428,6 +427,5 @@ fn build_state(raw: ConversationUpdateState, cap: usize) -> UpdateState {
         pending_input_requests: raw.pending_input_requests,
         latest_metrics,
         active_run: raw.active_run,
-        epoch_id: raw.epoch_id,
     }
 }

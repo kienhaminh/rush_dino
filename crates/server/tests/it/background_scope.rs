@@ -44,8 +44,12 @@ fn requests_for(h: &ToolHarness, message: &str) -> Vec<Value> {
         .iter()
         .filter(|request| {
             request["messages"].as_array().is_some_and(|all| {
-                all.iter()
-                    .any(|m| m["role"] == "user" && m["content"] == message)
+                all.iter().any(|m| {
+                    m["role"] == "user"
+                        && m["content"].as_str().is_some_and(|text| {
+                            text == message || text.ends_with(&format!("]\n{message}"))
+                        })
+                })
             })
         })
         .cloned()
@@ -108,21 +112,6 @@ async fn each_kind_offers_only_its_tools_and_refuses_the_rest() {
             "{name} prompt lists message_agent"
         );
         let session = done["sessionId"].as_str().expect("session id");
-        let variant: String =
-            sqlx::query_scalar("SELECT variant FROM conversation_epochs WHERE conversation_id=?")
-                .bind(session)
-                .fetch_one(h.state.pool().as_ref())
-                .await
-                .expect("the session is bound to an Epoch");
-        assert_eq!(variant, "operator", "{name} does not run as RushDino");
-        let history = h
-            .api
-            .get(&format!("/api/conversations/{session}?pending=true"))
-            .await;
-        assert_eq!(
-            history["pendingChanges"], false,
-            "{name} Epoch drifts from its own tools: {history}"
-        );
         let notice: String =
             sqlx::query_scalar("SELECT content FROM messages WHERE conversation_id=? AND id=?")
                 .bind(session)
@@ -134,8 +123,7 @@ async fn each_kind_offers_only_its_tools_and_refuses_the_rest() {
             notice, "Delegation was not available.",
             "{name} did not tell the operator"
         );
-        artifact[name] =
-            json!({"advertised": advertised(&requests[0]), "epochId": history["epochId"]});
+        artifact[name] = json!({"advertised": advertised(&requests[0])});
     }
 
     let refused = [

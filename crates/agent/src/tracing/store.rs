@@ -38,12 +38,10 @@ pub struct TraceStore {
     pool: Arc<SqlitePool>,
     tx: mpsc::Sender<QueuedOp>,
     redactor: Arc<ExcerptRedactor>,
+    last_prefix: Mutex<HashMap<String, String>>,
     pub dropped_excerpts: Arc<AtomicU64>,
     pub dropped_spans: Arc<AtomicU64>,
-    prefixes: Mutex<HashMap<(String, String), String>>,
 }
-
-const MAX_TRACKED_PREFIXES: usize = 4096;
 
 impl TraceStore {
     pub fn new(
@@ -58,15 +56,33 @@ impl TraceStore {
             pool,
             tx,
             redactor: Arc::new(ExcerptRedactor::new(secrets, max_excerpt_bytes)),
+            last_prefix: Mutex::new(HashMap::new()),
             dropped_excerpts: Arc::new(AtomicU64::new(0)),
             dropped_spans: Arc::new(AtomicU64::new(0)),
-            prefixes: Mutex::default(),
         });
         let worker = store.clone();
         tokio::spawn(async move {
             worker.drain(rx).await;
         });
         store
+    }
+
+    /// Compare `digest` against the previous prompt-prefix digest for `key` (`conversation_id`).
+    /// Returns `Some(previous_digest)` if the prefix changed since the previous call.
+    pub fn swap_prefix(&self, key: &str, digest: &str) -> Option<String> {
+        let mut map = self.last_prefix.lock().unwrap_or_else(|e| e.into_inner());
+        match map.get(key) {
+            Some(prev) if prev == digest => None,
+            Some(prev) => {
+                let old = prev.clone();
+                map.insert(key.to_owned(), digest.to_owned());
+                Some(old)
+            }
+            None => {
+                map.insert(key.to_owned(), digest.to_owned());
+                None
+            }
+        }
     }
 
     pub fn disabled(pool: Arc<SqlitePool>) -> Arc<Self> {
@@ -79,24 +95,6 @@ impl TraceStore {
 
     pub fn redact_with_limit(&self, text: &str, max_bytes: usize) -> (String, bool) {
         self.redactor.redact_with_limit(text, max_bytes)
-    }
-
-    /// Remembers `digest` as the latest prompt prefix of the conversation in
-    /// `epoch`; returns the previous one when it differs.
-    pub fn swap_prefix(
-        &self,
-        conversation_id: &str,
-        epoch_id: &str,
-        digest: &str,
-    ) -> Option<String> {
-        let mut prefixes = self.prefixes.lock().ok()?;
-        let key = (conversation_id.to_owned(), epoch_id.to_owned());
-        if prefixes.len() >= MAX_TRACKED_PREFIXES && !prefixes.contains_key(&key) {
-            prefixes.clear();
-        }
-        prefixes
-            .insert(key, digest.to_owned())
-            .filter(|previous| previous != digest)
     }
 
     pub fn record_context(

@@ -161,6 +161,7 @@ async fn last_budgeted_send_can_complete_but_cannot_authorize_more_tools() {
         let effect = home.path().join("over-budget.txt");
         let h = ToolHarness::start(home.path(), |config| {
             config.agent.max_iterations = Some(1);
+            config.agent.auto_recovery = false;
             config.security.permission_policy =
                 rushdino_common::config::PermissionPolicy::FullAccess;
         })

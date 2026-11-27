@@ -1,5 +1,5 @@
-//! Messages that open an inbox-dispatched bot run: a static peer-bot
-//! harness layer, the frozen bot contract/rules/environment layer, and per-call
+//! Messages that open an inbox-dispatched bot run: one flat deterministic peer-bot
+//! system prompt built from the bot's live contract/rules/guidance, plus per-call
 //! context as an ephemeral message.
 use std::path::Path;
 
@@ -15,6 +15,7 @@ pub(crate) struct TeammateContract<'a> {
     pub anti_jobs: Option<&'a str>,
     pub oversight: Option<OversightLevel>,
     pub proof_requirements: Option<&'a str>,
+    pub guidance: Option<&'a str>,
 }
 
 pub(crate) fn agent_run_messages(
@@ -23,41 +24,40 @@ pub(crate) fn agent_run_messages(
     tool_names: &[String],
     context: &[(&str, Option<String>)],
 ) -> Vec<Message> {
-    // Layer 1: minimal static peer-bot harness (cacheable across runs).
     let mut harness_lines = vec![
         "## Core Rules".to_owned(),
         "- Reply in the same language as the requester/user.".to_owned(),
         "- Deliver only what you own with verified proof (file paths, diffs, command results, or quoted sources). Report blockers directly.".to_owned(),
         "- Follow your Rules & Permissions and peer agreements; never bypass host Security approvals or touch credentials.".to_owned(),
         "- Obey oversight strictly: `hand_over` runs autonomously, `review` stops before irreversible/external actions, `approve` asks before mutating/sending/deleting.".to_owned(),
+        "- User messages include a `[sent <timestamp> | <timezone>]` header from the machine's clock; use the latest timestamp as the current date and time.".to_owned(),
     ];
     if tool_names.iter().any(|name| name == "bash") {
         harness_lines.push(TEAM_CLI.trim_start().to_owned());
     }
-    let l1_harness = harness_lines.join("\n");
+    let harness = harness_lines.join("\n");
 
-    // Layer 2: bot identity, self-declared rules, contract, workspace, and tool scope.
-    let mut contract_sections = Vec::new();
+    let mut sections_list = vec![harness];
     let base_prompt = contract.system_prompt.trim();
     if !base_prompt.is_empty() {
-        contract_sections.push(base_prompt.to_owned());
+        sections_list.push(base_prompt.to_owned());
     }
     if let Some(temperament) = contract.temperament.map(str::trim).filter(|s| !s.is_empty()) {
-        contract_sections.push(format!("## Temperament\n{temperament}"));
+        sections_list.push(format!("## Temperament\n{temperament}"));
     }
     if let Some(rules) = contract.rules.map(str::trim).filter(|s| !s.is_empty()) {
-        contract_sections.push(format!("## Rules & Permissions\n{rules}"));
+        sections_list.push(format!("## Rules & Permissions\n{rules}"));
     }
     if let Some(owns) = contract.owns.map(str::trim).filter(|s| !s.is_empty()) {
-        contract_sections.push(format!("## What You Own\n{owns}"));
+        sections_list.push(format!("## What You Own\n{owns}"));
     }
     if let Some(anti_jobs) = contract.anti_jobs.map(str::trim).filter(|s| !s.is_empty()) {
-        contract_sections.push(format!(
+        sections_list.push(format!(
             "## Anti-Jobs (Never Do Without Approval)\n{anti_jobs}"
         ));
     }
     let effective_oversight = contract.oversight.unwrap_or(OversightLevel::Review);
-    contract_sections.push(format!(
+    sections_list.push(format!(
         "## Oversight Level\n{}",
         effective_oversight.as_str()
     ));
@@ -66,7 +66,10 @@ pub(crate) fn agent_run_messages(
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        contract_sections.push(format!("## Required Proof\n{proof}"));
+        sections_list.push(format!("## Required Proof\n{proof}"));
+    }
+    if let Some(guidance) = contract.guidance.map(str::trim).filter(|s| !s.is_empty()) {
+        sections_list.push(guidance.to_owned());
     }
 
     let mut environment = format!(
@@ -81,21 +84,18 @@ pub(crate) fn agent_run_messages(
             tool_names.join(", ")
         ));
     }
-    contract_sections.push(environment);
-    let l2_contract = contract_sections.join("\n\n");
+    sections_list.push(environment);
 
-    let layers = vec![l1_harness, l2_contract];
-    let mut system = Message::new(new_id(), Role::System, layers.join("\n\n"));
-    system.system_layers = Some(layers);
+    let mut system = Message::new(new_id(), Role::System, sections_list.join("\n\n"));
     system.cache_breakpoint = Some(true);
 
-    let sections: Vec<String> = context
+    let context_sections: Vec<String> = context
         .iter()
         .filter_map(|(title, body)| body.as_ref().map(|body| format!("## {title}\n\n{body}")))
         .collect();
     let mut messages = vec![system];
-    if !sections.is_empty() {
-        let mut ephemeral = Message::new(new_id(), Role::User, sections.join("\n\n"));
+    if !context_sections.is_empty() {
+        let mut ephemeral = Message::new(new_id(), Role::User, context_sections.join("\n\n"));
         ephemeral.is_ephemeral = Some(true);
         messages.push(ephemeral);
     }

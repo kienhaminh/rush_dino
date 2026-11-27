@@ -150,7 +150,6 @@ test("direct bot view shows bot info panel, messages, routines, and assigns work
           pendingInputRequests: [],
           latestMetrics: null,
           activeRun: null,
-          epochId: null,
         },
       });
     }
@@ -265,7 +264,6 @@ test("Main chat omits Context when Developer mode is off and shows two starter b
           pendingInputRequests: [],
           latestMetrics: null,
           activeRun: null,
-          epochId: null,
         },
       });
     }
@@ -363,7 +361,6 @@ test("peer bot profile panel supports inline edit and delete", async () => {
           pendingInputRequests: [],
           latestMetrics: null,
           activeRun: null,
-          epochId: null,
         },
       });
     }

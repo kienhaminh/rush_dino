@@ -26,9 +26,9 @@ Why: one model tool per operation grows definitions, context and round trips, an
 
 - **Main's tools are fixed:** `bash`, `read`, `write`, `edit`, `glob`, `grep`, `web_search`, `web_fetch`, `request_user_input`, `send_user`, `skill_search`, `skill_load`, `message_agent` and `message`, plus the operator's MCP tools. The desktop Main chat has no `message`; it speaks through `send_user`. Every schema is sent on each request; there is no tool discovery.
 - **Teammates hold only the basic tools they were given,** with `bash`, `read`, `skill_search`, `skill_load` and `message_agent` always, and an operator MCP tool stays only when named. Other tool names in a definition are dropped. Background sessions hold `bash` and `read`.
-- **No per-domain tools.** Everything that controls RushDino itself (teammates, runs, settings, sessions, history and memory search, images, processes) goes through `rushdino` in `bash`, which runs an agent's call as that agent. The one exception is a Space's tools, which reach only that Space's teammates. Not built.
+- **No per-domain tools.** Everything that controls RushDino itself (teammates, runs, settings, sessions, history and memory search, images, processes) goes through `rushdino` in `bash`, including `rushdino inspect` for read-only inspection of RushDino system state, metrics, traces, and logs, which runs an agent's call as that agent. The one exception is a Space's tools, which reach only that Space's teammates. Not built.
 - **The loop ends when the model returns no tool calls.** No `final_answer` or `finish` call is required. Text produced alongside tool calls stays internal; plain text is the reply only when no presentation tool succeeded in the turn.
-- **The iteration limit bounds executed tool rounds.** After the last round the model may read its results and finish. A further tool request fails the run; no forced summary turns exhaustion into success, and a safety stop is not a successful answer. Messages already delivered stay visible.
+- **The iteration limit bounds executed tool rounds.** After the last round the model may read its results and finish. A further tool request fails the run; no forced summary turns exhaustion into success, and a safety stop is not a successful answer. Messages already delivered stay visible. On operator chats with `agent.auto_recovery` enabled, the server follows up by waking Main in a separate bounded recovery turn rather than leaving only a raw error banner.
 - **A response cut off by the output limit continues in the same run, a bounded number of times.** No tool in a cut-off batch executes; the model regenerates the calls, and a regenerated call identical to one already made is refused instead of risking a repeated effect or a resent message.
 
 Why: a small, fixed tool set is easier to reason about, cheaper per turn and keeps one control surface for people and agents. The cost is that system actions go through text commands and JSON output instead of typed tool calls, and that a shell which drops its token can still act as the operator wherever it can read the operator's secret.
@@ -94,6 +94,7 @@ Why: a coding agent that cannot keep a dev server or watcher running cannot try 
 | `crates/common/src/commands/contract.rs` | The command contract |
 | `crates/server/src/commands` | Command execution on the server |
 | `crates/cli/src/commands` | The CLI commands |
+| `crates/cli/src/commands/inspect.rs` | `rushdino inspect [--list | <alias|/api/...>]` read-only endpoint inspection |
 | `crates/agent/src/file_edit_ops.rs` | Exact edits and diffs |
 | `crates/agent/src/file_state.rs` | What a session has read |
 | `crates/agent/src/command_output.rs` | Clipping of long output |

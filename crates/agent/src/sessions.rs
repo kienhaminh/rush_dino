@@ -7,7 +7,6 @@ use serde::Serialize;
 
 use crate::{
     caller::{self, Caller},
-    epoch::EpochStatus,
     runtime::{RunSnapshot, RunState},
 };
 
@@ -47,8 +46,6 @@ pub struct SessionSummary {
 pub struct SessionDetail {
     pub session: SessionSummary,
     pub messages: Vec<rushdino_common::models::Message>,
-    #[serde(flatten)]
-    pub epoch: EpochStatus,
 }
 
 /// What a session is doing, from its newest runs.
@@ -117,23 +114,13 @@ impl crate::engine::AgentEngine {
     }
 
     /// One session with its messages; a session `caller` may not see is not found.
-    pub async fn session_detail(
-        &self,
-        id: &str,
-        caller: Option<&Caller>,
-        pending_epoch: bool,
-    ) -> Result<SessionDetail> {
+    pub async fn session_detail(&self, id: &str, caller: Option<&Caller>) -> Result<SessionDetail> {
         let session = self.session_summary(id).await?;
         if !caller::sees_session(caller) {
             return Err(AppError::NotFound("session not found".into()));
         }
         let messages = self.get_conversation_messages(id).await?;
-        let epoch = self.conversation_epoch_status(id, pending_epoch).await?;
-        Ok(SessionDetail {
-            session,
-            messages,
-            epoch,
-        })
+        Ok(SessionDetail { session, messages })
     }
 
     /// Clears a session's history and returns it as it now stands; a session `caller` may not

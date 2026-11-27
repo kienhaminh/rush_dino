@@ -80,7 +80,6 @@ pub struct TraceContext {
     started: Instant,
     failed_child: Mutex<Option<(String, Option<FailureClass>)>>,
     attributes: Mutex<serde_json::Map<String, serde_json::Value>>,
-    epoch_id: Mutex<Option<String>>,
 }
 
 impl TraceContext {
@@ -147,23 +146,8 @@ impl TraceContext {
         )
     }
 
-    /// The Epoch this span's prompts come from; its later LLM calls record it.
-    /// Child spans build their own prompts and bind their own Epoch.
-    pub fn bind_epoch(&self, epoch_id: &str) {
-        if let Ok(mut slot) = self.epoch_id.lock() {
-            *slot = Some(epoch_id.to_owned());
-        }
-    }
-
-    fn epoch(&self) -> Option<String> {
-        self.epoch_id.lock().ok().and_then(|slot| slot.clone())
-    }
-
     fn current_attribution(&self) -> Attribution {
-        Attribution {
-            epoch_id: self.epoch(),
-            ..self.attribution.clone()
-        }
+        self.attribution.clone()
     }
 
     fn identity(&self) -> ModelIdentity {
@@ -225,7 +209,6 @@ impl TraceContext {
             started: Instant::now(),
             failed_child: Mutex::new(None),
             attributes: Mutex::default(),
-            epoch_id: Mutex::new(attribution.epoch_id.clone()),
             attribution,
         })
     }
@@ -363,29 +346,24 @@ impl TraceContext {
         self.emit(span);
     }
 
-    /// `prefixDigest`, plus `cache_prefix_changed` when the conversation's
-    /// prefix differs from its previous call in the same Epoch.
     fn prefix_attributes(&self, span: &SpanRecord, call: &LlmCall) -> serde_json::Value {
-        let mut attributes = serde_json::json!({ "prefixDigest": call.prefix_digest });
-        let (Some(conversation), Some(epoch)) = (&span.conversation_id, &span.epoch_id) else {
-            return attributes;
-        };
-        if !call.compare_prefix {
-            return attributes;
+        let mut object = serde_json::Map::new();
+        object.insert("prefixDigest".into(), call.prefix_digest.clone().into());
+        if call.compare_prefix {
+            if let Some(conv_id) = span.conversation_id.as_deref() {
+                if let Some(previous) = self.store.swap_prefix(conv_id, &call.prefix_digest) {
+                    tracing::warn!(
+                        conversation_id = conv_id,
+                        previous_prefix_digest = %previous,
+                        prefix_digest = %call.prefix_digest,
+                        "prompt cache prefix changed between calls"
+                    );
+                    object.insert("cache_prefix_changed".into(), true.into());
+                    object.insert("previousPrefixDigest".into(), previous.into());
+                }
+            }
         }
-        if let Some(previous) = self
-            .store
-            .swap_prefix(conversation, epoch, &call.prefix_digest)
-        {
-            tracing::warn!(
-                conversation_id = %conversation,
-                epoch_id = %epoch,
-                "prompt prefix changed within an epoch"
-            );
-            attributes["cache_prefix_changed"] = true.into();
-            attributes["previousPrefixDigest"] = previous.into();
-        }
-        attributes
+        serde_json::Value::Object(object)
     }
 
     pub fn record_tool_call(
@@ -471,7 +449,7 @@ impl TraceContext {
             .map(|attributes| serde_json::Value::Object(attributes.clone()));
         self.store.finish(SpanFinish {
             span_id: self.span_id.clone(),
-            epoch_id: self.epoch(),
+            epoch_id: self.attribution.epoch_id.clone(),
             status,
             failure_class,
             caused_by,

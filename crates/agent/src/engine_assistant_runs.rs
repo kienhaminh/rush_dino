@@ -120,7 +120,6 @@ pub struct RunStart<'a> {
 struct PreparedTurn {
     messages: Vec<Message>,
     user_msg_id: String,
-    epoch_id: Option<String>,
     background: Option<crate::background_scope::BackgroundKind>,
     turn: Turn,
 }
@@ -129,7 +128,6 @@ struct PreparedTurn {
 struct RecoveryMetadata {
     messages: Vec<Message>,
     user_msg_id: String,
-    epoch_id: Option<String>,
     turn: Turn,
     session_id: String,
     conversation_id: String,
@@ -142,6 +140,24 @@ struct RecoveryMetadata {
     permission_verified: bool,
     #[serde(default)]
     mission_id: Option<String>,
+}
+
+struct PendingMainRecovery {
+    kind: crate::run_recovery::RecoveryKind,
+    summary: String,
+    failed_run_id: String,
+    session_id: String,
+    conversation_id: String,
+    original_user_input: String,
+    provider_override: Option<Arc<Provider>>,
+    provider_name: String,
+    model: String,
+    thinking_level_override: Option<rushdino_providers::types::ThinkingLevel>,
+    permission_policy: crate::caller::PermissionPolicy,
+    permission_task: Option<String>,
+    mission_id: Option<String>,
+    oversight: Option<crate::agent_manager::OversightLevel>,
+    next_attempt: u8,
 }
 
 impl crate::engine::AgentEngine {
@@ -236,6 +252,7 @@ impl crate::engine::AgentEngine {
                 permission_verified: metadata.permission_verified,
                 mission_id: metadata.mission_id,
                 oversight: None,
+                recovery_attempt: 0,
                 completion_tx: None,
             };
             if let Err(error) = self.admit_held_run(job).await {
@@ -261,6 +278,7 @@ impl crate::engine::AgentEngine {
             permission_policy: Default::default(),
             permission_task: None,
             oversight: None,
+            recovery_attempt: 0,
         }
     }
 
@@ -571,7 +589,13 @@ impl crate::engine::AgentEngine {
                 baseline: crate::model_routing::ModelEffort { model: model.clone(), effort },
             }
         });
-        let source: Option<String> = background.then(|| "ui_action".into());
+        let source: Option<String> = if background {
+            Some("ui_action".into())
+        } else if overrides.recovery_attempt > 0 {
+            Some("recovery".into())
+        } else {
+            None
+        };
         let mut tx = timing::begin(&self.pool, "admission", true).await?;
         let body = Stage::new("admission", "body");
         let reference = if matches!(origin, AdmissionOrigin::DirectOperator)
@@ -652,6 +676,7 @@ impl crate::engine::AgentEngine {
                 permission_verified,
                 mission_id,
                 oversight: overrides.oversight,
+                recovery_attempt: overrides.recovery_attempt,
                 completion_tx: Some(completion_tx),
             })
             .await?;
@@ -774,17 +799,19 @@ impl crate::engine::AgentEngine {
             let provider_override = job.provider_override.clone();
             let model = job.model.clone();
             let thinking_level_override = job.thinking_level_override.clone();
-            let next = timing::scope(&run_id, "execution", async {
+            let persist_user_message = job.recovery_attempt == 0;
+            let (next, pending_recovery) = timing::scope(&run_id, "execution", async {
             let execute = Stage::new("execute", "total");
+            let mut pending_recovery: Option<PendingMainRecovery> = None;
             let result = Box::pin(self.execute_assistant_with_runtime(
                 &run_id,
                 &session_id,
                 &conversation_id,
                 &user_input,
-                provider_override,
+                provider_override.clone(),
                 &job.provider_name,
                 &model,
-                thinking_level_override,
+                thinking_level_override.clone(),
                 job.permission_policy,
                 job.permission_task.clone(),
                 job.permission_verified,
@@ -792,6 +819,7 @@ impl crate::engine::AgentEngine {
                 job.oversight,
                 job.model_selection.as_ref(),
                 true,
+                persist_user_message,
             ))
             .await;
             execute.finish();
@@ -852,6 +880,60 @@ impl crate::engine::AgentEngine {
                         )
                         .delete_chain(&run_id)
                         .await;
+                        let aborted = snapshot.state == crate::runtime::RunState::Aborted
+                            || snapshot.abort_requested;
+                        let conv_source: Option<String> =
+                            sqlx::query_scalar("SELECT source FROM conversations WHERE id = ?")
+                                .bind(&conversation_id)
+                                .fetch_optional(self.pool.as_ref())
+                                .await
+                                .ok()
+                                .flatten();
+                        let is_background = snapshot.source.as_deref() == Some("ui_action");
+                        match crate::run_recovery::classify_main_failure(
+                            &err,
+                            aborted,
+                            job.recovery_attempt,
+                            self.config.auto_recovery,
+                            conv_source.as_deref().unwrap_or(""),
+                            is_background,
+                        ) {
+                            crate::run_recovery::RecoveryDecision::WakeMain { kind, summary } => {
+                                pending_recovery = Some(PendingMainRecovery {
+                                    kind,
+                                    summary,
+                                    failed_run_id: run_id.clone(),
+                                    session_id: session_id.clone(),
+                                    conversation_id: conversation_id.clone(),
+                                    original_user_input: user_input.clone(),
+                                    provider_override: provider_override.clone(),
+                                    provider_name: job.provider_name.clone(),
+                                    model: model.clone(),
+                                    thinking_level_override: thinking_level_override.clone(),
+                                    permission_policy: job.permission_policy,
+                                    permission_task: job.permission_task.clone(),
+                                    mission_id: job.mission_id.clone(),
+                                    oversight: job.oversight,
+                                    next_attempt: job.recovery_attempt.saturating_add(1),
+                                });
+                            }
+                            crate::run_recovery::RecoveryDecision::Skip => {
+                                if job.recovery_attempt > 0
+                                    && !aborted
+                                    && !is_background
+                                    && matches!(
+                                        conv_source.as_deref(),
+                                        Some("desktop" | "session")
+                                    )
+                                {
+                                    let notice = crate::run_recovery::fallback_recovery_notice(
+                                        &crate::run_recovery::humanize_error_summary(&err),
+                                    );
+                                    self.publish_recovery_notice(&conversation_id, &run_id, &notice)
+                                        .await;
+                                }
+                            }
+                        }
                         if let Some(tx) = completion_tx {
                             let message = if snapshot.state == crate::runtime::RunState::Aborted {
                                 snapshot
@@ -869,12 +951,27 @@ impl crate::engine::AgentEngine {
             }
 
             finalize.finish();
-            timing::measure("lane_release", "total", self.runtime.finish_assistant_run(&run_id)).await
+            let next = timing::measure("lane_release", "total", self.runtime.finish_assistant_run(&run_id)).await;
+            (next, pending_recovery)
             }).await;
             match next {
-                Ok(next_run_id) => match self
+                Ok(None) => {
+                    if let Some(recovery) = pending_recovery {
+                        let engine = self.clone();
+                        tokio::spawn(async move {
+                            if recovery.kind == crate::run_recovery::RecoveryKind::TransientProvider
+                            {
+                                tokio::time::sleep(crate::run_recovery::transient_retry_delay())
+                                    .await;
+                            }
+                            engine.wake_main_for_recovery(recovery).await;
+                        });
+                    }
+                    return;
+                }
+                Ok(Some(next_run_id)) => match self
                     .pending_assistant_runs
-                    .next_job(&self.runtime, next_run_id)
+                    .next_job(&self.runtime, Some(next_run_id))
                     .await
                 {
                     Some(next_job) => job = next_job,
@@ -886,6 +983,93 @@ impl crate::engine::AgentEngine {
                 }
             }
         }
+    }
+
+    async fn publish_recovery_notice(&self, conversation_id: &str, run_id: &str, text: &str) {
+        let id = format!("recovery:{run_id}:{}", Uuid::new_v4());
+        if let Err(error) = sqlx::query(
+            "INSERT INTO user_notifications(id,conversation_id,run_id,kind,text,created_at) \
+             SELECT ?,?,?,'progress',?,? WHERE EXISTS(SELECT 1 FROM conversations WHERE id=?)",
+        )
+        .bind(&id)
+        .bind(conversation_id)
+        .bind(run_id)
+        .bind(text)
+        .bind(chrono::Utc::now().to_rfc3339())
+        .bind(conversation_id)
+        .execute(self.pool.as_ref())
+        .await
+        {
+            tracing::warn!(
+                run_id = %run_id,
+                conversation_id = %conversation_id,
+                %error,
+                "failed to publish fallback recovery notice"
+            );
+        }
+    }
+
+    fn wake_main_for_recovery(
+        self: &Arc<Self>,
+        recovery: PendingMainRecovery,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'static>> {
+        let engine = self.clone();
+        Box::pin(async move {
+            let recovery_caller = Caller {
+                actor: "recovery".to_owned(),
+                turn: Turn::Agent,
+                permission_policy: recovery.permission_policy,
+                permission_task: recovery.permission_task.clone(),
+                permission_verified: false,
+                mission_id: recovery.mission_id.clone(),
+                oversight: recovery.oversight,
+                ..Default::default()
+            };
+            let prompt = crate::run_recovery::build_main_recovery_prompt(
+                recovery.kind,
+                &recovery.failed_run_id,
+                &recovery.original_user_input,
+                &recovery.summary,
+            );
+            let input = caller::turn_input(Some(&recovery_caller), &prompt);
+            let overrides = AssistantRunOverrides {
+                permission_policy: recovery.permission_policy,
+                permission_task: recovery.permission_task.clone(),
+                oversight: recovery.oversight,
+                provider: recovery.provider_override.clone(),
+                provider_name: Some(recovery.provider_name.clone()),
+                model: Some(recovery.model.clone()),
+                thinking_level: recovery.thinking_level_override.clone(),
+                recovery_attempt: recovery.next_attempt,
+                ..Default::default()
+            };
+            if let Err(error) = engine
+                .admit_assistant_run(
+                    &recovery.session_id,
+                    &recovery.conversation_id,
+                    &input,
+                    AdmissionOrigin::Untrusted,
+                    overrides,
+                    Some((false, recovery.mission_id.clone())),
+                )
+                .await
+            {
+                tracing::warn!(
+                    failed_run_id = %recovery.failed_run_id,
+                    conversation_id = %recovery.conversation_id,
+                    %error,
+                    "failed to admit recovery run"
+                );
+                let notice = crate::run_recovery::fallback_recovery_notice(&recovery.summary);
+                engine
+                    .publish_recovery_notice(
+                        &recovery.conversation_id,
+                        &recovery.failed_run_id,
+                        &notice,
+                    )
+                    .await;
+            }
+        })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -906,6 +1090,7 @@ impl crate::engine::AgentEngine {
         oversight_override: Option<crate::agent_manager::OversightLevel>,
         model_selection: Option<&crate::model_routing::Selection>,
         recoverable: bool,
+        persist_user_message: bool,
     ) -> Result<ChatResponse> {
         let selected = if let Some(selection) = model_selection {
             Some(
@@ -973,7 +1158,6 @@ impl crate::engine::AgentEngine {
                     Ok(PreparedTurn {
                         messages: metadata.messages,
                         user_msg_id: metadata.user_msg_id,
-                        epoch_id: metadata.epoch_id,
                         background: None,
                         turn: metadata.turn,
                     }),
@@ -991,6 +1175,7 @@ impl crate::engine::AgentEngine {
                         model,
                         model_selection.is_some(),
                         &selected_skills,
+                        persist_user_message,
                     )
                     .await
                 })
@@ -1003,7 +1188,6 @@ impl crate::engine::AgentEngine {
         let PreparedTurn {
             messages,
             user_msg_id,
-            epoch_id,
             background,
             turn,
         } = match prepared {
@@ -1013,9 +1197,6 @@ impl crate::engine::AgentEngine {
                 return Err(err);
             }
         };
-        if let Some(epoch_id) = epoch_id.as_deref() {
-            trace.bind_epoch(epoch_id);
-        }
         let checkpoint = if let Some(mut checkpoint) = recovered_checkpoint {
             checkpoint["run_id"] = serde_json::json!(run_id);
             if open.len() == 1 && open[0].call_path.is_empty() {
@@ -1031,7 +1212,6 @@ impl crate::engine::AgentEngine {
             let metadata = RecoveryMetadata {
                 messages: messages.clone(),
                 user_msg_id: user_msg_id.clone(),
-                epoch_id: epoch_id.clone(),
                 turn,
                 session_id: session_id.to_owned(),
                 conversation_id: conversation_id.to_owned(),
@@ -1047,7 +1227,7 @@ impl crate::engine::AgentEngine {
         } else {
             None
         };
-        let history_ids = crate::epoch::history_ids(&messages);
+        let opening_ids = history_ids(&messages);
 
         let (internal_tx, internal_rx) = mpsc::channel(128);
         let runtime = self.runtime.clone();
@@ -1128,23 +1308,25 @@ impl crate::engine::AgentEngine {
         if let Err(error) = &result {
             trace.finish_error(Some(&error.to_string()));
         }
-        self.tracer
-            .link_message(&trace.trace_id, &user_msg_id, &conversation_id)
-            .await;
+        if persist_user_message {
+            self.tracer
+                .link_message(&trace.trace_id, &user_msg_id, &conversation_id)
+                .await;
+        }
         let (response, all_messages, _timing) = result?;
         let _ = timing::measure("events", "drain", forwarder).await;
         let completion = Stage::new("completion", "total");
         let stored = self
-            .complete_conversation_turn(
+            .conversation
+            .complete_turn(
                 &conversation_id,
                 TurnCompletion {
                     notification_run: Some(&run_id),
                     run_output: Some(&response.content),
-                    opening_ids: &history_ids,
+                    opening_ids: &opening_ids,
                     messages: &all_messages,
                     transcript: TranscriptPolicy::Preserve,
                 },
-                epoch_id.is_some(),
             )
             .await;
         let stored = match stored {
@@ -1171,26 +1353,6 @@ impl crate::engine::AgentEngine {
         Ok(response)
     }
 
-    /// The body of the conversation's pinned instructions when they differ from those its
-    /// Epoch froze, so a pin reaches the next turn without changing the cached system prompt.
-    async fn changed_pins(&self, frozen: &str) -> Option<String> {
-        let current = self.pinned_section().await;
-        let titled = current
-            .as_deref()
-            .map(crate::pinned_instructions::titled)
-            .unwrap_or_default();
-        match current {
-            _ if titled == frozen => None,
-            None => Some(
-                "The user removed the pinned instructions in the system prompt; stop following them."
-                    .to_owned(),
-            ),
-            Some(body) => Some(format!(
-                "{body}\n\nThese are the current pinned instructions; they replace any in the system prompt."
-            )),
-        }
-    }
-
     #[allow(clippy::too_many_arguments)]
     async fn prepare_assistant_turn(
         &self,
@@ -1201,6 +1363,7 @@ impl crate::engine::AgentEngine {
         model: &str,
         preserve_context: bool,
         selected_skills: &[crate::skill_manager::LoadedSkill],
+        persist_user_message: bool,
     ) -> Result<PreparedTurn> {
         let background = self.background_kind(conversation_id).await?;
         let mut messages = self
@@ -1223,31 +1386,19 @@ impl crate::engine::AgentEngine {
             last.cache_breakpoint = Some(true);
         }
 
-        let epoch = self.conversation_epoch(conversation_id).await?;
-        let mut system_message = epoch.system_message();
-        let frozen_pins = epoch.snapshot.layers.pinned_instructions.clone();
-        let epoch_id = Some(epoch.id);
-        // The surface hint stays in the cached prefix, ahead of per-run skills.
         let source: Option<String> =
             sqlx::query_scalar("SELECT source FROM conversations WHERE id=?")
                 .bind(conversation_id)
                 .fetch_optional(self.pool.as_ref())
                 .await?;
-        if let Some(hint) = source
-            .as_deref()
-            .and_then(crate::reply_surface::reply_surface_hint)
-        {
-            push_system_layer(&mut system_message, hint.to_owned());
-        }
-        let security_mode = match self.process_launcher.guard.policy() {
-            crate::caller::PermissionPolicy::Standard => "Standard",
-            crate::caller::PermissionPolicy::AutoReview => "Auto Review",
-            crate::caller::PermissionPolicy::FullAccess => "Full Access",
-        };
-        push_system_layer(&mut system_message, format!("Host security mode: {security_mode}."));
-        if let Some(prompt) = selected_skills_prompt(selected_skills) {
-            push_system_layer(&mut system_message, prompt);
-        }
+        let system_message = self
+            .build_conversation_system_prompt(
+                conversation_id,
+                selected_skills,
+                background,
+                source.as_deref(),
+            )
+            .await?;
         messages.insert(0, system_message);
         // Main only in the operator's own chats: a background session only reads (ADR 0064, 0013).
         let turn = match source.as_deref() {
@@ -1257,30 +1408,23 @@ impl crate::engine::AgentEngine {
             _ => Turn::Agent,
         };
 
-        // Changed pins reach the turn ahead of the user's message.
-        if let Some(body) = self.changed_pins(&frozen_pins).await {
-            let mut pins = Message::new(
-                uuid::Uuid::new_v4().to_string(),
-                Role::User,
-                crate::pinned_instructions::titled(&body),
-            );
-            pins.is_ephemeral = Some(true);
-            messages.push(pins);
-        }
-
         let speaks_for_user = caller::agent_turn(user_input).is_none();
         let mut user_msg = user_message(user_input);
         let admitted_at = self.runtime.get_run(run_id).await?.created_at;
         user_msg.created_at = chrono::DateTime::parse_from_rfc3339(&admitted_at)
             .map_err(|error| AppError::Agent(format!("invalid run admission time: {error}")))?
             .with_timezone(&chrono::Utc);
-        self.save_user_message_with_follow_up(
-            conversation_id,
-            &user_msg,
-            user_input,
-            background.is_none() && speaks_for_user,
-        )
-        .await?;
+        if persist_user_message {
+            self.save_user_message_with_follow_up(
+                conversation_id,
+                &user_msg,
+                user_input,
+                background.is_none() && speaks_for_user,
+            )
+            .await?;
+        } else {
+            user_msg.is_ephemeral = Some(true);
+        }
         let user_msg_id = user_msg.id.clone();
         // Memory loads passively: at most a pointer at the tail of the context,
         // just before the user's message, so the agent notices it and searches itself
@@ -1290,21 +1434,18 @@ impl crate::engine::AgentEngine {
         Ok(PreparedTurn {
             messages,
             user_msg_id,
-            epoch_id,
             background,
             turn,
         })
     }
 }
 
-fn push_system_layer(system_message: &mut Message, layer: String) {
-    if let Some(layers) = system_message.system_layers.as_mut() {
-        layers.push(layer);
-        system_message.content = layers.join("\n\n");
-    } else {
-        system_message.content.push_str("\n\n");
-        system_message.content.push_str(&layer);
-    }
+pub(crate) fn history_ids(messages: &[Message]) -> Vec<String> {
+    messages
+        .iter()
+        .filter(|m| m.role != Role::System && m.is_ephemeral != Some(true))
+        .map(|m| m.id.clone())
+        .collect()
 }
 
 pub(crate) fn selected_skills_prompt(

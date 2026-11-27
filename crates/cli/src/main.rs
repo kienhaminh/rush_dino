@@ -100,6 +100,8 @@ enum Command {
     Process(commands::process::ProcessArgs),
     /// Read or change one config.toml value on the running server
     Config(commands::config::ConfigArgs),
+    /// Read-only inspection of RushDino system state, metrics, traces, logs and endpoints
+    Inspect(commands::inspect::InspectArgs),
 }
 
 fn main() {
@@ -199,5 +201,6 @@ async fn run(api_secret: Option<String>) -> Result<()> {
         Command::Run(args) => commands::runs::run(args).await,
         Command::Process(args) => commands::process::run(args).await,
         Command::Config(args) => commands::config::run(args).await,
+        Command::Inspect(args) => commands::inspect::run(args).await,
     }
 }

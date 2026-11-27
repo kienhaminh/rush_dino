@@ -111,9 +111,7 @@ impl crate::engine::AgentEngine {
             tools,
             skills,
         )?;
-        let saved = crate::team_ops::persist_teammate_async(&self.agent_manager, input).await?;
-        self.invalidate_pending_epoch_cache();
-        Ok(saved)
+        crate::team_ops::persist_teammate_async(&self.agent_manager, input).await
     }
 
     pub async fn assign_work_to_agent(
@@ -164,9 +162,7 @@ impl crate::engine::AgentEngine {
     }
 
     pub async fn delete_agent_template(&self, name: &str) -> Result<()> {
-        self.agent_manager.delete_bot(name).await?;
-        self.invalidate_pending_epoch_cache();
-        Ok(())
+        self.agent_manager.delete_bot(name).await
     }
 
     pub async fn build_agent_progress_lanes(

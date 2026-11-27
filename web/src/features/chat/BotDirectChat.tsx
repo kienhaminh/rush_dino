@@ -44,18 +44,13 @@ import {
   type TeamMessage,
 } from "@/features/team-activity/api";
 import { request, segment } from "@/lib/http";
+import { AgentMessageNote } from "./AgentMessageNote";
 import type { InputRequest } from "./api";
 import { MarkdownContent } from "./MarkdownContent";
 import { QuestionForm } from "./QuestionForm";
 import { ConversationTitle } from "./ConversationTitle";
-import { TurnRow } from "./TurnView";
+import { MessageActionMenu } from "./TurnView";
 import "./chat-layout.css";
-
-function formatShortTime(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "";
-  return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-}
 
 function dayKey(iso: string): string {
   const d = new Date(iso);
@@ -153,8 +148,6 @@ export function BotDirectChat({
   );
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [olderError, setOlderError] = useState<unknown>(null);
-  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
-  const [copiedId, setCopiedId] = useState<string | null>(null);
   const [handoffOpen, setHandoffOpen] = useState(false);
   const [handoffTarget, setHandoffTarget] = useState("");
   const [handoffMessage, setHandoffMessage] = useState("");
@@ -280,6 +273,12 @@ export function BotDirectChat({
     [inputRequestsQuery.data?.items, agentId, displayName],
   );
 
+  const agentLookup = useMemo(
+    () =>
+      new Map((agentsQuery.data?.items ?? []).map((item) => [item.id, item])),
+    [agentsQuery.data?.items],
+  );
+
   const otherPeers = useMemo(
     () =>
       (agentsQuery.data?.items ?? []).filter(
@@ -292,18 +291,6 @@ export function BotDirectChat({
     const text = draft.trim();
     if (!text || sendMutation.isPending) return;
     sendMutation.mutate(text);
-  };
-
-  const copyReply = async (item: TeamMessage) => {
-    try {
-      await navigator.clipboard.writeText(item.content);
-      setCopiedId(item.id);
-      window.setTimeout(() => {
-        setCopiedId((cur) => (cur === item.id ? null : cur));
-      }, 1500);
-    } catch {
-      /* Ignore clipboard unavailability in restricted contexts. */
-    }
   };
 
   if (!agentsLoading && !agent) {
@@ -442,7 +429,6 @@ export function BotDirectChat({
                         const target = fromThisBot
                           ? item.to_agent
                           : item.from_agent;
-                        const expanded = Boolean(expandedIds[item.id]);
                         return (
                           <Fragment key={item.id}>
                             {dayDivider}
@@ -450,60 +436,19 @@ export function BotDirectChat({
                               messageId={item.id}
                               className="mt-1"
                             >
-                              <div className="flex flex-col items-center gap-2">
-                                <Button
-                                  type="button"
-                                  variant="ghost"
-                                  size="xs"
-                                  aria-expanded={expanded}
-                                  onClick={() =>
-                                    setExpandedIds((cur) => ({
-                                      ...cur,
-                                      [item.id]: !cur[item.id],
-                                    }))
-                                  }
-                                >
-                                  {fromThisBot
-                                    ? `Messaged ${target}`
-                                    : `Message from ${target}`}
-                                  {item.kind ? ` · ${item.kind}` : ""}
-                                  <span className="font-mono text-subtle-foreground">
-                                    {formatShortTime(item.created_at)}
-                                  </span>
-                                </Button>
-                                {expanded ? (
-                                  <div className="direct-handoff-card w-full max-w-lg">
-                                    <div className="mb-1 flex items-center justify-between gap-2 text-muted-foreground">
-                                      <span>
-                                        {item.from_agent} → {item.to_agent} ·{" "}
-                                        {formatShortTime(item.created_at)}
-                                      </span>
-                                      <Link
-                                        className="underline hover:text-foreground"
-                                        to={
-                                          target === "main"
-                                            ? "/chat"
-                                            : `/chat/${encodeURIComponent(target)}`
-                                        }
-                                      >
-                                        Open{" "}
-                                        {target === "main" ? "Dino" : target}
-                                      </Link>
-                                    </div>
-                                    <p className="whitespace-pre-wrap">
-                                      {item.content}
-                                    </p>
-                                  </div>
-                                ) : null}
-                              </div>
+                              <AgentMessageNote
+                                targetAgentIds={[target]}
+                                items={[item]}
+                                agents={agentLookup}
+                                prefix={fromThisBot ? "Messaged" : "Message from"}
+                              />
                             </MessageScrollerItem>
                           </Fragment>
                         );
                       }
 
                       if (isOperatorSide) {
-                        const pinned =
-                          item.from_agent === "main" ||
+                        const showStatus =
                           item.state === "pending" ||
                           item.state === "processing" ||
                           item.state === "failed";
@@ -517,15 +462,20 @@ export function BotDirectChat({
                             >
                               <Message align="end">
                                 <MessageContent>
-                                  <TurnRow align="end" pinned={pinned}>
+                                  <div className="flex w-full max-w-full min-w-0 items-center justify-end gap-1.5">
+                                    <MessageActionMenu
+                                      content={item.content}
+                                      messageId={item.id}
+                                      align="end"
+                                    />
                                     <Bubble variant="tinted" align="end">
                                       <BubbleContent className="whitespace-pre-wrap">
                                         {item.content}
                                       </BubbleContent>
                                     </Bubble>
-                                    <MessageFooter
-                                      data-pinned={pinned || undefined}
-                                    >
+                                  </div>
+                                  {showStatus ? (
+                                    <MessageFooter data-pinned>
                                       {item.from_agent === "main"
                                         ? "Via Dino · "
                                         : ""}
@@ -533,11 +483,9 @@ export function BotDirectChat({
                                         ? "Queued"
                                         : item.state === "processing"
                                           ? "Working"
-                                          : item.state === "failed"
-                                            ? `Failed${item.failure_reason ? `: ${item.failure_reason}` : ""}`
-                                            : formatShortTime(item.created_at)}
+                                          : `Failed${item.failure_reason ? `: ${item.failure_reason}` : ""}`}
                                     </MessageFooter>
-                                  </TurnRow>
+                                  ) : null}
                                 </MessageContent>
                               </Message>
                             </MessageScrollerItem>
@@ -555,27 +503,18 @@ export function BotDirectChat({
                           >
                             <Message align="start">
                               <MessageContent>
-                                <TurnRow>
+                                <div className="flex max-w-full min-w-0 items-center gap-1.5">
                                   <Bubble variant="default" align="start">
                                     <BubbleContent>
                                       <MarkdownContent content={item.content} />
                                     </BubbleContent>
                                   </Bubble>
-                                  <MessageFooter>
-                                    <span>
-                                      {displayName} ·{" "}
-                                      {formatShortTime(item.created_at)}
-                                    </span>
-                                    <Button
-                                      type="button"
-                                      variant="ghost"
-                                      size="xs"
-                                      onClick={() => void copyReply(item)}
-                                    >
-                                      {copiedId === item.id ? "Copied" : "Copy"}
-                                    </Button>
-                                  </MessageFooter>
-                                </TurnRow>
+                                  <MessageActionMenu
+                                    content={item.content}
+                                    messageId={item.id}
+                                    align="start"
+                                  />
+                                </div>
                               </MessageContent>
                             </Message>
                           </MessageScrollerItem>

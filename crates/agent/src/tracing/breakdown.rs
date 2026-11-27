@@ -14,6 +14,7 @@ pub struct PromptEstimate {
     l3_fast: u64,
     skill_index: u64,
     agent_index: u64,
+    skill_entries: Vec<(String, u64)>,
     tools: Vec<(String, u64)>,
     history: u64,
     ephemeral_context: u64,
@@ -29,15 +30,31 @@ fn tokens(text: &str) -> u64 {
     }
 }
 
-fn section(text: &str, heading: &str) -> u64 {
+fn section_slice<'a>(text: &'a str, heading: &str) -> &'a str {
     let Some(start) = text.find(heading) else {
-        return 0;
+        return "";
     };
     let body = &text[start..];
     let end = body[heading.len()..]
         .find("\n#")
         .map_or(body.len(), |i| i + heading.len());
-    tokens(&body[..end])
+    &body[..end]
+}
+
+fn section(text: &str, heading: &str) -> u64 {
+    tokens(section_slice(text, heading))
+}
+
+fn parse_skill_entries(text: &str) -> Vec<(String, u64)> {
+    section_slice(text, "## Skills")
+        .lines()
+        .filter_map(|line| {
+            let rest = line.strip_prefix("- ")?;
+            let (name, _) = rest.split_once(": ")?;
+            let trimmed = name.trim();
+            (!trimmed.is_empty()).then(|| (trimmed.to_owned(), tokens(line)))
+        })
+        .collect()
 }
 
 impl PromptEstimate {
@@ -49,6 +66,11 @@ impl PromptEstimate {
                     Self::of_prefix(&[], request.tools.as_deref().unwrap_or_default());
                 for message in request.messages.iter().filter(|m| m.role == Role::System) {
                     estimate.l1_static += tokens(&message.content);
+                    estimate.skill_index += section(&message.content, "## Skills");
+                    estimate.agent_index += section(&message.content, "## Peer Bots");
+                    estimate
+                        .skill_entries
+                        .extend(parse_skill_entries(&message.content));
                 }
                 estimate
             }
@@ -102,8 +124,16 @@ impl PromptEstimate {
         } else {
             self.l2_slow += tokens(layer);
             self.skill_index += section(layer, "## Skills");
-            self.agent_index += section(layer, "## Available Agents");
+            self.agent_index += section(layer, "## Peer Bots");
+            self.skill_entries.extend(parse_skill_entries(layer));
         }
+    }
+
+    pub fn offered_skills(&self) -> Vec<Value> {
+        self.skill_entries
+            .iter()
+            .map(|(name, size)| json!({ "name": name, "tokens": size }))
+            .collect()
     }
 
     fn add_message(&mut self, message: &Message) {
@@ -164,8 +194,8 @@ impl PromptEstimate {
             "l1Static": parts[0],
             "l2Slow": parts[1],
             "l3Fast": parts[2],
-            "skillIndex": scale(self.skill_index).min(parts[1]),
-            "agentIndex": scale(self.agent_index).min(parts[1]),
+            "skillIndex": scale(self.skill_index).min(parts[0] + parts[1]),
+            "agentIndex": scale(self.agent_index).min(parts[0] + parts[1]),
             "toolDefinitions": {"total": parts[3], "top": top, "loaded": loaded},
             "history": parts[4],
             "ephemeralContext": parts[5],

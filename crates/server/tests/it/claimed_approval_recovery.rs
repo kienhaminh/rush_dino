@@ -65,7 +65,7 @@ async fn restart_after_claimed_approval_settles_run() {
         "requestId":"claimed", "sessionId":"s", "conversationId":"c", "runId":"claimed-root", "createdAt":"t",
         "payload":{"spec":{"kind":"question", "title":"approval", "fields":[]}}
     })).unwrap();
-    let checkpoint = json!({"run_id":"claimed-root", "react":{"started":{"0":true}}, "engine": {"messages": [], "user_msg_id": "message", "epoch_id": null, "turn": "main", "session_id": "s", "conversation_id": "c", "user_input": "test", "provider_name": "openai", "model": "fixture", "thinking_level": null, "permission_task": null}});
+    let checkpoint = json!({"run_id":"claimed-root", "react":{"started":{"0":true}}, "engine": {"messages": [], "user_msg_id": "message", "turn": "main", "session_id": "s", "conversation_id": "c", "user_input": "test", "provider_name": "openai", "model": "fixture", "thinking_level": null, "permission_task": null}});
     store.publish(&request, &checkpoint).await.unwrap();
     assert!(store
         .answer("claimed", &InputRequestResult::cancelled())

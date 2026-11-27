@@ -13,6 +13,7 @@ const MAIN_SETTABLE: &[&str] = &[
     "agent.max_context_tokens",
     "agent.max_iterations",
     "agent.acknowledge_tool_work",
+    "agent.auto_recovery",
     "openai.model",
     "anthropic.model",
     "bootstrap",

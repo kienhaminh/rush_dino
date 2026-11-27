@@ -1,4 +1,11 @@
-use super::normalize_responses_tool_call_id;
+use std::collections::HashSet;
+
+use rushdino_common::models::{Message, Role};
+
+use super::{
+    convert_responses_messages, normalize_responses_tool_call_id, stable_responses_message_id,
+    ConvertResponsesMessagesOptions,
+};
 
 #[test]
 fn composite_tool_ids_are_bounded_ascii_and_distinct_after_long_prefixes() {
@@ -19,4 +26,44 @@ fn composite_tool_ids_are_bounded_ascii_and_distinct_after_long_prefixes() {
     }
     assert!(first_item.starts_with("fc_"));
     assert!(second_item.starts_with("fc_"));
+}
+
+#[test]
+fn assistant_message_ids_remain_stable_across_array_shifts() {
+    let assistant = Message::new("asst-uuid-1234", Role::Assistant, "Working on it.");
+    let opts = ConvertResponsesMessagesOptions {
+        include_system_prompt: false,
+    };
+    let providers = HashSet::new();
+
+    let shorter = convert_responses_messages(
+        &[
+            Message::new("u1", Role::User, "Hello"),
+            assistant.clone(),
+        ],
+        None,
+        false,
+        &providers,
+        "openai-codex",
+        &opts,
+    );
+    let longer = convert_responses_messages(
+        &[
+            Message::new("u0", Role::User, "Earlier"),
+            Message::new("u1", Role::User, "Hello"),
+            assistant,
+        ],
+        None,
+        false,
+        &providers,
+        "openai-codex",
+        &opts,
+    );
+
+    assert_eq!(shorter[1]["id"], "msg_asst-uuid-1234");
+    assert_eq!(shorter[1]["id"], longer[2]["id"]);
+
+    let long_id = stable_responses_message_id(&"x".repeat(120), 0);
+    assert!(long_id.starts_with("msg_"));
+    assert!(long_id.len() <= 64);
 }

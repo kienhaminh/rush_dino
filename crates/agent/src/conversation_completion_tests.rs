@@ -35,7 +35,6 @@ async fn compacted_turn(
                 messages: &messages,
                 transcript: TranscriptPolicy::Preserve,
             },
-            async { Ok(None) },
         )
         .await
         .expect("complete turn");
@@ -128,7 +127,6 @@ async fn completion_links_matching_progress_atomically_without_trace() {
                     notification_run: Some(&run),
                     run_output: None,
                 },
-                async { Ok(None) },
             )
             .await;
         assert_eq!(result.is_err(), rollback);
@@ -173,6 +171,9 @@ async fn completion_serializes_publication_against_stop_even_after_the_final_mod
             "final fallback",
         );
         let messages = [summary, ack, reply];
+        if abort_first {
+            runtime.abort_run(&run).await.unwrap();
+        }
         let result = manager
             .complete_turn(
                 "desktop",
@@ -183,15 +184,9 @@ async fn completion_serializes_publication_against_stop_even_after_the_final_mod
                     messages: &messages,
                     transcript: TranscriptPolicy::Preserve,
                 },
-                async {
-                    // Prompt refresh is after the model has returned, before the publication transaction.
-                    if abort_first {
-                        runtime.abort_run(&run).await.unwrap();
-                    }
-                    Ok(None)
-                },
             )
             .await;
+        assert_eq!(result.is_err(), abort_first);
         assert_eq!(result.is_err(), abort_first);
         let stopped = runtime.abort_run(&run).await.unwrap().snapshot;
         assert_eq!(

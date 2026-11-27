@@ -503,22 +503,72 @@ const AGENT_ROUTES: &[&str] = &[
     "PATCH /api/spaces/build/sessions/:id",
 ];
 
-/// The routes only Main's own caller token may call besides the operator (ADR 0064): workspace
-/// management Main drives through the CLI. Adding one is a reviewed decision: it must not let Main
-/// widen its own authority.
+/// The routes only Main's own caller token may call besides the operator (ADR 0064): read-only
+/// system inspection and workspace management Main drives through the CLI. Adding one is a reviewed
+/// decision: it must not let Main widen its own authority or read secrets.
 const MAIN_ROUTES: &[&str] = &[
+    "GET /api/dictation/capabilities",
+    "GET /api/conversations",
     "POST /api/sessions/:id/reset",
     "GET /api/sessions/:id/runs",
+    "GET /api/logs",
+    "GET /api/metrics",
+    "GET /api/metrics/prompt-cache",
+    "GET /api/metrics/compare",
+    "GET /api/metrics/bottlenecks",
+    "GET /api/input-requests",
+    "GET /api/background-runs",
     "POST /api/runs/:id/abort",
+    "GET /api/system/summary",
+    "GET /api/system/host-metrics",
+    "GET /api/system/doctor",
+    "GET /api/system/soul-memory",
+    "GET /api/system/prompt",
+    "GET /api/system/tools",
     "DELETE /api/agents/main",
+    "GET /api/team-activity",
+    "GET /api/team-activity/:id",
+    "GET /api/agents/progress",
+    "GET /api/attention",
+    "GET /api/agent-loops",
+    "GET /api/agent-loops/:id/runs",
     "DELETE /api/agents/:id",
     "POST /api/agents/:id/resume",
+    "GET /api/agents/:id/memory",
+    "GET /api/conversations/:id",
+    "GET /api/conversations/:id/updates",
+    "GET /api/conversations/:id/messages",
+    "GET /api/dreams",
+    "GET /api/dreams/pending-skill-reviews",
+    "GET /api/dreams/skill-proposals",
+    "GET /api/dreams/journal",
+    "GET /api/dreams/records",
+    "GET /api/dreams/records/:id/measurements",
+    "GET /api/dreams/calibration",
+    "GET /api/dreams/records/:id/cases",
+    "GET /api/dreams/:id",
+    "GET /api/dreams/:id/observations",
+    "GET /api/pinned-instructions",
+    "GET /api/traces",
+    "GET /api/traces/:trace_id/spans/:span_id/context",
+    "GET /api/traces/:trace_id",
     "GET /api/config",
     "PATCH /api/config",
+    "GET /api/typesafe/connection",
+    "GET /api/profiles",
     "GET /api/skills",
     "POST /api/skills",
     "GET /api/skill-catalog",
     "DELETE /api/skills/:name",
+    "GET /api/mcp/status",
+    "GET /api/spaces/catalog",
+    "POST /api/spaces/:id/query",
+    "GET /api/providers/:profile_id/models",
+    "GET /api/providers/usage",
+    "GET /api/providers/:profile_id/verify",
+    "GET /api/providers/:profile_id/connection",
+    "GET /api/providers/:profile_id/connect-oauth/status",
+    "GET /api/version/check",
 ];
 
 /// Callers that are not Main itself, though some share Main's actor id.
@@ -902,6 +952,68 @@ async fn main_manages_the_workspace_but_never_widens_its_own_authority() {
             .await;
         assert_eq!(status, StatusCode::OK, "{path}: {listed}");
     }
+
+    // Main reads non-secret system telemetry, traces, logs, team state, profiles, and MCP status
+    // without exposing secrets, while teammates and SSE streams stay blocked.
+    for path in [
+        "/api/system/summary",
+        "/api/system/doctor",
+        "/api/metrics",
+        "/api/metrics/prompt-cache",
+        "/api/logs",
+        "/api/traces",
+        "/api/attention",
+        "/api/team-activity",
+        "/api/profiles",
+        "/api/mcp/status",
+    ] {
+        let (status, body) = env
+            .unsigned("Main system read", Method::GET, path, &[bearer(&main)], None)
+            .await;
+        assert_eq!(status, StatusCode::OK, "{path}: {body}");
+        assert!(
+            !body.to_string().contains("mcp-s3cret"),
+            "{path} leaked secret: {body}"
+        );
+    }
+
+    for path in [
+        "/api/system/summary",
+        "/api/metrics",
+        "/api/logs",
+        "/api/traces",
+        "/api/attention",
+    ] {
+        let (status, refused) = env
+            .unsigned(
+                "teammate on Main system read",
+                Method::GET,
+                path,
+                &[bearer(&teammate)],
+                None,
+            )
+            .await;
+        assert_eq!(
+            (status, &refused["error"]),
+            (StatusCode::FORBIDDEN, &json!("operator_only")),
+            "{path}: {refused}"
+        );
+    }
+
+    let (status, refused) = env
+        .unsigned(
+            "Main on SSE stream",
+            Method::GET,
+            "/api/conversations/a-chat/events",
+            &[bearer(&main)],
+            None,
+        )
+        .await;
+    assert_eq!(
+        (status, &refused["error"]),
+        (StatusCode::FORBIDDEN, &json!("operator_only"))
+    );
+
     support::server::write_artifact("caller_token_main_routes.json", &json!(env.evidence));
 }
 

@@ -27,7 +27,7 @@ flowchart TD
 | Web app (`web/`) | Primary operator surface; origin-scoped browser storage holds a session started by a one-time launch link. The web listener or dev gateway admits explicit session credentials as the operator; API signing and provider secrets stay server-side |
 | macOS app (`macos/`) | Optional native client; launches its own local server |
 | Server | HTTP/SSE/WebSocket adapters, provider resolution, the web host and background timers (idle compaction, Dreaming schedule, retention) |
-| Agent runtime | Turns, team messaging, conversation completion, queues, Epochs, cancellation, tools, Background processes, Memory, Dreaming |
+| Agent runtime | Turns, team messaging, conversation completion, queues, cancellation, tools, Background processes, Memory, Dreaming |
 | Providers | LLM transports, first-content/semantic-idle deadlines, model catalog/tiers and subscription quotas; Claude OAuth asks Auth for the pinned connection's current token before each request |
 | Auth | Provider subscription sign-in (OAuth) and token refresh |
 | Security | Authentication, policy, the shell fence (`confinement`), shell danger rating |
@@ -59,7 +59,7 @@ Rules: [SQLite pool](features/operations.md#sqlite-pool), [Tracing](features/web
 
 Main resolves its default model and agent runtime configuration through one fallible
 resolver; a failed resolution never selects a stale fallback; Chat's Auto choice uses that resolver by default.
-Admission excludes Terra/Luna candidates below medium without rewriting the baseline or manual choices. Automatic switching preserves the current context and Epoch. An independent Noul judgment gates scope clarity.
+Admission excludes Terra/Luna candidates below medium without rewriting the baseline or manual choices. Automatic switching preserves the current context. An independent Noul judgment gates scope clarity.
 Rules: [Model and effort routing](features/models.md#model-and-effort-routing).
 
 ### Runs and progress
@@ -89,15 +89,11 @@ Rules: [The core](#the-core), [Dreaming](features/memory.md#dreaming).
 ### Context maintenance
 
 The server schedules system-wide idle context maintenance; the agent runtime owns
-eligibility, conversation serialization and atomic context persistence. Reusable context owners share a runtime-owned context lock with maintenance;
-agent prompt bindings stay with their execution owner.
+eligibility, conversation serialization and atomic context persistence. Reusable context owners share a runtime-owned context lock with maintenance.
 Idle maintenance defaults to 45 minutes without a minimum context occupancy.
-A successful compaction durably invalidates older occupancy measurements.
-The runtime serializes refresh with
-turns and transactionally defers active work; it preserves
-transcripts, historical Epochs, and agent-owned or frozen bindings. The authenticated
-explicit refresh endpoint remains for tooling, with owned-conversation admission.
-Rules: [Epoch snapshots](features/context.md#epoch-snapshots).
+A successful compaction durably invalidates older occupancy measurements and
+preserves transcripts.
+Rules: [Live deterministic system prompt](features/context.md#live-deterministic-system-prompt).
 
 ### Shell review
 
@@ -205,7 +201,7 @@ Not built; [tech-debt.md](tech-debt.md) lists each gap. A built item is decided 
 2. **The operator secret moves to the OS keychain on macOS,** so reading a file is no longer enough to sign as the operator. *Observed*: a non-extractable device key held in the keychain. Owner: [Operator authentication](features/safety.md#operator-authentication).
 3. **The chat message list renders only what is near the viewport.** *Observed*: a hand-built windowed list. Owner: [Workspace](features/web-app.md#workspace).
 4. **Failures carry a stable code that says whether retrying can help,** shared by the server, CLI and web, so a client retries or stops without reading prose. *Observed*: one error list used by every process. RushDino's refusal codes are the starting point; this extends them, it does not add a second scheme. Owner: [Domain functions](features/tools-and-commands.md#domain-functions).
-5. **The static prompt layers use the longer Anthropic cache lifetime** if a benchmark shows fewer cache misses across idle gaps. *Described*. Owner: [Epoch snapshots](features/context.md#epoch-snapshots).
+5. **The system prompt uses the longer Anthropic cache lifetime** if a benchmark shows fewer cache misses across idle gaps. *Described*. Owner: [Cross-turn prompt caching](features/context.md#cross-turn-prompt-caching).
 
 #### Open questions
 

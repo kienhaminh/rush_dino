@@ -1,7 +1,14 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { AlertCircle, Check, Copy, RotateCw } from "lucide-react";
-import { cn } from "@/lib/utils";
-import { MessageTraceButton } from "./MessageTrace";
+import { useState } from "react";
+import {
+  AlertCircle,
+  Copy,
+  Hash,
+  MoreHorizontal,
+  RotateCw,
+} from "lucide-react";
+import { QuietIcon } from "@/components/QuietIcon";
+import { useDeveloperMode } from "../settings/developerMode";
+import { MessageTrace, MessageTraceButton } from "./MessageTrace";
 import { shortRunError } from "./runError";
 import { CodeBlock } from "./CodeBlock";
 import { MarkdownContent } from "./MarkdownContent";
@@ -13,30 +20,96 @@ import {
 } from "@/components/ui/message";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Alert, AlertAction, AlertDescription } from "@/components/ui/alert";
-import { Spinner } from "@/components/ui/spinner";
 
-function formatTime(isoString?: string): string {
-  if (!isoString) return "";
+async function copyText(text: string): Promise<void> {
   try {
-    const date = new Date(isoString);
-    if (isNaN(date.getTime())) return "";
-    return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    await navigator.clipboard?.writeText(text);
   } catch {
-    return "";
+    /* Ignore clipboard unavailability in restricted browser contexts. */
   }
+}
+
+export function MessageActionMenu({
+  content,
+  messageId,
+  align,
+  traceId,
+}: {
+  content: string;
+  messageId: string;
+  align: "start" | "end";
+  traceId?: string | null;
+}) {
+  const [open, setOpen] = useState(false);
+  const [traceOpen, setTraceOpen] = useState(false);
+  const developerMode = useDeveloperMode();
+
+  return (
+    <>
+      {/* Revealed on hover or focus from 768px, like a message footer. */}
+      <span
+        data-open={open || undefined}
+        className="shrink-0 opacity-0 transition-opacity duration-150 group-hover/message:opacity-100 group-focus-within/message:opacity-100 data-[open]:opacity-100 max-md:opacity-100"
+      >
+        <DropdownMenu open={open} onOpenChange={setOpen}>
+          <DropdownMenuTrigger
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                aria-label="Message actions"
+              />
+            }
+          >
+            <MoreHorizontal className="size-3.5" aria-hidden="true" />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent
+            align={align === "end" ? "end" : "start"}
+            className="min-w-36"
+          >
+            <DropdownMenuItem onClick={() => void copyText(content)}>
+              <Copy className="size-3.5" aria-hidden="true" />
+              Copy
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => void copyText(messageId)}>
+              <Hash className="size-3.5" aria-hidden="true" />
+              Copy ID
+            </DropdownMenuItem>
+            {developerMode && traceId ? (
+              <DropdownMenuItem
+                aria-label="View message trace"
+                onClick={() => setTraceOpen(true)}
+              >
+                <QuietIcon name="trace" size={12} />
+                View trace
+              </DropdownMenuItem>
+            ) : null}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </span>
+      {traceOpen && traceId ? (
+        <MessageTrace traceId={traceId} onClose={() => setTraceOpen(false)} />
+      ) : null}
+    </>
+  );
 }
 
 export function UserTurn({
   message,
   authorLabel = "You",
-  onCopyToComposer,
   sending,
   error,
   onRetry,
   onDismiss,
   unconfirmed = false,
-  compactActions = false,
 }: {
   message: ChatMessage;
   authorLabel?: string;
@@ -50,14 +123,19 @@ export function UserTurn({
   unconfirmed?: boolean;
   compactActions?: boolean;
 }) {
-  const time = formatTime(message.created_at);
   const failed = error !== undefined;
   const [confirmRetry, setConfirmRetry] = useState(false);
 
   return (
-    <Message align="end" tabIndex={compactActions ? 0 : undefined}>
+    <Message align="end">
       <MessageContent>
-        <TurnRow align="end" pinned={sending || failed}>
+        <div className="flex w-full max-w-full min-w-0 items-center justify-end gap-1.5">
+          <MessageActionMenu
+            content={message.content}
+            messageId={message.id}
+            align="end"
+            traceId={message.traceId}
+          />
           <Bubble variant="tinted" align="end">
             <BubbleContent
               role="article"
@@ -67,11 +145,10 @@ export function UserTurn({
               {message.content}
             </BubbleContent>
           </Bubble>
-          {/* A message still sending, or not sent, keeps its footer in view. */}
-          <MessageFooter
-            compact={compactActions}
-            data-pinned={sending || failed || undefined}
-          >
+        </div>
+        {/* A message still sending, or not sent, keeps its footer in view. */}
+        {(sending || failed) && (
+          <MessageFooter data-pinned>
             {sending && <span role="status">Sending…</span>}
             {failed && (
               <span
@@ -106,22 +183,8 @@ export function UserTurn({
                 Dismiss
               </Button>
             )}
-            {!sending && !failed && time && <span>{time}</span>}
-            <CopyButton content={message.content} />
-            <MessageTraceButton traceId={message.traceId} />
-            {onCopyToComposer && (
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                onClick={() => onCopyToComposer(message.content)}
-                aria-label="Copy to composer"
-                title="Copy to composer"
-              >
-                <Copy />
-              </Button>
-            )}
           </MessageFooter>
-        </TurnRow>
+        )}
         {confirmRetry && unconfirmed && (
           <Alert appearance="inline">
             <AlertDescription>
@@ -151,21 +214,17 @@ export function UserTurn({
 
 export function AgentTurn({
   message,
-  onSendAgain,
   traceId = message.traceId,
-  compactActions = false,
 }: {
   message: ChatMessage;
   onSendAgain?: () => void;
   traceId?: string | null;
   compactActions?: boolean;
 }) {
-  const time = formatTime(message.created_at);
-
   return (
-    <Message tabIndex={compactActions ? 0 : undefined}>
+    <Message>
       <MessageContent>
-        <TurnRow>
+        <div className="flex max-w-full min-w-0 items-center gap-1.5">
           <Bubble>
             <BubbleContent
               data-agent-answer
@@ -218,160 +277,37 @@ export function AgentTurn({
               )}
             </BubbleContent>
           </Bubble>
-          <MessageFooter compact={compactActions}>
-            <CopyButton content={message.content} />
-            <MessageTraceButton traceId={traceId} />
-            {onSendAgain && !message.id.startsWith("plan-result-") && (
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                onClick={onSendAgain}
-                aria-label="Send again"
-                title="Send again (adds a new turn)"
-              >
-                <RotateCw />
-              </Button>
-            )}
-            {time && <span>{time}</span>}
-          </MessageFooter>
-        </TurnRow>
+          <MessageActionMenu
+            content={message.content}
+            messageId={message.id}
+            align="start"
+            traceId={traceId}
+          />
+        </div>
       </MessageContent>
     </Message>
   );
 }
-
-/** A bubble with its footer: beside the bubble from 768px, revealed on hover
- * so it adds no height between turns; below it on phones and while a send is
- * pending or failed. */
-export function TurnRow({
-  align = "start",
-  pinned = false,
-  children,
-}: {
-  align?: "start" | "end";
-  pinned?: boolean;
-  children: ReactNode;
-}) {
-  return (
-    <div
-      data-pinned={pinned || undefined}
-      className={cn(
-        "flex w-full min-w-0 flex-col items-stretch gap-1",
-        !pinned && "md:flex-row md:items-end",
-        !pinned && align === "end" && "md:flex-row-reverse",
-      )}
-    >
-      {children}
-    </div>
-  );
-}
-
-export function CopyButton({ content }: { content: string }) {
-  const [state, copy] = useClipboardCopy(content);
-  const label =
-    state === "pending"
-      ? "Copying to clipboard…"
-      : state === "copied"
-        ? "Copied to clipboard"
-        : state === "failed"
-          ? "Could not copy. Please try again."
-          : "Copy";
-
-  return (
-    <>
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon-xs"
-        data-copy-state={state}
-        disabled={state === "pending"}
-        onClick={() => void copy()}
-        aria-label={label}
-        title={label}
-      >
-        {state === "pending" ? (
-          <Spinner />
-        ) : state === "copied" ? (
-          <Check size={12} />
-        ) : state === "failed" ? (
-          <AlertCircle />
-        ) : (
-          <Copy size={12} />
-        )}
-      </Button>
-      {state !== "idle" ? (
-        <span className="t" role="status" aria-live="polite">
-          {state === "pending"
-            ? "Copying…"
-            : state === "copied"
-              ? "Copied"
-              : "Could not copy; try again."}
-        </span>
-      ) : null}
-    </>
-  );
-}
-
-function useClipboardCopy(content: string): [CopyState, () => Promise<void>] {
-  const [state, setState] = useState<CopyState>("idle");
-  const timer = useRef<number | null>(null);
-  const attempt = useRef(0);
-
-  useEffect(() => {
-    return () => {
-      attempt.current += 1;
-      if (timer.current !== null) window.clearTimeout(timer.current);
-    };
-  }, []);
-
-  const copy = async () => {
-    if (timer.current !== null) window.clearTimeout(timer.current);
-    const copyAttempt = ++attempt.current;
-    setState("pending");
-    try {
-      if (!navigator.clipboard?.writeText)
-        throw new Error("Clipboard unavailable");
-      await navigator.clipboard.writeText(content);
-      if (attempt.current !== copyAttempt) return;
-      setState("copied");
-      timer.current = window.setTimeout(() => {
-        if (attempt.current === copyAttempt) setState("idle");
-      }, 1500);
-    } catch {
-      if (attempt.current !== copyAttempt) return;
-      setState("failed");
-      timer.current = window.setTimeout(() => {
-        if (attempt.current === copyAttempt) setState("idle");
-      }, 4000);
-    }
-  };
-
-  return [state, copy];
-}
-
-type CopyState = "idle" | "pending" | "copied" | "failed";
 
 /** Run status is independent of the messages it has already delivered. */
 export function ActiveTurn({ traceId }: { traceId?: string | null }) {
   return (
     <Message>
       <MessageContent>
-        <TurnRow>
-          <Bubble variant="muted">
-            <BubbleContent role="status" aria-label="RushDino is working">
-              <span className="typing-dots" aria-hidden="true">
-                <span />
-                <span />
-                <span />
-              </span>
-            </BubbleContent>
-          </Bubble>
-          {traceId && (
-            <MessageFooter>
-              <MessageTraceButton traceId={traceId} />
-            </MessageFooter>
-          )}
-        </TurnRow>
+        <Bubble variant="muted">
+          <BubbleContent role="status" aria-label="RushDino is working">
+            <span className="typing-dots" aria-hidden="true">
+              <span />
+              <span />
+              <span />
+            </span>
+          </BubbleContent>
+        </Bubble>
+        {traceId && (
+          <MessageFooter>
+            <MessageTraceButton traceId={traceId} />
+          </MessageFooter>
+        )}
       </MessageContent>
     </Message>
   );

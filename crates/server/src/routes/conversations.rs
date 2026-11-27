@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use tracing::debug;
 
 use crate::state::AppState;
-use rushdino_agent::{epoch::EpochStatus, InputRequest, RunSnapshot, RunState};
+use rushdino_agent::{InputRequest, RunSnapshot, RunState};
 use rushdino_common::{
     models::{Conversation, LOCAL_CONVERSATION_OWNER_ID},
     AppError, Result,
@@ -30,8 +30,6 @@ pub struct ConversationDetail {
     pub pending_input_requests: Vec<InputRequest>,
     pub latest_metrics: Option<ConversationMetrics>,
     pub active_run: Option<RunSnapshot>,
-    #[serde(flatten)]
-    pub epoch: EpochStatus,
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -49,17 +47,6 @@ pub struct CompactConversationRequest {}
 #[serde(rename_all = "camelCase")]
 pub struct CompactConversationResponse {
     pub status: &'static str,
-}
-
-#[derive(Debug, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RefreshConversationPromptRequest {}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RefreshConversationPromptResponse {
-    pub status: &'static str,
-    pub epoch_id: Option<String>,
 }
 
 pub async fn list_conversations(State(state): State<AppState>) -> Result<Json<serde_json::Value>> {
@@ -115,28 +102,6 @@ pub async fn compact_conversation(
     Ok(Json(CompactConversationResponse {
         status: if compacted { "compacted" } else { "unchanged" },
     }))
-}
-
-pub async fn refresh_conversation_prompt(
-    Path(id): Path<String>,
-    State(state): State<AppState>,
-    Json(_request): Json<RefreshConversationPromptRequest>,
-) -> Result<Json<RefreshConversationPromptResponse>> {
-    let engine = state.engine()?;
-    let (refreshed, epoch_id) = engine
-        .refresh_conversation_prompt(LOCAL_CONVERSATION_OWNER_ID, &id)
-        .await?;
-    Ok(Json(RefreshConversationPromptResponse {
-        status: if refreshed { "refreshed" } else { "unchanged" },
-        epoch_id,
-    }))
-}
-
-/// `?pending=true` adds `pendingChanges`, which rebuilds the next prompt to compare it.
-#[derive(Debug, Default, serde::Deserialize)]
-pub struct EpochQuery {
-    #[serde(default)]
-    pub pending: bool,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -201,7 +166,6 @@ pub async fn get_messages(
 pub async fn get_conversation(
     Path(id): Path<String>,
     State(state): State<AppState>,
-    Query(query): Query<EpochQuery>,
 ) -> Result<Json<ConversationDetail>> {
     let engine = state.engine()?;
     engine
@@ -220,14 +184,12 @@ pub async fn get_conversation(
                 RunState::Running | RunState::AwaitingApproval | RunState::AwaitingInput
             )
         });
-    let epoch = engine.conversation_epoch_status(&id, query.pending).await?;
     Ok(Json(ConversationDetail {
         id,
         messages,
         pending_input_requests,
         latest_metrics,
         active_run,
-        epoch,
     }))
 }
 

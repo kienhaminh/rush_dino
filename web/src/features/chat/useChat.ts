@@ -15,6 +15,7 @@ import {
 } from "./api";
 import { ApiError } from "../../lib/http";
 import { settingsApi, settingsKeys } from "../settings/api";
+import { isLoopbackHost } from "../../lib/connectionState";
 import { watchConversationChanges } from "./conversationEvents";
 
 type SyncedConversation = Conversation & {
@@ -127,11 +128,13 @@ export function useChat() {
         : query.state.data?.activeRun
           ? 1000
           : 3000,
+    refetchIntervalInBackground: false,
   });
   const hasConversation = !!conversation.data;
+  const transportOnline = online || isLoopbackHost();
   useEffect(() => {
     const controller = new AbortController();
-    if (online && hasConversation)
+    if (transportOnline && hasConversation)
       void watchConversationChanges(
         controller.signal,
         () =>
@@ -144,7 +147,7 @@ export function useChat() {
       controller.abort();
       setEventsConnected(false);
     };
-  }, [client, online, hasConversation]);
+  }, [client, transportOnline, hasConversation]);
   const history = useMutation({
     mutationFn: async () => {
       const previous = client.getQueryData<SyncedConversation>(
@@ -204,17 +207,21 @@ export function useChat() {
   const profiles = useQuery({
     queryKey: settingsKeys.profiles,
     queryFn: ({ signal }) => settingsApi.profiles(signal),
-    refetchInterval: 3000,
+    refetchInterval: 30_000,
+    refetchIntervalInBackground: false,
   });
   const config = useQuery({
     queryKey: settingsKeys.config,
     queryFn: ({ signal }) => settingsApi.config(signal),
-    refetchInterval: 3000,
+    refetchInterval: 30_000,
+    refetchIntervalInBackground: false,
   });
   const runs = useQuery({
     queryKey: chatKeys.runs,
     queryFn: ({ signal }) => chatApi.runs(signal),
-    refetchInterval: 3000,
+    refetchInterval: (query) =>
+      eventsConnected && !query.state.error ? 15_000 : 3000,
+    refetchIntervalInBackground: false,
   });
   const refresh = async () => {
     await Promise.all([
