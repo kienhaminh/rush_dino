@@ -94,9 +94,9 @@ async fn assignments_run_on_the_teammates_configured_tier() {
     let messages = AgentMessageStore::new(pool.clone());
     let conversations = ConversationManager::new(pool);
     for (configured, expected) in [
-        (None, "fast"),
-        (Some("balanced"), "balanced"),
-        (Some("deep"), "deep"),
+        (None, None),
+        (Some("balanced"), Some("balanced")),
+        (Some("deep"), Some("deep")),
     ] {
         let mut input = persist_input("scout", "Finds sources");
         input.model_tier = configured.map(str::to_owned);
@@ -122,7 +122,7 @@ async fn assignments_run_on_the_teammates_configured_tier() {
                 .unwrap()
                 .assignment_tier
                 .as_deref(),
-            Some(expected),
+            expected,
             "{configured:?}"
         );
     }

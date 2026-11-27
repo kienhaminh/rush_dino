@@ -902,7 +902,7 @@ pub async fn bootstrap_team(State(state): State<AppState>) -> Result<Json<Value>
             temperament: Some("pragmatic".into()),
             profile_id: None,
             model: None,
-            model_tier: Some("fast".into()),
+            model_tier: None,
             effort: None,
             owns: Some("Scoped code implementation, unit tests, and local build verification.".into()),
             anti_jobs: Some("Do not edit files outside your task scope or skip post-edit checks.".into()),

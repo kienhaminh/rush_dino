@@ -554,13 +554,15 @@ pub async fn assign_work(
         .get(&agent_id)
         .ok_or_else(|| AppError::Validation(format!("unknown agent: {agent_id}")))?;
     // The tier is the teammate's setting; a teammate pinned to a profile and model runs on the
-    // pin, and one with neither runs on `fast` (docs/features/models.md).
+    // pin, and one with no tier runs in normal mode (docs/features/models.md).
     let assignment_tier = if crate::model_choice::has_pinned_model(&teammate) {
         None
     } else {
-        Some(validate_model_tier(
-            teammate.model_tier.as_deref().unwrap_or("fast"),
-        )?)
+        teammate
+            .model_tier
+            .as_deref()
+            .map(validate_model_tier)
+            .transpose()?
     };
 
     let state = if teammate.inbox_enabled {
@@ -576,7 +578,16 @@ pub async fn assign_work(
             state,
             assignment_tier,
             assignment_profile_id: Some(profile_id.to_owned()),
-            assignment_model: Some(model.to_owned()),
+            // Normal mode: a teammate with its own model runs on it, else on the sender's model.
+            assignment_model: Some(
+                teammate
+                    .model
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|own| !own.is_empty())
+                    .unwrap_or(model)
+                    .to_owned(),
+            ),
             ..Default::default()
         })
         .await?;
