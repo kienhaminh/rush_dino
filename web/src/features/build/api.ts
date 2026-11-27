@@ -3,6 +3,7 @@ import type { ConversationUpdates, Run } from "../chat/api";
 import { request, segment } from "@/lib/http";
 
 export type BuildExecutionMode = "auto_run" | "confirm_plan";
+export type BuildDispatchMode = "main_coordinator" | "assigned_bots";
 
 export type BuildSessionStatus =
   | "intake"
@@ -23,12 +24,39 @@ export interface BuildTaskCounts {
   done: number;
 }
 
+export interface BuildProjectAssignment {
+  id: string;
+  repoId: string;
+  agentId: string;
+  roleLabel: string;
+  responsibilities: string;
+  fileScope: string;
+  autoRead: boolean;
+  priority: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface BuildProjectAssignmentInput {
+  agentId: string;
+  roleLabel: string;
+  responsibilities: string;
+  fileScope: string;
+  autoRead: boolean;
+  priority: number;
+}
+
 export interface BuildRepo {
   id: string;
   name: string;
   path: string;
   defaultBranch: string;
   description: string;
+  instructions: string;
+  defaultDispatchMode: BuildDispatchMode;
+  defaultExecutionMode: BuildExecutionMode;
+  assignments: BuildProjectAssignment[];
+  sessionCount: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -37,12 +65,14 @@ export interface BuildSession {
   id: string;
   title: string;
   repoId?: string | null;
+  projectName?: string | null;
   repoPath: string;
   baseBranch: string;
   branchName?: string | null;
   conversationId: string;
   missionId: string;
   mode: BuildExecutionMode;
+  dispatchMode: BuildDispatchMode;
   status: BuildSessionStatus;
   summary: string;
   taskCounts: BuildTaskCounts;
@@ -67,6 +97,7 @@ export interface BuildAgentMessage {
 
 export interface BuildSessionDetail {
   session: BuildSession;
+  project?: BuildRepo | null;
   tasks: BotTask[];
   teamMessages: BuildAgentMessage[];
 }
@@ -75,6 +106,17 @@ export interface CreateBuildRepoInput {
   path: string;
   name?: string;
   description?: string;
+  instructions?: string;
+  defaultDispatchMode?: BuildDispatchMode;
+  defaultExecutionMode?: BuildExecutionMode;
+}
+
+export interface UpdateBuildRepoInput {
+  name?: string;
+  description?: string;
+  instructions?: string;
+  defaultDispatchMode?: BuildDispatchMode;
+  defaultExecutionMode?: BuildExecutionMode;
 }
 
 export interface CreateBuildSessionInput {
@@ -82,12 +124,15 @@ export interface CreateBuildSessionInput {
   repoId?: string;
   repoPath?: string;
   mode?: BuildExecutionMode;
+  dispatchMode?: BuildDispatchMode;
   initialMessage?: string;
+  targetAgents?: string[];
 }
 
 export interface UpdateBuildSessionInput {
   title?: string;
   mode?: BuildExecutionMode;
+  dispatchMode?: BuildDispatchMode;
   status?: BuildSessionStatus;
   summary?: string;
 }
@@ -95,15 +140,27 @@ export interface UpdateBuildSessionInput {
 export interface SendBuildSessionMessageInput {
   message: string;
   mode?: BuildExecutionMode;
+  dispatchMode?: BuildDispatchMode;
+  targetAgents?: string[];
   steering?: {
     runId: string;
     requestId?: string;
   };
 }
 
+export interface DispatchedBuildBot {
+  agentId: string;
+  roleLabel: string;
+  messageId: string;
+  taskId: string;
+}
+
 export interface SendBuildSessionMessageResponse {
   session: BuildSession;
-  run: Run;
+  run?: Run | null;
+  dispatched?: DispatchedBuildBot[];
+  effectiveDispatchMode?: BuildDispatchMode;
+  fallbackReason?: string | null;
 }
 
 export interface BootstrapBuildTeamResponse {
@@ -133,9 +190,32 @@ export const buildApi = {
     });
   },
 
+  updateRepo(id: string, input: UpdateBuildRepoInput): Promise<BuildRepo> {
+    return request(`/api/spaces/build/repos/${segment(id)}`, {
+      method: "PATCH",
+      body: input,
+    });
+  },
+
   deleteRepo(id: string): Promise<{ deleted: boolean; id: string }> {
     return request(`/api/spaces/build/repos/${segment(id)}`, {
       method: "DELETE",
+    });
+  },
+
+  listProjectAssignments(
+    repoId: string,
+  ): Promise<{ repoId: string; items: BuildProjectAssignment[] }> {
+    return request(`/api/spaces/build/repos/${segment(repoId)}/assignments`);
+  },
+
+  replaceProjectAssignments(
+    repoId: string,
+    assignments: BuildProjectAssignmentInput[],
+  ): Promise<{ repoId: string; items: BuildProjectAssignment[] }> {
+    return request(`/api/spaces/build/repos/${segment(repoId)}/assignments`, {
+      method: "PUT",
+      body: { assignments },
     });
   },
 

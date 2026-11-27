@@ -25,6 +25,8 @@ const MANIFEST_FILE: &str = "space.toml";
 const BUILD_SPACE_TOML: &str = include_str!("../../../spaces/build/space.toml");
 const BUILD_MIGRATION_001: &str =
     include_str!("../../../spaces/build/migrations/001_build_tables.sql");
+const BUILD_MIGRATION_002: &str =
+    include_str!("../../../spaces/build/migrations/002_build_projects.sql");
 const BUILD_WORKFLOW_SKILL: &str =
     include_str!("../../../spaces/build/skills/build-workflow/SKILL.md");
 
@@ -38,8 +40,8 @@ pub struct BundledSpaceSpec {
 
 const BUNDLED_SPACE_CATALOG: &[BundledSpaceSpec] = &[BundledSpaceSpec {
     id: "build",
-    version: "0.2.0",
-    description: "Session-driven multi-bot software build workspace with tracked repositories, per-session branches, and autonomous team orchestration.",
+    version: "0.3.0",
+    description: "Project-first multi-bot software build workspace with tracked projects, bot assignments, per-session branches, and dual dispatch orchestration.",
     source: "builtin:build",
 }];
 
@@ -400,6 +402,41 @@ pub fn load_package(dir: &Path) -> Result<FolderSpace> {
     Ok(space)
 }
 
+/// Syncs newly bundled Space assets (`space.toml`, skills, and new migrations) into any
+/// already-installed bundled Space package directory without touching existing migration files so
+/// `space_migrations` SHA-256 checksums stay intact.
+pub fn sync_bundled_space_packages(spaces_dir: &Path) -> Result<()> {
+    let build_dir = spaces_dir.join("build");
+    if !build_dir.exists() {
+        return Ok(());
+    }
+    let meta = fs::symlink_metadata(&build_dir)?;
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return Ok(());
+    }
+
+    let migrations_dir = build_dir.join("migrations");
+    fs::create_dir_all(&migrations_dir)?;
+    let mig_002 = migrations_dir.join("002_build_projects.sql");
+    if !mig_002.exists() {
+        fs::write(&mig_002, BUILD_MIGRATION_002)?;
+    }
+
+    let skill_dir = build_dir.join("skills").join("build-workflow");
+    fs::create_dir_all(&skill_dir)?;
+    let skill_path = skill_dir.join("SKILL.md");
+    if fs::read_to_string(&skill_path).ok().as_deref() != Some(BUILD_WORKFLOW_SKILL) {
+        fs::write(&skill_path, BUILD_WORKFLOW_SKILL)?;
+    }
+
+    let manifest_path = build_dir.join(MANIFEST_FILE);
+    if fs::read_to_string(&manifest_path).ok().as_deref() != Some(BUILD_SPACE_TOML) {
+        fs::write(&manifest_path, BUILD_SPACE_TOML)?;
+    }
+
+    Ok(())
+}
+
 pub fn load_packages_from_dir(spaces_dir: &Path) -> Result<Vec<Arc<dyn Space>>> {
     if !spaces_dir.exists() {
         return Ok(Vec::new());
@@ -454,6 +491,10 @@ pub async fn install_package_from_source(
         fs::write(
             staged_pkg.join("migrations").join("001_build_tables.sql"),
             BUILD_MIGRATION_001,
+        )?;
+        fs::write(
+            staged_pkg.join("migrations").join("002_build_projects.sql"),
+            BUILD_MIGRATION_002,
         )?;
         fs::write(
             staged_pkg

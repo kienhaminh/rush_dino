@@ -1,22 +1,18 @@
-import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
+import {
+  useEffect,
+  useMemo,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+} from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import {
-  Bot,
-  FolderGit2,
-  GitBranch,
-  Layers,
-  Plus,
-  Send,
-  Sparkles,
-  Wrench,
-} from "lucide-react";
+import { FolderGit2, GitBranch, Send, Users, Wrench } from "lucide-react";
 import { AsyncContent, EmptyState, ErrorNotice } from "@/components/AsyncContent";
 import { PageHeading } from "@/components/PageHeading";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Textarea } from "@/components/ui/textarea";
 import { AgentAvatar } from "@/features/agents/AgentAvatar";
@@ -32,10 +28,17 @@ import {
   buildApi,
   buildKeys,
   type BuildAgentMessage,
+  type BuildDispatchMode,
   type BuildExecutionMode,
+  type BuildProjectAssignmentInput,
+  type BuildRepo,
   type BuildSession,
   type BuildSessionStatus,
+  type SendBuildSessionMessageResponse,
+  type UpdateBuildRepoInput,
 } from "./api";
+import { ProjectSettingsPanel } from "./ProjectSettingsPanel";
+import { ProjectSidebar } from "./ProjectSidebar";
 import "./BuildSpacePage.css";
 
 type TimelineEntry =
@@ -101,12 +104,6 @@ function sessionTitleFromPrompt(prompt: string): string {
   return firstLine.length > 64 ? `${firstLine.slice(0, 61)}...` : firstLine;
 }
 
-function repoNameFromPath(path: string): string {
-  const normalized = path.replace(/\/+$/, "");
-  const parts = normalized.split("/");
-  return parts[parts.length - 1] || path;
-}
-
 export function BuildSpacePage() {
   const { sessionId } = useParams<{ sessionId?: string }>();
   const navigate = useNavigate();
@@ -160,15 +157,16 @@ export function BuildSpacePage() {
           <div className="p-6">
             <PageHeading
               title="Build"
-              subtitle="Session-driven multi-bot engineering workspace."
+              subtitle="Project-first multi-bot engineering workspace."
             />
             <ErrorNotice error={installMutation.error} />
             <EmptyState
               title="Build Space is not installed"
-              description="Install the built-in Build Space to manage coding sessions, isolated git branches, and autonomous team workflows."
+              description="Install the built-in Build Space to manage coding projects, isolated git branches, and autonomous team workflows."
             >
               <div className="flex flex-wrap items-center justify-center gap-2">
                 <Button
+                  type="button"
                   onClick={() => installMutation.mutate()}
                   disabled={installMutation.isPending}
                 >
@@ -188,7 +186,7 @@ export function BuildSpacePage() {
           <div className="p-6">
             <PageHeading
               title="Build"
-              subtitle="Session-driven multi-bot engineering workspace."
+              subtitle="Project-first multi-bot engineering workspace."
             />
             <ErrorNotice error={enableMutation.error} />
             <EmptyState
@@ -197,6 +195,7 @@ export function BuildSpacePage() {
             >
               <div className="flex flex-wrap items-center justify-center gap-2">
                 <Button
+                  type="button"
                   onClick={() => enableMutation.mutate()}
                   disabled={enableMutation.isPending}
                 >
@@ -231,17 +230,14 @@ function BuildWorkspace({
 }) {
   const client = useQueryClient();
 
-  const [showNewSessionForm, setShowNewSessionForm] = useState(false);
-  const [newTitle, setNewTitle] = useState("");
-  const [newRepoId, setNewRepoId] = useState("");
-  const [newRepoPath, setNewRepoPath] = useState("");
+  const [selectedProjectId, setSelectedProjectId] = useState<string | "all">(
+    "all",
+  );
   const [draftMode, setDraftMode] = useState<BuildExecutionMode>("auto_run");
-
-  const [showAddRepoForm, setShowAddRepoForm] = useState(false);
-  const [repoPathInput, setRepoPathInput] = useState("");
-  const [repoNameInput, setRepoNameInput] = useState("");
-
+  const [draftDispatchMode, setDraftDispatchMode] =
+    useState<BuildDispatchMode>("main_coordinator");
   const [composerText, setComposerText] = useState("");
+  const [dispatchNotice, setDispatchNotice] = useState<string | null>(null);
 
   const reposQuery = useQuery({
     queryKey: buildKeys.repos(),
@@ -258,17 +254,25 @@ function BuildWorkspace({
     queryFn: ({ signal }) => agentsApi.list(signal),
   });
 
-  const sessions = useMemo(
+  const repos = useMemo(() => reposQuery.data?.items ?? [], [reposQuery.data]);
+  const allSessions = useMemo(
     () => sessionsQuery.data?.items ?? [],
     [sessionsQuery.data],
   );
-  const repos = useMemo(() => reposQuery.data?.items ?? [], [reposQuery.data]);
   const agents = useMemo(
     () => agentsQuery.data?.items ?? [],
     [agentsQuery.data],
   );
 
-  const activeSessionId = sessionId ?? sessions[0]?.id;
+  const filteredSessions = useMemo(() => {
+    if (selectedProjectId === "all") return allSessions;
+    return allSessions.filter((s) => s.repoId === selectedProjectId);
+  }, [allSessions, selectedProjectId]);
+
+  const activeSessionId = useMemo(() => {
+    if (sessionId) return sessionId;
+    return filteredSessions[0]?.id ?? allSessions[0]?.id;
+  }, [sessionId, filteredSessions, allSessions]);
 
   const sessionDetailQuery = useQuery({
     queryKey: buildKeys.session(activeSessionId ?? ""),
@@ -278,7 +282,20 @@ function BuildWorkspace({
 
   const activeSession: BuildSession | undefined =
     sessionDetailQuery.data?.session ??
-    sessions.find((item) => item.id === activeSessionId);
+    allSessions.find((item) => item.id === activeSessionId);
+
+  const activeProject: BuildRepo | undefined = useMemo(() => {
+    if (selectedProjectId !== "all") {
+      return repos.find((r) => r.id === selectedProjectId);
+    }
+    if (sessionDetailQuery.data?.project) {
+      return sessionDetailQuery.data.project;
+    }
+    if (activeSession?.repoId) {
+      return repos.find((r) => r.id === activeSession.repoId);
+    }
+    return repos[0];
+  }, [selectedProjectId, repos, sessionDetailQuery.data?.project, activeSession?.repoId]);
 
   const activeConversationId = activeSession?.conversationId;
 
@@ -311,17 +328,53 @@ function BuildWorkspace({
   }, [activeConversationId, activeSession?.id, client]);
 
   const addRepoMutation = useMutation({
-    mutationFn: () =>
-      buildApi.createRepo({
-        path: repoPathInput.trim(),
-        name: repoNameInput.trim() || undefined,
-      }),
+    mutationFn: (input: {
+      path: string;
+      name?: string;
+      description?: string;
+      defaultDispatchMode: BuildDispatchMode;
+    }) => buildApi.createRepo(input),
     onSuccess: async (created) => {
-      setRepoPathInput("");
-      setRepoNameInput("");
-      setShowAddRepoForm(false);
-      setNewRepoId(created.id);
+      setSelectedProjectId(created.id);
+      setDraftDispatchMode(created.defaultDispatchMode);
+      setDraftMode(created.defaultExecutionMode);
       await client.invalidateQueries({ queryKey: buildKeys.repos() });
+    },
+  });
+
+  const updateRepoMutation = useMutation({
+    mutationFn: ({
+      repoId,
+      input,
+    }: {
+      repoId: string;
+      input: UpdateBuildRepoInput;
+    }) => buildApi.updateRepo(repoId, input),
+    onSuccess: async () => {
+      await Promise.all([
+        client.invalidateQueries({ queryKey: buildKeys.repos() }),
+        ...(activeSession?.id
+          ? [client.invalidateQueries({ queryKey: buildKeys.session(activeSession.id) })]
+          : []),
+      ]);
+    },
+  });
+
+  const replaceAssignmentsMutation = useMutation({
+    mutationFn: ({
+      repoId,
+      assignments,
+    }: {
+      repoId: string;
+      assignments: BuildProjectAssignmentInput[];
+    }) => buildApi.replaceProjectAssignments(repoId, assignments),
+    onSuccess: async () => {
+      await Promise.all([
+        client.invalidateQueries({ queryKey: buildKeys.repos() }),
+        ...(activeSession?.id
+          ? [client.invalidateQueries({ queryKey: buildKeys.session(activeSession.id) })]
+          : []),
+      ]);
     },
   });
 
@@ -330,14 +383,16 @@ function BuildWorkspace({
       title: string;
       repoId?: string;
       repoPath?: string;
-      mode: BuildExecutionMode;
+      mode?: BuildExecutionMode;
+      dispatchMode?: BuildDispatchMode;
       initialMessage?: string;
     }) => buildApi.createSession(payload),
     onSuccess: async (created) => {
-      setNewTitle("");
-      setNewRepoPath("");
-      setShowNewSessionForm(false);
+      if (created.repoId) {
+        setSelectedProjectId(created.repoId);
+      }
       await Promise.all([
+        client.invalidateQueries({ queryKey: buildKeys.repos() }),
         client.invalidateQueries({ queryKey: buildKeys.sessions() }),
         client.invalidateQueries({ queryKey: buildKeys.session(created.id) }),
       ]);
@@ -345,14 +400,16 @@ function BuildWorkspace({
     },
   });
 
-  const updateModeMutation = useMutation({
+  const updateSessionMutation = useMutation({
     mutationFn: ({
       id,
       mode,
+      dispatchMode,
     }: {
       id: string;
-      mode: BuildExecutionMode;
-    }) => buildApi.updateSession(id, { mode }),
+      mode?: BuildExecutionMode;
+      dispatchMode?: BuildDispatchMode;
+    }) => buildApi.updateSession(id, { mode, dispatchMode }),
     onSuccess: async (updated) => {
       await Promise.all([
         client.invalidateQueries({ queryKey: buildKeys.sessions() }),
@@ -366,15 +423,31 @@ function BuildWorkspace({
       id,
       message,
       mode,
+      dispatchMode,
       steering,
     }: {
       id: string;
       message: string;
       mode: BuildExecutionMode;
+      dispatchMode: BuildDispatchMode;
       steering?: { runId: string };
-    }) => buildApi.sendMessage(id, { message, mode, steering }),
-    onSuccess: async (_, variables) => {
+    }) => buildApi.sendMessage(id, { message, mode, dispatchMode, steering }),
+    onSuccess: async (res: SendBuildSessionMessageResponse, variables) => {
       setComposerText("");
+      if ((res.dispatched?.length ?? 0) > 0) {
+        const names = res.dispatched!
+          .map((item) => item.roleLabel || item.agentId)
+          .join(", ");
+        setDispatchNotice(
+          `Dispatched directly to ${res.dispatched!.length} project bot(s): ${names}.`,
+        );
+      } else if (res.fallbackReason === "no_assigned_bots") {
+        setDispatchNotice(
+          "No auto-read bots assigned to this project — routed to Main coordinator.",
+        );
+      } else {
+        setDispatchNotice(null);
+      }
       await Promise.all([
         client.invalidateQueries({ queryKey: buildKeys.sessions() }),
         client.invalidateQueries({ queryKey: buildKeys.session(variables.id) }),
@@ -451,6 +524,15 @@ function BuildWorkspace({
   ]);
 
   const selectedMode: BuildExecutionMode = activeSession?.mode ?? draftMode;
+  const selectedDispatchMode: BuildDispatchMode =
+    activeSession?.dispatchMode ??
+    activeProject?.defaultDispatchMode ??
+    draftDispatchMode;
+
+  const autoReadBots = useMemo(
+    () => (activeProject?.assignments ?? []).filter((a) => a.autoRead),
+    [activeProject],
+  );
 
   const hasStarterRoles = useMemo(() => {
     return (
@@ -460,17 +542,35 @@ function BuildWorkspace({
     );
   }, [agentsById]);
 
+  const handleSelectProject = (projectId: string | "all") => {
+    setSelectedProjectId(projectId);
+    if (projectId !== "all") {
+      const firstSession = allSessions.find((s) => s.repoId === projectId);
+      if (firstSession) {
+        onSelectSession(firstSession.id);
+      }
+      const proj = repos.find((r) => r.id === projectId);
+      if (proj) {
+        setDraftDispatchMode(proj.defaultDispatchMode);
+        setDraftMode(proj.defaultExecutionMode);
+      }
+    }
+  };
+
   const handleSend = () => {
     const text = composerText.trim();
     if (!text) return;
 
     if (!activeSession) {
-      const repoId = newRepoId || repos[0]?.id || undefined;
+      const repoId =
+        selectedProjectId !== "all"
+          ? selectedProjectId
+          : activeProject?.id || undefined;
       createSessionMutation.mutate({
         title: sessionTitleFromPrompt(text),
         repoId,
-        repoPath: repoId ? undefined : newRepoPath.trim() || undefined,
-        mode: draftMode,
+        mode: selectedMode,
+        dispatchMode: selectedDispatchMode,
         initialMessage: text,
       });
       setComposerText("");
@@ -481,6 +581,7 @@ function BuildWorkspace({
       id: activeSession.id,
       message: text,
       mode: activeSession.mode,
+      dispatchMode: activeSession.dispatchMode,
       steering:
         isRunActive && activeSession.activeRunId
           ? { runId: activeSession.activeRunId }
@@ -488,22 +589,19 @@ function BuildWorkspace({
     });
   };
 
+  const handleFormSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    handleSend();
+  };
+
   const handleComposerKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.nativeEvent.isComposing || event.keyCode === 229) {
+      return;
+    }
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
       handleSend();
     }
-  };
-
-  const handleCreateSessionSubmit = () => {
-    const title = newTitle.trim() || "New build session";
-    const repoId = newRepoId || repos[0]?.id || undefined;
-    createSessionMutation.mutate({
-      title,
-      repoId,
-      repoPath: repoId ? undefined : newRepoPath.trim() || undefined,
-      mode: draftMode,
-    });
   };
 
   const combinedError =
@@ -512,158 +610,38 @@ function BuildWorkspace({
     sessionDetailQuery.error ||
     createSessionMutation.error ||
     sendMessageMutation.error ||
-    updateModeMutation.error ||
+    updateSessionMutation.error ||
     addRepoMutation.error ||
+    updateRepoMutation.error ||
+    replaceAssignmentsMutation.error ||
     bootstrapTeamMutation.error;
 
   return (
     <div className="build-shell-grid">
-      {/* Left Column: Build Sessions */}
-      <aside
-        className="flex min-h-0 flex-col border-b border-border bg-card lg:border-r lg:border-b-0"
-        aria-label="Build Sessions"
-      >
-        <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-3">
-          <div className="flex items-center gap-2">
-            <Layers className="size-4 text-muted-foreground" />
-            <h2 className="text-sm font-semibold">Build Sessions</h2>
-          </div>
-          <Button
-            size="sm"
-            variant={showNewSessionForm ? "secondary" : "default"}
-            onClick={() => setShowNewSessionForm((prev) => !prev)}
-          >
-            <Plus className="size-3.5" />
-            New build
-          </Button>
-        </div>
-
-        {showNewSessionForm ? (
-          <div className="flex flex-col gap-2 border-b border-border bg-muted/40 p-3">
-            <Input
-              aria-label="Session title"
-              placeholder="Feature or bugfix title..."
-              value={newTitle}
-              onChange={(event) => setNewTitle(event.target.value)}
-            />
-            {repos.length > 0 ? (
-              <select
-                aria-label="Select repository"
-                className="h-8 rounded-md border border-input bg-background px-2 text-xs outline-none focus-visible:border-ring"
-                value={newRepoId || repos[0]?.id || ""}
-                onChange={(event) => setNewRepoId(event.target.value)}
-              >
-                {repos.map((repo) => (
-                  <option key={repo.id} value={repo.id}>
-                    {repo.name} ({repo.defaultBranch})
-                  </option>
-                ))}
-              </select>
-            ) : (
-              <Input
-                aria-label="Repository path"
-                placeholder="Repo path (optional, defaults to workspace)"
-                value={newRepoPath}
-                onChange={(event) => setNewRepoPath(event.target.value)}
-              />
-            )}
-            <div className="flex items-center gap-1">
-              <Button
-                type="button"
-                size="xs"
-                variant={draftMode === "auto_run" ? "default" : "outline"}
-                onClick={() => setDraftMode("auto_run")}
-              >
-                Auto-run
-              </Button>
-              <Button
-                type="button"
-                size="xs"
-                variant={draftMode === "confirm_plan" ? "default" : "outline"}
-                onClick={() => setDraftMode("confirm_plan")}
-              >
-                Review plan first
-              </Button>
-            </div>
-            <div className="flex items-center justify-end gap-2">
-              <Button
-                type="button"
-                size="xs"
-                variant="ghost"
-                onClick={() => setShowNewSessionForm(false)}
-              >
-                Cancel
-              </Button>
-              <Button
-                type="button"
-                size="xs"
-                onClick={handleCreateSessionSubmit}
-                disabled={createSessionMutation.isPending}
-              >
-                Create session
-              </Button>
-            </div>
-          </div>
-        ) : null}
-
-        <ScrollArea className="min-h-0 flex-1">
-          <div className="flex flex-col gap-1.5 p-2">
-            {sessions.length === 0 ? (
-              <p className="px-2 py-4 text-xs text-muted-foreground">
-                No build sessions yet. Start one with New build or type a prompt
-                in the thread.
-              </p>
-            ) : (
-              sessions.map((session) => {
-                const selected = session.id === activeSession?.id;
-                return (
-                  <button
-                    key={session.id}
-                    type="button"
-                    onClick={() => onSelectSession(session.id)}
-                    className={cn(
-                      "flex w-full flex-col gap-1.5 rounded-lg border p-2.5 text-left transition-colors",
-                      selected
-                        ? "border-primary/40 bg-accent"
-                        : "border-transparent hover:bg-muted/60",
-                    )}
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <span className="line-clamp-2 text-xs font-medium text-foreground">
-                        {session.title}
-                      </span>
-                      <Badge variant={statusBadgeVariant(session.status)}>
-                        {statusLabel(session.status)}
-                      </Badge>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                      <span className="truncate font-mono">
-                        {repoNameFromPath(session.repoPath)}
-                      </span>
-                      {session.branchName ? (
-                        <span className="inline-flex items-center gap-1 font-mono">
-                          <GitBranch className="size-3" />
-                          {session.branchName}
-                        </span>
-                      ) : null}
-                      <span className="ml-auto">
-                        {session.taskCounts.done}/{session.taskCounts.total}{" "}
-                        tasks
-                      </span>
-                    </div>
-                  </button>
-                );
-              })
-            )}
-          </div>
-        </ScrollArea>
-      </aside>
+      <ProjectSidebar
+        repos={repos}
+        sessions={filteredSessions}
+        selectedProjectId={selectedProjectId}
+        activeSessionId={activeSession?.id}
+        onSelectProject={handleSelectProject}
+        onSelectSession={onSelectSession}
+        onCreateProject={(input) => addRepoMutation.mutateAsync(input)}
+        creatingProject={addRepoMutation.isPending}
+        onCreateSession={(input) => createSessionMutation.mutateAsync(input)}
+        creatingSession={createSessionMutation.isPending}
+      />
 
       {/* Center Column: Shared Build Thread */}
       <div className="flex min-h-0 flex-col bg-background">
         <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
-          <div className="min-w-0 flex-1">
+          <div className="min-w-[14rem] flex-1">
             <div className="flex flex-wrap items-center gap-2">
+              {activeProject ? (
+                <Badge variant="outline">
+                  <FolderGit2 className="size-3" />
+                  <span>{activeProject.name}</span>
+                </Badge>
+              ) : null}
               <h1 className="truncate text-base font-semibold">
                 {activeSession ? activeSession.title : "Build Workspace"}
               </h1>
@@ -682,51 +660,108 @@ function BuildWorkspace({
             <p className="truncate text-xs text-muted-foreground">
               {activeSession
                 ? activeSession.repoPath
-                : "Describe a goal below and your bot team will analyze, split tasks, implement, and verify."}
+                : "Select a project, assign bots or let Main coordinate, and send your requirement below."}
             </p>
           </div>
 
-          <div
-            className="flex items-center gap-1 rounded-lg border border-border bg-muted/40 p-1"
-            role="group"
-            aria-label="Execution mode"
-          >
-            <Button
-              type="button"
-              size="xs"
-              variant={selectedMode === "auto_run" ? "default" : "ghost"}
-              disabled={updateModeMutation.isPending}
-              onClick={() => {
-                if (activeSession) {
-                  updateModeMutation.mutate({
-                    id: activeSession.id,
-                    mode: "auto_run",
-                  });
-                } else {
-                  setDraftMode("auto_run");
-                }
-              }}
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Dispatch Mode selector */}
+            <div
+              className="flex items-center gap-1 rounded-lg border border-border bg-muted/40 p-1"
+              role="group"
+              aria-label="Dispatch mode"
             >
-              Auto-run
-            </Button>
-            <Button
-              type="button"
-              size="xs"
-              variant={selectedMode === "confirm_plan" ? "default" : "ghost"}
-              disabled={updateModeMutation.isPending}
-              onClick={() => {
-                if (activeSession) {
-                  updateModeMutation.mutate({
-                    id: activeSession.id,
-                    mode: "confirm_plan",
-                  });
-                } else {
-                  setDraftMode("confirm_plan");
+              <Button
+                type="button"
+                size="xs"
+                aria-pressed={selectedDispatchMode === "main_coordinator"}
+                variant={
+                  selectedDispatchMode === "main_coordinator"
+                    ? "default"
+                    : "ghost"
                 }
-              }}
+                disabled={updateSessionMutation.isPending}
+                onClick={() => {
+                  if (activeSession) {
+                    updateSessionMutation.mutate({
+                      id: activeSession.id,
+                      dispatchMode: "main_coordinator",
+                    });
+                  } else {
+                    setDraftDispatchMode("main_coordinator");
+                  }
+                }}
+              >
+                Main delegates
+              </Button>
+              <Button
+                type="button"
+                size="xs"
+                aria-pressed={selectedDispatchMode === "assigned_bots"}
+                variant={
+                  selectedDispatchMode === "assigned_bots" ? "default" : "ghost"
+                }
+                disabled={updateSessionMutation.isPending}
+                onClick={() => {
+                  if (activeSession) {
+                    updateSessionMutation.mutate({
+                      id: activeSession.id,
+                      dispatchMode: "assigned_bots",
+                    });
+                  } else {
+                    setDraftDispatchMode("assigned_bots");
+                  }
+                }}
+              >
+                Assigned bots auto-read
+              </Button>
+            </div>
+
+            {/* Execution Mode selector */}
+            <div
+              className="flex items-center gap-1 rounded-lg border border-border bg-muted/40 p-1"
+              role="group"
+              aria-label="Execution mode"
             >
-              Review plan first
-            </Button>
+              <Button
+                type="button"
+                size="xs"
+                aria-pressed={selectedMode === "auto_run"}
+                variant={selectedMode === "auto_run" ? "default" : "ghost"}
+                disabled={updateSessionMutation.isPending}
+                onClick={() => {
+                  if (activeSession) {
+                    updateSessionMutation.mutate({
+                      id: activeSession.id,
+                      mode: "auto_run",
+                    });
+                  } else {
+                    setDraftMode("auto_run");
+                  }
+                }}
+              >
+                Auto-run
+              </Button>
+              <Button
+                type="button"
+                size="xs"
+                aria-pressed={selectedMode === "confirm_plan"}
+                variant={selectedMode === "confirm_plan" ? "default" : "ghost"}
+                disabled={updateSessionMutation.isPending}
+                onClick={() => {
+                  if (activeSession) {
+                    updateSessionMutation.mutate({
+                      id: activeSession.id,
+                      mode: "confirm_plan",
+                    });
+                  } else {
+                    setDraftMode("confirm_plan");
+                  }
+                }}
+              >
+                Review plan first
+              </Button>
+            </div>
           </div>
         </header>
 
@@ -737,7 +772,7 @@ function BuildWorkspace({
             {!activeSession ? (
               <EmptyState
                 title="Start a Build Session"
-                description="Write your requirement in the composer below. The team will inspect the repo, create tasks on an isolated git branch, implement, and share proof."
+                description="Write your requirement in the composer below. Assigned project bots will auto-read directly or Main coordinator will split work onto tasks and branches."
               />
             ) : timeline.length === 0 && pendingRequests.length === 0 ? (
               <EmptyState
@@ -797,6 +832,7 @@ function BuildWorkspace({
                           to {entry.message.to_agent}
                         </span>
                         <Badge variant="outline">{entry.message.kind}</Badge>
+                        <Badge variant="secondary">{entry.message.state}</Badge>
                       </div>
                       <MarkdownContent content={entry.message.content} />
                       {entry.message.boundaries ? (
@@ -839,141 +875,126 @@ function BuildWorkspace({
         </ScrollArea>
 
         <div className="border-t border-border bg-card p-3">
-          <div className="mx-auto flex w-full max-w-3xl items-end gap-2">
-            <Textarea
-              aria-label="Build prompt"
-              placeholder={
-                isRunActive
-                  ? "Steer the active build run..."
-                  : "Describe what to build, fix, or refactor..."
-              }
-              value={composerText}
-              onChange={(event) => setComposerText(event.target.value)}
-              onKeyDown={handleComposerKeyDown}
-              rows={2}
-            />
-            <Button
-              type="button"
-              onClick={handleSend}
-              disabled={
-                !composerText.trim() ||
-                sendMessageMutation.isPending ||
-                createSessionMutation.isPending
-              }
-            >
-              <Send className="size-4" />
-              {isRunActive ? "Steer" : "Send"}
-            </Button>
+          <div className="mx-auto flex w-full max-w-3xl flex-col gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Users className="size-3.5" />
+                {selectedDispatchMode === "assigned_bots" ? (
+                  autoReadBots.length > 0 ? (
+                    <span>
+                      Direct auto-read ({autoReadBots.length}):{" "}
+                      {autoReadBots
+                        .map(
+                          (b) =>
+                            `${b.roleLabel || b.agentId} (@${b.agentId})`,
+                        )
+                        .join(", ")}
+                    </span>
+                  ) : (
+                    <span>
+                      No auto-read bots assigned to{" "}
+                      {activeProject?.name ?? "this project"} — prompts fall back
+                      to Main coordinator.
+                    </span>
+                  )
+                ) : (
+                  <span>
+                    Main coordinator reads project instructions and delegates to
+                    your team.
+                  </span>
+                )}
+              </div>
+              {dispatchNotice ? (
+                <span role="status" aria-live="polite" className="text-foreground">
+                  {dispatchNotice}
+                </span>
+              ) : null}
+            </div>
+
+            <form onSubmit={handleFormSubmit} className="flex items-end gap-2">
+              <label htmlFor="build-prompt-input" className="sr-only">
+                Build prompt
+              </label>
+              <Textarea
+                id="build-prompt-input"
+                aria-label="Build prompt"
+                placeholder={
+                  isRunActive
+                    ? "Steer the active build run..."
+                    : selectedDispatchMode === "assigned_bots" &&
+                        autoReadBots.length > 0
+                      ? `Describe the work for ${autoReadBots.length} assigned bot(s)...`
+                      : "Describe what to build, fix, or refactor..."
+                }
+                value={composerText}
+                onChange={(event) => setComposerText(event.target.value)}
+                onKeyDown={handleComposerKeyDown}
+                rows={2}
+              />
+              <Button
+                type="submit"
+                disabled={
+                  !composerText.trim() ||
+                  sendMessageMutation.isPending ||
+                  createSessionMutation.isPending
+                }
+              >
+                <Send className="size-4" />
+                {isRunActive ? "Steer" : "Send"}
+              </Button>
+            </form>
           </div>
         </div>
       </div>
 
-      {/* Right Column: Session Inspector */}
+      {/* Right Column: Project & Session Inspector */}
       <aside
         className="flex min-h-0 flex-col border-t border-border bg-card lg:border-t-0 lg:border-l"
-        aria-label="Session Inspector"
+        aria-label="Project and Session Inspector"
       >
         <ScrollArea className="min-h-0 flex-1">
           <div className="flex flex-col gap-4 p-4">
-            {/* Repository & Branch */}
-            <Card>
-              <CardHeader>
-                <div className="flex items-center justify-between gap-2">
-                  <CardTitle>
-                    <span className="inline-flex items-center gap-2">
-                      <FolderGit2 className="size-4 text-muted-foreground" />
-                      Repository & Branch
-                    </span>
-                  </CardTitle>
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="outline"
-                    onClick={() => setShowAddRepoForm((prev) => !prev)}
-                  >
-                    <Plus className="size-3" />
-                    Add repo
-                  </Button>
-                </div>
-              </CardHeader>
-              <CardContent>
-                <div className="flex flex-col gap-2 text-xs">
-                  {showAddRepoForm ? (
-                    <div className="flex flex-col gap-2 rounded-md border border-border bg-muted/40 p-2">
-                      <Input
-                        aria-label="Repository filesystem path"
-                        placeholder="/path/to/git/repo"
-                        value={repoPathInput}
-                        onChange={(event) => setRepoPathInput(event.target.value)}
-                      />
-                      <Input
-                        aria-label="Repository display name"
-                        placeholder="Display name (optional)"
-                        value={repoNameInput}
-                        onChange={(event) => setRepoNameInput(event.target.value)}
-                      />
-                      <div className="flex justify-end gap-1">
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant="ghost"
-                          onClick={() => setShowAddRepoForm(false)}
-                        >
-                          Cancel
-                        </Button>
-                        <Button
-                          type="button"
-                          size="xs"
-                          disabled={
-                            !repoPathInput.trim() || addRepoMutation.isPending
-                          }
-                          onClick={() => addRepoMutation.mutate()}
-                        >
-                          Save repo
-                        </Button>
-                      </div>
-                    </div>
-                  ) : null}
+            <ProjectSettingsPanel
+              project={activeProject}
+              agents={agents}
+              hasStarterRoles={hasStarterRoles}
+              onSaveProject={(repoId, input) =>
+                updateRepoMutation.mutateAsync({ repoId, input })
+              }
+              savingProject={updateRepoMutation.isPending}
+              onSaveAssignments={(repoId, assignments) =>
+                replaceAssignmentsMutation.mutateAsync({ repoId, assignments })
+              }
+              savingAssignments={replaceAssignmentsMutation.isPending}
+              onBootstrapTeam={() => bootstrapTeamMutation.mutate()}
+              bootstrappingTeam={bootstrapTeamMutation.isPending}
+            />
 
-                  {activeSession ? (
-                    <>
-                      <div className="font-mono text-foreground">
-                        {activeSession.repoPath}
-                      </div>
-                      <div className="flex flex-wrap items-center gap-2 text-muted-foreground">
-                        <span>Base: {activeSession.baseBranch}</span>
-                        {activeSession.branchName ? (
-                          <Badge variant="outline">
-                            <span className="font-mono">
-                              {activeSession.branchName}
-                            </span>
-                          </Badge>
-                        ) : null}
-                      </div>
-                    </>
-                  ) : repos.length > 0 ? (
-                    <div className="flex flex-col gap-1">
-                      {repos.map((repo) => (
-                        <div
-                          key={repo.id}
-                          className="flex items-center justify-between gap-2 rounded-md border border-border px-2 py-1.5"
-                        >
-                          <span className="truncate font-medium">
-                            {repo.name}
-                          </span>
-                          <Badge variant="outline">{repo.defaultBranch}</Badge>
-                        </div>
-                      ))}
+            {/* Repository & Branch */}
+            {activeSession ? (
+              <Card>
+                <CardHeader>
+                  <CardTitle>Session Branch</CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <div className="flex flex-col gap-2 text-xs">
+                    <div className="font-mono text-foreground">
+                      {activeSession.repoPath}
                     </div>
-                  ) : (
-                    <p className="text-muted-foreground">
-                      No repositories registered yet. Default workspace will be
-                      used until you add one.
-                    </p>
-                  )}
-                </div>
-              </CardContent>
-            </Card>
+                    <div className="flex flex-wrap items-center gap-2 text-muted-foreground">
+                      <span>Base: {activeSession.baseBranch}</span>
+                      {activeSession.branchName ? (
+                        <Badge variant="outline">
+                          <span className="font-mono">
+                            {activeSession.branchName}
+                          </span>
+                        </Badge>
+                      ) : null}
+                    </div>
+                  </div>
+                </CardContent>
+              </Card>
+            ) : null}
 
             {/* Session Tasks */}
             <Card>
@@ -1034,72 +1055,6 @@ function BuildWorkspace({
                         </div>
                       );
                     })
-                  )}
-                </div>
-              </CardContent>
-            </Card>
-
-            {/* Build Team */}
-            <Card>
-              <CardHeader>
-                <div className="flex items-center justify-between gap-2">
-                  <CardTitle>
-                    <span className="inline-flex items-center gap-2">
-                      <Bot className="size-4 text-muted-foreground" />
-                      Build Team
-                    </span>
-                  </CardTitle>
-                  {!hasStarterRoles ? (
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="outline"
-                      disabled={bootstrapTeamMutation.isPending}
-                      onClick={() => bootstrapTeamMutation.mutate()}
-                    >
-                      <Sparkles className="size-3" />
-                      Create starter Build team
-                    </Button>
-                  ) : null}
-                </div>
-              </CardHeader>
-              <CardContent>
-                <div className="flex flex-col gap-2 text-xs">
-                  {agents.length === 0 ? (
-                    <p className="text-muted-foreground">
-                      No bots configured yet. Click Create starter Build team to
-                      provision build-architect, build-engineer, and
-                      build-reviewer.
-                    </p>
-                  ) : (
-                    agents.map((agent) => (
-                      <div
-                        key={agent.id}
-                        className="flex items-start gap-2 rounded-md border border-border p-2"
-                      >
-                        <AgentAvatar
-                          id={agent.id}
-                          name={agent.name}
-                          avatar={agent.avatar}
-                          size={24}
-                        />
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5">
-                            <span className="font-medium text-foreground">
-                              {agent.name}
-                            </span>
-                            {agent.id.startsWith("build-") ? (
-                              <Badge variant="secondary">Build</Badge>
-                            ) : null}
-                          </div>
-                          {agent.owns ? (
-                            <p className="line-clamp-2 text-muted-foreground">
-                              {agent.owns}
-                            </p>
-                          ) : null}
-                        </div>
-                      </div>
-                    ))
                   )}
                 </div>
               </CardContent>

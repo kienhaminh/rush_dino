@@ -14,8 +14,8 @@ pub mod package;
 pub use ledger::{SpaceLedger, SpaceStatus};
 pub use package::{
     bundled_space_catalog, install_package_from_source, load_package, load_packages_from_dir,
-    remove_package_dir, BundledSpaceSpec, FolderSpace, SpaceManifest, SpaceQueryParamSpec,
-    SpaceQuerySpec,
+    remove_package_dir, sync_bundled_space_packages, BundledSpaceSpec, FolderSpace,
+    SpaceManifest, SpaceQueryParamSpec, SpaceQuerySpec,
 };
 
 /// Most query functions one Space may give Main; each one is sent on every Main request.

@@ -22,7 +22,7 @@ use crate::support::{
 
 const SECRET: &str = "model-routing-operator-secret";
 const DEFAULT_MODEL: &str = "recorded-default";
-const MAIN_MODEL: &str = "gpt-6.1-terra";
+const MAIN_MODEL: &str = "gpt-6.2-sol";
 
 type Routed = Arc<Mutex<Vec<Value>>>;
 
@@ -441,7 +441,7 @@ mod opt_in {
             profile_id: "recorded".into(),
             candidates: vec![
                 ModelRoutingCandidate {
-                    model: MAIN_MODEL.into(),
+                    model: "gpt-6.1-terra".into(),
                     effort: "low".into(),
                     description: "Legacy pair excluded by the routing floor".into(),
                 },

@@ -127,6 +127,7 @@ test("BuildSpacePage guards disabled Build Space and lets operator toggle on", a
     await act(async () => enableBtn!.click());
     await flushUi();
 
+    expect(host.textContent).toContain("Projects");
     expect(host.textContent).toContain("Build Sessions");
     expect(host.textContent).toContain("Start a Build Session");
     expect(
@@ -142,22 +143,56 @@ test("BuildSpacePage guards disabled Build Space and lets operator toggle on", a
   }
 });
 
-test("BuildSpacePage loads session, toggles mode, sends prompt, and bootstraps starter team", async () => {
+test("BuildSpacePage loads project, edits assignments, switches to assigned_bots, and guards IME Enter", async () => {
   const originalFetch = globalThis.fetch;
   const calls: { url: string; method: string; body?: string }[] = [];
   let sessionMode: "auto_run" | "confirm_plan" = "auto_run";
+  let sessionDispatchMode: "main_coordinator" | "assigned_bots" =
+    "main_coordinator";
+  let projectInstructions = "Always verify SQLite migrations.";
+  let projectAssignments = [
+    {
+      id: "asg-1",
+      repoId: "repo-1",
+      agentId: "build-architect",
+      roleLabel: "Architect",
+      responsibilities: "Inspect module boundaries",
+      fileScope: "crates/server/**",
+      autoRead: true,
+      priority: 0,
+      createdAt: "2026-11-26T00:00:00Z",
+      updatedAt: "2026-11-26T00:00:00Z",
+    },
+  ];
   let starterBootstrapped = false;
+
+  const sampleProject = () => ({
+    id: "repo-1",
+    name: "rushdino",
+    path: "/tmp/rushdino",
+    defaultBranch: "main",
+    description: "Main repo",
+    instructions: projectInstructions,
+    defaultDispatchMode: sessionDispatchMode,
+    defaultExecutionMode: sessionMode,
+    assignments: projectAssignments,
+    sessionCount: 1,
+    createdAt: "2026-11-26T00:00:00Z",
+    updatedAt: "2026-11-26T00:00:00Z",
+  });
 
   const sampleSession = () => ({
     id: "sess-1",
     title: "Refactor auth middleware",
     repoId: "repo-1",
+    projectName: "rushdino",
     repoPath: "/tmp/rushdino",
     baseBranch: "main",
     branchName: "build/refactor-auth-sess1",
     conversationId: "build-sess-1",
     missionId: "mission-sess-1",
     mode: sessionMode,
+    dispatchMode: sessionDispatchMode,
     status: "analyzing",
     summary: "",
     taskCounts: {
@@ -185,7 +220,7 @@ test("BuildSpacePage loads session, toggles mode, sends prompt, and bootstraps s
         JSON.stringify([
           {
             id: "build",
-            version: "0.2.0",
+            version: "0.3.0",
             description: "Build Space",
             installed: true,
             enabled: true,
@@ -204,21 +239,44 @@ test("BuildSpacePage loads session, toggles mode, sends prompt, and bootstraps s
       );
     }
 
-    if (url === "/api/spaces/build/repos") {
+    if (url === "/api/spaces/build/repos" && method === "GET") {
       return new Response(
         JSON.stringify({
-          items: [
-            {
-              id: "repo-1",
-              name: "rushdino",
-              path: "/tmp/rushdino",
-              defaultBranch: "main",
-              description: "Main repo",
-              createdAt: "2026-11-26T00:00:00Z",
-              updatedAt: "2026-11-26T00:00:00Z",
-            },
-          ],
+          items: [sampleProject()],
         }),
+        { status: 200 },
+      );
+    }
+
+    if (url === "/api/spaces/build/repos/repo-1" && method === "PATCH") {
+      const parsed = JSON.parse(body ?? "{}");
+      if (parsed.instructions !== undefined) {
+        projectInstructions = parsed.instructions;
+      }
+      return new Response(JSON.stringify(sampleProject()), { status: 200 });
+    }
+
+    if (
+      url === "/api/spaces/build/repos/repo-1/assignments" &&
+      method === "PUT"
+    ) {
+      const parsed = JSON.parse(body ?? "{}");
+      projectAssignments = (parsed.assignments ?? []).map(
+        (item: Record<string, unknown>, idx: number) => ({
+          id: `asg-${idx + 1}`,
+          repoId: "repo-1",
+          agentId: item.agentId,
+          roleLabel: item.roleLabel ?? "",
+          responsibilities: item.responsibilities ?? "",
+          fileScope: item.fileScope ?? "",
+          autoRead: Boolean(item.autoRead ?? true),
+          priority: idx,
+          createdAt: "2026-11-26T00:00:00Z",
+          updatedAt: "2026-11-26T00:00:00Z",
+        }),
+      );
+      return new Response(
+        JSON.stringify({ repoId: "repo-1", items: projectAssignments }),
         { status: 200 },
       );
     }
@@ -233,6 +291,7 @@ test("BuildSpacePage loads session, toggles mode, sends prompt, and bootstraps s
       return new Response(
         JSON.stringify({
           session: sampleSession(),
+          project: sampleProject(),
           tasks: [
             {
               id: "task-1",
@@ -255,8 +314,8 @@ test("BuildSpacePage loads session, toggles mode, sends prompt, and bootstraps s
               to_agent: "build-engineer",
               content: "Implement token check in routes/auth.rs",
               created_at: "2026-11-26T00:01:00Z",
-              state: "unread",
-              kind: "delegate",
+              state: "pending",
+              kind: "request",
               expected_proof: "cargo test -p rushdino-server auth",
               boundaries: "crates/server/src/routes/auth.rs",
             },
@@ -271,6 +330,9 @@ test("BuildSpacePage loads session, toggles mode, sends prompt, and bootstraps s
       if (parsed.mode) {
         sessionMode = parsed.mode;
       }
+      if (parsed.dispatchMode) {
+        sessionDispatchMode = parsed.dispatchMode;
+      }
       return new Response(JSON.stringify(sampleSession()), { status: 200 });
     }
 
@@ -281,11 +343,17 @@ test("BuildSpacePage loads session, toggles mode, sends prompt, and bootstraps s
       return new Response(
         JSON.stringify({
           session: sampleSession(),
-          run: {
-            id: "run-1",
-            conversationId: "build-sess-1",
-            state: "running",
-          },
+          run: null,
+          dispatched: [
+            {
+              agentId: "build-architect",
+              roleLabel: "Architect",
+              messageId: "msg-out-1",
+              taskId: "task-out-1",
+            },
+          ],
+          effectiveDispatchMode: "assigned_bots",
+          fallbackReason: null,
         }),
         { status: 200 },
       );
@@ -328,7 +396,7 @@ test("BuildSpacePage loads session, toggles mode, sends prompt, and bootstraps s
             { id: "build-engineer", name: "Engineer", description: "", emoji: "🦖", workspace: "/tmp" },
             { id: "build-reviewer", name: "Reviewer", description: "", emoji: "🦖", workspace: "/tmp" },
           ]
-        : [];
+        : [{ id: "build-architect", name: "Architect", description: "", emoji: "🦕", workspace: "/tmp" }];
       return new Response(JSON.stringify({ items }), { status: 200 });
     }
 
@@ -336,8 +404,8 @@ test("BuildSpacePage loads session, toggles mode, sends prompt, and bootstraps s
       starterBootstrapped = true;
       return new Response(
         JSON.stringify({
-          created: ["build-architect", "build-engineer", "build-reviewer"],
-          existing: [],
+          created: ["build-engineer", "build-reviewer"],
+          existing: ["build-architect"],
         }),
         { status: 200 },
       );
@@ -371,6 +439,16 @@ test("BuildSpacePage loads session, toggles mode, sends prompt, and bootstraps s
     expect(host.textContent).toContain("Inspect middleware routes");
     expect(host.textContent).toContain("Implement token check in routes/auth.rs");
 
+    // Switch session dispatch mode to assigned_bots
+    const assignedBtn = Array.from(host.querySelectorAll("button")).find((btn) =>
+      btn.textContent?.includes("Assigned bots auto-read"),
+    );
+    expect(assignedBtn).toBeDefined();
+    await act(async () => assignedBtn!.click());
+    await flushUi();
+    expect(host.textContent).toContain("Direct auto-read (1): Architect (@build-architect)");
+
+    // Switch execution mode to confirm_plan
     const reviewBtn = Array.from(host.querySelectorAll("button")).find((btn) =>
       btn.textContent?.includes("Review plan first"),
     );
@@ -387,13 +465,28 @@ test("BuildSpacePage loads session, toggles mode, sends prompt, and bootstraps s
       ),
     ).toBe(true);
 
+    // IME composition Enter must not submit
     const textarea = host.querySelector<HTMLTextAreaElement>(
       'textarea[aria-label="Build prompt"]',
     )!;
     await act(async () => {
       setFormValue(textarea, "Add unit tests for revoked tokens");
     });
+    await act(async () => {
+      const imeEvent = new KeyboardEvent("keydown", {
+        key: "Enter",
+        bubbles: true,
+        cancelable: true,
+      });
+      Object.defineProperty(imeEvent, "isComposing", { value: true });
+      textarea.dispatchEvent(imeEvent);
+    });
+    await flushUi();
+    expect(
+      calls.some((call) => call.url === "/api/spaces/build/sessions/sess-1/messages"),
+    ).toBe(false);
 
+    // Explicit Send dispatches to assigned bots and renders status notice
     const sendBtn = Array.from(host.querySelectorAll("button")).find(
       (btn) => btn.textContent?.trim() === "Send",
     );
@@ -409,7 +502,30 @@ test("BuildSpacePage loads session, toggles mode, sends prompt, and bootstraps s
           call.body?.includes("Add unit tests for revoked tokens"),
       ),
     ).toBe(true);
+    expect(host.textContent).toContain("Dispatched directly to 1 project bot(s): Architect.");
 
+    // Save project instructions
+    const instrInput = host.querySelector<HTMLTextAreaElement>(
+      "#project-instructions-input",
+    )!;
+    await act(async () => {
+      setFormValue(instrInput, "Run cargo test after migrations.");
+    });
+    const saveProjBtn = Array.from(host.querySelectorAll("button")).find((btn) =>
+      btn.textContent?.includes("Save project"),
+    );
+    await act(async () => saveProjBtn!.click());
+    await flushUi();
+    expect(
+      calls.some(
+        (call) =>
+          call.url === "/api/spaces/build/repos/repo-1" &&
+          call.method === "PATCH" &&
+          call.body?.includes("Run cargo test after migrations."),
+      ),
+    ).toBe(true);
+
+    // Bootstrap starter team
     const bootstrapBtn = Array.from(host.querySelectorAll("button")).find(
       (btn) => btn.textContent?.includes("Create starter Build team"),
     );
@@ -424,7 +540,6 @@ test("BuildSpacePage loads session, toggles mode, sends prompt, and bootstraps s
           call.method === "POST",
       ),
     ).toBe(true);
-    expect(host.textContent).toContain("Architect");
   } finally {
     await act(async () => root.unmount());
     host.remove();

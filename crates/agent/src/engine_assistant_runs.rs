@@ -277,6 +277,7 @@ impl crate::engine::AgentEngine {
             selected_skills: Vec::new(),
             permission_policy: Default::default(),
             permission_task: None,
+            mission_id: None,
             oversight: None,
             recovery_attempt: 0,
         }
@@ -541,7 +542,10 @@ impl crate::engine::AgentEngine {
         let (completion_tx, result_rx) = oneshot::channel();
         let (permission_verified, mission_id) = match provenance {
             Some((verified, mission)) => (verified, mission),
-            None => (matches!(origin, AdmissionOrigin::DirectOperator), None),
+            None => (
+                matches!(origin, AdmissionOrigin::DirectOperator),
+                overrides.mission_id.clone(),
+            ),
         };
         let run_id = Uuid::new_v4().to_string();
         timing::scope(&run_id, "admission", async {
@@ -1101,8 +1105,10 @@ impl crate::engine::AgentEngine {
             None
         };
         let model = selected.as_ref().map_or(model, |plan| plan.model.as_str());
-        let thinking_level_override =
-            thinking_level_override.or_else(|| selected.as_ref().map(|plan| plan.effort.clone()));
+        let thinking_level_override = selected
+            .as_ref()
+            .map(|plan| plan.effort.clone())
+            .or(thinking_level_override);
         let setup = Stage::new("prepare", "setup");
         let provider = provider_override.unwrap_or_else(|| self.provider.clone());
         let identity = crate::tracing::ModelIdentity {

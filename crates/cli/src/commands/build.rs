@@ -17,6 +17,7 @@ const STATUSES: &[&str] = &[
     "blocked",
 ];
 const MODES: &[&str] = &["auto_run", "confirm_plan"];
+const DISPATCH_MODES: &[&str] = &["main_coordinator", "assigned_bots"];
 
 #[derive(clap::Args, Debug)]
 pub struct BuildArgs {
@@ -24,7 +25,7 @@ pub struct BuildArgs {
     pub action: BuildAction,
 }
 
-/// Inspect and update Space Build sessions and tracked repositories (`/spaces/build`).
+/// Inspect and update Space Build projects, sessions, and bot assignments (`/spaces/build`).
 #[derive(Subcommand, Debug)]
 pub enum BuildAction {
     /// List Build Sessions
@@ -32,21 +33,25 @@ pub enum BuildAction {
         #[arg(long, value_parser = clap::builder::PossibleValuesParser::new(STATUSES))]
         status: Option<String>,
         #[arg(long)]
+        repo: Option<String>,
+        #[arg(long)]
         json: bool,
     },
-    /// Get one Build Session with its tasks and team messages
+    /// Get one Build Session with its project, tasks, and team messages
     Get {
         id: String,
         #[arg(long)]
         json: bool,
     },
-    /// Update a Build Session's status, mode, title, or summary
+    /// Update a Build Session's status, mode, dispatch mode, title, or summary
     Update {
         id: String,
         #[arg(long, value_parser = clap::builder::PossibleValuesParser::new(STATUSES))]
         status: Option<String>,
         #[arg(long, value_parser = clap::builder::PossibleValuesParser::new(MODES))]
         mode: Option<String>,
+        #[arg(long, value_parser = clap::builder::PossibleValuesParser::new(DISPATCH_MODES))]
+        dispatch_mode: Option<String>,
         #[arg(long)]
         title: Option<String>,
         #[arg(long)]
@@ -54,7 +59,7 @@ pub enum BuildAction {
         #[arg(long)]
         json: bool,
     },
-    /// List tracked repositories in Space Build
+    /// List tracked Build projects, their default dispatch mode, and assigned bots
     Repos {
         #[arg(long)]
         json: bool,
@@ -64,11 +69,15 @@ pub enum BuildAction {
 pub async fn run(args: BuildArgs) -> Result<()> {
     let client = client()?;
     match args.action {
-        BuildAction::List { status, json } => {
-            let path = match status {
-                Some(status) => with_query("/api/spaces/build/sessions", &[("status", status)]),
-                None => "/api/spaces/build/sessions".to_owned(),
-            };
+        BuildAction::List { status, repo, json } => {
+            let mut params = Vec::new();
+            if let Some(status) = status {
+                params.push(("status", status));
+            }
+            if let Some(repo) = repo {
+                params.push(("repoId", repo));
+            }
+            let path = with_query("/api/spaces/build/sessions", &params);
             let data = client.get(&path).await?;
             if json {
                 return print_json(&data);
@@ -95,6 +104,7 @@ pub async fn run(args: BuildArgs) -> Result<()> {
             id,
             status,
             mode,
+            dispatch_mode,
             title,
             summary,
             json,
@@ -105,6 +115,9 @@ pub async fn run(args: BuildArgs) -> Result<()> {
             }
             if let Some(mode) = mode {
                 body.insert("mode".into(), Value::String(mode));
+            }
+            if let Some(dispatch_mode) = dispatch_mode {
+                body.insert("dispatchMode".into(), Value::String(dispatch_mode));
             }
             if let Some(title) = title {
                 body.insert("title".into(), Value::String(title));
@@ -133,15 +146,23 @@ pub async fn run(args: BuildArgs) -> Result<()> {
             }
             let items = data["items"].as_array().cloned().unwrap_or_default();
             if items.is_empty() {
-                println!("{} No tracked Build repositories.", "i".yellow());
+                println!("{} No tracked Build projects.", "i".yellow());
                 return Ok(());
             }
             for repo in &items {
+                let bots = repo["assignments"]
+                    .as_array()
+                    .map(|list| list.len())
+                    .unwrap_or(0);
                 println!(
-                    "  {} {} {}",
+                    "  {} {} {} [{}] ({bots} bots) {}",
                     repo["name"].as_str().unwrap_or("-").bold(),
                     repo["path"].as_str().unwrap_or("-").dimmed(),
                     repo["defaultBranch"].as_str().unwrap_or("main").cyan(),
+                    repo["defaultDispatchMode"]
+                        .as_str()
+                        .unwrap_or("main_coordinator"),
+                    repo["id"].as_str().unwrap_or("-").dimmed(),
                 );
             }
         }

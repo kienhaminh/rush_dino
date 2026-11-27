@@ -173,6 +173,7 @@ impl ServerServices {
         let servers_bg = config.mcp_servers.clone();
 
         let spaces_dir = config.data_dir.join("spaces");
+        rushdino_space::sync_bundled_space_packages(&spaces_dir)?;
         let mut all_spaces = spaces;
         for pkg in rushdino_space::load_packages_from_dir(&spaces_dir)? {
             if all_spaces.iter().all(|existing| existing.id() != pkg.id()) {
