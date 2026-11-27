@@ -21,7 +21,9 @@ import {
   groupSkills,
   matchesQuery,
   recordHistory,
+  recordLearnedBy,
   recordState,
+  sortRecords,
   splitPins,
   usageLevel,
 } from "./brain-model";
@@ -154,7 +156,7 @@ test("shows live records, keeps retired ones apart and hides dropped ones", () =
   const ids = (list: DerivedRecord[]) => list.map((item) => item.id);
   expect(
     ids(filterRecords(records, { kind: "all", status: "live", query: "" })),
-  ).toEqual(["new", "old", "rule"]);
+  ).toEqual(["old", "new", "rule"]);
   expect(
     ids(
       filterRecords(records, { kind: "guidance", status: "live", query: "" }),
@@ -173,6 +175,50 @@ test("shows live records, keeps retired ones apart and hides dropped ones", () =
     memory: 2,
     guidance: 1,
   });
+});
+
+test("sorts by usage with missing effects last, or by most recently updated", () => {
+  const used = (opportunities: number) => ({
+    opportunities,
+    complied: 0,
+    harmed: 0,
+    flagged: 0,
+    verdict: "measured",
+  });
+  const records = [
+    record({ id: "unmeasured", updatedAt: "2026-11-05T00:00:00Z" }),
+    record({
+      id: "older-tie",
+      effect: used(6),
+      updatedAt: "2026-11-02T00:00:00Z",
+    }),
+    record({ id: "most-used", effect: used(12) }),
+    record({
+      id: "newer-tie",
+      effect: used(6),
+      updatedAt: "2026-11-04T00:00:00Z",
+    }),
+    record({
+      id: "unused",
+      effect: used(0),
+      updatedAt: "2026-11-03T00:00:00Z",
+    }),
+  ];
+
+  expect(sortRecords(records, "used").map((item) => item.id)).toEqual([
+    "most-used",
+    "newer-tie",
+    "older-tie",
+    "unused",
+    "unmeasured",
+  ]);
+  expect(sortRecords(records, "recent").map((item) => item.id)).toEqual([
+    "unmeasured",
+    "newer-tie",
+    "unused",
+    "older-tie",
+    "most-used",
+  ]);
 });
 
 test("filters the changelog by kind, actor and text", () => {
@@ -222,6 +268,29 @@ test("lists a record's history oldest first", () => {
     change({ id: "early", recordId: "r1", at: "2026-11-19T00:00:00Z" }),
   ]);
   expect(history.map((item) => item.id)).toEqual(["early", "late"]);
+});
+
+test("attributes a record to its earliest addition, earliest change, or Dreamer", () => {
+  const olderEdit = change({
+    recordId: "r1",
+    at: "2026-11-18T00:00:00Z",
+    action: "edited",
+    actor: "operator",
+  });
+  const newerEdit = change({
+    recordId: "r1",
+    at: "2026-11-19T00:00:00Z",
+    action: "edited",
+    actor: "dreamer",
+  });
+  const firstAdd = change({ recordId: "r1", actor: "main" });
+  const laterAdd = change({ recordId: "r1", at: "2026-11-21T00:00:00Z" });
+
+  expect(
+    recordLearnedBy("r1", [laterAdd, newerEdit, firstAdd, olderEdit]),
+  ).toBe("main");
+  expect(recordLearnedBy("r1", [newerEdit, olderEdit])).toBe("operator");
+  expect(recordLearnedBy("r2", [firstAdd])).toBe("dreamer");
 });
 
 test("grades usage into five bars", () => {

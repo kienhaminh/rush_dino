@@ -103,6 +103,7 @@ export function matchesQuery(
 export type RecordKind = "memory" | "guidance";
 export type KindFilter = "all" | RecordKind | "notes";
 export type StatusFilter = "live" | "retired";
+export type RecordOrder = "recent" | "used";
 
 /**
  * What a record's status means on Brain: `live` is in use (or Guidance held
@@ -121,11 +122,24 @@ export function filterRecords(
     kind,
     status,
     query,
-  }: { kind: KindFilter; status: StatusFilter; query: string },
+    actor = "all",
+    changes = [],
+  }: {
+    kind: KindFilter;
+    status: StatusFilter;
+    query: string;
+    actor?: ActorFilter;
+    changes?: BrainChange[];
+  },
 ) {
+  if (kind === "notes") return [];
   return records
     .filter((record) => recordState(record.status) === status)
     .filter((record) => kind === "all" || record.kind === kind)
+    .filter(
+      (record) =>
+        actor === "all" || recordLearnedBy(record.id, changes) === actor,
+    )
     .filter((record) =>
       matchesQuery(
         query,
@@ -136,8 +150,28 @@ export function filterRecords(
         record.issue,
         ...record.qualifiers,
       ),
-    )
-    .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+    );
+}
+
+export function sortRecords(records: DerivedRecord[], order: RecordOrder) {
+  return [...records].sort((left, right) => {
+    if (order === "used") {
+      const leftUses = left.effect?.opportunities ?? -Infinity;
+      const rightUses = right.effect?.opportunities ?? -Infinity;
+      if (leftUses !== rightUses) return rightUses - leftUses;
+    }
+    return right.updatedAt.localeCompare(left.updatedAt);
+  });
+}
+
+export function showsNotes(
+  kind: KindFilter,
+  status: StatusFilter,
+  actor: ActorFilter,
+) {
+  return (
+    status === "live" && actor === "all" && (kind === "all" || kind === "notes")
+  );
 }
 
 export function countKinds(records: DerivedRecord[], status: StatusFilter) {
@@ -276,6 +310,18 @@ export function recordHistory(recordId: string, changes: BrainChange[]) {
   return changes
     .filter((change) => change.recordId === recordId)
     .sort((left, right) => left.at.localeCompare(right.at));
+}
+
+export function recordLearnedBy(
+  recordId: string,
+  changes: BrainChange[],
+): string {
+  const history = recordHistory(recordId, changes);
+  return (
+    history.find((change) => change.action === "added")?.actor ??
+    history[0]?.actor ??
+    "dreamer"
+  );
 }
 
 export const undoReasons: { value: UndoReason; label: string }[] = [
