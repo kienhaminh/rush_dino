@@ -36,11 +36,13 @@ export function BuildGitSections({
   loading,
   branch,
   base,
+  onOpenDiff,
 }: {
   status?: BuildGitStatus;
   loading: boolean;
   branch?: string | null;
   base: string;
+  onOpenDiff?: (path: string) => void;
 }) {
   const prStatus = status?.pullRequest;
   const pr = prStatus?.state === "found" ? prStatus.pr : undefined;
@@ -92,7 +94,11 @@ export function BuildGitSections({
           <ReviewsSection reviews={pr.reviews} />
         </>
       ) : null}
-      <ChangesSection changes={status?.changes} loading={loading} />
+      <ChangesSection
+        changes={status?.changes}
+        loading={loading}
+        onOpenDiff={onOpenDiff}
+      />
     </>
   );
 }
@@ -362,43 +368,80 @@ function Initial({ name }: { name: string }) {
 function ChangesSection({
   changes,
   loading,
+  onOpenDiff,
 }: {
   changes?: BuildChangesStatus;
   loading: boolean;
+  onOpenDiff?: (path: string) => void;
 }) {
   const ready = changes?.state === "ready" ? changes : undefined;
   let body: ReactNode;
   if (ready && ready.files.length > 0) {
     body = (
       <>
-        {ready.files.map((file) => (
-          <Row key={file.path}>
-            <FileText
-              className="size-4 shrink-0 text-icon"
-              aria-hidden="true"
-            />
-            <RowText
-              title={file.path.split("/").pop() || file.path}
-              titleHint={file.path}
-              titleClassName="font-mono text-xs"
-            />
-            <span className="ml-auto shrink-0 text-xs tabular-nums">
-              {file.added === null ? (
-                <span className="text-subtle-foreground">binary</span>
-              ) : (
-                <>
-                  {file.added ? (
-                    <span className="text-success">+{file.added}</span>
-                  ) : null}
-                  {file.added && file.deleted ? " " : null}
-                  {file.deleted ? (
-                    <span className="text-destructive">−{file.deleted}</span>
-                  ) : null}
-                </>
-              )}
-            </span>
-          </Row>
-        ))}
+        {ready.files.map((file) =>
+          onOpenDiff ? (
+            <button
+              key={file.path}
+              type="button"
+              onClick={() => onOpenDiff(file.path)}
+              aria-label={`Open the diff of ${file.path}`}
+              className="flex min-h-[38px] w-full items-center gap-2.5 px-3 py-1.5 text-left text-sm hover:bg-item"
+            >
+              <FileText
+                className="size-4 shrink-0 text-icon"
+                aria-hidden="true"
+              />
+              <RowText
+                title={file.path.split("/").pop() || file.path}
+                titleHint={file.path}
+                titleClassName="font-mono text-xs"
+              />
+              <span className="ml-auto shrink-0 text-xs tabular-nums">
+                {file.added === null ? (
+                  <span className="text-subtle-foreground">binary</span>
+                ) : (
+                  <>
+                    {file.added ? (
+                      <span className="text-success">+{file.added}</span>
+                    ) : null}
+                    {file.added && file.deleted ? " " : null}
+                    {file.deleted ? (
+                      <span className="text-destructive">−{file.deleted}</span>
+                    ) : null}
+                  </>
+                )}
+              </span>
+            </button>
+          ) : (
+            <Row key={file.path}>
+              <FileText
+                className="size-4 shrink-0 text-icon"
+                aria-hidden="true"
+              />
+              <RowText
+                title={file.path.split("/").pop() || file.path}
+                titleHint={file.path}
+                titleClassName="font-mono text-xs"
+              />
+              <span className="ml-auto shrink-0 text-xs tabular-nums">
+                {file.added === null ? (
+                  <span className="text-subtle-foreground">binary</span>
+                ) : (
+                  <>
+                    {file.added ? (
+                      <span className="text-success">+{file.added}</span>
+                    ) : null}
+                    {file.added && file.deleted ? " " : null}
+                    {file.deleted ? (
+                      <span className="text-destructive">−{file.deleted}</span>
+                    ) : null}
+                  </>
+                )}
+              </span>
+            </Row>
+          ),
+        )}
         {ready.totalFiles > ready.files.length ? (
           <Row>
             <span className="text-muted-foreground">

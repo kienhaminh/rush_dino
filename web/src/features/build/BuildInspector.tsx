@@ -45,12 +45,15 @@ export function BuildInspector({
   tasks,
   teamMessages,
   agentsById,
+  onOpenDiff,
   children,
 }: {
   session?: BuildSession;
   tasks: BotTask[];
   teamMessages: BuildAgentMessage[];
   agentsById: ReadonlyMap<string, Agent>;
+  /** Opens one changed file's diff in the side panel. */
+  onOpenDiff?: (path: string) => void;
   /** The project's settings and bots. */
   children?: ReactNode;
 }) {
@@ -93,6 +96,7 @@ export function BuildInspector({
           loading={gitQuery.isPending}
           branch={session.branchName}
           base={session.baseBranch}
+          onOpenDiff={onOpenDiff}
         />
       ) : null}
 

@@ -808,6 +808,58 @@ pub async fn get_session_git(
     Ok(Json(status))
 }
 
+#[derive(Debug, Deserialize)]
+pub struct ProjectPathQuery {
+    path: String,
+}
+
+/// The project's files for the side panel's Files and Docs views.
+pub async fn get_session_tree(
+    AxumPath(id): AxumPath<String>,
+    State(state): State<AppState>,
+) -> Result<Json<crate::build_project_files::FileTree>> {
+    require_build_enabled(&state)?;
+    let session = load_session_row(&state, &id).await?;
+    Ok(Json(
+        crate::build_project_files::list_files(Path::new(&session.repo_path)).await?,
+    ))
+}
+
+/// One file of the project, for the side panel's file viewer.
+pub async fn get_session_file(
+    AxumPath(id): AxumPath<String>,
+    Query(query): Query<ProjectPathQuery>,
+    State(state): State<AppState>,
+) -> Result<Json<crate::build_project_files::FileContent>> {
+    require_build_enabled(&state)?;
+    let session = load_session_row(&state, &id).await?;
+    Ok(Json(
+        crate::build_project_files::read_file(Path::new(&session.repo_path), &query.path).await?,
+    ))
+}
+
+/// One file's diff on the session branch, for the side panel's diff view.
+pub async fn get_session_diff(
+    AxumPath(id): AxumPath<String>,
+    Query(query): Query<ProjectPathQuery>,
+    State(state): State<AppState>,
+) -> Result<Json<crate::build_project_files::FileDiff>> {
+    require_build_enabled(&state)?;
+    let session = load_session_row(&state, &id).await?;
+    let branch = session.branch_name.as_deref().ok_or_else(|| {
+        AppError::Validation("this session has no branch to compare".into())
+    })?;
+    Ok(Json(
+        crate::build_project_files::file_diff(
+            Path::new(&session.repo_path),
+            &session.base_branch,
+            branch,
+            &query.path,
+        )
+        .await?,
+    ))
+}
+
 pub async fn update_session(
     AxumPath(id): AxumPath<String>,
     State(state): State<AppState>,

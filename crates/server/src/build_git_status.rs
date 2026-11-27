@@ -12,6 +12,8 @@ use crate::build_project_source::parse_github_url;
 
 /// How long one `git` or `gh` command may take before it is stopped.
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(15);
+/// The most `git diff --numstat` output read; a branch changing more files is cut there.
+const MAX_NUMSTAT_BYTES: usize = 4 * 1024 * 1024;
 /// The most changed files listed; `totalFiles` still counts every file.
 const MAX_FILES: usize = 200;
 
@@ -152,7 +154,7 @@ pub async fn read(repo: &Path, base: &str, branch: Option<&str>) -> GitStatus {
 
 /// `git -C <repo>` with the repository's own hooks, fsmonitor and lazy fetches turned off: a
 /// project folder is writable to its session's turns, so its `.git` may hold code a bot planted.
-fn git(repo: &Path) -> tokio::process::Command {
+pub(crate) fn git(repo: &Path) -> tokio::process::Command {
     let mut command = tokio::process::Command::new("git");
     command
         .env("GIT_TERMINAL_PROMPT", "0")
@@ -170,6 +172,12 @@ fn git(repo: &Path) -> tokio::process::Command {
             "core.hooksPath=/dev/null",
             "-c",
             "core.fsmonitor=false",
+            // A diff that shows a submodule's log or content runs git inside the submodule,
+            // whose own config can name an external diff command.
+            "-c",
+            "diff.submodule=short",
+            "-c",
+            "submodule.recurse=false",
         ])
         .arg("-C")
         .arg(repo)
@@ -178,12 +186,51 @@ fn git(repo: &Path) -> tokio::process::Command {
     command
 }
 
-enum RunError {
+pub(crate) enum RunError {
     Missing,
     Failed(String),
 }
 
-async fn run(mut command: tokio::process::Command) -> Result<Output, RunError> {
+/// Runs `command` and keeps at most `max` bytes of its output; past that git is stopped and the
+/// output comes back cut (`true`). Its error text is dropped, so a bot cannot flood memory there.
+pub(crate) async fn run_capped(
+    mut command: tokio::process::Command,
+    max: usize,
+) -> Result<(Vec<u8>, bool), RunError> {
+    use tokio::io::AsyncReadExt;
+    command.stdout(Stdio::piped()).stderr(Stdio::null());
+    let mut child = command.spawn().map_err(|err| match err.kind() {
+        std::io::ErrorKind::NotFound => RunError::Missing,
+        _ => RunError::Failed(err.to_string()),
+    })?;
+    let mut stdout = child.stdout.take().expect("stdout is piped");
+    let work = async {
+        let mut bytes = Vec::new();
+        (&mut stdout)
+            .take(max as u64 + 1)
+            .read_to_end(&mut bytes)
+            .await?;
+        if bytes.len() > max {
+            bytes.truncate(max);
+            child.start_kill()?;
+            child.wait().await?;
+            return Ok((bytes, true));
+        }
+        let status = child.wait().await?;
+        if status.success() {
+            Ok((bytes, false))
+        } else {
+            Err(std::io::Error::other(format!("git exited with {status}")))
+        }
+    };
+    match tokio::time::timeout(COMMAND_TIMEOUT, work).await {
+        Err(_) => Err(RunError::Failed("timed out".into())),
+        Ok(Err(err)) => Err(RunError::Failed(err.to_string())),
+        Ok(Ok(result)) => Ok(result),
+    }
+}
+
+pub(crate) async fn run(mut command: tokio::process::Command) -> Result<Output, RunError> {
     match tokio::time::timeout(COMMAND_TIMEOUT, command.output()).await {
         Err(_) => Err(RunError::Failed("timed out".into())),
         Ok(Err(err)) if err.kind() == std::io::ErrorKind::NotFound => Err(RunError::Missing),
@@ -203,6 +250,7 @@ async fn read_changes(repo: &Path, base: &str, branch: &str) -> ChangesStatus {
             "--numstat",
             "-z",
             "--no-renames",
+            "--submodule=short",
             "--no-ext-diff",
             "--no-textconv",
             "--no-color",
@@ -210,9 +258,14 @@ async fn read_changes(repo: &Path, base: &str, branch: &str) -> ChangesStatus {
         ])
         .arg(format!("{base}...{branch}"))
         .arg("--");
-    match run(command).await {
-        Ok(output) => {
-            let mut files = parse_numstat(&String::from_utf8_lossy(&output.stdout));
+    match run_capped(command, MAX_NUMSTAT_BYTES).await {
+        Ok((stdout, cut)) => {
+            let mut text = String::from_utf8_lossy(&stdout).into_owned();
+            if cut {
+                // Drop the record the cut went through.
+                text.truncate(text.rfind('\0').map_or(0, |end| end + 1));
+            }
+            let mut files = parse_numstat(&text);
             let total_files = files.len();
             files.truncate(MAX_FILES);
             ChangesStatus::Ready { files, total_files }

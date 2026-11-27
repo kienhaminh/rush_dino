@@ -316,6 +316,17 @@ test("BuildSpacePage renames the project and guards IME Enter when sending to Ma
       });
     }
 
+    if (
+      url ===
+      "/api/spaces/build/sessions/sess-1/diff?path=crates%2Fserver%2Fsrc%2Froutes%2Fauth.rs"
+    ) {
+      return Response.json({
+        path: "crates/server/src/routes/auth.rs",
+        patch: "@@ -1,1 +1,1 @@\n-old check\n+token check\n",
+        truncated: false,
+      });
+    }
+
     if (url === "/api/spaces/build/sessions/sess-1/git") {
       return Response.json({
         changes: {
@@ -537,6 +548,24 @@ test("BuildSpacePage renames the project and guards IME Enter when sending to Ma
         'a[href="https://github.com/example/rushdino/pull/491"]',
       )?.textContent,
     ).toBe("GitHub ↗");
+    // A changed file opens its diff in the side panel; Back returns to the overview.
+    const openDiff = host.querySelector<HTMLButtonElement>(
+      'button[aria-label="Open the diff of crates/server/src/routes/auth.rs"]',
+    )!;
+    await act(async () => openDiff.click());
+    await waitForText(host, "token check");
+    expect(
+      host.querySelector(
+        'table[aria-label="Diff of crates/server/src/routes/auth.rs"]',
+      )?.textContent,
+    ).toContain("old check");
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>('button[aria-label="Back"]')!
+        .click(),
+    );
+    await waitForText(host, "Ready to merge");
+
     // Session Tasks shows the task counts by board status.
     const counts = host.querySelector('dl[aria-label="Task counts"]')!;
     const inProgress = Array.from(counts.querySelectorAll("dt")).find(

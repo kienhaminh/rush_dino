@@ -187,4 +187,35 @@ async fn the_inspector_reads_the_session_branch_changes_from_git() {
         status["pullRequest"],
         json!({ "state": "unavailable", "reason": "no_github_remote" })
     );
+
+    // The side panel lists files with `.gitignore` honoured, reads one and shows its diff.
+    std::fs::write(repo.join(".gitignore"), "build/\n").unwrap();
+    std::fs::create_dir_all(repo.join("build")).unwrap();
+    std::fs::write(repo.join("build/out.js"), "x").unwrap();
+    let tree = api
+        .get(&format!("/api/spaces/build/sessions/{id}/tree"))
+        .await;
+    assert_eq!(tree["source"], "git", "{tree}");
+    assert_eq!(tree["files"], json!([".gitignore", "a.txt", "draft.txt"]));
+    let file = api
+        .get(&format!("/api/spaces/build/sessions/{id}/file?path=a.txt"))
+        .await;
+    assert_eq!(file["content"], "one\n2\nthree\n");
+    let diff = api
+        .get(&format!("/api/spaces/build/sessions/{id}/diff?path=a.txt"))
+        .await;
+    assert!(
+        diff["patch"].as_str().unwrap().contains("-two\n+2\n+three"),
+        "{diff}"
+    );
+    for refused in ["../escape", ".git/config", "%2Fetc%2Fpasswd"] {
+        let (status, body) = api
+            .call(
+                Method::GET,
+                &format!("/api/spaces/build/sessions/{id}/file?path={refused}"),
+                None,
+            )
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}: {body}");
+    }
 }

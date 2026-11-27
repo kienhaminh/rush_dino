@@ -1,0 +1,330 @@
+import { useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { ChevronRight, FileText, Folder } from "lucide-react";
+import { cn } from "cn";
+import { Input } from "@/components/ui/input";
+import { MarkdownContent } from "@/features/chat/MarkdownContent";
+import { buildApi, buildKeys, type BuildFileTree } from "./api";
+import {
+  buildTree,
+  docFiles,
+  isMarkdown,
+  parsePatch,
+  sizeText,
+  type TreeNode,
+} from "./buildFiles";
+
+function Note({ children }: { children: React.ReactNode }) {
+  return <p className="px-1 py-2 text-sm text-muted-foreground">{children}</p>;
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : "Could not read the project.";
+}
+
+/** The project's file tree, folders collapsed until opened; a filter narrows it to matches. */
+export function FileTreeView({
+  tree,
+  onOpen,
+}: {
+  tree: BuildFileTree;
+  onOpen: (path: string) => void;
+}) {
+  const [filter, setFilter] = useState("");
+  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+  const query = filter.trim().toLowerCase();
+  const nodes = useMemo(
+    () =>
+      buildTree(
+        query
+          ? tree.files.filter((f) => f.toLowerCase().includes(query))
+          : tree.files,
+      ),
+    [tree.files, query],
+  );
+  const toggle = (path: string) =>
+    setOpen((prev) => {
+      const next = new Set(prev);
+      if (next.has(path)) next.delete(path);
+      else next.add(path);
+      return next;
+    });
+
+  return (
+    <div className="flex flex-col gap-2">
+      <Input
+        aria-label="Filter files"
+        placeholder="Filter files"
+        value={filter}
+        onChange={(event) => setFilter(event.target.value)}
+      />
+      {nodes.length === 0 ? (
+        <Note>
+          {query ? "No file matches." : "The project folder is empty."}
+        </Note>
+      ) : (
+        <ul role="tree" aria-label="Project files" className="flex flex-col">
+          {nodes.map((node) => (
+            <TreeItem
+              key={node.path}
+              node={node}
+              isOpen={(path) => Boolean(query) || open.has(path)}
+              onToggle={toggle}
+              onOpen={onOpen}
+            />
+          ))}
+        </ul>
+      )}
+      {tree.truncated ? (
+        <Note>
+          Only the first {tree.files.length.toLocaleString()} files are listed.
+        </Note>
+      ) : null}
+    </div>
+  );
+}
+
+function TreeItem({
+  node,
+  isOpen,
+  onToggle,
+  onOpen,
+}: {
+  node: TreeNode;
+  isOpen: (path: string) => boolean;
+  onToggle: (path: string) => void;
+  onOpen: (path: string) => void;
+}) {
+  const folder = Boolean(node.children);
+  const expanded = folder && isOpen(node.path);
+  return (
+    <li role="treeitem" aria-expanded={folder ? expanded : undefined}>
+      <button
+        type="button"
+        onClick={() => (folder ? onToggle(node.path) : onOpen(node.path))}
+        className="flex h-7 w-full items-center gap-1.5 rounded-md pr-2 pl-1 text-left text-sm text-foreground hover:bg-item"
+        title={node.path}
+      >
+        {folder ? (
+          <ChevronRight
+            className={cn(
+              "size-3.5 shrink-0 text-icon",
+              expanded && "rotate-90",
+            )}
+            aria-hidden="true"
+          />
+        ) : (
+          <span className="size-3.5 shrink-0" aria-hidden="true" />
+        )}
+        {folder ? (
+          <Folder className="size-4 shrink-0 text-icon" aria-hidden="true" />
+        ) : (
+          <FileText className="size-4 shrink-0 text-icon" aria-hidden="true" />
+        )}
+        <span className="truncate">{node.name}</span>
+      </button>
+      {expanded ? (
+        <ul role="group" className="flex flex-col pl-3.5">
+          {node.children!.map((child) => (
+            <TreeItem
+              key={child.path}
+              node={child}
+              isOpen={isOpen}
+              onToggle={onToggle}
+              onOpen={onOpen}
+            />
+          ))}
+        </ul>
+      ) : null}
+    </li>
+  );
+}
+
+/** The project's Markdown files, each opening rendered. */
+export function DocsListView({
+  tree,
+  onOpen,
+}: {
+  tree: BuildFileTree;
+  onOpen: (path: string) => void;
+}) {
+  const docs = useMemo(() => docFiles(tree.files), [tree.files]);
+  if (docs.length === 0)
+    return <Note>This project has no Markdown files.</Note>;
+  return (
+    <ul aria-label="Project docs" className="flex flex-col">
+      {docs.map((path) => {
+        const slash = path.lastIndexOf("/");
+        return (
+          <li key={path}>
+            <button
+              type="button"
+              onClick={() => onOpen(path)}
+              className="flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left hover:bg-item"
+            >
+              <FileText
+                className="size-4 shrink-0 text-icon"
+                aria-hidden="true"
+              />
+              <span className="flex min-w-0 flex-col">
+                <span className="truncate text-sm text-foreground">
+                  {path.slice(slash + 1)}
+                </span>
+                {slash > 0 ? (
+                  <span className="truncate font-mono text-xs text-subtle-foreground">
+                    {path.slice(0, slash)}
+                  </span>
+                ) : null}
+              </span>
+            </button>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/** One project file: rendered Markdown when `rendered`, otherwise numbered source lines. */
+export function FileViewer({
+  sessionId,
+  path,
+  rendered,
+}: {
+  sessionId: string;
+  path: string;
+  rendered: boolean;
+}) {
+  const query = useQuery({
+    queryKey: buildKeys.file(sessionId, path),
+    queryFn: () => buildApi.getFile(sessionId, path),
+  });
+  if (query.isPending) return <Note>Reading the file…</Note>;
+  if (query.isError) return <Note>{errorText(query.error)}</Note>;
+  const file = query.data;
+  if (file.binary || file.content === null)
+    return (
+      <Note>Binary file, {sizeText(file.size)}. It is not shown here.</Note>
+    );
+  return (
+    <div className="flex flex-col gap-2">
+      {file.truncated ? (
+        <Note>
+          Showing the first {sizeText(file.content.length)} of{" "}
+          {sizeText(file.size)}.
+        </Note>
+      ) : null}
+      {rendered && isMarkdown(path) ? (
+        <MarkdownContent content={file.content} className="px-1 text-sm" />
+      ) : (
+        <CodeLines text={file.content} />
+      )}
+    </div>
+  );
+}
+
+function CodeLines({ text }: { text: string }) {
+  const lines = text.endsWith("\n")
+    ? text.slice(0, -1).split("\n")
+    : text.split("\n");
+  return (
+    <div className="overflow-x-auto rounded-lg ring-1 ring-hair">
+      <table className="w-max min-w-full border-collapse font-mono text-xs leading-5">
+        <tbody>
+          {lines.map((line, index) => (
+            <tr key={index}>
+              <td className="sticky left-0 bg-background px-2 text-right align-top text-subtle-foreground select-none tabular-nums">
+                {index + 1}
+              </td>
+              <td className="pr-3 pl-2 whitespace-pre text-foreground">
+                {line || " "}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** One file's diff on the session branch against its base. */
+export function DiffViewer({
+  sessionId,
+  path,
+}: {
+  sessionId: string;
+  path: string;
+}) {
+  const query = useQuery({
+    queryKey: buildKeys.diff(sessionId, path),
+    queryFn: () => buildApi.getDiff(sessionId, path),
+  });
+  const lines = useMemo(
+    () => (query.data ? parsePatch(query.data.patch) : []),
+    [query.data],
+  );
+  if (query.isPending) return <Note>Reading the diff…</Note>;
+  if (query.isError) return <Note>{errorText(query.error)}</Note>;
+  if (lines.length === 0)
+    return (
+      <Note>
+        {query.data.patch.includes("Binary files")
+          ? "Binary file changed."
+          : "The branch does not change this file."}
+      </Note>
+    );
+  return (
+    <div className="flex flex-col gap-2">
+      {query.data.truncated ? <Note>The diff is cut at 512 KB.</Note> : null}
+      <div className="overflow-x-auto rounded-lg ring-1 ring-hair">
+        <table
+          aria-label={`Diff of ${path}`}
+          className="w-max min-w-full border-collapse font-mono text-xs leading-5"
+        >
+          <tbody>
+            {lines.map((line, index) =>
+              line.kind === "hunk" ? (
+                <tr key={index} className="bg-item text-subtle-foreground">
+                  <td colSpan={3} className="px-2 whitespace-pre">
+                    {line.text}
+                  </td>
+                </tr>
+              ) : (
+                <tr
+                  key={index}
+                  className={cn(
+                    line.kind === "add" && "bg-success-surface",
+                    line.kind === "del" && "bg-danger-surface",
+                  )}
+                >
+                  <td className="w-8 px-1.5 text-right text-subtle-foreground select-none tabular-nums">
+                    {line.oldLine ?? ""}
+                  </td>
+                  <td className="w-8 px-1.5 text-right text-subtle-foreground select-none tabular-nums">
+                    {line.newLine ?? ""}
+                  </td>
+                  <td className="pr-3 pl-1 whitespace-pre text-foreground">
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        "inline-block w-3 select-none",
+                        line.kind === "add" && "text-success",
+                        line.kind === "del" && "text-destructive",
+                      )}
+                    >
+                      {line.kind === "add"
+                        ? "+"
+                        : line.kind === "del"
+                          ? "−"
+                          : " "}
+                    </span>
+                    {line.text || " "}
+                  </td>
+                </tr>
+              ),
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}

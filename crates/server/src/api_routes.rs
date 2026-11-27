@@ -419,6 +419,15 @@ api_routes! {
     "/api/spaces/build/sessions/:id/git" {
         GET routes::build_space::get_session_git => "Read a Build Session branch's changes, pull request, checks and reviews",
     }
+    "/api/spaces/build/sessions/:id/tree" {
+        GET routes::build_space::get_session_tree => "List a Build Session project's files",
+    }
+    "/api/spaces/build/sessions/:id/file" {
+        GET routes::build_space::get_session_file => "Read one file of a Build Session project",
+    }
+    "/api/spaces/build/sessions/:id/diff" {
+        GET routes::build_space::get_session_diff => "Read one file's diff on a Build Session branch",
+    }
     "/api/spaces/build/sessions/:id/messages" {
         POST routes::build_space::send_session_message => "Send or steer an operator prompt inside a Build Session",
     }

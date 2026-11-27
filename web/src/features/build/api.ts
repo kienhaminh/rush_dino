@@ -137,6 +137,29 @@ export interface BuildGitStatus {
   pullRequest: BuildPullRequestStatus;
 }
 
+/** The project's files (`GET /api/spaces/build/sessions/:id/tree`). */
+export interface BuildFileTree {
+  /** `/`-separated paths relative to the project folder, sorted. */
+  files: string[];
+  truncated: boolean;
+  /** `git` when `.gitignore` was honoured, `folder` when the folder was walked. */
+  source: "git" | "folder";
+}
+
+export interface BuildFileContent {
+  path: string;
+  size: number;
+  binary: boolean;
+  truncated: boolean;
+  content: string | null;
+}
+
+export interface BuildFileDiff {
+  path: string;
+  patch: string;
+  truncated: boolean;
+}
+
 /** A local folder (`path`), or a GitHub repository (`url`) cloned into `cloneInto`. */
 export interface CreateBuildRepoInput {
   path?: string;
@@ -196,6 +219,11 @@ export const buildKeys = {
   session: (id: string) => ["spaces", "build", "session", id] as const,
   /** Not under `session(id)`, so a chat refetch does not rerun `git` and `gh`. */
   sessionGit: (id: string) => ["spaces", "build", "git", id] as const,
+  tree: (id: string) => ["spaces", "build", "tree", id] as const,
+  file: (id: string, path: string) =>
+    ["spaces", "build", "file", id, path] as const,
+  diff: (id: string, path: string) =>
+    ["spaces", "build", "diff", id, path] as const,
   conversation: (conversationId: string) =>
     ["conversations", conversationId, "updates"] as const,
 };
@@ -253,6 +281,20 @@ export const buildApi = {
 
   getSessionGit(id: string): Promise<BuildGitStatus> {
     return request(`/api/spaces/build/sessions/${segment(id)}/git`);
+  },
+
+  getTree(id: string): Promise<BuildFileTree> {
+    return request(`/api/spaces/build/sessions/${segment(id)}/tree`);
+  },
+
+  getFile(id: string, path: string): Promise<BuildFileContent> {
+    const query = new URLSearchParams({ path });
+    return request(`/api/spaces/build/sessions/${segment(id)}/file?${query}`);
+  },
+
+  getDiff(id: string, path: string): Promise<BuildFileDiff> {
+    const query = new URLSearchParams({ path });
+    return request(`/api/spaces/build/sessions/${segment(id)}/diff?${query}`);
   },
 
   updateSession(

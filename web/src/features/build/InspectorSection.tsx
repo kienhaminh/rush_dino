@@ -19,7 +19,7 @@ export function InspectorSection({
         <h3 className="min-w-0 flex-1 truncate">{label}</h3>
         {action}
       </div>
-      <div className="flex flex-col rounded-lg bg-background ring-1 ring-hair [&>*+*]:border-t [&>*+*]:border-border">
+      <div className="flex flex-col overflow-hidden rounded-lg bg-background ring-1 ring-hair [&>*+*]:border-t [&>*+*]:border-border">
         {children}
       </div>
     </section>

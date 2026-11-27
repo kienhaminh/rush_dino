@@ -2,9 +2,11 @@ import {
   useEffect,
   useMemo,
   useState,
+  type CSSProperties,
   type KeyboardEvent,
   type ReactNode,
 } from "react";
+import { cn } from "cn";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FolderGit2, GitBranch, Users, Wrench } from "lucide-react";
 import { Link, useNavigate, useParams } from "react-router-dom";
@@ -34,6 +36,8 @@ import {
   type UpdateBuildRepoInput,
 } from "./api";
 import { BuildInspector } from "./BuildInspector";
+import { BuildSidePanel, type SidePanelViewer } from "./BuildSidePanel";
+import { useSidePanelLayout } from "./useSidePanelLayout";
 import { BuildMissionFeed, type TimelineEntry } from "./BuildMissionFeed";
 import {
   sessionTitleFromPrompt,
@@ -203,6 +207,11 @@ function BuildWorkspace({
   const compact = useIsMobile(1024);
   const [sessionsOpen, setSessionsOpen] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
+  const sidePanel = useSidePanelLayout();
+  const [viewer, setViewer] = useState<{
+    sessionId?: string;
+    view: SidePanelViewer;
+  } | null>(null);
 
   const [selectedProjectId, setSelectedProjectId] = useState<string | "all">(
     "all",
@@ -508,8 +517,19 @@ function BuildWorkspace({
     />
   );
 
+  const openViewer = (view: SidePanelViewer | null) => {
+    setViewer(view ? { sessionId: activeSession?.id, view } : null);
+    if (view) {
+      if (compact) setInspectorOpen(true);
+      else sidePanel.setOpen(true);
+    }
+  };
+  const activeViewer =
+    viewer && viewer.sessionId === activeSession?.id ? viewer.view : null;
+
   const inspector = (
     <BuildInspector
+      onOpenDiff={(path) => openViewer({ kind: "diff", path })}
       session={activeSession}
       tasks={sessionDetailQuery.data?.tasks ?? []}
       teamMessages={sessionDetailQuery.data?.teamMessages ?? []}
@@ -528,8 +548,27 @@ function BuildWorkspace({
     </BuildInspector>
   );
 
+  const panel = (desktop: boolean) => (
+    <BuildSidePanel
+      sessionId={activeSession?.id}
+      overview={inspector}
+      viewer={activeViewer}
+      onViewer={openViewer}
+      onClose={desktop ? () => sidePanel.setOpen(false) : undefined}
+      onResizeStart={desktop ? sidePanel.onResizeStart : undefined}
+    />
+  );
+
   return (
-    <div className="grid h-full min-h-0 grid-cols-1 lg:grid-cols-[17rem_minmax(0,1fr)_300px]">
+    <div
+      className={cn(
+        "grid h-full min-h-0 grid-cols-1",
+        sidePanel.open
+          ? "lg:grid-cols-[17rem_minmax(0,1fr)_min(var(--side-panel-width),max(280px,calc(100%-41rem)))]"
+          : "lg:grid-cols-[17rem_minmax(0,1fr)]",
+      )}
+      style={{ "--side-panel-width": `${sidePanel.width}px` } as CSSProperties}
+    >
       {compact ? (
         <>
           <Sheet open={sessionsOpen} onOpenChange={setSessionsOpen}>
@@ -549,14 +588,15 @@ function BuildWorkspace({
           <Sheet open={inspectorOpen} onOpenChange={setInspectorOpen}>
             <SheetContent side="right" showCloseButton={false} size="sm">
               <SheetHeading
-                title="Session Inspector"
+                title="Side panel"
                 onClose={() => setInspectorOpen(false)}
               />
-              <ScrollArea className="min-h-0 flex-1">
-                <aside aria-label="Project and Session Inspector">
-                  {inspector}
-                </aside>
-              </ScrollArea>
+              <aside
+                aria-label="Side panel"
+                className="flex min-h-0 flex-1 flex-col"
+              >
+                {panel(false)}
+              </aside>
             </SheetContent>
           </Sheet>
         </>
@@ -631,13 +671,15 @@ function BuildWorkspace({
               ) : null}
             </p>
           </div>
-          {compact ? (
+          {compact || !sidePanel.open ? (
             <Button
               type="button"
               variant="ghost"
               size="icon"
-              aria-label="Show session inspector"
-              onClick={() => setInspectorOpen(true)}
+              aria-label="Show side panel"
+              onClick={() =>
+                compact ? setInspectorOpen(true) : sidePanel.setOpen(true)
+              }
             >
               <QuietIcon name="panelR" />
             </Button>
@@ -722,14 +764,13 @@ function BuildWorkspace({
         </div>
       </section>
 
-      {compact ? null : (
-        <div className="flex min-h-0 flex-col border-l border-hair">
-          <ScrollArea className="min-h-0 flex-1">
-            <aside aria-label="Project and Session Inspector">
-              {inspector}
-            </aside>
-          </ScrollArea>
-        </div>
+      {compact || !sidePanel.open ? null : (
+        <aside
+          aria-label="Side panel"
+          className="flex min-h-0 flex-col border-l border-hair"
+        >
+          {panel(true)}
+        </aside>
       )}
     </div>
   );
