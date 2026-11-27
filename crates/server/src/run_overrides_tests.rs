@@ -28,7 +28,7 @@ fn profile(id: &str) -> ProviderProfile {
 #[tokio::test]
 async fn resolve_profile_override_builds_run_specific_provider_and_model() {
     let credentials_path = temp_credentials_path();
-    let mut config = AppConfig {
+    let config = AppConfig {
         profiles: vec![profile("primary"), profile("secondary")],
         chat_model_choice: Some(rushdino_common::config::ChatModelChoice {
             profile_id: "secondary".to_owned(),
@@ -36,7 +36,6 @@ async fn resolve_profile_override_builds_run_specific_provider_and_model() {
         }),
         ..AppConfig::default()
     };
-    config.agent.model_routing.enabled = true;
 
     let mut credentials = CredentialsConfig::default();
     credentials.profiles.insert(
@@ -64,10 +63,6 @@ async fn resolve_profile_override_builds_run_specific_provider_and_model() {
     assert_eq!(overrides.provider_name.as_deref(), Some("openai"));
     assert_eq!(overrides.model.as_deref(), Some("gpt-6.1-sol"));
     assert_eq!(overrides.thinking_level, Some(ThinkingLevel::Low));
-    assert!(
-        overrides.model_routing.is_none(),
-        "explicit model/profile bypasses routing"
-    );
     assert!(
         overrides.provider.is_some(),
         "provider override should be built"

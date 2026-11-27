@@ -55,12 +55,12 @@ request snapshot owned by its trace span, fetched only on demand; it does not
 reconstruct historical model input from the current conversation or workspace.
 Rules: [SQLite pool](features/operations.md#sqlite-pool), [Tracing](features/web-app.md#tracing).
 
-### Models and routing
+### Models
 
 Main resolves its default model and agent runtime configuration through one fallible
 resolver; a failed resolution never selects a stale fallback; Chat's Auto choice uses that resolver by default.
-Admission excludes Terra/Luna candidates below medium without rewriting the baseline or manual choices. Automatic switching preserves the current context. An independent Noul judgment gates scope clarity.
-Rules: [Model and effort routing](features/models.md#model-and-effort-routing).
+Each bot's model and effort are set when it is created or edited; nothing routes them per turn.
+Rules: [Provider connections](features/models.md#provider-connections).
 
 ### Runs and progress
 

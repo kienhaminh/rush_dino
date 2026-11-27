@@ -83,7 +83,6 @@ pub struct AgentEngine {
     pub(crate) usage_metrics: Arc<UsageMetricsStore>,
     pub(crate) provider_name: String,
     pub(crate) jev: Option<Arc<JevClient>>,
-    pub(crate) routing_jev: Option<Arc<JevClient>>,
     pub(crate) session_ctx: Arc<SessionToolContext>,
     pub(crate) message_store: Arc<crate::agent_message_store::AgentMessageStore>,
     pub(crate) config: AgentConfig,
@@ -109,7 +108,6 @@ pub(crate) struct AssistantRunJob {
     pub(crate) provider_name: String,
     pub(crate) model: String,
     pub(crate) thinking_level_override: Option<ThinkingLevel>,
-    pub(crate) model_selection: Option<crate::model_routing::Selection>,
     pub(crate) permission_policy: crate::caller::PermissionPolicy,
     pub(crate) permission_task: Option<String>,
     pub(crate) permission_verified: bool,
@@ -130,7 +128,6 @@ pub struct AssistantRunOverrides {
     pub model: Option<String>,
     pub profile_id: Option<String>,
     pub thinking_level: Option<ThinkingLevel>,
-    pub model_routing: Option<crate::model_routing::RoutingPolicy>,
     pub selected_skills: Vec<crate::skill_manager::LoadedSkill>,
     pub recovery_attempt: u8,
 }
@@ -197,11 +194,6 @@ impl AgentEngine {
     ) -> Result<Self> {
         let provider = input.provider.clone();
         let jev = input.jev.clone();
-        let routing_jev = input.review_jev.clone().map(|client| {
-            Arc::new((*client).clone().with_usage_store(Arc::new(
-                rushdino_common::service_usage::ServiceUsageStore::new(input.pool.clone()),
-            )))
-        });
         let config = input.config.clone();
         let runtime = input.runtime.clone();
         let safety = input.safety.clone();
@@ -251,7 +243,6 @@ impl AgentEngine {
             usage_metrics,
             provider_name,
             jev,
-            routing_jev,
             session_ctx: deps.session_ctx,
             message_store: deps.message_store,
             config,

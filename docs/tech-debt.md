@@ -63,7 +63,6 @@ Order of work: the core first, following the adopted list in [Fast local chat](a
 - **`PATCH /api/config` keeps its validation and reloads in the route**; only Main's key allowlist and the redaction live in the config domain (`config::agent_access`, [Main routes](features/safety.md#main-routes)).
 - **SSE checks watermarks per subscriber every 250 ms**. It avoids transcript reads and client polling while connected, but multiplies metadata checks with open clients. Measure this bounded implementation before adding shared commit notifications.
 - **The context budget reads only the static OpenAI and Anthropic catalog.** OpenRouter, OpenCode and Vercel models, whose catalogs carry a context window, fall back to the 272k cap. The token estimate (characters / 4) also leaves out tool schemas.
-- **Opt-in model/effort routing is not quality/cost calibrated.** Synthetic screening checks decisions against roster descriptions, not the selected model's ability or cost to complete the work. It uses an operator-approved official OpenAI roster and provisional probability thresholds; shadow mode, a Settings control and broader provider support require separate evaluation. Keep the default off until representative real-task outcomes justify enabling it.
 - **Long runtime homes can exceed macOS's Unix socket path limit.**
 - **Approval recovery can retain multiple request roots after repeated restarts.** Trace reads use an unambiguous terminal runtime record to stop stale root status/timers; raw historical attempts remain separate.
 

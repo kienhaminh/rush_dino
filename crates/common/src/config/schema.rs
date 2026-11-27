@@ -71,7 +71,7 @@ impl Default for SecurityConfig {
 }
 
 /// Agent runtime settings (e.g. context window size). Retired keys (`tool_scope`,
-/// `tool_selection`, `model_selection`) in an older config are ignored.
+/// `tool_selection`, `model_selection`, `model_routing`) in an older config are ignored.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AgentSection {
     /// Use Jev (TypeSafe) for memory ranking, shell risk and tool evaluation. Off by default: the harness then makes none of those calls.
@@ -79,9 +79,6 @@ pub struct AgentSection {
     pub jev: bool,
     #[serde(default)]
     pub tool_evaluation: bool,
-    /// Opt-in Main Auto routing, independent of the other Jev consumers.
-    #[serde(default)]
-    pub model_routing: ModelRoutingConfig,
     #[serde(default)]
     pub thinking_level: Option<String>,
     /// Upper bound on the context budget. A model whose catalog window is smaller uses its window. Defaults to 272,000.
@@ -112,7 +109,6 @@ impl Default for AgentSection {
         Self {
             jev: false,
             tool_evaluation: false,
-            model_routing: ModelRoutingConfig::default(),
             thinking_level: None,
             max_context_tokens: None,
             max_iterations: None,
@@ -120,23 +116,6 @@ impl Default for AgentSection {
             auto_recovery: true,
         }
     }
-}
-
-/// The operator's approved roster for one connection. An empty roster cannot route.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
-#[serde(default)]
-pub struct ModelRoutingConfig {
-    pub enabled: bool,
-    pub profile_id: String,
-    pub candidates: Vec<ModelRoutingCandidate>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct ModelRoutingCandidate {
-    pub model: String,
-    pub effort: String,
-    /// Task suitability and relative cost/latency, supplied by the operator.
-    pub description: String,
 }
 
 /// Configuration for a single external MCP server (HTTP/SSE transport).

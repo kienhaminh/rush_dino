@@ -48,7 +48,7 @@ mod memory_teammate;
 mod metrics;
 mod metrics_bottlenecks;
 mod metrics_compare;
-mod model_routing;
+mod model_choice;
 mod model_switch_context;
 mod model_tiers;
 mod oauth_callback;

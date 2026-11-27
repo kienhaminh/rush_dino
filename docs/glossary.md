@@ -53,15 +53,12 @@ An area a teammate may change: its workspace, or the temporary directories share
 One linked chain of inter-agent messages (`mission_id`) started from a turn, carrying the originating chat, verified operator task provenance, and a bounded hop count (`max_mission_hops`).
 
 **Model tier**:
-A capability level (`fast`, `balanced`, `deep`) Main selects for teammate work. See [Teammate model tiers](features/models.md#teammate-model-tiers).
+A capability level (`fast`, `balanced`, `deep`) the sending bot selects for teammate work. See [Teammate model tiers](features/models.md#teammate-model-tiers).
 _Avoid_: Model level, model size
 
 **Model selection**:
 The chat choice between Auto and an explicit provider and model for the next turn. See [Provider connections](features/models.md#provider-connections).
 _Avoid_: Model routing mode
-
-**Model/effort routing**:
-An opt-in choice of a model and reasoning effort together for one Main Auto run. See [Model and effort routing](features/models.md#model-and-effort-routing).
 
 **Security level**:
 The operator's install-wide choice of shell authorization: Standard, Auto Review or Full Access. See [Security levels](features/safety.md#security-levels).

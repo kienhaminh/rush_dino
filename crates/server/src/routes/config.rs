@@ -301,7 +301,6 @@ fn execution_runtime_reload_required_from_config(current: &AppConfig, updated: &
         || current.agent.max_context_tokens != updated.agent.max_context_tokens
         || current.agent.tool_evaluation != updated.agent.tool_evaluation
         || current.agent.jev != updated.agent.jev
-        || current.agent.model_routing != updated.agent.model_routing
         || current.agent.thinking_level != updated.agent.thinking_level
         || current.agent.acknowledge_tool_work != updated.agent.acknowledge_tool_work
 }
