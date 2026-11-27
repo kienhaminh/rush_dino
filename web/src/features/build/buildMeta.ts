@@ -133,3 +133,8 @@ export function sessionBotCount(
   ids.delete("user");
   return ids.size;
 }
+
+/** What the operator typed: a Build prompt without the session header the server adds for Main. */
+export function operatorText(content: string): string {
+  return content.replace(/^\[Build Session: [^\]\n]*\]\n\n/, "");
+}

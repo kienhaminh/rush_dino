@@ -9,7 +9,7 @@ import type { InputRequest, Message } from "@/features/chat/api";
 import { MarkdownContent } from "@/features/chat/MarkdownContent";
 import { QuestionForm } from "@/features/chat/QuestionForm";
 import type { BuildAgentMessage } from "./api";
-import { botName, clockTime } from "./buildMeta";
+import { botName, clockTime, operatorText } from "./buildMeta";
 
 export type TimelineEntry =
   | { kind: "chat"; id: string; createdAt: string; message: Message }
@@ -94,7 +94,7 @@ function ChatEntry({ message }: { message: Message }) {
         </time>
         <Bubble variant="tinted" align="end" aria-label="You">
           <BubbleContent>
-            <MarkdownContent content={message.content} />
+            <MarkdownContent content={operatorText(message.content)} />
           </BubbleContent>
         </Bubble>
       </div>
