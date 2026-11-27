@@ -184,3 +184,14 @@ export function stripPageHeader(content: string): string {
   const body = content.indexOf("\n\n");
   return body === -1 ? content : content.slice(body + 2);
 }
+
+/** The page id in an Office page link (`/spaces/office/<id>`), if it is one. */
+export function officeLinkPageId(href: string): string | null {
+  const match = /^\/spaces\/office\/([^/?#]+)\/?$/.exec(href);
+  if (!match?.[1]) return null;
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return null;
+  }
+}

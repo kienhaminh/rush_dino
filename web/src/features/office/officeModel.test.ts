@@ -4,6 +4,7 @@ import {
   ancestors,
   boardGroups,
   isLive,
+  officeLinkPageId,
   sectionTree,
   slashMatches,
   stripPageHeader,
@@ -83,4 +84,12 @@ test("the page line the server adds is not shown back to the operator", () => {
   expect(
     stripPageHeader("[Office page: p1 | Title: Q1] plan]\n\nShorter?"),
   ).toBe("Shorter?");
+});
+
+test("an Office page link names its page", () => {
+  expect(officeLinkPageId("/spaces/office/p1")).toBe("p1");
+  expect(officeLinkPageId("/spaces/office/p%201/")).toBe("p 1");
+  expect(officeLinkPageId("/spaces/office")).toBeNull();
+  expect(officeLinkPageId("/spaces/office/p1/edit")).toBeNull();
+  expect(officeLinkPageId("/board")).toBeNull();
 });

@@ -1,5 +1,5 @@
-//! The Office Space's pages (`office_pages`): what a page may hold, Trash and restore.
-//! Rules: docs/features/office.md.
+//! The Office Space's pages (`office_pages`): what a page may hold, Trash and restore, and
+//! what a bot may write. Rules: docs/features/office.md.
 
 use std::collections::BTreeMap;
 
@@ -9,7 +9,10 @@ use serde_json::Value;
 use sqlx::{Row, SqlitePool};
 use uuid::Uuid;
 
-use rushdino_common::{AppError, Result};
+use rushdino_common::{error::RefusalKind, AppError, Result};
+
+#[path = "office_markdown.rs"]
+mod markdown;
 
 pub const MAX_BLOCKS: usize = 2_000;
 pub const MAX_BLOCKS_BYTES: usize = 1024 * 1024;
@@ -140,6 +143,8 @@ pub struct PageSummary {
     pub section: Section,
     pub title: String,
     pub trashed: bool,
+    /// The bot that wrote the page; none for the operator.
+    pub created_by: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -161,6 +166,9 @@ pub struct NewPage {
     pub title: String,
     pub section: Option<Section>,
     pub parent_id: Option<String>,
+    /// The page body in Markdown, turned into blocks.
+    #[serde(default)]
+    pub markdown: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -169,7 +177,34 @@ pub struct PagePatch {
     pub title: Option<String>,
     pub properties: Option<Value>,
     pub blocks: Option<Value>,
+    /// Replaces the blocks with this Markdown, turned into blocks.
+    pub markdown: Option<String>,
     pub trashed: Option<bool>,
+}
+
+/// Who writes: the operator, or a bot by its id (its caller token's actor).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Writer<'a> {
+    Operator,
+    Bot(&'a str),
+}
+
+fn forbidden(code: &'static str, message: &str) -> AppError {
+    AppError::Refused {
+        kind: RefusalKind::Forbidden,
+        code,
+        message: message.into(),
+    }
+}
+
+/// The blocks a body names: `blocks` as sent, or `markdown` turned into blocks.
+fn body_blocks(blocks: Option<Value>, markdown: Option<String>) -> Result<Option<Vec<Block>>> {
+    match (blocks, markdown) {
+        (Some(_), Some(_)) => Err(invalid("send blocks or markdown, not both")),
+        (Some(raw), None) => check_blocks(raw).map(Some),
+        (None, Some(text)) => check_block_list(markdown::to_blocks(&text)).map(Some),
+        (None, None) => Ok(None),
+    }
 }
 
 fn now_iso() -> String {
@@ -250,6 +285,11 @@ pub fn check_properties(raw: Value) -> Result<Properties> {
 pub fn check_blocks(raw: Value) -> Result<Vec<Block>> {
     let blocks: Vec<Block> =
         serde_json::from_value(raw).map_err(|err| invalid(format!("invalid blocks: {err}")))?;
+    check_block_list(blocks)
+}
+
+/// The block limits, on blocks already parsed.
+fn check_block_list(blocks: Vec<Block>) -> Result<Vec<Block>> {
     if blocks.len() > MAX_BLOCKS {
         return Err(invalid(format!("a page holds at most {MAX_BLOCKS} blocks")));
     }
@@ -313,6 +353,7 @@ fn summary_from_row(row: &sqlx::sqlite::SqliteRow) -> Result<PageSummary> {
         section: Section::parse(&row.try_get::<String, _>("section")?),
         title: row.try_get("title")?,
         trashed: trashed_at.is_some(),
+        created_by: row.try_get("created_by")?,
         created_at: row.try_get("created_at")?,
         updated_at: row.try_get("updated_at")?,
     })
@@ -321,7 +362,7 @@ fn summary_from_row(row: &sqlx::sqlite::SqliteRow) -> Result<PageSummary> {
 /// Every page, Trash included, in creation order.
 pub async fn list(pool: &SqlitePool) -> Result<Vec<PageSummary>> {
     let rows = sqlx::query(
-        "SELECT id, parent_id, section, title, trashed_at, created_at, updated_at \
+        "SELECT id, parent_id, section, title, trashed_at, created_by, created_at, updated_at \
          FROM office_pages ORDER BY created_at ASC, rowid ASC",
     )
     .fetch_all(pool)
@@ -332,7 +373,7 @@ pub async fn list(pool: &SqlitePool) -> Result<Vec<PageSummary>> {
 pub async fn get(pool: &SqlitePool, id: &str) -> Result<Page> {
     let row = sqlx::query(
         "SELECT id, parent_id, section, title, properties, blocks, conversation_id, trashed_at, \
-         created_at, updated_at FROM office_pages WHERE id = ?1",
+         created_by, created_at, updated_at FROM office_pages WHERE id = ?1",
     )
     .bind(id)
     .fetch_optional(pool)
@@ -363,8 +404,10 @@ pub async fn in_trash(pool: &SqlitePool, id: &str) -> Result<bool> {
     Ok(trashed > 0)
 }
 
-pub async fn create(pool: &SqlitePool, input: NewPage) -> Result<Page> {
+/// A bot's page goes in Team, at the top or under a Team page (`docs/features/office.md`).
+pub async fn create(pool: &SqlitePool, input: NewPage, writer: Writer<'_>) -> Result<Page> {
     let title = check_title(&input.title)?;
+    let blocks = body_blocks(None, input.markdown)?.unwrap_or_default();
     let parent_id = input
         .parent_id
         .as_deref()
@@ -380,16 +423,29 @@ pub async fn create(pool: &SqlitePool, input: NewPage) -> Result<Page> {
         }
         None => input.section.unwrap_or_default(),
     };
+    let created_by = match writer {
+        Writer::Operator => None,
+        Writer::Bot(_) if section == Section::Private => {
+            return Err(forbidden(
+                "private_section",
+                "bots write pages in Team, not Private",
+            ))
+        }
+        Writer::Bot(bot) => Some(bot),
+    };
     let id = Uuid::new_v4().to_string();
     let now = now_iso();
     sqlx::query(
-        "INSERT INTO office_pages (id, parent_id, section, title, created_at, updated_at) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
+        "INSERT INTO office_pages \
+           (id, parent_id, section, title, blocks, created_by, created_at, updated_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
     )
     .bind(&id)
     .bind(parent_id)
     .bind(section.as_str())
     .bind(&title)
+    .bind(to_json(&blocks)?)
+    .bind(created_by)
     .bind(&now)
     .execute(pool)
     .await?;
@@ -397,16 +453,42 @@ pub async fn create(pool: &SqlitePool, input: NewPage) -> Result<Page> {
 }
 
 /// Writes only what the patch names, so a save and a trash sent back to back never undo each
-/// other.
-pub async fn update(pool: &SqlitePool, id: &str, patch: PagePatch) -> Result<Page> {
+/// other. A bot changes only a page it wrote, outside Trash, and never trashes one.
+pub async fn update(
+    pool: &SqlitePool,
+    id: &str,
+    patch: PagePatch,
+    writer: Writer<'_>,
+) -> Result<Page> {
     let current = get(pool, id).await?;
+    if let Writer::Bot(bot) = writer {
+        if current.summary.created_by.as_deref() != Some(bot) {
+            return Err(forbidden(
+                "page_not_yours",
+                "a bot changes only the pages it created",
+            ));
+        }
+        if patch.trashed.is_some() {
+            return Err(forbidden(
+                "bots_do_not_trash",
+                "only the operator moves pages to Trash or restores them",
+            ));
+        }
+        if in_trash(pool, id).await? {
+            return Err(AppError::Refused {
+                kind: RefusalKind::Conflict,
+                code: "page_in_trash",
+                message: "the page is in Trash".into(),
+            });
+        }
+    }
     let title = patch.title.as_deref().map(check_title).transpose()?;
     let properties = match patch.properties {
         Some(raw) => Some(to_json(&check_properties(raw)?)?),
         None => None,
     };
-    let blocks = match patch.blocks {
-        Some(raw) => Some(to_json(&check_blocks(raw)?)?),
+    let blocks = match body_blocks(patch.blocks, patch.markdown)? {
+        Some(blocks) => Some(to_json(&blocks)?),
         None => None,
     };
     // Restored under a parent that is still in Trash, a page goes to the top of its section.
@@ -443,7 +525,7 @@ pub async fn delete_forever(pool: &SqlitePool, id: &str) -> Result<()> {
     // A child is in Trash when its parent is, even without its own trash time.
     if !in_trash(pool, id).await? {
         return Err(AppError::Refused {
-            kind: rushdino_common::error::RefusalKind::Conflict,
+            kind: RefusalKind::Conflict,
             code: "page_not_in_trash",
             message: "move the page to Trash before deleting it for good".into(),
         });

@@ -6,7 +6,7 @@ description: "Modules that plug into the core through one contract: installed, s
 
 A Space is a module for one kind of work. It brings its own tables, the query functions it offers Main, and its own teammates, skills and screens. It connects to the core through one contract. The core never imports a Space, and no Space imports another.
 
-<Info>**Status:** Built (contract crate, folder-package loader/installer with declarative `[[screens]]`, bundled `build` and `office` catalog, Space ledger, lifecycle routes/CLI, `/api/spaces/build/*`, `rushdino build`, and `/spaces` + `/spaces/build` UIs; [Office](office.md)). Not built: Shared records, remote registry discovery, and `music` itself.</Info>
+<Info>**Status:** Built (contract crate, folder-package loader/installer with declarative `[[screens]]`, bundled `build` and `office` catalog, Space ledger, lifecycle routes/CLI, `/api/spaces/build/*`, `rushdino build`, `rushdino office`, and `/spaces` + `/spaces/build` UIs; [Office](office.md)). Not built: Shared records, remote registry discovery, and `music` itself.</Info>
 
 ## Rules
 
@@ -51,9 +51,9 @@ Why: keeping Space skills and screens tied to the live `[spaces]` switch ensures
 
 Why: a project is where the code lives, not a second place to configure a team. Settings that duplicate what Main decides per request (who takes the work, whether to show a plan first) only add switches the operator must keep in sync, and a file boundary written into a prompt is a request, not a limit; the OS fence is.
 
-### Office Space (`builtin:office`, v0.1.0)
+### Office Space (`builtin:office`, v0.2.0)
 
-A page tree, a block editor and Main beside each page: [Office](office.md).
+A page tree, a block editor and Main beside each page; bots write their own pages with `rushdino office`, and a page link in a Space conversation opens the page beside it: [Office](office.md).
 
 ### Open questions
 

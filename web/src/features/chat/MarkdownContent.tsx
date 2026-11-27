@@ -1,10 +1,50 @@
-import { memo } from "react";
+import { createContext, memo, useContext, type ReactNode } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Table, TableCell } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import { repairMarkdown } from "./markdown";
 import { markdownBlocks } from "./markdownBlocks";
+
+/**
+ * A screen can take over in-app links in the answers it shows (a Space opens
+ * an Office page beside its conversation): the handler returns true when it
+ * handled the click. Without a provider, links behave as links.
+ */
+export type MarkdownLinkHandler = (href: string) => boolean;
+const MarkdownLinkContext = createContext<MarkdownLinkHandler | null>(null);
+export const MarkdownLinkProvider = MarkdownLinkContext.Provider;
+
+function MarkdownLink({
+  href = "",
+  children,
+}: {
+  href?: string;
+  children?: ReactNode;
+}) {
+  const handle = useContext(MarkdownLinkContext);
+  const safeHref = safeMarkdownHref(href);
+  if (!safeHref) return <>{children}</>;
+  return (
+    <a
+      href={safeHref.href}
+      {...(safeHref.external
+        ? { target: "_blank", rel: "noopener noreferrer" }
+        : {})}
+      onClick={(event) => {
+        // A modified click keeps its browser meaning (new tab or window).
+        const modified =
+          event.metaKey || event.ctrlKey || event.shiftKey || event.altKey;
+        if (safeHref.external || !handle || modified || event.button !== 0)
+          return;
+        if (handle(safeHref.href)) event.preventDefault();
+      }}
+      className="md-link"
+    >
+      {children}
+    </a>
+  );
+}
 
 const heading =
   (Tag: "h1" | "h2" | "h3" | "h4" | "h5" | "h6"): Components["h1"] =>
@@ -35,21 +75,9 @@ const components: Components = {
       {children}
     </TableCell>
   ),
-  a: ({ href = "", children }) => {
-    const safeHref = safeMarkdownHref(href);
-    if (!safeHref) return <>{children}</>;
-    return (
-      <a
-        href={safeHref.href}
-        {...(safeHref.external
-          ? { target: "_blank", rel: "noopener noreferrer" }
-          : {})}
-        className="md-link"
-      >
-        {children}
-      </a>
-    );
-  },
+  a: ({ href, children }) => (
+    <MarkdownLink href={href}>{children}</MarkdownLink>
+  ),
   // Answers are text; opening one fetches nothing remote.
   img: ({ alt }) => <span className="md-image-alt">{alt || "Image"}</span>,
 };

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FileText, MoreHorizontal, RotateCcw, Trash2 } from "lucide-react";
 import { Link, useNavigate, useParams } from "react-router-dom";
@@ -14,10 +14,8 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { agentKeys, agentsApi } from "@/features/agents/api";
+import { MarkdownLinkProvider } from "@/features/chat/MarkdownContent";
 import { spaceKeys, spacesApi } from "@/features/spaces/api";
-import { AutoTextarea } from "./AutoTextarea";
-import { BlockList } from "./BlockList";
 import {
   officeApi,
   officeKeys,
@@ -32,13 +30,15 @@ import {
   ancestors,
   editedAgo,
   isLive,
+  officeLinkPageId,
   pageTitle,
   trashedPages,
 } from "./officeModel";
-import { PageProperties, type TeamMember } from "./PageProperties";
+import { PageEditor } from "./PageEditor";
+import { useOfficeTeam } from "./useOfficeTeam";
+import type { TeamMember } from "./PageProperties";
 import { PageTree, type OfficeView } from "./PageTree";
-
-const SAVE_DELAY_MS = 900;
+import { usePageDrafts } from "./usePageDrafts";
 
 export function OfficeSpacePage() {
   const client = useQueryClient();
@@ -120,9 +120,6 @@ export function OfficeSpacePage() {
   );
 }
 
-type Draft = { id: string; patch: PagePatch };
-type Drafts = Record<string, PagePatch>;
-
 function OfficeWorkspace() {
   const { pageId } = useParams<{ pageId?: string }>();
   const navigate = useNavigate();
@@ -135,25 +132,7 @@ function OfficeWorkspace() {
     queryFn: () => officeApi.listPages(),
   });
   const pages = useMemo(() => pagesQuery.data?.items ?? [], [pagesQuery.data]);
-  const agentsQuery = useQuery({
-    queryKey: agentKeys.all,
-    queryFn: ({ signal }) => agentsApi.list(signal),
-  });
-  const agents = useMemo(
-    () => agentsQuery.data?.items ?? [],
-    [agentsQuery.data],
-  );
-  const mainName = agents.find((agent) => agent.id === "main")?.name || "Dino";
-  // Owner and Reviewer pick from the team, Main first (the roster may not list it).
-  const team = useMemo(
-    () => [
-      { id: "main", name: mainName },
-      ...agents
-        .filter((agent) => agent.id !== "main")
-        .map((agent) => ({ id: agent.id, name: agent.name })),
-    ],
-    [agents, mainName],
-  );
+  const { team, mainName, nameOf } = useOfficeTeam();
 
   const activeId = view === "page" ? pageId : undefined;
   const pageQuery = useQuery({
@@ -161,79 +140,9 @@ function OfficeWorkspace() {
     queryFn: () => officeApi.getPage(activeId ?? ""),
     enabled: Boolean(activeId),
   });
-
-  // What the operator typed wins over a refetch until it is saved. Each page
-  // keeps its own draft, so a failed save is not lost when another page opens.
-  const [drafts, setDrafts] = useState<Drafts>({});
-  const draftsRef = useRef<Drafts>({});
-  // One save at a time, so responses cannot land out of order.
-  const sendingRef = useRef(false);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const putDrafts = (next: Drafts) => {
-    draftsRef.current = next;
-    setDrafts(next);
-  };
-
-  const save = useMutation({
-    mutationFn: ({ id, patch }: Draft) => officeApi.updatePage(id, patch),
-    onSuccess: (saved, sent) => {
-      client.setQueryData(officeKeys.page(saved.id), saved);
-      client.setQueryData(
-        officeKeys.pages(),
-        (current: { items: PageSummary[] } | undefined) =>
-          current
-            ? {
-                items: current.items.map((item) =>
-                  item.id === saved.id
-                    ? {
-                        id: saved.id,
-                        parentId: saved.parentId,
-                        section: saved.section,
-                        title: saved.title,
-                        trashed: saved.trashed,
-                        createdAt: saved.createdAt,
-                        updatedAt: saved.updatedAt,
-                      }
-                    : item,
-                ),
-              }
-            : current,
-      );
-      // Clear the draft only if nothing was typed since this save left.
-      if (draftsRef.current[sent.id] === sent.patch) {
-        const rest = { ...draftsRef.current };
-        delete rest[sent.id];
-        putDrafts(rest);
-      }
-    },
-    // A failed save stays as a draft and is sent again on the next edit or
-    // page switch; after a good one, whatever else is waiting goes next.
-    onSettled: (_saved, failure) => {
-      sendingRef.current = false;
-      if (!failure && !timer.current) flush();
-    },
-  });
-
-  function flush() {
-    if (timer.current) clearTimeout(timer.current);
-    timer.current = null;
-    if (sendingRef.current) return;
-    const [id, patch] = Object.entries(draftsRef.current)[0] ?? [];
-    if (!id || !patch) return;
-    sendingRef.current = true;
-    save.mutate({ id, patch });
-  }
-
   // Save before another page opens, and when the screen closes.
-  useEffect(() => () => flush(), [activeId]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const edit = (id: string, patch: PagePatch) => {
-    const current = draftsRef.current;
-    putDrafts({ ...current, [id]: { ...current[id], ...patch } });
-    if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(flush, SAVE_DELAY_MS);
-  };
+  const drafts = usePageDrafts(activeId);
+  const { edit, flush } = drafts;
 
   const create = useMutation({
     mutationFn: (input: { section: OfficeSection; parentId?: string }) =>
@@ -261,21 +170,23 @@ function OfficeWorkspace() {
     },
   });
 
-  const serverPage = pageQuery.data;
-  const page: Page | undefined =
-    serverPage && drafts[serverPage.id]
-      ? ({ ...serverPage, ...drafts[serverPage.id] } as Page)
-      : serverPage;
+  const page = drafts.withDraft(pageQuery.data);
 
   const open = (id: string) => {
     flush();
-    navigate(`/spaces/office/${id}`);
+    navigate(`/spaces/office/${encodeURIComponent(id)}`);
+  };
+  // A page link in Dino's reply opens that page here.
+  const openLink = (href: string) => {
+    const linked = officeLinkPageId(href);
+    if (linked) open(linked);
+    return Boolean(linked);
   };
 
   const error =
     pagesQuery.error ||
     pageQuery.error ||
-    save.error ||
+    drafts.error ||
     create.error ||
     trash.error ||
     remove.error;
@@ -338,8 +249,9 @@ function OfficeWorkspace() {
               key={page.id}
               page={page}
               pages={pages}
-              agents={team}
-              saving={Boolean(drafts[page.id]) || save.isPending}
+              team={team}
+              nameOf={nameOf}
+              saving={drafts.saving(page.id)}
               error={error}
               onEdit={(patch) => edit(page.id, patch)}
               onTrash={() => {
@@ -354,7 +266,9 @@ function OfficeWorkspace() {
       </section>
 
       {view === "page" && page && !page.trashed && isLive(pages, page.id) ? (
-        <OfficeBotPanel key={page.id} page={page} mainName={mainName} />
+        <MarkdownLinkProvider value={openLink}>
+          <OfficeBotPanel key={page.id} page={page} mainName={mainName} />
+        </MarkdownLinkProvider>
       ) : null}
     </div>
   );
@@ -363,7 +277,8 @@ function OfficeWorkspace() {
 function PageView({
   page,
   pages,
-  agents,
+  team,
+  nameOf,
   saving,
   error,
   onEdit,
@@ -373,7 +288,8 @@ function PageView({
 }: {
   page: Page;
   pages: PageSummary[];
-  agents: TeamMember[];
+  team: TeamMember[];
+  nameOf: (id: string) => string;
   saving: boolean;
   error: unknown;
   onEdit: (patch: PagePatch) => void;
@@ -457,26 +373,7 @@ function PageView({
             </Button>
           </div>
         ) : null}
-        <AutoTextarea
-          aria-label="Page title"
-          maxLength={200}
-          value={page.title}
-          placeholder="Untitled"
-          onChange={(event) =>
-            onEdit({ title: event.target.value.replace(/\n/g, " ") })
-          }
-          className="mt-3.5 mb-1.5 text-3xl leading-9.5 font-bold tracking-tight text-foreground"
-        />
-        <PageProperties
-          properties={page.properties}
-          agents={agents}
-          onChange={(properties) => onEdit({ properties })}
-        />
-        <div className="mt-1.5 mb-3.5 h-px bg-hair" />
-        <BlockList
-          blocks={page.blocks}
-          onChange={(blocks) => onEdit({ blocks })}
-        />
+        <PageEditor page={page} team={team} nameOf={nameOf} onEdit={onEdit} />
       </div>
     </>
   );

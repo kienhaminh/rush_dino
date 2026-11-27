@@ -35,6 +35,8 @@ const BUILD_WORKFLOW_SKILL: &str =
 const OFFICE_SPACE_TOML: &str = include_str!("../../../spaces/office/space.toml");
 const OFFICE_MIGRATION_001: &str =
     include_str!("../../../spaces/office/migrations/001_office_pages.sql");
+const OFFICE_MIGRATION_002: &str =
+    include_str!("../../../spaces/office/migrations/002_office_page_authors.sql");
 const OFFICE_WRITER_SKILL: &str =
     include_str!("../../../spaces/office/skills/office-writer/SKILL.md");
 
@@ -55,7 +57,7 @@ const BUNDLED_SPACE_CATALOG: &[BundledSpaceSpec] = &[
     },
     BundledSpaceSpec {
         id: "office",
-        version: "0.1.0",
+        version: "0.2.0",
         description:
             "Pages in a tree, a block editor with to-dos and inline tables, and Dino beside every page.",
         source: "builtin:office",
@@ -66,6 +68,10 @@ const BUNDLED_SPACE_CATALOG: &[BundledSpaceSpec] = &[
 const OFFICE_PACKAGE_FILES: &[(&str, &str)] = &[
     (MANIFEST_FILE, OFFICE_SPACE_TOML),
     ("migrations/001_office_pages.sql", OFFICE_MIGRATION_001),
+    (
+        "migrations/002_office_page_authors.sql",
+        OFFICE_MIGRATION_002,
+    ),
     ("skills/office-writer/SKILL.md", OFFICE_WRITER_SKILL),
 ];
 

@@ -424,11 +424,11 @@ api_routes! {
     }
     "/api/spaces/office/pages" {
         GET routes::office_space::list_pages => Agent "List Office pages, Trash included",
-        POST routes::office_space::create_page => "Create an Office page",
+        POST routes::office_space::create_page => Agent "Create an Office page; a bot writes its own pages in Team",
     }
     "/api/spaces/office/pages/:id" {
         GET routes::office_space::get_page => Agent "Get an Office page with its properties and blocks",
-        PATCH routes::office_space::update_page => "Edit an Office page, or move it to or from Trash",
+        PATCH routes::office_space::update_page => Agent "Edit an Office page, or move it to or from Trash; a bot edits only its own pages",
         DELETE routes::office_space::delete_page => "Delete an Office page in Trash for good",
     }
     "/api/spaces/office/pages/:id/messages" {

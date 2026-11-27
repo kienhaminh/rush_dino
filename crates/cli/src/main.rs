@@ -92,6 +92,8 @@ enum Command {
     Space(commands::spaces::SpaceArgs),
     /// Space Build: list, inspect and update Build Sessions and repositories
     Build(commands::build::BuildArgs),
+    /// Space Office: list, read, create and rewrite Office pages
+    Office(commands::office::OfficeArgs),
     /// Runs: list, start, wait for and abort
     #[command(alias = "runs")]
     Run(commands::runs::RunsArgs),
@@ -198,6 +200,7 @@ async fn run(api_secret: Option<String>) -> Result<()> {
         Command::Skill(args) => commands::skills::run(args).await,
         Command::Space(args) => commands::spaces::run(args).await,
         Command::Build(args) => commands::build::run(args).await,
+        Command::Office(args) => commands::office::run(args).await,
         Command::Run(args) => commands::runs::run(args).await,
         Command::Process(args) => commands::process::run(args).await,
         Command::Config(args) => commands::config::run(args).await,

@@ -139,3 +139,79 @@ async fn office_pages_and_asking_main_about_one() {
     let list = api.get("/api/spaces/office/pages").await;
     assert_eq!(list["items"], json!([]));
 }
+
+#[tokio::test]
+async fn a_bot_writes_its_own_pages_through_its_caller_token() {
+    let home = tempfile::tempdir().unwrap();
+    let mock = mock_provider::Mock::new("ok".to_owned());
+    let (api, state) = mock_provider::setup_with_state(home.path(), mock).await;
+    let (status, _) = api
+        .call(
+            Method::POST,
+            "/api/spaces/install",
+            Some(json!({ "source": "builtin:office" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let token = crate::support::caller_token(
+        &state,
+        rushdino_agent::caller::Caller {
+            actor: "main".into(),
+            ..Default::default()
+        },
+    );
+    let bot = token.secret();
+
+    let (status, report) = api
+        .call_as(
+            bot,
+            Method::POST,
+            "/api/spaces/office/pages",
+            json!({ "title": "Weekly report", "markdown": "# Shipped\n\n- [x] Office" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{report}");
+    assert_eq!(report["createdBy"], "main");
+    assert_eq!(report["section"], "team");
+    assert_eq!(report["blocks"][1]["type"], "todo");
+    let id = report["id"].as_str().unwrap();
+
+    let (status, rewritten) = api
+        .call_as(
+            bot,
+            Method::PATCH,
+            &format!("/api/spaces/office/pages/{id}"),
+            json!({ "markdown": "Nothing new" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{rewritten}");
+    assert_eq!(rewritten["blocks"][0]["text"], "Nothing new");
+
+    // The operator's page stays the operator's.
+    let (_, plan) = api
+        .call(
+            Method::POST,
+            "/api/spaces/office/pages",
+            Some(json!({ "title": "Plan" })),
+        )
+        .await;
+    assert_eq!(plan["createdBy"], serde_json::Value::Null);
+    let (status, refused) = api
+        .call_as(
+            bot,
+            Method::PATCH,
+            &format!("/api/spaces/office/pages/{}", plan["id"].as_str().unwrap()),
+            json!({ "title": "Mine now" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
+    let (status, _) = api
+        .call_as(
+            bot,
+            Method::DELETE,
+            &format!("/api/spaces/office/pages/{id}"),
+            json!({}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}

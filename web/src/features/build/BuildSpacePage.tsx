@@ -22,6 +22,9 @@ import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { agentKeys, agentsApi, type Agent } from "@/features/agents/api";
 import type { InputRequest } from "@/features/chat/api";
 import { watchConversationChanges } from "@/features/chat/conversationEvents";
+import { MarkdownLinkProvider } from "@/features/chat/MarkdownContent";
+import { OfficePagePanel } from "@/features/office/OfficePagePanel";
+import { useOfficePagePanel } from "@/features/office/useOfficePagePanel";
 import { spaceKeys, spacesApi, type SpaceView } from "@/features/spaces/api";
 import { useIsMobile } from "@/hooks/use-mobile";
 import {
@@ -243,6 +246,9 @@ function BuildWorkspace({
   );
 
   const activeSessionId = sessionId ?? filteredSessions[0]?.id;
+  // An Office page linked in the feed opens in the inspector's place, for
+  // the session it was opened in.
+  const officePage = useOfficePagePanel(activeSessionId);
 
   const sessionDetailQuery = useQuery({
     queryKey: buildKeys.session(activeSessionId ?? ""),
@@ -545,17 +551,35 @@ function BuildWorkspace({
               </nav>
             </SheetContent>
           </Sheet>
-          <Sheet open={inspectorOpen} onOpenChange={setInspectorOpen}>
+          <Sheet
+            open={inspectorOpen}
+            onOpenChange={(open) => {
+              setInspectorOpen(open);
+              if (!open) officePage.close();
+            }}
+          >
             <SheetContent side="right" showCloseButton={false} size="sm">
-              <SheetHeading
-                title="Session Inspector"
-                onClose={() => setInspectorOpen(false)}
-              />
-              <ScrollArea className="min-h-0 flex-1">
-                <aside aria-label="Project and Session Inspector">
-                  {inspector}
-                </aside>
-              </ScrollArea>
+              {officePage.pageId ? (
+                <>
+                  <SheetTitle className="sr-only">Office page</SheetTitle>
+                  <OfficePagePanel
+                    pageId={officePage.pageId}
+                    onClose={officePage.close}
+                  />
+                </>
+              ) : (
+                <>
+                  <SheetHeading
+                    title="Session Inspector"
+                    onClose={() => setInspectorOpen(false)}
+                  />
+                  <ScrollArea className="min-h-0 flex-1">
+                    <aside aria-label="Project and Session Inspector">
+                      {inspector}
+                    </aside>
+                  </ScrollArea>
+                </>
+              )}
             </SheetContent>
           </Sheet>
         </>
@@ -663,16 +687,24 @@ function BuildWorkspace({
                 description="Send an engineering goal below to kick off analysis and autonomous team execution."
               />
             ) : (
-              <BuildMissionFeed
-                timeline={timeline}
-                agentsById={agentsById}
-                pendingRequests={pendingRequests}
-                conversationKey={buildKeys.conversation(
-                  activeConversationId ?? "",
-                )}
-                working={isRunActive}
-                sessionTitle={activeSession.title}
-              />
+              <MarkdownLinkProvider
+                value={(href) => {
+                  const opened = officePage.openLink(href);
+                  if (opened && compact) setInspectorOpen(true);
+                  return opened;
+                }}
+              >
+                <BuildMissionFeed
+                  timeline={timeline}
+                  agentsById={agentsById}
+                  pendingRequests={pendingRequests}
+                  conversationKey={buildKeys.conversation(
+                    activeConversationId ?? "",
+                  )}
+                  working={isRunActive}
+                  sessionTitle={activeSession.title}
+                />
+              </MarkdownLinkProvider>
             )}
           </div>
         </ScrollArea>
@@ -723,11 +755,18 @@ function BuildWorkspace({
 
       {compact ? null : (
         <div className="flex min-h-0 flex-col border-l border-hair">
-          <ScrollArea className="min-h-0 flex-1">
-            <aside aria-label="Project and Session Inspector">
-              {inspector}
-            </aside>
-          </ScrollArea>
+          {officePage.pageId ? (
+            <OfficePagePanel
+              pageId={officePage.pageId}
+              onClose={officePage.close}
+            />
+          ) : (
+            <ScrollArea className="min-h-0 flex-1">
+              <aside aria-label="Project and Session Inspector">
+                {inspector}
+              </aside>
+            </ScrollArea>
+          )}
         </div>
       )}
     </div>

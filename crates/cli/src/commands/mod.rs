@@ -9,6 +9,7 @@ pub mod health;
 pub mod images;
 pub mod init;
 pub mod inspect;
+pub mod office;
 pub mod open;
 pub mod process;
 pub mod release_updater;

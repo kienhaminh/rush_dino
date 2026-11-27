@@ -172,7 +172,7 @@ async fn installs_bundled_office_space_and_reads_its_pages() {
         .await
         .expect("install builtin:office");
     assert_eq!(pkg.version(), Some(entry.version));
-    assert_eq!(pkg.migrations().len(), 1);
+    assert_eq!(pkg.migrations().len(), 2);
     assert_eq!(pkg.skills()[0].name, "office-writer");
     assert_eq!(pkg.screens()[0].route, "/spaces/office");
 
@@ -205,6 +205,7 @@ async fn installs_bundled_office_space_and_reads_its_pages() {
     // A page in Trash leaves with its children.
     assert_eq!(pages["rows"].as_array().unwrap().len(), 1);
     assert_eq!(pages["rows"][0]["id"], "p1");
+    assert_eq!(pages["rows"][0]["created_by"], Value::Null);
     let page: Value = serde_json::from_str(
         &query("office_get_page")
             .execute(json!({ "id": "p1" }))

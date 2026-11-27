@@ -47,6 +47,8 @@ export interface PageSummary {
   section: OfficeSection;
   title: string;
   trashed: boolean;
+  /** The bot that wrote the page; null for the operator. */
+  createdBy: string | null;
   createdAt: string;
   updatedAt: string;
 }

@@ -274,7 +274,7 @@ export function PageProperties({
           onChange={(event) =>
             set({ shipDate: event.target.value || undefined })
           }
-          className="h-7 rounded-sm bg-transparent px-1.5 text-foreground outline-none hover:bg-muted focus-visible:bg-muted"
+          className="h-7 max-w-full min-w-0 rounded-sm bg-transparent px-1.5 text-foreground outline-none hover:bg-muted focus-visible:bg-muted"
         />
       </Row>
     </div>
