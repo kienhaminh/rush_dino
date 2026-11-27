@@ -118,3 +118,99 @@ export function sizeText(bytes: number): string {
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
+
+const EXTENSION_LANGUAGES: Record<string, string> = {
+  bash: "bash",
+  c: "c",
+  cc: "cpp",
+  cjs: "javascript",
+  cpp: "cpp",
+  css: "css",
+  diff: "diff",
+  go: "go",
+  h: "c",
+  hpp: "cpp",
+  html: "xml",
+  ini: "ini",
+  java: "java",
+  js: "javascript",
+  json: "json",
+  jsx: "javascript",
+  kt: "kotlin",
+  md: "markdown",
+  mdx: "markdown",
+  mjs: "javascript",
+  patch: "diff",
+  py: "python",
+  rb: "ruby",
+  rs: "rust",
+  scss: "scss",
+  sh: "bash",
+  sql: "sql",
+  svg: "xml",
+  swift: "swift",
+  toml: "ini",
+  ts: "typescript",
+  tsx: "typescript",
+  xml: "xml",
+  yaml: "yaml",
+  yml: "yaml",
+  zsh: "bash",
+};
+
+/** The highlight.js language for a file, by its name; `null` when the viewer shows it plain. */
+export function languageFor(path: string): string | null {
+  const name = path.slice(path.lastIndexOf("/") + 1).toLowerCase();
+  if (name === "dockerfile" || name.endsWith(".dockerfile"))
+    return "dockerfile";
+  const dot = name.lastIndexOf(".");
+  if (dot < 0) return null;
+  return EXTENSION_LANGUAGES[name.slice(dot + 1)] ?? null;
+}
+
+/** A run of highlighted text; `className` holds highlight.js scopes such as `hljs-string`. */
+export interface CodeSegment {
+  text: string;
+  className?: string;
+}
+
+const ENTITIES: Record<string, string> = {
+  "&amp;": "&",
+  "&lt;": "<",
+  "&gt;": ">",
+  "&quot;": '"',
+  "&#x27;": "'",
+  "&#39;": "'",
+};
+
+/**
+ * Splits highlight.js output into lines of plain-text segments, so the viewer renders text
+ * nodes instead of HTML. A scope that spans lines (a block comment) is carried onto each line.
+ */
+export function splitHighlighted(html: string): CodeSegment[][] {
+  const lines: CodeSegment[][] = [[]];
+  const open: string[] = [];
+  const push = (text: string) => {
+    if (!text) return;
+    const className = open.join(" ") || undefined;
+    lines[lines.length - 1]!.push(className ? { text, className } : { text });
+  };
+  for (const part of html.split(/(<span class="[^"]*">|<\/span>)/)) {
+    const start = /^<span class="([^"]*)">$/.exec(part);
+    if (start) {
+      open.push(start[1]!);
+    } else if (part === "</span>") {
+      open.pop();
+    } else {
+      const text = part.replace(
+        /&(?:amp|lt|gt|quot|#x27|#39);/g,
+        (e) => ENTITIES[e]!,
+      );
+      text.split("\n").forEach((piece, index) => {
+        if (index > 0) lines.push([]);
+        push(piece);
+      });
+    }
+  }
+  return lines;
+}

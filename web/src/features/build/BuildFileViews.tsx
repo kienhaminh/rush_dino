@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronRight, FileText, Folder } from "lucide-react";
 import { cn } from "cn";
@@ -9,8 +9,10 @@ import {
   buildTree,
   docFiles,
   isMarkdown,
+  languageFor,
   parsePatch,
   sizeText,
+  type CodeSegment,
   type TreeNode,
 } from "./buildFiles";
 
@@ -216,30 +218,78 @@ export function FileViewer({
       {rendered && isMarkdown(path) ? (
         <MarkdownContent content={file.content} className="px-1 text-sm" />
       ) : (
-        <CodeLines text={file.content} />
+        <CodeLines text={file.content} language={languageFor(path)} />
       )}
     </div>
   );
 }
 
-function CodeLines({ text }: { text: string }) {
-  const lines = text.endsWith("\n")
-    ? text.slice(0, -1).split("\n")
-    : text.split("\n");
+/** Files larger than this are shown without colours, to keep the viewer quick. */
+const MAX_HIGHLIGHT_CHARS = 256 * 1024;
+
+/** `text` split into highlighted lines once highlight.js has loaded, or `null` until then. */
+function useHighlighted(
+  text: string,
+  language: string | null,
+): CodeSegment[][] | null {
+  const [result, setResult] = useState<{
+    text: string;
+    language: string;
+    lines: CodeSegment[][];
+  } | null>(null);
+  useEffect(() => {
+    if (!language || text.length > MAX_HIGHLIGHT_CHARS) return;
+    let live = true;
+    import("./highlight")
+      .then(({ highlightLines }) => {
+        if (live)
+          setResult({ text, language, lines: highlightLines(text, language) });
+      })
+      .catch(() => {
+        // Without the highlighter the file stays readable in plain text.
+      });
+    return () => {
+      live = false;
+    };
+  }, [text, language]);
+  return result && result.text === text && result.language === language
+    ? result.lines
+    : null;
+}
+
+function CodeLines({
+  text,
+  language,
+}: {
+  text: string;
+  language: string | null;
+}) {
+  const body = text.endsWith("\n") ? text.slice(0, -1) : text;
+  const lines = body.split("\n");
+  const highlighted = useHighlighted(body, language);
   return (
-    <div className="overflow-x-auto rounded-lg ring-1 ring-hair">
+    <div className="code-syntax overflow-x-auto rounded-lg bg-surface-sunken ring-1 ring-hair">
       <table className="w-max min-w-full border-collapse font-mono text-xs leading-5">
         <tbody>
-          {lines.map((line, index) => (
-            <tr key={index}>
-              <td className="sticky left-0 bg-background px-2 text-right align-top text-subtle-foreground select-none tabular-nums">
-                {index + 1}
-              </td>
-              <td className="pr-3 pl-2 whitespace-pre text-foreground">
-                {line || " "}
-              </td>
-            </tr>
-          ))}
+          {lines.map((line, index) => {
+            const segments = highlighted?.[index];
+            return (
+              <tr key={index}>
+                <td className="sticky left-0 bg-surface-sunken px-2 text-right align-top text-subtle-foreground select-none tabular-nums">
+                  {index + 1}
+                </td>
+                <td className="pr-3 pl-2 whitespace-pre text-foreground">
+                  {segments && segments.length > 0
+                    ? segments.map((segment, at) => (
+                        <span key={at} className={segment.className}>
+                          {segment.text}
+                        </span>
+                      ))
+                    : line || " "}
+                </td>
+              </tr>
+            );
+          })}
         </tbody>
       </table>
     </div>

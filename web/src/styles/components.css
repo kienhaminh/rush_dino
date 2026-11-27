@@ -31,3 +31,36 @@
     @apply shrink-0;
   }
 }
+
+/* highlight.js scopes in the Build side panel's file viewer, in the design's syntax tokens. */
+@layer components {
+  .code-syntax .hljs-keyword,
+  .code-syntax .hljs-built_in,
+  .code-syntax .hljs-type,
+  .code-syntax .hljs-literal,
+  .code-syntax .hljs-selector-tag,
+  .code-syntax .hljs-meta .hljs-keyword {
+    color: var(--syntax-keyword);
+  }
+  .code-syntax .hljs-string,
+  .code-syntax .hljs-regexp,
+  .code-syntax .hljs-symbol,
+  .code-syntax .hljs-template-tag,
+  .code-syntax .hljs-addition {
+    color: var(--syntax-string);
+  }
+  .code-syntax .hljs-number,
+  .code-syntax .hljs-attr,
+  .code-syntax .hljs-attribute,
+  .code-syntax .hljs-variable.language_ {
+    color: var(--syntax-number);
+  }
+  .code-syntax .hljs-comment,
+  .code-syntax .hljs-quote,
+  .code-syntax .hljs-meta {
+    color: var(--text-subtle);
+  }
+  .code-syntax .hljs-deletion {
+    color: var(--destructive);
+  }
+}
