@@ -1,7 +1,6 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { Bell } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { StatusDot } from "@/components/ui/status-dot";
 import { QuietIcon } from "@/components/QuietIcon";
@@ -12,7 +11,6 @@ import { chatKeys, type Conversation } from "@/features/chat/api";
 import { MascotAvatar } from "@/features/chat/MascotAvatar";
 import { dinoStatus } from "@/features/chat/dinoStatus";
 import { teamActivityApi } from "@/features/team-activity/api";
-import { AttentionDialog } from "./AttentionDialog";
 import { attentionApi, attentionKeys } from "./attentionApi";
 import "./HomeBotsSidebar.css";
 
@@ -43,7 +41,6 @@ export function HomeBotsSidebar({
   onSearch: () => void;
 }) {
   const [creating, setCreating] = useState(false);
-  const [attentionOpen, setAttentionOpen] = useState(false);
   const attentionQuery = useQuery({
     queryKey: attentionKeys.all,
     queryFn: ({ signal }) => attentionApi.get(signal),
@@ -109,32 +106,12 @@ export function HomeBotsSidebar({
     liveActiveTeammates,
   );
   const mainActive = !activeAgentId || activeAgentId === "main";
-  const attentionTotal = attentionQuery.data?.summary?.total ?? 0;
+  const waiting = Boolean(attentionQuery.data?.items?.length);
 
   return (
     <div className="home-bots-shell" aria-label="Home bots workspace">
       <div className="home-bots-topbar">
         <h2 className="sr-only">Bots</h2>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          className="relative"
-          aria-label={
-            attentionTotal > 0
-              ? `Attention, ${attentionTotal} items`
-              : "Attention"
-          }
-          title="Attention"
-          onClick={() => setAttentionOpen(true)}
-        >
-          <Bell />
-          {attentionTotal > 0 ? (
-            <span className="home-bots-count" aria-hidden="true">
-              {attentionTotal}
-            </span>
-          ) : null}
-        </Button>
         <Button
           type="button"
           variant="ghost"
@@ -161,16 +138,23 @@ export function HomeBotsSidebar({
         to="/chat"
         className="home-dino-hero"
         data-active={mainActive || undefined}
-        aria-label="Dino · Main bot"
+        aria-label={
+          waiting ? "Dino · Main bot · Waiting on you" : "Dino · Main bot"
+        }
         aria-current={mainActive ? "page" : undefined}
         onClick={onNavigate}
       >
         <span className="home-dino-avatar">
           <MascotAvatar size={56} />
-          {mainStatus.tone !== "idle" ? (
+          {waiting || mainStatus.tone !== "idle" ? (
             <span className="home-status-dot">
               <StatusDot
-                status={mainStatus.tone === "working" ? "running" : "waiting"}
+                status={
+                  waiting || mainStatus.tone === "waiting"
+                    ? "waiting"
+                    : "running"
+                }
+                title={waiting ? "Waiting on you" : mainStatus.label}
               />
             </span>
           ) : null}
@@ -255,15 +239,6 @@ export function HomeBotsSidebar({
             setCreating(false);
             onNavigate();
           }}
-        />
-      ) : null}
-      {attentionOpen ? (
-        <AttentionDialog
-          data={attentionQuery.data}
-          isPending={attentionQuery.isPending}
-          error={attentionQuery.error}
-          onClose={() => setAttentionOpen(false)}
-          onNavigate={onNavigate}
         />
       ) : null}
     </div>

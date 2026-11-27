@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Select,
@@ -12,8 +12,11 @@ import { ErrorNotice } from "@/components/AsyncContent";
 import {
   agentKeys,
   agentsApi,
+  oversightLabel,
   type Agent,
+  type AgentInput,
   type BotEffort,
+  type OversightLevel,
 } from "@/features/agents/api";
 import { settingsApi, settingsKeys } from "@/features/settings/api";
 import { ModelPicker, type ChatModelChoice } from "./ModelPicker";
@@ -39,6 +42,10 @@ const FALLBACK_EFFORTS: BotEffort[] = [
   "max",
 ];
 
+const oversightOptions = (
+  ["hand_over", "review", "approve"] satisfies OversightLevel[]
+).map((value) => ({ value, label: oversightLabel(value) }));
+
 function findModelEfforts(
   models:
     | {
@@ -60,15 +67,12 @@ function findModelEfforts(
 export function BotModelSettings({
   bot,
   disabled = false,
-  disabledReason,
 }: {
   bot: Agent;
   disabled?: boolean;
-  disabledReason?: string;
 }) {
   const client = useQueryClient();
-  const isSpaceOwned = Boolean(bot.spaceOwner);
-  const locked = disabled || isSpaceOwned;
+  const [selectingModel, setSelectingModel] = useState(false);
 
   const profilesQuery = useQuery({
     queryKey: settingsKeys.profiles,
@@ -110,17 +114,13 @@ export function BotModelSettings({
   }, [effortUnsupported, supportedEfforts, bot.effort]);
 
   const mutation = useMutation({
-    mutationFn: (patch: {
-      profileId?: string;
-      model?: string;
-      effort?: string;
-    }) =>
+    mutationFn: (
+      patch: Pick<AgentInput, "profileId" | "model" | "effort" | "oversight">,
+    ) =>
       agentsApi.create({
         name: bot.id,
-        profileId: patch.profileId,
-        model: patch.model,
-        effort: patch.effort,
         create: false,
+        ...patch,
       }),
     onSuccess: async () => {
       await client.invalidateQueries({ queryKey: agentKeys.all });
@@ -129,6 +129,9 @@ export function BotModelSettings({
       }
     },
   });
+
+  const locked =
+    disabled || Boolean(bot.spaceOwner) || selectingModel || mutation.isPending;
 
   const choice: ChatModelChoice = bot.model
     ? {
@@ -141,9 +144,10 @@ export function BotModelSettings({
 
   const handleModelChange = async (next: ChatModelChoice) => {
     if (!next) {
-      await mutation.mutateAsync({ profileId: "", model: "" });
+      mutation.mutate({ profileId: "", model: "" });
       return;
     }
+    setSelectingModel(true);
     let nextEfforts: BotEffort[] | null = null;
     try {
       const targetModels =
@@ -162,78 +166,100 @@ export function BotModelSettings({
       bot.effort &&
       nextEfforts !== null &&
       !nextEfforts.includes(bot.effort as BotEffort);
-    await mutation.mutateAsync({
+    mutation.mutate({
       profileId: next.profileId,
       model: next.model,
       ...(dropEffort ? { effort: "" } : {}),
     });
+    setSelectingModel(false);
   };
 
   const currentEffort = bot.effort || "default";
+  const currentOversight =
+    oversightOptions.find(({ value }) => value === bot.oversight)?.value ??
+    (bot.id === "main" ? "hand_over" : "review");
 
   return (
-    <section
-      className="panel-section"
-      aria-label={`${bot.name} model and effort settings`}
-    >
-      <h3 className="panel-section-label">Setup</h3>
-      <div className="panel-box">
-        <div className="panel-kv">
-          <span>Model</span>
-          <ModelPicker
-            profiles={profiles}
-            choice={choice}
-            onChange={(next) => void handleModelChange(next)}
-            disabled={locked || mutation.isPending}
-            autoLabel={autoLabel}
-            autoDescription="Applies to the next turn. Auto uses the harness default model and connection."
-            side="left"
-          />
-        </div>
-        <div className="panel-kv">
-          <span>Effort</span>
-          <Select
-            items={effortOptions.map((value) => ({
-              value,
-              label:
-                effortUnsupported && value === "default"
-                  ? "Not supported"
-                  : EFFORT_LABELS[value],
-            }))}
-            value={effortUnsupported ? "default" : currentEffort}
-            disabled={locked || mutation.isPending || effortUnsupported}
-            onValueChange={(value) => {
-              if (!value) return;
-              void mutation.mutateAsync({
-                effort: value === "default" ? "" : value,
-              });
-            }}
-          >
-            <SelectTrigger
-              size="sm"
-              aria-label={`Reasoning effort for ${bot.name}`}
-              className="max-w-44 min-w-0"
-            >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent side="left" align="start">
-              <SelectGroup>
-                {effortOptions.map((value) => (
-                  <SelectItem key={value} value={value}>
-                    {effortUnsupported && value === "default"
-                      ? "Not supported"
-                      : EFFORT_LABELS[value]}
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-        </div>
+    <>
+      <div className="panel-kv">
+        <span>Model</span>
+        <ModelPicker
+          profiles={profiles}
+          choice={choice}
+          onChange={(next) => void handleModelChange(next)}
+          disabled={locked}
+          autoLabel={autoLabel}
+          autoDescription="Applies to the next turn. Auto uses the harness default model and connection."
+          side="left"
+        />
       </div>
-      {disabled && disabledReason ? (
-        <p className="panel-note">{disabledReason}</p>
-      ) : null}
+      <div className="panel-kv">
+        <span>Effort</span>
+        <Select
+          items={effortOptions.map((value) => ({
+            value,
+            label:
+              effortUnsupported && value === "default"
+                ? "Not supported"
+                : EFFORT_LABELS[value],
+          }))}
+          value={effortUnsupported ? "default" : currentEffort}
+          disabled={locked || effortUnsupported}
+          onValueChange={(value) => {
+            if (!value) return;
+            mutation.mutate({
+              effort: value === "default" ? "" : value,
+            });
+          }}
+        >
+          <SelectTrigger
+            size="sm"
+            aria-label={`Reasoning effort for ${bot.name}`}
+            className="max-w-44 min-w-0"
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent side="left" align="start">
+            <SelectGroup>
+              {effortOptions.map((value) => (
+                <SelectItem key={value} value={value}>
+                  {effortUnsupported && value === "default"
+                    ? "Not supported"
+                    : EFFORT_LABELS[value]}
+                </SelectItem>
+              ))}
+            </SelectGroup>
+          </SelectContent>
+        </Select>
+      </div>
+      <div className="panel-kv">
+        <span>Oversight</span>
+        <Select
+          items={oversightOptions}
+          value={currentOversight}
+          disabled={locked}
+          onValueChange={(value) => {
+            if (value) mutation.mutate({ oversight: value });
+          }}
+        >
+          <SelectTrigger size="sm" aria-label={`Oversight for ${bot.name}`}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent side="left" align="start">
+            <SelectGroup>
+              {oversightOptions.map(({ value, label }) => (
+                <SelectItem key={value} value={value}>
+                  {label}
+                </SelectItem>
+              ))}
+            </SelectGroup>
+          </SelectContent>
+        </Select>
+      </div>
+      {disabled && (
+        <p className="panel-note">Finish the current turn to change setup.</p>
+      )}
       <ErrorNotice error={mutation.error} />
-    </section>
+    </>
   );
 }

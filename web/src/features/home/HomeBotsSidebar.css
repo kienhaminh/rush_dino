@@ -17,24 +17,6 @@
   gap: 2px;
 }
 
-.home-bots-count {
-  position: absolute;
-  top: -3px;
-  right: -3px;
-  display: grid;
-  min-width: 16px;
-  height: 16px;
-  padding: 0 4px;
-  place-items: center;
-  border-radius: var(--corner-pill);
-  background: var(--attention-fill);
-  box-shadow: 0 0 0 2px var(--background);
-  color: var(--on-attention);
-  font-size: var(--type-eyebrow);
-  font-weight: 500;
-  line-height: 16px;
-}
-
 .home-dino-hero {
   display: flex;
   flex-direction: column;

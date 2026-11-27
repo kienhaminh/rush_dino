@@ -26,8 +26,6 @@ import {
 } from "@/components/ui/message-scroller";
 import { Marker, MarkerContent } from "@/components/ui/marker";
 import { AsyncContent } from "../../components/AsyncContent";
-import { HeaderIconButton } from "../../app/HeaderIconButton";
-import { PageActions } from "@/components/PageActions";
 import { useChat } from "./useChat";
 import { EmptyChatState } from "./EmptyChatState";
 import { AgentMessageNote } from "./AgentMessageNote";
@@ -47,8 +45,6 @@ import { useTurnTrace } from "./useTurnTrace";
 import { QuestionForm } from "./QuestionForm";
 import { ChatInspector } from "./ChatInspector";
 import { BotDirectChat } from "./BotDirectChat";
-import { BotProfilePanel } from "./BotProfilePanel";
-import { ConversationTitle } from "./ConversationTitle";
 import { dinoStatus, liveTeammateCount } from "./dinoStatus";
 import { messageOf } from "../../lib/http";
 import { isLoopbackHost, useSustainedOffline } from "../../lib/connectionState";
@@ -91,9 +87,22 @@ export function ChatPage() {
   const [sendScrollRequest, setSendScrollRequest] = useState(0);
   const isMobile = useIsMobile(1024);
   const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
-  const inspectorVisible = isMobile ? mobileInspectorOpen : true;
+  const [desktopInspectorOpen, setDesktopInspectorOpen] = useState(true);
+  const inspectorTriggerRef = useRef<HTMLButtonElement>(null);
+  const inspectorVisible = isMobile
+    ? mobileInspectorOpen
+    : desktopInspectorOpen;
+  const botName = activeAgentId
+    ? (selectedAgent?.name ?? activeAgentId)
+    : "Dino";
+  const canShowInspector =
+    !activeAgentId || Boolean(selectedAgent) || agentsQuery.isPending;
   const closeInspector = () => {
     if (isMobile) setMobileInspectorOpen(false);
+    else {
+      setDesktopInspectorOpen(false);
+      inspectorTriggerRef.current?.focus();
+    }
   };
   useEffect(() => {
     if (!isMobile) return;
@@ -101,22 +110,11 @@ export function ChatPage() {
       if (event.altKey && event.metaKey && event.code === "Digit0") {
         event.preventDefault();
         setMobileInspectorOpen((value) => !value);
-      } else if (
-        event.key === "Escape" &&
-        inspectorVisible &&
-        !document.querySelector('[role="dialog"]')
-      ) {
-        setMobileInspectorOpen(false);
-        document
-          .querySelector<HTMLButtonElement>(
-            '[aria-controls="chat-runtime-status"]',
-          )
-          ?.focus();
       }
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [isMobile, inspectorVisible]);
+  }, [isMobile]);
   const data = conversation.data;
   const activeRun = data?.activeRun;
   const activeTrace = useTurnTrace(activeRun?.traceId, { live: true });
@@ -223,26 +221,28 @@ export function ChatPage() {
                 ? runStatus.label
                 : "Ready"}
         </Badge>
-        {isMobile ? (
-          <PageActions at="controls">
-            <HeaderIconButton
-              label={
-                inspectorVisible
-                  ? activeAgentId
-                    ? "Hide bot details"
-                    : "Hide runtime status"
-                  : activeAgentId
-                    ? "Show bot details"
-                    : "Show runtime status"
-              }
-              hint="Runtime status (⌥⌘0)"
-              icon="panelR"
-              aria-controls="chat-runtime-status"
-              aria-expanded={inspectorVisible}
-              onClick={() => setMobileInspectorOpen((v) => !v)}
-            />
-          </PageActions>
-        ) : null}
+        {canShowInspector && (
+          <button
+            ref={inspectorTriggerRef}
+            type="button"
+            className="chat-bot-pill"
+            aria-controls="chat-runtime-status"
+            aria-expanded={inspectorVisible}
+            aria-haspopup={isMobile ? "dialog" : undefined}
+            title={isMobile ? "Toggle bot details (⌥⌘0)" : "Toggle bot details"}
+            onClick={() => {
+              const setOpen = isMobile
+                ? setMobileInspectorOpen
+                : setDesktopInspectorOpen;
+              setOpen((value) => !value);
+            }}
+          >
+            <span className="chat-bot-pill-initial" aria-hidden="true">
+              {Array.from(botName)[0]?.toUpperCase()}
+            </span>
+            <span className="truncate">{botName}</span>
+          </button>
+        )}
         {activeAgentId ? (
           <BotDirectChat
             key={activeAgentId}
@@ -262,7 +262,6 @@ export function ChatPage() {
               <>
                 <div className="relative min-h-0 flex-1 overflow-hidden">
                   <div className="chat-header-blur" aria-hidden="true" />
-                  <ConversationTitle name="Dino" />
                   {messages.length === 0 &&
                   !data.olderCursor &&
                   !outgoing &&
@@ -442,20 +441,16 @@ export function ChatPage() {
           </AsyncContent>
         )}
       </div>
-      {activeAgentId ? (
-        <BotProfilePanel
-          agent={selectedAgent}
-          agentsLoading={agentsQuery.isPending}
-          open={inspectorVisible}
-          isMobile={isMobile}
-          onClose={closeInspector}
-        />
-      ) : (
+      {canShowInspector && (
         <ChatInspector
+          key={activeAgentId ?? "main"}
+          agentId={activeAgentId ?? "main"}
+          peer={selectedAgent}
+          agents={agentLookup}
           open={inspectorVisible}
           isMobile={isMobile}
           conversation={data}
-          liveTeammates={liveTeammates}
+          triggerRef={inspectorTriggerRef}
           onClose={closeInspector}
         />
       )}
