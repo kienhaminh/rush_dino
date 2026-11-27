@@ -16,8 +16,6 @@ const STATUSES: &[&str] = &[
     "done",
     "blocked",
 ];
-const MODES: &[&str] = &["auto_run", "confirm_plan"];
-const DISPATCH_MODES: &[&str] = &["main_coordinator", "assigned_bots"];
 
 #[derive(clap::Args, Debug)]
 pub struct BuildArgs {
@@ -25,7 +23,7 @@ pub struct BuildArgs {
     pub action: BuildAction,
 }
 
-/// Inspect and update Space Build projects, sessions, and bot assignments (`/spaces/build`).
+/// Inspect and update Space Build projects and sessions (`/spaces/build`).
 #[derive(Subcommand, Debug)]
 pub enum BuildAction {
     /// List Build Sessions
@@ -43,15 +41,11 @@ pub enum BuildAction {
         #[arg(long)]
         json: bool,
     },
-    /// Update a Build Session's status, mode, dispatch mode, title, or summary
+    /// Update a Build Session's status, title, or summary
     Update {
         id: String,
         #[arg(long, value_parser = clap::builder::PossibleValuesParser::new(STATUSES))]
         status: Option<String>,
-        #[arg(long, value_parser = clap::builder::PossibleValuesParser::new(MODES))]
-        mode: Option<String>,
-        #[arg(long, value_parser = clap::builder::PossibleValuesParser::new(DISPATCH_MODES))]
-        dispatch_mode: Option<String>,
         #[arg(long)]
         title: Option<String>,
         #[arg(long)]
@@ -59,7 +53,7 @@ pub enum BuildAction {
         #[arg(long)]
         json: bool,
     },
-    /// List tracked Build projects, their default dispatch mode, and assigned bots
+    /// List tracked Build projects
     Repos {
         #[arg(long)]
         json: bool,
@@ -103,8 +97,6 @@ pub async fn run(args: BuildArgs) -> Result<()> {
         BuildAction::Update {
             id,
             status,
-            mode,
-            dispatch_mode,
             title,
             summary,
             json,
@@ -112,12 +104,6 @@ pub async fn run(args: BuildArgs) -> Result<()> {
             let mut body = serde_json::Map::new();
             if let Some(status) = status {
                 body.insert("status".into(), Value::String(status));
-            }
-            if let Some(mode) = mode {
-                body.insert("mode".into(), Value::String(mode));
-            }
-            if let Some(dispatch_mode) = dispatch_mode {
-                body.insert("dispatchMode".into(), Value::String(dispatch_mode));
             }
             if let Some(title) = title {
                 body.insert("title".into(), Value::String(title));
@@ -150,18 +136,11 @@ pub async fn run(args: BuildArgs) -> Result<()> {
                 return Ok(());
             }
             for repo in &items {
-                let bots = repo["assignments"]
-                    .as_array()
-                    .map(|list| list.len())
-                    .unwrap_or(0);
                 println!(
-                    "  {} {} {} [{}] ({bots} bots) {}",
+                    "  {} {} {} {}",
                     repo["name"].as_str().unwrap_or("-").bold(),
                     repo["path"].as_str().unwrap_or("-").dimmed(),
                     repo["defaultBranch"].as_str().unwrap_or("main").cyan(),
-                    repo["defaultDispatchMode"]
-                        .as_str()
-                        .unwrap_or("main_coordinator"),
                     repo["id"].as_str().unwrap_or("-").dimmed(),
                 );
             }

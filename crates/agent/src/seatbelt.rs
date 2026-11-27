@@ -115,7 +115,7 @@ const RUNTIME_STATE: [&str; 8] = [
 ];
 
 /// The temp directories every shell may write, canonicalized; together they are one write scope.
-pub(crate) fn temp_roots() -> Vec<PathBuf> {
+pub fn temp_roots() -> Vec<PathBuf> {
     let mut roots = Vec::new();
     for root in [std::env::temp_dir(), "/tmp".into(), "/var/tmp".into()] {
         if let Ok(root) = root.canonicalize() {

@@ -2,9 +2,6 @@ import type { BotTask } from "../board/api";
 import type { ConversationUpdates, Run } from "../chat/api";
 import { request, segment } from "@/lib/http";
 
-export type BuildExecutionMode = "auto_run" | "confirm_plan";
-export type BuildDispatchMode = "main_coordinator" | "assigned_bots";
-
 export type BuildSessionStatus =
   | "intake"
   | "analyzing"
@@ -24,38 +21,12 @@ export interface BuildTaskCounts {
   done: number;
 }
 
-export interface BuildProjectAssignment {
-  id: string;
-  repoId: string;
-  agentId: string;
-  roleLabel: string;
-  responsibilities: string;
-  fileScope: string;
-  autoRead: boolean;
-  priority: number;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface BuildProjectAssignmentInput {
-  agentId: string;
-  roleLabel: string;
-  responsibilities: string;
-  fileScope: string;
-  autoRead: boolean;
-  priority: number;
-}
-
 export interface BuildRepo {
   id: string;
   name: string;
   path: string;
   defaultBranch: string;
-  description: string;
-  instructions: string;
-  defaultDispatchMode: BuildDispatchMode;
-  defaultExecutionMode: BuildExecutionMode;
-  assignments: BuildProjectAssignment[];
+  sourceUrl?: string | null;
   sessionCount: number;
   createdAt: string;
   updatedAt: string;
@@ -71,8 +42,6 @@ export interface BuildSession {
   branchName?: string | null;
   conversationId: string;
   missionId: string;
-  mode: BuildExecutionMode;
-  dispatchMode: BuildDispatchMode;
   status: BuildSessionStatus;
   summary: string;
   taskCounts: BuildTaskCounts;
@@ -102,65 +71,50 @@ export interface BuildSessionDetail {
   teamMessages: BuildAgentMessage[];
 }
 
+/** A local folder (`path`), or a GitHub repository (`url`) cloned into `cloneInto`. */
 export interface CreateBuildRepoInput {
-  path: string;
+  path?: string;
+  url?: string;
+  cloneInto?: string;
   name?: string;
-  description?: string;
-  instructions?: string;
-  defaultDispatchMode?: BuildDispatchMode;
-  defaultExecutionMode?: BuildExecutionMode;
+}
+
+/** Whether `source` names a GitHub repository rather than a local folder. */
+export function isGithubUrl(source: string): boolean {
+  const trimmed = source.trim();
+  return (
+    trimmed.startsWith("https://github.com/") ||
+    trimmed.startsWith("git@github.com:")
+  );
 }
 
 export interface UpdateBuildRepoInput {
-  name?: string;
-  description?: string;
-  instructions?: string;
-  defaultDispatchMode?: BuildDispatchMode;
-  defaultExecutionMode?: BuildExecutionMode;
+  name: string;
 }
 
 export interface CreateBuildSessionInput {
   title: string;
-  repoId?: string;
-  repoPath?: string;
-  mode?: BuildExecutionMode;
-  dispatchMode?: BuildDispatchMode;
+  repoId: string;
   initialMessage?: string;
-  targetAgents?: string[];
 }
 
 export interface UpdateBuildSessionInput {
   title?: string;
-  mode?: BuildExecutionMode;
-  dispatchMode?: BuildDispatchMode;
   status?: BuildSessionStatus;
   summary?: string;
 }
 
 export interface SendBuildSessionMessageInput {
   message: string;
-  mode?: BuildExecutionMode;
-  dispatchMode?: BuildDispatchMode;
-  targetAgents?: string[];
   steering?: {
     runId: string;
     requestId?: string;
   };
 }
 
-export interface DispatchedBuildBot {
-  agentId: string;
-  roleLabel: string;
-  messageId: string;
-  taskId: string;
-}
-
 export interface SendBuildSessionMessageResponse {
   session: BuildSession;
-  run?: Run | null;
-  dispatched?: DispatchedBuildBot[];
-  effectiveDispatchMode?: BuildDispatchMode;
-  fallbackReason?: string | null;
+  run: Run;
 }
 
 export interface BootstrapBuildTeamResponse {
@@ -200,22 +154,6 @@ export const buildApi = {
   deleteRepo(id: string): Promise<{ deleted: boolean; id: string }> {
     return request(`/api/spaces/build/repos/${segment(id)}`, {
       method: "DELETE",
-    });
-  },
-
-  listProjectAssignments(
-    repoId: string,
-  ): Promise<{ repoId: string; items: BuildProjectAssignment[] }> {
-    return request(`/api/spaces/build/repos/${segment(repoId)}/assignments`);
-  },
-
-  replaceProjectAssignments(
-    repoId: string,
-    assignments: BuildProjectAssignmentInput[],
-  ): Promise<{ repoId: string; items: BuildProjectAssignment[] }> {
-    return request(`/api/spaces/build/repos/${segment(repoId)}/assignments`, {
-      method: "PUT",
-      body: { assignments },
     });
   },
 

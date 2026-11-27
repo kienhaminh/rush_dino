@@ -4,8 +4,8 @@ use rushdino_common::{db, AppError};
 use serde_json::{json, Value};
 
 use crate::{
-    install_package_from_source, load_package, load_packages_from_dir, remove_package_dir,
-    Space, SpaceLedger,
+    install_package_from_source, load_package, load_packages_from_dir, remove_package_dir, Space,
+    SpaceLedger,
 };
 
 fn write_sample_pkg(root: &std::path::Path, id: &str) {
@@ -55,12 +55,10 @@ async fn loads_migrates_queries_and_removes_folder_space() {
     let db_dir = tempfile::tempdir().unwrap();
     write_sample_pkg(src.path(), "notes");
 
-    let (installed, pkg_dir) = install_package_from_source(
-        src.path().to_str().unwrap(),
-        spaces_dir.path(),
-    )
-    .await
-    .unwrap();
+    let (installed, pkg_dir) =
+        install_package_from_source(src.path().to_str().unwrap(), spaces_dir.path())
+            .await
+            .unwrap();
     assert_eq!(installed.id(), "notes");
     assert_eq!(installed.version(), Some("0.1.0"));
     assert!(pkg_dir.join("space.toml").is_file());
@@ -93,7 +91,9 @@ async fn loads_migrates_queries_and_removes_folder_space() {
 
     ledger.uninstall("notes").await.unwrap();
     assert!(remove_package_dir(spaces_dir.path(), "notes").unwrap());
-    assert!(load_packages_from_dir(spaces_dir.path()).unwrap().is_empty());
+    assert!(load_packages_from_dir(spaces_dir.path())
+        .unwrap()
+        .is_empty());
 }
 
 #[tokio::test]
@@ -120,7 +120,10 @@ sql = "DELETE FROM badsql_items"
 "#,
     )
     .unwrap();
-    assert!(matches!(load_package(src.path()), Err(AppError::Validation(_))));
+    assert!(matches!(
+        load_package(src.path()),
+        Err(AppError::Validation(_))
+    ));
 
     #[cfg(unix)]
     {
@@ -141,14 +144,15 @@ async fn installs_bundled_build_space_from_catalog_source() {
     assert_eq!(catalog.len(), 1);
     assert_eq!(catalog[0].id, "build");
     assert_eq!(catalog[0].source, "builtin:build");
+    assert_eq!(catalog[0].version, "0.4.0");
 
     let spaces_dir = tempfile::tempdir().unwrap();
     let (pkg, pkg_dir) = install_package_from_source("builtin:build", spaces_dir.path())
         .await
         .expect("install builtin:build");
     assert_eq!(pkg.id(), "build");
-    assert_eq!(pkg.version(), Some("0.3.0"));
-    assert_eq!(pkg.migrations().len(), 2);
+    assert_eq!(pkg.version(), Some("0.4.0"));
+    assert_eq!(pkg.migrations().len(), 3);
     assert_eq!(pkg.skills().len(), 1);
     assert_eq!(pkg.skills()[0].name, "build-workflow");
     assert_eq!(pkg.screens().len(), 1);
@@ -165,7 +169,7 @@ async fn syncs_and_upgrades_existing_build_space_package() {
     fs::create_dir_all(build_dir.join("skills/build-workflow")).unwrap();
     fs::write(
         build_dir.join("space.toml"),
-        "id = \"build\"\nversion = \"0.2.0\"\ndescription = \"old\"\n",
+        "id = \"build\"\nversion = \"0.3.0\"\ndescription = \"old\"\n",
     )
     .unwrap();
     fs::write(
@@ -174,34 +178,64 @@ async fn syncs_and_upgrades_existing_build_space_package() {
     )
     .unwrap();
     fs::write(
+        build_dir.join("migrations/002_build_projects.sql"),
+        include_str!("../../../spaces/build/migrations/002_build_projects.sql"),
+    )
+    .unwrap();
+    fs::write(
         build_dir.join("skills/build-workflow/SKILL.md"),
         "---\nname: build-workflow\ndescription: old\n---\n\nOld body.\n",
     )
     .unwrap();
 
-    // Install v1 first in SQLite ledger
     let db_path = db_dir.path().join("data.db");
     let pool = db::open_and_migrate(&db_path).await.unwrap();
-    let v1_loaded = load_packages_from_dir(spaces_dir.path()).unwrap();
-    let v1_ledger = SpaceLedger::new(pool.clone(), &db_path, v1_loaded).await.unwrap();
-    v1_ledger.install("build").await.unwrap();
-
-    // Sync bundled assets and upgrade through SpaceLedger without modifying 001 checksum
-    crate::sync_bundled_space_packages(spaces_dir.path()).unwrap();
-    let v2_loaded = load_packages_from_dir(spaces_dir.path()).unwrap();
-    assert_eq!(v2_loaded[0].version(), Some("0.3.0"));
-    let v2_ledger = SpaceLedger::new(pool.clone(), &db_path, v2_loaded).await.unwrap();
-    v2_ledger.install("build").await.unwrap();
-
-    // Verify new query works against upgraded schema
-    let reader = v2_ledger.reader().await.unwrap();
-    let space = load_package(&build_dir).unwrap();
-    let tools = space.main_tools(reader);
-    assert_eq!(tools.len(), 5);
-    let assignments_tool = tools
-        .iter()
-        .find(|t| t.name() == "build_list_project_assignments")
+    let old_packages = load_packages_from_dir(spaces_dir.path()).unwrap();
+    let old_ledger = SpaceLedger::new(pool.clone(), &db_path, old_packages)
+        .await
         .unwrap();
-    let out: Value = serde_json::from_str(&assignments_tool.execute(json!({})).await.unwrap()).unwrap();
-    assert_eq!(out["rows"].as_array().unwrap().len(), 0);
+    old_ledger.install("build").await.unwrap();
+    sqlx::raw_sql(
+        "INSERT INTO build_repos (id, name, path, instructions, default_dispatch_mode)
+         VALUES ('repo', 'Payments', '/projects/payments', 'Use test DB', 'assigned_bots');
+         INSERT INTO build_sessions (id, title, repo_id, conversation_id, mission_id, mode, status)
+         VALUES ('session', 'Fix invoice', 'repo', 'chat', 'mission', 'confirm_plan', 'reviewing');
+         INSERT INTO build_runs (id, session_id, agent_id) VALUES ('run', 'session', 'main');
+         INSERT INTO build_project_assignments (id, repo_id, agent_id)
+         VALUES ('assignment', 'repo', 'build-engineer');",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    crate::sync_bundled_space_packages(spaces_dir.path()).unwrap();
+    let packages = load_packages_from_dir(spaces_dir.path()).unwrap();
+    assert_eq!(packages[0].version(), Some("0.4.0"));
+    let ledger = SpaceLedger::new(pool, &db_path, packages).await.unwrap();
+    ledger.install("build").await.unwrap();
+
+    let space = load_package(&build_dir).unwrap();
+    let tools = space.main_tools(ledger.reader().await.unwrap());
+    let query = |name| tools.iter().find(|tool| tool.name() == name).unwrap();
+    let repos: Value =
+        serde_json::from_str(&query("build_list_repos").execute(json!({})).await.unwrap()).unwrap();
+    assert_eq!(repos["rows"][0]["name"], "Payments");
+    assert_eq!(repos["rows"][0].get("source_url"), Some(&Value::Null));
+    let session: Value = serde_json::from_str(
+        &query("build_get_session")
+            .execute(json!({ "id": "session" }))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(session["rows"][0]["repo_id"], "repo");
+    assert_eq!(session["rows"][0]["status"], "reviewing");
+    let runs: Value = serde_json::from_str(
+        &query("build_list_runs")
+            .execute(json!({ "session_id": "session" }))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(runs["rows"][0]["id"], "run");
 }

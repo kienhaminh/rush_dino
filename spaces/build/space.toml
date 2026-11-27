@@ -1,6 +1,6 @@
 id = "build"
-version = "0.3.0"
-description = "Project-first multi-bot software build workspace with tracked projects, bot assignments, per-session branches, and dual dispatch orchestration."
+version = "0.4.0"
+description = "Project folders, per-session branches and a Main-led build team."
 
 [[screens]]
 id = "build-home"
@@ -10,8 +10,8 @@ icon = "code"
 
 [[queries]]
 name = "build_list_repos"
-description = "List Build projects (tracked repositories) with instructions and default dispatch settings (read-only)."
-sql = "SELECT id, name, path, default_branch, description, instructions, default_dispatch_mode, default_execution_mode, created_at, updated_at FROM build_repos ORDER BY updated_at DESC, id ASC LIMIT COALESCE(?1, 50)"
+description = "List Build projects (read-only)."
+sql = "SELECT id, name, path, default_branch, source_url, created_at, updated_at FROM build_repos ORDER BY updated_at DESC, id ASC LIMIT COALESCE(?1, 50)"
 
 [[queries.params]]
 name = "limit"
@@ -20,26 +20,9 @@ kind = "integer"
 required = false
 
 [[queries]]
-name = "build_list_project_assignments"
-description = "List bot role assignments for Build projects, optionally filtered by repo_id (read-only)."
-sql = "SELECT id, repo_id, agent_id, role_label, responsibilities, file_scope, auto_read, priority, updated_at FROM build_project_assignments WHERE (?1 IS NULL OR repo_id = ?1) ORDER BY priority ASC, agent_id ASC LIMIT COALESCE(?2, 100)"
-
-[[queries.params]]
-name = "repo_id"
-description = "Filter by project (repo) id"
-kind = "string"
-required = false
-
-[[queries.params]]
-name = "limit"
-description = "Maximum number of assignments to return (default 100)"
-kind = "integer"
-required = false
-
-[[queries]]
 name = "build_list_sessions"
 description = "List Build Sessions, optionally filtered by repo_id or status (read-only)."
-sql = "SELECT id, title, repo_id, repo_path, base_branch, branch_name, conversation_id, mission_id, mode, dispatch_mode, status, summary, created_at, updated_at FROM build_sessions WHERE (?1 IS NULL OR repo_id = ?1) AND (?2 IS NULL OR status = ?2) ORDER BY updated_at DESC, id ASC LIMIT COALESCE(?3, 50)"
+sql = "SELECT id, title, repo_id, repo_path, base_branch, branch_name, conversation_id, mission_id, status, summary, created_at, updated_at FROM build_sessions WHERE (?1 IS NULL OR repo_id = ?1) AND (?2 IS NULL OR status = ?2) ORDER BY updated_at DESC, id ASC LIMIT COALESCE(?3, 50)"
 
 [[queries.params]]
 name = "repo_id"
@@ -62,7 +45,7 @@ required = false
 [[queries]]
 name = "build_get_session"
 description = "Get one Build Session by id (read-only)."
-sql = "SELECT id, title, repo_id, repo_path, base_branch, branch_name, conversation_id, mission_id, mode, dispatch_mode, status, summary, created_at, updated_at FROM build_sessions WHERE id = ?1"
+sql = "SELECT id, title, repo_id, repo_path, base_branch, branch_name, conversation_id, mission_id, status, summary, created_at, updated_at FROM build_sessions WHERE id = ?1"
 
 [[queries.params]]
 name = "id"

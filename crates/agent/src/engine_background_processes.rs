@@ -112,6 +112,7 @@ impl ProcessLauncher {
             workspace: workspace.clone(),
             runtime_home: self.home.clone(),
             workspace_only: caller.workspace_only,
+            workspace_fenced: caller.workspace_fenced,
             permission_policy,
             host_cwd: request.cwd.map(PathBuf::from),
             // Bounds the caller token's life; the registry ends the process itself.

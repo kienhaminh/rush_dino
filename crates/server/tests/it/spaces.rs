@@ -313,7 +313,9 @@ async fn builtin_build_space_installs_enforces_skill_screens_and_rejects_routes_
     let (api, state) = start_with_spaces(home.path(), Vec::new()).await;
 
     // Build routes refuse cleanly with 409 space_disabled while Build is not enabled.
-    let (status, off_res) = api.call(Method::GET, "/api/spaces/build/sessions", None).await;
+    let (status, off_res) = api
+        .call(Method::GET, "/api/spaces/build/sessions", None)
+        .await;
     assert_eq!(status, StatusCode::CONFLICT, "{off_res}");
     assert!(
         off_res["error"]
@@ -364,6 +366,24 @@ async fn builtin_build_space_installs_enforces_skill_screens_and_rejects_routes_
         .await;
     assert_eq!(status, StatusCode::OK, "{repos}");
 
+    let (status, refused) = api
+        .call(
+            Method::POST,
+            "/api/spaces/build/repos",
+            Some(json!({ "path": home.path() })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+
+    let (status, unregistered) = api
+        .call(
+            Method::POST,
+            "/api/spaces/build/sessions",
+            Some(json!({ "title": "Auth overhaul", "repoPath": repo_dir.path() })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{unregistered}");
+
     let (status, repo) = api
         .call(
             Method::POST,
@@ -373,20 +393,24 @@ async fn builtin_build_space_installs_enforces_skill_screens_and_rejects_routes_
         .await;
     assert_eq!(status, StatusCode::OK, "{repo}");
     assert_eq!(repo["name"], "demo");
+    assert_eq!(repo.get("sourceUrl"), Some(&Value::Null));
 
     let (status, session) = api
         .call(
             Method::POST,
             "/api/spaces/build/sessions",
-            Some(json!({ "title": "Auth overhaul", "repoId": repo["id"], "mode": "confirm_plan" })),
+            Some(json!({ "title": "Auth overhaul", "repoId": repo["id"] })),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{session}");
-    assert_eq!(session["mode"], "confirm_plan");
     assert_eq!(session["status"], "intake");
 
     let (status, team) = api
-        .call(Method::POST, "/api/spaces/build/bootstrap-team", Some(json!({})))
+        .call(
+            Method::POST,
+            "/api/spaces/build/bootstrap-team",
+            Some(json!({})),
+        )
         .await;
     assert_eq!(status, StatusCode::OK, "{team}");
     assert_eq!(team["created"].as_array().unwrap().len(), 3);
@@ -411,7 +435,9 @@ async fn builtin_build_space_installs_enforces_skill_screens_and_rejects_routes_
         .await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
 
-    let (status, sess_off) = api.call(Method::GET, "/api/spaces/build/sessions", None).await;
+    let (status, sess_off) = api
+        .call(Method::GET, "/api/spaces/build/sessions", None)
+        .await;
     assert_eq!(status, StatusCode::CONFLICT, "{sess_off}");
 
     let skills_after = api.get("/api/skills").await;

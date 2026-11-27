@@ -27,6 +27,8 @@ const BUILD_MIGRATION_001: &str =
     include_str!("../../../spaces/build/migrations/001_build_tables.sql");
 const BUILD_MIGRATION_002: &str =
     include_str!("../../../spaces/build/migrations/002_build_projects.sql");
+const BUILD_MIGRATION_003: &str =
+    include_str!("../../../spaces/build/migrations/003_simplify_projects.sql");
 const BUILD_WORKFLOW_SKILL: &str =
     include_str!("../../../spaces/build/skills/build-workflow/SKILL.md");
 
@@ -40,8 +42,8 @@ pub struct BundledSpaceSpec {
 
 const BUNDLED_SPACE_CATALOG: &[BundledSpaceSpec] = &[BundledSpaceSpec {
     id: "build",
-    version: "0.3.0",
-    description: "Project-first multi-bot software build workspace with tracked projects, bot assignments, per-session branches, and dual dispatch orchestration.",
+    version: "0.4.0",
+    description: "Project folders, per-session branches and a Main-led build team.",
     source: "builtin:build",
 }];
 
@@ -322,10 +324,7 @@ pub fn load_package(dir: &Path) -> Result<FolderSpace> {
         ))
     })?;
     let manifest: SpaceManifest = toml::from_str(&manifest_raw).map_err(|err| {
-        AppError::Validation(format!(
-            "invalid `{}`: {err}",
-            manifest_path.display()
-        ))
+        AppError::Validation(format!("invalid `{}`: {err}", manifest_path.display()))
     })?;
 
     validate_id(&manifest.id)?;
@@ -422,6 +421,11 @@ pub fn sync_bundled_space_packages(spaces_dir: &Path) -> Result<()> {
         fs::write(&mig_002, BUILD_MIGRATION_002)?;
     }
 
+    let mig_003 = migrations_dir.join("003_simplify_projects.sql");
+    if !mig_003.exists() {
+        fs::write(&mig_003, BUILD_MIGRATION_003)?;
+    }
+
     let skill_dir = build_dir.join("skills").join("build-workflow");
     fs::create_dir_all(&skill_dir)?;
     let skill_path = skill_dir.join("SKILL.md");
@@ -469,10 +473,7 @@ pub async fn install_package_from_source(
     spaces_dir: &Path,
 ) -> Result<(FolderSpace, PathBuf)> {
     let source = source.trim();
-    if source.is_empty()
-        || source.starts_with('-')
-        || source.chars().any(char::is_control)
-    {
+    if source.is_empty() || source.starts_with('-') || source.chars().any(char::is_control) {
         return Err(AppError::Validation(
             "space install source must be a non-empty local path or git URL".into(),
         ));
@@ -495,6 +496,12 @@ pub async fn install_package_from_source(
         fs::write(
             staged_pkg.join("migrations").join("002_build_projects.sql"),
             BUILD_MIGRATION_002,
+        )?;
+        fs::write(
+            staged_pkg
+                .join("migrations")
+                .join("003_simplify_projects.sql"),
+            BUILD_MIGRATION_003,
         )?;
         fs::write(
             staged_pkg
@@ -557,7 +564,10 @@ pub fn remove_package_dir(spaces_dir: &Path, id: &str) -> Result<bool> {
         return Err(AppError::Refused {
             kind: rushdino_common::error::RefusalKind::Conflict,
             code: "space_symlink_target",
-            message: format!("refusing to remove symlinked space directory `{}`", target.display()),
+            message: format!(
+                "refusing to remove symlinked space directory `{}`",
+                target.display()
+            ),
         });
     }
     fs::remove_dir_all(&target)?;

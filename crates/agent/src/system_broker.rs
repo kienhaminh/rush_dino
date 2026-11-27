@@ -15,6 +15,9 @@ pub struct ShellExecRequest {
     pub runtime_home: PathBuf,
     /// Confine writes strictly to the assigned workspace, regardless of permission policy.
     pub workspace_only: bool,
+    /// The workspace is a Build project folder: the fence (workspace, temp, package caches)
+    /// applies regardless of permission policy (`crate::mission_folders`).
+    pub workspace_fenced: bool,
     /// Operator policy captured once for this launch, independent of the caller token.
     pub permission_policy: crate::caller::PermissionPolicy,
     pub host_cwd: Option<PathBuf>,

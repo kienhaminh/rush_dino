@@ -337,6 +337,16 @@ impl crate::engine::AgentEngine {
         if let Some(caller) = caller {
             overrides.permission_policy = caller.permission_policy;
             overrides.permission_task = caller.permission_task.clone();
+            // A turn started from a Build project's fenced turn stays on its mission, and so in
+            // its project folder; without the mission it would run unfenced.
+            if caller.workspace_fenced {
+                let mission = caller.mission_id.clone().ok_or_else(|| {
+                    rushdino_common::AppError::Validation(
+                        "a fenced turn without a mission cannot start another turn".into(),
+                    )
+                })?;
+                overrides.mission_id = Some(mission);
+            }
         } else {
             overrides.permission_task = Some(message.to_owned());
         }
@@ -471,7 +481,10 @@ impl crate::engine::AgentEngine {
                 overrides.profile_id = Some(profile_id.to_owned());
             }
         } else if let (Some(profile_id), Some(model)) = (
-            main_bot.profile_id.as_deref().filter(|s| !s.trim().is_empty()),
+            main_bot
+                .profile_id
+                .as_deref()
+                .filter(|s| !s.trim().is_empty()),
             main_bot.model.as_deref().filter(|s| !s.trim().is_empty()),
         ) {
             if let Ok(choice) = self.background.assignment_pinned(profile_id, model).await {
@@ -1191,6 +1204,17 @@ impl crate::engine::AgentEngine {
             None
         };
         let opening_ids = history_ids(&messages);
+        // A turn on a Build Session's mission works in, and writes only to, the project folder.
+        let project_folder =
+            match crate::mission_folders::folder_for(self.pool.as_ref(), mission_id.as_deref())
+                .await
+            {
+                Ok(folder) => folder,
+                Err(err) => {
+                    trace.finish_error(Some(&err.to_string()));
+                    return Err(err);
+                }
+            };
 
         let (internal_tx, internal_rx) = mpsc::channel(128);
         let runtime = self.runtime.clone();
@@ -1210,7 +1234,8 @@ impl crate::engine::AgentEngine {
             turn,
             permission_policy,
             permission_task,
-            workspace_override: None,
+            workspace_fenced: project_folder.is_some(),
+            workspace_override: project_folder,
             root_run_id: None,
             root_chat: None,
             parent_context: None,
