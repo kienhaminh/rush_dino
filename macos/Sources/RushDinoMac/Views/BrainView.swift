@@ -5,19 +5,23 @@ import SwiftUI
 struct BrainPreview {
     var memory: BrainMemoryState?
     var selectedPath: String?
+    var changes: [BrainChange] = []
 }
 
+/// Brain: what the bots know, read-only for the operator (docs/features/memory.md). Tabs: Memory,
+/// Rules & Pins, Dreams and Skills. The operator corrects Brain by telling Main.
 struct BrainView: View {
     @Bindable var store: AppStore
     @State private var memory: BrainMemoryState?
     @State private var selectedPath: String?
     @State private var loadingMemory = false
-    @State private var saving = false
     @State private var error: String?
+    @State private var changes: [BrainChange] = []
 
     init(store: AppStore, preview: BrainPreview? = nil) {
         self.store = store
         _memory = State(initialValue: preview?.memory)
+        _changes = State(initialValue: preview?.changes ?? [])
         _selectedPath = State(initialValue: preview?.selectedPath)
     }
 
@@ -31,160 +35,116 @@ struct BrainView: View {
     }
 
     var body: some View {
-        PageScaffold(store: store, symbol: Destination.brain.symbol, title: Destination.brain.title) {
-            VStack(spacing: 0) {
-                if let error {
-                    ErrorBanner(message: error) { self.error = nil }
+        PageScaffold(store: store, title: Destination.brain.title) {
+            BrainTabs(store: store)
+        } content: {
+            switch store.brainTab {
+            case .memory:
+                VStack(spacing: 0) {
+                    if let error {
+                        ErrorBanner(message: error) { self.error = nil }
+                    }
+                    if !changes.isEmpty {
+                        RecentChanges(changes: changes, undo: undo)
+                            .padding(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16))
+                        Rectangle().fill(Theme.hair).frame(height: 1)
+                    }
+                    memoryWorkspace
                 }
-                memoryWorkspace
+                .task(id: store.api == nil) { await loadMemory() }
+            case .pins:
+                PinsView(store: store)
+            case .dreams:
+                DreamsView(store: store)
+            case .skills:
+                SkillsView(store: store)
             }
         }
-        .task { await loadMemory() }
     }
 
     // MARK: Memory
 
     private var memoryWorkspace: some View {
         HStack(spacing: 0) {
-            fileRail
+            fileList
                 .frame(width: 236)
                 .frame(maxHeight: .infinity, alignment: .top)
-                .overlay(alignment: .trailing) { Rectangle().fill(Theme.border).frame(width: 1) }
-            memoryEditor
+                .overlay(alignment: .trailing) { Rectangle().fill(Theme.hair).frame(width: 1) }
+            memoryViewer
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
-    private var fileRail: some View {
+    private var fileList: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 2) {
                 if loadingMemory && memory == nil {
                     DinoLoader()
                 } else if let memory {
-                    railLabel("Core")
+                    SidebarLabel("Core")
                     fileRow(memory.memory)
-                    railLabel("Daily notes", count: memory.dailyFiles.count, addNote: true)
+                    SidebarLabel("Daily notes", count: memory.dailyFiles.count)
                     ForEach(memory.dailyFiles) { fileRow($0) }
                 }
             }
-            .padding(EdgeInsets(top: 4, leading: 10, bottom: 12, trailing: 10))
+            .padding(EdgeInsets(top: 4, leading: 8, bottom: 12, trailing: 8))
         }
         .scrollIndicators(.never)
     }
 
-    private func railLabel(_ title: String, count: Int? = nil, addNote: Bool = false) -> some View {
-        HStack(spacing: 6) {
-            Text(title)
-            if let count { Text("\(count)").fontWeight(.regular) }
-            Spacer(minLength: 0)
-            if addNote {
-                Button {
-                    Task { await createTodayNote() }
-                } label: {
-                    Image(systemName: "plus").font(.system(size: 11, weight: .medium))
-                }
-                .buttonStyle(.icon)
-                .controlSize(.small)
-                .hoverHint("New note for today")
-                .disabled(saving || loadingMemory)
-            }
-        }
-        .font(.system(size: 11.5, weight: .medium))
-        .foregroundStyle(Theme.textSubtle)
-        .frame(height: 24)
-        .padding(.horizontal, 8)
-        .padding(.top, title == "Core" ? 4 : 14)
-        .padding(.bottom, 2)
-    }
-
     private func fileRow(_ file: BrainMemoryFile) -> some View {
         let selected = file.path == selectedFile?.path
-        return Button {
+        return SidebarRow(selected: selected, height: 48) {
             selectedPath = file.path
         } label: {
-            HStack(alignment: .top, spacing: 10) {
+            HStack(spacing: 10) {
                 Image(systemName: file.isDaily ? "list.bullet" : "doc.text")
                     .font(.system(size: 13))
                     .foregroundStyle(selected ? Theme.text : Theme.icon)
                     .frame(width: 16)
-                    .padding(.top, 2)
-                VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 1) {
                     Text(displayName(file))
-                        .font(.system(size: Theme.secondary, weight: .medium))
+                        .font(.ui(Theme.secondary, .medium))
+                        .foregroundStyle(Theme.text)
                         .lineLimit(1)
                     Text("\(file.lineCount) lines · \(shortDate(file.updatedAt))")
-                        .font(.system(size: 11.5))
+                        .font(.ui(12))
                         .foregroundStyle(Theme.textSubtle)
                 }
-                Spacer(minLength: 0)
-                if store.brainDrafts[file.path] != nil {
-                    Circle().fill(Theme.attentionFill).frame(width: 6, height: 6)
-                        .padding(.top, 7)
-                        .accessibilityLabel("Unsaved changes")
-                }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .background(selected ? Theme.selection : .clear, in: RoundedRectangle(cornerRadius: 9))
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func displayName(_ file: BrainMemoryFile) -> String {
         file.isDaily ? String(file.name.dropFirst("memory/daily/".count)) : file.name
     }
 
-    private var memoryEditor: some View {
+    private var memoryViewer: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let file = selectedFile {
-                let dirty = store.brainDrafts[file.path] != nil
-                let text = store.brainDrafts[file.path] ?? file.content
                 VStack(alignment: .leading, spacing: 0) {
                     HStack(spacing: 10) {
                         Text(displayName(file))
-                            .font(.system(size: 17, weight: .semibold, design: .monospaced))
+                            .font(.mono(15, .medium))
                             .lineLimit(1)
                         LabPill(text: file.isDaily ? "Daily note" : "Core memory")
                         Spacer()
-                        if dirty {
-                            HStack(spacing: 7) {
-                                Circle().fill(Theme.attentionFill).frame(width: 6, height: 6)
-                                Text("Unsaved changes")
-                            }
-                            .font(.system(size: 12))
-                            .foregroundStyle(Theme.textSubtle)
-                        }
-                        Button("Save Changes") {
-                            Task { await saveSelectedFile() }
-                        }
-                        .buttonStyle(.primary)
-                        .disabled(saving || !dirty)
                     }
-                    .frame(minHeight: 30)
+                    .frame(minHeight: 28)
                     Text(file.isDaily
-                        ? "Daily notes record recent events and decisions."
-                        : "Core memory stores information RushDino carries between conversations.")
-                        .font(.system(size: 12.5))
+                        ? "Daily notes record recent events and decisions. The bots keep them; tell \(Mascot.name) to correct one."
+                        : "Core memory stores what RushDino carries between conversations. The bots keep it; tell \(Mascot.name) to correct it.")
+                        .font(.ui(Theme.secondary))
                         .foregroundStyle(Theme.textMuted)
                         .padding(.top, 6)
-                    Text("\(text.split(separator: "\n", omittingEmptySubsequences: false).count) lines · \(byteSize(text)) · Updated \(longDate(file.updatedAt))")
-                        .font(.system(size: 12))
+                    Text("\(file.lineCount) lines · \(byteSize(file.content)) · Updated \(longDate(file.updatedAt))")
+                        .font(.ui(12))
                         .foregroundStyle(Theme.textSubtle)
                         .padding(.top, 2)
                 }
-                .padding(EdgeInsets(top: 14, leading: 28, bottom: 0, trailing: 28))
-                MemoryEditor(
-                    text: Binding(
-                        get: { store.brainDrafts[file.path] ?? file.content },
-                        set: { newValue in store.brainDrafts[file.path] = newValue == file.content ? nil : newValue }
-                    ),
-                    isEditable: !saving,
-                    label: "Edit \(file.name)"
-                )
-                .id(file.path)
+                .padding(EdgeInsets(top: 16, leading: 28, bottom: 0, trailing: 28))
+                MemoryEditor(text: .constant(file.content), isEditable: false, label: file.name)
+                    .id(file.path)
             } else if loadingMemory {
                 DinoLoader()
             } else {
@@ -211,55 +171,140 @@ struct BrainView: View {
 
     // MARK: Loading
 
-    private func loadMemory(selecting name: String? = nil) async {
+    /// The operator's one write on Brain: undoing what a bot changed (docs/features/memory.md).
+    private func undo(_ change: BrainChange, _ reason: UndoReason) async {
+        guard let api = store.api else { return }
+        do {
+            try await api.undoBrainChange(id: change.id, reason: reason)
+            error = nil
+        } catch let failure as APIError where failure.statusCode == 409 {
+            error = "That change was already undone."
+        } catch {
+            self.error = "The change could not be undone. \(error.localizedDescription)"
+        }
+        await loadMemory()
+    }
+
+    private func loadMemory() async {
         guard let api = store.api else { return }
         loadingMemory = true
         defer { loadingMemory = false }
         do {
             let response = try await api.getBrainMemory()
             memory = response
-            if let name, let file = ([response.memory] + response.dailyFiles).first(where: { $0.name == name }) {
-                selectedPath = file.path
-            } else if selectedPath == nil {
-                selectedPath = response.memory.path
-            }
+            if selectedPath == nil { selectedPath = response.memory.path }
             error = nil
         } catch {
             self.error = "Memory could not be loaded. \(error.localizedDescription)"
         }
+        // A server without the changelog route leaves the feed out.
+        changes = (try? await api.brainChanges(limit: 5)) ?? []
     }
+}
 
-    private func saveSelectedFile() async {
-        guard let api = store.api, let file = selectedFile,
-              let content = store.brainDrafts[file.path] else { return }
-        saving = true
-        defer { saving = false }
-        do {
-            _ = try await api.saveBrainMemory(file, content: content)
-            if store.brainDrafts[file.path] == content {
-                store.brainDrafts[file.path] = nil
+/// Brain's tabs in the page header: the same pill tabs as Machine's.
+private struct BrainTabs: View {
+    @Bindable var store: AppStore
+
+    var body: some View {
+        OpsTabs(
+            label: "Brain",
+            selection: Binding(get: { store.brainTab }, set: { store.openBrain($0) }),
+            options: BrainTab.allCases,
+            title: \.title,
+            height: RootView.headerControlHeight
+        )
+        .padding(.leading, 12)
+    }
+}
+
+/// What the bots last added, edited or deleted in Brain; read-only.
+struct RecentChanges: View {
+    let changes: [BrainChange]
+    var undo: ((BrainChange, UndoReason) async -> Void)?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Text("Recent changes").font(.ui(Theme.secondary, .medium))
+                Text("· the bots keep Brain up to date")
+                    .font(.ui(12))
+                    .foregroundStyle(Theme.textSubtle)
             }
-            await loadMemory(selecting: file.name)
-        } catch {
-            self.error = "Memory could not be saved. \(error.localizedDescription)"
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+            VStack(spacing: 0) {
+                ForEach(changes) { RecentChangeRow(change: $0, undo: undo) }
+            }
+            .padding(4)
+            .card()
+        }
+    }
+}
+
+private struct RecentChangeRow: View {
+    let change: BrainChange
+    let undo: ((BrainChange, UndoReason) async -> Void)?
+    @State private var undoing = false
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text(change.action.capitalized)
+                .font(.ui(11.5, .medium))
+                .foregroundStyle(tint)
+                .frame(width: 58, alignment: .leading)
+            AgentAvatar(id: change.actor, name: actorName, size: 18)
+            Text(change.text ?? change.kind.capitalized)
+                .font(.ui(Theme.secondary))
+                .strikethrough(change.removes, color: Theme.textSubtle)
+                .foregroundStyle(change.removes ? Theme.textSubtle : Theme.text)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Text(ServerDate.parse(change.at).map(ServerDate.time) ?? "")
+                .font(.mono(12))
+                .foregroundStyle(Theme.textSubtle)
+            trailing
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 34)
+        .accessibilityElement(children: .contain)
+    }
+
+    @ViewBuilder private var trailing: some View {
+        if change.undoneAt != nil {
+            Text("Undone").font(.ui(12)).foregroundStyle(Theme.textSubtle)
+        } else if change.undoable, let undo {
+            Menu {
+                ForEach(UndoReason.allCases, id: \.self) { reason in
+                    Button(reason.title) {
+                        undoing = true
+                        Task {
+                            await undo(change, reason)
+                            undoing = false
+                        }
+                    }
+                }
+            } label: {
+                Text("Undo").font(.ui(12, .medium))
+            }
+            .menuStyle(.button)
+            .menuIndicator(.hidden)
+            .buttonStyle(.ghost)
+            .controlSize(.small)
+            .fixedSize()
+            .disabled(undoing)
+            .accessibilityLabel("Undo this change")
         }
     }
 
-    private func createTodayNote() async {
-        let date = ServerDate.utcDay(Date())
-        let name = "memory/daily/\(date).md"
-        if let file = files.first(where: { $0.name == name }) {
-            selectedPath = file.path
-            return
-        }
-        guard let api = store.api else { return }
-        saving = true
-        defer { saving = false }
-        do {
-            _ = try await api.createTodayBrainNote()
-            await loadMemory(selecting: name)
-        } catch {
-            self.error = "Daily note could not be created. \(error.localizedDescription)"
+    private var actorName: String { change.actor == "main" ? Mascot.name : "Dreamer" }
+
+    private var tint: Color {
+        switch change.action {
+        case "added": Theme.success
+        case "edited": Theme.accentText
+        default: Theme.danger
         }
     }
 }

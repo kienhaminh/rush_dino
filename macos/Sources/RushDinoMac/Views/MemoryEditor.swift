@@ -69,7 +69,7 @@ enum MemoryStyle {
 
     static func apply(to textView: NSTextView) {
         guard !textView.hasMarkedText(), let storage = textView.textStorage else { return }
-        let regular = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+        let regular = NSFont.mono(13)
         let text = NSColor(Theme.text)
         let muted = NSColor(Theme.textSubtle)
         let paragraph = NSMutableParagraphStyle()
@@ -86,10 +86,10 @@ enum MemoryStyle {
             if let heading = line.range(of: #"^#{1,3} "#, options: .regularExpression) {
                 let markers = NSRange(heading, in: line)
                 let level = markers.length - 1
-                let font = NSFont.monospacedSystemFont(ofSize: level == 1 ? 15 : 13, weight: .semibold)
+                let font = NSFont.mono(level == 1 ? 15 : 13, .medium)
                 storage.addAttribute(.font, value: font, range: range)
                 storage.addAttributes(
-                    [.foregroundColor: muted, .font: NSFont.monospacedSystemFont(ofSize: level == 1 ? 15 : 13, weight: .regular)],
+                    [.foregroundColor: muted, .font: NSFont.mono(level == 1 ? 15 : 13)],
                     range: NSRange(location: range.location, length: markers.length)
                 )
             } else if line.hasPrefix("- ") {

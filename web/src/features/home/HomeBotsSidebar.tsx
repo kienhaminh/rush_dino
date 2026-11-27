@@ -1,8 +1,9 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { Bell, Star } from "lucide-react";
+import { Bell } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { StatusDot } from "@/components/ui/status-dot";
 import { QuietIcon } from "@/components/QuietIcon";
 import { AgentAvatar } from "@/features/agents/AgentAvatar";
 import { AgentEditor } from "@/features/agents/AgentEditor";
@@ -26,7 +27,10 @@ function byAgentOrder(a: Agent, b: Agent) {
 }
 
 function compactPreview(raw: string): string {
-  return raw.replace(/\s+/g, " ").trim().replace(/^[-*#>\s]+/, "");
+  return raw
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/^[-*#>\s]+/, "");
 }
 
 export function HomeBotsSidebar({
@@ -75,10 +79,20 @@ export function HomeBotsSidebar({
     for (const msg of activityQuery.data?.items ?? []) {
       const text = compactPreview(msg.content);
       if (!text) continue;
-      if (msg.from_agent && msg.from_agent !== "operator" && msg.from_agent !== "main" && !snippets.has(msg.from_agent)) {
+      if (
+        msg.from_agent &&
+        msg.from_agent !== "operator" &&
+        msg.from_agent !== "main" &&
+        !snippets.has(msg.from_agent)
+      ) {
         snippets.set(msg.from_agent, text);
       }
-      if (msg.to_agent && msg.to_agent !== "operator" && msg.to_agent !== "main" && !snippets.has(msg.to_agent)) {
+      if (
+        msg.to_agent &&
+        msg.to_agent !== "operator" &&
+        msg.to_agent !== "main" &&
+        !snippets.has(msg.to_agent)
+      ) {
         snippets.set(msg.to_agent, text);
       }
     }
@@ -95,46 +109,52 @@ export function HomeBotsSidebar({
     liveActiveTeammates,
   );
   const mainActive = !activeAgentId || activeAgentId === "main";
+  const attentionTotal = attentionQuery.data?.summary?.total ?? 0;
 
   return (
     <div className="home-bots-shell" aria-label="Home bots workspace">
       <div className="home-bots-topbar">
-        <span className="home-bots-title">Bots</span>
-        <div className="home-bots-actions">
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            className="relative"
-            aria-label="Attention"
-            onClick={() => setAttentionOpen(true)}
-          >
-            <Bell className="size-4" />
-            {(attentionQuery.data?.summary?.total ?? 0) > 0 ? (
-              <span className="bg-attention text-background absolute -top-0.5 -right-0.5 flex size-4 items-center justify-center rounded-full text-xs font-medium">
-                {attentionQuery.data?.summary?.total}
-              </span>
-            ) : null}
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            aria-label="Search bots and workspace"
-            onClick={onSearch}
-          >
-            <QuietIcon name="search" size={16} />
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            aria-label="New bot"
-            onClick={() => setCreating(true)}
-          >
-            <QuietIcon name="plus" size={16} />
-          </Button>
-        </div>
+        <h2 className="sr-only">Bots</h2>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          className="relative"
+          aria-label={
+            attentionTotal > 0
+              ? `Attention, ${attentionTotal} items`
+              : "Attention"
+          }
+          title="Attention"
+          onClick={() => setAttentionOpen(true)}
+        >
+          <Bell />
+          {attentionTotal > 0 ? (
+            <span className="home-bots-count" aria-hidden="true">
+              {attentionTotal}
+            </span>
+          ) : null}
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label="Search bots and workspace"
+          title="Search (⌘K)"
+          onClick={onSearch}
+        >
+          <QuietIcon name="search" size={16} />
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label="New bot"
+          title="New bot"
+          onClick={() => setCreating(true)}
+        >
+          <QuietIcon name="plus" size={16} />
+        </Button>
       </div>
 
       <Link
@@ -146,21 +166,24 @@ export function HomeBotsSidebar({
         onClick={onNavigate}
       >
         <span className="home-dino-avatar">
-          <MascotAvatar size={46} />
-          <span className="home-dino-star" aria-hidden="true">
-            <Star size={11} strokeWidth={2.2} fill="currentColor" />
-          </span>
+          <MascotAvatar size={56} />
+          {mainStatus.tone !== "idle" ? (
+            <span className="home-status-dot">
+              <StatusDot
+                status={mainStatus.tone === "working" ? "running" : "waiting"}
+              />
+            </span>
+          ) : null}
         </span>
         <span className="home-dino-name">Dino</span>
-        <span className="home-dino-sub">
-          Main · {mainStatus.label}
-        </span>
+        <span className="home-dino-sub">Main · {mainStatus.label}</span>
       </Link>
 
       {teammates.length > 0 ? (
         <nav className="home-bots-list" aria-label="Peer bots">
           {teammates.map((agent) => {
             const active = activeAgentId === agent.id;
+            const needsYou = (agent.pendingApprovalCount ?? 0) > 0;
             const preview =
               agent.activeTask ||
               latestByAgent.get(agent.id) ||
@@ -173,7 +196,10 @@ export function HomeBotsSidebar({
                 className="home-bot-row"
                 data-active={active || undefined}
                 aria-current={active ? "page" : undefined}
-                title={agent.activeTask || `Status: ${(agent.mood ?? "idle").replaceAll("_", " ")}`}
+                title={
+                  agent.activeTask ||
+                  `Status: ${(agent.mood ?? "idle").replaceAll("_", " ")}`
+                }
                 onClick={onNavigate}
               >
                 <span className="home-bot-avatar-wrap">
@@ -195,26 +221,29 @@ export function HomeBotsSidebar({
                         {agent.spaceOwner}
                       </span>
                     ) : null}
-                    {(agent.pendingApprovalCount ?? 0) > 0 ? (
-                      <span
-                        className="home-bot-attention-pill"
-                        title="Waiting on your approval"
-                      >
-                        Needs you
-                      </span>
-                    ) : (agent.pendingInboxCount ?? 0) > 0 ? (
-                      <span
-                        className="home-bot-inbox-pill"
-                        title={`${agent.pendingInboxCount} queued`}
-                      >
-                        {agent.pendingInboxCount}
-                      </span>
-                    ) : null}
                   </span>
-                  <span className="home-bot-preview">
-                    {preview || "Ready for messages"}
+                  <span
+                    className="home-bot-preview"
+                    data-attention={needsYou || undefined}
+                  >
+                    {needsYou
+                      ? "Waiting on your approval"
+                      : preview || "Ready for messages"}
                   </span>
                 </span>
+                {needsYou ? (
+                  <StatusDot
+                    status="waiting"
+                    title="Waiting on your approval"
+                  />
+                ) : (agent.pendingInboxCount ?? 0) > 0 ? (
+                  <span
+                    className="home-bot-inbox-count"
+                    title={`${agent.pendingInboxCount} queued`}
+                  >
+                    {agent.pendingInboxCount}
+                  </span>
+                ) : null}
               </Link>
             );
           })}

@@ -888,3 +888,157 @@ async fn learning_removal_migration_drops_tables_and_unbinds_legacy_epochs() {
             .unwrap();
     assert_eq!(historical_epoch, 1);
 }
+
+#[tokio::test]
+async fn bot_managed_brain_upgrade_keeps_dreaming_rows_and_their_references() {
+    let home = tempfile::tempdir().unwrap();
+    let db_path = home.path().join("data.db");
+    let pool = init_pool(&db_path).await.unwrap();
+    let previous = sqlx::migrate::Migrator {
+        migrations: MIGRATOR
+            .iter()
+            .take_while(|migration| migration.version < 20261127090000)
+            .cloned()
+            .collect::<Vec<_>>()
+            .into(),
+        ..sqlx::migrate::Migrator::DEFAULT
+    };
+    previous.run(&pool).await.unwrap();
+    for statement in [
+        "INSERT INTO dream_runs (id, scope, trigger, status, started_at) \
+         VALUES ('dream', 'global', 'schedule', 'completed', 'now')",
+        "INSERT INTO derived_records (id, scope, kind, subject, attribute, claim_scope, polarity, \
+         target, text, status, version, created_at, updated_at, issue) VALUES ('record', 'global', \
+         'guidance', 'user', 'tone', 'global', 'positive', 'main', 'When asked, answer briefly.', \
+         'active', 1, 'now', 'now', 'long replies')",
+        "INSERT INTO derived_record_versions (record_id, version, text, qualifiers_json, \
+         evidence_json, change_id, created_at) VALUES ('record', 1, 'When asked, answer briefly.', \
+         '[]', '[]', 'change', 'now')",
+        "INSERT INTO dream_changes (id, dream_id, scope, operation, record_id, status, created_at, \
+         gate) VALUES ('change', 'dream', 'global', 'add', 'record', 'applied', 'now', 'auto')",
+        "INSERT INTO dream_regression_cases (id, record_id, change_id, episode, applies, model, \
+         created_at) VALUES ('case', 'record', 'change', 'episode', 1, 'model', 'now')",
+        "INSERT INTO guidance_measurements (id, record_id, dream_id, conversation_id, \
+         reply_message_id, request, opportunity, complied, harm, flagged, created_at) VALUES \
+         ('measure', 'record', 'dream', 'desktop', 'reply', 'request', 1, 1, 0, 0, 'now')",
+        "INSERT INTO derived_records (id, scope, kind, subject, attribute, claim_scope, polarity, \
+         text, status, created_at, updated_at) VALUES ('waited', 'global', 'memory', 'user', \
+         'tone', 'global', 'positive', 'The user likes jokes.', 'proposed', 'now', 'now')",
+        "INSERT INTO dream_changes (id, dream_id, scope, operation, record_id, status, created_at, \
+         gate) VALUES ('waiting', 'dream', 'global', 'add', 'waited', 'proposed', 'now', \
+         'approval')",
+        "INSERT INTO pinned_instructions (id, text, attribute, created_at, updated_at) VALUES \
+         ('pin', 'Reply in Vietnamese.', 'response language', 'now', 'now')",
+        // Pending edits of every kind: a merge and a split with the records they would write,
+        // a rephrase that already carries a reason, and a return of a retired record.
+        "INSERT INTO derived_records (id, scope, kind, subject, attribute, claim_scope, polarity, \
+         text, status, created_at, updated_at) VALUES \
+         ('merged', 'global', 'memory', 'user', 'pets', 'global', 'positive', 'A dog, Rex.', 'proposed', 'now', 'now'), \
+         ('part', 'global', 'memory', 'user', 'pets', 'global', 'positive', 'A dog.', 'proposed', 'now', 'now'), \
+         ('gone', 'global', 'memory', 'user', 'city', 'global', 'positive', 'Lives in Lisbon.', 'retired', 'now', 'now')",
+        "INSERT INTO dream_changes (id, dream_id, scope, operation, record_id, inputs_json, \
+         detail_json, text, reason, status, created_at, gate) VALUES \
+         ('merge', 'dream', 'global', 'merge', 'merged', '[\"record\",\"waited\"]', '{}', NULL, NULL, 'proposed', 'now', 'approval'), \
+         ('split', 'dream', 'global', 'split', 'part', '[\"record\"]', '{\"parts\":[\"part\"]}', NULL, NULL, 'proposed', 'now', 'approval'), \
+         ('rephrase', 'dream', 'global', 'rephrase', 'record', '[]', '{}', 'Answer briefly.', 'clearer', 'proposed', 'now', 'approval'), \
+         ('return', 'dream', 'global', 'return', 'gone', '[]', '{}', NULL, NULL, 'proposed', 'now', 'approval')",
+    ] {
+        sqlx::query(statement).execute(&pool).await.unwrap();
+    }
+    pool.close().await;
+
+    let upgraded = open_and_migrate(&db_path).await.unwrap();
+    let violations: Vec<(String,)> =
+        sqlx::query_as("SELECT \"table\" FROM pragma_foreign_key_check")
+            .fetch_all(&upgraded)
+            .await
+            .unwrap();
+    assert!(violations.is_empty(), "{violations:?}");
+    let kept: (i64, i64, i64, i64) = sqlx::query_as(
+        "SELECT (SELECT COUNT(*) FROM derived_records WHERE issue='long replies'), \
+         (SELECT COUNT(*) FROM dream_changes WHERE record_id='record' AND gate='auto'), \
+         (SELECT COUNT(*) FROM dream_regression_cases WHERE change_id='change'), \
+         (SELECT COUNT(*) FROM guidance_measurements WHERE record_id='record')",
+    )
+    .fetch_one(&upgraded)
+    .await
+    .unwrap();
+    assert_eq!(kept, (1, 1, 1, 1));
+    let original: Option<String> =
+        sqlx::query_scalar("SELECT original_text FROM pinned_instructions WHERE id='pin'")
+            .fetch_one(&upgraded)
+            .await
+            .unwrap();
+    assert_eq!(original.as_deref(), Some("Reply in Vietnamese."));
+    let legacy: (String, String, String) = sqlx::query_as(
+        "SELECT c.status, c.gate, r.status FROM dream_changes c JOIN derived_records r \
+         ON r.id=c.record_id WHERE c.id='waiting'",
+    )
+    .fetch_one(&upgraded)
+    .await
+    .unwrap();
+    assert_eq!(
+        (legacy.0.as_str(), legacy.1.as_str(), legacy.2.as_str()),
+        ("dropped", "approval", "dropped"),
+        "a change never approved is not applied"
+    );
+    let pending: Vec<(String, String, Option<String>)> = sqlx::query_as(
+        "SELECT id, status, reason FROM dream_changes \
+         WHERE id IN ('merge','split','rephrase','return') ORDER BY id",
+    )
+    .fetch_all(&upgraded)
+    .await
+    .unwrap();
+    for (id, status, reason) in &pending {
+        assert_eq!(status, "dropped", "{id}");
+        assert!(
+            reason
+                .as_deref()
+                .is_some_and(|reason| reason.contains("never approved")),
+            "{id}: {reason:?}"
+        );
+    }
+    assert!(
+        pending[1].2.as_deref().unwrap().starts_with("clearer; "),
+        "{pending:?}"
+    );
+    let records: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT id, status, text FROM derived_records \
+         WHERE id IN ('merged','part','gone','record') ORDER BY id",
+    )
+    .fetch_all(&upgraded)
+    .await
+    .unwrap();
+    assert_eq!(
+        records,
+        [
+            ("gone".into(), "retired".into(), "Lives in Lisbon.".into()),
+            ("merged".into(), "dropped".into(), "A dog, Rex.".into()),
+            ("part".into(), "dropped".into(), "A dog.".into()),
+            (
+                "record".into(),
+                "active".into(),
+                "When asked, answer briefly.".into()
+            ),
+        ],
+        "pending edits leave their inputs as they were"
+    );
+    assert!(sqlx::query(
+        "INSERT INTO dream_changes (id, dream_id, scope, operation, status, created_at) \
+         VALUES ('no-merge', 'dream', 'global', 'pin_merge', 'applied', 'now')",
+    )
+    .execute(&upgraded)
+    .await
+    .is_err());
+    sqlx::query("UPDATE derived_records SET status='deleted' WHERE id='record'")
+        .execute(&upgraded)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO dream_changes (id, dream_id, scope, operation, pin_id, status, created_at) \
+         VALUES ('pin-change', 'dream', 'global', 'pin_delete', 'pin', 'applied', 'now')",
+    )
+    .execute(&upgraded)
+    .await
+    .unwrap();
+}

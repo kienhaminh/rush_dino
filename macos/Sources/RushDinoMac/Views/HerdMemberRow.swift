@@ -14,9 +14,6 @@ struct DinoAvatar: View {
             .padding(size * 0.2)
             .frame(width: size, height: size)
             .background(mascot ? Theme.accentSurface : Theme.fill, in: RoundedRectangle(cornerRadius: Theme.Radius.lg))
-            .overlay {
-                if !mascot { RoundedRectangle(cornerRadius: Theme.Radius.lg).strokeBorder(Theme.border) }
-            }
             .accessibilityHidden(true)
     }
 }
@@ -37,12 +34,12 @@ struct HerdMemberRow: View {
                     AgentAvatar(id: agent.id, name: agent.name, size: 36)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(agent.name)
-                            .font(.system(size: 13.5, weight: .semibold))
+                            .font(.ui(13.5, .semibold))
                             .foregroundStyle(Theme.text)
                             .lineLimit(1)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(agent.description.isEmpty ? "No description yet" : agent.description)
-                                .font(.system(size: 12.5))
+                                .font(.ui(12.5))
                                 .foregroundStyle(Theme.textMuted)
                                 .lineLimit(1)
                         }
@@ -83,7 +80,7 @@ struct HerdMemberStatus: View {
                 .frame(width: 6, height: 6)
             Text(paused ? "Paused" : "Healthy")
         }
-        .font(.system(size: 11.5))
+        .font(.ui(11.5))
         .foregroundStyle(paused ? Theme.danger : Theme.textSubtle)
         .accessibilityElement(children: .combine)
     }

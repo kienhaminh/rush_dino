@@ -59,3 +59,39 @@ test("a page's own controls join the workspace controls", async () => {
     controls.remove();
   }
 });
+
+test("leading pieces follow the title, or join the actions without a slot", async () => {
+  const leading = document.body.appendChild(document.createElement("div"));
+  const actions = document.body.appendChild(document.createElement("div"));
+  const controls = document.body.appendChild(document.createElement("div"));
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        <PageActionsSlot.Provider value={{ leading, actions, controls }}>
+          <PageActions at="leading">
+            <button>Memory</button>
+          </PageActions>
+        </PageActionsSlot.Provider>,
+      ),
+    );
+    expect(leading.textContent).toBe("Memory");
+    await act(async () =>
+      root.render(
+        <PageActionsSlot.Provider value={{ actions, controls }}>
+          <PageActions at="leading">
+            <button>Memory</button>
+          </PageActions>
+        </PageActionsSlot.Provider>,
+      ),
+    );
+    expect(actions.textContent).toBe("Memory");
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    leading.remove();
+    actions.remove();
+    controls.remove();
+  }
+});

@@ -19,15 +19,15 @@ struct TracePanel: View {
     var body: some View {
         VStack(spacing: 0) {
             toolbar
-            Rectangle().fill(Theme.border).frame(height: 1)
+            Rectangle().fill(Theme.hair).frame(height: 1)
             HStack(spacing: 0) {
                 TraceRecentList(browser: browser)
                     .frame(width: 280)
-                    .background(Theme.surface)
-                Rectangle().fill(Theme.border).frame(width: 1)
+                    .background(Theme.canvas)
+                Rectangle().fill(Theme.hair).frame(width: 1)
                 TraceTreeView(browser: browser)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                Rectangle().fill(Theme.border).frame(width: 1)
+                Rectangle().fill(Theme.hair).frame(width: 1)
                 Group {
                     if let node = browser.selectedNode {
                         TraceSpanDetail(span: node.span, isRootCause: node.id == browser.detail?.rootCauseSpanID)
@@ -37,7 +37,7 @@ struct TracePanel: View {
                     }
                 }
                 .frame(width: 360)
-                .background(Theme.surface)
+                .background(Theme.canvas)
             }
         }
         .background(Theme.canvas)
@@ -101,10 +101,10 @@ private struct TraceRecentList: View {
             }
             .controlSize(.small)
             .padding(12)
-            Rectangle().fill(Theme.border).frame(height: 1)
+            Rectangle().fill(Theme.hair).frame(height: 1)
             if let error = browser.listError {
                 Text(error)
-                    .font(.system(size: Theme.micro))
+                    .font(.ui(Theme.micro))
                     .foregroundStyle(Theme.danger)
                     .padding(12)
             }
@@ -135,12 +135,12 @@ private struct TraceRootRow: View {
             HStack(spacing: 6) {
                 TraceStatusBadge(status: root.status)
                 Text(root.name)
-                    .font(.system(size: Theme.secondary, weight: .medium))
+                    .font(.ui(Theme.secondary, .medium))
                     .lineLimit(1)
                 Spacer(minLength: 0)
             }
             if let failure = root.failureClass {
-                Text(failure.label).font(.system(size: Theme.micro)).foregroundStyle(Theme.danger)
+                Text(failure.label).font(.ui(Theme.micro)).foregroundStyle(Theme.danger)
             }
             Meta(text: [
                 shortTime(root.startedAt),
@@ -165,7 +165,7 @@ private struct TraceTreeView: View {
         if let error = browser.detailError {
             VStack(spacing: 8) {
                 Image(systemName: "exclamationmark.triangle").foregroundStyle(Theme.attention)
-                Text(error).font(.system(size: Theme.secondary)).multilineTextAlignment(.center)
+                Text(error).font(.ui(Theme.secondary)).multilineTextAlignment(.center)
             }
             .padding(24)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -174,7 +174,7 @@ private struct TraceTreeView: View {
                 TraceSummary(root: root, detail: detail) { spanID in
                     browser.selectedSpanID = spanID
                 }
-                Rectangle().fill(Theme.border).frame(height: 1)
+                Rectangle().fill(Theme.hair).frame(height: 1)
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 1) {
                         ForEach(browser.rows, id: \.node.id) { row in
@@ -215,7 +215,7 @@ private struct TraceSummary: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 TraceStatusBadge(status: root.span.status)
-                Text(root.span.name).font(.system(size: Theme.headline, weight: .semibold)).lineLimit(1)
+                Text(root.span.name).font(.ui(Theme.headline, .semibold)).lineLimit(1)
                 Meta(text: root.span.kind.label)
             }
             Meta(text: [
@@ -234,7 +234,7 @@ private struct TraceSummary: View {
                     } icon: {
                         Image(systemName: "exclamationmark.triangle.fill")
                     }
-                    .font(.system(size: Theme.secondary))
+                    .font(.ui(Theme.secondary))
                     .foregroundStyle(Theme.danger)
                 }
                 .buttonStyle(.plain)
@@ -268,7 +268,7 @@ private struct TraceSpanRow: View {
                 } else {
                     Button(action: toggle) {
                         Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                            .font(.system(size: 9, weight: .semibold))
+                            .font(.ui(9, .semibold))
                             .frame(width: 14, height: 14)
                             .contentShape(Rectangle())
                     }
@@ -279,11 +279,11 @@ private struct TraceSpanRow: View {
             }
             .frame(width: 14)
             Image(systemName: kindSymbol(span.kind))
-                .font(.system(size: 11))
+                .font(.ui(11))
                 .foregroundStyle(onFailurePath ? Theme.danger : Theme.textMuted)
                 .frame(width: 16)
             Text(span.name)
-                .font(.system(size: Theme.secondary, weight: isRootCause ? .semibold : .regular))
+                .font(.ui(Theme.secondary, isRootCause ? .semibold : .regular))
                 .foregroundStyle(onFailurePath ? Theme.danger : Theme.text)
                 .lineLimit(1)
             if isRootCause {
@@ -337,7 +337,7 @@ private struct DurationBar: View {
     var body: some View {
         HStack(spacing: 8) {
             ZStack(alignment: .leading) {
-                Capsule().fill(Theme.border)
+                Capsule().fill(Theme.fill)
                 if let placement {
                     Capsule().fill(tint.opacity(0.75))
                         .frame(width: placement.length)
@@ -365,12 +365,12 @@ private struct TraceSpanDetail: View {
                 Eyebrow(text: span.kind.label + (isRootCause ? " · root cause" : ""),
                         color: isRootCause ? Theme.danger : Theme.textMuted)
                 Text(span.name)
-                    .font(.system(size: Theme.title, weight: .semibold))
+                    .font(.ui(Theme.title, .semibold))
                     .textSelection(.enabled)
                 HStack(spacing: 8) {
                     TraceStatusBadge(status: span.status)
                     if let failure = span.failureClass {
-                        Text(failure.label).font(.system(size: Theme.secondary)).foregroundStyle(Theme.danger)
+                        Text(failure.label).font(.ui(Theme.secondary)).foregroundStyle(Theme.danger)
                     }
                 }
                 section("Timing", [
@@ -415,7 +415,7 @@ private struct TraceSpanDetail: View {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Meta(text: label).frame(width: 118, alignment: .leading)
                     Text(value)
-                        .font(.system(size: Theme.micro, design: .monospaced))
+                        .font(.mono(Theme.micro))
                         .textSelection(.enabled)
                         .lineLimit(2)
                 }
@@ -427,13 +427,12 @@ private struct TraceSpanDetail: View {
         VStack(alignment: .leading, spacing: 5) {
             SectionTitle(text: title, size: .panel)
             Text(text)
-                .font(.system(size: Theme.micro, design: .monospaced))
+                .font(.mono(Theme.micro))
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(9)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.md))
-                .overlay(RoundedRectangle(cornerRadius: Theme.Radius.md).strokeBorder(Theme.border))
+                .background(Theme.item, in: RoundedRectangle(cornerRadius: Theme.Radius.md))
         }
     }
 }

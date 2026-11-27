@@ -48,9 +48,6 @@
   gap: 12px;
 }
 @media (max-width: 767px) {
-  .quiet-header {
-    padding-left: 12px;
-  }
   .page-heading {
     align-items: flex-start;
     gap: 16px;

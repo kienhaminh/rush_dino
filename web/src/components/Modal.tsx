@@ -63,7 +63,10 @@ export function Modal({
           {children}
         </ScrollArea>
         {footer ? (
-          <div className="shrink-0 border-t pt-3" data-slot="modal-footer">
+          <div
+            className="shrink-0 border-t border-hair pt-3"
+            data-slot="modal-footer"
+          >
             {footer}
           </div>
         ) : null}

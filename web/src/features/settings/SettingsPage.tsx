@@ -1,15 +1,12 @@
 import { AutoCompactionSettings } from "./AutoCompactionSettings";
 import { TypeSafeCredential } from "./TypeSafeCredential";
 import { useState } from "react";
-import type { ReactNode } from "react";
 import { Navigate, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
-import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { AsyncContent } from "../../components/AsyncContent";
-import { PageHeading } from "../../components/PageHeading";
 import { settingsApi, settingsKeys } from "./api";
 import { request } from "@/lib/http";
 import type { ProviderProfile } from "./api";
@@ -17,6 +14,7 @@ import { ProviderEditor } from "./ProviderEditor";
 import { ProviderUsage } from "./ProviderUsage";
 import { ProviderRow } from "./ProviderRow";
 import { SettingsForm } from "./SettingsForm";
+import { SettingsGroup } from "./SettingsGroup";
 import { AppearanceControl } from "./AppearanceControl";
 import { DeveloperModeControl } from "./DeveloperModeControl";
 import { useDeveloperMode } from "./developerMode";
@@ -26,25 +24,6 @@ import { OpenRouterSection } from "./OpenRouterSection";
 import { VercelFreeModels } from "./FreeModels";
 import "./settings.css";
 import { MetricsPage } from "../metrics/MetricsPage";
-
-function SettingsGroup({
-  title,
-  label,
-  children,
-}: {
-  title?: string;
-  label?: string;
-  children: ReactNode;
-}) {
-  return (
-    <section className="settings-group" aria-label={title || label}>
-      {title ? <h2 className="settings-group-title">{title}</h2> : null}
-      <Card variant="flush">
-        <div className="settings-list">{children}</div>
-      </Card>
-    </section>
-  );
-}
 
 export function SettingsPage() {
   const [params] = useSearchParams();
@@ -125,21 +104,16 @@ export function SettingsPage() {
       }}
     >
       <div className="settings-column">
-        <PageHeading
-          title={
-            providersView ? "Providers" : securityView ? "Security" : "General"
-          }
-          subtitle={
-            providersView
-              ? "Connect providers for your agents"
+        <header className="settings-heading">
+          <h1 className="settings-title">
+            {providersView
+              ? "Providers"
               : securityView
-                ? "Choose how agents use your system."
-                : "Appearance, behavior and your local server connection."
-          }
-        >
+                ? "Security"
+                : "General"}
+          </h1>
           {providersView ? (
             <Button
-              size="lg"
               type="button"
               onClick={() => {
                 setAddingKind("openai");
@@ -150,14 +124,18 @@ export function SettingsPage() {
               Add provider
             </Button>
           ) : null}
-        </PageHeading>
+        </header>
         <AsyncContent
           pending={providersView ? profiles.isPending : config.isPending}
           error={providersView ? profiles.error : config.error}
           retry={() => (providersView ? profiles.refetch() : config.refetch())}
         >
           {providersView ? (
-            <div role="region" aria-label="Provider settings">
+            <div
+              className="settings-sections"
+              role="region"
+              aria-label="Provider settings"
+            >
               {providerGroups
                 .filter(
                   (group) =>
@@ -234,13 +212,21 @@ export function SettingsPage() {
               ) : null}
             </div>
           ) : config.data && securityView ? (
-            <div role="region" aria-label="Security settings">
+            <div
+              className="settings-sections"
+              role="region"
+              aria-label="Security settings"
+            >
               <SettingsGroup title="Approvals">
                 <SecuritySettings config={config.data} />
               </SettingsGroup>
             </div>
           ) : config.data ? (
-            <div role="region" aria-label="General settings">
+            <div
+              className="settings-sections"
+              role="region"
+              aria-label="General settings"
+            >
               <SettingsGroup title="Local server">
                 <div className="settings-row">
                   <div className="settings-row-content">
@@ -261,7 +247,6 @@ export function SettingsPage() {
                   {health.isError ? (
                     <Button
                       variant="secondary"
-                      size="lg"
                       onClick={() => void health.refetch()}
                     >
                       Retry connection
@@ -282,7 +267,7 @@ export function SettingsPage() {
               </SettingsGroup>
               <LocalClisSection />
               <SettingsGroup title="Appearance">
-                <div className="settings-row settings-appearance-row">
+                <div className="settings-row settings-row-wrap">
                   <div className="settings-row-content">
                     <p className="settings-row-name">Theme</p>
                     <p className="settings-row-description">
@@ -293,7 +278,7 @@ export function SettingsPage() {
                 </div>
               </SettingsGroup>
               <SettingsGroup title="Developer">
-                <div className="settings-row settings-appearance-row">
+                <div className="settings-row">
                   <div className="settings-row-content">
                     <p className="settings-row-name">Developer mode</p>
                     <p className="settings-row-description">
@@ -304,9 +289,7 @@ export function SettingsPage() {
                   <DeveloperModeControl />
                 </div>
               </SettingsGroup>
-              <div className="settings-group">
-                <AutoCompactionSettings />
-              </div>
+              <AutoCompactionSettings />
               <SettingsGroup title="Runtime">
                 <SettingsForm config={config.data} />
               </SettingsGroup>

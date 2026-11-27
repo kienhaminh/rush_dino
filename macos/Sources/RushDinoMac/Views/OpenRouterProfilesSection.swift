@@ -164,7 +164,7 @@ private struct OpenRouterProfileSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Add OpenRouter profile")
-                .font(.system(size: Theme.headline, weight: .semibold))
+                .font(.ui(Theme.headline, .semibold))
             Meta(text: "Your API key stays in local credentials. The model defaults to openrouter/auto; the catalog can be selected after the profile is added.")
 
             TextField("Profile name", text: $name)
@@ -176,12 +176,12 @@ private struct OpenRouterProfileSheet: View {
             TextField("Base URL (optional)", text: $baseURL, prompt: Text("https://openrouter.ai/api/v1"))
                 .textFieldStyle(.field)
             Text("Leave the base URL empty to use OpenRouter’s default endpoint.")
-                .font(.system(size: Theme.micro))
+                .font(.ui(Theme.micro))
                 .foregroundStyle(Theme.textSubtle)
 
             if let error = store.settingsError {
                 Text(error)
-                    .font(.system(size: Theme.micro))
+                    .font(.ui(Theme.micro))
                     .foregroundStyle(Theme.danger)
                     .fixedSize(horizontal: false, vertical: true)
             }

@@ -44,7 +44,8 @@ function SheetContent({
 }: SheetPrimitive.Popup.Props & {
   side?: "top" | "right" | "bottom" | "left";
   showCloseButton?: boolean;
-  size?: "default" | "sm";
+  /** `lg` is the 440 px side drawer (a Board task). */
+  size?: "default" | "sm" | "lg";
 }) {
   return (
     <SheetPortal>
@@ -54,7 +55,7 @@ function SheetContent({
         data-side={side}
         data-size={size}
         className={cn(
-          "fixed z-50 flex flex-col gap-4 rounded-xl bg-popover text-sm text-popover-foreground shadow-float transition duration-300 ease-in-out data-ending-style:opacity-0 data-starting-style:opacity-0 data-[side=bottom]:inset-x-2 data-[side=bottom]:bottom-2 data-[side=bottom]:h-auto data-[side=bottom]:max-h-[calc(100%-3rem)] data-[side=bottom]:data-ending-style:translate-y-6 data-[side=bottom]:data-starting-style:translate-y-6 data-[side=left]:inset-y-2 data-[side=left]:left-2 data-[side=left]:w-[min(400px,calc(100%-3rem))] data-[side=left]:data-ending-style:-translate-x-4 data-[side=left]:data-starting-style:-translate-x-4 data-[side=right]:inset-y-2 data-[side=right]:right-2 data-[side=right]:w-[min(400px,calc(100%-3rem))] data-[side=right]:data-ending-style:translate-x-4 data-[side=right]:data-starting-style:translate-x-4 data-[side=top]:inset-x-2 data-[side=top]:top-2 data-[side=top]:h-auto data-[side=top]:max-h-[calc(100%-3rem)] data-[side=top]:data-ending-style:-translate-y-6 data-[side=top]:data-starting-style:-translate-y-6 data-[size=sm]:w-[min(300px,calc(100vw-1rem))] data-[size=sm]:max-w-full data-[size=sm]:p-3",
+          "fixed z-50 flex flex-col gap-4 rounded-xl bg-popover text-sm text-popover-foreground shadow-float transition duration-300 ease-in-out data-ending-style:opacity-0 data-starting-style:opacity-0 data-[side=bottom]:inset-x-2 data-[side=bottom]:bottom-2 data-[side=bottom]:h-auto data-[side=bottom]:max-h-[calc(100%-3rem)] data-[side=bottom]:data-ending-style:translate-y-6 data-[side=bottom]:data-starting-style:translate-y-6 data-[side=left]:inset-y-2 data-[side=left]:left-2 data-[side=left]:w-[min(400px,calc(100%-3rem))] data-[side=left]:data-ending-style:-translate-x-4 data-[side=left]:data-starting-style:-translate-x-4 data-[side=right]:inset-y-2 data-[side=right]:right-2 data-[side=right]:w-[min(400px,calc(100%-3rem))] data-[side=right]:data-ending-style:translate-x-4 data-[side=right]:data-starting-style:translate-x-4 data-[side=top]:inset-x-2 data-[side=top]:top-2 data-[side=top]:h-auto data-[side=top]:max-h-[calc(100%-3rem)] data-[side=top]:data-ending-style:-translate-y-6 data-[side=top]:data-starting-style:-translate-y-6 data-[size=sm]:w-[min(300px,calc(100vw-1rem))] data-[size=sm]:max-w-full data-[size=sm]:p-3 data-[size=lg]:data-[side=left]:w-[min(440px,calc(100%-1rem))] data-[size=lg]:data-[side=right]:w-[min(440px,calc(100%-1rem))]",
           className,
         )}
         {...props}
@@ -95,7 +96,7 @@ function SheetFooter({ className, ...props }: React.ComponentProps<"div">) {
     <div
       data-slot="sheet-footer"
       className={cn(
-        "mt-auto flex flex-col gap-2 border-t border-border px-4 py-3 sm:flex-row sm:items-center sm:justify-end",
+        "mt-auto flex flex-col gap-2 border-t border-hair px-4 py-3 sm:flex-row sm:items-center sm:justify-end",
         className,
       )}
       {...props}
@@ -103,11 +104,21 @@ function SheetFooter({ className, ...props }: React.ComponentProps<"div">) {
   );
 }
 
-function SheetTitle({ className, ...props }: SheetPrimitive.Title.Props) {
+/** `size="lg"` is the Title step (20 px), for a drawer that edits one item. */
+function SheetTitle({
+  className,
+  size = "default",
+  ...props
+}: SheetPrimitive.Title.Props & { size?: "default" | "lg" }) {
   return (
     <SheetPrimitive.Title
       data-slot="sheet-title"
-      className={cn("text-lg font-medium text-foreground", className)}
+      data-size={size}
+      className={cn(
+        "font-medium text-foreground",
+        size === "lg" ? "text-xl" : "text-lg",
+        className,
+      )}
       {...props}
     />
   );

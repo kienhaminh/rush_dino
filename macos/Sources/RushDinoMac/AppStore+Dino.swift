@@ -93,32 +93,4 @@ extension AppStore {
         revealMainChat()
         sendMessage(text)
     }
-
-    func saveSkill(_ skill: SkillRecord) async -> Bool {
-        guard let api else { return false }
-        do {
-            try await api.saveSkill(
-                name: skill.name, description: skill.description, instructions: skill.instructions, tools: skill.tools
-            )
-        } catch {
-            self.error = "\(skill.name) could not be saved. \(error.localizedDescription)"
-            return false
-        }
-        await loadSkills()
-        await reloadMetrics()
-        return true
-    }
-
-    func deleteSkill(_ name: String) async -> Bool {
-        guard let api else { return false }
-        do {
-            try await api.deleteSkill(name: name)
-        } catch {
-            self.error = "\(name) could not be deleted. \(error.localizedDescription)"
-            return false
-        }
-        await loadSkills()
-        await reloadMetrics()
-        return true
-    }
 }

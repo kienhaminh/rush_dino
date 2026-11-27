@@ -16,7 +16,6 @@ use sqlx::{sqlite::SqliteRow, Row, SqlitePool};
 use uuid::Uuid;
 
 use super::{
-    checks,
     gather::{ends_turn, user_speaker},
     messages_of, records, runs, DreamScope,
 };
@@ -378,8 +377,7 @@ impl Measurer<'_> {
 
     /// Acts on each active item's measured effect: a harmful item is reverted, one with
     /// persistently low compliance retires, and while active Guidance is over its budget the
-    /// items with the weakest evidence retire first. Only retires of Guidance for Main wait for
-    /// approval.
+    /// items with the weakest evidence retire first. Each applies with undo.
     async fn verdicts(&self) -> Result<()> {
         let effects = effects(self.pool, self.scope, self.settings).await?;
         for item in records::active_guidance(self.pool, self.scope).await? {
@@ -435,8 +433,8 @@ impl Measurer<'_> {
         Ok(())
     }
 
-    /// Writes a measured retire of `item`: proposed when it is Guidance for Main, else applied
-    /// with undo. A retire of it the operator turned down is not proposed again.
+    /// Writes and applies a measured retire of `item`, with undo. A retire of it the operator
+    /// undid is not written again.
     async fn retire(
         &self,
         item: &records::DerivedRecord,
@@ -459,9 +457,8 @@ impl Measurer<'_> {
         change.base_version = Some(item.version);
         change.reason = Some(reason);
         change.detail = json!({"measured": effect});
-        change.gated(checks::measured_retire_waits(item.target.as_deref()));
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        records::insert_gated(&mut tx, &change, self.dream_id).await?;
+        records::insert_applied(&mut tx, &change).await?;
         tx.commit().await?;
         Ok(())
     }

@@ -1,49 +1,50 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Play } from "lucide-react";
+import { ArrowRightLeft, Play } from "lucide-react";
+import { AsyncContent, ErrorNotice } from "@/components/AsyncContent";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { AsyncContent, ErrorNotice } from "@/components/AsyncContent";
-import { PageHeading } from "@/components/PageHeading";
-import { AgentAvatar } from "@/features/agents/AgentAvatar";
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { StatusDot } from "@/components/ui/status-dot";
+import { Toggle } from "@/components/ui/toggle";
 import { agentKeys, agentsApi, type Agent } from "@/features/agents/api";
-import { MascotAvatar } from "@/features/chat/MascotAvatar";
 import {
   BOARD_COLUMNS,
   PRIORITY_OPTIONS,
   boardApi,
   boardKeys,
   type BotTask,
-  type BotTaskPriority,
   type BotTaskStatus,
 } from "./api";
-import { TaskEditorModal } from "./TaskEditorModal";
+import { AgentLabel, PriorityBadge } from "./TaskLabels";
+import { TaskDrawer } from "./TaskDrawer";
+import { statusTone } from "./taskMeta";
 import "./BoardPage.css";
 
-const columnSelectClassName =
-  "h-7 rounded-md border border-input bg-background px-1.5 text-xs outline-none focus-visible:border-ring";
-
-function priorityBadgeVariant(
-  priority: BotTaskPriority,
-): "destructive" | "secondary" | "outline" {
-  switch (priority) {
-    case "urgent":
-      return "destructive";
-    case "high":
-      return "secondary";
-    default:
-      return "outline";
-  }
-}
+const priorityFilterOptions = [
+  { value: "all", label: "All priorities" },
+  ...PRIORITY_OPTIONS,
+];
+const statusOptions = BOARD_COLUMNS.map((col) => ({
+  value: col.id,
+  label: col.label,
+}));
 
 export function BoardPage() {
   const client = useQueryClient();
   const [search, setSearch] = useState("");
   const [agentFilter, setAgentFilter] = useState<string>("all");
   const [priorityFilter, setPriorityFilter] = useState<string>("all");
-  const [editingTask, setEditingTask] = useState<BotTask | null>(null);
+  const [openTaskId, setOpenTaskId] = useState<string | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dragOverColumn, setDragOverColumn] = useState<BotTaskStatus | null>(
     null,
@@ -93,10 +94,18 @@ export function BoardPage() {
     return map;
   }, [agents]);
 
+  const allTasks = useMemo(
+    () => tasksQuery.data?.items ?? [],
+    [tasksQuery.data?.items],
+  );
+  // The drawer follows the live row, and closes when the task is gone.
+  const openTask = openTaskId
+    ? allTasks.find((task) => task.id === openTaskId)
+    : undefined;
+
   const filteredTasks = useMemo(() => {
-    const items = tasksQuery.data?.items ?? [];
     const term = search.trim().toLowerCase();
-    return items.filter((task) => {
+    return allTasks.filter((task) => {
       if (agentFilter === "unassigned" && task.assignedAgent) return false;
       if (
         agentFilter !== "all" &&
@@ -115,7 +124,7 @@ export function BoardPage() {
         task.labels.some((label) => label.toLowerCase().includes(term))
       );
     });
-  }, [tasksQuery.data?.items, search, agentFilter, priorityFilter]);
+  }, [allTasks, search, agentFilter, priorityFilter]);
 
   const tasksByColumn = useMemo(() => {
     const grouped: Record<BotTaskStatus, BotTask[]> = {
@@ -134,111 +143,101 @@ export function BoardPage() {
   const handleDropOnColumn = (column: BotTaskStatus) => {
     setDragOverColumn(null);
     if (!draggingId) return;
-    const task = (tasksQuery.data?.items ?? []).find((t) => t.id === draggingId);
+    const task = allTasks.find((t) => t.id === draggingId);
     setDraggingId(null);
     if (!task || task.status === column) return;
     moveMutation.mutate({ id: task.id, status: column });
   };
 
-  return (
-    <ScrollArea
-      className="min-h-0 flex-1 overflow-hidden"
-      viewportProps={{
-        "aria-label": "Board",
-        className: "page",
-        role: "region",
-      }}
-    >
-      <PageHeading
-        title="Board"
-        subtitle="Live Kanban board managed by Dino and your peer bots."
-      />
+  const botFilters = [
+    { id: "all", label: "All bots" },
+    { id: "unassigned", label: "Unassigned" },
+    { id: "main", label: "Dino" },
+    ...peerAgents.map((agent) => ({ id: agent.id, label: agent.name })),
+  ];
 
-      <div className="mb-4 flex flex-col gap-3">
-        <div className="flex flex-wrap items-center gap-2">
+  return (
+    <div className="board" role="region" aria-label="Board">
+      <h1 className="sr-only">Board</h1>
+
+      <div className="board-filters">
+        <div className="board-search">
           <Input
             aria-label="Search tasks"
-            placeholder="Filter by title, description, or label…"
+            type="search"
+            placeholder="Filter tasks"
             value={search}
             onChange={(event) => setSearch(event.target.value)}
-            className="max-w-xs"
           />
-          <select
-            aria-label="Filter by priority"
-            className={columnSelectClassName}
-            value={priorityFilter}
-            onChange={(event) => setPriorityFilter(event.target.value)}
-          >
-            <option value="all">All priorities</option>
-            {PRIORITY_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
         </div>
-
-        <div className="flex flex-wrap items-center gap-1.5">
-          <Button
-            type="button"
-            size="sm"
-            variant={agentFilter === "all" ? "secondary" : "ghost"}
-            onClick={() => setAgentFilter("all")}
-          >
-            All bots
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant={agentFilter === "unassigned" ? "secondary" : "ghost"}
-            onClick={() => setAgentFilter("unassigned")}
-          >
-            Unassigned
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant={agentFilter === "main" ? "secondary" : "ghost"}
-            onClick={() => setAgentFilter("main")}
-          >
-            Dino
-          </Button>
-          {peerAgents.map((agent) => (
-            <Button
-              key={agent.id}
-              type="button"
-              size="sm"
-              variant={agentFilter === agent.id ? "secondary" : "ghost"}
-              onClick={() => setAgentFilter(agent.id)}
+        <Select
+          items={priorityFilterOptions}
+          value={priorityFilter}
+          onValueChange={(value) => setPriorityFilter(value ?? "all")}
+        >
+          <SelectTrigger aria-label="Filter by priority" className="w-36">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent alignItemWithTrigger={false}>
+            <SelectGroup>
+              {priorityFilterOptions.map((option) => (
+                <SelectItem key={option.value} value={option.value}>
+                  {option.label}
+                </SelectItem>
+              ))}
+            </SelectGroup>
+          </SelectContent>
+        </Select>
+        <div className="board-bots" role="group" aria-label="Filter by bot">
+          {botFilters.map((filter) => (
+            <Toggle
+              key={filter.id}
+              variant="outline"
+              pressed={agentFilter === filter.id}
+              onPressedChange={() => setAgentFilter(filter.id)}
             >
-              {agent.name}
-            </Button>
+              {filter.id === "all" || filter.id === "unassigned" ? (
+                filter.label
+              ) : (
+                <AgentLabel id={filter.id} agents={agentMap} size={16} />
+              )}
+            </Toggle>
           ))}
         </div>
       </div>
 
-      <ErrorNotice error={moveMutation.error ?? dispatchMutation.error} />
+      <div className="board-notice">
+        <ErrorNotice error={moveMutation.error ?? dispatchMutation.error} />
+      </div>
 
       <AsyncContent
         pending={tasksQuery.isPending}
         error={tasksQuery.error}
         retry={tasksQuery.refetch}
       >
-        <div className="board-scroll pb-3">
-          <div className="board-columns gap-3">
+        <ScrollArea horizontal className="min-h-0 flex-1">
+          <div className="board-columns">
             {BOARD_COLUMNS.map((col) => {
               const items = tasksByColumn[col.id];
               return (
                 <section
                   key={col.id}
                   aria-label={`${col.label} column`}
-                  className="board-column flex flex-col gap-2.5 rounded-lg p-3"
-                  data-drag-over={dragOverColumn === col.id ? "true" : undefined}
+                  className="board-column"
+                  data-drag-over={
+                    dragOverColumn === col.id ? "true" : undefined
+                  }
                   onDragOver={(event) => {
                     event.preventDefault();
                     if (dragOverColumn !== col.id) setDragOverColumn(col.id);
                   }}
-                  onDragLeave={() => {
+                  onDragLeave={(event) => {
+                    if (
+                      event.relatedTarget instanceof Node &&
+                      event.currentTarget.contains(event.relatedTarget)
+                    ) {
+                      return;
+                    }
                     if (dragOverColumn === col.id) setDragOverColumn(null);
                   }}
                   onDrop={(event) => {
@@ -246,145 +245,174 @@ export function BoardPage() {
                     handleDropOnColumn(col.id);
                   }}
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <h2 className="text-sm font-semibold text-foreground">
-                        {col.label}
-                      </h2>
-                      <Badge variant="secondary">{items.length}</Badge>
-                    </div>
+                  <div className="board-column-head">
+                    <StatusDot status={statusTone[col.id]} />
+                    <h2>{col.label}</h2>
+                    <span className="board-count">{items.length}</span>
                   </div>
 
-                  {items.length === 0 ? (
-                    <div className="rounded-md border border-dashed border-border p-3 text-center text-xs text-muted-foreground">
-                      {col.hint}
+                  <ScrollArea className="min-h-0 flex-1">
+                    <div className="board-cards">
+                      {items.length === 0 ? (
+                        <p className="board-empty">{col.hint}</p>
+                      ) : (
+                        items.map((task) => (
+                          <TaskCard
+                            key={task.id}
+                            task={task}
+                            agents={agentMap}
+                            selected={task.id === openTaskId}
+                            dragging={task.id === draggingId}
+                            dispatching={dispatchMutation.isPending}
+                            onOpen={() => setOpenTaskId(task.id)}
+                            onDragStart={() => setDraggingId(task.id)}
+                            onDragEnd={() => {
+                              setDraggingId(null);
+                              setDragOverColumn(null);
+                            }}
+                            onMove={(status) =>
+                              moveMutation.mutate({ id: task.id, status })
+                            }
+                            onDispatch={() => dispatchMutation.mutate(task.id)}
+                          />
+                        ))
+                      )}
                     </div>
-                  ) : (
-                    items.map((task) => {
-                      const assignee = task.assignedAgent
-                        ? agentMap.get(task.assignedAgent)
-                        : undefined;
-                      const isMain = task.assignedAgent === "main";
-                      return (
-                        <article
-                          key={task.id}
-                          draggable
-                          onDragStart={() => setDraggingId(task.id)}
-                          onDragEnd={() => {
-                            setDraggingId(null);
-                            setDragOverColumn(null);
-                          }}
-                          className="board-card flex flex-col gap-2 rounded-md border border-border bg-card p-3 text-left transition-colors"
-                          onClick={() => setEditingTask(task)}
-                        >
-                          <div className="flex items-start justify-between gap-2">
-                            <Badge variant={priorityBadgeVariant(task.priority)}>
-                              {task.priority}
-                            </Badge>
-                            {task.assignedAgent &&
-                            task.status !== "in_progress" &&
-                            task.status !== "done" ? (
-                              <Button
-                                type="button"
-                                size="icon-sm"
-                                variant="ghost"
-                                aria-label={`Dispatch ${task.title}`}
-                                title="Dispatch to assigned bot"
-                                disabled={dispatchMutation.isPending}
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  dispatchMutation.mutate(task.id);
-                                }}
-                              >
-                                <Play className="size-3.5" />
-                              </Button>
-                            ) : null}
-                          </div>
-
-                          <h3 className="text-sm font-medium text-foreground">
-                            {task.title}
-                          </h3>
-
-                          {task.description ? (
-                            <p className="line-clamp-2 text-xs text-muted-foreground">
-                              {task.description}
-                            </p>
-                          ) : null}
-
-                          {task.labels.length > 0 ? (
-                            <div className="flex flex-wrap gap-1">
-                              {task.labels.map((label) => (
-                                <Badge key={label} variant="outline">
-                                  {label}
-                                </Badge>
-                              ))}
-                            </div>
-                          ) : null}
-
-                          <div
-                            className="mt-1 flex items-center justify-between gap-2 pt-1"
-                            onClick={(event) => event.stopPropagation()}
-                          >
-                            <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-                              {isMain ? (
-                                <>
-                                  <MascotAvatar size={18} />
-                                  <span className="truncate">Dino</span>
-                                </>
-                              ) : task.assignedAgent ? (
-                                <>
-                                  <AgentAvatar
-                                    id={task.assignedAgent}
-                                    name={assignee?.name ?? task.assignedAgent}
-                                    avatar={assignee?.avatar}
-                                    size={18}
-                                  />
-                                  <span className="truncate">
-                                    {assignee?.name ?? task.assignedAgent}
-                                  </span>
-                                </>
-                              ) : (
-                                <span>Unassigned</span>
-                              )}
-                            </div>
-
-                            <select
-                              aria-label={`Status for ${task.title}`}
-                              className={columnSelectClassName}
-                              value={task.status}
-                              onChange={(event) => {
-                                moveMutation.mutate({
-                                  id: task.id,
-                                  status: event.target.value as BotTaskStatus,
-                                });
-                              }}
-                            >
-                              {BOARD_COLUMNS.map((opt) => (
-                                <option key={opt.id} value={opt.id}>
-                                  {opt.label}
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-                        </article>
-                      );
-                    })
-                  )}
+                  </ScrollArea>
                 </section>
               );
             })}
           </div>
-        </div>
+        </ScrollArea>
       </AsyncContent>
 
-      {editingTask ? (
-        <TaskEditorModal
-          key={`edit-${editingTask.id}`}
-          task={editingTask}
+      {openTask ? (
+        <TaskDrawer
+          key={openTask.id}
+          task={openTask}
           agents={agents}
-          onClose={() => setEditingTask(null)}
+          onClose={() => setOpenTaskId(null)}
         />
       ) : null}
-    </ScrollArea>
+    </div>
+  );
+}
+
+function TaskCard({
+  task,
+  agents,
+  selected,
+  dragging,
+  dispatching,
+  onOpen,
+  onDragStart,
+  onDragEnd,
+  onMove,
+  onDispatch,
+}: {
+  task: BotTask;
+  agents: ReadonlyMap<string, Agent>;
+  selected: boolean;
+  dragging: boolean;
+  dispatching: boolean;
+  onOpen: () => void;
+  onDragStart: () => void;
+  onDragEnd: () => void;
+  onMove: (status: BotTaskStatus) => void;
+  onDispatch: () => void;
+}) {
+  const canDispatch =
+    !!task.assignedAgent &&
+    task.status !== "in_progress" &&
+    task.status !== "done";
+  return (
+    <article
+      draggable
+      className="board-card"
+      data-selected={selected ? "true" : undefined}
+      data-dragging={dragging ? "true" : undefined}
+      onDragStart={(event) => {
+        event.dataTransfer?.setData("text/plain", task.id);
+        onDragStart();
+      }}
+      onDragEnd={onDragEnd}
+      onClick={onOpen}
+    >
+      <h3 className="board-card-heading">
+        <button
+          type="button"
+          className="board-card-title"
+          aria-haspopup="dialog"
+          onClick={(event) => {
+            event.stopPropagation();
+            onOpen();
+          }}
+        >
+          {task.title}
+        </button>
+      </h3>
+
+      {task.description ? (
+        <p className="board-card-description">{task.description}</p>
+      ) : null}
+
+      <div className="flex flex-wrap gap-1">
+        <PriorityBadge priority={task.priority} />
+        {task.labels.map((label) => (
+          <Badge key={label} variant="outline">
+            {label}
+          </Badge>
+        ))}
+      </div>
+
+      {/* Controls here act on the card without opening it. */}
+      <div
+        className="board-card-foot"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <AgentLabel id={task.assignedAgent} agents={agents} />
+        <span className="ml-auto flex shrink-0 items-center gap-1">
+          <Select
+            items={statusOptions}
+            value={task.status}
+            onValueChange={(value) => {
+              if (value && value !== task.status) {
+                onMove(value as BotTaskStatus);
+              }
+            }}
+          >
+            <SelectTrigger
+              variant="icon"
+              aria-label={`Status for ${task.title}`}
+              title="Move to…"
+            >
+              <ArrowRightLeft />
+            </SelectTrigger>
+            <SelectContent align="end" alignItemWithTrigger={false}>
+              <SelectGroup>
+                {statusOptions.map((option) => (
+                  <SelectItem key={option.value} value={option.value}>
+                    {option.label}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+          {canDispatch ? (
+            <Button
+              type="button"
+              size="icon-sm"
+              variant="ghost"
+              aria-label={`Dispatch ${task.title}`}
+              title="Dispatch to assigned bot"
+              disabled={dispatching}
+              onClick={onDispatch}
+            >
+              <Play />
+            </Button>
+          ) : null}
+        </span>
+      </div>
+    </article>
   );
 }

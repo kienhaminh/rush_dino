@@ -86,6 +86,12 @@ pub fn resolve_agent_model(template: &AgentTemplate, provider: &Provider) -> Age
     }
 }
 
+/// Whether `template` is pinned to both a provider profile and a model.
+pub fn has_pinned_model(template: &AgentTemplate) -> bool {
+    let set = |value: &Option<String>| value.as_deref().is_some_and(|s| !s.trim().is_empty());
+    set(&template.profile_id) && set(&template.model)
+}
+
 /// The override to put on an agent's config, or `None` to leave the profile's default in place.
 pub fn model_override(template: &AgentTemplate, provider: &Provider) -> Option<String> {
     let chosen = resolve_agent_model(template, provider);

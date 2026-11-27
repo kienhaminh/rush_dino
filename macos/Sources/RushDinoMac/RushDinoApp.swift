@@ -7,6 +7,7 @@ struct RushDinoApp: App {
 
     init() {
         UserDefaults.standard.register(defaults: ["NSInitialToolTipDelay": 400])
+        AppFonts.register()
         if CommandLine.arguments.contains("--smoke") {
             SmokeTest.runAndExit()
         }

@@ -38,7 +38,10 @@ export function AgentMessageNote({
         onClick={() => setExpanded((current) => !current)}
       >
         <span>{prefix}</span>
-        <span className="inline-flex items-center -space-x-1.5" aria-hidden="true">
+        <span
+          className="inline-flex items-center -space-x-1.5"
+          aria-hidden="true"
+        >
           {targetAgentIds.slice(0, 4).map((id) => (
             <span
               key={id}
@@ -51,11 +54,12 @@ export function AgentMessageNote({
         <span> {label}</span>
       </button>
       {expanded ? (
-        <div className="w-full max-w-lg rounded-lg border border-border/70 bg-card/80 px-3 py-2 text-xs text-card-foreground">
+        <div className="direct-handoff-card w-full max-w-lg">
           <div className="flex flex-col gap-2">
             {items.map((item) => {
               const target =
-                item.to_agent === "main" || targetAgentIds.includes(item.to_agent)
+                item.to_agent === "main" ||
+                targetAgentIds.includes(item.to_agent)
                   ? item.to_agent
                   : item.from_agent;
               const fromLabel =
@@ -71,7 +75,9 @@ export function AgentMessageNote({
                   <div className="flex items-center justify-between gap-2 text-muted-foreground">
                     <span>
                       {fromLabel} → {toLabel}
-                      {item.created_at ? ` · ${formatShortTime(item.created_at)}` : ""}
+                      {item.created_at
+                        ? ` · ${formatShortTime(item.created_at)}`
+                        : ""}
                     </span>
                     <Link
                       className="underline hover:text-foreground"

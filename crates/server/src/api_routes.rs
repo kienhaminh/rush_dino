@@ -311,14 +311,8 @@ api_routes! {
     "/api/dreams/journal" {
         GET routes::dreams::journal => Main "List a scope's journal of dream changes, newest first",
     }
-    "/api/dreams/journal/:id/approve" {
-        POST routes::dreams::approve => "Approve a dream proposal against the record version it was proposed on",
-    }
-    "/api/dreams/journal/:id/reject" {
-        POST routes::dreams::reject => "Reject a dream proposal as wrong, unclear or not now",
-    }
     "/api/dreams/journal/:id/undo" {
-        POST routes::dreams::undo => "Undo an applied dream change as wrong, unclear or not now",
+        POST routes::dreams::undo => "Undo a change the Dreamer applied, as wrong, unclear or not now",
     }
     "/api/dreams/records" {
         GET routes::dreams::records => Main "List a scope's derived Memory records and Guidance items",
@@ -343,11 +337,9 @@ api_routes! {
     }
     "/api/pinned-instructions" {
         GET routes::pinned_instructions::list => Main "List the user's active pinned instructions",
-        POST routes::pinned_instructions::create => "Pin an instruction, superseding the pin on its claim key",
     }
-    "/api/pinned-instructions/:id" {
-        PATCH routes::pinned_instructions::edit => "Edit a pinned instruction",
-        DELETE routes::pinned_instructions::remove => "Remove a pinned instruction",
+    "/api/brain/changes" {
+        GET routes::dreams::changes => "List Brain's changelog: what the bots added, edited, retired and deleted",
     }
     "/api/traces" {
         GET routes::traces::list_traces => Main "List traces",

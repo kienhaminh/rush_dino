@@ -243,7 +243,7 @@ async fn peer_to_peer_handoff_wakes_requester_without_reply_loop() {
 }
 
 #[tokio::test]
-async fn contract_enforces_oversight_tightening_main_only_tier_and_hop_ceiling() {
+async fn contract_enforces_oversight_tightening_and_hop_ceiling() {
     let home = tempfile::tempdir().expect("temp home");
     let h = ToolHarness::start(home.path(), |_| {}).await;
     create_agent(&h, "planner", "review", "Planning").await;
@@ -292,29 +292,7 @@ async fn contract_enforces_oversight_tightening_main_only_tier_and_hop_ceiling()
         "loosening oversight must fail: {loosen}"
     );
 
-    // 2. Non-Main agent cannot select model_tier.
-    let (status, tier_err) = h
-        .api
-        .call_as(
-            planner_tok.secret(),
-            Method::POST,
-            "/api/agent-tools/inbox",
-            json!({
-                "args": {
-                    "action": "send",
-                    "to": "guardian",
-                    "content": "try deep tier",
-                    "model_tier": "deep"
-                }
-            }),
-        )
-        .await;
-    assert!(
-        !status.is_success(),
-        "non-Main model_tier must fail: {tier_err}"
-    );
-
-    // 3. Exceeding MAX_MISSION_HOPS holds teammate-to-teammate messages, while allowing `main`.
+    // 2. Exceeding MAX_MISSION_HOPS holds teammate-to-teammate messages, while allowing `main`.
     let (status, held_resp) = h
         .api
         .call_as(

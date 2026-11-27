@@ -14,14 +14,15 @@ struct MarkdownText: View {
                 case .code(let code):
                     ScrollView(.horizontal, showsIndicators: false) {
                         Text(code)
-                            .font(.system(size: 12, design: .monospaced))
+                            .font(.mono(12))
                             .textSelection(.enabled)
                             .padding(10)
                     }
-                    .card(fill: Theme.surface)
+                    .card(fill: Theme.canvas, radius: Theme.Radius.md)
+                    .overlay(RoundedRectangle(cornerRadius: Theme.Radius.md).strokeBorder(Theme.hair))
                 case .heading(let text, let level):
                     Text(text)
-                        .font(.system(size: level == 1 ? bodySize + 3 : level == 2 ? bodySize + 1 : bodySize, weight: .semibold))
+                        .font(.ui(level == 1 ? bodySize + 3 : level == 2 ? bodySize + 1 : bodySize, .semibold))
                         .textSelection(.enabled)
                 case .paragraph(let text):
                     prose(text)
@@ -32,12 +33,12 @@ struct MarkdownText: View {
                         .foregroundStyle(Theme.textMuted)
                         .padding(.leading, 12)
                         .overlay(alignment: .leading) {
-                            Rectangle().fill(Theme.border).frame(width: 3)
+                            Rectangle().fill(Theme.hair2).frame(width: 3)
                         }
                 case .table(let table):
                     tableView(table)
                 case .rule:
-                    Rectangle().fill(Theme.border).frame(height: 1).padding(.vertical, 4)
+                    Rectangle().fill(Theme.hair).frame(height: 1).padding(.vertical, 4)
                 }
             }
         }
@@ -45,7 +46,7 @@ struct MarkdownText: View {
 
     private func prose(_ text: AttributedString) -> some View {
         Text(text)
-            .font(.system(size: bodySize))
+            .font(.ui(bodySize))
             .lineSpacing(bodySize > 14 ? 3 : 4)
             .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
@@ -56,7 +57,7 @@ struct MarkdownText: View {
             ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(item.marker)
-                        .font(.system(size: bodySize).monospacedDigit())
+                        .font(.ui(bodySize).monospacedDigit())
                         .foregroundStyle(Theme.textMuted)
                     prose(item.text)
                 }
@@ -70,16 +71,16 @@ struct MarkdownText: View {
             GridRow {
                 ForEach(Array(table.header.enumerated()), id: \.offset) { column, cell in
                     Text(cell)
-                        .font(.system(size: Theme.secondary, weight: .semibold))
+                        .font(.ui(Theme.secondary, .semibold))
                         .gridColumnAlignment(table.alignment(column))
                 }
             }
             ForEach(Array(table.rows.enumerated()), id: \.offset) { _, row in
-                Rectangle().fill(Theme.border).frame(height: 1).gridCellUnsizedAxes(.horizontal)
+                Rectangle().fill(Theme.hair).frame(height: 1).gridCellUnsizedAxes(.horizontal)
                 GridRow {
                     ForEach(0..<table.header.count, id: \.self) { column in
                         Text(column < row.count ? row[column] : AttributedString())
-                            .font(.system(size: Theme.secondary))
+                            .font(.ui(Theme.secondary))
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -307,7 +308,7 @@ struct MarkdownText: View {
         }
         for run in result.runs where run.inlinePresentationIntent?.contains(.code) == true {
             result[run.range].foregroundColor = Theme.accentText
-            result[run.range].backgroundColor = Theme.sunken
+            result[run.range].backgroundColor = Theme.fill
         }
         return result
     }

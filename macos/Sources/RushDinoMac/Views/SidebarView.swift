@@ -1,141 +1,175 @@
 import RushDinoCore
 import SwiftUI
 
-/// Sidebar: search, the desktop chat, workspace sections and a pinned Settings row.
+/// Home's side list: Dino, the Main bot, then the team. Choosing a teammate opens its page; the
+/// header holds Search, New Chat and the side-list toggle.
 struct SidebarView: View {
     @Bindable var store: AppStore
 
-    private var chatSelected: Bool {
-        switch store.selection {
-        case .workspace(.chat), .conversation: true
-        default: false
-        }
+    private var chatSelected: Bool { store.showsChat }
+
+    private var updates: Int {
+        store.conversationActivityCount[AppStore.defaultDesktopConversationID] ?? 0
+    }
+
+    private var team: [AgentSummary] {
+        store.agents.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
     var body: some View {
         VStack(spacing: 0) {
+            header
             ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    SearchField { store.searchVisible = true }
-                        .padding(.bottom, 12)
-                    chatRow
-                    SidebarLabel("Workspace")
-                    ForEach(Destination.workspaceSections, id: \.self) { destination in
-                        NavRow(symbol: destination.symbol, title: destination.title,
-                               selected: store.selection == .workspace(destination)) {
-                            store.loadDestination(destination)
+                VStack(alignment: .leading, spacing: 2) {
+                    dino
+                        .padding(.bottom, 14)
+                    SidebarLabel("Team", count: store.agents.isEmpty ? nil : store.agents.count) {
+                        Button { store.openTeam() } label: {
+                            Image(systemName: "square.grid.2x2").font(.system(size: 12))
+                        }
+                        .buttonStyle(.icon)
+                        .controlSize(.small)
+                        .hoverHint("Open team")
+                        .accessibilityLabel("Open team")
+                    }
+                    if team.isEmpty {
+                        NavRow(symbol: "person.2", title: "Your team", selected: store.selection == .workspace(.agents)) {
+                            store.openTeam()
+                        }
+                    }
+                    ForEach(team) { agent in
+                        TeammateRow(
+                            agent: agent,
+                            selected: store.selection == .workspace(.agents) && store.agentMemberOpen && store.selectedAgentID == agent.id
+                        ) {
+                            store.openAgent(agent.id)
                         }
                     }
                 }
-                .padding(.horizontal, 10)
+                .padding(.horizontal, 8)
                 .padding(.bottom, 12)
             }
             .scrollIndicators(.never)
-            footer
         }
-        .padding(.top, RootView.titleBarHeight)
-        .background(Theme.chrome)
+        .background(Theme.canvas)
+        .task { if store.agents.isEmpty, store.api != nil { await store.loadAgents() } }
     }
 
-    private var chatRow: some View {
-        NavRow(selected: chatSelected) {
-            store.openMainChat()
-        } icon: {
-            MascotAvatar(size: 20, animated: false)
-                .frame(width: 16, height: 20)
-        } title: {
-            Text(Mascot.name)
-        } trailing: {
-            if let count = store.conversationActivityCount[AppStore.defaultDesktopConversationID], count > 0 {
-                SidebarBadge(count: count, tone: .live)
-                    .accessibilityLabel("\(count) new updates")
-            }
+    /// Clear on the left for the traffic lights; tools on the right.
+    private var header: some View {
+        HStack(spacing: 2) {
+            Spacer(minLength: 0)
+            TitleBarHosted(content: HStack(spacing: 2) {
+                SearchToggle(store: store)
+                Button {
+                    if !store.showsChat { store.openMainChat() }
+                    if store.canStartNewChat { store.confirmingNewChat = true }
+                } label: {
+                    Image(systemName: "plus").font(.system(size: 14))
+                }
+                .buttonStyle(WindowNavigationButtonStyle())
+                .help("New Chat (⌘N)")
+                .accessibilityLabel("New chat")
+                SidebarToggle(store: store)
+            })
+            .fixedSize()
         }
-    }
-
-    /// Pinned Settings row with the server connection state.
-    private var footer: some View {
-        let live = store.booted && store.error == nil
-        return NavRow(symbol: "slider.horizontal.3", title: "Settings", selected: store.selection == .settings) {
-            store.openSettings()
-        } trailing: {
-            HStack(spacing: 6) {
-                Circle().fill(live ? Tone.success.mark : Theme.textSubtle).frame(width: 6, height: 6)
-                Text(live ? "Connected" : "Starting")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(Theme.textSubtle)
-            }
-            .accessibilityElement(children: .combine)
-        }
-        .help("Settings (⌘,)")
         .padding(.horizontal, 10)
-        .padding(.vertical, 10)
+        .frame(height: RootView.headerHeight)
     }
-}
 
-/// Search entry at the top of the sidebar; opens the search overlay.
-private struct SearchField: View {
-    let open: () -> Void
-    @State private var hovering = false
-    @FocusState private var focused: Bool
-
-    var body: some View {
-        Button(action: open) {
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 12))
-                Text("Search")
-                    .font(.system(size: Theme.secondary))
-                Spacer(minLength: 4)
-                Text("⌘K")
-                    .font(.system(size: Theme.micro, design: .monospaced))
+    private var dino: some View {
+        Button { store.openMainChat() } label: {
+            VStack(spacing: 6) {
+                MascotAvatar(size: 56, animated: false)
+                    .frame(width: 56, height: 56)
+                HStack(spacing: 6) {
+                    Text(Mascot.name).font(.ui(Theme.headline, .medium))
+                    if updates > 0 {
+                        SidebarBadge(count: updates, tone: .live)
+                            .accessibilityLabel("\(updates) new updates")
+                    }
+                }
+                Text("Main")
+                    .font(.ui(Theme.secondary))
                     .foregroundStyle(Theme.textSubtle)
             }
-            .foregroundStyle(Theme.textSubtle)
-            .padding(.horizontal, 10)
-            .frame(height: 32)
-            .background(hovering ? Theme.hover : Theme.surface.opacity(0.6), in: RoundedRectangle(cornerRadius: Theme.Radius.md))
-            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.md).strokeBorder(Theme.border))
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 10)
             .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.md))
         }
         .buttonStyle(.plain)
-        .focused($focused)
-        .focusRing(focused, radius: Theme.Radius.md)
-        .onHover { hovering = $0 }
-        .accessibilityLabel("Search")
-        .help("Search (⌘K)")
+        .accessibilityLabel(updates > 0 ? "\(Mascot.name), \(updates) new updates" : Mascot.name)
+        .accessibilityAddTraits(chatSelected ? .isSelected : [])
     }
 }
 
-/// Small group heading in the sidebar, with an optional trailing control.
+/// A teammate in Home's side list: avatar, name and what it does.
+private struct TeammateRow: View {
+    let agent: AgentSummary
+    let selected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        SidebarRow(selected: selected, height: 54, action: action) {
+            HStack(spacing: 10) {
+                AgentAvatar(id: agent.id, name: agent.name, size: 32)
+                    .overlay(alignment: .bottomTrailing) {
+                        if agent.health.autoPaused {
+                            Circle().fill(Theme.attentionFill).frame(width: 8, height: 8)
+                                .overlay(Circle().strokeBorder(Theme.canvas, lineWidth: 1.5))
+                        }
+                    }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(agent.name)
+                        .font(.ui(Theme.body, .medium))
+                        .foregroundStyle(Theme.text)
+                    Text(agent.health.autoPaused ? "Paused" : agent.description)
+                        .font(.ui(Theme.secondary))
+                        .foregroundStyle(Theme.textMuted)
+                }
+                .lineLimit(1)
+            }
+        }
+        .accessibilityLabel(agent.health.autoPaused ? "\(agent.name), paused" : agent.name)
+    }
+}
+
+/// Small group heading in a side list, with an optional count and trailing control.
 struct SidebarLabel<Trailing: View>: View {
     let title: String
+    var count: Int?
     @ViewBuilder var trailing: Trailing
 
-    init(_ title: String, @ViewBuilder trailing: () -> Trailing) {
+    init(_ title: String, count: Int? = nil, @ViewBuilder trailing: () -> Trailing) {
         self.title = title
+        self.count = count
         self.trailing = trailing()
     }
 
     var body: some View {
-        HStack {
+        HStack(spacing: 6) {
             Text(title)
+            if let count {
+                Text(count, format: .number).monospacedDigit()
+            }
             Spacer(minLength: 0)
             trailing
         }
-        .font(.system(size: Theme.secondary, weight: .semibold))
-        .foregroundStyle(Theme.textMuted)
-        .padding(.leading, 10)
-        .padding(.top, 24)
-        .padding(.bottom, 4)
+        .font(.ui(Theme.secondary))
+        .foregroundStyle(Theme.textSubtle)
+        .frame(height: 24)
+        .padding(.leading, 8)
+        .padding(.top, 12)
+        .padding(.bottom, 2)
         .padding(.trailing, 2)
         .accessibilityAddTraits(.isHeader)
     }
 }
 
 extension SidebarLabel where Trailing == EmptyView {
-    init(_ title: String) {
-        self.init(title) { EmptyView() }
+    init(_ title: String, count: Int? = nil) {
+        self.init(title, count: count) { EmptyView() }
     }
 }
 
@@ -145,18 +179,18 @@ private struct SidebarBadge: View {
 
     var body: some View {
         Text(count > 99 ? "99+" : String(count))
-            .font(.system(size: 11, weight: .semibold))
+            .font(.ui(11, .semibold))
             .foregroundStyle(tone.text)
             .padding(.horizontal, 5)
             .frame(minWidth: 18, minHeight: 16)
-            .background(tone.surface, in: Capsule())
+            .background(tone.surface, in: RoundedRectangle(cornerRadius: 5))
     }
 }
 
-/// Sidebar row: a `selection` tint when selected, a `hover` tint under the pointer.
+/// Side-list row: a `selection` face when selected, a `hover` tint under the pointer.
 struct SidebarRow<Content: View>: View {
     let selected: Bool
-    var height: CGFloat = 32
+    var height: CGFloat = 34
     let action: () -> Void
     @ViewBuilder let label: Content
     @State private var hovering = false
@@ -166,18 +200,18 @@ struct SidebarRow<Content: View>: View {
         Button(action: action) {
             label
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 10)
+                .padding(.horizontal, 8)
                 .frame(height: height)
                 .contentShape(Rectangle())
                 .foregroundStyle(selected ? Theme.text : Theme.textMuted)
                 .background(
                     selected ? Theme.selection : hovering ? Theme.hover : .clear,
-                    in: RoundedRectangle(cornerRadius: Theme.Radius.sm)
+                    in: RoundedRectangle(cornerRadius: Theme.Radius.md)
                 )
         }
         .buttonStyle(.plain)
         .focused($focused)
-        .focusRing(focused, radius: Theme.Radius.sm)
+        .focusRing(focused, radius: Theme.Radius.md)
         .onHover { hovering = $0 }
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
@@ -186,7 +220,7 @@ struct SidebarRow<Content: View>: View {
 /// Navigation row: an icon, a title and an optional trailing view.
 struct NavRow<Icon: View, Title: View, Trailing: View>: View {
     let selected: Bool
-    var height: CGFloat = 32
+    var height: CGFloat = 34
     let action: () -> Void
     @ViewBuilder let icon: Icon
     @ViewBuilder let title: Title
@@ -197,7 +231,7 @@ struct NavRow<Icon: View, Title: View, Trailing: View>: View {
             HStack(spacing: 10) {
                 icon
                 title
-                    .font(.system(size: Theme.secondary, weight: selected ? .semibold : .regular))
+                    .font(.ui(Theme.body))
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Spacer(minLength: 4)
@@ -231,8 +265,8 @@ struct SymbolIcon: View {
 
     var body: some View {
         Image(systemName: name)
-            .font(.system(size: 13))
+            .font(.system(size: 14))
             .foregroundStyle(selected ? Theme.text : Theme.icon)
-            .frame(width: 16)
+            .frame(width: 18)
     }
 }

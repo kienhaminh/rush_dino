@@ -31,6 +31,10 @@
   --color-popover: var(--popover);
   --color-popover-foreground: var(--popover-foreground);
   --color-surface-sunken: var(--surface-sunken);
+  --color-item: var(--item);
+  --color-item-raised: var(--item-raised);
+  --color-hair: var(--hair);
+  --color-hair-strong: var(--hair-strong);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
   --color-primary-hover: var(--primary-hover);
@@ -45,6 +49,8 @@
   --color-icon: var(--icon);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
+  --color-user-bubble: var(--user-bubble);
+  --color-user-bubble-foreground: var(--user-bubble-foreground);
   --color-attention: var(--attention);
   --color-attention-surface: var(--attention-surface);
   --color-attention-fill: var(--attention-fill);
@@ -78,9 +84,13 @@
      names: rounded-sm = xs 4 (tags, tick boxes), rounded-md = sm 6 (icon
      buttons, menu items), rounded-lg = md 10 (fields, rows, alerts),
      rounded-xl = lg 14 (cards, menus, the composer, bubbles). Larger names
-     cap at lg; labelled buttons use rounded-full. */
+     cap at lg. Labelled buttons, badges and segments use rounded-md, or
+     rounded-control-sm (5) at the sm size; the segmented track is
+     rounded-track (7); pills are for chips and switches. */
   --radius-*: initial;
   --radius-sm: var(--corner-xs);
+  --radius-control-sm: var(--corner-control-sm);
+  --radius-track: var(--corner-track);
   --radius-md: var(--corner-sm);
   --radius-lg: var(--corner-md);
   --radius-xl: var(--corner-lg);
@@ -88,7 +98,6 @@
   --radius-3xl: var(--corner-lg);
   --radius-4xl: var(--corner-lg);
   --shadow-float: var(--elevation-float);
-  --shadow-composer: var(--elevation-composer);
   --shadow-control: var(--elevation-control);
   /* docs/design.md §5.2: focus and invalid rings are 1.5 pt. */
   --default-ring-width: 1.5px;

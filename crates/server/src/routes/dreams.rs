@@ -1,5 +1,5 @@
-//! Dreams (ADR 0035): the operator reads scheduled outcomes and reviews proposals. Only the
-//! signed operator reaches these routes.
+//! Dreams (ADR 0035): the operator reads what the Dreamer did, undoes a change and reviews
+//! skill proposals. Only the signed operator reaches these routes.
 use axum::{
     extract::{Path, Query, State},
     Extension, Json,
@@ -59,14 +59,7 @@ pub async fn observations(
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ApproveRequest {
-    /// The record version the operator saw; approval refuses when it moved on.
-    expected_version: Option<i64>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct RejectRequest {
+pub struct UndoRequest {
     reason: String,
 }
 
@@ -128,6 +121,19 @@ pub async fn journal(
     Ok(Json(json!({"changes": changes, "effects": effects})))
 }
 
+/// Brain's changelog, newest first: what the Dreamer applied and the pins Main created.
+pub async fn changes(
+    State(state): State<AppState>,
+    principal: Option<Extension<AuthenticatedOperator>>,
+    Query(query): Query<ListQuery>,
+) -> std::result::Result<Json<Value>, PilotApiError> {
+    state.operator.owner(principal)?;
+    let limit = query.limit.unwrap_or(100).clamp(1, 500);
+    let changes =
+        dreaming::records::changelog(state.pool().as_ref(), &DreamScope::Global, limit).await?;
+    Ok(Json(json!({"changes": changes})))
+}
+
 /// A scope's derived Memory records and Guidance items, oldest first.
 pub async fn records(
     State(state): State<AppState>,
@@ -162,36 +168,12 @@ pub async fn cases(
     Ok(Json(json!({"cases": cases})))
 }
 
-pub async fn approve(
-    State(state): State<AppState>,
-    principal: Option<Extension<AuthenticatedOperator>>,
-    Path(id): Path<String>,
-    Json(request): Json<ApproveRequest>,
-) -> std::result::Result<Json<dreaming::records::DreamChange>, PilotApiError> {
-    state.operator.owner(principal)?;
-    let change =
-        dreaming::records::approve(state.pool().as_ref(), &id, request.expected_version).await?;
-    Ok(Json(change))
-}
-
-pub async fn reject(
-    State(state): State<AppState>,
-    principal: Option<Extension<AuthenticatedOperator>>,
-    Path(id): Path<String>,
-    Json(request): Json<RejectRequest>,
-) -> std::result::Result<Json<dreaming::records::DreamChange>, PilotApiError> {
-    state.operator.owner(principal)?;
-    Ok(Json(
-        dreaming::records::reject(state.pool().as_ref(), &id, &request.reason).await?,
-    ))
-}
-
 /// Undoes an applied change for a reason; its records return to what they were before it.
 pub async fn undo(
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedOperator>>,
     Path(id): Path<String>,
-    Json(request): Json<RejectRequest>,
+    Json(request): Json<UndoRequest>,
 ) -> std::result::Result<Json<dreaming::records::DreamChange>, PilotApiError> {
     state.operator.owner(principal)?;
     let change = dreaming::records::undo(state.pool().as_ref(), &id, &request.reason).await?;

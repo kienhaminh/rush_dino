@@ -1,5 +1,11 @@
 import { useState } from "react";
-import { AlertCircle, Copy, Hash, MoreHorizontal, RotateCw } from "lucide-react";
+import {
+  AlertCircle,
+  Copy,
+  Hash,
+  MoreHorizontal,
+  RotateCw,
+} from "lucide-react";
 import { QuietIcon } from "@/components/QuietIcon";
 import { useDeveloperMode } from "../settings/developerMode";
 import { MessageTrace, MessageTraceButton } from "./MessageTrace";
@@ -47,44 +53,48 @@ export function MessageActionMenu({
 
   return (
     <>
-      <DropdownMenu open={open} onOpenChange={setOpen}>
-        <DropdownMenuTrigger
-          render={
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-xs"
-              aria-label="Message actions"
-              data-open={open || undefined}
-              className="size-6 shrink-0 text-muted-foreground opacity-0 transition-opacity duration-150 hover:text-foreground group-hover/message:opacity-100 group-focus-within/message:opacity-100 data-[open]:opacity-100 max-md:opacity-100"
-            />
-          }
-        >
-          <MoreHorizontal className="size-3.5" aria-hidden="true" />
-        </DropdownMenuTrigger>
-        <DropdownMenuContent
-          align={align === "end" ? "end" : "start"}
-          className="min-w-36"
-        >
-          <DropdownMenuItem onClick={() => void copyText(content)}>
-            <Copy className="size-3.5" aria-hidden="true" />
-            Copy
-          </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => void copyText(messageId)}>
-            <Hash className="size-3.5" aria-hidden="true" />
-            Copy ID
-          </DropdownMenuItem>
-          {developerMode && traceId ? (
-            <DropdownMenuItem
-              aria-label="View message trace"
-              onClick={() => setTraceOpen(true)}
-            >
-              <QuietIcon name="trace" size={12} />
-              View trace
+      {/* Revealed on hover or focus from 768px, like a message footer. */}
+      <span
+        data-open={open || undefined}
+        className="shrink-0 opacity-0 transition-opacity duration-150 group-hover/message:opacity-100 group-focus-within/message:opacity-100 data-[open]:opacity-100 max-md:opacity-100"
+      >
+        <DropdownMenu open={open} onOpenChange={setOpen}>
+          <DropdownMenuTrigger
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                aria-label="Message actions"
+              />
+            }
+          >
+            <MoreHorizontal className="size-3.5" aria-hidden="true" />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent
+            align={align === "end" ? "end" : "start"}
+            className="min-w-36"
+          >
+            <DropdownMenuItem onClick={() => void copyText(content)}>
+              <Copy className="size-3.5" aria-hidden="true" />
+              Copy
             </DropdownMenuItem>
-          ) : null}
-        </DropdownMenuContent>
-      </DropdownMenu>
+            <DropdownMenuItem onClick={() => void copyText(messageId)}>
+              <Hash className="size-3.5" aria-hidden="true" />
+              Copy ID
+            </DropdownMenuItem>
+            {developerMode && traceId ? (
+              <DropdownMenuItem
+                aria-label="View message trace"
+                onClick={() => setTraceOpen(true)}
+              >
+                <QuietIcon name="trace" size={12} />
+                View trace
+              </DropdownMenuItem>
+            ) : null}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </span>
       {traceOpen && traceId ? (
         <MessageTrace traceId={traceId} onClose={() => setTraceOpen(false)} />
       ) : null}
@@ -160,7 +170,9 @@ export function UserTurn({
               <Button
                 variant="ghost"
                 size="xs"
-                onClick={() => (unconfirmed ? setConfirmRetry(true) : onRetry())}
+                onClick={() =>
+                  unconfirmed ? setConfirmRetry(true) : onRetry()
+                }
               >
                 <RotateCw data-icon="inline-start" />
                 Retry
@@ -237,7 +249,10 @@ export function AgentTurn({
                         language={block.language ?? undefined}
                       />
                     );
-                  if (block.type === "link_list" || block.type === "link_buttons")
+                  if (
+                    block.type === "link_list" ||
+                    block.type === "link_buttons"
+                  )
                     return (
                       <MarkdownContent
                         key={index}

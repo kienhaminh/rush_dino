@@ -3,7 +3,7 @@ import RushDinoCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Composer: the floating box where the operator talks to the agent.
+/// Composer: the box where the operator talks to the agent, inside a hairline ring (no shadow).
 /// Return sends; ⇧↩ inserts a newline. While a run is live a message steers it.
 ///
 /// The text area grows from one line to 150 pt; the row under it holds + on the left, the
@@ -23,7 +23,7 @@ struct ComposerView: View {
             .overlay(alignment: .bottomTrailing) {
                 if canSend {
                     Text("↩ send · ⇧↩ newline")
-                        .font(.system(size: 11))
+                        .font(.ui(11))
                         .foregroundStyle(Theme.textSubtle)
                         .padding(.trailing, 6)
                         .offset(y: 15)
@@ -83,7 +83,7 @@ struct ComposerView: View {
                     .frame(minHeight: 22, maxHeight: 150)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .font(.system(size: 14))
+            .font(.ui(14))
             .padding(.leading, 1)
             .padding(.top, 6)
             .padding(.trailing, 8)
@@ -99,7 +99,7 @@ struct ComposerView: View {
                         .lineLimit(2)
                     Spacer(minLength: 0)
                 }
-                .font(.system(size: Theme.secondary))
+                .font(.ui(Theme.secondary))
                 .padding(.top, 8)
             }
 
@@ -113,14 +113,12 @@ struct ComposerView: View {
                 dictationButton
                 sendButton
             }
-            .padding(.top, 8)
-            .padding(.leading, -2)
+            .padding(.top, 6)
+            .padding(.leading, -4)
         }
-        .padding(8)
+        .padding(EdgeInsets(top: 10, leading: 12, bottom: 8, trailing: 8))
         .background(Theme.surface, in: shape)
-        .overlay {
-            shape.strokeBorder(focused.wrappedValue == .composer ? Theme.accent.opacity(0.7) : Theme.borderStrong, lineWidth: 1)
-        }
+        .overlay { shape.strokeBorder(focused.wrappedValue == .composer ? Theme.hair3 : Theme.hair2) }
     }
 
     /// + menu: attach context (skill trigger, file path) into the text.
@@ -138,10 +136,10 @@ struct ComposerView: View {
                 Label("Attach file…", systemImage: "paperclip")
             }
         } label: {
-            Image(systemName: "plus").font(.system(size: 14))
+            Image(systemName: "plus").font(.system(size: 15))
         }
         .menuStyle(.button)
-        .buttonStyle(.circleGhost)
+        .buttonStyle(.composerGhost)
         .menuIndicator(.hidden)
         .fixedSize()
         .disabled(!store.booted || store.isSending || store.dictationController.isActive)
@@ -152,23 +150,23 @@ struct ComposerView: View {
         switch store.dictationController.phase {
         case .listening:
             Button(action: store.stopDictation) {
-                Image(systemName: "stop.fill").font(.system(size: 11, weight: .bold))
+                Image(systemName: "stop.fill").font(.ui(11, .bold))
             }
-            .buttonStyle(.circleGhost)
+            .buttonStyle(.composerGhost)
             .help("Stop dictation")
         case .finalizing:
-            ProgressView().controlSize(.small).frame(width: 30, height: 30)
+            ProgressView().controlSize(.small).frame(width: 28, height: 28)
         case .requestingPermission, .checkingAvailability, .loading, .connecting:
             Button(action: store.cancelDictation) {
-                Image(systemName: "xmark").font(.system(size: 11, weight: .semibold))
+                Image(systemName: "xmark").font(.ui(11, .semibold))
             }
-            .buttonStyle(.circleGhost)
+            .buttonStyle(.composerGhost)
             .help("Cancel dictation startup")
         case .idle, .error:
             Button(action: store.startDictation) {
-                Image(systemName: "mic").font(.system(size: 12, weight: .semibold))
+                Image(systemName: "mic").font(.ui(12, .semibold))
             }
-            .buttonStyle(.circleGhost)
+            .buttonStyle(.composerGhost)
             .help("Start dictation")
             .disabled(!store.booted || store.isSending || store.chatBusy)
         }
@@ -176,7 +174,7 @@ struct ComposerView: View {
 
     private var sendButton: some View {
         Button(action: send) {
-            Image(systemName: "arrow.up").font(.system(size: 12, weight: .bold))
+            Image(systemName: "arrow.up").font(.system(size: 13, weight: .semibold))
         }
         .buttonStyle(.send)
         .keyboardShortcut(.return, modifiers: .command)
@@ -226,9 +224,9 @@ struct ConnectProviderButton: View {
             store.openSettings(.providers)
         } label: {
             if iconOnly {
-                Image(systemName: "exclamationmark.triangle").font(.system(size: 14))
+                Image(systemName: "exclamationmark.triangle").font(.ui(14))
             } else {
-                Text("Connect a provider to start").font(.system(size: 12))
+                Text("Connect a provider to start").font(.ui(12))
             }
         }
         .modifier(ConnectProviderButtonStyle(iconOnly: iconOnly, diameter: diameter))
@@ -244,7 +242,7 @@ private struct ConnectProviderButtonStyle: ViewModifier {
 
     func body(content: Content) -> some View {
         if iconOnly {
-            content.buttonStyle(.circleGhost(diameter: diameter))
+            content.buttonStyle(.composerGhost(diameter: diameter))
         } else {
             content.buttonStyle(.textLink)
         }
@@ -261,7 +259,7 @@ private struct ContextUsageView: View {
                 ContextRing(fraction: fraction)
             }
             Text(summary)
-                .font(.system(size: 12))
+                .font(.ui(12))
                 .monospacedDigit()
                 .foregroundStyle(Theme.textSubtle)
                 .lineLimit(1)
@@ -311,7 +309,7 @@ private struct ContextRing: View {
 
     var body: some View {
         ZStack {
-            Circle().stroke(Theme.borderStrong, lineWidth: 2.5)
+            Circle().stroke(Theme.hair2, lineWidth: 2.5)
             Circle()
                 .trim(from: 0, to: fraction)
                 .stroke(fraction > 0.8 ? Theme.attentionFill : Theme.textSubtle, style: StrokeStyle(lineWidth: 2.5))

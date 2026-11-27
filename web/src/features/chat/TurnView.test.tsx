@@ -134,7 +134,9 @@ test("UserTurn places 3-dot actions on the left with no hover footer", async () 
     expect(row).not.toBeNull();
     const first = row!.firstElementChild as HTMLElement | null;
     const second = row!.lastElementChild as HTMLElement | null;
-    expect(first?.getAttribute("aria-label")).toBe("Message actions");
+    expect(
+      first?.querySelector('[aria-label="Message actions"]'),
+    ).not.toBeNull();
     expect(second?.dataset.slot).toBe("bubble");
   } finally {
     await view.close();
@@ -164,11 +166,13 @@ test("AgentTurn places 3-dot actions on the right and popup menu copies content 
     const row = view.host.querySelector("div.flex.max-w-full.min-w-0.items-center");
     expect(row).not.toBeNull();
     const first = row!.firstElementChild as HTMLElement | null;
-    const second = row!.lastElementChild as HTMLElement | null;
+    const trigger = row!.lastElementChild?.querySelector<HTMLElement>(
+      '[aria-label="Message actions"]',
+    );
     expect(first?.dataset.slot).toBe("bubble");
-    expect(second?.getAttribute("aria-label")).toBe("Message actions");
+    expect(trigger).not.toBeNull();
 
-    await act(async () => second!.click());
+    await act(async () => trigger!.click());
     const items = [...document.body.querySelectorAll('[data-slot="dropdown-menu-item"]')];
     const copyItem = items.find((el) => el.textContent?.trim() === "Copy") as
       | HTMLElement
@@ -176,7 +180,7 @@ test("AgentTurn places 3-dot actions on the right and popup menu copies content 
     expect(copyItem).toBeDefined();
     await act(async () => copyItem!.click());
 
-    await act(async () => second!.click());
+    await act(async () => trigger!.click());
     const itemsAfter = [...document.body.querySelectorAll('[data-slot="dropdown-menu-item"]')];
     const copyIdItem = itemsAfter.find((el) => el.textContent?.trim() === "Copy ID") as
       | HTMLElement

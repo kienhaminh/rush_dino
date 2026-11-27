@@ -101,11 +101,13 @@ function buildInstalledSpaceRailItems(
   return items;
 }
 
-/** The title bar names each page with its sidebar icon, as in the mock. */
-const pageIcon: Record<string, QuietIconName> = {
-  "team-activity": "agents",
-  brain: "brain",
-  settings: "settings",
+/** The header names the pages that do not draw their own heading. */
+const pageTitle: Record<string, string> = {
+  "team-activity": "Team Activity",
+  brain: "Brain",
+  board: "Board",
+  spaces: "Spaces",
+  settings: "Settings",
 };
 
 /** Pages whose sidebar lists their own items; the others use the full width. */
@@ -126,7 +128,7 @@ export function WorkspaceLayout() {
       onOpenChange={() => {}}
       style={
         {
-          "--sidebar-width": page === "chat" ? "256px" : "240px",
+          "--sidebar-width": page === "chat" ? "288px" : "240px",
         } as React.CSSProperties
       }
       className="h-dvh min-h-0 overflow-hidden"
@@ -160,6 +162,7 @@ function WorkspaceShell() {
     threshold: 2,
   });
   const page = (location.pathname.split("/")[1] || "chat").toLowerCase();
+  const [leadingSlot, setLeadingSlot] = useState<HTMLDivElement | null>(null);
   const [actionsSlot, setActionsSlot] = useState<HTMLDivElement | null>(null);
   const [controlsSlot, setControlsSlot] = useState<HTMLDivElement | null>(null);
   const connection = health.isPending
@@ -171,7 +174,9 @@ function WorkspaceShell() {
   const isSettings = page === "settings";
   const isSpaces = page === "spaces";
   const isBoard = page === "board";
-  const hideHeaderTitle = isChat || isSettings || isSpaces || isBoard;
+  // A Space's own screen (/spaces/<id>) names itself; /spaces is the list.
+  const isSpaceScreen = isSpaces && Boolean(location.pathname.split("/")[2]);
+  const hideHeaderTitle = isChat || isSettings || isSpaceScreen;
   const spacesQuery = useQuery({
     queryKey: spaceKeys.all,
     queryFn: ({ signal }) => spacesApi.list(signal),
@@ -199,14 +204,23 @@ function WorkspaceShell() {
         }
       })()
     : undefined;
-  const settingsSection =
-    new URLSearchParams(location.search).get("section") === "providers"
-      ? "providers"
-      : new URLSearchParams(location.search).get("section") === "security"
-        ? "security"
-        : new URLSearchParams(location.search).get("section") === "metrics"
-          ? "metrics"
-          : "general";
+  const settingsParams = new URLSearchParams(location.search);
+  // Settings sends the old Metrics quota and usage tabs to Providers; the
+  // sidebar follows that before the page has loaded and redirected.
+  const settingsSection = (():
+    "general" | "security" | "metrics" | "providers" => {
+    const section = settingsParams.get("section");
+    if (
+      section === "metrics" &&
+      ["quota", "usage"].includes(settingsParams.get("tab") ?? "")
+    )
+      return "providers";
+    return section === "providers" ||
+      section === "security" ||
+      section === "metrics"
+      ? section
+      : "general";
+  })();
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
@@ -274,7 +288,7 @@ function WorkspaceShell() {
           {isSettings ? (
             <>
               <SidebarGroup spacing="compact">
-                <h2 className="flex h-10 items-center px-2 text-xl font-bold text-foreground">
+                <h2 className="flex h-10 items-center px-2 text-lg font-medium text-foreground">
                   Settings
                 </h2>
               </SidebarGroup>
@@ -427,30 +441,20 @@ function WorkspaceShell() {
         tabIndex={-1}
         className="min-w-0 overflow-hidden"
       >
-        {/* The header sits on the chrome; the page below it is a card. */}
+        {/* The header row and the page share the canvas work area. */}
         <header className="quiet-header flex shrink-0 items-center">
           <SidebarTrigger
             aria-label="Toggle sidebar"
             className="md:hidden"
             size="icon"
           />
-          {hideHeaderTitle ? null : pageIcon[page] ? (
-            <QuietIcon
-              name={pageIcon[page]}
-              className="size-[16px] text-muted-foreground"
-            />
-          ) : null}
-          <span className="shrink-0 text-sm font-semibold">
-            {hideHeaderTitle
-              ? ""
-              : ((
-                  {
-                    "team-activity": "Team Activity",
-                    brain: "Brain",
-                    settings: "Settings",
-                  } as Record<string, string>
-                )[page] ?? "RushDino")}
+          <span className="workspace-page-title shrink-0">
+            {hideHeaderTitle ? "" : (pageTitle[page] ?? "RushDino")}
           </span>
+          <div
+            ref={setLeadingSlot}
+            className="page-leading flex min-w-0 items-center"
+          />
           <div
             ref={setActionsSlot}
             className="page-actions ml-auto flex min-w-0 items-center"
@@ -461,12 +465,16 @@ function WorkspaceShell() {
             <div ref={setControlsSlot} className="contents" />
           </div>
         </header>
-        <div className="workspace-card flex min-h-0 min-w-0 flex-1 flex-col">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           {/* Keyed by page: a suspended page stays mounted while hidden, and its
             portalled title-bar actions would linger over the next one. */}
           <Suspense key={page} fallback={<ContentLoading />}>
             <PageActionsSlot.Provider
-              value={{ actions: actionsSlot, controls: controlsSlot }}
+              value={{
+                leading: leadingSlot,
+                actions: actionsSlot,
+                controls: controlsSlot,
+              }}
             >
               <Outlet />
             </PageActionsSlot.Provider>

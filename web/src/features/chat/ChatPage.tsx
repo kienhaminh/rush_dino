@@ -48,6 +48,7 @@ import { QuestionForm } from "./QuestionForm";
 import { ChatInspector } from "./ChatInspector";
 import { BotDirectChat } from "./BotDirectChat";
 import { BotProfilePanel } from "./BotProfilePanel";
+import { ConversationTitle } from "./ConversationTitle";
 import { dinoStatus, liveTeammateCount } from "./dinoStatus";
 import { messageOf } from "../../lib/http";
 import { isLoopbackHost, useSustainedOffline } from "../../lib/connectionState";
@@ -260,167 +261,182 @@ export function ChatPage() {
             {data && (
               <>
                 <div className="relative min-h-0 flex-1 overflow-hidden">
-                <div className="chat-header-blur" aria-hidden="true" />
-                {messages.length === 0 &&
-                !data.olderCursor &&
-                !outgoing &&
-                !activeRun ? (
-                  <ScrollArea
-                    className="size-full"
-                    viewportProps={{
-                      "aria-label": "Conversation start",
-                    }}
-                  >
-                    {data.pendingInputRequests.length === 0 ? (
-                      <EmptyChatState onPick={pickDraft} />
-                    ) : (
-                      <div className="mx-auto max-w-[672px] p-4">
-                        {data.pendingInputRequests.map((r) => (
-                          <QuestionForm key={r.requestId} request={r} />
-                        ))}
-                      </div>
-                    )}
-                  </ScrollArea>
-                ) : (
-                  <MessageScrollerProvider
-                    autoScroll
-                    defaultScrollPosition="end"
-                  >
-                    <ScrollOnSend request={sendScrollRequest} />
-                    <MessageScroller>
-                      {data.olderCursor && (
-                        <div className="flex shrink-0 flex-col items-center gap-1 py-1">
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            disabled={chat.history.isPending}
-                            onClick={() => chat.history.mutate()}
-                          >
-                            {chat.history.isPending
-                              ? "Loading earlier messages…"
-                              : "Load earlier messages"}
-                          </Button>
-                          {chat.history.isError && (
-                            <p
-                              role="alert"
-                              className="text-sm text-destructive"
-                            >
-                              {messageOf(chat.history.error)}
-                            </p>
-                          )}
+                  <div className="chat-header-blur" aria-hidden="true" />
+                  <ConversationTitle name="Dino" />
+                  {messages.length === 0 &&
+                  !data.olderCursor &&
+                  !outgoing &&
+                  !activeRun ? (
+                    <ScrollArea
+                      className="size-full"
+                      viewportProps={{
+                        "aria-label": "Conversation start",
+                      }}
+                    >
+                      {data.pendingInputRequests.length === 0 ? (
+                        <EmptyChatState onPick={pickDraft} />
+                      ) : (
+                        <div className="mx-auto flex w-full max-w-[816px] flex-col gap-4 px-6 pt-16 pb-6 max-md:px-4">
+                          {data.pendingInputRequests.map((r) => (
+                            <QuestionForm key={r.requestId} request={r} />
+                          ))}
                         </div>
                       )}
-                      <MessageScrollerViewport
-                        id="cscroll"
-                        aria-label="Main conversation"
-                        preserveScrollOnPrepend
-                      >
-                        <MessageScrollerContent
-                          className="mx-auto w-full max-w-[816px]"
-                          layout="transcript"
+                    </ScrollArea>
+                  ) : (
+                    <MessageScrollerProvider
+                      autoScroll
+                      defaultScrollPosition="end"
+                    >
+                      <ScrollOnSend request={sendScrollRequest} />
+                      <MessageScroller>
+                        {data.olderCursor && (
+                          <div className="flex shrink-0 flex-col items-center gap-1 pt-14 pb-1">
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              disabled={chat.history.isPending}
+                              onClick={() => chat.history.mutate()}
+                            >
+                              {chat.history.isPending
+                                ? "Loading earlier messages…"
+                                : "Load earlier messages"}
+                            </Button>
+                            {chat.history.isError && (
+                              <p
+                                role="alert"
+                                className="text-sm text-destructive"
+                              >
+                                {messageOf(chat.history.error)}
+                              </p>
+                            )}
+                          </div>
+                        )}
+                        <MessageScrollerViewport
+                          id="cscroll"
+                          aria-label="Main conversation"
+                          preserveScrollOnPrepend
                         >
-                          <MessageList
-                            messages={messages}
-                            layout={layout}
-                            agentNotesByIndex={agentNotesByIndex}
-                            agents={agentLookup}
-                          />
-                          {outgoing && (
-                            <MessageScrollerItem messageId="outgoing">
-                              <UserTurn
-                                key={outgoing.id}
-                                message={{
-                                  id: "outgoing",
-                                  role: "user",
-                                  content: outgoing.body.message,
-                                  created_at: outgoing.createdAt,
-                                }}
-                                sending={awaitingMessage && !activeRun}
-                                error={sendError ?? undefined}
-                                unconfirmed={outgoing.state === "unconfirmed"}
-                                onRetry={() =>
-                                  composerRef.current?.send(
-                                    outgoing.body.message,
-                                    outgoing.body.skillNames,
-                                    outgoing.state === "unconfirmed" ||
-                                      activeRun?.id ===
-                                        outgoing.body.steering?.runId
-                                      ? outgoing.body.steering
-                                      : undefined,
-                                    {
-                                      profileId: outgoing.body.profileId,
-                                      model: outgoing.body.model,
-                                    },
-                                  )
-                                }
-                                onDismiss={
-                                  !submit.isPending && !activeRun
-                                    ? () => savePendingSend(null)
-                                    : undefined
-                                }
-                                onCopyToComposer={
-                                  sendError ? pickDraft : undefined
-                                }
-                              />
-                            </MessageScrollerItem>
-                          )}
-                          {activeRun && (
-                            <MessageScrollerItem messageId="working">
-                              <ActiveTurn traceId={activeRun.traceId} />
-                            </MessageScrollerItem>
-                          )}
-                          {!activeRun &&
-                            latest?.state === "failed" &&
-                            !(outgoing && runFailed) && (
-                              <MessageScrollerItem messageId="failure">
-                                <FailureBubble
-                                  error={latest.error ?? undefined}
-                                  onSendAgain={handleSendAgain}
+                          <MessageScrollerContent
+                            className={
+                              data.olderCursor
+                                ? "mx-auto mt-2 w-full max-w-[816px]"
+                                : "mx-auto mt-16 w-full max-w-[816px]"
+                            }
+                            layout="transcript"
+                          >
+                            <MessageList
+                              messages={messages}
+                              layout={layout}
+                              agentNotesByIndex={agentNotesByIndex}
+                              agents={agentLookup}
+                            />
+                            {outgoing && (
+                              <MessageScrollerItem
+                                messageId="outgoing"
+                                className="mt-1"
+                              >
+                                <UserTurn
+                                  key={outgoing.id}
+                                  message={{
+                                    id: "outgoing",
+                                    role: "user",
+                                    content: outgoing.body.message,
+                                    created_at: outgoing.createdAt,
+                                  }}
+                                  sending={awaitingMessage && !activeRun}
+                                  error={sendError ?? undefined}
+                                  unconfirmed={outgoing.state === "unconfirmed"}
+                                  onRetry={() =>
+                                    composerRef.current?.send(
+                                      outgoing.body.message,
+                                      outgoing.body.skillNames,
+                                      outgoing.state === "unconfirmed" ||
+                                        activeRun?.id ===
+                                          outgoing.body.steering?.runId
+                                        ? outgoing.body.steering
+                                        : undefined,
+                                      {
+                                        profileId: outgoing.body.profileId,
+                                        model: outgoing.body.model,
+                                      },
+                                    )
+                                  }
+                                  onDismiss={
+                                    !submit.isPending && !activeRun
+                                      ? () => savePendingSend(null)
+                                      : undefined
+                                  }
+                                  onCopyToComposer={
+                                    sendError ? pickDraft : undefined
+                                  }
                                 />
                               </MessageScrollerItem>
                             )}
-                          {data.pendingInputRequests.map((r) => (
-                            <MessageScrollerItem
-                              key={r.requestId}
-                              messageId={r.requestId}
-                            >
-                              <QuestionForm request={r} />
-                            </MessageScrollerItem>
-                          ))}
-                        </MessageScrollerContent>
-                      </MessageScrollerViewport>
-                      <MessageScrollerButton aria-label="Scroll to latest" />
-                    </MessageScroller>
-                  </MessageScrollerProvider>
-                )}
-              </div>
-              <ChatComposer
-                ref={composerRef}
-                chat={chat}
-                awaitingMessage={awaitingMessage}
-                unresolvedSend={!!outgoing}
-                activeRun={activeRun}
-                connectionLost={connectionLost}
-                reconnecting={
-                  conversation.isFetching ||
-                  chat.profiles.isFetching ||
-                  chat.config.isFetching
-                }
-                onReconnect={() => {
-                  void conversation.refetch();
-                  void chat.profiles.refetch();
-                  void chat.config.refetch();
-                }}
-                runError={
-                  latest?.state === "failed" &&
-                  latest.error &&
-                  !messages.length &&
-                  !outgoing
-                    ? new Error(latest.error)
-                    : null
-                }
-                onSend={onSend}
-              />
+                            {activeRun && (
+                              <MessageScrollerItem
+                                messageId="working"
+                                className="mt-1"
+                              >
+                                <ActiveTurn traceId={activeRun.traceId} />
+                              </MessageScrollerItem>
+                            )}
+                            {!activeRun &&
+                              latest?.state === "failed" &&
+                              !(outgoing && runFailed) && (
+                                <MessageScrollerItem
+                                  messageId="failure"
+                                  className="mt-1"
+                                >
+                                  <FailureBubble
+                                    error={latest.error ?? undefined}
+                                    onSendAgain={handleSendAgain}
+                                  />
+                                </MessageScrollerItem>
+                              )}
+                            {data.pendingInputRequests.map((r) => (
+                              <MessageScrollerItem
+                                key={r.requestId}
+                                messageId={r.requestId}
+                                className="mt-1"
+                              >
+                                <QuestionForm request={r} />
+                              </MessageScrollerItem>
+                            ))}
+                          </MessageScrollerContent>
+                        </MessageScrollerViewport>
+                        <MessageScrollerButton aria-label="Scroll to latest" />
+                      </MessageScroller>
+                    </MessageScrollerProvider>
+                  )}
+                </div>
+                <ChatComposer
+                  ref={composerRef}
+                  chat={chat}
+                  awaitingMessage={awaitingMessage}
+                  unresolvedSend={!!outgoing}
+                  activeRun={activeRun}
+                  connectionLost={connectionLost}
+                  reconnecting={
+                    conversation.isFetching ||
+                    chat.profiles.isFetching ||
+                    chat.config.isFetching
+                  }
+                  onReconnect={() => {
+                    void conversation.refetch();
+                    void chat.profiles.refetch();
+                    void chat.config.refetch();
+                  }}
+                  runError={
+                    latest?.state === "failed" &&
+                    latest.error &&
+                    !messages.length &&
+                    !outgoing
+                      ? new Error(latest.error)
+                      : null
+                  }
+                  onSend={onSend}
+                />
               </>
             )}
           </AsyncContent>
@@ -501,7 +517,10 @@ function MessageList({
     return (
       <Fragment key={message.id}>
         {separator && (
-          <MessageScrollerItem messageId={`date-${message.id}`}>
+          <MessageScrollerItem
+            messageId={`date-${message.id}`}
+            className="mt-1"
+          >
             <Marker className="justify-center">
               <MarkerContent>{separator}</MarkerContent>
             </Marker>
@@ -510,6 +529,7 @@ function MessageList({
         <MessageScrollerItem
           messageId={message.id}
           consecutive={layout.consecutive.has(index)}
+          className={layout.consecutive.has(index) ? undefined : "mt-1"}
         >
           {message.role === "user" ? (
             <UserTurn message={message} />

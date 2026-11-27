@@ -59,17 +59,4 @@ extension APIClient {
     public func getSkillRecords() async throws -> [SkillRecord] {
         try await get("/api/skills", as: SkillListResponse.self).items
     }
-
-    public func saveSkill(name: String, description: String, instructions: String, tools: [String]) async throws {
-        try await send("POST", "/api/skills", body: .object([
-            "name": .string(name),
-            "description": .string(description),
-            "instructions": .string(instructions),
-            "tools": .array(tools.map(JSONValue.string)),
-        ]))
-    }
-
-    public func deleteSkill(name: String) async throws {
-        try await send("DELETE", "/api/skills/\(Self.pathSegment(name))")
-    }
 }

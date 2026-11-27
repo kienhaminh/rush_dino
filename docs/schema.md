@@ -41,8 +41,6 @@ silently resume across it.
 tool-round replay, independently of display text and tool dispatch metadata.
 A row stored without native blocks is null; signatures cannot be reconstructed from thinking summaries.
 
-`run_model_selections` freezes opt-in Auto's policy, profile/auth, candidate pairs and concrete baseline at admission. Its immutable final decision records the applied pair, fallback reason, elapsed time and bounded redacted decision evidence. Finalization updates `runtime_runs.model` in the same transaction while the run is active. Off, explicit and non-Main admissions have no row. Reset deletes these records with their runs.
-
 `bots` stores every bot definition in SQLite (`id`, `display_name`, `description`, `system_prompt`, self-declared `rules`, `owns`, `anti_jobs`, `oversight`, `proof_requirements`, tools, skills, `avatar_json`, `profile_id`, `model`, `model_tier`, `effort`, `inbox_enabled`), including the primary `main` (`Dino`) bot row alongside peer bots. Recurring loops (`agent_loops` with `timezone` and `quiet_if_empty`), loop execution history (`agent_loop_runs`), loop-linked inbox messages (`agent_messages.loop_id`), and Kanban board tasks (`bot_tasks`) live in SQLite alongside `bots`.
 
 `space_migrations` records each migration a Space applied, with its checksum, and

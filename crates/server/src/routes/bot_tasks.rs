@@ -26,7 +26,6 @@ pub struct ListTasksQuery {
 #[serde(rename_all = "camelCase")]
 pub struct DispatchTaskRequest {
     pub agent_id: Option<String>,
-    pub model_tier: Option<String>,
 }
 
 async fn validate_assigned_agent(state: &AppState, raw: Option<&str>) -> Result<()> {
@@ -157,7 +156,6 @@ pub async fn dispatch_task(
         let work = engine.assign_work_to_agent(AssignWorkInput {
             agent_id: target_agent.clone(),
             message: prompt,
-            model_tier: body.model_tier,
         });
         let record = match caller.caller() {
             Some(caller) => {

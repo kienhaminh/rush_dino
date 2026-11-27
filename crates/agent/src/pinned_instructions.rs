@@ -1,13 +1,15 @@
-//! Pinned instructions: the user's explicit instructions, kept verbatim and delivered to Main and
+//! Pinned instructions: the user's explicit instructions, in their own words, delivered to Main and
 //! to briefs at once, without waiting for Dreaming (ADR 0035). Its claim key is (subject, attribute); the attribute
 //! comes from the claim attribute registry, where aliases name the same attribute. A newer pin on
 //! the same key supersedes the older: the one the user gave later, whichever was stored first.
-//! Only the user edits or removes pins; nothing is deleted.
+//! The Dreamer maintains pins: it may rephrase, retire or delete one, keeping the user's
+//! original words in `original_text` and every change in the dream changelog; it never creates
+//! one, and the operator changes pins only by telling Main.
 
 use std::{collections::HashSet, sync::Arc};
 
 use chrono::{DateTime, Utc};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::{sqlite::SqliteRow, Row, SqlitePool};
 use uuid::Uuid;
@@ -114,8 +116,8 @@ impl PinnedInstructions {
         sqlx::query(
             "INSERT INTO pinned_instructions \
              (id,text,subject,attribute,source_message_id,conversation_id,created_at,\
-              updated_at,instructed_at,superseded_by) \
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?7,?8,?9)",
+              updated_at,instructed_at,superseded_by,original_text) \
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?7,?8,?9,?2)",
         )
         .bind(&id)
         .bind(&text)
@@ -130,74 +132,6 @@ impl PinnedInstructions {
         .await?;
         tx.commit().await?;
         self.stored_pin(&id).await?.ok_or_else(not_found)
-    }
-
-    /// Replaces an active pin's text and, when given, its attribute; a changed key where another
-    /// pin is active is refused. The edited pin counts as given now. The pin is read in the write
-    /// transaction, so a concurrent edit of the other field is kept.
-    pub async fn edit(
-        &self,
-        id: &str,
-        text: Option<&str>,
-        attribute: Option<&str>,
-    ) -> Result<PinnedInstruction> {
-        let text = text.map(|text| self.checked_text(text)).transpose()?;
-        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        let current = active_in(&mut *tx, id).await?;
-        let text = text.unwrap_or_else(|| current.text.clone());
-        let attribute = match attribute {
-            Some(attribute) => resolve_attribute(&mut tx, attribute, &text).await?,
-            None => current.attribute.clone(),
-        };
-        let now = Utc::now().to_rfc3339();
-        if attribute != current.attribute {
-            let occupied: bool = sqlx::query_scalar(&format!(
-                "SELECT EXISTS(SELECT 1 FROM pinned_instructions WHERE subject=?1 \
-                 AND attribute=?2 AND id<>?3 AND {ACTIVE})"
-            ))
-            .bind(&current.subject)
-            .bind(&attribute)
-            .bind(id)
-            .fetch_one(&mut *tx)
-            .await?;
-            if occupied {
-                return Err(AppError::Conflict(format!(
-                    "Another pinned instruction already sets \"{attribute}\" here; edit or \
-                     remove that one instead."
-                )));
-            }
-        }
-        let updated = sqlx::query(&format!(
-            "UPDATE pinned_instructions SET text=?2, attribute=?3, updated_at=?4, \
-             instructed_at=?4 WHERE id=?1 AND {ACTIVE}"
-        ))
-        .bind(id)
-        .bind(&text)
-        .bind(&attribute)
-        .bind(&now)
-        .execute(&mut *tx)
-        .await?;
-        if updated.rows_affected() == 0 {
-            return Err(not_found());
-        }
-        tx.commit().await?;
-        self.active_pin(id).await
-    }
-
-    /// Removes an active pin; the row stays as history.
-    pub async fn remove(&self, id: &str) -> Result<()> {
-        let now = Utc::now().to_rfc3339();
-        let removed = sqlx::query(&format!(
-            "UPDATE pinned_instructions SET removed_at=?2, updated_at=?2 WHERE id=?1 AND {ACTIVE}"
-        ))
-        .bind(id)
-        .bind(&now)
-        .execute(self.pool.as_ref())
-        .await?;
-        if removed.rows_affected() == 0 {
-            return Err(not_found());
-        }
-        Ok(())
     }
 
     /// Active pins, oldest first.
@@ -314,27 +248,155 @@ impl PinnedInstructions {
         .map(map_row)
         .transpose()
     }
+}
 
-    async fn active_pin(&self, id: &str) -> Result<PinnedInstruction> {
-        active_in(self.pool.as_ref(), id).await
+/// A pin as the dream changelog keeps it before a change, so an undo can restore it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PinSnapshot {
+    pub id: String,
+    pub text: String,
+    /// The user's own words, before any rephrase by the Dreamer.
+    pub original_text: String,
+    pub attribute: String,
+    pub superseded_by: Option<String>,
+    pub removed_at: Option<String>,
+    pub deleted_at: Option<String>,
+    /// Changes with every write, so an undo refuses a pin that moved on since.
+    pub updated_at: String,
+}
+
+/// Pin `id` in any state, read in `tx`.
+pub(crate) async fn snapshot_in(tx: &mut sqlx::SqliteConnection, id: &str) -> Result<PinSnapshot> {
+    let row: Option<SqliteRow> = sqlx::query(
+        "SELECT id,text,COALESCE(original_text,text) AS original_text,attribute,superseded_by,\
+         removed_at,deleted_at,updated_at FROM pinned_instructions WHERE id=?1",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let row = row.ok_or_else(not_found)?;
+    Ok(PinSnapshot {
+        id: row.try_get("id")?,
+        text: row.try_get("text")?,
+        original_text: row.try_get("original_text")?,
+        attribute: row.try_get("attribute")?,
+        superseded_by: row.try_get("superseded_by")?,
+        removed_at: row.try_get("removed_at")?,
+        deleted_at: row.try_get("deleted_at")?,
+        updated_at: row.try_get("updated_at")?,
+    })
+}
+
+/// Every active pin as the Dreamer sees it, oldest first.
+pub(crate) async fn active_snapshots(pool: &SqlitePool) -> Result<Vec<PinSnapshot>> {
+    let mut connection = pool.acquire().await?;
+    let ids: Vec<String> = sqlx::query_scalar(&format!(
+        "SELECT id FROM pinned_instructions WHERE {ACTIVE} ORDER BY created_at, rowid"
+    ))
+    .fetch_all(&mut *connection)
+    .await?;
+    let mut pins = Vec::with_capacity(ids.len());
+    for id in ids {
+        pins.push(snapshot_in(&mut connection, &id).await?);
+    }
+    Ok(pins)
+}
+
+impl PinSnapshot {
+    pub fn is_active(&self) -> bool {
+        self.superseded_by.is_none() && self.removed_at.is_none()
     }
 }
 
-/// The active pin `id`, read through `executor`, such as the transaction about to change it.
-async fn active_in<'e>(
-    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
-    id: &str,
-) -> Result<PinnedInstruction> {
-    sqlx::query(&format!(
-        "SELECT {COLUMNS} FROM pinned_instructions WHERE id=?1 AND {ACTIVE}"
+/// How the Dreamer changes active pins.
+pub(crate) enum PinEdit<'a> {
+    /// New wording for one pin.
+    Rephrase { text: &'a str },
+    /// The pin stops being delivered and stays readable.
+    Retire,
+    /// The pin stops being delivered and its text leaves the table; the changelog keeps it.
+    Delete,
+}
+
+/// Applies `edit` to active pin `first` in `tx`; the snapshot is what it was before.
+pub(crate) async fn edit_in(
+    tx: &mut sqlx::SqliteConnection,
+    first: &PinSnapshot,
+    edit: PinEdit<'_>,
+) -> Result<()> {
+    let now = Utc::now().to_rfc3339();
+    let (set, text, original) = match edit {
+        PinEdit::Rephrase { text } => (
+            "text=?3, original_text=?4",
+            text.to_owned(),
+            first.original_text.clone(),
+        ),
+        PinEdit::Retire => (
+            "removed_at=?2, text=?3, original_text=?4",
+            first.text.clone(),
+            first.original_text.clone(),
+        ),
+        PinEdit::Delete => (
+            "removed_at=?2, deleted_at=?2, text=?3, original_text=?4",
+            String::new(),
+            String::new(),
+        ),
+    };
+    let changed = sqlx::query(&format!(
+        "UPDATE pinned_instructions SET {set}, updated_at=?2 WHERE id=?1 AND {ACTIVE}"
     ))
-    .bind(id)
-    .fetch_optional(executor)
-    .await?
-    .as_ref()
-    .map(map_row)
-    .transpose()?
-    .ok_or_else(not_found)
+    .bind(&first.id)
+    .bind(&now)
+    .bind(&text)
+    .bind(&original)
+    .execute(&mut *tx)
+    .await?;
+    if changed.rows_affected() == 0 {
+        return Err(AppError::Conflict(format!(
+            "pin {} is not active",
+            first.id
+        )));
+    }
+    Ok(())
+}
+
+/// Writes `before` back over pin `before.id` when it is still at `version`; refuses when it
+/// moved on since, or when another pin is active on its key now.
+pub(crate) async fn restore_in(
+    tx: &mut sqlx::SqliteConnection,
+    before: &PinSnapshot,
+    version: &str,
+) -> Result<()> {
+    let now = Utc::now().to_rfc3339();
+    let restored = sqlx::query(
+        "UPDATE pinned_instructions SET text=?2, original_text=?3, superseded_by=?4, \
+         removed_at=?5, deleted_at=?6, updated_at=?7 WHERE id=?1 AND updated_at=?8",
+    )
+    .bind(&before.id)
+    .bind(&before.text)
+    .bind(&before.original_text)
+    .bind(&before.superseded_by)
+    .bind(&before.removed_at)
+    .bind(&before.deleted_at)
+    .bind(&now)
+    .bind(version)
+    .execute(&mut *tx)
+    .await;
+    match restored {
+        Ok(done) if done.rows_affected() == 1 => Ok(()),
+        Ok(_) => Err(AppError::Conflict(format!(
+            "pin {} changed since this change; undo would overwrite it",
+            before.id
+        ))),
+        Err(sqlx::Error::Database(error)) if error.is_unique_violation() => {
+            Err(AppError::Conflict(format!(
+                "another pinned instruction is active on \"{}\" now",
+                before.attribute
+            )))
+        }
+        Err(error) => Err(error.into()),
+    }
 }
 
 /// The heading pinned instructions go under, in a brief and in Main's prompt.
@@ -355,8 +417,7 @@ pub fn render(pins: &[PinnedInstruction]) -> Option<String> {
         .map(|pin| format!("- {}", pin.text.replace('\n', "\n  ")))
         .collect();
     Some(format!(
-        "The user gave these instructions; they are quoted verbatim. \
-         Follow them until the user changes them.\n\n{}",
+        "The user gave these instructions. Follow them until the user changes them.\n\n{}",
         lines.join("\n")
     ))
 }

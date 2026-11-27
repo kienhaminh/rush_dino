@@ -11,7 +11,7 @@ struct MenuBarContent: View {
         let summary = store.menuBarSummary
         Text(summary.server)
         if let agents = summary.agents {
-            Button(agents) { open { store.loadDestination(.agents) } }
+            Button(agents) { open { store.openTeam() } }
         }
         if let mainChat = summary.mainChat {
             Text(mainChat)

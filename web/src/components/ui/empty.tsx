@@ -7,7 +7,7 @@ const emptyVariants = cva(
     variants: {
       variant: {
         default: "",
-        outline: "border border-border",
+        outline: "border border-hair-strong",
         plain: "rounded-none border-0",
       },
       size: {
@@ -66,7 +66,7 @@ const emptyMediaVariants = cva(
     variants: {
       variant: {
         default: "bg-transparent",
-        icon: "flex size-12 shrink-0 items-center justify-center rounded-xl border border-border bg-card text-foreground [&_svg:not([class*='size-'])]:size-5",
+        icon: "flex size-12 shrink-0 items-center justify-center rounded-xl bg-item text-foreground [&_svg:not([class*='size-'])]:size-5",
       },
     },
     defaultVariants: {

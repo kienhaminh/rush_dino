@@ -35,15 +35,15 @@ private struct OpsTab: View {
             HStack(spacing: 6) {
                 Text(title)
                 if let count {
-                    Text("\(count)").font(.system(size: 12.5)).foregroundStyle(Theme.textSubtle).monospacedDigit()
+                    Text("\(count)").font(.ui(12.5)).foregroundStyle(Theme.textSubtle).monospacedDigit()
                 }
             }
-            .font(.system(size: 12.5, weight: .medium))
+            .font(.ui(12.5, .medium))
             .foregroundStyle(selected || hovering ? Theme.text : Theme.textSubtle)
             .padding(.horizontal, 10)
             .frame(height: height)
-            .background(selected ? Theme.selection : .clear, in: RoundedRectangle(cornerRadius: 7))
-            .contentShape(RoundedRectangle(cornerRadius: 7))
+            .background(selected ? Theme.selection : .clear, in: Capsule())
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
@@ -58,11 +58,11 @@ struct StateTag: View {
 
     var body: some View {
         Text(text)
-            .font(.system(size: 11.5, weight: .medium))
+            .font(.ui(11.5, .medium))
             .foregroundStyle(tone.text)
             .padding(.horizontal, 8)
             .frame(height: 20)
-            .background(tone.surface, in: Capsule())
+            .background(tone.surface, in: RoundedRectangle(cornerRadius: 5))
     }
 }
 
@@ -74,10 +74,10 @@ struct BlockHeading: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text(title).font(.system(size: Theme.secondary, weight: .semibold))
+            Text(title).font(.ui(Theme.secondary, .semibold))
             if let caption {
                 Text(caption)
-                    .font(monoCaption ? .system(size: 12, design: .monospaced) : .system(size: 11.5))
+                    .font(monoCaption ? .mono(12) : .ui(11.5))
                     .foregroundStyle(Theme.textSubtle)
             }
         }
@@ -87,26 +87,23 @@ struct BlockHeading: View {
     }
 }
 
-/// Rounded block of rows divided by hairlines.
+/// Grey grouped list: rows inside one `item` card, no dividers.
 struct RowBlock<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
         VStack(spacing: 0) {
             Group(subviews: content) { rows in
-                ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
-                    if index > 0 { Rectangle().fill(Theme.border).frame(height: 1) }
-                    row
-                }
+                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in row }
             }
         }
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.lg))
-        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.lg).strokeBorder(Theme.border))
+        .padding(.vertical, 6)
+        .background(Theme.item, in: RoundedRectangle(cornerRadius: Theme.Radius.lg))
         .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.lg))
     }
 }
 
-/// Pop-up choice on a `fill` face with a down chevron, for pickers inside a page.
+/// Pop-up choice on a `surface` face with a down chevron, for pickers inside a page.
 struct SelectField<Value: Hashable>: View {
     let label: String
     @Binding var selection: Value
@@ -126,16 +123,17 @@ struct SelectField<Value: Hashable>: View {
                 Text(title(selection)).lineLimit(1).truncationMode(.tail)
                 Spacer(minLength: 4)
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 9, weight: .semibold))
+                    .font(.ui(9, .semibold))
                     .foregroundStyle(Theme.icon)
             }
-            .font(.system(size: 12.5))
+            .font(.ui(12.5))
             .foregroundStyle(Theme.text)
             .padding(.leading, 9)
             .padding(.trailing, 8)
             .frame(width: width, height: 28)
-            .background(Theme.fill, in: RoundedRectangle(cornerRadius: 7))
-            .contentShape(RoundedRectangle(cornerRadius: 7))
+            .background(Theme.canvas, in: RoundedRectangle(cornerRadius: Theme.Radius.md))
+            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.md).strokeBorder(Theme.hair2))
+            .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.md))
         }
         .menuStyle(.button)
         .menuIndicator(.hidden)

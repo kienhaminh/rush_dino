@@ -3,7 +3,10 @@ use std::time::Duration;
 use reqwest::{Method, StatusCode};
 use serde_json::{json, Value};
 
-use crate::support::{server::write_artifact, tool_llm::ToolHarness};
+use crate::support::{
+    server::write_artifact,
+    tool_llm::{strip_sent_header, ToolHarness},
+};
 
 const SKILL_NAME: &str = "selected-skill-contract";
 
@@ -35,9 +38,12 @@ fn provider_request_for(h: &ToolHarness, user_text: &str) -> Value {
         .rev()
         .find(|request| {
             request["messages"].as_array().is_some_and(|messages| {
-                messages
-                    .iter()
-                    .any(|message| message["role"] == "user" && message["content"] == user_text)
+                messages.iter().any(|message| {
+                    message["role"] == "user"
+                        && message["content"]
+                            .as_str()
+                            .is_some_and(|c| strip_sent_header(c) == user_text)
+                })
             })
         })
         .cloned()

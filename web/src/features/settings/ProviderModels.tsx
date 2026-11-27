@@ -79,7 +79,7 @@ export function ProviderModels({
                 retry={() => models.refetch()}
               >
                 {filtered?.length ? (
-                  <ul aria-label="Models" className="divide-y divide-border">
+                  <ul aria-label="Models" className="divide-y divide-hair">
                     {filtered.map((model) => (
                       <li
                         key={model.id}
@@ -95,7 +95,7 @@ export function ProviderModels({
                         </div>
                         <div className="flex shrink-0 flex-col items-end gap-1">
                           {model.openrouter?.is_free ? (
-                            <Badge variant="outline">Free</Badge>
+                            <Badge variant="positive">Free</Badge>
                           ) : null}
                         </div>
                       </li>
@@ -113,7 +113,7 @@ export function ProviderModels({
           </ScrollArea>
         </div>
         <div
-          className="flex shrink-0 items-center justify-between gap-4 border-t pt-3"
+          className="flex shrink-0 items-center justify-between gap-4 border-t border-hair pt-3"
           data-slot="modal-footer"
         >
           <p className="text-xs text-muted-foreground">

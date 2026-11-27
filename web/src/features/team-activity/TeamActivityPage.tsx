@@ -3,7 +3,10 @@ import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
+import { Toggle } from "@/components/ui/toggle";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { StatusDot } from "@/components/ui/status-dot";
 import {
   Select,
   SelectContent,
@@ -179,35 +182,40 @@ export function TeamActivityPage() {
                 </SelectGroup>
               </SelectContent>
             </Select>
-            <div className="flex items-center gap-1">
-              <Button
-                type="button"
-                size="xs"
-                variant={date === localDateIso(0) ? "default" : "outline"}
-                onClick={() =>
+            <div className="team-day" role="group" aria-label="Day">
+              <Toggle
+                size="sm"
+                variant="outline"
+                pressed={date === localDateIso(0)}
+                onPressedChange={() => {
+                  // A day replaces the time range, as typing a date does.
+                  setRange("");
                   setDate((cur) =>
                     cur === localDateIso(0) ? "" : localDateIso(0),
-                  )
-                }
+                  );
+                }}
               >
                 Today
-              </Button>
-              <Button
-                type="button"
-                size="xs"
-                variant={date === localDateIso(-1) ? "default" : "outline"}
-                onClick={() =>
+              </Toggle>
+              <Toggle
+                size="sm"
+                variant="outline"
+                pressed={date === localDateIso(-1)}
+                onPressedChange={() => {
+                  // A day replaces the time range, as typing a date does.
+                  setRange("");
                   setDate((cur) =>
                     cur === localDateIso(-1) ? "" : localDateIso(-1),
-                  )
-                }
+                  );
+                }}
               >
                 Yesterday
-              </Button>
-              <input
+              </Toggle>
+              <Input
                 type="date"
+                density="compact"
                 aria-label="Filter by day"
-                className="h-7 rounded-md border border-input bg-transparent px-2 text-xs outline-none focus-visible:border-ring"
+                className="w-34"
                 value={date}
                 onChange={(event) => {
                   setDate(event.target.value);
@@ -366,8 +374,9 @@ function ActivityFeed({
           <span className="team-count" aria-live="polite">
             {feed.data && (
               <>
-                <i
-                  className={`team-dot ${feed.isError ? "team-dot-failed" : "team-dot-live"}`}
+                <StatusDot
+                  size="sm"
+                  status={feed.isError ? "failed" : "done"}
                   title={feed.isError ? "Updates unavailable" : "Live"}
                 />
                 {messages.length} messages
@@ -397,7 +406,7 @@ function ActivityFeed({
         {messages.length === 0 ? (
           <EmptyState
             title={
-              agent || state || range
+              agent || state || range || date || kind
                 ? "No matching exchanges"
                 : "No agent exchanges yet"
             }
@@ -442,13 +451,13 @@ function ActivityFeed({
                 <i className="team-key is-reply" /> Reply
               </span>
               <span>
-                <i className="team-dot team-dot-live" /> Processing
+                <StatusDot size="sm" status="running" /> Processing
               </span>
               <span>
-                <i className="team-dot team-dot-queued" /> Queued
+                <i className="team-dot-queued" /> Queued
               </span>
               <span>
-                <i className="team-dot team-dot-failed" /> Failed
+                <StatusDot size="sm" status="failed" /> Failed
               </span>
             </p>
           </>

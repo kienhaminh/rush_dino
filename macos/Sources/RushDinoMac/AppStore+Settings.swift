@@ -7,17 +7,9 @@ extension AppStore {
     /// Open the settings screen and refresh its data from the server.
     func openSettings(_ section: SettingsSection? = nil) {
         if let section { settingsSection = section }
-        if selection != .settings { selectionBeforeSettings = selection }
         selection = .settings
         settingsError = nil
         Task { await reloadSettings() }
-    }
-
-    /// Leave Settings for the page that was open before it.
-    func closeSettings() {
-        let previous = selectionBeforeSettings
-        selectionBeforeSettings = nil
-        selection = (previous == .settings ? nil : previous) ?? .workspace(.chat)
     }
 
     func reloadSettings() async {

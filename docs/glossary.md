@@ -53,15 +53,12 @@ An area a teammate may change: its workspace, or the temporary directories share
 One linked chain of inter-agent messages (`mission_id`) started from a turn, carrying the originating chat, verified operator task provenance, and a bounded hop count (`max_mission_hops`).
 
 **Model tier**:
-A capability level (`fast`, `balanced`, `deep`) Main selects for teammate work. See [Teammate model tiers](features/models.md#teammate-model-tiers).
+A capability level (`fast`, `balanced`, `deep`) set in a bot's or loop's settings. See [Teammate model tiers](features/models.md#teammate-model-tiers).
 _Avoid_: Model level, model size
 
 **Model selection**:
 The chat choice between Auto and an explicit provider and model for the next turn. See [Provider connections](features/models.md#provider-connections).
 _Avoid_: Model routing mode
-
-**Model/effort routing**:
-An opt-in choice of a model and reasoning effort together for one Main Auto run. See [Model and effort routing](features/models.md#model-and-effort-routing).
 
 **Security level**:
 The operator's install-wide choice of shell authorization: Standard, Auto Review or Full Access. See [Security levels](features/safety.md#security-levels).
@@ -153,13 +150,13 @@ A short, ephemeral pointer placed just before the user's message when Memory cle
 The scheduled overnight or idle background pass that is the only writer of derived Memory and Guidance items. See [Dreaming](features/memory.md#dreaming).
 
 **Pinned instruction**:
-An explicit user instruction or correction that reaches briefs and Main's context verbatim without waiting for Dreaming, install-wide; a newer one on the same claim key supersedes it. Only the user edits or removes it; Dreaming never rephrases, merges or retires it.
+An explicit user instruction or correction that reaches briefs and Main's context in the user's own words without waiting for Dreaming, install-wide; a newer one on the same claim key supersedes it. Dreaming maintains it: it may rephrase it faithfully, merge, retire or delete it, keeping the user's original words in the changelog.
 
 **Observation**:
 An immutable record a dream extracts from a turn in the day's messages or work that carries feedback (a user correction or instruction, a rejected approval or a failed tool), linked to that turn and its speaker's provenance; foreground work writes none.
 
 **Guidance item**:
-One learned instruction in the form "when ‹condition›, ‹action›" with a target, evidence and Issue, admitted once it passes a comprehension test (the runtime prompt applies it to a held-out episode and not to a near-miss; it is dropped after two failed rephrases). Targets are `main`, `team`, `agent:*`, `skill:*` and `tool:*`; only `main` Guidance is delivered, and every item waits for operator approval in the dream journal. Approved items reach Main's prompt on subsequent turns. Dreams measure items, revert harmful ones, retire weak ones and keep each scope within its Guidance budget.
+One learned instruction in the form "when ‹condition›, ‹action›" with a target, evidence and Issue, admitted once it passes a comprehension test (the runtime prompt applies it to a held-out episode and not to a near-miss; it is dropped after two failed rephrases). Targets are `main`, `team`, `agent:*`, `skill:*` and `tool:*`; only `main` Guidance is delivered, and Dreaming applies items by itself, with a changelog entry and an operator undo. Applied items reach Main's prompt on subsequent turns. Dreams measure items, revert harmful ones, retire weak ones and keep each scope within its Guidance budget.
 _Avoid_: Lesson
 
 ### Quality and improvement

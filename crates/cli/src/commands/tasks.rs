@@ -8,7 +8,6 @@ use super::{client, print_json};
 
 const STATUSES: &[&str] = &["backlog", "in_progress", "review", "blocked", "done"];
 const PRIORITIES: &[&str] = &["low", "medium", "high", "urgent"];
-const TIERS: &[&str] = &["fast", "balanced", "deep"];
 
 #[derive(clap::Args, Debug)]
 pub struct TaskArgs {
@@ -82,8 +81,6 @@ pub enum TaskAction {
         id: String,
         #[arg(long)]
         agent: Option<String>,
-        #[arg(long, value_parser = clap::builder::PossibleValuesParser::new(TIERS))]
-        model_tier: Option<String>,
         #[arg(long)]
         json: bool,
     },
@@ -214,18 +211,10 @@ pub async fn run(args: TaskArgs) -> Result<()> {
             }
             print_task(&data);
         }
-        TaskAction::Dispatch {
-            id,
-            agent,
-            model_tier,
-            json,
-        } => {
+        TaskAction::Dispatch { id, agent, json } => {
             let mut body = serde_json::Map::new();
             if let Some(agent) = agent {
                 body.insert("agentId".into(), json!(agent));
-            }
-            if let Some(model_tier) = model_tier {
-                body.insert("modelTier".into(), json!(model_tier));
             }
             let data = client
                 .post(

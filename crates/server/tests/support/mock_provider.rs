@@ -59,7 +59,9 @@ fn tool_call(body: &Value) -> Option<(String, String)> {
             .collect(),
         _ => return None,
     };
-    let (tool, args) = parse_call(&text)?;
+    // User turns carry a `[sent <time> | <zone>]` header before the user's words.
+    let text = super::tool_llm::strip_sent_header(&text);
+    let (tool, args) = parse_call(text)?;
     Some((tool.to_owned(), args.to_owned()))
 }
 

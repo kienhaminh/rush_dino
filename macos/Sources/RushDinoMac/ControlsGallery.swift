@@ -9,7 +9,7 @@ struct ControlsGallery: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 28) {
-            Text("Controls").font(.system(size: Theme.title, weight: .semibold))
+            Text("Controls").font(.ui(Theme.title, .semibold))
             section("Buttons") {
                 stateRow("Primary") { Button("Save changes") {}.buttonStyle(.primary) }
                 stateRow("Secondary") { Button("Cancel") {} }
@@ -17,11 +17,11 @@ struct ControlsGallery: View {
                 stateRow("Ghost") { Button("Refresh", systemImage: "arrow.clockwise") {}.buttonStyle(.ghost) }
                 stateRow("Icon") { Button("Settings", systemImage: "gearshape") {}.labelStyle(.iconOnly).buttonStyle(.icon) }
                 stateRow("Header icon") { Button {} label: { Image(systemName: "sidebar.right") }.buttonStyle(WindowNavigationButtonStyle(isSelected: true)) }
-                stateRow("Disclosure") { Button {} label: { Image(systemName: "chevron.right").font(.system(size: 9)) }.buttonStyle(.icon(size: 14)).controlSize(.mini) }
+                stateRow("Disclosure") { Button {} label: { Image(systemName: "chevron.right").font(.ui(9)) }.buttonStyle(.icon(size: 14)).controlSize(.mini) }
                 stateRow("Grid / List") { HerdViewModePicker(selection: .constant(.grid)) }
                 stateRow("Link") { Button("Show all") {}.buttonStyle(.textLink) }
                 stateRow("Send") { Button {} label: { Image(systemName: "arrow.up").fontWeight(.semibold) }.buttonStyle(.send) }
-                stateRow("Round ghost") { Button {} label: { Image(systemName: "plus") }.buttonStyle(.circleGhost) }
+                stateRow("Round ghost") { Button {} label: { Image(systemName: "plus") }.buttonStyle(.composerGhost) }
                 sizeRow("Sizes") { size in
                     HStack(spacing: 8) {
                         Button("Approve once") {}.buttonStyle(.primary)
@@ -88,7 +88,7 @@ struct ControlsGallery: View {
                     HStack(alignment: .top, spacing: 24) {
                         DecisionCard(symbol: "bubble.left", title: "Input requested", source: "desktop") {
                             Text("Name the release branch")
-                                .font(.system(size: 13.5, weight: .semibold))
+                                .font(.ui(13.5, .semibold))
                                 .padding(.top, 10)
                             DecisionActions {
                                 Button("Skip") {}.buttonStyle(.ghost)
@@ -125,7 +125,7 @@ struct ControlsGallery: View {
 
     private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(title).font(.system(size: Theme.headline, weight: .semibold))
+            Text(title).font(.ui(Theme.headline, .semibold))
             content()
         }
     }
@@ -133,7 +133,7 @@ struct ControlsGallery: View {
     private func row<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
         HStack(alignment: .center, spacing: 0) {
             Text(label)
-                .font(.system(size: Theme.secondary))
+                .font(.ui(Theme.secondary))
                 .foregroundStyle(Theme.textMuted)
                 .frame(width: 140, alignment: .leading)
             content()
@@ -148,7 +148,7 @@ struct ControlsGallery: View {
                         content()
                             .environment(\.controlPreview, state.1)
                             .disabled(!state.2)
-                        Text(state.0).font(.system(size: Theme.micro)).foregroundStyle(Theme.textMuted)
+                        Text(state.0).font(.ui(Theme.micro)).foregroundStyle(Theme.textMuted)
                     }
                     .frame(width: 190, alignment: .leading)
                 }

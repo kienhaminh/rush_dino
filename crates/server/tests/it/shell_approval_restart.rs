@@ -1,7 +1,7 @@
 //! Durable approvals resume the same turn without repeating completed shell effects.
 use crate::support::{
     server::{start_server_without_shell_fence, wait_until, write_artifact},
-    tool_llm::serve_llm,
+    tool_llm::{serve_llm, strip_sent_header},
 };
 use reqwest::Method;
 use rushdino_common::{
@@ -186,7 +186,8 @@ async fn approval_survives_restart_and_completed_siblings_do_not_repeat() {
                 .as_array()
                 .is_some_and(
                     |messages| messages.iter().any(|message| message["role"] == "user"
-                        && message["content"] == steering_input["message"])
+                        && message["content"].as_str().map(strip_sent_header)
+                            == steering_input["message"].as_str())
                         && messages
                             .iter()
                             .filter(|message| message["role"] == "tool")

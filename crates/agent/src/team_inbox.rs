@@ -38,7 +38,6 @@ pub struct SendAgentMessageInput {
     pub to: String,
     pub content: String,
     pub kind: Option<String>,
-    pub model_tier: Option<String>,
     pub expected_proof: Option<String>,
     pub boundaries: Option<String>,
     pub oversight_override: Option<String>,
@@ -153,36 +152,24 @@ impl TeamInbox {
             None => None,
         };
 
-        let (assignment_tier, assignment_profile_id, assignment_model) = match input
-            .model_tier
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            Some(raw_tier) => {
-                let tier = rushdino_providers::ModelTier::parse(raw_tier).ok_or_else(|| {
-                    AppError::Validation("model_tier must be fast, balanced or deep".into())
-                })?;
-                if to == "main" {
-                    (None, None, None)
-                } else {
-                    match self.resolve_run_profile(context.run_id.as_deref()).await {
-                        Some((profile_id, model)) => (
-                            Some(tier.as_str().to_owned()),
-                            Some(profile_id),
-                            Some(model),
-                        ),
-                        None => (None, None, None),
-                    }
-                }
+        // The tier is the target bot's setting, never the sender's choice; a bot pinned to a
+        // profile and model runs on that pin instead (docs/features/models.md).
+        let target_tier = target
+            .as_ref()
+            .filter(|target| !crate::model_choice::has_pinned_model(target))
+            .and_then(|target| target.model_tier.as_deref())
+            .and_then(rushdino_providers::ModelTier::parse);
+        let (assignment_tier, assignment_profile_id, assignment_model) = if to == "main" {
+            (None, None, None)
+        } else {
+            match self.resolve_run_profile(context.run_id.as_deref()).await {
+                Some((profile_id, model)) => (
+                    target_tier.map(|tier| tier.as_str().to_owned()),
+                    Some(profile_id),
+                    Some(model),
+                ),
+                None => (None, None, None),
             }
-            None if to != "main" => {
-                match self.resolve_run_profile(context.run_id.as_deref()).await {
-                    Some((profile_id, model)) => (None, Some(profile_id), Some(model)),
-                    None => (None, None, None),
-                }
-            }
-            None => (None, None, None),
         };
 
         let initial_state = match &target {
@@ -370,10 +357,6 @@ impl TeamInbox {
                         to: to.to_owned(),
                         content: content.to_owned(),
                         kind: args.get("kind").and_then(Value::as_str).map(str::to_owned),
-                        model_tier: args
-                            .get("model_tier")
-                            .and_then(Value::as_str)
-                            .map(str::to_owned),
                         expected_proof: args
                             .get("expected_proof")
                             .and_then(Value::as_str)

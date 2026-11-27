@@ -9,7 +9,7 @@ description: "What goes into a prompt, when it changes, and how skills are loade
 
 ### Live deterministic system prompt
 
-- **Built live per turn, one flat prompt.** Each turn builds one deterministic system prompt directly from the live `bots` row in SQLite, active skills, sorted peer bots, approved Dreaming guidance, active pinned instructions, reply-surface hint, host security mode, and any explicitly selected run skills. There are no frozen Epoch snapshots, pending-change queues, manual prompt refreshes, idle-rebind workers, or `l1_static` / `l2_slow` / `l3_fast` layer splits.
+- **Built live per turn, one flat prompt.** Each turn builds one deterministic system prompt directly from the live `bots` row in SQLite, active skills, sorted peer bots, active Dreaming guidance, active pinned instructions, reply-surface hint, host security mode, and any explicitly selected run skills. There are no frozen Epoch snapshots, pending-change queues, manual prompt refreshes, idle-rebind workers, or `l1_static` / `l2_slow` / `l3_fast` layer splits.
 - **Deterministic ordering.** Tool definitions, skill lists, and peer bot lists are sorted by name before assembly so unchanged configuration yields a byte-identical system prompt across turns and restarts.
 - **Stored history stays separate and untouched.** Compaction summarizes older model context without deleting the transcript; edits to bots, skills, guidance, or pins apply directly on the next turn while an in-flight turn finishes with the prompt it was admitted with.
 

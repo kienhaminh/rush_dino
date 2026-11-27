@@ -1,4 +1,5 @@
 import { useId, useMemo, useState } from "react";
+import { FormSelect } from "./FormSelect";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { Sparkles } from "lucide-react";
@@ -25,8 +26,17 @@ import {
   type JobBlueprint,
 } from "./jobBlueprints";
 
-const selectClassName =
-  "h-8 w-full rounded-md border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50";
+const effortOptions = [
+  { value: "", label: "Default" },
+  { value: "off", label: "Off" },
+  { value: "minimal", label: "Minimal" },
+  { value: "low", label: "Low" },
+  { value: "medium", label: "Medium" },
+  { value: "high", label: "High" },
+  { value: "xhigh", label: "Extra high" },
+  { value: "max", label: "Max" },
+  { value: "adaptive", label: "Adaptive" },
+];
 
 const OVERSIGHT_HINTS: Record<OversightLevel, string> = {
   hand_over:
@@ -164,9 +174,7 @@ export function AgentEditor({
       const rawName = String(form.get("name") ?? "").trim();
       return agentsApi.create({
         name: agent ? agent.id : rawName,
-        displayName: agent
-          ? displayNameRaw || undefined
-          : rawName || undefined,
+        displayName: agent ? displayNameRaw || undefined : rawName || undefined,
         description: String(form.get("description") ?? "").trim(),
         systemPrompt: String(form.get("systemPrompt") ?? "").trim(),
         rules: rulesRaw,
@@ -264,7 +272,7 @@ export function AgentEditor({
               </Button>
             </div>
             {showBlueprints ? (
-              <div className="flex flex-col gap-2 rounded-lg border border-border bg-muted/20 p-2.5">
+              <div className="flex flex-col gap-2 rounded-xl bg-item p-3">
                 <Input
                   value={blueprintQuery}
                   onChange={(e) => setBlueprintQuery(e.target.value)}
@@ -279,8 +287,9 @@ export function AgentEditor({
                         type="button"
                         size="xs"
                         variant={
-                          blueprintCategory === cat ? "default" : "ghost"
+                          blueprintCategory === cat ? "secondary" : "ghost"
                         }
+                        aria-pressed={blueprintCategory === cat}
                         onClick={() => setBlueprintCategory(cat)}
                       >
                         {cat}
@@ -297,7 +306,7 @@ export function AgentEditor({
                       key={bp.id}
                       type="button"
                       onClick={() => applyBlueprint(bp)}
-                      className="flex flex-col gap-1 rounded-lg border border-border bg-card p-2.5 text-left transition-colors hover:bg-muted"
+                      className="flex flex-col gap-1 rounded-lg bg-background p-3 text-left transition-colors hover:bg-muted"
                     >
                       <span className="flex items-center justify-between gap-2 text-xs font-medium text-foreground">
                         <span className="truncate">{bp.name}</span>
@@ -439,19 +448,22 @@ export function AgentEditor({
             {!isMain ? (
               <Field>
                 <FieldLabel htmlFor="agent-oversight">Oversight</FieldLabel>
-                <select
+                <FormSelect
                   id="agent-oversight"
                   name="oversight"
-                  className={selectClassName}
+                  options={[
+                    { value: "hand_over", label: "Hand over (autonomous)" },
+                    { value: "review", label: "Review (default)" },
+                    {
+                      value: "approve",
+                      label: "Approve (strict confirmation)",
+                    },
+                  ]}
                   defaultValue={draftDefaults.oversight}
-                  onChange={(e) =>
-                    setOversightHint(e.target.value as OversightLevel)
+                  onValueChange={(value) =>
+                    setOversightHint(value as OversightLevel)
                   }
-                >
-                  <option value="hand_over">Hand over (autonomous)</option>
-                  <option value="review">Review (default)</option>
-                  <option value="approve">Approve (strict confirmation)</option>
-                </select>
+                />
                 <FieldDescription>
                   {OVERSIGHT_HINTS[oversightHint]}
                 </FieldDescription>
@@ -459,17 +471,17 @@ export function AgentEditor({
             ) : null}
             <Field>
               <FieldLabel htmlFor="agent-model-tier">Model tier</FieldLabel>
-              <select
+              <FormSelect
                 id="agent-model-tier"
                 name="modelTier"
-                className={selectClassName}
+                options={[
+                  { value: "", label: "Default (gpt-6.2-sol)" },
+                  { value: "fast", label: "Fast" },
+                  { value: "balanced", label: "Balanced" },
+                  { value: "deep", label: "Deep" },
+                ]}
                 defaultValue={draftDefaults.modelTier}
-              >
-                <option value="">Default (gpt-6.2-sol)</option>
-                <option value="fast">Fast</option>
-                <option value="balanced">Balanced</option>
-                <option value="deep">Deep</option>
-              </select>
+              />
             </Field>
           </div>
           {!isMain ? (
@@ -485,43 +497,23 @@ export function AgentEditor({
               </Field>
               <Field>
                 <FieldLabel htmlFor="agent-effort">Reasoning effort</FieldLabel>
-                <select
+                <FormSelect
                   id="agent-effort"
                   name="effort"
-                  className={selectClassName}
+                  options={effortOptions}
                   defaultValue={draftDefaults.effort}
-                >
-                  <option value="">Default</option>
-                  <option value="off">Off</option>
-                  <option value="minimal">Minimal</option>
-                  <option value="low">Low</option>
-                  <option value="medium">Medium</option>
-                  <option value="high">High</option>
-                  <option value="xhigh">Extra high</option>
-                  <option value="max">Max</option>
-                  <option value="adaptive">Adaptive</option>
-                </select>
+                />
               </Field>
             </div>
           ) : (
             <Field>
               <FieldLabel htmlFor="agent-effort">Reasoning effort</FieldLabel>
-              <select
+              <FormSelect
                 id="agent-effort"
                 name="effort"
-                className={selectClassName}
+                options={effortOptions}
                 defaultValue={draftDefaults.effort}
-              >
-                <option value="">Default</option>
-                <option value="off">Off</option>
-                <option value="minimal">Minimal</option>
-                <option value="low">Low</option>
-                <option value="medium">Medium</option>
-                <option value="high">High</option>
-                <option value="xhigh">Extra high</option>
-                <option value="max">Max</option>
-                <option value="adaptive">Adaptive</option>
-              </select>
+              />
             </Field>
           )}
           <Field>

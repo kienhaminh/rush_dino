@@ -693,7 +693,6 @@ try {
       "runtime-stack draft",
       "Toggling status preserves draft",
     );
-    await click("Connectors");
     await wait(
       `document.querySelector('aside[aria-label="Runtime status"]').textContent.includes('No MCP connectors configured.')`,
       "Real MCP empty state",
@@ -710,7 +709,6 @@ try {
       `!!document.querySelector('[aria-label="CPU usage"]')`,
       "Expanded stacks survive close and reopen",
     );
-    await click("Running tasks");
     await wait(
       `document.body.textContent.includes('No active tasks or sessions.')`,
       "Real background runs empty state",

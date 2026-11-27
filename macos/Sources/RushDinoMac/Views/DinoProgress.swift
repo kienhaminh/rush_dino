@@ -47,7 +47,7 @@ struct DinoLoader: View {
                 }
                 if let label {
                     Text(label)
-                        .font(.system(size: Theme.secondary))
+                        .font(.ui(Theme.secondary))
                         .foregroundStyle(Theme.textMuted)
                 }
             }

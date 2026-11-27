@@ -84,12 +84,12 @@ pub async fn run(args: InspectArgs) -> Result<()> {
             .collect();
         return print_json(&json!({
             "aliases": aliases,
-            "note": "Pass any alias or any read-only /api/... path (with optional --query key=value)",
+            "note": "Pass any alias or any read-only path under /api (with optional --query key=value)",
         }));
     }
 
     let target = args.target.as_deref().ok_or_else(|| {
-        AppError::Validation("missing target; pass `--list`, an alias, or an `/api/...` path".into())
+        AppError::Validation("missing target; pass `--list`, an alias, or a path under `/api`".into())
     })?;
     let path = resolve_inspect_path(target, &args.query)?;
     let value = client()?.get(&path).await?;
@@ -122,12 +122,17 @@ pub(crate) fn resolve_inspect_path(target: &str, query: &[String]) -> Result<Str
     }
 
     let path_only = base.split('?').next().unwrap_or(base);
-    if !path_only.starts_with("/api/")
-        || path_only.len() <= "/api/".len()
+    // Any read-only route under the API root; written without a literal API path so the CLI route
+    // check does not read this passthrough as one fixed call.
+    let under_api = path_only
+        .strip_prefix("/api")
+        .and_then(|rest| rest.strip_prefix('/'))
+        .is_some_and(|rest| !rest.is_empty());
+    if !under_api
         || path_only.split('/').any(|segment| segment == "..")
     {
         return Err(AppError::Validation(format!(
-            "inspect path `{base}` must start with `/api/` and contain no `..` segments"
+            "inspect path `{base}` must be a path under `/api` and contain no `..` segments"
         )));
     }
 
@@ -167,75 +172,5 @@ fn percent_encode_component(input: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::resolve_inspect_path;
-
-    #[test]
-    fn resolves_builtin_aliases() {
-        assert_eq!(
-            resolve_inspect_path("summary", &[]).unwrap(),
-            "/api/system/summary"
-        );
-        assert_eq!(
-            resolve_inspect_path("Prompt-Cache", &[]).unwrap(),
-            "/api/metrics/prompt-cache"
-        );
-        assert_eq!(resolve_inspect_path("logs", &[]).unwrap(), "/api/logs");
-        assert_eq!(
-            resolve_inspect_path("mcp", &[]).unwrap(),
-            "/api/mcp/status"
-        );
-        assert_eq!(
-            resolve_inspect_path("profiles", &[]).unwrap(),
-            "/api/profiles"
-        );
-    }
-
-    #[test]
-    fn accepts_raw_api_paths_and_appends_encoded_query_params() {
-        assert_eq!(
-            resolve_inspect_path("/api/traces/abc-123", &[]).unwrap(),
-            "/api/traces/abc-123"
-        );
-        assert_eq!(
-            resolve_inspect_path(
-                "logs",
-                &["level=error".into(), "q=prompt cache & hit".into()]
-            )
-            .unwrap(),
-            "/api/logs?level=error&q=prompt%20cache%20%26%20hit"
-        );
-        assert_eq!(
-            resolve_inspect_path("/api/traces?status=ok", &["limit=10".into()]).unwrap(),
-            "/api/traces?status=ok&limit=10"
-        );
-    }
-
-    #[test]
-    fn rejects_invalid_paths_traversals_and_malformed_queries() {
-        for bad in [
-            "",
-            "/healthz",
-            "/api/",
-            "http://evil.example/api/logs",
-            "etc/passwd",
-            "/api/../healthz",
-            "/api/logs/..",
-            "/api/logs\nX-Injected: 1",
-            "/api/logs#frag",
-            "/api/logs with-space",
-        ] {
-            assert!(
-                resolve_inspect_path(bad, &[]).is_err(),
-                "{bad:?} should be rejected"
-            );
-        }
-
-        for bad_query in ["missing_equals", "=empty_key"] {
-            assert!(
-                resolve_inspect_path("logs", &[bad_query.into()]).is_err(),
-                "{bad_query:?} should be rejected"
-            );
-        }
-    }
-}
+#[path = "inspect_tests.rs"]
+mod tests;

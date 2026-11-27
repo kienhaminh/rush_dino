@@ -67,13 +67,14 @@ async fn completions(State(mock): State<Mock>, Json(body): Json<Value>) -> Strin
     let messages = body["messages"].as_array().cloned().unwrap_or_default();
     let last = messages.last().cloned().unwrap_or_default();
     let last_text = text_of(&last);
+    let last_text = support::tool_llm::strip_sent_header(&last_text);
     let (label, reply_body) = if last["role"] == "tool" {
         ("operator", reply("Done.", None))
     } else if last_text.starts_with(INBOX_INTRO) {
         ("inbox", reply("ack", None))
     } else if last_text.starts_with("call ") {
         let (tool, args) =
-            crate::support::mock_provider::parse_call(&last_text).expect("call <tool> <args>");
+            crate::support::mock_provider::parse_call(last_text).expect("call <tool> <args>");
         ("operator", reply("", Some((tool, args))))
     } else {
         ("operator", reply("Noted.", None))
@@ -287,7 +288,7 @@ async fn queued_assignment_uses_the_originating_main_profile() {
             token.secret(),
             reqwest::Method::POST,
             "/api/agents/profile-worker/assign",
-            json!({"message": marker, "modelTier": "balanced"}),
+            json!({"message": marker}),
         )
         .await;
     assert!(status.is_success(), "{assigned}");

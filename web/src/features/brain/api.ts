@@ -30,13 +30,6 @@ export type SkillRecord = {
   usedBy: { id: string; name: string }[];
 };
 
-export type SkillInput = {
-  name: string;
-  description: string;
-  instructions: string;
-  tools: string[];
-};
-
 export type PinnedInstruction = {
   id: string;
   text: string;
@@ -59,8 +52,6 @@ export type DreamRun = {
   observations: number;
   operations: number;
   tokens: number;
-  approvals: number;
-  notifiedAt?: string | null;
   traceId?: string | null;
   startedAt: string;
   finishedAt?: string | null;
@@ -81,8 +72,41 @@ export type DreamChange = {
   reason?: string | null;
   createdAt: string;
   decidedAt?: string | null;
+  /** `auto` for every change the Dreamer applied; `approval` only on older changes. */
   gate?: string | null;
   gateReason?: string | null;
+  undoneAt?: string | null;
+  /** The Pinned instruction a `pin_*` change edits. */
+  pinId?: string | null;
+};
+
+/** Why the operator undoes a change. */
+export type UndoReason = "wrong" | "unclear" | "not_now";
+
+/** One entry of Brain's read-only changelog (`GET /api/brain/changes`). */
+export type BrainChange = {
+  /** The dream change id (pass it to `dreamsApi.undo`), or the pin id for a pin Main created. */
+  id: string;
+  at: string;
+  /** `operator` marks a pin made through the former operator pin route. */
+  actor: "dreamer" | "main" | "operator";
+  kind: "memory" | "guidance" | "pin";
+  action: "added" | "edited" | "retired" | "deleted";
+  /** The stored operation, such as `rephrase`, `delete`, `pin_delete` or `pin_add`. */
+  operation: string;
+  /** The text after the change; for a retire or delete, the text it took away. */
+  text?: string | null;
+  previousText?: string | null;
+  /** A pin's own words from the user, kept across the Dreamer's rewrites. */
+  originalText?: string | null;
+  reason?: string | null;
+  recordId?: string | null;
+  /** The claim attribute of the record or pin it changed. */
+  attribute?: string | null;
+  pinId?: string | null;
+  dreamId?: string | null;
+  undoable: boolean;
+  undoneAt?: string | null;
 };
 
 export type DerivedRecord = {
@@ -104,6 +128,17 @@ export type DerivedRecord = {
   version: number;
   createdAt: string;
   updatedAt: string;
+  /** How a Guidance item fared in measured Main turns; only Guidance has one. */
+  effect?: GuidanceEffect | null;
+};
+
+export type GuidanceEffect = {
+  opportunities: number;
+  complied: number;
+  harmed: number;
+  flagged: number;
+  /** `insufficient_data`, `harmful`, `low_compliance` or `measured`. */
+  verdict: string;
 };
 
 export const brainKeys = {
@@ -113,32 +148,17 @@ export const brainKeys = {
   dreamRuns: ["dreams", "runs"] as const,
   dreamJournal: ["dreams", "journal"] as const,
   dreamRecords: ["dreams", "records"] as const,
+  changes: ["brain", "changes"] as const,
 };
 
 export const soulMemoryApi = {
   state: (signal?: AbortSignal) =>
     request<SoulMemoryState>("/api/system/soul-memory", { signal }),
-  saveCoreFile: (filename: string, content: string) =>
-    request<MemoryFile>("/api/system/soul-memory/file", {
-      method: "PATCH",
-      body: { filename, content },
-    }),
-  saveDaily: (date: string, content: string) =>
-    request<MemoryFile>(`/api/system/soul-memory/daily/${segment(date)}`, {
-      method: "PUT",
-      body: { content },
-    }),
 };
 
 export const skillsApi = {
   list: (signal?: AbortSignal) =>
     request<{ items: SkillRecord[] }>("/api/skills", { signal }),
-  save: (body: SkillInput) =>
-    request<SkillRecord>("/api/skills", { method: "POST", body }),
-  remove: (name: string) =>
-    request<{ deleted: boolean }>(`/api/skills/${segment(name)}`, {
-      method: "DELETE",
-    }),
 };
 
 export const pinnedApi = {
@@ -147,20 +167,6 @@ export const pinnedApi = {
       "/api/pinned-instructions",
       { signal },
     ),
-  create: (text: string, attribute?: string) =>
-    request<PinnedInstruction>("/api/pinned-instructions", {
-      method: "POST",
-      body: attribute?.trim() ? { text, attribute: attribute.trim() } : { text },
-    }),
-  update: (id: string, body: { text?: string; attribute?: string }) =>
-    request<PinnedInstruction>(`/api/pinned-instructions/${segment(id)}`, {
-      method: "PATCH",
-      body,
-    }),
-  remove: (id: string) =>
-    request<void>(`/api/pinned-instructions/${segment(id)}`, {
-      method: "DELETE",
-    }),
 };
 
 export const dreamsApi = {
@@ -172,17 +178,13 @@ export const dreamsApi = {
     }),
   records: (signal?: AbortSignal) =>
     request<{ records: DerivedRecord[] }>("/api/dreams/records", { signal }),
-  approve: (id: string, expectedVersion?: number | null) =>
-    request<DreamChange>(`/api/dreams/journal/${segment(id)}/approve`, {
-      method: "POST",
-      body: expectedVersion === undefined ? {} : { expectedVersion },
+  /** Brain's changelog, newest first: what the bots added, edited, retired and deleted. */
+  changes: (signal?: AbortSignal, limit = 100) =>
+    request<{ changes: BrainChange[] }>(`/api/brain/changes?limit=${limit}`, {
+      signal,
     }),
-  reject: (id: string, reason: string) =>
-    request<DreamChange>(`/api/dreams/journal/${segment(id)}/reject`, {
-      method: "POST",
-      body: { reason },
-    }),
-  undo: (id: string, reason: string) =>
+  /** Undoes a change the Dreamer applied; a 409 means it can no longer be undone. */
+  undo: (id: string, reason: UndoReason) =>
     request<DreamChange>(`/api/dreams/journal/${segment(id)}/undo`, {
       method: "POST",
       body: { reason },

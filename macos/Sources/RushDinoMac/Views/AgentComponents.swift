@@ -20,21 +20,15 @@ struct AgentSection<Content: View>: View {
     }
 }
 
-/// Stacks rows inside one card with hairline separators.
+/// Stacks rows inside one `item` card, no dividers.
 struct AgentRowCard<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Group(subviews: content) { rows in
-                ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
-                    if index > 0 {
-                        Rectangle().fill(Theme.border).frame(height: 1)
-                    }
-                    row
-                }
-            }
+            content
         }
+        .padding(.vertical, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
         .card()
     }
@@ -49,10 +43,10 @@ struct AgentItemRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(name)
-                .font(.system(size: Theme.secondary, weight: .medium, design: mono ? .monospaced : .default))
+                .font(mono ? .mono(Theme.secondary, .medium) : .ui(Theme.secondary, .medium))
             if !detail.isEmpty {
                 Text(detail)
-                    .font(.system(size: Theme.micro))
+                    .font(.ui(Theme.micro))
                     .foregroundStyle(Theme.textMuted)
                     .lineLimit(2)
             }
@@ -70,7 +64,7 @@ struct AgentStatus: View {
     var body: some View {
         HStack(spacing: 6) {
             Circle().fill(active ? Theme.success : Theme.textMuted).frame(width: 6, height: 6)
-            Text(text).font(.system(size: Theme.secondary)).foregroundStyle(Theme.textMuted)
+            Text(text).font(.ui(Theme.secondary)).foregroundStyle(Theme.textMuted)
         }
     }
 }
@@ -82,11 +76,11 @@ struct AgentChips: View {
         FlowLayout(spacing: 6) {
             ForEach(names, id: \.self) { name in
                 Text(name)
-                    .font(.system(size: Theme.micro))
+                    .font(.ui(Theme.micro))
                     .foregroundStyle(Theme.text)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
-                    .background(Theme.border, in: Capsule())
+                    .background(Theme.fill, in: Capsule())
             }
         }
     }

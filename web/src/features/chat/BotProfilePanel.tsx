@@ -17,6 +17,7 @@ import { AgentLoopsPanel } from "@/features/agents/AgentLoopsPanel";
 import { AgentMoodBadge } from "@/features/agents/AgentMoodBadge";
 import { teamActivityApi } from "@/features/team-activity/api";
 import { BotModelSettings } from "./BotModelSettings";
+import { PanelField, PanelSection } from "./PanelSection";
 import {
   agentKeys,
   agentRoleTags,
@@ -58,22 +59,22 @@ function BotMemoryEditor({ agent }: { agent: Agent }) {
   const dirty = draft !== null && draft !== (botMemory.data?.content ?? "");
 
   return (
-    <div className="bot-panel-meta">
-      <div className="flex items-center justify-between gap-2">
-        <span className="bot-panel-label">Scoped MEMORY.md</span>
+    <section className="panel-section" aria-label="Scoped MEMORY.md">
+      <div className="panel-section-head">
+        <h3 className="panel-section-label">Scoped MEMORY.md</h3>
         {botMemory.data?.path ? (
-          <span className="truncate text-xs text-muted-foreground">
+          <span className="truncate font-mono">
             agents/{agent.id}/MEMORY.md
           </span>
         ) : null}
       </div>
-      <p className="text-xs text-muted-foreground">
-        Private to {agent.name}&apos;s seat and excluded from install-wide recall
-        search.
+      <p className="panel-note">
+        Private to {agent.name}&apos;s seat and excluded from install-wide
+        recall search.
       </p>
       <ErrorNotice error={botMemory.error ?? saveMemoryMutation.error} />
       {botMemory.isPending ? (
-        <p className="text-xs text-muted-foreground">Loading memory…</p>
+        <p className="panel-note">Loading memory…</p>
       ) : (
         <div className="flex flex-col gap-2">
           <Textarea
@@ -103,7 +104,7 @@ function BotMemoryEditor({ agent }: { agent: Agent }) {
           </div>
         </div>
       )}
-    </div>
+    </section>
   );
 }
 
@@ -124,9 +125,9 @@ export function BotProfilePanel({
     "contract" | "memory" | "activity" | "routines"
   >("contract");
   const [editingAgentId, setEditingAgentId] = useState<string | null>(null);
-  const [confirmDeleteAgentId, setConfirmDeleteAgentId] = useState<string | null>(
-    null,
-  );
+  const [confirmDeleteAgentId, setConfirmDeleteAgentId] = useState<
+    string | null
+  >(null);
   const client = useQueryClient();
   const navigate = useNavigate();
   const recentActivity = useQuery({
@@ -163,42 +164,37 @@ export function BotProfilePanel({
       className="min-h-0 flex-1 overflow-hidden"
       viewportProps={{ "aria-label": `${agent.name} details` }}
     >
-      <section className="dino-card" aria-label={`${agent.name} profile`}>
-        <div className="dino-card-head">
-          <AgentAvatar
-            id={agent.id}
-            name={agent.name}
-            avatar={agent.avatar}
-            mood={agent.mood}
-            pendingApprovalCount={agent.pendingApprovalCount}
-            lastCompletedAt={agent.lastCompletedAt}
-            size={56}
-          />
-          <div className="flex min-w-0 flex-col items-center gap-1.5">
-            <h2>{agent.name}</h2>
-            <div className="flex flex-wrap items-center justify-center gap-1.5">
-              <AgentMoodBadge mood={agent.mood} title={agent.activeTask} />
-              {agent.spaceOwner ? (
-                <Badge variant="outline">Space: {agent.spaceOwner}</Badge>
-              ) : null}
-            </div>
+      <div className="panel-stack">
+        <section className="dino-card" aria-label={`${agent.name} profile`}>
+          <span className="dino-card-avatar">
+            <AgentAvatar
+              id={agent.id}
+              name={agent.name}
+              avatar={agent.avatar}
+              mood={agent.mood}
+              pendingApprovalCount={agent.pendingApprovalCount}
+              lastCompletedAt={agent.lastCompletedAt}
+              size={56}
+            />
+          </span>
+          <h2>{agent.name}</h2>
+          <div className="flex flex-wrap items-center justify-center gap-1.5">
+            <AgentMoodBadge mood={agent.mood} title={agent.activeTask} />
+            {agent.spaceOwner ? (
+              <Badge variant="outline">Space: {agent.spaceOwner}</Badge>
+            ) : null}
           </div>
-        </div>
-        {agent.activeTask ? (
-          <p className="text-center text-xs text-muted-foreground">
-            {agent.activeTask}
-          </p>
-        ) : null}
-      </section>
+          {agent.activeTask ? (
+            <p className="text-sm text-muted-foreground">{agent.activeTask}</p>
+          ) : null}
+        </section>
 
-      <div className="mb-2.5">
         <BotModelSettings bot={agent} disabled={Boolean(agent.spaceOwner)} />
-      </div>
 
-      <div className="mb-2.5 flex justify-center">
         <ToggleGroup
           variant="segmented"
           size="sm"
+          className="self-center"
           value={[tab]}
           aria-label="Bot panel view"
           onValueChange={(values) => {
@@ -218,183 +214,170 @@ export function BotProfilePanel({
           <ToggleGroupItem value="activity">Activity</ToggleGroupItem>
           <ToggleGroupItem value="routines">Routines</ToggleGroupItem>
         </ToggleGroup>
-      </div>
 
-      {tab === "contract" ? (
-        <div className="bot-panel-meta">
-          {agent.pausedReason ? (
-            <Alert variant="default" appearance="boxed">
-              <AlertCircle />
-              <AlertDescription>
-                <div className="flex flex-col gap-2">
-                  <span>Paused: {agent.pausedReason}</span>
-                  <ErrorNotice error={resumeMutation.error} />
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={resumeMutation.isPending}
-                    onClick={() => resumeMutation.mutate(agent.id)}
-                  >
-                    {resumeMutation.isPending ? "Resuming…" : "Resume bot"}
-                  </Button>
+        {tab === "contract" ? (
+          <>
+            {agent.pausedReason ? (
+              <Alert variant="default" appearance="boxed">
+                <AlertCircle />
+                <AlertDescription>
+                  <div className="flex flex-col gap-2">
+                    <span>Paused: {agent.pausedReason}</span>
+                    <ErrorNotice error={resumeMutation.error} />
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={resumeMutation.isPending}
+                      onClick={() => resumeMutation.mutate(agent.id)}
+                    >
+                      {resumeMutation.isPending ? "Resuming…" : "Resume bot"}
+                    </Button>
+                  </div>
+                </AlertDescription>
+              </Alert>
+            ) : null}
+            <PanelSection title="Contract">
+              <dl className="panel-box">
+                {agent.rules ? (
+                  <PanelField label="Rules">
+                    <span className="whitespace-pre-wrap">{agent.rules}</span>
+                  </PanelField>
+                ) : null}
+                <PanelField label="Role">
+                  {agent.description || "Autonomous peer bot"}
+                </PanelField>
+                <PanelField label="Owns">
+                  {agent.owns || "Not specified"}
+                </PanelField>
+                <PanelField label="Won't do">
+                  {agent.antiJobs || "Not specified"}
+                </PanelField>
+                <PanelField label="Oversight & proof">
+                  {oversightLabel(agent.oversight)}
+                  {agent.proofRequirements
+                    ? ` · ${agent.proofRequirements}`
+                    : ""}
+                </PanelField>
+              </dl>
+            </PanelSection>
+            {(tools.length > 0 || tags.length > 0) && (
+              <PanelSection title="Tools & tags">
+                <div className="panel-box">
+                  <div className="panel-chips">
+                    {tools.map((tool) => (
+                      <Badge key={`tool-${tool}`} variant="secondary">
+                        {tool}
+                      </Badge>
+                    ))}
+                    {tags.map((tag) => (
+                      <Badge key={`tag-${tag}`} variant="outline">
+                        {tag}
+                      </Badge>
+                    ))}
+                  </div>
                 </div>
-              </AlertDescription>
-            </Alert>
-          ) : null}
+              </PanelSection>
+            )}
 
-          {agent.rules ? (
-            <div className="bot-panel-row">
-              <span className="bot-panel-label">Rules</span>
-              <p className="bot-panel-value whitespace-pre-wrap">
-                {agent.rules}
-              </p>
-            </div>
-          ) : null}
-          <div className="bot-panel-row">
-            <span className="bot-panel-label">Role</span>
-            <p className="bot-panel-value">
-              {agent.description || "Autonomous peer bot"}
-            </p>
-          </div>
-          <div className="bot-panel-row">
-            <span className="bot-panel-label">Owns</span>
-            <p className="bot-panel-value">{agent.owns || "Not specified"}</p>
-          </div>
-          <div className="bot-panel-row">
-            <span className="bot-panel-label">Won&apos;t do</span>
-            <p className="bot-panel-value">
-              {agent.antiJobs || "Not specified"}
-            </p>
-          </div>
-          <div className="bot-panel-row">
-            <span className="bot-panel-label">Oversight &amp; proof</span>
-            <p className="bot-panel-value">
-              {oversightLabel(agent.oversight)}
-              {agent.proofRequirements
-                ? ` · ${agent.proofRequirements}`
-                : ""}
-            </p>
-          </div>
-          {(tools.length > 0 || tags.length > 0) && (
-            <div className="bot-panel-row">
-              <span className="bot-panel-label">Tools &amp; tags</span>
-              <div className="mt-1 flex flex-wrap gap-1">
-                {tools.map((tool) => (
-                  <Badge key={`tool-${tool}`} variant="secondary">
-                    {tool}
-                  </Badge>
-                ))}
-                {tags.map((tag) => (
-                  <Badge key={`tag-${tag}`} variant="outline">
-                    {tag}
-                  </Badge>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {!agent.spaceOwner ? (
-            <>
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setEditingAgentId(agent.id)}
-                >
-                  Edit bot
-                </Button>
-                {!confirmDelete ? (
+            {!agent.spaceOwner ? (
+              <>
+                <div className="panel-actions">
                   <Button
                     type="button"
-                    variant="ghost"
+                    variant="outline"
                     size="sm"
-                    onClick={() => setConfirmDeleteAgentId(agent.id)}
+                    onClick={() => setEditingAgentId(agent.id)}
                   >
-                    Delete bot
+                    Edit bot
                   </Button>
-                ) : (
-                  <>
-                    <Button
-                      type="button"
-                      variant="destructive"
-                      size="sm"
-                      disabled={deleteMutation.isPending}
-                      onClick={() => deleteMutation.mutate(agent.id)}
-                    >
-                      {deleteMutation.isPending ? "Deleting…" : "Confirm delete"}
-                    </Button>
+                  {!confirmDelete ? (
                     <Button
                       type="button"
                       variant="ghost"
                       size="sm"
-                      disabled={deleteMutation.isPending}
-                      onClick={() => setConfirmDeleteAgentId(null)}
+                      onClick={() => setConfirmDeleteAgentId(agent.id)}
                     >
-                      Cancel
+                      Delete bot
                     </Button>
-                  </>
-                )}
-              </div>
-              <ErrorNotice error={deleteMutation.error} />
-            </>
-          ) : (
-            <p className="text-xs text-muted-foreground">
-              Managed by the {agent.spaceOwner} Space.
-            </p>
-          )}
-        </div>
-      ) : tab === "memory" ? (
-        <BotMemoryEditor key={agent.id} agent={agent} />
-      ) : tab === "activity" ? (
-        <div className="bot-panel-meta">
-          <div className="flex items-center justify-between">
-            <span className="bot-panel-label">Recent activity</span>
-            <Link
-              to={`/team-activity?agent=${encodeURIComponent(agent.id)}`}
-              className="text-xs underline text-muted-foreground hover:text-foreground"
-            >
-              Open daily log
-            </Link>
-          </div>
-          <ErrorNotice error={recentActivity.error} />
-          {recentActivity.isPending ? (
-            <p className="text-xs text-muted-foreground">Loading activity…</p>
-          ) : (recentActivity.data?.items ?? []).length === 0 ? (
-            <p className="text-xs text-muted-foreground">
-              No activity recorded for {agent.name} yet.
-            </p>
-          ) : (
-            <div className="flex flex-col gap-2">
-              {(recentActivity.data?.items ?? []).map((item) => (
-                <div
-                  key={item.id}
-                  className="rounded-md border border-border/70 p-2 text-xs"
-                >
-                  <div className="flex items-center justify-between gap-2 text-muted-foreground">
-                    <span className="truncate font-medium text-foreground">
-                      {item.from_agent} → {item.to_agent}
-                    </span>
-                    <Badge variant="outline">{item.kind ?? item.state}</Badge>
-                  </div>
-                  <p className="mt-1 line-clamp-3 text-muted-foreground">
-                    {item.content}
-                  </p>
+                  ) : (
+                    <>
+                      <Button
+                        type="button"
+                        variant="destructive"
+                        size="sm"
+                        disabled={deleteMutation.isPending}
+                        onClick={() => deleteMutation.mutate(agent.id)}
+                      >
+                        {deleteMutation.isPending
+                          ? "Deleting…"
+                          : "Confirm delete"}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        disabled={deleteMutation.isPending}
+                        onClick={() => setConfirmDeleteAgentId(null)}
+                      >
+                        Cancel
+                      </Button>
+                    </>
+                  )}
                 </div>
-              ))}
-            </div>
-          )}
-        </div>
-      ) : (
-        <div className="bot-panel-row">
+                <ErrorNotice error={deleteMutation.error} />
+              </>
+            ) : (
+              <p className="panel-note">
+                Managed by the {agent.spaceOwner} Space.
+              </p>
+            )}
+          </>
+        ) : tab === "memory" ? (
+          <BotMemoryEditor key={agent.id} agent={agent} />
+        ) : tab === "activity" ? (
+          <PanelSection
+            title="Recent activity"
+            summary={
+              <Link
+                to={`/team-activity?agent=${encodeURIComponent(agent.id)}`}
+                className="text-muted-foreground underline underline-offset-2 hover:text-foreground"
+              >
+                Open daily log
+              </Link>
+            }
+          >
+            <ErrorNotice error={recentActivity.error} />
+            {recentActivity.isPending ? (
+              <p className="panel-note">Loading activity…</p>
+            ) : (recentActivity.data?.items ?? []).length === 0 ? (
+              <p className="panel-note">
+                No activity recorded for {agent.name} yet.
+              </p>
+            ) : (
+              <ul className="panel-box">
+                {(recentActivity.data?.items ?? []).map((item) => (
+                  <li key={item.id} className="panel-field">
+                    <span className="flex min-w-0 items-center justify-between gap-2">
+                      <span className="truncate text-sm font-medium">
+                        {item.from_agent} → {item.to_agent}
+                      </span>
+                      <Badge variant="outline">{item.kind ?? item.state}</Badge>
+                    </span>
+                    <span className="line-clamp-3 text-sm text-muted-foreground">
+                      {item.content}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </PanelSection>
+        ) : (
           <AgentLoopsPanel agentId={agent.id} agents={[agent]} />
-        </div>
-      )}
+        )}
+      </div>
     </ScrollArea>
   ) : (
-    <div className="p-3 text-xs text-muted-foreground">
-      Loading bot details…
-    </div>
+    <p className="panel-note">Loading bot details…</p>
   );
 
   const editorModal =
@@ -415,6 +398,7 @@ export function BotProfilePanel({
             id="chat-runtime-status"
             showCloseButton={false}
             size="sm"
+            className="data-[size=sm]:w-[min(328px,calc(100vw-1rem))]"
           >
             <div className="flex h-full min-h-0 flex-col gap-2">
               <div className="flex items-center justify-between">

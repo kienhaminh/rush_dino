@@ -25,6 +25,11 @@ func renderPages() throws {
             try snapshot(root, appearance: scheme.appearance, size: pageSize,
                          to: output.appendingPathComponent("page-\(name)-\(scheme.name).png"))
         }
+        let pinsStore = AppStore()
+        pinsStore.launching = false
+        pinsStore.openBrain(.pins)
+        try snapshot(RootView(store: pinsStore).environment(\.colorScheme, scheme.colorScheme), appearance: scheme.appearance,
+                     size: pageSize, to: output.appendingPathComponent("page-brain-pins-\(scheme.name).png"))
         try snapshot(ControlsGallery().environment(\.colorScheme, scheme.colorScheme), appearance: scheme.appearance, size: nil,
                      to: output.appendingPathComponent("controls-\(scheme.name).png"))
         let menuStore = try seededStore()

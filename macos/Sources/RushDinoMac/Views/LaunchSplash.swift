@@ -11,9 +11,9 @@ struct LaunchSplash: View {
                 DinoProgress(value: 0, size: 112)
                 VStack(spacing: 8) {
                     Text("RushDino could not start")
-                        .font(.system(size: Theme.headline, weight: .semibold))
+                        .font(.ui(Theme.headline, .semibold))
                     Text(failure)
-                        .font(.system(size: Theme.secondary))
+                        .font(.ui(Theme.secondary))
                         .foregroundStyle(Theme.textMuted)
                         .multilineTextAlignment(.center)
                         .textSelection(.enabled)
@@ -27,7 +27,7 @@ struct LaunchSplash: View {
                     DinoProgress(value: store.bootStep.progress(after: elapsed), size: 112)
                 }
                 Text(store.bootStep.label)
-                    .font(.system(size: Theme.secondary))
+                    .font(.ui(Theme.secondary))
                     .foregroundStyle(Theme.textMuted)
             }
         }

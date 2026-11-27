@@ -73,7 +73,7 @@ function CommandInput({
   return (
     <div
       data-slot="command-input-wrapper"
-      className="border-b border-border in-data-[variant=embedded]:border-0"
+      className="border-b border-hair in-data-[variant=embedded]:border-0"
     >
       <InputGroup className="h-13! rounded-none! bg-transparent shadow-none! *:data-[slot=input-group-addon]:pr-1 *:data-[slot=input-group-addon]:pl-4.5!">
         <CommandPrimitive.Input
@@ -180,7 +180,7 @@ function CommandSeparator({
   return (
     <CommandPrimitive.Separator
       data-slot="command-separator"
-      className={cn("mx-1 my-1.5 h-px bg-border", className)}
+      className={cn("mx-1 my-1.5 h-px bg-hair", className)}
       {...props}
     />
   );
@@ -201,7 +201,7 @@ function CommandItem({
       {...props}
     >
       {children}
-      <CheckIcon className="ml-auto opacity-0 group-has-data-[slot=command-shortcut]/command-item:hidden group-data-[checked=true]/command-item:opacity-100" />
+      <CheckIcon className="ml-auto hidden group-data-[checked=true]/command-item:block group-has-data-[slot=command-shortcut]/command-item:hidden" />
     </CommandPrimitive.Item>
   );
 }

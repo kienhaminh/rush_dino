@@ -135,14 +135,6 @@ public final class APIClient: Sendable {
         return try JSONDecoder().decode(BrainMemoryFile.self, from: data)
     }
 
-    public func createTodayBrainNote() async throws -> BrainMemoryFile {
-        let date = ServerDate.utcDay(Date())
-        let path = "/api/system/soul-memory/daily/\(date)"
-        let body = try JSONEncoder().encode(BrainFileRequest(filename: nil, content: ""))
-        let data = try await request("PUT", path, body: body)
-        return try JSONDecoder().decode(BrainMemoryFile.self, from: data)
-    }
-
     public func resumeAgent(_ id: String) async throws -> AgentSummary {
         let data = try await request("POST", "/api/agents/\(Self.pathSegment(id))/resume", body: nil)
         return try JSONDecoder().decode(AgentSummary.self, from: data)

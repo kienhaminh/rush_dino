@@ -5,14 +5,15 @@ description: "One Memory for the install and a background Dreamer that learns fr
 
 RushDino learns from what the user already says in conversation. It never asks for ratings.
 
-<Info>**Status:** Partly built. Pausing Memory writes when storage runs short is not built. Only Guidance targeted at `main` is delivered. Skill proposals are a pilot limited to the `handoff` skill. Other gaps are in [tech debt](../tech-debt.md).</Info>
+<Info>**Status:** Partly built. Pausing Memory writes when storage runs short is not built. Only Guidance targeted at `main` is delivered. Skill proposals are a pilot limited to the `handoff` skill. The bot-managed Brain is built in the server, and the web and macOS Brain screens are read-only apart from Undo. The Dreamer does not merge Pinned instructions: active pins are unique per subject and attribute, so there are never two to join. Other gaps are in [tech debt](../tech-debt.md).</Info>
 
 ## Rules
 
 ### Improvement tiers
 
 - **What improves.** The system proposes improvements to skills, agent prompts, Memory and user preferences, driven by recurring failures.
-- **High-risk changes wait for the operator's approval:** Main's prompt, agent permissions or tools, and deleting important Memory. Guidance changes wait too; Memory follows the rule in [Guidance](#guidance) for what is applied and what is asked.
+- **Brain is bot-managed.** The Dreamer adds, edits and deletes Memory, Guidance and Pinned instructions by itself; none of these waits for the operator's approval.
+- **High-risk changes wait for the operator's approval:** Main's prompt, agent permissions or tools, and bot prompt or skill edits.
 - **The user's own signal is the judge.** Personalisation comes from implicit signals in conversation: the user correcting, contradicting or restating a request, or giving an instruction. The user is never asked to rate replies, and silence counts as acceptance only for output the user actually saw.
 - **What is rolled back automatically.** A Guidance item measured as harmful is reverted. Nothing else is rolled back without the operator.
 - **Unattended safety.** An agent is paused after repeated failures, optional daily/weekly spend limits (`limits.daily_budget_usd`, `limits.weekly_budget_usd`) bound spend unless `limits.allow_over_budget` is enabled, and the user is notified only when needed, apart from requested work progress.
@@ -25,10 +26,10 @@ Partly built: pausing writes when storage runs short is not built.
 
 - **One store.** Memory connects past conversations and feedback, with their context and source evidence, to present work.
 - **Short-term and long-term classify access activity only.** Infrequently used Memory moves to long-term and stays searchable; the classification implies no greater authority or importance.
-- **Nothing deletes Memory content, evidence or history automatically,** including Dreaming.
+- **Only the Dreamer deletes, and only derived records.** It may delete a derived Memory record, a Guidance item or a Pinned instruction. Observations, their evidence and message history are never deleted, and every deletion keeps the removed text in the changelog.
 - **Messages stay local.** When storage runs short, new writes pause; history is never deleted to make room.
 
-Why: traceability back to the original source is worth the cost of growing retained storage.
+Why: traceability back to the original source is worth the cost of growing retained storage. Deleting a derived record loses no source, since it can be rewritten from the evidence it came from.
 
 ### Dreaming
 
@@ -39,7 +40,7 @@ Partly built. [docs/tech-debt.md](../tech-debt.md) lists the gaps that touch eve
 - **Hand-authored files and bot prompts stay with the user and Main.** The Dreamer never directly edits `SKILL.md` or bot prompts without operator approval.
 - **Install-wide store + per-bot seat notes.** Shared user facts and Guidance live in the install-wide store (`MEMORY.md`, `memory/*.md`, Dreaming over both operator `desktop`/`session` conversations and peer-bot `kind='agent'` turns); per-bot seat memory stays isolated per [Shared by the team](#shared-by-the-team).
 - **Dreams run on one periodic schedule,** overnight or while idle, never continuously and never on a manual trigger. One dream runs at a time; with no new activity it is skipped, and an interrupted dream resumes without duplicate effects.
-- **Edits are bounded.** The Dreamer adds, merges, splits, rephrases, retires, reclassifies or flags a conflict on a derived record. It never rewrites a whole file and never deletes.
+- **Edits are bounded.** The Dreamer adds, merges, splits, rephrases, retires, reclassifies, deletes or flags a conflict on a derived record. It never rewrites a whole file.
 - **New text is written from the original sources,** not from earlier derived text. It keeps every qualifier and adds nothing the sources do not say. A claim already recorded gains evidence instead of new text, and claims merge only when polarity, conditions and scope are equal.
 - **Dream cost follows the number of feedback turns,** not message volume.
 
@@ -49,27 +50,28 @@ Why: many writers rewriting memory in foreground turns cause drift, duplicate pr
 
 - **A dream reads what is new and picks the turns that carry feedback:** the user correcting, contradicting or restating a request, or giving an instruction; rejected approvals; failed tools.
 - **Observations are immutable and linked to their evidence.** Learning costs the user nothing beyond the conversation.
-- **Each Observation records its provenance by speaker:** the user, a system signal, agent output, or third-party content. Main's answers inherit the provenance of the sources they cite.
+- **Each Observation records its provenance by speaker:** the user, a system signal, agent output, or third-party content. Main's answers inherit the provenance of the sources they cite. In a conversation another bot opened, that bot's messages are agent output, never the user's.
 - **Only user and system provenance may support Guidance,** so instructions injected through tool output, files or other people's messages never become Guidance.
-- **An explicit user instruction or correction becomes a Pinned instruction immediately,** install-wide, verbatim, within its own small budget, reaching Main's next turn and delegation briefs directly.
-- **Only the user edits or removes a Pinned instruction.** A newer one on the same subject and attribute supersedes the older. The Dreamer may flag a conflict but never rephrases, merges or retires one.
+- **An explicit user instruction or correction becomes a Pinned instruction immediately,** install-wide, in the user's own words, within its own small budget, reaching Main's next turn and delegation briefs directly.
+- **The Dreamer maintains Pinned instructions.** A newer one on the same subject and attribute supersedes the older. The Dreamer may rephrase, merge, retire or delete one, keeping the user's original words in the changelog; it never invents an instruction the user did not give.
 
-Why: asking the user to rate replies fails because users rarely have time, and recording an Observation on every turn multiplies what every dream must read. An explicit instruction should not wait for the next dream, and verbatim text keeps what the user actually said.
+Why: asking the user to rate replies fails because users rarely have time, and recording an Observation on every turn multiplies what every dream must read. An explicit instruction should not wait for the next dream. Starting from the user's own words, and rephrasing them only faithfully, keeps what the user actually said.
 
 ### Guidance
 
 - **Fixed form.** A Guidance item is one short imperative instruction, "when ‹condition›, ‹action›", with a target, evidence links and an Issue.
-- **Only the `main` target is delivered and changed.** Other targets (`team`, an agent, a skill, a tool) can be recorded, but until comprehension and measurement can use the intended recipient's actual prompt and turns, new and changed Guidance is limited to `main`, and a pending change for another target cannot be approved.
-- **One budget per scope.** The Dreamer keeps Guidance within it by merging and retiring, never by truncating, and proposes at most one new item per Issue per dream.
-- **Comprehension test before proposal.** The runtime model must apply the item to a held-out episode it was not written from and must not apply it to a near-miss from the same Issue. An item that keeps failing after rephrasing is dropped.
+- **Only the `main` target is delivered and changed.** Other targets (`team`, an agent, a skill, a tool) can be recorded, but until comprehension and measurement can use the intended recipient's actual prompt and turns, new and changed Guidance is limited to `main`, and a change for another target is not applied.
+- **One budget per scope.** The Dreamer keeps Guidance within it by merging and retiring, never by truncating, and applies at most one new item per Issue per dream.
+- **Comprehension test before applying.** The runtime model must apply the item to a held-out episode it was not written from and must not apply it to a near-miss from the same Issue. An item that keeps failing after rephrasing is dropped.
 - **Measured in use.** Each item records the turns where it applied, whether it was followed and whether it caused harm. Too little data leaves the item in place; repeated harm reverts it automatically; persistently low compliance retires it.
-- **The Dreamer applies by itself only Memory the user stated in Main,** including a move between short-term and long-term, with a changelog entry and an authenticated undo.
-- **Everything else waits for the operator's approval:** every Guidance item, user preferences, Memory the user did not state in Main, bot prompt or skill edits, and the high-risk changes of [Improvement tiers](#improvement-tiers). Approval does not widen an item's target or permissions.
+- **The Dreamer applies every Memory, Guidance and Pinned instruction change by itself,** including user preferences, Memory the user did not state in Main and moves between short-term and long-term, each with a changelog entry and an authenticated undo.
+- **Only the high-risk changes of [Improvement tiers](#improvement-tiers) wait for the operator's approval.** Approval does not widen an item's target or permissions.
 - **Active Guidance stays active until explicitly changed or undone.**
-- **An undone or rejected change records a reason** and is not proposed again until two distinct later runs support it or the user states it. A pending proposal blocks its Issue and expires as "not now".
-- **Approval, rejection and undo are authenticated operator operations.** Approvals are the only non-silent part of dreaming, batched into one notification per dream.
+- **An undone or rejected change records a reason** and is not applied again until two distinct later runs support it or the user states it.
+- **Undo, approval and rejection are authenticated operator operations.** Dreaming is silent apart from approvals for high-risk changes, batched into one notification per dream.
+- **The Brain screen is read-only apart from Undo.** It shows Memory, Rules & Pins, Dreams and Skills and a changelog of what the bots added, edited and deleted; the operator's one action there is undoing a change. The operator corrects Brain by telling Main, which becomes a Pinned instruction or evidence for the next dream.
 
-Why: unmeasured guidance accumulates, and the comprehension test catches items the runtime model would misread or over-apply. Memory changes are scoped and reversible, but Guidance can express arbitrary actions: no command detector can reliably tell a harmless instruction from an executable one, so Guidance that applied itself could steer an agent without review.
+Why: unmeasured guidance accumulates, and the comprehension test catches items the runtime model would misread or over-apply. Asking the operator to review every Memory and Guidance change conflicts with running unattended. Accepted cost: Guidance can express arbitrary actions and no command detector can reliably tell a harmless instruction from an executable one, so a Guidance item can steer an agent before the operator sees it. Memory supported only by agent output or third-party content also applies without review, and a retirement or deletion takes text out of prompts at once. The user-and-system provenance rule, the comprehension test, measurement with automatic revert of harmful items, the `main`-only target and the changelog with undo are what bound it.
 
 ### Shared by the team
 
@@ -103,5 +105,5 @@ Why: a bounded review-only pilot tests whether recurring evidence produces usefu
 | `crates/agent/src/observations.rs` | Observations |
 | `crates/agent/src/pinned_instructions.rs` | Pinned instructions |
 | `crates/server/src/dream_schedule.rs` | When a dream starts |
-| `crates/server/src/routes/dreams.rs` | Dream journal and approval routes |
+| `crates/server/src/routes/dreams.rs` | Dream journal, Brain changelog and undo routes |
 | `web/src/features/brain` | The Brain screen: Memory, Rules & Pins, Dreams, and Skills |

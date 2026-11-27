@@ -60,7 +60,7 @@ export function AttentionDialog({
   return (
     <Modal title="Attention" onClose={onClose}>
       <div className="flex flex-col gap-3">
-        <p className="text-xs text-muted-foreground">
+        <p className="text-sm text-muted-foreground">
           Pending approvals, paused bots, active team blockers, failed routines,
           and spend budget alerts across your workspace.
         </p>
@@ -80,12 +80,12 @@ export function AttentionDialog({
         ) : null}
 
         {budget && (budget.dailyLimitUsd || budget.weeklyLimitUsd) ? (
-          <div className="rounded-md border border-border/70 p-2.5 text-xs">
+          <div className="rounded-xl bg-item px-4 py-3 text-sm">
             <div className="flex items-center justify-between font-medium">
               <span>Spend caps</span>
               <Link
                 to="/settings"
-                className="underline text-muted-foreground hover:text-foreground"
+                className="text-muted-foreground underline underline-offset-2 hover:text-foreground"
                 onClick={() => {
                   onNavigate();
                   onClose();
@@ -114,18 +114,18 @@ export function AttentionDialog({
         <ErrorNotice error={error ?? resumeMutation.error} />
 
         {isPending && !data ? (
-          <p className="text-xs text-muted-foreground">Loading inbox…</p>
+          <p className="text-sm text-muted-foreground">Loading inbox…</p>
         ) : items.length === 0 ? (
-          <div className="flex items-center gap-2 rounded-md border border-border/70 p-3 text-xs text-muted-foreground">
-            <CheckCircle2 className="size-4 text-muted-foreground" />
-            <span>All clear — nothing needs your attention right now.</span>
+          <div className="flex items-center gap-2 rounded-xl bg-item px-4 py-3 text-sm text-muted-foreground">
+            <CheckCircle2 className="size-4 text-icon" />
+            <span>Nothing needs your decision.</span>
           </div>
         ) : (
-          <div className="flex flex-col gap-2">
+          <ul className="flex flex-col rounded-xl bg-item p-1">
             {items.map((item) => (
-              <div
+              <li
                 key={item.id}
-                className="flex flex-col gap-1.5 rounded-md border border-border/70 p-2.5 text-xs"
+                className="flex flex-col gap-1 rounded-lg px-3 py-2 text-sm"
               >
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex min-w-0 items-center gap-1.5 font-medium">
@@ -162,7 +162,7 @@ export function AttentionDialog({
                           ? "/chat"
                           : `/sessions/${encodeURIComponent(item.conversationId)}`
                       }
-                      className="underline text-muted-foreground hover:text-foreground"
+                      className="text-muted-foreground underline underline-offset-2 hover:text-foreground"
                       onClick={() => {
                         onNavigate();
                         onClose();
@@ -177,7 +177,7 @@ export function AttentionDialog({
                           ? "/chat"
                           : `/chat/${encodeURIComponent(item.agentId)}`
                       }
-                      className="underline text-muted-foreground hover:text-foreground"
+                      className="text-muted-foreground underline underline-offset-2 hover:text-foreground"
                       onClick={() => {
                         onNavigate();
                         onClose();
@@ -188,7 +188,7 @@ export function AttentionDialog({
                   ) : item.kind === "budget_alert" ? (
                     <Link
                       to="/settings"
-                      className="underline text-muted-foreground hover:text-foreground"
+                      className="text-muted-foreground underline underline-offset-2 hover:text-foreground"
                       onClick={() => {
                         onNavigate();
                         onClose();
@@ -198,9 +198,9 @@ export function AttentionDialog({
                     </Link>
                   ) : null}
                 </div>
-              </div>
+              </li>
             ))}
-          </div>
+          </ul>
         )}
       </div>
     </Modal>

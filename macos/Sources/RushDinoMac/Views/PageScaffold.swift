@@ -10,19 +10,25 @@ extension RootView {
 /// global banners, then the content.
 struct PageScaffold<Leading: View, Content: View>: View {
     @Bindable var store: AppStore
-    let symbol: String
     let title: String
     var subtitle: String?
     /// The subtitle names the thing on the page (a teammate) rather than describing it.
     var subtitleIsName = false
     var showsStatus = true
     var showsBreadcrumb = true
+    /// A hairline under the header; chat floats its transcript under a bare header instead.
+    var showsDivider = true
+    /// Chat names its bot in a chip at the header's centre instead of a leading title.
+    var centersTitle = false
     @ViewBuilder var leading: Leading
     @ViewBuilder var content: Content
 
     var body: some View {
         VStack(spacing: 0) {
             header
+                .overlay(alignment: .bottom) {
+                    if showsDivider { Rectangle().fill(Theme.hair).frame(height: 1) }
+                }
                 .zIndex(1)
             if let error = store.error {
                 ErrorBanner(message: error) { store.dismissError() }
@@ -36,8 +42,15 @@ struct PageScaffold<Leading: View, Content: View>: View {
 
     private var header: some View {
         HStack(spacing: 8) {
-            if showsBreadcrumb {
-                Breadcrumb(symbol: symbol, title: title, subtitle: subtitle, subtitleIsName: subtitleIsName)
+            if store.sideList != nil && !store.sidebarVisible {
+                TitleBarHosted(content: HStack(spacing: 2) {
+                    SidebarToggle(store: store)
+                    if store.sideList == .home { SearchToggle(store: store) }
+                })
+                .fixedSize()
+            }
+            if showsBreadcrumb && !centersTitle {
+                Breadcrumb(title: title, subtitle: subtitle, subtitleIsName: subtitleIsName)
             }
             leading
             Spacer(minLength: 12)
@@ -46,42 +59,53 @@ struct PageScaffold<Leading: View, Content: View>: View {
                     .fixedSize()
             }
         }
-        .padding(.leading, store.sidebarVisible ? 20 : RootView.collapsedTitleInset)
-        .padding(.trailing, 14)
+        .padding(.leading, 20)
+        .padding(.trailing, 12)
         .frame(height: RootView.headerHeight)
+        .overlay {
+            if centersTitle {
+                HStack(spacing: 8) {
+                    MascotAvatar(size: 18, animated: false).frame(width: 18, height: 18)
+                    Text(title).font(.ui(Theme.body, .medium))
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 30)
+                .background(Theme.item, in: RoundedRectangle(cornerRadius: Theme.Radius.md))
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isHeader)
+            }
+        }
     }
 }
 
 extension PageScaffold where Leading == EmptyView {
     init(
-        store: AppStore, symbol: String, title: String, subtitle: String? = nil, subtitleIsName: Bool = false,
-        showsStatus: Bool = true, showsBreadcrumb: Bool = true, @ViewBuilder content: () -> Content
+        store: AppStore, title: String, subtitle: String? = nil, subtitleIsName: Bool = false,
+        showsStatus: Bool = true, showsBreadcrumb: Bool = true, showsDivider: Bool = true, centersTitle: Bool = false,
+        @ViewBuilder content: () -> Content
     ) {
         self.init(
-            store: store, symbol: symbol, title: title, subtitle: subtitle, subtitleIsName: subtitleIsName,
-            showsStatus: showsStatus, showsBreadcrumb: showsBreadcrumb, leading: { EmptyView() }, content: content
+            store: store, title: title, subtitle: subtitle, subtitleIsName: subtitleIsName,
+            showsStatus: showsStatus, showsBreadcrumb: showsBreadcrumb, showsDivider: showsDivider, centersTitle: centersTitle,
+            leading: { EmptyView() }, content: content
         )
     }
 }
 
 struct Breadcrumb: View {
-    let symbol: String
     let title: String
     var subtitle: String?
     var subtitleIsName = false
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: symbol)
-                .font(.system(size: 13))
-                .foregroundStyle(Theme.icon)
             Text(title)
-                .font(.system(size: Theme.secondary, weight: .semibold))
+                .font(.ui(Theme.headline, .medium))
                 .lineLimit(1)
             if let subtitle {
                 Text("/").foregroundStyle(Theme.textSubtle)
                 Text(subtitle)
-                    .font(.system(size: Theme.secondary, weight: subtitleIsName ? .semibold : .regular))
+                    .font(.ui(Theme.headline, subtitleIsName ? .medium : .regular))
                     .foregroundStyle(subtitleIsName ? Theme.text : Theme.textSubtle)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -100,20 +124,5 @@ struct HeaderStatus: View {
             BackgroundWorkToggle(store: store)
             if store.showsChat { DinoPanelToggle(store: store) }
         }
-    }
-}
-
-/// Pill-shaped status control used in page headers.
-struct HeaderChip<Label: View>: View {
-    @ViewBuilder var label: Label
-
-    var body: some View {
-        label
-            .font(.system(size: 12, weight: .medium))
-            .foregroundStyle(Theme.textMuted)
-            .padding(.horizontal, 10)
-            .frame(height: RootView.headerControlHeight)
-            .overlay(Capsule().strokeBorder(Theme.border))
-            .contentShape(Capsule())
     }
 }

@@ -86,19 +86,21 @@ fn an_assigned_temperament_never_changes_and_bad_lines_are_rejected() {
 // off the chat model.
 
 #[tokio::test]
-async fn assignments_persist_selected_tier_and_reject_invalid_tiers() {
+async fn assignments_run_on_the_teammates_configured_tier() {
     let dir = tempfile::tempdir().unwrap();
     let manager = AgentManager::new(dir.path().to_owned());
-    persist_teammate(&manager, persist_input("scout", "Finds sources")).unwrap();
     let pool = std::sync::Arc::new(sqlx::SqlitePool::connect(":memory:").await.unwrap());
     rushdino_common::db::run_migrations(&pool).await.unwrap();
     let messages = AgentMessageStore::new(pool.clone());
     let conversations = ConversationManager::new(pool);
-    for (requested, expected) in [
-        (None, "fast"),
-        (Some("balanced"), "balanced"),
-        (Some("deep"), "deep"),
+    for (configured, expected) in [
+        (None, None),
+        (Some("balanced"), Some("balanced")),
+        (Some("deep"), Some("deep")),
     ] {
+        let mut input = persist_input("scout", "Finds sources");
+        input.model_tier = configured.map(str::to_owned);
+        persist_teammate(&manager, input).unwrap();
         let record = assign_work(
             &manager,
             &messages,
@@ -106,7 +108,6 @@ async fn assignments_persist_selected_tier_and_reject_invalid_tiers() {
             AssignWorkInput {
                 agent_id: "scout".into(),
                 message: "task".into(),
-                model_tier: requested.map(str::to_owned),
             },
             "test-profile",
             "test-model",
@@ -121,25 +122,10 @@ async fn assignments_persist_selected_tier_and_reject_invalid_tiers() {
                 .unwrap()
                 .assignment_tier
                 .as_deref(),
-            Some(expected)
+            expected,
+            "{configured:?}"
         );
     }
-    let before = messages.list_all(100).await.unwrap().len();
-    assert!(assign_work(
-        &manager,
-        &messages,
-        &conversations,
-        AssignWorkInput {
-            agent_id: "scout".into(),
-            message: "task".into(),
-            model_tier: Some("unknown".into()),
-        },
-        "test-profile",
-        "test-model",
-    )
-    .await
-    .is_err());
-    assert_eq!(messages.list_all(100).await.unwrap().len(), before);
 }
 
 #[test]

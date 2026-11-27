@@ -57,11 +57,6 @@ impl Tool for MessageAgentTool {
                     "enum": VALID_MESSAGE_KINDS,
                     "description": "Message intent: request (default), handoff, question, deliverable, review_request, or blocker"
                 },
-                "model_tier": {
-                    "type": "string",
-                    "enum": ["fast", "balanced", "deep"],
-                    "description": "Main-only capability tier for this message: fast (default), balanced, or deep"
-                },
                 "expected_proof": {
                     "type": "string",
                     "description": "Concrete proof of work the recipient must include before reporting done"
@@ -119,10 +114,6 @@ impl Tool for MessageAgentTool {
                 to,
                 content,
                 kind: args.get("kind").and_then(Value::as_str).map(str::to_owned),
-                model_tier: args
-                    .get("model_tier")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned),
                 expected_proof: args
                     .get("expected_proof")
                     .and_then(Value::as_str)

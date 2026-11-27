@@ -4,7 +4,7 @@ import SwiftUI
 
 private let brainSize = NSSize(width: 940, height: 720)
 
-/// Brain with pinned memory files, dark and light, to `output`.
+/// Brain's read-only Memory tab with pinned memory files, dark and light, to `output`.
 @MainActor
 func renderBrainScenes(_ output: URL) throws {
     let memory = try BrainFixtures.brainMemory()
@@ -12,12 +12,9 @@ func renderBrainScenes(_ output: URL) throws {
     store.launching = false
     store.booted = true
     store.selection = .workspace(.brain)
-    if let note = memory.dailyFiles.first {
-        store.brainDrafts[note.path] = note.content + "\n- Ask to confirm the rollback scope."
-    }
     let scenes: [(String, BrainPreview)] = [
-        ("brain-memory", BrainPreview(memory: memory, selectedPath: memory.memory.path)),
-        ("brain-memory-draft", BrainPreview(memory: memory, selectedPath: memory.dailyFiles.first?.path)),
+        ("brain-memory", BrainPreview(memory: memory, selectedPath: memory.memory.path, changes: BrainFixtures.changes)),
+        ("brain-memory-daily", BrainPreview(memory: memory, selectedPath: memory.dailyFiles.first?.path)),
     ]
     let schemes: [(name: String, scheme: ColorScheme, appearance: NSAppearance.Name)] = [
         ("dark", .dark, .darkAqua), ("light", .light, .aqua),
@@ -40,6 +37,15 @@ func renderBrainScenes(_ output: URL) throws {
 
 /// Pinned memory files for the seeded renders.
 private enum BrainFixtures {
+    static let changes = [
+        BrainChange(id: "c1", at: "2026-05-12T16:42:00Z", actor: "main", kind: "pin", action: "added",
+                    text: "Always target PRs at dev, never straight into main."),
+        BrainChange(id: "c2", at: "2026-05-12T11:05:00Z", actor: "dreamer", kind: "memory", action: "edited",
+                    text: "Check du -sh target/ before a Rust build; prune first when it is over 10G.", undoable: true),
+        BrainChange(id: "c3", at: "2026-05-12T03:10:00Z", actor: "dreamer", kind: "memory", action: "deleted",
+                    text: "Tests run with npm test in web/."),
+    ]
+
     static func brainMemory() throws -> BrainMemoryState {
         func file(_ name: String, _ updated: String, _ content: String) -> String {
             let escaped = content.replacingOccurrences(of: "\n", with: "\\n")

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Text field on a surface with a hairline outline, ringed in accent while it has focus.
+/// Text field on the canvas inside a hairline ring, ringed in accent with a soft halo while it has focus.
 struct FieldStyle: TextFieldStyle {
     func _body(configuration: TextField<Self._Label>) -> some View {
         Field { configuration.textFieldStyle(.plain) }
@@ -17,12 +17,12 @@ private struct Field<Content: View>: View {
         let metrics = ControlMetrics(controlSize)
         content
             .focused($focused)
-            .font(.system(size: metrics.font))
+            .font(.ui(metrics.font))
             .foregroundStyle(Theme.text, Theme.textSubtle)
             .padding(.horizontal, 10)
             .padding(.vertical, 4)
             .frame(minHeight: metrics.height)
-            .fieldBox(focused: focused, radius: metrics.radius)
+            .fieldBox(focused: focused)
     }
 }
 
@@ -39,15 +39,20 @@ private struct FieldBox: ViewModifier {
 
     @Environment(\.controlPreview) private var preview
     @Environment(\.isEnabled) private var isEnabled
+    @State private var hovering = false
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius)
         let ringed = focused || preview == .focused
         content
-            .background(Theme.surface, in: shape)
-            .overlay {
-                shape.strokeBorder(ringed ? Theme.accent.opacity(0.65) : Theme.borderStrong, lineWidth: ringed ? 1.5 : 1)
+            .background(Theme.canvas, in: shape)
+            .overlay { shape.strokeBorder(ringed ? Theme.accent : hovering ? Theme.borderStrong : Theme.hair2) }
+            .background {
+                if ringed {
+                    RoundedRectangle(cornerRadius: radius + 3).fill(Theme.accent.opacity(0.22)).padding(-3)
+                }
             }
+            .onHover { hovering = $0 }
             .opacity(isEnabled ? 1 : 0.6)
     }
 }

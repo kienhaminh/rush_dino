@@ -246,7 +246,6 @@ impl crate::engine::AgentEngine {
                 provider_name: metadata.provider_name,
                 model: metadata.model,
                 thinking_level_override: metadata.thinking_level,
-                model_selection: None,
                 permission_policy: crate::caller::PermissionPolicy::Standard,
                 permission_task: metadata.permission_task,
                 permission_verified: metadata.permission_verified,
@@ -273,7 +272,6 @@ impl crate::engine::AgentEngine {
             model: Some(choice.model),
             profile_id: choice.profile_id,
             thinking_level: None,
-            model_routing: None,
             selected_skills: Vec::new(),
             permission_policy: Default::default(),
             permission_task: None,
@@ -575,24 +573,7 @@ impl crate::engine::AgentEngine {
             .clone()
             .unwrap_or_else(|| provider.model().to_owned());
         let model = selected_model;
-        let mut thinking_level_override = overrides.thinking_level;
-        let model_selection = overrides.model_routing.filter(|_| {
-            matches!(origin, AdmissionOrigin::DirectOperator)
-                && conversation.parent_id.is_none()
-                && matches!(conversation.source.as_str(), "desktop" | "session")
-                && caller::agent_turn(user_input).is_none()
-        }).map(|mut policy| {
-            policy.redact(&self.tracer);
-            let effort = match thinking_level_override.clone().unwrap_or_else(|| self.effective_thinking_level()) {
-                rushdino_providers::types::ThinkingLevel::Adaptive => rushdino_providers::types::ThinkingLevel::Medium,
-                effort => effort,
-            };
-            thinking_level_override = Some(effort.clone());
-            crate::model_routing::Selection {
-                policy,
-                baseline: crate::model_routing::ModelEffort { model: model.clone(), effort },
-            }
-        });
+        let thinking_level_override = overrides.thinking_level;
         let source: Option<String> = if background {
             Some("ui_action".into())
         } else if overrides.recovery_attempt > 0 {
@@ -647,13 +628,6 @@ impl crate::engine::AgentEngine {
             },
         )
         .await?;
-        if let Some(selection) = &model_selection {
-            sqlx::query("INSERT INTO run_model_selections (run_id, snapshot_json) VALUES (?, ?)")
-                .bind(&run_id)
-                .bind(serde_json::json!(selection).to_string())
-                .execute(&mut *tx)
-                .await?;
-        }
         if let Some(reference) = reference {
             sqlx::query("UPDATE runtime_runs SET review_reference_json = ? WHERE id = ?")
                 .bind(reference.to_string())
@@ -674,7 +648,6 @@ impl crate::engine::AgentEngine {
                 provider_name,
                 model,
                 thinking_level_override,
-                model_selection,
                 permission_policy: overrides.permission_policy,
                 permission_task: overrides.permission_task,
                 permission_verified,
@@ -821,7 +794,6 @@ impl crate::engine::AgentEngine {
                 job.permission_verified,
                 job.mission_id.clone(),
                 job.oversight,
-                job.model_selection.as_ref(),
                 true,
                 persist_user_message,
             ))
@@ -1092,23 +1064,9 @@ impl crate::engine::AgentEngine {
         permission_verified: bool,
         mission_id: Option<String>,
         oversight_override: Option<crate::agent_manager::OversightLevel>,
-        model_selection: Option<&crate::model_routing::Selection>,
         recoverable: bool,
         persist_user_message: bool,
     ) -> Result<ChatResponse> {
-        let selected = if let Some(selection) = model_selection {
-            Some(
-                self.select_run_model(run_id, conversation_id, user_input, selection)
-                    .await?,
-            )
-        } else {
-            None
-        };
-        let model = selected.as_ref().map_or(model, |plan| plan.model.as_str());
-        let thinking_level_override = selected
-            .as_ref()
-            .map(|plan| plan.effort.clone())
-            .or(thinking_level_override);
         let setup = Stage::new("prepare", "setup");
         let provider = provider_override.unwrap_or_else(|| self.provider.clone());
         let identity = crate::tracing::ModelIdentity {
@@ -1179,7 +1137,6 @@ impl crate::engine::AgentEngine {
                         user_input,
                         provider_name,
                         model,
-                        model_selection.is_some(),
                         &selected_skills,
                         persist_user_message,
                     )
@@ -1367,7 +1324,6 @@ impl crate::engine::AgentEngine {
         user_input: &str,
         provider_name: &str,
         model: &str,
-        preserve_context: bool,
         selected_skills: &[crate::skill_manager::LoadedSkill],
         persist_user_message: bool,
     ) -> Result<PreparedTurn> {
@@ -1377,7 +1333,7 @@ impl crate::engine::AgentEngine {
             .context_messages_with_policy(
                 conversation_id,
                 &format!("{provider_name}/{model}"),
-                preserve_context,
+                false,
             )
             .await?;
         let steering_ids: Vec<String> =
@@ -1401,7 +1357,7 @@ impl crate::engine::AgentEngine {
             .build_conversation_system_prompt(
                 conversation_id,
                 selected_skills,
-                background.clone(),
+                background,
                 source.as_deref(),
             )
             .await?;

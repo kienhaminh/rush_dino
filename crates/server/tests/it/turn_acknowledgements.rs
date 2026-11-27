@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use serde_json::json;
 
-use crate::support::tool_llm::ToolHarness;
+use crate::support::tool_llm::{strip_sent_header, ToolHarness};
 
 const ACK: &str = "Để mình xem danh sách spec nhé.";
 
@@ -226,6 +226,7 @@ async fn steering_is_durable_ordered_and_idempotent_in_the_active_run() {
             .iter()
             .filter(|message| message["role"] == "user")
             .filter_map(|message| message["content"].as_str())
+            .map(strip_sent_header)
             .filter(|text| text.starts_with("steering-"))
             .collect();
         Some(users.join(" / "))

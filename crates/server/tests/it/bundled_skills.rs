@@ -224,7 +224,8 @@ async fn bundled_skills_install_and_survive_restarts() {
             .cloned()
             .unwrap()
     };
-    let taker = json!([{"id": "note-taker", "name": "Note Taker"}]);
+    // A bot created by name keeps that name as its display name.
+    let taker = json!([{"id": "note-taker", "name": "note taker"}]);
     assert_eq!(skill("standup")["usedBy"], taker);
     assert_eq!(skill("testing")["usedBy"], taker);
     assert_eq!(skill("handoff")["usedBy"], json!([]));

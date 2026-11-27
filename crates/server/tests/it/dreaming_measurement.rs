@@ -1,5 +1,5 @@
 //! Guidance measurement and retirement (ADR 0035, #317): each dream judges, with Jev, every
-//! Main turn whose Epoch carried an approved item: whether the item's condition applied
+//! Main turn whose prompt carried an active item: whether the item's condition applied
 //! (an opportunity), whether the reply took its action (compliance), and whether the user
 //! corrected that reply (harm). Harm counts against an item only when it was the sole newly
 //! admitted item that complied on the turn; otherwise the turn is flagged for review.
@@ -141,8 +141,8 @@ fn summaries(issues: [&'static str; 2]) -> impl Fn(&Value) -> Option<String> + S
     }
 }
 
-/// Teaches the English and title items, approves both and resets the session.
-async fn two_approved_items(env: &DreamEnv) {
+/// Teaches the English and title items, which the Dreamer applies, and resets the session.
+async fn two_applied_items(env: &DreamEnv) {
     env.say("Summarize the meeting", "Résumé de la réunion.")
         .await;
     env.say(
@@ -164,13 +164,10 @@ async fn two_approved_items(env: &DreamEnv) {
         .as_array()
         .expect("changes")
         .iter()
-        .filter(|change| change["operation"] == "add" && change["status"] == "proposed")
+        .filter(|change| change["operation"] == "add" && change["status"] == "applied")
         .cloned()
         .collect();
     assert_eq!(proposals.len(), 2, "{journal:#}");
-    for proposal in &proposals {
-        env.approve(proposal).await;
-    }
     env.api()
         .post("/api/sessions/desktop/reset", json!({}))
         .await;
@@ -197,7 +194,7 @@ async fn a_shared_correction_reverts_no_item_and_two_harms_revert_one() {
         (applies, applies)
     });
     model(&env, OWN_ISSUES);
-    two_approved_items(&env).await;
+    two_applied_items(&env).await;
 
     env.say("Summarize the retro", "Retro summary.").await;
     env.say("Actually, that was wrong.", "Sorry.").await;
@@ -304,7 +301,7 @@ async fn a_low_compliance_item_retires_and_returns_when_its_issue_recurs() {
         (item == ENGLISH && request.starts_with("Summarize"), false)
     });
     model(&env, OWN_ISSUES);
-    two_approved_items(&env).await;
+    two_applied_items(&env).await;
 
     env.say("Summarize the retro", "Résumé de la rétro.").await;
     env.say("Summarize the demo", "Résumé de la démo.").await;
@@ -320,8 +317,8 @@ async fn a_low_compliance_item_retires_and_returns_when_its_issue_recurs() {
     assert_eq!(retires.len(), 1, "{journal:#}");
     let retire = &retires[0];
     assert_eq!(
-        retire["status"], "proposed",
-        "Main Guidance waits: {retire}"
+        retire["status"], "applied",
+        "a measured retire applies: {retire}"
     );
     assert!(
         retire["reason"]
@@ -333,7 +330,6 @@ async fn a_low_compliance_item_retires_and_returns_when_its_issue_recurs() {
         retires_of(&journal, &record(&records, TITLE)["id"]).is_empty(),
         "an item without enough opportunities stays: {journal:#}"
     );
-    env.approve(retire).await;
     let records = env.records().await;
     assert_eq!(record(&records, ENGLISH)["status"], "retired");
 
@@ -351,8 +347,7 @@ async fn a_low_compliance_item_retires_and_returns_when_its_issue_recurs() {
         .filter(|change| change["operation"] == "return" && change["recordId"] == english["id"])
         .collect();
     assert_eq!(returns.len(), 1, "{returned:#}");
-    assert_eq!(returns[0]["status"], "proposed", "{}", returns[0]);
-    env.approve(returns[0]).await;
+    assert_eq!(returns[0]["status"], "applied", "{}", returns[0]);
     let after = env.records().await;
     assert_eq!(record(&after, ENGLISH)["status"], "active", "{after:#?}");
     assert_eq!(
@@ -371,14 +366,15 @@ async fn an_unanswered_reply_does_not_stop_measuring_other_conversations() {
     let home = tempfile::tempdir().expect("temp home");
     let env = DreamEnv::start(home.path(), |config| {
         config.dreaming.min_opportunities = 2;
-        config.dreaming.low_compliance_percent = 50;
+        // The item stays active, so the held reply is still measured after the first dream.
+        config.dreaming.low_compliance_percent = 0;
     })
     .await;
     evaluate(&env, |item, request| {
         (item == ENGLISH && request.starts_with("Summarize"), false)
     });
     model(&env, OWN_ISSUES);
-    two_approved_items(&env).await;
+    two_applied_items(&env).await;
 
     // Desktop ends on a reply the user has not answered; the general session's turns come after it.
     env.say("Summarize the retro", "Résumé de la rétro.").await;
@@ -404,7 +400,7 @@ async fn an_unanswered_reply_does_not_stop_measuring_other_conversations() {
         english["effect"]["opportunities"], 2,
         "both answered turns in the general session are measured: {english}"
     );
-    assert_eq!(english["effect"]["verdict"], "low_compliance", "{english}");
+    assert_eq!(english["status"], "active", "{english}");
 
     // Once the user answers on desktop, its held reply is measured too, and only once.
     env.say("Thanks", "You're welcome.").await;
@@ -447,7 +443,7 @@ async fn a_new_instruction_after_a_complied_reply_is_not_harm() {
         (applies, applies)
     });
     model(&env, OWN_ISSUES);
-    two_approved_items(&env).await;
+    two_applied_items(&env).await;
 
     env.say("Summarize the retro", "Retro summary.").await;
     env.say("Actually, going forward avoid emoji.", "Will do.")
@@ -495,7 +491,7 @@ async fn guidance_over_its_budget_retires_the_weakest_item() {
     .await;
     evaluate(&env, |_, _| (false, false));
     model(&env, OWN_ISSUES);
-    two_approved_items(&env).await;
+    two_applied_items(&env).await;
 
     env.say("Summarize the retro", "Retro summary.").await;
     let dreamed = env.dream().await;
@@ -521,8 +517,8 @@ async fn guidance_over_its_budget_retires_the_weakest_item() {
     );
     assert_eq!(
         (&retires[0]["status"], &retires[0]["gate"]),
-        (&json!("proposed"), &json!("approval")),
-        "a retire of Guidance for Main waits: {}",
+        (&json!("applied"), &json!("auto")),
+        "a retire over budget applies: {}",
         retires[0]
     );
     write_artifact(
@@ -561,11 +557,11 @@ async fn one_new_item_per_issue() {
         .iter()
         .filter(|change| change["operation"] == "add")
         .collect();
-    let proposed: Vec<&&Value> = adds
+    let applied: Vec<&&Value> = adds
         .iter()
-        .filter(|change| change["status"] == "proposed")
+        .filter(|change| change["status"] == "applied")
         .collect();
-    assert_eq!(proposed.len(), 1, "{journal:#}");
+    assert_eq!(applied.len(), 1, "{journal:#}");
     assert!(
         adds.iter().any(|change| change["status"] == "dropped"
             && change["reason"]
@@ -582,7 +578,7 @@ async fn historical_regressions_rerun_under_the_fixed_runtime_model() {
     let mut env = DreamEnv::start(home.path(), |_| {}).await;
     evaluate(&env, |_, _| (false, false));
     model(&env, OWN_ISSUES);
-    two_approved_items(&env).await;
+    two_applied_items(&env).await;
     let records = env.records().await;
     let id = record(&records, ENGLISH)["id"].as_str().unwrap().to_owned();
     let cases = |body: Value| body["cases"].as_array().cloned().expect("cases");
@@ -631,7 +627,7 @@ async fn an_item_that_failed_the_regression_suite_does_not_return_untested() {
     evaluate(&env, |_, _| (false, false));
     // An updated runtime can misread an older Guidance item; its rephrase reads correctly.
     env.respond_with(summaries(OWN_ISSUES));
-    two_approved_items(&env).await;
+    two_applied_items(&env).await;
     let records = env.records().await;
     let english_id = record(&records, ENGLISH)["id"].as_str().unwrap().to_owned();
     mark_regressions_from_previous_model(home.path(), &english_id).await;
@@ -667,7 +663,7 @@ async fn an_item_that_failed_the_regression_suite_does_not_return_untested() {
     let journal = env.journal().await;
     let retires = retires_of(&journal, &english["id"]);
     assert_eq!(retires.len(), 1, "{journal:#}");
-    env.approve(&retires[0]).await;
+    assert_eq!(retires[0]["status"], "applied", "{journal:#}");
 
     // The wrong-language Issue recurs under the model that misread the item.
     env.say("Summarize the plan", "Résumé du plan.").await;
@@ -689,7 +685,7 @@ async fn an_item_that_failed_the_regression_suite_does_not_return_untested() {
     );
     assert!(
         changes.iter().any(|change| change["operation"] == "add"
-            && change["status"] == "proposed"
+            && change["status"] == "applied"
             && change["text"] == REPHRASED),
         "a fresh add passes the comprehension test instead: {journal:#}"
     );

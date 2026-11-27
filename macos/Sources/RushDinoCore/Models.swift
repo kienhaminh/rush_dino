@@ -301,10 +301,10 @@ public struct InputRequest: Decodable, Identifiable, Hashable, Sendable {
 public enum Destination: String, CaseIterable, Hashable, Sendable {
     case chat, search, agents, skills, sessions, brain, learning, machine
 
-    /// Sections listed under the chat row, in sidebar order.
+    /// Every page section, in the order the smoke renders walk them.
     public static let sections: [Destination] = workspaceSections
 
-    /// Sections under the sidebar's Workspace heading.
+    /// Pages reached from the rail and the Home side list (Brain holds Learning's tabs and Skills).
     public static let workspaceSections: [Destination] = [
         .agents, .skills, .brain, .learning, .machine,
     ]

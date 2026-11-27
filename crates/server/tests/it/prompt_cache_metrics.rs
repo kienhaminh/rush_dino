@@ -232,7 +232,7 @@ async fn prompt_cache_history_uses_reported_per_call_usage_and_caps_points() {
         pair[0]["createdAt"].as_str().unwrap() <= pair[1]["createdAt"].as_str().unwrap()
     }));
     assert!(points.iter().all(|point| point["provider"] == "openai"));
-    assert!(points.iter().all(|point| point["model"] == "gpt-6.1-terra"));
+    assert!(points.iter().all(|point| point["model"] == "gpt-6.2-sol"));
     let zero = points
         .iter()
         .find(|point| point["promptTokens"] == 1200)

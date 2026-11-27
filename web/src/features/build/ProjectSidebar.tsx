@@ -1,64 +1,52 @@
-import { useState, type FormEvent } from "react";
-import { FolderGit2, GitBranch, Layers, Plus } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
+import { useMemo, useState, type FormEvent } from "react";
+import { FolderGit2, GitBranch, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { StatusDot } from "@/components/ui/status-dot";
 import { cn } from "@/lib/utils";
 import type {
   BuildDispatchMode,
   BuildExecutionMode,
   BuildRepo,
   BuildSession,
-  BuildSessionStatus,
 } from "./api";
+import {
+  dispatchLabel,
+  repoNameFromPath,
+  statusLabel,
+  statusTone,
+} from "./buildMeta";
+import { FormField } from "./InspectorSection";
+import { DispatchSwitch, ModeSwitch } from "./ModeSwitch";
 
-function statusLabel(status: BuildSessionStatus): string {
-  switch (status) {
-    case "intake":
-      return "Intake";
-    case "analyzing":
-      return "Analyzing";
-    case "planning":
-      return "Planning";
-    case "building":
-      return "Building";
-    case "reviewing":
-      return "Reviewing";
-    case "waiting_user":
-      return "Waiting on you";
-    case "done":
-      return "Done";
-    case "blocked":
-      return "Blocked";
-  }
-}
+export type NewProjectInput = {
+  path: string;
+  name?: string;
+  description?: string;
+  defaultDispatchMode: BuildDispatchMode;
+};
 
-function statusBadgeVariant(
-  status: BuildSessionStatus,
-): "default" | "secondary" | "destructive" | "outline" {
-  switch (status) {
-    case "done":
-      return "default";
-    case "blocked":
-    case "waiting_user":
-      return "destructive";
-    case "building":
-    case "reviewing":
-    case "planning":
-    case "analyzing":
-      return "secondary";
-    case "intake":
-      return "outline";
-  }
-}
+export type NewSessionInput = {
+  title: string;
+  repoId?: string;
+  repoPath?: string;
+  mode: BuildExecutionMode;
+  dispatchMode: BuildDispatchMode;
+};
 
-function repoNameFromPath(path: string): string {
-  const normalized = path.replace(/\/+$/, "");
-  const parts = normalized.split("/");
-  return parts[parts.length - 1] || path;
-}
+const rowClass =
+  "flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left transition-colors duration-(--motion-press) outline-none hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
 
+/** The left column: "New build", the projects that filter the list, and the sessions. */
 export function ProjectSidebar({
   repos,
   sessions,
@@ -70,454 +58,457 @@ export function ProjectSidebar({
   creatingProject,
   onCreateSession,
   creatingSession,
+  showHeading = true,
 }: {
   repos: BuildRepo[];
+  /** The sessions of the selected project, or all of them. */
   sessions: BuildSession[];
   selectedProjectId: string | "all";
   activeSessionId?: string;
   onSelectProject: (projectId: string | "all") => void;
   onSelectSession: (sessionId: string) => void;
-  onCreateProject: (input: {
-    path: string;
-    name?: string;
-    description?: string;
-    defaultDispatchMode: BuildDispatchMode;
-  }) => Promise<unknown>;
+  onCreateProject: (input: NewProjectInput) => Promise<unknown>;
   creatingProject: boolean;
-  onCreateSession: (input: {
-    title: string;
-    repoId?: string;
-    repoPath?: string;
-    mode: BuildExecutionMode;
-    dispatchMode: BuildDispatchMode;
-  }) => Promise<unknown>;
+  onCreateSession: (input: NewSessionInput) => Promise<unknown>;
   creatingSession: boolean;
+  /** Off inside the mobile Sheet, whose title already names the list. */
+  showHeading?: boolean;
 }) {
-  const [showNewProjectForm, setShowNewProjectForm] = useState(false);
-  const [projectPathInput, setProjectPathInput] = useState("");
-  const [projectNameInput, setProjectNameInput] = useState("");
-  const [projectDescInput, setProjectDescInput] = useState("");
-  const [projectDispatchInput, setProjectDispatchInput] =
-    useState<BuildDispatchMode>("main_coordinator");
+  const [projectFormOpen, setProjectFormOpen] = useState(false);
+  const [sessionFormOpen, setSessionFormOpen] = useState(false);
 
-  const [showNewSessionForm, setShowNewSessionForm] = useState(false);
-  const [newTitle, setNewTitle] = useState("");
-  const [newRepoId, setNewRepoId] = useState("");
-  const [newRepoPath, setNewRepoPath] = useState("");
-  const [draftMode, setDraftMode] = useState<BuildExecutionMode>("auto_run");
-  const [draftDispatchMode, setDraftDispatchMode] =
-    useState<BuildDispatchMode>("main_coordinator");
-
-  const effectiveProjectForNewSession =
-    newRepoId ||
-    (selectedProjectId !== "all" ? selectedProjectId : repos[0]?.id ?? "");
-
-  const handleProjectSubmit = async (event: FormEvent) => {
-    event.preventDefault();
-    if (!projectPathInput.trim()) return;
-    await onCreateProject({
-      path: projectPathInput.trim(),
-      name: projectNameInput.trim() || undefined,
-      description: projectDescInput.trim() || undefined,
-      defaultDispatchMode: projectDispatchInput,
-    });
-    setProjectPathInput("");
-    setProjectNameInput("");
-    setProjectDescInput("");
-    setShowNewProjectForm(false);
-  };
-
-  const handleOpenNewSession = () => {
-    const nextOpen = !showNewSessionForm;
-    if (nextOpen) {
-      const targetProject =
-        repos.find(
-          (r) =>
-            r.id ===
-            (selectedProjectId !== "all" ? selectedProjectId : repos[0]?.id),
-        ) ?? repos[0];
-      if (targetProject) {
-        setNewRepoId(targetProject.id);
-        setDraftMode(targetProject.defaultExecutionMode);
-        setDraftDispatchMode(targetProject.defaultDispatchMode);
-      }
+  const groups = useMemo(() => {
+    const byKey = new Map<string, { name: string; items: BuildSession[] }>();
+    for (const session of sessions) {
+      const repo = session.repoId
+        ? repos.find((item) => item.id === session.repoId)
+        : undefined;
+      const key = session.repoId ?? session.repoPath;
+      const group = byKey.get(key) ?? {
+        name:
+          repo?.name ??
+          session.projectName ??
+          repoNameFromPath(session.repoPath),
+        items: [],
+      };
+      group.items.push(session);
+      byKey.set(key, group);
     }
-    setShowNewSessionForm(nextOpen);
-  };
-
-  const handleSessionSubmit = async (event: FormEvent) => {
-    event.preventDefault();
-    const title = newTitle.trim() || "New build session";
-    const repoId = effectiveProjectForNewSession || undefined;
-    await onCreateSession({
-      title,
-      repoId,
-      repoPath: repoId ? undefined : newRepoPath.trim() || undefined,
-      mode: draftMode,
-      dispatchMode: draftDispatchMode,
-    });
-    setNewTitle("");
-    setNewRepoPath("");
-    setShowNewSessionForm(false);
-  };
+    return [...byKey.entries()];
+  }, [sessions, repos]);
 
   return (
-    <aside
-      className="flex min-h-0 flex-col border-b border-border bg-card lg:border-r lg:border-b-0"
-      aria-label="Projects and Build Sessions"
-    >
-      {/* Projects switcher */}
-      <div className="border-b border-border">
-        <div className="flex items-center justify-between gap-2 px-4 py-2.5">
-          <div className="flex items-center gap-2">
-            <FolderGit2 className="size-4 text-muted-foreground" />
-            <h2 className="text-sm font-semibold">Projects</h2>
-          </div>
-          <Button
-            type="button"
-            size="xs"
-            variant={showNewProjectForm ? "secondary" : "outline"}
-            onClick={() => setShowNewProjectForm((prev) => !prev)}
-          >
-            <Plus className="size-3" />
-            New project
-          </Button>
-        </div>
-
-        {showNewProjectForm ? (
-          <form
-            onSubmit={handleProjectSubmit}
-            className="flex flex-col gap-2 border-t border-border bg-muted/40 p-3 text-xs"
-          >
-            <div className="flex flex-col gap-1">
-              <label htmlFor="new-project-path" className="font-medium">
-                Project folder path
-              </label>
-              <Input
-                id="new-project-path"
-                required
-                placeholder="/path/to/repository"
-                value={projectPathInput}
-                onChange={(e) => setProjectPathInput(e.target.value)}
-              />
-            </div>
-            <div className="flex flex-col gap-1">
-              <label htmlFor="new-project-name" className="font-medium">
-                Project name
-              </label>
-              <Input
-                id="new-project-name"
-                placeholder="Display name (optional)"
-                value={projectNameInput}
-                onChange={(e) => setProjectNameInput(e.target.value)}
-              />
-            </div>
-            <div className="flex flex-col gap-1">
-              <label htmlFor="new-project-desc" className="font-medium">
-                Description
-              </label>
-              <Input
-                id="new-project-desc"
-                placeholder="Short summary (optional)"
-                value={projectDescInput}
-                onChange={(e) => setProjectDescInput(e.target.value)}
-              />
-            </div>
-            <fieldset className="flex flex-col gap-1">
-              <legend className="font-medium">Default dispatch</legend>
-              <div className="flex flex-wrap gap-2">
-                <label className="inline-flex cursor-pointer items-center gap-1.5">
-                  <input
-                    type="radio"
-                    name="new-project-dispatch"
-                    value="main_coordinator"
-                    checked={projectDispatchInput === "main_coordinator"}
-                    onChange={() => setProjectDispatchInput("main_coordinator")}
-                  />
-                  <span>Main delegates</span>
-                </label>
-                <label className="inline-flex cursor-pointer items-center gap-1.5">
-                  <input
-                    type="radio"
-                    name="new-project-dispatch"
-                    value="assigned_bots"
-                    checked={projectDispatchInput === "assigned_bots"}
-                    onChange={() => setProjectDispatchInput("assigned_bots")}
-                  />
-                  <span>Assigned bots auto-read</span>
-                </label>
-              </div>
-            </fieldset>
-            <div className="flex justify-end gap-2">
-              <Button
-                type="button"
-                size="xs"
-                variant="ghost"
-                onClick={() => setShowNewProjectForm(false)}
-              >
-                Cancel
-              </Button>
-              <Button
-                type="submit"
-                size="xs"
-                disabled={creatingProject || !projectPathInput.trim()}
-              >
-                Save project
-              </Button>
-            </div>
-          </form>
-        ) : null}
-
-        <div className="flex max-h-44 flex-col gap-1 overflow-y-auto px-2 pb-2">
-          <button
-            type="button"
-            onClick={() => onSelectProject("all")}
-            className={cn(
-              "flex items-center justify-between rounded-md px-2.5 py-1.5 text-left text-xs transition-colors",
-              selectedProjectId === "all"
-                ? "bg-accent font-medium text-foreground"
-                : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
-            )}
-          >
-            <span>All projects</span>
-            <Badge variant="outline">{repos.length}</Badge>
-          </button>
-          {repos.map((repo) => {
-            const active = selectedProjectId === repo.id;
-            const autoBots = repo.assignments.filter((a) => a.autoRead).length;
-            return (
-              <button
-                key={repo.id}
-                type="button"
-                onClick={() => onSelectProject(repo.id)}
-                className={cn(
-                  "flex flex-col gap-1 rounded-md border px-2.5 py-1.5 text-left text-xs transition-colors",
-                  active
-                    ? "border-primary/40 bg-accent text-foreground"
-                    : "border-transparent text-muted-foreground hover:bg-muted/60 hover:text-foreground",
-                )}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="truncate font-medium text-foreground">
-                    {repo.name}
-                  </span>
-                  <Badge variant="outline">{repo.sessionCount}</Badge>
-                </div>
-                <div className="flex items-center justify-between gap-2 text-[11px]">
-                  <span className="truncate font-mono">
-                    {repo.defaultBranch}
-                  </span>
-                  <span>
-                    {repo.defaultDispatchMode === "assigned_bots"
-                      ? `Bots auto-read (${autoBots})`
-                      : `Main (${repo.assignments.length} bots)`}
-                  </span>
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Sessions list */}
-      <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-2.5">
-        <div className="flex items-center gap-2">
-          <Layers className="size-4 text-muted-foreground" />
-          <h2 className="text-sm font-semibold">Build Sessions</h2>
-        </div>
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex flex-col gap-0.5 p-2">
         <Button
           type="button"
-          size="sm"
-          variant={showNewSessionForm ? "secondary" : "default"}
-          onClick={handleOpenNewSession}
+          variant="ghost"
+          size="row"
+          aria-expanded={sessionFormOpen}
+          aria-controls="build-new-session"
+          onClick={() => setSessionFormOpen((open) => !open)}
         >
-          <Plus className="size-3.5" />
+          <Plus />
           New build
         </Button>
       </div>
 
-      {showNewSessionForm ? (
-        <form
-          onSubmit={handleSessionSubmit}
-          className="flex flex-col gap-2 border-b border-border bg-muted/40 p-3 text-xs"
-        >
-          <div className="flex flex-col gap-1">
-            <label htmlFor="new-session-title" className="font-medium">
-              Session title
-            </label>
-            <Input
-              id="new-session-title"
-              aria-label="Session title"
-              placeholder="Feature or bugfix title..."
-              value={newTitle}
-              onChange={(event) => setNewTitle(event.target.value)}
-            />
-          </div>
-          {repos.length > 0 ? (
-            <div className="flex flex-col gap-1">
-              <label htmlFor="new-session-project" className="font-medium">
-                Project
-              </label>
-              <select
-                id="new-session-project"
-                aria-label="Select project"
-                className="h-8 rounded-md border border-input bg-background px-2 text-xs outline-none focus-visible:border-ring"
-                value={effectiveProjectForNewSession}
-                onChange={(event) => {
-                  const rid = event.target.value;
-                  setNewRepoId(rid);
-                  const found = repos.find((r) => r.id === rid);
-                  if (found) {
-                    setDraftMode(found.defaultExecutionMode);
-                    setDraftDispatchMode(found.defaultDispatchMode);
-                  }
-                }}
-              >
-                {repos.map((repo) => (
-                  <option key={repo.id} value={repo.id}>
-                    {repo.name} ({repo.defaultBranch})
-                  </option>
-                ))}
-              </select>
-            </div>
-          ) : (
-            <div className="flex flex-col gap-1">
-              <label htmlFor="new-session-repo-path" className="font-medium">
-                Repository path
-              </label>
-              <Input
-                id="new-session-repo-path"
-                aria-label="Repository path"
-                placeholder="Repo path (optional, defaults to workspace)"
-                value={newRepoPath}
-                onChange={(event) => setNewRepoPath(event.target.value)}
-              />
-            </div>
-          )}
-
-          <fieldset className="flex flex-col gap-1">
-            <legend className="font-medium">Dispatch mode</legend>
-            <div className="flex flex-wrap gap-2">
-              <label className="inline-flex cursor-pointer items-center gap-1.5">
-                <input
-                  type="radio"
-                  name="new-session-dispatch"
-                  value="main_coordinator"
-                  checked={draftDispatchMode === "main_coordinator"}
-                  onChange={() => setDraftDispatchMode("main_coordinator")}
-                />
-                <span>Main delegates</span>
-              </label>
-              <label className="inline-flex cursor-pointer items-center gap-1.5">
-                <input
-                  type="radio"
-                  name="new-session-dispatch"
-                  value="assigned_bots"
-                  checked={draftDispatchMode === "assigned_bots"}
-                  onChange={() => setDraftDispatchMode("assigned_bots")}
-                />
-                <span>Assigned bots auto-read</span>
-              </label>
-            </div>
-          </fieldset>
-
-          <fieldset className="flex flex-col gap-1">
-            <legend className="font-medium">Execution mode</legend>
-            <div className="flex flex-wrap gap-2">
-              <label className="inline-flex cursor-pointer items-center gap-1.5">
-                <input
-                  type="radio"
-                  name="new-session-mode"
-                  value="auto_run"
-                  checked={draftMode === "auto_run"}
-                  onChange={() => setDraftMode("auto_run")}
-                />
-                <span>Auto-run</span>
-              </label>
-              <label className="inline-flex cursor-pointer items-center gap-1.5">
-                <input
-                  type="radio"
-                  name="new-session-mode"
-                  value="confirm_plan"
-                  checked={draftMode === "confirm_plan"}
-                  onChange={() => setDraftMode("confirm_plan")}
-                />
-                <span>Review plan first</span>
-              </label>
-            </div>
-          </fieldset>
-
-          <div className="flex items-center justify-end gap-2">
-            <Button
-              type="button"
-              size="xs"
-              variant="ghost"
-              onClick={() => setShowNewSessionForm(false)}
-            >
-              Cancel
-            </Button>
-            <Button type="submit" size="xs" disabled={creatingSession}>
-              Create session
-            </Button>
-          </div>
-        </form>
+      {sessionFormOpen ? (
+        <NewSessionForm
+          repos={repos}
+          selectedProjectId={selectedProjectId}
+          creating={creatingSession}
+          onCancel={() => setSessionFormOpen(false)}
+          onCreate={async (input) => {
+            await onCreateSession(input);
+            setSessionFormOpen(false);
+          }}
+        />
       ) : null}
 
+      <section aria-label="Projects" className="flex shrink-0 flex-col">
+        <div className="flex h-7 items-center gap-2 pr-2 pl-4">
+          <h2 className="flex-1 text-sm text-subtle-foreground">Projects</h2>
+          <Button
+            type="button"
+            size="xs"
+            variant="ghost"
+            aria-expanded={projectFormOpen}
+            aria-controls="build-new-project"
+            onClick={() => setProjectFormOpen((open) => !open)}
+          >
+            <Plus />
+            New project
+          </Button>
+        </div>
+        {projectFormOpen ? (
+          <NewProjectForm
+            creating={creatingProject}
+            onCancel={() => setProjectFormOpen(false)}
+            onCreate={async (input) => {
+              await onCreateProject(input);
+              setProjectFormOpen(false);
+            }}
+          />
+        ) : null}
+        <ul className="flex max-h-48 flex-col gap-px overflow-y-auto px-2 pb-2">
+          <li>
+            <button
+              type="button"
+              aria-pressed={selectedProjectId === "all"}
+              onClick={() => onSelectProject("all")}
+              className={cn(
+                rowClass,
+                "items-center aria-pressed:bg-sidebar-accent",
+              )}
+            >
+              <span className="min-w-0 flex-1 truncate text-sm text-foreground">
+                All projects
+              </span>
+              <span className="font-mono text-xs text-subtle-foreground">
+                {repos.length}
+              </span>
+            </button>
+          </li>
+          {repos.map((repo) => {
+            const autoRead = repo.assignments.filter((a) => a.autoRead).length;
+            return (
+              <li key={repo.id}>
+                <button
+                  type="button"
+                  aria-pressed={selectedProjectId === repo.id}
+                  onClick={() => onSelectProject(repo.id)}
+                  className={cn(rowClass, "aria-pressed:bg-sidebar-accent")}
+                >
+                  <FolderGit2
+                    className="mt-0.5 size-4 shrink-0 text-icon"
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                  />
+                  <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                    <span className="truncate text-sm text-foreground">
+                      {repo.name}
+                    </span>
+                    <span className="flex min-w-0 items-center gap-1.5 text-xs text-subtle-foreground">
+                      <span className="truncate font-mono">
+                        {repo.defaultBranch}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span className="truncate">
+                        {repo.defaultDispatchMode === "assigned_bots"
+                          ? `Bots auto-read (${autoRead})`
+                          : `Main (${repo.assignments.length} bots)`}
+                      </span>
+                    </span>
+                  </span>
+                  <span className="font-mono text-xs text-subtle-foreground">
+                    {repo.sessionCount}
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      </section>
+
+      {showHeading ? (
+        <h2 className="flex h-7 shrink-0 items-center px-4 text-sm text-subtle-foreground">
+          Build Sessions
+        </h2>
+      ) : null}
       <ScrollArea className="min-h-0 flex-1">
-        <div className="flex flex-col gap-1.5 p-2">
+        <div className="flex flex-col gap-3 px-2 pb-3">
           {sessions.length === 0 ? (
-            <p className="px-2 py-4 text-xs text-muted-foreground">
-              No build sessions in this view yet. Start one with New build or
-              type a prompt in the thread.
+            <p className="px-2 py-2 text-sm text-muted-foreground">
+              No build sessions here yet. Start one with New build or type a
+              prompt in the composer.
             </p>
           ) : (
-            sessions.map((session) => {
-              const selected = session.id === activeSessionId;
-              return (
-                <button
-                  key={session.id}
-                  type="button"
-                  onClick={() => onSelectSession(session.id)}
-                  className={cn(
-                    "flex w-full flex-col gap-1.5 rounded-lg border p-2.5 text-left transition-colors",
-                    selected
-                      ? "border-primary/40 bg-accent"
-                      : "border-transparent hover:bg-muted/60",
-                  )}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <span className="line-clamp-2 text-xs font-medium text-foreground">
-                      {session.title}
-                    </span>
-                    <Badge variant={statusBadgeVariant(session.status)}>
-                      {statusLabel(session.status)}
-                    </Badge>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                    <span className="truncate font-mono">
-                      {session.projectName ?? repoNameFromPath(session.repoPath)}
-                    </span>
-                    <Badge variant="outline">
-                      {session.dispatchMode === "assigned_bots"
-                        ? "Auto-read"
-                        : "Main"}
-                    </Badge>
-                    {session.branchName ? (
-                      <span className="inline-flex items-center gap-1 font-mono">
-                        <GitBranch className="size-3" />
-                        {session.branchName}
-                      </span>
-                    ) : null}
-                    <span className="ml-auto">
-                      {session.taskCounts.done}/{session.taskCounts.total} tasks
-                    </span>
-                  </div>
-                </button>
-              );
-            })
+            groups.map(([key, group]) => (
+              <section
+                key={key}
+                aria-label={group.name}
+                className="flex flex-col gap-px"
+              >
+                <h3 className="flex h-7 items-center gap-2 px-2 text-sm font-medium text-foreground">
+                  <FolderGit2
+                    className="size-4 text-icon"
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                  />
+                  <span className="min-w-0 flex-1 truncate">{group.name}</span>
+                  <span className="font-mono text-xs font-normal text-subtle-foreground">
+                    {group.items.length}
+                  </span>
+                </h3>
+                <ul className="flex flex-col gap-px">
+                  {group.items.map((session) => (
+                    <li key={session.id}>
+                      <SessionRow
+                        session={session}
+                        selected={session.id === activeSessionId}
+                        onSelect={() => onSelectSession(session.id)}
+                      />
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ))
           )}
         </div>
       </ScrollArea>
-    </aside>
+    </div>
+  );
+}
+
+function SessionRow({
+  session,
+  selected,
+  onSelect,
+}: {
+  session: BuildSession;
+  selected: boolean;
+  onSelect: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onSelect}
+      aria-current={selected ? "page" : undefined}
+      className={cn(rowClass, "pl-8 aria-[current=page]:bg-sidebar-accent")}
+    >
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="truncate text-sm text-foreground">
+          {session.title}
+        </span>
+        <span className="flex min-w-0 items-center gap-1.5 text-xs text-subtle-foreground">
+          <span className="shrink-0">{statusLabel(session.status)}</span>
+          <span aria-hidden="true">·</span>
+          <span className="shrink-0 font-mono">
+            {session.taskCounts.done}/{session.taskCounts.total} tasks
+          </span>
+          {session.dispatchMode === "assigned_bots" ? (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="shrink-0">Auto-read</span>
+            </>
+          ) : null}
+          {session.branchName ? (
+            <span className="inline-flex min-w-0 items-center gap-1 font-mono">
+              <GitBranch className="size-3 shrink-0" aria-hidden="true" />
+              <span className="truncate">{session.branchName}</span>
+            </span>
+          ) : null}
+        </span>
+      </span>
+      {/* A live state pulses (design.md Motion); the wrapper carries it. */}
+      <span
+        className={cn(
+          "mt-1.5 flex",
+          statusTone(session.status) === "running" &&
+            "animate-live motion-reduce:animate-none",
+        )}
+      >
+        <StatusDot status={statusTone(session.status)} />
+      </span>
+    </button>
+  );
+}
+
+function NewProjectForm({
+  creating,
+  onCancel,
+  onCreate,
+}: {
+  creating: boolean;
+  onCancel: () => void;
+  onCreate: (input: NewProjectInput) => Promise<void>;
+}) {
+  const [path, setPath] = useState("");
+  const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
+  const [dispatchMode, setDispatchMode] =
+    useState<BuildDispatchMode>("main_coordinator");
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!path.trim()) return;
+    try {
+      await onCreate({
+        path: path.trim(),
+        name: name.trim() || undefined,
+        description: description.trim() || undefined,
+        defaultDispatchMode: dispatchMode,
+      });
+    } catch {
+      // The page shows the error; the form stays open to retry.
+    }
+  };
+
+  return (
+    <form
+      id="build-new-project"
+      onSubmit={submit}
+      className="mx-2 mb-2 flex flex-col gap-2 rounded-xl bg-item p-3"
+    >
+      <FormField id="new-project-path" label="Project folder path">
+        <Input
+          id="new-project-path"
+          required
+          placeholder="/path/to/repository"
+          value={path}
+          onChange={(event) => setPath(event.target.value)}
+        />
+      </FormField>
+      <FormField id="new-project-name" label="Project name">
+        <Input
+          id="new-project-name"
+          placeholder="Display name (optional)"
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+        />
+      </FormField>
+      <FormField id="new-project-desc" label="Description">
+        <Input
+          id="new-project-desc"
+          placeholder="Short summary (optional)"
+          value={description}
+          onChange={(event) => setDescription(event.target.value)}
+        />
+      </FormField>
+      <DispatchSwitch
+        label="Default dispatch"
+        mode={dispatchMode}
+        onChange={setDispatchMode}
+      />
+      <div className="flex items-center justify-end gap-1.5">
+        <Button type="button" size="sm" variant="ghost" onClick={onCancel}>
+          Cancel
+        </Button>
+        <Button
+          type="submit"
+          size="sm"
+          variant="secondary"
+          disabled={creating || !path.trim()}
+        >
+          Save project
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+function NewSessionForm({
+  repos,
+  selectedProjectId,
+  creating,
+  onCancel,
+  onCreate,
+}: {
+  repos: BuildRepo[];
+  selectedProjectId: string | "all";
+  creating: boolean;
+  onCancel: () => void;
+  onCreate: (input: NewSessionInput) => Promise<void>;
+}) {
+  // Opens on the selected project (or the first) with that project's defaults.
+  const initial =
+    repos.find((repo) => repo.id === selectedProjectId) ?? repos[0];
+  const [title, setTitle] = useState("");
+  const [repoId, setRepoId] = useState(initial?.id ?? "");
+  const [repoPath, setRepoPath] = useState("");
+  const [mode, setMode] = useState<BuildExecutionMode>(
+    initial?.defaultExecutionMode ?? "auto_run",
+  );
+  const [dispatchMode, setDispatchMode] = useState<BuildDispatchMode>(
+    initial?.defaultDispatchMode ?? "main_coordinator",
+  );
+
+  const repoItems = repos.map((repo) => ({
+    value: repo.id,
+    label: `${repo.name} (${repo.defaultBranch})`,
+  }));
+  const chosenRepoId = repoId || repos[0]?.id || "";
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    try {
+      await onCreate({
+        title: title.trim() || "New build session",
+        repoId: chosenRepoId || undefined,
+        repoPath: chosenRepoId ? undefined : repoPath.trim() || undefined,
+        mode,
+        dispatchMode,
+      });
+    } catch {
+      // The page shows the error; the form stays open to retry.
+    }
+  };
+
+  return (
+    <form
+      id="build-new-session"
+      onSubmit={submit}
+      className="mx-2 mb-2 flex flex-col gap-2 rounded-xl bg-item p-3"
+    >
+      <Input
+        aria-label="Session title"
+        placeholder="Feature or bugfix title…"
+        value={title}
+        onChange={(event) => setTitle(event.target.value)}
+      />
+      {repos.length > 0 ? (
+        <Select
+          items={repoItems}
+          value={chosenRepoId}
+          onValueChange={(value) => {
+            if (typeof value !== "string") return;
+            setRepoId(value);
+            const found = repos.find((repo) => repo.id === value);
+            if (found) {
+              setMode(found.defaultExecutionMode);
+              setDispatchMode(found.defaultDispatchMode);
+            }
+          }}
+        >
+          <SelectTrigger aria-label="Select project" className="w-full">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent align="start" alignItemWithTrigger={false}>
+            <SelectGroup>
+              {repoItems.map((item) => (
+                <SelectItem key={item.value} value={item.value}>
+                  {item.label}
+                </SelectItem>
+              ))}
+            </SelectGroup>
+          </SelectContent>
+        </Select>
+      ) : (
+        <Input
+          aria-label="Repository path"
+          placeholder="Repo path (optional, defaults to workspace)"
+          value={repoPath}
+          onChange={(event) => setRepoPath(event.target.value)}
+        />
+      )}
+      <DispatchSwitch
+        label="New session dispatch"
+        mode={dispatchMode}
+        onChange={setDispatchMode}
+      />
+      <ModeSwitch label="New session mode" mode={mode} onChange={setMode} />
+      <p className="text-xs text-subtle-foreground">
+        {dispatchLabel(dispatchMode)}
+      </p>
+      <div className="flex items-center justify-end gap-1.5">
+        <Button type="button" size="sm" variant="ghost" onClick={onCancel}>
+          Cancel
+        </Button>
+        <Button type="submit" size="sm" variant="secondary" disabled={creating}>
+          Create session
+        </Button>
+      </div>
+    </form>
   );
 }

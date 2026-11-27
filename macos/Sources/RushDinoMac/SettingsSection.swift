@@ -1,24 +1,8 @@
-/// Pages of the Settings screen, listed in its own sidebar under three groups.
+/// Pages of the Settings screen, listed in its side list in this order.
 enum SettingsSection: String, CaseIterable, Identifiable {
-    case general, metrics, providers, apiKeys, security
+    case general, providers, apiKeys, security, metrics
 
     var id: String { rawValue }
-
-    enum Group: String, CaseIterable {
-        case workspace = "Workspace"
-        case ai = "AI"
-        case access = "Access"
-
-        var sections: [SettingsSection] { SettingsSection.allCases.filter { $0.group == self } }
-    }
-
-    var group: Group {
-        switch self {
-        case .general, .metrics: .workspace
-        case .providers: .ai
-        case .apiKeys, .security: .access
-        }
-    }
 
     var title: String {
         switch self {

@@ -6,11 +6,10 @@ enum WorkspaceInput: Hashable {
     case composer, search
 }
 
-/// Top-level window content: a flush sidebar (not the floating glass
-/// split-view column) beside the detail area, with an error banner.
+/// Top-level window content: the icon rail on the grey `chrome` frame, then the white work pane holding
+/// the screen's side list (Home's bots, Settings' pages), the page and the right-hand panel.
 ///
-/// Sidebar width follows the macOS HIG source-list range: 240pt by default,
-/// resizable between 200 and 320pt. The right-hand panels resize too.
+/// The side list is resizable between 200 and 320pt and can be hidden; the right-hand panels resize too.
 struct RootView: View {
     @Bindable var store: AppStore
     @State private var widths = PanelWidths()
@@ -23,55 +22,27 @@ struct RootView: View {
     /// Height of the title-bar band; traffic lights sit inside it.
     static let titleBarHeight: CGFloat = 44
     static let windowCornerRadius: CGFloat = 16
-    /// Gap between the content panel and the window edge.
-    static let panelInset: CGFloat = 4
-    private static let panelCornerRadius: CGFloat = 16
-    /// Header inside the content panel: the band less the panel's inset above and
-    /// below, so its controls sit on the traffic lights' line.
-    static let headerHeight: CGFloat = titleBarHeight - 2 * panelInset
-    /// Leading space the traffic lights and the toolbar navigation toggles occupy
-    /// when the sidebar is hidden.
-    static let collapsedTitleInset: CGFloat = 172 - panelInset
+    /// Gap between the work pane and the window edge.
+    static let panelInset: CGFloat = 8
+    static let panelCornerRadius: CGFloat = Theme.Radius.lg
+    /// Header inside the work pane, so its controls sit on the traffic lights' line.
+    static let headerHeight: CGFloat = 52
 
     var body: some View {
         HStack(spacing: 0) {
-            if store.sidebarVisible {
-                ResizablePanel(widths: widths, width: \.sidebar, range: Self.widthRange, edge: .trailing, showsLine: false) {
-                    if store.selection == .settings {
-                        SettingsSidebarView(store: store)
-                    } else {
-                        SidebarView(store: store)
-                    }
-                }
-                .transition(.move(edge: .leading))
-            }
-            contentPanel
-                .padding(EdgeInsets(
-                    top: Self.panelInset,
-                    leading: store.sidebarVisible ? 0 : Self.panelInset,
-                    bottom: Self.panelInset,
-                    trailing: Self.panelInset
-                ))
+            RailView(store: store)
+                .frame(width: RailView.width)
+            workPane
+                .padding(EdgeInsets(top: Self.panelInset, leading: 0, bottom: Self.panelInset, trailing: Self.panelInset))
         }
         .background(Theme.chrome.ignoresSafeArea())
         .ignoresSafeArea()
         .background(WindowConfigurator())
-        .overlay(alignment: .topLeading) {
-            if !store.launching {
-                TitleBarHosted(content: HStack(spacing: 6) {
-                    SidebarToggle(store: store)
-                    if !store.sidebarVisible { SearchToggle(store: store) }
-                })
-                .fixedSize()
-                .padding(.leading, store.sidebarVisible ? widths.sidebar - 44 : 88)
-                .padding(.top, 9)
-            }
-        }
         .overlay {
             if store.searchVisible {
                 GeometryReader { geometry in
                     ZStack(alignment: .top) {
-                        Color.black.opacity(0.55)
+                        Theme.chrome.opacity(0.6)
                             .ignoresSafeArea()
                             .onTapGesture { store.searchVisible = false }
                         SearchView(store: store, focused: $inputFocus)
@@ -103,6 +74,7 @@ struct RootView: View {
         }
         .tint(Theme.accent)
         .foregroundStyle(Theme.text)
+        .font(.ui(Theme.secondary))
         .animation(controlMotion(reduceMotion, 0.2), value: store.sidebarVisible)
         .animation(controlMotion(reduceMotion, 0.2), value: store.dinoPanelVisible)
         .animation(controlMotion(reduceMotion, 0.2), value: store.searchVisible)
@@ -139,13 +111,22 @@ struct RootView: View {
         .hintHost()
         .controlKit()
         .clipShape(RoundedRectangle(cornerRadius: Self.windowCornerRadius))
-        .overlay(RoundedRectangle(cornerRadius: Self.windowCornerRadius).strokeBorder(Theme.border))
+        .overlay(RoundedRectangle(cornerRadius: Self.windowCornerRadius).strokeBorder(Theme.hair))
         .enableHotReload()
     }
 
-    /// The rounded panel that floats on the window frame: header, page and the right-hand panel.
-    private var contentPanel: some View {
+    /// The white pane on the frame: side list, page and the right-hand panel.
+    private var workPane: some View {
         HStack(spacing: 0) {
+            if store.sidebarVisible, let sideList = store.sideList {
+                ResizablePanel(widths: widths, width: \.sidebar, range: Self.widthRange, edge: .trailing) {
+                    switch sideList {
+                    case .home: SidebarView(store: store)
+                    case .settings: SettingsSidebarView(store: store)
+                    }
+                }
+                .transition(.move(edge: .leading))
+            }
             detail
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipped()
@@ -164,29 +145,24 @@ struct RootView: View {
         }
         .background(Theme.canvas)
         .clipShape(RoundedRectangle(cornerRadius: Self.panelCornerRadius))
-        .overlay(RoundedRectangle(cornerRadius: Self.panelCornerRadius).strokeBorder(Theme.border))
     }
 
     @ViewBuilder private var detail: some View {
         switch store.selection {
         case .settings:
-            page("slider.horizontal.3", "Settings", subtitle: store.settingsSection.title, isName: true, showsStatus: false) {
+            page("Settings", subtitle: store.settingsSection.title, isName: true, showsStatus: false) {
                 SettingsView(store: store)
             }
         case .conversation:
             chat
         case .workspace(.agents):
             AgentsView(store: store)
-        case .workspace(.skills):
-            SkillsView(store: store)
-        case .workspace(.learning):
-            page(Destination.learning.symbol, Destination.learning.title) { LearningView(store: store) }
-        case .workspace(.brain):
+        case .workspace(.brain), .workspace(.learning), .workspace(.skills):
             BrainView(store: store)
         case .workspace(.machine):
             MachineView(store: store)
         case .workspace(let destination) where destination.apiPath != nil:
-            page(destination.symbol, destination.title) {
+            page(destination.title) {
                 ResourceListView(destination: destination, value: store.resources[destination])
             }
         default:
@@ -199,14 +175,17 @@ struct RootView: View {
     }
 
     private var chat: some View {
-        page(Destination.chat.symbol, Mascot.name) { ChatView(store: store, focused: $inputFocus) }
+        page(Mascot.name, showsDivider: false, centersTitle: true) { ChatView(store: store, focused: $inputFocus) }
     }
 
     private func page<Content: View>(
-        _ symbol: String, _ title: String, subtitle: String? = nil, isName: Bool = false, showsStatus: Bool = true,
-        showsBreadcrumb: Bool = true, @ViewBuilder content: () -> Content
+        _ title: String, subtitle: String? = nil, isName: Bool = false, showsStatus: Bool = true,
+        showsDivider: Bool = true, centersTitle: Bool = false, @ViewBuilder content: () -> Content
     ) -> some View {
-        PageScaffold(store: store, symbol: symbol, title: title, subtitle: subtitle, subtitleIsName: isName, showsStatus: showsStatus, showsBreadcrumb: showsBreadcrumb, content: content)
+        PageScaffold(
+            store: store, title: title, subtitle: subtitle, subtitleIsName: isName, showsStatus: showsStatus,
+            showsDivider: showsDivider, centersTitle: centersTitle, content: content
+        )
     }
 }
 
@@ -249,7 +228,7 @@ private struct ResizeHandle: View {
 
     var body: some View {
         Rectangle()
-            .fill(showsLine ? Theme.border : .clear)
+            .fill(showsLine ? Theme.hair : .clear)
             .frame(width: 1)
             .frame(maxHeight: .infinity)
             .overlay {
@@ -307,7 +286,7 @@ struct SidebarToggle: View {
             store.sidebarVisible.toggle()
         } label: {
             Image(systemName: "sidebar.left")
-                .font(.system(size: 14))
+                .font(.ui(14))
                 .offset(y: -0.5)
         }
         .buttonStyle(WindowNavigationButtonStyle())
@@ -324,7 +303,7 @@ struct SearchToggle: View {
             store.searchVisible.toggle()
         } label: {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: 14))
+                .font(.ui(14))
         }
         .buttonStyle(WindowNavigationButtonStyle())
         .help("Search (⌘K)")
@@ -339,14 +318,14 @@ struct ErrorBanner: View {
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: "exclamationmark.circle")
-                .font(.system(size: 14))
+                .font(.ui(14))
                 .foregroundStyle(Theme.danger)
-            Text("Error").font(.system(size: Theme.secondary, weight: .medium))
+            Text("Error").font(.ui(Theme.secondary, .medium))
             Text(message)
-                .font(.system(size: Theme.secondary))
+                .font(.ui(Theme.secondary))
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Button(action: dismiss) { Image(systemName: "xmark").font(.system(size: 11)) }
+            Button(action: dismiss) { Image(systemName: "xmark").font(.ui(11)) }
                 .buttonStyle(.icon)
                 .controlSize(.small)
                 .hoverHint("Dismiss")
@@ -357,7 +336,6 @@ struct ErrorBanner: View {
         .padding(.leading, 12)
         .padding(.trailing, 8)
         .background(Theme.dangerSurface, in: RoundedRectangle(cornerRadius: Theme.Radius.md))
-        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.md).strokeBorder(Theme.danger.opacity(0.3)))
         .padding(.horizontal, 24)
         .padding(.top, 2)
         .padding(.bottom, 10)

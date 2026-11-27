@@ -51,13 +51,9 @@ pub struct DreamRun {
     pub detail: Option<String>,
     /// Observations this dream extracted.
     pub observations: i64,
-    /// Operations this dream proposed.
+    /// Operations this dream wrote.
     pub operations: i64,
     pub tokens: i64,
-    /// Proposals this dream left waiting for the operator.
-    pub approvals: i64,
-    /// When the operator was notified of them; at most once per dream, never without any.
-    pub notified_at: Option<String>,
     pub trace_id: Option<String>,
     pub started_at: String,
     pub finished_at: Option<String>,
@@ -71,8 +67,8 @@ pub struct Checkpoint {
     pub observation_sequence: i64,
 }
 
-const COLUMNS: &str = "id,scope,trigger,status,detail,observations,operations,tokens,approvals,\
-     notified_at,trace_id,started_at,finished_at";
+const COLUMNS: &str =
+    "id,scope,trigger,status,detail,observations,operations,tokens,trace_id,started_at,finished_at";
 
 pub(crate) async fn begin(pool: &SqlitePool, scope: &DreamScope) -> Result<DreamRun> {
     let id = Uuid::new_v4().to_string();
@@ -101,8 +97,8 @@ pub(crate) async fn finish(
     detail: Option<&str>,
 ) -> Result<()> {
     sqlx::query(
-        "UPDATE dream_runs SET status=?2, detail=?3, finished_at=?4, \
-         notified_at=CASE WHEN approvals>0 THEN ?4 END WHERE id=?1 AND status='running'",
+        "UPDATE dream_runs SET status=?2, detail=?3, finished_at=?4 \
+         WHERE id=?1 AND status='running'",
     )
     .bind(id)
     .bind(status.as_str())
@@ -150,20 +146,6 @@ pub(crate) async fn count_operations(
         .bind(id)
         .bind(operations)
         .bind(tokens)
-        .execute(&mut **tx)
-        .await?;
-    Ok(())
-}
-
-/// Adds proposals a batch left waiting for the operator, in the transaction that wrote them.
-pub(crate) async fn count_approvals(
-    tx: &mut Transaction<'_, Sqlite>,
-    id: &str,
-    approvals: i64,
-) -> Result<()> {
-    sqlx::query("UPDATE dream_runs SET approvals=approvals+?2 WHERE id=?1")
-        .bind(id)
-        .bind(approvals)
         .execute(&mut **tx)
         .await?;
     Ok(())
@@ -309,8 +291,6 @@ fn map_run(row: &SqliteRow) -> Result<DreamRun> {
         observations: row.try_get("observations")?,
         operations: row.try_get("operations")?,
         tokens: row.try_get("tokens")?,
-        approvals: row.try_get("approvals")?,
-        notified_at: row.try_get("notified_at")?,
         trace_id: row.try_get("trace_id")?,
         started_at: row.try_get("started_at")?,
         finished_at: row.try_get("finished_at")?,

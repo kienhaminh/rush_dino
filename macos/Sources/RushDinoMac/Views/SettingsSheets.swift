@@ -12,13 +12,13 @@ struct SecretEntrySheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(key.title).font(.system(size: Theme.body, weight: .semibold))
+                Text(key.title).font(.ui(Theme.body, .semibold))
                 Meta(text: context)
             }
             SecureField("Paste the new value", text: $value)
                 .textFieldStyle(.field)
             if let error = store.settingsError {
-                Text(error).font(.system(size: Theme.micro)).foregroundStyle(Theme.danger)
+                Text(error).font(.ui(Theme.micro)).foregroundStyle(Theme.danger)
             }
             HStack {
                 Spacer()

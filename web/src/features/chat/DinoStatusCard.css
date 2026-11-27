@@ -1,18 +1,11 @@
+/* A bot's profile at the top of the right-hand panel: avatar, name and what
+ * it is doing now, centred and flat on the panel canvas. */
 .dino-card {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  margin-bottom: 8px;
-  padding: 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--corner-md);
-  background: var(--card);
-}
-.dino-card-head {
-  display: flex;
-  flex-direction: column;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
+  padding: 16px 0 4px;
   text-align: center;
 }
 .dino-card-avatar {
@@ -22,13 +15,13 @@
   width: 56px;
   height: 56px;
   flex: none;
+  margin-bottom: 4px;
   border-radius: 50%;
-  background: var(--muted);
 }
 .dino-card-avatar[data-tone="working"]::after {
   content: "";
   position: absolute;
-  inset: -3px;
+  inset: -4px;
   border-radius: 50%;
   border: 2px solid color-mix(in oklch, var(--signal), transparent 45%);
   animation: dino-card-pulse var(--motion-pulse) ease-in-out infinite;
@@ -45,9 +38,9 @@
   }
 }
 .dino-card h2 {
-  font-size: var(--type-body);
-  line-height: 20px;
-  font-weight: 600;
+  font-size: var(--type-headline);
+  line-height: 22px;
+  font-weight: 500;
 }
 .dino-card p[role="status"] {
   display: flex;
@@ -56,65 +49,13 @@
   gap: 8px;
   color: var(--muted-foreground);
   font-size: var(--type-secondary);
-  line-height: 16px;
+  line-height: 18px;
 }
 .dino-card-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  flex: none;
-  background: var(--success-fill);
+  display: flex;
 }
 [data-tone="working"] > .dino-card-dot {
-  background: var(--signal);
   animation: dino-card-pulse var(--motion-pulse) ease-in-out infinite;
-}
-[data-tone="waiting"] > .dino-card-dot {
-  background: var(--attention-fill);
-}
-.dino-card-recent h3 {
-  margin-bottom: 4px;
-  color: var(--muted-foreground);
-  font-size: var(--type-micro);
-  font-weight: 500;
-}
-.dino-card-recent ul {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.dino-card-recent li {
-  overflow: hidden;
-  font-size: var(--type-secondary);
-  line-height: 18px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.bot-panel-meta {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.bot-panel-row {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 8px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--corner-md);
-  background: var(--card);
-}
-.bot-panel-label {
-  color: var(--text-subtle);
-  font-size: var(--type-eyebrow);
-  font-weight: 500;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-.bot-panel-value {
-  color: var(--foreground);
-  font-size: var(--type-secondary);
-  line-height: 1.4;
 }
 @media (prefers-reduced-motion: reduce) {
   .dino-card-avatar[data-tone="working"]::after,

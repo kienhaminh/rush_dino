@@ -192,7 +192,7 @@ function Sidebar({
           data-slot="sidebar"
           data-mobile="true"
           className={cn(
-            "w-(--sidebar-width) bg-sidebar p-0 text-sidebar-foreground [&>button]:hidden",
+            "w-(--sidebar-width) bg-background p-0 text-sidebar-foreground [&>button]:hidden",
             className,
           )}
           style={

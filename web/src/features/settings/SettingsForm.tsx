@@ -1,8 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
+import { Switch } from "@/components/ui/switch";
 import {
   Field,
   FieldContent,
@@ -94,7 +93,7 @@ export function SettingsForm({ config }: { config: Config }) {
       }}
       onChange={markEdited}
     >
-      <FieldGroup spacing="none" variant="divided">
+      <FieldGroup spacing="none">
         <Field density="compact-row" orientation="horizontal">
           <FieldContent>
             <FieldLabel htmlFor="settings-failure-limit">
@@ -102,7 +101,7 @@ export function SettingsForm({ config }: { config: Config }) {
             </FieldLabel>
           </FieldContent>
           <NumberInput
-            className="w-36 shrink-0"
+            className="w-28 shrink-0 sm:w-36"
             density="compact"
             align="end"
             id="settings-failure-limit"
@@ -124,7 +123,7 @@ export function SettingsForm({ config }: { config: Config }) {
             </FieldDescription>
           </FieldContent>
           <NumberInput
-            className="w-36 shrink-0"
+            className="w-28 shrink-0 sm:w-36"
             density="compact"
             align="end"
             id="settings-daily-budget"
@@ -147,7 +146,7 @@ export function SettingsForm({ config }: { config: Config }) {
             </FieldDescription>
           </FieldContent>
           <NumberInput
-            className="w-36 shrink-0"
+            className="w-28 shrink-0 sm:w-36"
             density="compact"
             align="end"
             id="settings-weekly-budget"
@@ -170,7 +169,7 @@ export function SettingsForm({ config }: { config: Config }) {
               is reached.
             </FieldDescription>
           </FieldContent>
-          <Checkbox
+          <Switch
             id="settings-allow-over-budget"
             checked={allowOverBudget}
             onCheckedChange={(checked) => {
@@ -191,7 +190,7 @@ export function SettingsForm({ config }: { config: Config }) {
               onValueChange={markEdited}
             >
               <SelectTrigger
-                className="w-36 shrink-0"
+                className="w-28 shrink-0 sm:w-36"
                 size="sm"
                 id="settings-log-level"
               >
@@ -212,14 +211,14 @@ export function SettingsForm({ config }: { config: Config }) {
       </FieldGroup>
       <ErrorNotice error={mutation.error} />
       <div className="settings-save-row">
-        <Button size="lg" type="submit" disabled={mutation.isPending}>
+        {savedRevision === editRevision ? (
+          <p className="settings-save-status" role="status">
+            Settings saved.
+          </p>
+        ) : null}
+        <Button type="submit" disabled={mutation.isPending}>
           {mutation.isPending ? "Saving…" : "Save settings"}
         </Button>
-        {savedRevision === editRevision ? (
-          <Badge variant="secondary" role="status">
-            Settings saved.
-          </Badge>
-        ) : null}
       </div>
     </form>
   );

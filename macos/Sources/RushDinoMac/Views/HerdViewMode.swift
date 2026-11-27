@@ -22,19 +22,11 @@ struct HerdViewModePicker: View {
                     selection = mode
                 } label: {
                     Image(systemName: mode.symbol)
-                        .font(.system(size: 12))
+                        .font(.ui(12))
                         .frame(width: 30, height: 24)
                 }
                 .buttonStyle(GhostButtonStyle(square: true, isSelected: selection == mode))
                 .controlSize(.small)
-                .background {
-                    if selection == mode {
-                        RoundedRectangle(cornerRadius: Theme.Radius.sm)
-                            .fill(Theme.surface)
-                            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.sm).strokeBorder(Theme.border))
-                            .shadow(color: .black.opacity(0.06), radius: 1, y: 1)
-                    }
-                }
                 .help(mode.title)
                 .accessibilityLabel(mode.title)
                 .accessibilityAddTraits(selection == mode ? .isSelected : [])

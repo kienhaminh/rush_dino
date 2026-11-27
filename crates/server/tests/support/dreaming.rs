@@ -228,27 +228,10 @@ impl DreamEnv {
 
     /// The global derived records.
     pub async fn records(&self) -> Vec<Value> {
-        self.api()
-            .get("/api/dreams/records?scope=global")
-            .await["records"]
+        self.api().get("/api/dreams/records?scope=global").await["records"]
             .as_array()
             .cloned()
             .expect("records")
-    }
-
-    /// Approves `change` against the version it was proposed on; returns the change.
-    pub async fn approve(&self, change: &Value) -> Value {
-        let id = change["id"].as_str().expect("change id");
-        let (status, approved) = self
-            .api()
-            .call(
-                Method::POST,
-                &format!("/api/dreams/journal/{id}/approve"),
-                Some(json!({"expectedVersion": change["baseVersion"]})),
-            )
-            .await;
-        assert!(status.is_success(), "{approved}");
-        approved
     }
 
     /// Starts a Main run on `message` and answers each question it asks with `decision`,

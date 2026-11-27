@@ -1,16 +1,17 @@
-import { type FormEvent, useState } from "react";
+import {
+  type FormEvent,
+  type ReactNode,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
+import { Boxes, Code2, Package, type LucideIcon } from "lucide-react";
+import { Link, useSearchParams } from "react-router-dom";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import {
@@ -18,18 +19,32 @@ import {
   EmptyState,
   ErrorNotice,
 } from "../../components/AsyncContent";
-import { PageHeading } from "../../components/PageHeading";
+import { PageActions } from "@/components/PageActions";
 import { agentKeys } from "../agents/api";
 import { brainKeys } from "../brain/api";
-import { spaceKeys, spacesApi, type SpaceCatalogItem, type SpaceView } from "./api";
+import {
+  spaceKeys,
+  spacesApi,
+  type SpaceCatalogItem,
+  type SpaceView,
+} from "./api";
 
 function displaySpaceName(id: string): string {
   if (!id) return id;
   return id.charAt(0).toUpperCase() + id.slice(1);
 }
 
+/** The tile art: the Space's screen icon when it names one we know. */
+function spaceIcon(id: string, screenIcon?: string): LucideIcon {
+  if (screenIcon === "code" || id === "build" || id === "coding") return Code2;
+  return Boxes;
+}
+
 export function SpacesPage() {
   const client = useQueryClient();
+  const [searchParams] = useSearchParams();
+  const selectedSpace = searchParams.get("space");
+  const [showSource, setShowSource] = useState(false);
   const [source, setSource] = useState("");
   const [lastBackup, setLastBackup] = useState<{
     id: string;
@@ -56,6 +71,7 @@ export function SpacesPage() {
     mutationFn: (pkgSource: string) => spacesApi.install(pkgSource),
     onSuccess: () => {
       setSource("");
+      setShowSource(false);
       setLastBackup(null);
       invalidateSpaceDependents();
     },
@@ -101,186 +117,334 @@ export function SpacesPage() {
         role: "region",
       }}
     >
-      <PageHeading
-        title="Spaces"
-        subtitle="Install, enable, disable, or uninstall standalone Space extension modules."
-      />
+      <div className="mx-auto flex w-full max-w-240 flex-col gap-7">
+        <div className="flex flex-col gap-3">
+          <h1 className="sr-only">Spaces</h1>
+          <PageActions>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              aria-expanded={showSource}
+              aria-controls="space-package-source"
+              onClick={() => setShowSource((open) => !open)}
+            >
+              <Package />
+              Install from package
+            </Button>
+          </PageActions>
+          <p className="text-sm text-muted-foreground">
+            Each Space is its own workspace, with the tools and bots that fit
+            it.
+          </p>
 
-      <form
-        onSubmit={handleInstall}
-        className="mb-4"
-      >
-        <Input
-          aria-label="Space package source"
-          placeholder="Local package folder path or git URL (press Enter to install)"
-          value={source}
-          onChange={(e) => setSource(e.target.value)}
-          disabled={busy}
-        />
-      </form>
+          {showSource ? (
+            <form id="space-package-source" onSubmit={handleInstall}>
+              <Input
+                autoFocus
+                aria-label="Space package source"
+                placeholder="Local package folder or git URL, then press Enter to install"
+                value={source}
+                onChange={(e) => setSource(e.target.value)}
+                disabled={busy}
+              />
+            </form>
+          ) : null}
 
-      <ErrorNotice error={install.error ?? toggle.error ?? uninstall.error} />
+          <ErrorNotice
+            error={install.error ?? toggle.error ?? uninstall.error}
+          />
 
-      {lastBackup ? (
-        <Alert className="mb-4">
-          <AlertDescription>
-            Removed <strong>{lastBackup.id}</strong>
-            {lastBackup.backup ? (
-              <>
-                {" "}
-                and saved database backup at{" "}
-                <code className="font-mono">{lastBackup.backup}</code>
-              </>
+          {lastBackup ? (
+            <Alert appearance="inline">
+              <AlertDescription>
+                Removed <strong>{lastBackup.id}</strong>
+                {lastBackup.backup ? (
+                  <>
+                    {" "}
+                    and saved a database backup at{" "}
+                    <code className="font-mono">{lastBackup.backup}</code>
+                  </>
+                ) : null}
+                .
+              </AlertDescription>
+            </Alert>
+          ) : null}
+        </div>
+
+        <AsyncContent
+          pending={query.isPending}
+          error={query.error}
+          retry={query.refetch}
+        >
+          <SpaceSection label="Your Spaces">
+            {spaces.length ? (
+              <TileGrid>
+                {spaces.map((space) => (
+                  <InstalledTile
+                    key={space.id}
+                    space={space}
+                    selected={space.id === selectedSpace}
+                    busy={busy}
+                    toggling={
+                      toggle.isPending && toggle.variables?.id === space.id
+                    }
+                    uninstalling={
+                      uninstall.isPending && uninstall.variables === space.id
+                    }
+                    onToggle={() =>
+                      toggle.mutate({ id: space.id, enabled: !space.enabled })
+                    }
+                    onUninstall={() => uninstall.mutate(space.id)}
+                  />
+                ))}
+              </TileGrid>
+            ) : availableSpaces.length ? (
+              <p className="px-0.5 text-sm text-muted-foreground">
+                No Spaces installed yet. Install one below, or from a package
+                folder or git URL.
+              </p>
+            ) : (
+              <EmptyState
+                title="No Spaces installed"
+                description="RushDino starts clean without bundled Space extensions. Install a Space folder or git repository from a package, or run `rushdino space install <path-or-git-url>`."
+              />
+            )}
+          </SpaceSection>
+
+          {availableSpaces.length ? (
+            <SpaceSection label="Available Spaces">
+              <TileGrid>
+                {availableSpaces.map((item) => (
+                  <CatalogTile
+                    key={item.id}
+                    item={item}
+                    busy={busy}
+                    installing={
+                      install.isPending && install.variables === item.source
+                    }
+                    onInstall={() => install.mutate(item.source)}
+                  />
+                ))}
+              </TileGrid>
+            </SpaceSection>
+          ) : null}
+        </AsyncContent>
+      </div>
+    </ScrollArea>
+  );
+}
+
+function SpaceSection({
+  label,
+  children,
+}: {
+  label: string;
+  children: ReactNode;
+}) {
+  return (
+    <section aria-label={label} className="flex flex-col gap-2.5">
+      <h2 className="px-0.5 text-sm text-subtle-foreground">{label}</h2>
+      {children}
+    </section>
+  );
+}
+
+function TileGrid({ children }: { children: ReactNode }) {
+  return (
+    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{children}</div>
+  );
+}
+
+function SpaceTile({
+  id,
+  name,
+  description,
+  icon: Icon,
+  selected = false,
+  children,
+  footer,
+}: {
+  id: string;
+  name: string;
+  description: string;
+  icon: LucideIcon;
+  selected?: boolean;
+  children?: ReactNode;
+  footer: ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (selected) ref.current?.scrollIntoView?.({ block: "nearest" });
+  }, [selected]);
+  return (
+    <div
+      ref={ref}
+      role="article"
+      aria-labelledby={`space-${id}-name`}
+      aria-current={selected ? "true" : undefined}
+      className="flex rounded-xl aria-[current=true]:ring-1 aria-[current=true]:ring-hair-strong"
+    >
+      <Card variant="flush" className="flex-1">
+        <div className="flex min-h-32 flex-1 flex-col gap-3.5 py-3.5 pr-3.5 pl-4">
+          <div className="flex items-start gap-3">
+            <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-background text-icon ring-1 ring-hair">
+              <Icon
+                className="size-4.5"
+                strokeWidth={1.75}
+                aria-hidden="true"
+              />
+            </span>
+            <div className="flex min-w-0 flex-col gap-0.5">
+              <h3 id={`space-${id}-name`} className="text-base font-medium">
+                {name}
+              </h3>
+              <p className="text-sm text-muted-foreground">{description}</p>
+            </div>
+          </div>
+          {children}
+          <div className="mt-auto flex flex-wrap items-center gap-2 pl-12">
+            {footer}
+          </div>
+        </div>
+      </Card>
+    </div>
+  );
+}
+
+function InstalledTile({
+  space,
+  selected,
+  busy,
+  toggling,
+  uninstalling,
+  onToggle,
+  onUninstall,
+}: {
+  space: SpaceView;
+  selected: boolean;
+  busy: boolean;
+  toggling: boolean;
+  uninstalling: boolean;
+  onToggle: () => void;
+  onUninstall: () => void;
+}) {
+  const screens = space.enabled ? space.screens : [];
+  return (
+    <SpaceTile
+      id={space.id}
+      name={displaySpaceName(space.id)}
+      description={space.description}
+      icon={spaceIcon(space.id, space.screens[0]?.icon)}
+      selected={selected}
+      footer={
+        <>
+          {space.version ? (
+            <span className="font-mono text-xs text-subtle-foreground">
+              v{space.version}
+            </span>
+          ) : null}
+          <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
+            {!space.enabled ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={busy}
+                onClick={onUninstall}
+              >
+                {uninstalling ? "Uninstalling…" : "Uninstall"}
+              </Button>
             ) : null}
-            .
-          </AlertDescription>
-        </Alert>
-      ) : null}
-
-      <AsyncContent
-        pending={query.isPending}
-        error={query.error}
-        retry={query.refetch}
-      >
-        {spaces.length ? (
-          <div className="grid gap-4 md:grid-cols-2">
-            {spaces.map((space: SpaceView) => (
-              <Card key={space.id}>
-                <CardHeader>
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <CardTitle>
-                      <span className="inline-flex items-center gap-2">
-                        <span>{space.id}</span>
-                        {space.version ? (
-                          <Badge variant="outline">v{space.version}</Badge>
-                        ) : null}
-                      </span>
-                    </CardTitle>
-                    <div className="flex items-center gap-2">
-                      <Badge
-                        variant={space.enabled ? "secondary" : "outline"}
-                      >
-                        {space.enabled ? "Enabled" : "Off"}
-                      </Badge>
-                      <Badge variant="outline">
-                        {space.installed ? "Tables ready" : "Not migrated"}
-                      </Badge>
-                    </div>
-                  </div>
-                  <CardDescription>{space.description}</CardDescription>
-                </CardHeader>
-                <CardContent>
-                  <div className="flex flex-col gap-3">
-                    {space.error ? (
-                      <Alert variant="destructive">
-                        <AlertDescription>{space.error}</AlertDescription>
-                      </Alert>
-                    ) : null}
-                    <div className="flex flex-wrap items-center gap-2">
-                      {space.enabled
-                        ? space.screens.slice(0, 1).map((primaryScreen) => (
-                            <Button
-                              key={primaryScreen.id}
-                              variant="default"
-                              nativeButton={false}
-                              render={<Link to={primaryScreen.route} />}
-                            >
-                              Open {primaryScreen.label}
-                            </Button>
-                          ))
-                        : null}
-                      <Button
-                        type="button"
-                        variant={space.enabled ? "outline" : "default"}
-                        disabled={busy}
-                        onClick={() =>
-                          toggle.mutate({
-                            id: space.id,
-                            enabled: !space.enabled,
-                          })
-                        }
-                      >
-                        {toggle.isPending && toggle.variables?.id === space.id
-                          ? space.enabled
-                            ? "Switching off…"
-                            : "Enabling…"
-                          : space.enabled
-                            ? "Disable"
-                            : "Enable"}
-                      </Button>
-                      {!space.enabled ? (
-                        <Button
-                          type="button"
-                          variant="outline"
-                          disabled={busy}
-                          onClick={() => uninstall.mutate(space.id)}
-                        >
-                          {uninstall.isPending &&
-                          uninstall.variables === space.id
-                            ? "Uninstalling…"
-                            : "Uninstall"}
-                        </Button>
-                      ) : null}
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
+            <Button
+              type="button"
+              variant={space.enabled ? "ghost" : "secondary"}
+              size="sm"
+              disabled={busy}
+              onClick={onToggle}
+            >
+              {toggling
+                ? space.enabled
+                  ? "Switching off…"
+                  : "Enabling…"
+                : space.enabled
+                  ? "Disable"
+                  : "Enable"}
+            </Button>
+            {screens.map((screen) => (
+              <Button
+                key={screen.id}
+                variant="secondary"
+                size="sm"
+                aria-label={`Open ${screen.label}`}
+                nativeButton={false}
+                render={<Link to={screen.route} />}
+              >
+                {screens.length > 1 ? `Open ${screen.label}` : "Open"}
+              </Button>
             ))}
           </div>
-        ) : availableSpaces.length ? (
-          <p className="mb-4 text-sm text-muted-foreground">
-            No Spaces installed yet. Install a built-in Space below or enter a
-            local path or git URL above.
-          </p>
-        ) : (
-          <EmptyState
-            title="No Spaces installed"
-            description="RushDino starts clean without bundled Space extensions. Install a Space folder or git repository above, or run `rushdino space install <path-or-git-url>`."
-          />
-        )}
+        </>
+      }
+    >
+      <div className="flex flex-wrap items-center gap-1.5 pl-12">
+        <Badge variant={space.enabled ? "positive" : "outline"}>
+          {space.enabled ? "Enabled" : "Off"}
+        </Badge>
+        <Badge variant="outline">
+          {space.installed ? "Tables ready" : "Not migrated"}
+        </Badge>
+      </div>
+      {space.error ? (
+        <Alert appearance="inline" variant="destructive">
+          <AlertDescription>{space.error}</AlertDescription>
+        </Alert>
+      ) : null}
+    </SpaceTile>
+  );
+}
 
-        {availableSpaces.length ? (
-          <section
-            aria-label="Available Spaces"
-            className={spaces.length ? "mt-6" : undefined}
+function CatalogTile({
+  item,
+  busy,
+  installing,
+  onInstall,
+}: {
+  item: SpaceCatalogItem;
+  busy: boolean;
+  installing: boolean;
+  onInstall: () => void;
+}) {
+  const name = displaySpaceName(item.id);
+  return (
+    <SpaceTile
+      id={`catalog-${item.id}`}
+      name={name}
+      description={item.description}
+      icon={spaceIcon(item.id)}
+      footer={
+        <>
+          <span className="text-xs text-subtle-foreground">
+            {item.source.startsWith("builtin:") ? "Built-in" : item.source}
+          </span>
+          {item.version ? (
+            <span className="font-mono text-xs text-subtle-foreground">
+              v{item.version}
+            </span>
+          ) : null}
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            className="ml-auto"
+            aria-label={`Install ${name}`}
+            disabled={busy}
+            onClick={onInstall}
           >
-            <h2 className="mb-3 text-sm font-semibold text-foreground">
-              Available Spaces
-            </h2>
-            <div className="grid gap-4 md:grid-cols-2">
-              {availableSpaces.map((item: SpaceCatalogItem) => (
-                <Card key={item.id}>
-                  <CardHeader>
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <CardTitle>
-                        <span className="inline-flex items-center gap-2">
-                          <span>{displaySpaceName(item.id)}</span>
-                          {item.version ? (
-                            <Badge variant="outline">v{item.version}</Badge>
-                          ) : null}
-                        </span>
-                      </CardTitle>
-                      <Badge variant="outline">Built-in</Badge>
-                    </div>
-                    <CardDescription>{item.description}</CardDescription>
-                  </CardHeader>
-                  <CardContent>
-                    <Button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => install.mutate(item.source)}
-                    >
-                      {install.isPending && install.variables === item.source
-                        ? "Installing…"
-                        : `Install ${displaySpaceName(item.id)}`}
-                    </Button>
-                  </CardContent>
-                </Card>
-              ))}
-            </div>
-          </section>
-        ) : null}
-      </AsyncContent>
-    </ScrollArea>
+            {installing ? "Installing…" : "Install"}
+          </Button>
+        </>
+      }
+    />
   );
 }

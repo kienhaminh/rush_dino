@@ -23,11 +23,11 @@ struct SearchView: View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 Image(systemName: "magnifyingglass")
-                    .font(.system(size: 18))
+                    .font(.ui(18))
                     .foregroundStyle(Theme.textMuted)
                 TextField("Search current chat…", text: $query)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 18))
+                    .font(.ui(18))
                     .focused(focused, equals: .search)
                     .onSubmit(openSelectedResult)
                     .onKeyPress(.downArrow) {
@@ -40,7 +40,7 @@ struct SearchView: View {
                     }
                 Button { store.searchVisible = false } label: {
                     Image(systemName: "xmark")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.ui(12, .semibold))
                         .frame(width: 24, height: 24)
                 }
                 .buttonStyle(.icon)
@@ -50,11 +50,11 @@ struct SearchView: View {
             .padding(.horizontal, 20)
             .frame(height: 64)
 
-            Rectangle().fill(Theme.border).frame(height: 1)
+            Rectangle().fill(Theme.hair).frame(height: 1)
 
             if needle.isEmpty || matches.isEmpty {
                 Text(needle.isEmpty ? "Search messages in this chat" : "No matching messages")
-                    .font(.system(size: Theme.secondary))
+                    .font(.ui(Theme.secondary))
                     .foregroundStyle(Theme.textMuted)
                     .frame(maxWidth: .infinity, minHeight: 120)
             } else {
@@ -74,21 +74,19 @@ struct SearchView: View {
                 }
             }
 
-            Rectangle().fill(Theme.border).frame(height: 1)
+            Rectangle().fill(Theme.hair).frame(height: 1)
             HStack(spacing: 14) {
                 Text("↑↓ Navigate")
                 Text("↵ Open chat")
                 Spacer()
                 Text("Esc Close")
             }
-            .font(.system(size: Theme.micro))
+            .font(.ui(Theme.micro))
             .foregroundStyle(Theme.textMuted)
             .padding(.horizontal, 20)
             .frame(height: 38)
         }
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.lg))
-        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.lg).strokeBorder(Theme.border))
-        .shadow(color: .black.opacity(0.08), radius: 16, y: 4)
+        .floating()
         .onChange(of: query) { selectedIndex = 0 }
         .onExitCommand { store.searchVisible = false }
     }
@@ -100,10 +98,10 @@ struct SearchView: View {
         } label: {
             VStack(alignment: .leading, spacing: 5) {
                 Text(message.role == .user ? "You" : message.role == .tool ? "Tool" : "RushDino")
-                    .font(.system(size: Theme.micro, weight: .semibold))
+                    .font(.ui(Theme.micro, .semibold))
                     .foregroundStyle(Theme.accentText)
                 Text(message.content)
-                    .font(.system(size: Theme.secondary))
+                    .font(.ui(Theme.secondary))
                     .foregroundStyle(Theme.text)
                     .lineLimit(2)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -111,7 +109,7 @@ struct SearchView: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(selected ? Theme.fill : .clear, in: RoundedRectangle(cornerRadius: Theme.Radius.md))
+            .background(selected ? Theme.selection : .clear, in: RoundedRectangle(cornerRadius: Theme.Radius.md))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

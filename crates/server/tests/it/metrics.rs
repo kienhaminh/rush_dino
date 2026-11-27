@@ -122,7 +122,7 @@ async fn run(home: &Path) -> Value {
     assert_eq!(last["promptTokens"], 1000, "{last}");
 
     let model = &day["models"][0];
-    assert_eq!(model["model"], "gpt-6.1-terra", "{day}");
+    assert_eq!(model["model"], "gpt-6.2-sol", "{day}");
     assert_eq!(model["totalTokens"], 1080, "{model}");
 
     for (range, buckets) in [("7d", 7), ("30d", 30)] {

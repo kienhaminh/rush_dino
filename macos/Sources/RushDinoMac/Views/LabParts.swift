@@ -15,7 +15,7 @@ struct LabSoftButtonStyle: ButtonStyle {
         var body: some View {
             let metrics = ControlMetrics(controlSize)
             configuration.label
-                .font(.system(size: metrics.font, weight: .medium))
+                .font(.ui(metrics.font, .medium))
                 .foregroundStyle(Theme.text)
                 .lineLimit(1)
                 .padding(.horizontal, metrics.padding)
@@ -42,11 +42,11 @@ struct LabPill: View {
 
     var body: some View {
         Text(text)
-            .font(.system(size: 11.5, weight: .medium))
+            .font(.ui(11.5, .medium))
             .foregroundStyle(positive ? Theme.success : Theme.textMuted)
             .padding(.horizontal, 8)
             .frame(height: 20)
-            .background(positive ? Theme.successFill.opacity(0.12) : Theme.fill, in: Capsule())
+            .background(positive ? Theme.successSurface : Theme.fill, in: RoundedRectangle(cornerRadius: 5))
     }
 }
 
@@ -58,9 +58,9 @@ struct LabSectionHeading: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(title).font(.system(size: 12.5, weight: .semibold))
+            Text(title).font(.ui(12.5, .semibold))
             if let detail {
-                Text(detail).font(.system(size: 11.5)).foregroundStyle(Theme.textSubtle)
+                Text(detail).font(.ui(11.5)).foregroundStyle(Theme.textSubtle)
             }
             Spacer(minLength: 8)
         }
@@ -80,11 +80,11 @@ struct LabEmptyState<Action: View>: View {
     var body: some View {
         VStack(spacing: 8) {
             Image(systemName: symbol)
-                .font(.system(size: 24, weight: .light))
+                .font(.ui(24, .light))
                 .foregroundStyle(Theme.textSubtle)
-            Text(title).font(.system(size: 14, weight: .semibold))
+            Text(title).font(.ui(14, .semibold))
             Text(message)
-                .font(.system(size: Theme.secondary))
+                .font(.ui(Theme.secondary))
                 .foregroundStyle(Theme.textMuted)
                 .multilineTextAlignment(.center)
             action.padding(.top, 6)

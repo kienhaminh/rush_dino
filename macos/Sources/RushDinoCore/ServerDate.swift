@@ -35,11 +35,6 @@ public enum ServerDate {
         whole.string(from: date)
     }
 
-    /// "2026-09-28" in UTC.
-    public static func utcDay(_ date: Date) -> String {
-        date.formatted(.iso8601.year().month().day().dateSeparator(.dash))
-    }
-
     /// A fixed-format parser for local-time bucket keys such as "yyyy-MM-dd".
     public static func localParser(_ format: String) -> DateFormatter {
         let formatter = DateFormatter()

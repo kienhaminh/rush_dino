@@ -51,7 +51,6 @@ pub struct PersistTeammateRequest {
 #[serde(rename_all = "camelCase")]
 pub struct AssignWorkRequest {
     pub message: String,
-    pub model_tier: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -187,7 +186,6 @@ pub async fn assign_agent_work(
     let work = engine.assign_work_to_agent(AssignWorkInput {
         agent_id: id,
         message: payload.message,
-        model_tier: payload.model_tier,
     });
     let record = match caller.caller() {
         Some(caller) => {

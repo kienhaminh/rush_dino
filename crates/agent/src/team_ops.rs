@@ -181,7 +181,6 @@ pub struct PersistTeammateInput {
 pub struct AssignWorkInput {
     pub agent_id: String,
     pub message: String,
-    pub model_tier: Option<String>,
 }
 
 /// One agent handing work to another. `from` may be [`OPERATOR_ID`].
@@ -554,18 +553,16 @@ pub async fn assign_work(
     let teammate = manager
         .get(&agent_id)
         .ok_or_else(|| AppError::Validation(format!("unknown agent: {agent_id}")))?;
-    let explicit_pinned_model = teammate
-        .profile_id
-        .as_deref()
-        .is_some_and(|s| !s.trim().is_empty())
-        && teammate
-            .model
+    // The tier is the teammate's setting; a teammate pinned to a profile and model runs on the
+    // pin, and one with no tier runs in normal mode (docs/features/models.md).
+    let assignment_tier = if crate::model_choice::has_pinned_model(&teammate) {
+        None
+    } else {
+        teammate
+            .model_tier
             .as_deref()
-            .is_some_and(|s| !s.trim().is_empty());
-    let assignment_tier = match input.model_tier.as_deref() {
-        Some(raw) => Some(validate_model_tier(raw)?),
-        None if explicit_pinned_model => None,
-        None => Some(validate_model_tier("fast")?),
+            .map(validate_model_tier)
+            .transpose()?
     };
 
     let state = if teammate.inbox_enabled {
@@ -581,7 +578,16 @@ pub async fn assign_work(
             state,
             assignment_tier,
             assignment_profile_id: Some(profile_id.to_owned()),
-            assignment_model: Some(model.to_owned()),
+            // Normal mode: a teammate with its own model runs on it, else on the sender's model.
+            assignment_model: Some(
+                teammate
+                    .model
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|own| !own.is_empty())
+                    .unwrap_or(model)
+                    .to_owned(),
+            ),
             ..Default::default()
         })
         .await?;

@@ -132,9 +132,6 @@ public struct DreamJournal: Sendable {
         self.records = records
     }
 
-    /// Proposals waiting for the operator, newest first.
-    public var proposals: [JournalEntry] { entries { $0.status == "proposed" } }
-
     /// Guidance waiting for a second example before it can be tested.
     public var waiting: [JournalEntry] { entries { $0.status == "waiting" } }
 
@@ -149,7 +146,9 @@ public struct DreamJournal: Sendable {
         entries { !["proposed", "waiting", "logged"].contains($0.status) && !$0.isBehaviorChange }
     }
 
-    private func entries(_ include: (DreamChange) -> Bool) -> [JournalEntry] {
+    /// The changes `include` keeps, as entries, newest first. A `proposed` change is only a step
+    /// inside a dream before it applies, so no section lists it.
+    func entries(_ include: (DreamChange) -> Bool) -> [JournalEntry] {
         changes.filter(include).map(entry)
     }
 

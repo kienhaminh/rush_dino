@@ -11,12 +11,7 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty";
-import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupButton,
-  InputGroupTextarea,
-} from "@/components/ui/input-group";
+import { Composer } from "@/components/ui/composer";
 import {
   Message,
   MessageContent,
@@ -30,7 +25,16 @@ import {
   MessageScrollerProvider,
   MessageScrollerViewport,
 } from "@/components/ui/message-scroller";
-import { QuietIcon } from "@/components/QuietIcon";
+import { Input } from "@/components/ui/input";
+import { Marker, MarkerContent } from "@/components/ui/marker";
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { AsyncContent, ErrorNotice } from "@/components/AsyncContent";
 import { AgentAvatar } from "@/features/agents/AgentAvatar";
 import { agentKeys, agentsApi, type Agent } from "@/features/agents/api";
@@ -44,7 +48,9 @@ import { AgentMessageNote } from "./AgentMessageNote";
 import type { InputRequest } from "./api";
 import { MarkdownContent } from "./MarkdownContent";
 import { QuestionForm } from "./QuestionForm";
+import { ConversationTitle } from "./ConversationTitle";
 import { MessageActionMenu } from "./TurnView";
+import "./chat-layout.css";
 
 function dayKey(iso: string): string {
   const d = new Date(iso);
@@ -74,6 +80,17 @@ function isHumanOrMain(actor: string): boolean {
   return actor === "operator" || actor === "user" || actor === "main";
 }
 
+/** Which side of the direct thread a message sits on. */
+function sideOf(
+  item: TeamMessage,
+  agentId: string,
+): "operator" | "bot" | "handoff" {
+  if (item.to_agent === agentId && isHumanOrMain(item.from_agent))
+    return "operator";
+  if (item.from_agent === agentId && isHumanOrMain(item.to_agent)) return "bot";
+  return "handoff";
+}
+
 function requestBelongsToAgent(
   req: InputRequest,
   agentId: string,
@@ -97,7 +114,9 @@ const BOT_DRAFT_KEY_PREFIX = "rushdino-bot-draft-v1:";
 
 function readBotDraft(agentId: string): string {
   try {
-    return window.sessionStorage.getItem(`${BOT_DRAFT_KEY_PREFIX}${agentId}`) ?? "";
+    return (
+      window.sessionStorage.getItem(`${BOT_DRAFT_KEY_PREFIX}${agentId}`) ?? ""
+    );
   } catch {
     return "";
   }
@@ -219,7 +238,9 @@ export function BotDirectChat({
   }, [olderItems, activityQuery.data?.items]);
 
   const effectiveCursor =
-    olderCursor === undefined ? (activityQuery.data?.nextCursor ?? null) : olderCursor;
+    olderCursor === undefined
+      ? (activityQuery.data?.nextCursor ?? null)
+      : olderCursor;
 
   const loadOlder = async () => {
     if (!effectiveCursor || loadingOlder) return;
@@ -313,6 +334,8 @@ export function BotDirectChat({
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
       <div className="relative min-h-0 flex-1 overflow-hidden">
+        <div className="chat-header-blur" aria-hidden="true" />
+        <ConversationTitle name={displayName} />
         <AsyncContent
           pending={activityQuery.isPending}
           error={activityQuery.error}
@@ -338,7 +361,9 @@ export function BotDirectChat({
                   <h2>{displayName}</h2>
                 </EmptyTitle>
                 <EmptyDescription>
-                  {agent?.owns || agent?.description || "Ready for a direct task."}
+                  {agent?.owns ||
+                    agent?.description ||
+                    "Ready for a direct task."}
                 </EmptyDescription>
               </EmptyHeader>
             </Empty>
@@ -350,7 +375,7 @@ export function BotDirectChat({
                   aria-label={`${displayName} messages`}
                 >
                   <MessageScrollerContent
-                    className="mx-auto w-full max-w-[816px]"
+                    className="mx-auto mt-16 w-full max-w-[816px]"
                     layout="transcript"
                   >
                     {effectiveCursor ? (
@@ -382,15 +407,22 @@ export function BotDirectChat({
                       const isDirectReply =
                         fromThisBot && isHumanOrMain(item.to_agent);
 
+                      const side = sideOf(item, agentId);
+                      const consecutive =
+                        !showDayDivider && side !== "handoff" && prev
+                          ? sideOf(prev, agentId) === side
+                          : false;
                       const dayDivider = showDayDivider ? (
-                        <div
-                          className="my-2 flex items-center justify-center"
-                          role="separator"
+                        <MessageScrollerItem
+                          messageId={`date-${item.id}`}
+                          className="mt-1"
                         >
-                          <span className="rounded-full bg-muted px-2.5 py-0.5 text-xs text-muted-foreground">
-                            {formatDayHeading(item.created_at)}
-                          </span>
-                        </div>
+                          <Marker className="justify-center">
+                            <MarkerContent>
+                              {formatDayHeading(item.created_at)}
+                            </MarkerContent>
+                          </Marker>
+                        </MessageScrollerItem>
                       ) : null;
 
                       if (!isOperatorSide && !isDirectReply) {
@@ -400,7 +432,10 @@ export function BotDirectChat({
                         return (
                           <Fragment key={item.id}>
                             {dayDivider}
-                            <MessageScrollerItem messageId={item.id}>
+                            <MessageScrollerItem
+                              messageId={item.id}
+                              className="mt-1"
+                            >
                               <AgentMessageNote
                                 targetAgentIds={[target]}
                                 items={[item]}
@@ -420,7 +455,11 @@ export function BotDirectChat({
                         return (
                           <Fragment key={item.id}>
                             {dayDivider}
-                            <MessageScrollerItem messageId={item.id}>
+                            <MessageScrollerItem
+                              messageId={item.id}
+                              consecutive={consecutive}
+                              className={consecutive ? undefined : "mt-1"}
+                            >
                               <Message align="end">
                                 <MessageContent>
                                   <div className="flex w-full max-w-full min-w-0 items-center justify-end gap-1.5">
@@ -457,7 +496,11 @@ export function BotDirectChat({
                       return (
                         <Fragment key={item.id}>
                           {dayDivider}
-                          <MessageScrollerItem messageId={item.id}>
+                          <MessageScrollerItem
+                            messageId={item.id}
+                            consecutive={consecutive}
+                            className={consecutive ? undefined : "mt-1"}
+                          >
                             <Message align="start">
                               <MessageContent>
                                 <div className="flex max-w-full min-w-0 items-center gap-1.5">
@@ -483,6 +526,7 @@ export function BotDirectChat({
                       <MessageScrollerItem
                         key={req.requestId}
                         messageId={req.requestId}
+                        className="mt-1"
                       >
                         <QuestionForm
                           request={req}
@@ -501,7 +545,7 @@ export function BotDirectChat({
 
       <div className="chat-composer mx-auto flex w-full flex-col gap-2">
         {isWorking ? (
-          <p role="status" className="px-1 text-xs text-muted-foreground">
+          <p role="status" className="px-1 text-sm text-muted-foreground">
             {displayName}{" "}
             {agent?.mood === "waiting_approval"
               ? "is waiting for your approval"
@@ -511,73 +555,89 @@ export function BotDirectChat({
           </p>
         ) : null}
 
-        {handoffOpen && otherPeers[0] ? (
-          (() => {
-            const defaultPeer = otherPeers[0];
-            const selectedPeer =
-              otherPeers.find((p) => p.id === (handoffTarget || defaultPeer.id)) ??
-              defaultPeer;
-            return (
-              <div className="flex flex-col gap-2 rounded-lg border border-border bg-card p-2.5 text-xs">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-medium">
-                    Hand off from {displayName} to:
-                  </span>
-                  <select
-                    aria-label="Handoff recipient"
-                    className="h-7 rounded-md border border-input bg-transparent px-2 text-xs outline-none"
-                    value={selectedPeer.id}
-                    onChange={(e) => setHandoffTarget(e.target.value)}
-                  >
-                    {otherPeers.map((peer) => (
-                      <option key={peer.id} value={peer.id}>
-                        {peer.name}
-                      </option>
-                    ))}
-                  </select>
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="ghost"
-                    className="ml-auto"
-                    onClick={() => setHandoffOpen(false)}
-                  >
-                    Cancel
-                  </Button>
-                </div>
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    aria-label="Handoff instructions"
-                    className="h-8 flex-1 rounded-md border border-input bg-transparent px-2.5 text-xs outline-none focus-visible:border-ring"
-                    placeholder={`Task or context to pass to ${selectedPeer.name}…`}
-                    value={handoffMessage}
-                    onChange={(e) => setHandoffMessage(e.target.value)}
-                  />
-                  <Button
-                    type="button"
-                    size="sm"
-                    disabled={
-                      !handoffMessage.trim() || handoffMutation.isPending
-                    }
-                    onClick={() =>
-                      handoffMutation.mutate({
-                        to: selectedPeer.id,
-                        message: handoffMessage.trim(),
-                      })
-                    }
-                  >
-                    {handoffMutation.isPending ? "Sending…" : "Send handoff"}
-                  </Button>
-                </div>
-                <ErrorNotice error={handoffMutation.error} />
-              </div>
-            );
-          })()
-        ) : null}
+        {handoffOpen && otherPeers[0]
+          ? (() => {
+              const defaultPeer = otherPeers[0];
+              const selectedPeer =
+                otherPeers.find(
+                  (p) => p.id === (handoffTarget || defaultPeer.id),
+                ) ?? defaultPeer;
+              return (
+                <section
+                  className="direct-handoff-form"
+                  aria-label={`Hand off from ${displayName}`}
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-medium">
+                      Hand off from {displayName} to:
+                    </span>
+                    <Select
+                      items={otherPeers.map((peer) => ({
+                        value: peer.id,
+                        label: peer.name,
+                      }))}
+                      value={selectedPeer.id}
+                      onValueChange={(value) => {
+                        if (value) setHandoffTarget(value);
+                      }}
+                    >
+                      <SelectTrigger size="sm" aria-label="Handoff recipient">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectGroup>
+                          {otherPeers.map((peer) => (
+                            <SelectItem key={peer.id} value={peer.id}>
+                              {peer.name}
+                            </SelectItem>
+                          ))}
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="ghost"
+                      className="ml-auto"
+                      onClick={() => setHandoffOpen(false)}
+                    >
+                      Cancel
+                    </Button>
+                  </div>
+                  <div className="flex gap-2">
+                    <Input
+                      type="text"
+                      aria-label="Handoff instructions"
+                      className="flex-1"
+                      placeholder={`Task or context to pass to ${selectedPeer.name}…`}
+                      value={handoffMessage}
+                      onChange={(e) => setHandoffMessage(e.target.value)}
+                    />
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={
+                        !handoffMessage.trim() || handoffMutation.isPending
+                      }
+                      onClick={() =>
+                        handoffMutation.mutate({
+                          to: selectedPeer.id,
+                          message: handoffMessage.trim(),
+                        })
+                      }
+                    >
+                      {handoffMutation.isPending ? "Sending…" : "Send handoff"}
+                    </Button>
+                  </div>
+                  <ErrorNotice error={handoffMutation.error} />
+                </section>
+              );
+            })()
+          : null}
 
         {noProviders ? (
-          <p className="px-1 text-xs text-muted-foreground">
+          <p className="px-1 text-sm text-muted-foreground">
             Connect a provider in{" "}
             <Link
               className="underline hover:text-foreground"
@@ -589,26 +649,19 @@ export function BotDirectChat({
           </p>
         ) : null}
         <ErrorNotice error={sendMutation.error} />
-        <InputGroup variant="composer">
-          <InputGroupTextarea
-            aria-label={`Message ${displayName}`}
-            placeholder={`Message ${displayName}…`}
-            value={draft}
-            rows={1}
-            onChange={(event) => {
-              const next = event.target.value;
-              setDraft(next);
-              writeBotDraft(agentId, next);
-            }}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" && !event.shiftKey) {
-                event.preventDefault();
-                handleSubmit();
-              }
-            }}
-          />
-          <InputGroupAddon align="block-end">
-            {otherPeers.length > 0 ? (
+        <Composer
+          label={`Message ${displayName}`}
+          placeholder={`Message ${displayName}…`}
+          sendLabel={`Send message to ${displayName}`}
+          value={draft}
+          onValueChange={(next) => {
+            setDraft(next);
+            writeBotDraft(agentId, next);
+          }}
+          onSubmit={handleSubmit}
+          sending={sendMutation.isPending}
+          tools={
+            otherPeers.length > 0 ? (
               <Button
                 type="button"
                 size="xs"
@@ -617,19 +670,9 @@ export function BotDirectChat({
               >
                 Hand off
               </Button>
-            ) : null}
-            <InputGroupButton
-              variant="default"
-              size="icon-sm"
-              className="ml-auto"
-              aria-label={`Send message to ${displayName}`}
-              disabled={!draft.trim() || sendMutation.isPending}
-              onClick={handleSubmit}
-            >
-              <QuietIcon name="up" />
-            </InputGroupButton>
-          </InputGroupAddon>
-        </InputGroup>
+            ) : null
+          }
+        />
       </div>
     </div>
   );

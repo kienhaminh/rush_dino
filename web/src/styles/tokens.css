@@ -2,8 +2,10 @@
    variable names, which components already consume.
    Design System name → web variable:
      chrome → --sidebar          canvas → --background      surface → --card
-     surface-raised → --popover  surface-sunken → --surface-sunken
+     item → --item  item-raised → --item-raised  surface-raised → --popover
+     surface-sunken → --surface-sunken
      fill → --muted              selection → --sidebar-accent
+     hair → --hair               hair-strong → --hair-strong
      border → --border           border-strong → --input
      text → --foreground         text-muted → --muted-foreground
      text-subtle → --text-subtle icon → --icon
@@ -15,29 +17,37 @@
      danger → --destructive      danger-surface → --danger-surface
      series-1…8 → --chart-1…8
    attention, attention-surface, attention-fill, on-attention, success,
-   success-fill, success-surface and the shadow-* tokens keep their names.
+   success-fill, success-surface and the shadow-* tokens keep their names
+   (shadow-* as --elevation-*). Hairlines are translucent text so they read
+   on every layer; borders stay opaque for tick boxes and the like.
    Aliases such as --card-foreground resolve on <html>, so the .dark class
    belongs on the root element only. */
 :root {
   color-scheme: light;
 
   --sidebar: #f5f5f5;
-  --background: #fcfcfc;
+  --background: #ffffff;
   --card: #ffffff;
+  --item: #f3f3f3;
+  --item-raised: var(--background);
   --popover: #ffffff;
-  --surface-sunken: #f5f5f5;
-  --muted: #efefef;
+  /* Lighter than item, not darker: a darker well would drop syntax and
+     status text below 4.2:1. Code blocks also carry a border. */
+  --surface-sunken: #f9f9f9;
+  --muted: #ececec;
   --secondary: var(--muted);
-  --sidebar-accent: #e8e8e8;
+  --sidebar-accent: #e9e9e9;
   --border: #e1e1e1;
   --sidebar-border: var(--border);
   --input: #c6c6c6;
+  --hair: color-mix(in srgb, var(--foreground) 9%, transparent);
+  --hair-strong: color-mix(in srgb, var(--foreground) 15%, transparent);
 
   --foreground: #1c1c1c;
   --card-foreground: var(--foreground);
   --popover-foreground: var(--foreground);
   --sidebar-accent-foreground: var(--foreground);
-  --muted-foreground: #626262;
+  --muted-foreground: #5f5f5f;
   --secondary-foreground: var(--muted-foreground);
   --sidebar-foreground: var(--muted-foreground);
   --text-subtle: #6e6e6e;
@@ -55,6 +65,10 @@
   --sidebar-ring: var(--ring);
   --accent: #e5f0fb;
   --accent-foreground: #0b6dd3;
+  /* The user's chat bubble: the accent face; in dark, accent tinted into
+     surface so it does not glare. */
+  --user-bubble: var(--signal);
+  --user-bubble-foreground: var(--signal-foreground);
 
   --attention: #aa6300;
   --on-attention: #ffffff;
@@ -80,12 +94,12 @@
   --chart-7: #cd2834;
   --chart-8: #7e7e7e;
 
-  /* Type (docs/design.md §4): Inter for UI and prose, IBM Plex Mono for
-     machine-authored text. */
+  /* Type (docs/design.md §4): Be Vietnam Pro for UI and prose, JetBrains
+     Mono for machine-authored text. */
   --font-ui:
-    "Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text",
+    "Be Vietnam Pro", -apple-system, BlinkMacSystemFont, "SF Pro Text",
     sans-serif;
-  --font-code: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --font-code: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
   --type-display: 32px;
   --type-heading: 24px;
   --type-title: 20px;
@@ -109,15 +123,18 @@
      theme.css maps Tailwind's rounded-* onto them. */
   --corner-xs: 4px;
   --corner-sm: 6px;
+  /* Small controls, badges and segments (5); the segmented track (7). */
+  --corner-control-sm: 5px;
+  --corner-track: 7px;
   --corner-md: 10px;
   --corner-lg: var(--radius);
   --corner-pill: 999px;
 
   --radius: 14px;
 
-  /* Elevation: floating layers, the composer and fields. */
+  /* Elevation: floating layers and the chosen segment. Nothing else casts a
+     shadow (docs/design.md §2.1). */
   --elevation-float: 0 16px 40px rgb(0 0 0 / 12%), 0 0 0 1px rgb(0 0 0 / 6%);
-  --elevation-composer: 0 1px 2px rgb(0 0 0 / 4%), 0 6px 20px rgb(0 0 0 / 7%);
   --elevation-control: 0 1px 2px rgb(0 0 0 / 6%);
 }
 
@@ -125,31 +142,35 @@
   color-scheme: dark;
 
   --sidebar: #0e0e0e;
-  --background: #121212;
+  --background: #141414;
   --card: #1f1f1f;
+  --item: #1f1f1f;
+  --item-raised: #292929;
   --popover: #1f1f1f;
   --surface-sunken: #0e0e0e;
-  --muted: #272727;
-  --sidebar-accent: #303030;
+  --muted: #2a2a2a;
+  --sidebar-accent: #2c2c2c;
   --border: #292929;
   --input: #444444;
 
   --foreground: #f5f5f5;
   --muted-foreground: #a8a8a8;
-  --text-subtle: #8d8d8d;
+  --text-subtle: #969696;
   --icon: #8d8d8d;
 
   --primary: #f5f5f5;
-  --primary-foreground: #121212;
+  --primary-foreground: #141414;
   --primary-hover: #dbdbdb;
   --signal: #116dd2;
   --signal-foreground: #ffffff;
   --signal-hover: #1784fb;
   --accent: #122131;
   --accent-foreground: #4d9bff;
+  --user-bubble: color-mix(in srgb, var(--signal) 22%, var(--card));
+  --user-bubble-foreground: var(--foreground);
 
   --attention: #e28600;
-  --on-attention: #121212;
+  --on-attention: #141414;
   --attention-surface: #37270f;
   --attention-fill: #e28600;
   --success: #00ba69;
@@ -171,38 +192,5 @@
 
   --elevation-float:
     0 16px 40px rgb(0 0 0 / 50%), 0 0 0 1px rgb(255 255 255 / 7%);
-  --elevation-composer: 0 1px 2px rgb(0 0 0 / 32%), 0 8px 24px rgb(0 0 0 / 36%);
   --elevation-control: 0 1px 2px rgb(0 0 0 / 24%);
-}
-
-/* Native embeds keep the macOS app's palette until Theme.swift moves to the
-   Design System (docs/tech-debt.md). */
-:root[data-platform="native"] {
-  --background: #fcfcfc;
-  --foreground: #1d1d20;
-  --card: #ffffff;
-  --card-foreground: #1d1d20;
-  --muted: #f1f1f2;
-  --muted-foreground: #57575b;
-  --secondary: #f1f1f2;
-  --secondary-foreground: #57575b;
-  --border: #e3e3e5;
-  --input: #d6d6da;
-  --accent: #e6eaff;
-  --accent-foreground: #3a3b99;
-}
-
-:root[data-platform="native"].dark {
-  --background: #1b1c1e;
-  --foreground: #fafafa;
-  --card: #222326;
-  --card-foreground: #fafafa;
-  --muted: #252629;
-  --muted-foreground: #b0b1b5;
-  --secondary: #252629;
-  --secondary-foreground: #b0b1b5;
-  --border: #303134;
-  --input: #3a3b3f;
-  --accent: #23295a;
-  --accent-foreground: #b1bcff;
 }

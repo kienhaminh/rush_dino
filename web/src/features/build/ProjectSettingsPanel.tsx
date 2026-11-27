@@ -1,9 +1,17 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { Bot, FolderGit2, Plus, Sparkles, Trash2 } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
+import { useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { Plus, Sparkles } from "lucide-react";
+import { QuietIcon } from "@/components/QuietIcon";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { AgentAvatar } from "@/features/agents/AgentAvatar";
 import type { Agent } from "@/features/agents/api";
@@ -14,7 +22,22 @@ import type {
   BuildRepo,
   UpdateBuildRepoInput,
 } from "./api";
+import { FormField, InspectorRow, InspectorSection } from "./InspectorSection";
+import { DispatchSwitch, ModeSwitch } from "./ModeSwitch";
 
+function StatusLine({ text }: { text: string | null }) {
+  return (
+    <span
+      role="status"
+      aria-live="polite"
+      className="min-w-0 flex-1 text-xs text-subtle-foreground"
+    >
+      {text}
+    </span>
+  );
+}
+
+/** The inspector's project half: its settings, then the bots assigned to it. */
 export function ProjectSettingsPanel({
   project,
   agents,
@@ -29,7 +52,10 @@ export function ProjectSettingsPanel({
   project?: BuildRepo;
   agents: Agent[];
   hasStarterRoles: boolean;
-  onSaveProject: (repoId: string, input: UpdateBuildRepoInput) => Promise<unknown>;
+  onSaveProject: (
+    repoId: string,
+    input: UpdateBuildRepoInput,
+  ) => Promise<unknown>;
   savingProject: boolean;
   onSaveAssignments: (
     repoId: string,
@@ -39,478 +65,434 @@ export function ProjectSettingsPanel({
   onBootstrapTeam: () => void;
   bootstrappingTeam: boolean;
 }) {
-  const [name, setName] = useState("");
-  const [description, setDescription] = useState("");
-  const [instructions, setInstructions] = useState("");
-  const [defaultDispatchMode, setDefaultDispatchMode] =
-    useState<BuildDispatchMode>("main_coordinator");
-  const [defaultExecutionMode, setDefaultExecutionMode] =
-    useState<BuildExecutionMode>("auto_run");
-  const [projectStatusMsg, setProjectStatusMsg] = useState<string | null>(null);
-
-  const [draftAssignments, setDraftAssignments] = useState<
-    BuildProjectAssignmentInput[]
-  >([]);
-  const [pickerAgentId, setPickerAgentId] = useState("");
-  const [assignmentStatusMsg, setAssignmentStatusMsg] = useState<string | null>(
-    null,
-  );
-
-  useEffect(() => {
-    if (!project) {
-      setName("");
-      setDescription("");
-      setInstructions("");
-      setDefaultDispatchMode("main_coordinator");
-      setDefaultExecutionMode("auto_run");
-      setDraftAssignments([]);
-      return;
-    }
-    setName(project.name);
-    setDescription(project.description);
-    setInstructions(project.instructions);
-    setDefaultDispatchMode(project.defaultDispatchMode);
-    setDefaultExecutionMode(project.defaultExecutionMode);
-    setDraftAssignments(
-      project.assignments.map((item, idx) => ({
-        agentId: item.agentId,
-        roleLabel: item.roleLabel,
-        responsibilities: item.responsibilities,
-        fileScope: item.fileScope,
-        autoRead: item.autoRead,
-        priority: item.priority ?? idx,
-      })),
-    );
-    setProjectStatusMsg(null);
-    setAssignmentStatusMsg(null);
-  }, [project]);
-
-  const agentsById = useMemo(() => {
-    const map = new Map<string, Agent>();
-    for (const agent of agents) {
-      map.set(agent.id, agent);
-    }
-    return map;
-  }, [agents]);
-
-  const availableBotsToAdd = useMemo(() => {
-    const assigned = new Set(draftAssignments.map((item) => item.agentId));
-    return agents.filter(
-      (agent) => agent.id !== "main" && !assigned.has(agent.id),
-    );
-  }, [agents, draftAssignments]);
-
-  useEffect(() => {
-    const firstAvailable = availableBotsToAdd[0];
-    if (
-      firstAvailable &&
-      !availableBotsToAdd.some((agent) => agent.id === pickerAgentId)
-    ) {
-      setPickerAgentId(firstAvailable.id);
-    } else if (!firstAvailable) {
-      setPickerAgentId("");
-    }
-  }, [availableBotsToAdd, pickerAgentId]);
-
-  const handleProjectSubmit = async (event: FormEvent) => {
-    event.preventDefault();
-    if (!project) return;
-    await onSaveProject(project.id, {
-      name: name.trim() || project.name,
-      description: description.trim(),
-      instructions: instructions.trim(),
-      defaultDispatchMode,
-      defaultExecutionMode,
-    });
-    setProjectStatusMsg("Project settings saved.");
-  };
-
-  const handleAddBot = () => {
-    if (!pickerAgentId) return;
-    const picked = agentsById.get(pickerAgentId);
-    setDraftAssignments((prev) => [
-      ...prev,
-      {
-        agentId: pickerAgentId,
-        roleLabel: picked?.name ?? pickerAgentId,
-        responsibilities: picked?.owns ?? picked?.description ?? "",
-        fileScope: "",
-        autoRead: true,
-        priority: prev.length,
-      },
-    ]);
-    setAssignmentStatusMsg(null);
-  };
-
-  const handleAssignmentsSubmit = async (event: FormEvent) => {
-    event.preventDefault();
-    if (!project) return;
-    await onSaveAssignments(
-      project.id,
-      draftAssignments.map((item, idx) => ({ ...item, priority: idx })),
-    );
-    setAssignmentStatusMsg("Project bot assignments saved.");
-  };
+  const bootstrap = !hasStarterRoles ? (
+    <Button
+      type="button"
+      size="xs"
+      variant="secondary"
+      disabled={bootstrappingTeam}
+      onClick={onBootstrapTeam}
+    >
+      <Sparkles />
+      Create starter Build team
+    </Button>
+  ) : null;
 
   if (!project) {
     return (
-      <Card>
-        <CardHeader>
-          <CardTitle>
-            <span className="inline-flex items-center gap-2">
-              <FolderGit2 className="size-4 text-muted-foreground" />
-              Project Configuration
+      <>
+        <InspectorSection label="Project">
+          <InspectorRow>
+            <span className="text-muted-foreground">
+              Create or select a project on the left to set its instructions,
+              default dispatch and assigned bots.
             </span>
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <p className="text-xs text-muted-foreground">
-            Create or select a Project on the left to configure instructions,
-            default dispatch behavior, and assigned bots.
-          </p>
-        </CardContent>
-      </Card>
+          </InspectorRow>
+        </InspectorSection>
+        <InspectorSection label="Project bots" action={bootstrap}>
+          <InspectorRow>
+            <span className="text-muted-foreground">
+              {agents.length === 0
+                ? "No bots configured yet. Create the starter Build team to add build-architect, build-engineer and build-reviewer."
+                : "Select a project to assign bots to it."}
+            </span>
+          </InspectorRow>
+        </InspectorSection>
+      </>
     );
   }
 
   return (
     <>
-      <Card>
-        <CardHeader>
-          <div className="flex items-center justify-between gap-2">
-            <CardTitle>
-              <span className="inline-flex items-center gap-2">
-                <FolderGit2 className="size-4 text-muted-foreground" />
-                Project Settings
-              </span>
-            </CardTitle>
-            <Badge variant="outline">{project.defaultBranch}</Badge>
-          </div>
-        </CardHeader>
-        <CardContent>
-          <form onSubmit={handleProjectSubmit} className="flex flex-col gap-3 text-xs">
-            <div className="truncate font-mono text-[11px] text-muted-foreground">
-              {project.path}
-            </div>
-            <div className="flex flex-col gap-1">
-              <label htmlFor="project-name-input" className="font-medium">
-                Project name
-              </label>
-              <Input
-                id="project-name-input"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                required
-              />
-            </div>
-            <div className="flex flex-col gap-1">
-              <label htmlFor="project-desc-input" className="font-medium">
-                Description
-              </label>
-              <Input
-                id="project-desc-input"
-                placeholder="Short summary of this codebase"
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-              />
-            </div>
-            <div className="flex flex-col gap-1">
-              <label htmlFor="project-instructions-input" className="font-medium">
-                Project instructions
-              </label>
-              <Textarea
-                id="project-instructions-input"
-                rows={3}
-                placeholder="Shared architecture notes, build/test commands, or repo rules sent with every session turn..."
-                value={instructions}
-                onChange={(e) => setInstructions(e.target.value)}
-              />
-            </div>
-
-            <fieldset className="flex flex-col gap-1.5">
-              <legend className="font-medium">Default dispatch mode</legend>
-              <label className="inline-flex cursor-pointer items-center gap-2">
-                <input
-                  type="radio"
-                  name={`project-dispatch-${project.id}`}
-                  value="main_coordinator"
-                  checked={defaultDispatchMode === "main_coordinator"}
-                  onChange={() => setDefaultDispatchMode("main_coordinator")}
-                />
-                <span>Main delegates (Dino reads & splits work)</span>
-              </label>
-              <label className="inline-flex cursor-pointer items-center gap-2">
-                <input
-                  type="radio"
-                  name={`project-dispatch-${project.id}`}
-                  value="assigned_bots"
-                  checked={defaultDispatchMode === "assigned_bots"}
-                  onChange={() => setDefaultDispatchMode("assigned_bots")}
-                />
-                <span>Assigned bots auto-read (direct parallel inbox)</span>
-              </label>
-            </fieldset>
-
-            <fieldset className="flex flex-col gap-1.5">
-              <legend className="font-medium">Default execution mode</legend>
-              <div className="flex flex-wrap gap-3">
-                <label className="inline-flex cursor-pointer items-center gap-1.5">
-                  <input
-                    type="radio"
-                    name={`project-exec-${project.id}`}
-                    value="auto_run"
-                    checked={defaultExecutionMode === "auto_run"}
-                    onChange={() => setDefaultExecutionMode("auto_run")}
-                  />
-                  <span>Auto-run</span>
-                </label>
-                <label className="inline-flex cursor-pointer items-center gap-1.5">
-                  <input
-                    type="radio"
-                    name={`project-exec-${project.id}`}
-                    value="confirm_plan"
-                    checked={defaultExecutionMode === "confirm_plan"}
-                    onChange={() => setDefaultExecutionMode("confirm_plan")}
-                  />
-                  <span>Review plan first</span>
-                </label>
-              </div>
-            </fieldset>
-
-            <div className="flex items-center justify-between gap-2">
-              <span
-                role="status"
-                aria-live="polite"
-                className="text-[11px] text-muted-foreground"
-              >
-                {projectStatusMsg}
-              </span>
-              <Button type="submit" size="xs" disabled={savingProject}>
-                Save project
-              </Button>
-            </div>
-          </form>
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <CardTitle>
-              <span className="inline-flex items-center gap-2">
-                <Bot className="size-4 text-muted-foreground" />
-                Assigned Project Bots
-              </span>
-            </CardTitle>
-            {!hasStarterRoles ? (
-              <Button
-                type="button"
-                size="xs"
-                variant="outline"
-                disabled={bootstrappingTeam}
-                onClick={onBootstrapTeam}
-              >
-                <Sparkles className="size-3" />
-                Create starter Build team
-              </Button>
-            ) : null}
-          </div>
-        </CardHeader>
-        <CardContent>
-          <form
-            onSubmit={handleAssignmentsSubmit}
-            className="flex flex-col gap-3 text-xs"
-          >
-            {draftAssignments.length === 0 ? (
-              <p className="text-muted-foreground">
-                No bots assigned to {project.name} yet. Add peer bots below to
-                define their roles and file scopes.
-              </p>
-            ) : (
-              draftAssignments.map((item, idx) => {
-                const agent = agentsById.get(item.agentId);
-                return (
-                  <div
-                    key={item.agentId}
-                    className="flex flex-col gap-2 rounded-md border border-border p-2.5"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <AgentAvatar
-                          id={item.agentId}
-                          name={agent?.name ?? item.agentId}
-                          avatar={agent?.avatar}
-                          size={22}
-                        />
-                        <span className="font-medium text-foreground">
-                          {agent?.name ?? item.agentId}
-                        </span>
-                        <span className="font-mono text-[11px] text-muted-foreground">
-                          @{item.agentId}
-                        </span>
-                      </div>
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="ghost"
-                        aria-label={`Remove ${item.agentId} from project`}
-                        onClick={() =>
-                          setDraftAssignments((prev) =>
-                            prev.filter((entry) => entry.agentId !== item.agentId),
-                          )
-                        }
-                      >
-                        <Trash2 className="size-3.5" />
-                      </Button>
-                    </div>
-
-                    <div className="flex flex-col gap-1">
-                      <label
-                        htmlFor={`assign-role-${item.agentId}`}
-                        className="text-[11px] font-medium"
-                      >
-                        Role label
-                      </label>
-                      <Input
-                        id={`assign-role-${item.agentId}`}
-                        placeholder="e.g. Backend Architect"
-                        value={item.roleLabel}
-                        onChange={(e) =>
-                          setDraftAssignments((prev) =>
-                            prev.map((entry, i) =>
-                              i === idx
-                                ? { ...entry, roleLabel: e.target.value }
-                                : entry,
-                            ),
-                          )
-                        }
-                      />
-                    </div>
-
-                    <div className="flex flex-col gap-1">
-                      <label
-                        htmlFor={`assign-scope-${item.agentId}`}
-                        className="text-[11px] font-medium"
-                      >
-                        File scope
-                      </label>
-                      <Input
-                        id={`assign-scope-${item.agentId}`}
-                        placeholder="e.g. crates/server/**, docs/**"
-                        value={item.fileScope}
-                        onChange={(e) =>
-                          setDraftAssignments((prev) =>
-                            prev.map((entry, i) =>
-                              i === idx
-                                ? { ...entry, fileScope: e.target.value }
-                                : entry,
-                            ),
-                          )
-                        }
-                      />
-                    </div>
-
-                    <div className="flex flex-col gap-1">
-                      <label
-                        htmlFor={`assign-resp-${item.agentId}`}
-                        className="text-[11px] font-medium"
-                      >
-                        Responsibilities
-                      </label>
-                      <Textarea
-                        id={`assign-resp-${item.agentId}`}
-                        rows={2}
-                        placeholder="What this bot checks or owns in this project..."
-                        value={item.responsibilities}
-                        onChange={(e) =>
-                          setDraftAssignments((prev) =>
-                            prev.map((entry, i) =>
-                              i === idx
-                                ? { ...entry, responsibilities: e.target.value }
-                                : entry,
-                            ),
-                          )
-                        }
-                      />
-                    </div>
-
-                    <label
-                      htmlFor={`assign-autoread-${item.agentId}`}
-                      className="inline-flex cursor-pointer items-center gap-2 text-[11px]"
-                    >
-                      <input
-                        id={`assign-autoread-${item.agentId}`}
-                        type="checkbox"
-                        checked={item.autoRead}
-                        onChange={(e) =>
-                          setDraftAssignments((prev) =>
-                            prev.map((entry, i) =>
-                              i === idx
-                                ? { ...entry, autoRead: e.target.checked }
-                                : entry,
-                            ),
-                          )
-                        }
-                      />
-                      <span>Auto-read prompts in Assigned Bots mode</span>
-                    </label>
-                  </div>
-                );
-              })
-            )}
-
-            {availableBotsToAdd.length > 0 ? (
-              <div className="flex items-end gap-2">
-                <div className="flex min-w-0 flex-1 flex-col gap-1">
-                  <label htmlFor="assign-bot-picker" className="font-medium">
-                    Add bot to project
-                  </label>
-                  <select
-                    id="assign-bot-picker"
-                    className="h-8 rounded-md border border-input bg-background px-2 text-xs outline-none focus-visible:border-ring"
-                    value={pickerAgentId}
-                    onChange={(e) => setPickerAgentId(e.target.value)}
-                  >
-                    {availableBotsToAdd.map((agent) => (
-                      <option key={agent.id} value={agent.id}>
-                        {agent.name} (@{agent.id})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="outline"
-                  onClick={handleAddBot}
-                  disabled={!pickerAgentId}
-                >
-                  <Plus className="size-3" />
-                  Add bot
-                </Button>
-              </div>
-            ) : agents.length === 0 ? (
-              <p className="text-muted-foreground">
-                No bots configured yet. Click Create starter Build team to
-                provision build-architect, build-engineer, and build-reviewer.
-              </p>
-            ) : null}
-
-            <div className="flex items-center justify-between gap-2">
-              <span
-                role="status"
-                aria-live="polite"
-                className="text-[11px] text-muted-foreground"
-              >
-                {assignmentStatusMsg}
-              </span>
-              <Button type="submit" size="xs" disabled={savingAssignments}>
-                Save assignments
-              </Button>
-            </div>
-          </form>
-        </CardContent>
-      </Card>
+      <ProjectForm
+        key={`settings-${project.id}`}
+        project={project}
+        saving={savingProject}
+        onSave={(input) => onSaveProject(project.id, input)}
+      />
+      <AssignmentsForm
+        key={`bots-${project.id}`}
+        project={project}
+        agents={agents}
+        action={bootstrap}
+        saving={savingAssignments}
+        onSave={(assignments) => onSaveAssignments(project.id, assignments)}
+      />
     </>
+  );
+}
+
+function ProjectForm({
+  project,
+  saving,
+  onSave,
+}: {
+  project: BuildRepo;
+  saving: boolean;
+  onSave: (input: UpdateBuildRepoInput) => Promise<unknown>;
+}) {
+  const [name, setName] = useState(project.name);
+  const [description, setDescription] = useState(project.description);
+  const [instructions, setInstructions] = useState(project.instructions);
+  const [dispatchMode, setDispatchMode] = useState<BuildDispatchMode>(
+    project.defaultDispatchMode,
+  );
+  const [executionMode, setExecutionMode] = useState<BuildExecutionMode>(
+    project.defaultExecutionMode,
+  );
+  const [status, setStatus] = useState<string | null>(null);
+
+  // New saved values (a save here or elsewhere) refresh the form; a refetch
+  // that changes nothing keeps unsaved edits.
+  const saved = JSON.stringify([
+    project.name,
+    project.description,
+    project.instructions,
+    project.defaultDispatchMode,
+    project.defaultExecutionMode,
+  ]);
+  const [seen, setSeen] = useState(saved);
+  if (seen !== saved) {
+    setSeen(saved);
+    setName(project.name);
+    setDescription(project.description);
+    setInstructions(project.instructions);
+    setDispatchMode(project.defaultDispatchMode);
+    setExecutionMode(project.defaultExecutionMode);
+  }
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    try {
+      await onSave({
+        name: name.trim() || project.name,
+        description: description.trim(),
+        instructions: instructions.trim(),
+        defaultDispatchMode: dispatchMode,
+        defaultExecutionMode: executionMode,
+      });
+      setStatus("Project settings saved.");
+    } catch {
+      setStatus(null);
+    }
+  };
+
+  return (
+    <InspectorSection label="Project">
+      <form onSubmit={submit} className="flex flex-col gap-3 px-3 py-2">
+        <p
+          className="truncate font-mono text-xs text-subtle-foreground"
+          title={project.path}
+        >
+          {project.path} · {project.defaultBranch}
+        </p>
+        <FormField id="project-name-input" label="Project name">
+          <Input
+            id="project-name-input"
+            required
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+          />
+        </FormField>
+        <FormField id="project-desc-input" label="Description">
+          <Input
+            id="project-desc-input"
+            placeholder="Short summary of this codebase"
+            value={description}
+            onChange={(event) => setDescription(event.target.value)}
+          />
+        </FormField>
+        <FormField id="project-instructions-input" label="Project instructions">
+          <Textarea
+            id="project-instructions-input"
+            rows={3}
+            placeholder="Architecture notes, build and test commands, or repo rules sent with every session turn…"
+            value={instructions}
+            onChange={(event) => setInstructions(event.target.value)}
+          />
+        </FormField>
+        <div className="flex flex-col gap-1">
+          <span className="text-xs text-muted-foreground">
+            Default dispatch
+          </span>
+          <DispatchSwitch
+            label="Default dispatch mode"
+            mode={dispatchMode}
+            onChange={setDispatchMode}
+          />
+        </div>
+        <div className="flex flex-col gap-1">
+          <span className="text-xs text-muted-foreground">
+            Default execution
+          </span>
+          <ModeSwitch
+            label="Default execution mode"
+            mode={executionMode}
+            onChange={setExecutionMode}
+          />
+        </div>
+        <div className="flex items-center gap-2">
+          <StatusLine text={status} />
+          <Button type="submit" size="sm" variant="secondary" disabled={saving}>
+            Save project
+          </Button>
+        </div>
+      </form>
+    </InspectorSection>
+  );
+}
+
+function toDraft(project: BuildRepo): BuildProjectAssignmentInput[] {
+  return project.assignments.map((item, idx) => ({
+    agentId: item.agentId,
+    roleLabel: item.roleLabel,
+    responsibilities: item.responsibilities,
+    fileScope: item.fileScope,
+    autoRead: item.autoRead,
+    priority: item.priority ?? idx,
+  }));
+}
+
+function AssignmentsForm({
+  project,
+  agents,
+  action,
+  saving,
+  onSave,
+}: {
+  project: BuildRepo;
+  agents: Agent[];
+  action: ReactNode;
+  saving: boolean;
+  onSave: (assignments: BuildProjectAssignmentInput[]) => Promise<unknown>;
+}) {
+  const [draft, setDraft] = useState(() => toDraft(project));
+  const [pickerAgentId, setPickerAgentId] = useState("");
+  const [status, setStatus] = useState<string | null>(null);
+
+  const saved = JSON.stringify(project.assignments);
+  const [seen, setSeen] = useState(saved);
+  if (seen !== saved) {
+    setSeen(saved);
+    setDraft(toDraft(project));
+  }
+
+  const agentsById = useMemo(
+    () => new Map(agents.map((agent) => [agent.id, agent])),
+    [agents],
+  );
+  const available = useMemo(() => {
+    const assigned = new Set(draft.map((item) => item.agentId));
+    return agents.filter(
+      (agent) => agent.id !== "main" && !assigned.has(agent.id),
+    );
+  }, [agents, draft]);
+  // The picker falls back to the first bot still free to add.
+  const picked = available.some((agent) => agent.id === pickerAgentId)
+    ? pickerAgentId
+    : (available[0]?.id ?? "");
+
+  const update = (
+    agentId: string,
+    patch: Partial<BuildProjectAssignmentInput>,
+  ) => {
+    setDraft((prev) =>
+      prev.map((entry) =>
+        entry.agentId === agentId ? { ...entry, ...patch } : entry,
+      ),
+    );
+    setStatus(null);
+  };
+
+  const add = () => {
+    if (!picked) return;
+    const agent = agentsById.get(picked);
+    setDraft((prev) => [
+      ...prev,
+      {
+        agentId: picked,
+        roleLabel: agent?.name ?? picked,
+        responsibilities: agent?.owns ?? agent?.description ?? "",
+        fileScope: "",
+        autoRead: true,
+        priority: prev.length,
+      },
+    ]);
+    setStatus(null);
+  };
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    try {
+      await onSave(draft.map((item, idx) => ({ ...item, priority: idx })));
+      setStatus("Project bot assignments saved.");
+    } catch {
+      setStatus(null);
+    }
+  };
+
+  const pickerItems = available.map((agent) => ({
+    value: agent.id,
+    label: `${agent.name} (@${agent.id})`,
+  }));
+
+  return (
+    <InspectorSection label="Project bots" action={action}>
+      <form onSubmit={submit} className="flex flex-col gap-3 px-3 py-2">
+        {draft.length === 0 ? (
+          <p className="text-sm text-muted-foreground">
+            No bots assigned to {project.name} yet. Add a bot below to give it a
+            role and a file scope.
+          </p>
+        ) : (
+          draft.map((item) => {
+            const agent = agentsById.get(item.agentId);
+            const name = agent?.name ?? item.agentId;
+            return (
+              <div
+                key={item.agentId}
+                className="flex flex-col gap-2 rounded-lg bg-background p-2.5"
+              >
+                <div className="flex items-center gap-2">
+                  <AgentAvatar
+                    id={item.agentId}
+                    name={name}
+                    avatar={agent?.avatar}
+                    size={22}
+                  />
+                  <span className="min-w-0 truncate text-sm font-medium text-foreground">
+                    {name}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate font-mono text-xs text-subtle-foreground">
+                    @{item.agentId}
+                  </span>
+                  <Button
+                    type="button"
+                    size="icon-xs"
+                    variant="ghost"
+                    aria-label={`Remove ${item.agentId} from project`}
+                    onClick={() => {
+                      setDraft((prev) =>
+                        prev.filter((entry) => entry.agentId !== item.agentId),
+                      );
+                      setStatus(null);
+                    }}
+                  >
+                    <QuietIcon name="close" />
+                  </Button>
+                </div>
+                <FormField
+                  id={`assign-role-${item.agentId}`}
+                  label="Role label"
+                >
+                  <Input
+                    id={`assign-role-${item.agentId}`}
+                    placeholder="e.g. Backend Architect"
+                    value={item.roleLabel}
+                    onChange={(event) =>
+                      update(item.agentId, { roleLabel: event.target.value })
+                    }
+                  />
+                </FormField>
+                <FormField
+                  id={`assign-scope-${item.agentId}`}
+                  label="File scope"
+                >
+                  <Input
+                    id={`assign-scope-${item.agentId}`}
+                    placeholder="e.g. crates/server/**, docs/**"
+                    value={item.fileScope}
+                    onChange={(event) =>
+                      update(item.agentId, { fileScope: event.target.value })
+                    }
+                  />
+                </FormField>
+                <FormField
+                  id={`assign-resp-${item.agentId}`}
+                  label="Responsibilities"
+                >
+                  <Textarea
+                    id={`assign-resp-${item.agentId}`}
+                    rows={2}
+                    placeholder="What this bot checks or owns in this project…"
+                    value={item.responsibilities}
+                    onChange={(event) =>
+                      update(item.agentId, {
+                        responsibilities: event.target.value,
+                      })
+                    }
+                  />
+                </FormField>
+                <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
+                  <Switch
+                    aria-label={`Auto-read prompts for ${item.agentId}`}
+                    checked={item.autoRead}
+                    onCheckedChange={(checked) =>
+                      update(item.agentId, { autoRead: checked })
+                    }
+                  />
+                  <span>Auto-read prompts in Assigned bots mode</span>
+                </label>
+              </div>
+            );
+          })
+        )}
+
+        {available.length > 0 ? (
+          <div className="flex items-end gap-2">
+            <div className="flex min-w-0 flex-1 flex-col gap-1">
+              <span className="text-xs text-muted-foreground">
+                Add bot to project
+              </span>
+              <Select
+                items={pickerItems}
+                value={picked}
+                onValueChange={(value) => {
+                  if (typeof value === "string") setPickerAgentId(value);
+                }}
+              >
+                <SelectTrigger
+                  aria-label="Add bot to project"
+                  className="w-full"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent align="start" alignItemWithTrigger={false}>
+                  <SelectGroup>
+                    {pickerItems.map((item) => (
+                      <SelectItem key={item.value} value={item.value}>
+                        {item.label}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={add}
+              disabled={!picked}
+            >
+              <Plus />
+              Add bot
+            </Button>
+          </div>
+        ) : agents.length === 0 ? (
+          <p className="text-sm text-muted-foreground">
+            No bots configured yet. Create the starter Build team to add
+            build-architect, build-engineer and build-reviewer.
+          </p>
+        ) : null}
+
+        <div className="flex items-center gap-2">
+          <StatusLine text={status} />
+          <Button type="submit" size="sm" variant="secondary" disabled={saving}>
+            Save assignments
+          </Button>
+        </div>
+      </form>
+    </InspectorSection>
   );
 }

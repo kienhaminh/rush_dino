@@ -19,8 +19,6 @@ fn main_cannot_change_what_bounds_it() {
         json!({"security": null}),
         json!({"agent": {"jev": true}}),
         json!({"agent": {"tool_evaluation": false}}),
-        json!({"agent": {"model_routing": {"enabled": true}}}),
-        json!({"agent": {"model_routing": {"candidates": []}}}),
         json!({"agent": {"thinking_level": "high", "jev": false}}),
         json!({"agent": null}),
         json!({"chat_model_choice": {"profile_id": "p", "model": "m"}}),

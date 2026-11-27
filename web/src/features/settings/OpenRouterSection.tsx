@@ -127,7 +127,7 @@ export function OpenRouterSection({
 }) {
   const [signIn, setSignIn] = useState(false);
   return (
-    <section className="settings-openrouter" aria-label="OpenRouter">
+    <section aria-label="OpenRouter">
       {profiles.map((profile) => (
         <OpenRouterProfile
           key={profile.id}
@@ -138,7 +138,7 @@ export function OpenRouterSection({
         />
       ))}
       {!profiles.length && (
-        <div className="settings-row settings-openrouter-add">
+        <div className="settings-row">
           <ProviderLogo kind="openrouter" size={20} />
           <div className="settings-row-content">
             <p className="settings-row-name">OpenRouter</p>

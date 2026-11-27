@@ -48,10 +48,10 @@ struct AnsweredQuestionLine: View {
     var body: some View {
         HStack(spacing: 6) {
             Image(systemName: "checkmark")
-                .font(.system(size: 10, weight: .bold))
+                .font(.ui(10, .bold))
                 .foregroundStyle(Tone.success.mark)
             Text(summary)
-                .font(.system(size: 12.5))
+                .font(.ui(12.5))
                 .foregroundStyle(Theme.textMuted)
                 .lineLimit(2)
         }
@@ -68,7 +68,7 @@ struct AnsweredQuestionLine: View {
         if let answer = question.answer {
             line += AttributedString(" with ")
             var bold = AttributedString(answer)
-            bold.font = .system(size: 12.5, weight: .semibold)
+            bold.font = .ui(12.5, .semibold)
             bold.foregroundColor = Theme.text
             line += bold
         }
@@ -96,22 +96,22 @@ struct QuestionCard: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 5) {
                 Image(systemName: "bubble.left")
-                    .font(.system(size: 10))
+                    .font(.ui(10))
                     .foregroundStyle(Theme.attentionFill)
                 Text("Needs you")
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .font(.ui(11.5, .semibold))
                     .foregroundStyle(Theme.attention)
             }
             .padding(.horizontal, 8)
             .frame(height: 20)
-            .background(Theme.attentionSurface, in: Capsule())
+            .background(Theme.attentionSurface, in: RoundedRectangle(cornerRadius: 5))
             Text(request.spec.title)
-                .font(.system(size: 14, weight: .semibold))
+                .font(.ui(14, .semibold))
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 10)
             if let description = request.spec.description {
                 Text(description)
-                    .font(.system(size: 12.5))
+                    .font(.ui(12.5))
                     .foregroundStyle(Theme.textMuted)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 2)
@@ -137,8 +137,7 @@ struct QuestionCard: View {
         .padding(.horizontal, 15)
         .padding(.bottom, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.surface, in: bubbleShape(tail: .leading))
-        .overlay(bubbleShape(tail: .leading).strokeBorder(Theme.border))
+        .background(Theme.item, in: bubbleShape)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Question from \(Mascot.name)")
     }
@@ -148,7 +147,7 @@ struct QuestionCard: View {
             HStack(alignment: .top, spacing: 10) {
                 indicator(selected)
                 Text(label)
-                    .font(.system(size: 13.5, weight: .medium))
+                    .font(.ui(13.5, .medium))
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.horizontal, 12)
@@ -164,7 +163,7 @@ struct QuestionCard: View {
             indicator(otherOn)
             TextField("Other…", text: $other)
                 .textFieldStyle(.plain)
-                .font(.system(size: 13.5))
+                .font(.ui(13.5))
                 .focused($otherFocused)
                 .onChange(of: other) { _, text in
                     if !text.isEmpty && !otherOn { chooseOther() }
@@ -190,7 +189,7 @@ struct QuestionCard: View {
                 .strokeBorder(on ? .clear : Theme.icon, lineWidth: 1.5)
             if on {
                 if multi {
-                    Image(systemName: "checkmark").font(.system(size: 9, weight: .heavy)).foregroundStyle(Theme.onAccent)
+                    Image(systemName: "checkmark").font(.ui(9, .heavy)).foregroundStyle(Theme.onAccent)
                 } else {
                     Circle().fill(Theme.onAccent).frame(width: 6, height: 6)
                 }
@@ -238,7 +237,7 @@ private struct OptionSurface: ViewModifier {
     func body(content: Content) -> some View {
         content
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(selected ? Theme.accentSurface : Theme.fill, in: RoundedRectangle(cornerRadius: 10))
+            .background(selected ? Theme.accentSurface : Theme.canvas, in: RoundedRectangle(cornerRadius: 10))
             .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(selected ? Theme.accent : .clear))
     }
 }

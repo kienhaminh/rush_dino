@@ -49,13 +49,13 @@ private struct ResourceRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(item.displayTitle).font(.system(size: Theme.body))
+            Text(item.displayTitle).font(.ui(Theme.body))
             if let subtitle = item.displaySubtitle {
                 Meta(text: subtitle)
             }
             if expanded {
                 Text(item.pretty)
-                    .font(.system(size: Theme.micro, design: .monospaced))
+                    .font(.mono(Theme.micro))
                     .foregroundStyle(Theme.textMuted)
                     .textSelection(.enabled)
                     .padding(.top, 4)
@@ -64,7 +64,7 @@ private struct ResourceRow: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .card(fill: hovering ? Theme.fill : .clear)
+        .card(fill: hovering ? Theme.fill : Theme.item)
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .onTapGesture { expanded.toggle() }

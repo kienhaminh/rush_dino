@@ -2,24 +2,17 @@ import AppKit
 import RushDinoCore
 import SwiftUI
 
-/// Chat bubble: 12 pt corners, 4 pt on the corner that points at the speaker.
-func bubbleShape(tail: HorizontalEdge) -> UnevenRoundedRectangle {
-    UnevenRoundedRectangle(
-        topLeadingRadius: 12,
-        bottomLeadingRadius: tail == .leading ? 4 : 12,
-        bottomTrailingRadius: tail == .trailing ? 4 : 12,
-        topTrailingRadius: 12
-    )
-}
+/// Chat bubble and ask box: `lg` corners, no border or shadow.
+let bubbleShape = RoundedRectangle(cornerRadius: Theme.Radius.lg)
 
 private extension View {
-    /// User bubbles use a share of the reading column with a fixed upper bound.
-    func bubbleWidth(share: Double, cap: CGFloat, alignment: Alignment) -> some View {
+    /// Bubbles use a share of the reading column, at most `Theme.bubble` wide.
+    func bubbleWidth(share: Double = 0.8, cap: CGFloat = Theme.bubble, alignment: Alignment) -> some View {
         containerRelativeFrame(.horizontal, alignment: alignment) { width, _ in min(width * share, cap) }
     }
 }
 
-/// Operator turn: a tinted bubble on the right. Time and actions sit beside it on hover,
+/// Operator turn: an accent bubble on the right. Time and actions sit beside it on hover,
 /// in the empty space, so they never shift the transcript.
 struct UserTurn: View {
     let message: ChatMessage
@@ -35,15 +28,15 @@ struct UserTurn: View {
     private var row: some View {
         VStack(alignment: .trailing, spacing: 3) {
             Text(message.content)
-                .font(.system(size: Theme.body))
-                .lineSpacing(4)
-                .foregroundStyle(Theme.text)
-                .tint(Theme.accentText)
+                .font(.ui(Theme.body))
+                .lineSpacing(3)
+                .foregroundStyle(Theme.onUserBubble)
+                .tint(Theme.onUserBubble)
                 .textSelection(.enabled)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
-                .background(Theme.accentSurface, in: RoundedRectangle(cornerRadius: Theme.Radius.lg))
-                .bubbleWidth(share: 0.88, cap: 672, alignment: .trailing)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(Theme.userBubble, in: bubbleShape)
+                .bubbleWidth(alignment: .trailing)
             TurnActions(hover: hover) {
                 if let time = message.createdAt.map(shortTime) { TurnTime(text: time) }
                 CopyButton(text: message.content)
@@ -61,8 +54,8 @@ struct UserTurn: View {
     }
 }
 
-/// Agent reply to one operator message: its delivered messages as open text. Tool work stays in
-/// the trace; a turn without prose says how it ended.
+/// Agent reply to one operator message: each delivered message in a grey bubble, 4 pt apart. Tool
+/// work stays in the trace; a turn without prose says how it ended.
 struct AgentTurnView: View {
     let turn: AgentTurn
     /// Set while this turn belongs to the live run: no outcome or actions until it ends.
@@ -79,16 +72,19 @@ struct AgentTurnView: View {
 
     private var reply: some View {
         VStack(alignment: .leading, spacing: 3) {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 4) {
                 ForEach(turn.replies) { message in
                     MarkdownText(source: message.content, bodySize: Theme.body)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .background(Theme.item, in: bubbleShape)
+                        .bubbleWidth(alignment: .leading)
                 }
                 if let outcome {
                     TurnOutcome(text: outcome, openTrace: openTrace)
+                        .padding(.vertical, 6)
                 }
             }
-            .padding(.vertical, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
 
             if !live {
@@ -128,12 +124,12 @@ private struct TurnOutcome: View {
         HStack(spacing: 8) {
             Circle().strokeBorder(Theme.textSubtle, lineWidth: 1.25).frame(width: 6, height: 6)
             Text(text)
-                .font(.system(size: 12.5))
+                .font(.ui(12.5))
                 .foregroundStyle(Theme.textMuted)
             if let openTrace {
                 Button("Open trace", action: openTrace)
                     .buttonStyle(.textLink)
-                    .font(.system(size: 12.5, weight: .medium))
+                    .font(.ui(12.5, .medium))
             }
         }
     }
@@ -157,7 +153,7 @@ struct WorkingBubble: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
-        .background(Theme.fill, in: bubbleShape(tail: .leading))
+        .background(Theme.item, in: bubbleShape)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement()
         .accessibilityLabel("RushDino is working")
@@ -172,20 +168,20 @@ struct FailureBubble: View {
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: "exclamationmark.circle")
-                .font(.system(size: 14))
+                .font(.ui(14))
                 .foregroundStyle(Theme.danger)
                 .padding(.top, 1)
             VStack(alignment: .leading, spacing: 3) {
-                Text("The reply stopped").font(.system(size: 13.5, weight: .semibold))
+                Text("The reply stopped").font(.ui(Theme.body, .medium))
                 Text("Nothing came back for this message, and RushDino will not retry on its own.")
-                    .font(.system(size: 12.5))
+                    .font(.ui(12.5))
                     .foregroundStyle(Theme.textMuted)
                 HStack(spacing: 6) {
                     if let retry {
                         Button("Retry", systemImage: "arrow.clockwise", action: retry).controlSize(.small)
                     }
                     if let openTrace {
-                        Button("Open trace", action: openTrace).buttonStyle(.textLink).font(.system(size: 12.5, weight: .medium))
+                        Button("Open trace", action: openTrace).buttonStyle(.textLink).font(.ui(12.5, .medium))
                     }
                 }
                 .padding(.top, 5)
@@ -193,8 +189,8 @@ struct FailureBubble: View {
         }
         .padding(.horizontal, 15)
         .padding(.vertical, 10)
-        .background(Theme.fill, in: bubbleShape(tail: .leading))
-        .bubbleWidth(share: 0.8, cap: 540, alignment: .leading)
+        .background(Theme.item, in: bubbleShape)
+        .bubbleWidth(alignment: .leading)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
     }
@@ -227,7 +223,7 @@ private struct TurnTime: View {
 
     var body: some View {
         Text(text)
-            .font(.system(size: 11.5))
+            .font(.ui(11.5))
             .monospacedDigit()
             .foregroundStyle(Theme.textSubtle)
             .padding(.horizontal, 5)
@@ -241,7 +237,7 @@ private struct TurnActionButton: View {
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 12, weight: .medium))
+            Image(systemName: symbol).font(.ui(12, .medium))
         }
         .buttonStyle(.icon)
         .controlSize(.small)

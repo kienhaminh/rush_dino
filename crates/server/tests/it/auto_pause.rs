@@ -121,7 +121,12 @@ async fn failing_agents_are_auto_paused_and_resume_resets_them() {
     let resumed = api.post("/api/agents/inbox-worker/resume", json!({})).await;
     assert_eq!(resumed["pausedReason"], Value::Null);
     assert_eq!(resumed["consecutiveFailures"], 0);
-    assert_eq!(when_paused, 9, "three failures retain three attempts each");
+    // Each failure is a transient provider error, which the server retries once, and each run
+    // makes three HTTP attempts (docs/features/team.md, Auto-wake and reply routing).
+    assert_eq!(
+        when_paused, 18,
+        "three failures retain two runs of three attempts each"
+    );
     write_artifact(
         "auto_pause.json",
         &json!({"pausedAgent":paused,"resumedAgent":resumed,"providerCalls":when_paused}),

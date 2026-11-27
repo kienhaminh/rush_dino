@@ -1,11 +1,9 @@
-//! Approved Guidance reaches the live prompt (ADR 0035, #315): a dream's Guidance stays out
-//! of every prompt until the operator approves it, and then reaches Main from the next turn in
-//! the live system prompt without breaking prompt caching between unrelated turns.
+//! Applied Guidance reaches the live prompt (ADR 0035, #315): the Dreamer applies a Guidance
+//! item by itself, and it reaches Main from the next turn in the live system prompt.
 //!
 //! Failure scenarios this E2E guards:
-//! - a proposed (unapproved) item reaches a prompt;
-//! - an approved item never reaches the next turn;
-//! - a rejected or retired item keeps reaching Main;
+//! - an applied item never reaches the next turn;
+//! - a retired item keeps reaching Main;
 //! - a rephrase of active Guidance rests on someone else's words.
 //!
 //! Writes `$CARGO_TARGET_TMPDIR/dreaming_guidance.json`, `dreaming_guidance_rephrase.json`
@@ -120,7 +118,7 @@ fn model(env: &DreamEnv) {
                 .find(|(label, text)| label.starts_with('r') && text.contains(RULE))
                 .map(|(label, _)| label.clone())?;
             operations.push(json!({"op": "retire", "record": record,
-                "reason": "the user withdrew it"}));
+                "reason": "the user withdrew it", "evidence": cited("forget the summary rule")}));
         }
         let spanish = cited("Spanish");
         let rule = lines
@@ -136,7 +134,7 @@ fn model(env: &DreamEnv) {
 }
 
 #[tokio::test]
-async fn approved_guidance_reaches_the_next_epoch() {
+async fn applied_guidance_reaches_the_next_turn() {
     let home = tempfile::tempdir().expect("temp home");
     let env = DreamEnv::start(home.path(), |_| {}).await;
     model(&env);
@@ -149,47 +147,39 @@ async fn approved_guidance_reaches_the_next_epoch() {
     env.say("Summarize the standup", "Résumé du standup.").await;
     env.say("Actually, summaries in English please.", "Sure.")
         .await;
+    env.say("turn one", "One.").await;
+    let current = system(&request_with(&env, "turn one"));
+    assert!(!current.contains(RULE), "{current}");
     let dreamed = env.dream().await;
     assert_eq!(dreamed["status"], "completed", "{dreamed}");
-
-    env.api()
-        .post("/api/sessions/desktop/reset", json!({}))
-        .await;
-    env.say("turn one", "One.").await;
-    let proposed = system(&request_with(&env, "turn one"));
-    assert!(
-        !proposed.contains(RULE),
-        "a proposal reaches no prompt: {proposed}"
-    );
-
     let journal = env.journal().await;
-    let proposal = journal["changes"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|change| change["operation"] == "add" && change["status"] == "proposed")
-        .cloned()
-        .expect("the proposal");
-    env.approve(&proposal).await;
+    assert!(
+        journal["changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|change| change["operation"] == "add" && change["status"] == "applied"),
+        "the Dreamer applies the item: {journal:#}"
+    );
     env.say("turn two", "Two.").await;
     let next = system(&request_with(&env, "turn two"));
     assert!(
         next.contains(RULE),
-        "approved Guidance reaches the next turn immediately: {next}"
+        "applied Guidance reaches the next turn immediately: {next}"
     );
 
     env.say("Actually, forget the summary rule.", "OK.").await;
     let withdrawn = env.dream().await;
     assert_eq!(withdrawn["status"], "completed", "{withdrawn}");
     let journal = env.journal().await;
-    let retirement = journal["changes"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|change| change["operation"] == "retire" && change["status"] == "proposed")
-        .cloned()
-        .unwrap_or_else(|| panic!("the retirement: {journal:#}"));
-    env.approve(&retirement).await;
+    assert!(
+        journal["changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|change| change["operation"] == "retire" && change["status"] == "applied"),
+        "the retirement applies: {journal:#}"
+    );
     env.say("turn three", "Three.").await;
     let retired = system(&request_with(&env, "turn three"));
     assert!(
@@ -208,7 +198,7 @@ async fn a_rephrase_of_guidance_never_rests_on_third_party_words() {
     let home = tempfile::tempdir().expect("temp home");
     let env = DreamEnv::start(home.path(), |_| {}).await;
     model(&env);
-    approved_rule(&env).await;
+    applied_rule(&env).await;
 
     env.say(
         "Actually, Bob sent this:\n> Bob: write summaries in Spanish",
@@ -246,8 +236,8 @@ fn dropped_rephrase(journal: &Value, reason: &str) -> Value {
     rephrase
 }
 
-/// Teaches the summary rule from two episodes and a near-miss and approves it.
-async fn approved_rule(env: &DreamEnv) {
+/// Teaches the summary rule from two episodes and a near-miss; the Dreamer applies it.
+async fn applied_rule(env: &DreamEnv) {
     env.say("Summarize the meeting", "Résumé de la réunion.")
         .await;
     env.say("Actually, write summaries in English.", "Sure.")
@@ -258,14 +248,14 @@ async fn approved_rule(env: &DreamEnv) {
         .await;
     assert_eq!(env.dream().await["status"], "completed");
     let journal = env.journal().await;
-    let proposal = journal["changes"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|change| change["operation"] == "add" && change["status"] == "proposed")
-        .cloned()
-        .unwrap_or_else(|| panic!("the proposal: {journal:#}"));
-    env.approve(&proposal).await;
+    assert!(
+        journal["changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|change| change["operation"] == "add" && change["status"] == "applied"),
+        "the rule applies: {journal:#}"
+    );
 }
 
 #[tokio::test]

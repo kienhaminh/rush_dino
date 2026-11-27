@@ -1,30 +1,35 @@
 import SwiftUI
 
-/// Replaces the workspace sidebar while Settings is open: a Back row, then the
-/// settings pages in three groups.
+/// Settings' side list: its pages, one flat list under the title.
 struct SettingsSidebarView: View {
     @Bindable var store: AppStore
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                NavRow(symbol: "arrow.left", title: "Back to workspace", selected: false) {
-                    store.closeSettings()
-                }
-                .help("Back to workspace")
-                ForEach(SettingsSection.Group.allCases, id: \.self) { group in
-                    SidebarLabel(group.rawValue)
-                    ForEach(group.sections) { section in
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("Settings")
+                    .font(.ui(Theme.headline, .medium))
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+                TitleBarHosted(content: SidebarToggle(store: store)).fixedSize()
+            }
+            .padding(.leading, 16)
+            .padding(.trailing, 10)
+            .padding(.top, 8)
+            .frame(height: RootView.headerHeight)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(SettingsSection.allCases) { section in
                         NavRow(symbol: section.symbol, title: section.title, selected: store.settingsSection == section) {
                             store.settingsSection = section
                         }
                     }
                 }
+                .padding(.horizontal, 8)
+                .padding(.top, 4)
             }
-            .padding(.horizontal, 10)
+            .scrollIndicators(.never)
         }
-        .scrollIndicators(.never)
-        .padding(.top, RootView.titleBarHeight)
-        .background(Theme.chrome)
+        .background(Theme.canvas)
     }
 }

@@ -189,9 +189,8 @@ export function ProviderRow({
         </div>
         <div className="settings-provider-actions">
           <Button
-            size="lg"
             type="button"
-            variant="outline"
+            variant="secondary"
             aria-label={`Test model for ${profile.name}`}
             disabled={verification.isPending}
             onClick={() => verification.mutate(profile)}

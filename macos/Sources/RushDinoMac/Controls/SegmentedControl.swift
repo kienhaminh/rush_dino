@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Tinted track with a surface pill under the chosen segment. Never indigo.
+/// Grey `fill` track with a `surface` face under the chosen segment.
 struct SegmentedControl<Value: Hashable>: View {
     let label: String
     @Binding var selection: Value
@@ -32,14 +32,14 @@ struct SegmentedControl<Value: Hashable>: View {
             }
         }
         .background {
-            RoundedRectangle(cornerRadius: Theme.Radius.sm)
+            RoundedRectangle(cornerRadius: 5)
                 .fill(Theme.surface)
-                .overlay { RoundedRectangle(cornerRadius: Theme.Radius.sm).strokeBorder(Theme.border) }
+                .controlShadow()
                 .matchedGeometryEffect(id: selection, in: pill, isSource: false)
                 .opacity(isEnabled ? 1 : 0.45)
         }
         .padding(2)
-        .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.Radius.md))
+        .background(Theme.fill, in: RoundedRectangle(cornerRadius: 7))
         .animation(controlMotion(reduceMotion, 0.2), value: selection)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(label)
@@ -72,14 +72,14 @@ private struct SegmentBody: View {
 
     var body: some View {
         configuration.label
-            .font(.system(size: max(metrics.font - 0.5, 11), weight: .medium))
+            .font(.ui(max(metrics.font - 0.5, 11), .medium))
             .labelStyle(.titleAndIcon)
             .lineLimit(1)
             .foregroundStyle(selected || hovering ? Theme.text : Theme.textSubtle)
             .padding(.horizontal, metrics.padding - 2)
             .frame(maxWidth: .infinity, minHeight: metrics.height - 4)
-            .background(configuration.isPressed ? Theme.selection : hovering ? Theme.hover : .clear, in: RoundedRectangle(cornerRadius: Theme.Radius.sm))
-            .focusRing(isFocused, radius: Theme.Radius.sm)
+            .background(configuration.isPressed ? Theme.press : .clear, in: RoundedRectangle(cornerRadius: 5))
+            .focusRing(isFocused, radius: 5)
             .opacity(isEnabled ? 1 : 0.45)
             .contentShape(Rectangle())
             .onHover { hovering = $0 }

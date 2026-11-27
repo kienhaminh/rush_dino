@@ -24,7 +24,7 @@ struct SourceConversationView: View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(title).font(.system(size: Theme.body, weight: .semibold))
+                    Text(title).font(.ui(Theme.body, .semibold))
                     Meta(text: "Source conversation · read-only history")
                 }
                 Spacer()
@@ -34,7 +34,7 @@ struct SourceConversationView: View {
                     .keyboardShortcut(.cancelAction)
             }
             .padding(20)
-            Rectangle().fill(Theme.border).frame(height: 1)
+            Rectangle().fill(Theme.hair).frame(height: 1)
             if loading && messages.isEmpty {
                 DinoLoader(label: "Loading conversation…")
             } else if let loadError {

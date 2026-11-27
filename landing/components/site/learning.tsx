@@ -78,7 +78,7 @@ export function Learning() {
                       <button
                         type="button"
                         onClick={() => set(c.id, "approved")}
-                        className="h-8 rounded-lg bg-accent px-3.5 text-[13px] font-semibold text-on-accent transition-colors hover:bg-accent-hover"
+                        className="h-8 rounded-lg bg-primary px-3.5 text-[13px] font-semibold text-on-primary transition-colors hover:bg-primary-hover"
                       >
                         Approve
                       </button>

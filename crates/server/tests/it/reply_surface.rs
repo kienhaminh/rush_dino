@@ -5,7 +5,10 @@
 use rushdino_agent::reply_surface::WIDE_CHAT_HINT;
 use serde_json::{json, Value};
 
-use crate::support::{server::write_artifact, tool_llm::ToolHarness};
+use crate::support::{
+    server::write_artifact,
+    tool_llm::{strip_sent_header, ToolHarness},
+};
 
 /// Runs one turn and returns the system context the provider received.
 async fn turn(h: &ToolHarness, conversation_id: &str, message: &str) -> String {
@@ -34,9 +37,12 @@ async fn turn(h: &ToolHarness, conversation_id: &str, message: &str) -> String {
         .rev()
         .find(|request| {
             request["messages"].as_array().is_some_and(|messages| {
-                messages
-                    .iter()
-                    .any(|m| m["role"] == "user" && m["content"] == message)
+                messages.iter().any(|m| {
+                    m["role"] == "user"
+                        && m["content"]
+                            .as_str()
+                            .is_some_and(|c| strip_sent_header(c) == message)
+                })
             })
         })
         .cloned()

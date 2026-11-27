@@ -219,7 +219,10 @@ export const buildApi = {
     });
   },
 
-  listSessions(filters?: { status?: string; repoId?: string }): Promise<{ items: BuildSession[] }> {
+  listSessions(filters?: {
+    status?: string;
+    repoId?: string;
+  }): Promise<{ items: BuildSession[] }> {
     const params = new URLSearchParams();
     if (filters?.status) {
       params.set("status", filters.status);
@@ -242,7 +245,10 @@ export const buildApi = {
     return request(`/api/spaces/build/sessions/${segment(id)}`);
   },
 
-  updateSession(id: string, input: UpdateBuildSessionInput): Promise<BuildSession> {
+  updateSession(
+    id: string,
+    input: UpdateBuildSessionInput,
+  ): Promise<BuildSession> {
     return request(`/api/spaces/build/sessions/${segment(id)}`, {
       method: "PATCH",
       body: input,
@@ -272,8 +278,13 @@ export const buildApi = {
     });
   },
 
-  listConversationUpdates(conversationId: string, cursor?: string): Promise<ConversationUpdates> {
+  listConversationUpdates(
+    conversationId: string,
+    cursor?: string,
+  ): Promise<ConversationUpdates> {
     const query = cursor ? `?cursor=${segment(cursor)}` : "";
-    return request(`/api/conversations/${segment(conversationId)}/updates${query}`);
+    return request(
+      `/api/conversations/${segment(conversationId)}/updates${query}`,
+    );
   },
 };

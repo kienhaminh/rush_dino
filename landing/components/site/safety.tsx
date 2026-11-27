@@ -161,7 +161,7 @@ function Ticket({
           type="button"
           disabled={outcome !== null}
           onClick={() => onRun(request.verdict)}
-          className="h-10 rounded-xl bg-accent text-sm font-semibold text-on-accent transition-colors hover:bg-accent-hover disabled:opacity-40"
+          className="h-10 rounded-xl bg-primary text-sm font-semibold text-on-primary transition-colors hover:bg-primary-hover disabled:opacity-40"
         >
           Run it
         </button>

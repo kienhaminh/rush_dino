@@ -21,24 +21,24 @@ struct ProviderOAuthSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Sign in to \(title)")
-                .font(.system(size: Theme.headline, weight: .semibold))
+                .font(.ui(Theme.headline, .semibold))
             Text(kind == .openai
                  ? "Sign in in your browser. RushDino will receive the callback and connect automatically."
                  : "Sign in in your browser, then paste the authorization code shown there.")
-                .font(.system(size: Theme.secondary))
+                .font(.ui(Theme.secondary))
                 .foregroundStyle(Theme.textMuted)
                 .fixedSize(horizontal: false, vertical: true)
             if preparing {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
-                    Text("Preparing sign-in…").font(.system(size: Theme.secondary))
+                    Text("Preparing sign-in…").font(.ui(Theme.secondary))
                 }
             } else if session != nil, !failed {
                 if kind == .openai {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small)
                         Text(connection?.phase == .connecting ? "Connecting…" : "Waiting for browser sign-in…")
-                            .font(.system(size: Theme.secondary))
+                            .font(.ui(Theme.secondary))
                             .foregroundStyle(Theme.textMuted)
                     }
                 } else {
@@ -55,7 +55,7 @@ struct ProviderOAuthSheet: View {
             }
             if let error = signInError ?? connection?.error {
                 Text(error)
-                    .font(.system(size: Theme.secondary))
+                    .font(.ui(Theme.secondary))
                     .foregroundStyle(Theme.danger)
                     .fixedSize(horizontal: false, vertical: true)
             }

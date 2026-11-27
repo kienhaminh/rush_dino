@@ -37,6 +37,8 @@ pub struct Dreamer {
     base_prompt: Arc<String>,
     /// The runtime home containing skills considered for proposals.
     home: std::path::PathBuf,
+    /// The longest a Pinned instruction may be, as Main's pins are bounded.
+    pin_max_chars: usize,
 }
 
 impl crate::engine::AgentEngine {
@@ -50,6 +52,7 @@ impl crate::engine::AgentEngine {
             background: self.background.clone(),
             base_prompt: Arc::new(base_prompt),
             home: self.memory.root().clone(),
+            pin_max_chars: self.config.pinned_instructions_max_chars,
         })
     }
 }
@@ -85,7 +88,6 @@ impl Dreamer {
         id: &str,
         settings: &DreamingConfig,
     ) -> Result<Outcome> {
-        records::expire(&self.pool, scope, settings.approval_expiry_hours).await?;
         let checkpoint = runs::checkpoint(&self.pool, scope).await?;
         let latest = latest(&self.pool).await?;
         let runtime = self.background.runtime().await;
@@ -171,6 +173,7 @@ impl Dreamer {
                 scope,
                 max_operations: settings.max_operations,
                 token_budget: settings.token_budget.saturating_sub(spent),
+                pin_max_chars: self.pin_max_chars,
             };
             consolidator.rerun_regressions().await?;
             let after = runs::checkpoint(&self.pool, scope)

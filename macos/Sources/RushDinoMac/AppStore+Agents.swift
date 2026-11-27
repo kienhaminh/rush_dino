@@ -6,6 +6,7 @@ import RushDinoCore
 extension AppStore {
     func openAgent(_ id: String) {
         selection = .workspace(.agents)
+        agentMemberOpen = true
         if selectedAgentID != id {
             selectedAgentID = id
             agentRuntime = nil

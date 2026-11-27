@@ -14,16 +14,16 @@ struct BackgroundWorkToggle: View {
     var body: some View {
         Button { store.showingBackgroundWork = true } label: {
             Image(systemName: "list.bullet.rectangle")
-                .font(.system(size: 14))
+                .font(.ui(14))
                 .frame(width: 26, height: 26)
                 .overlay(alignment: .topTrailing) {
                     if activeCount > 0 || latestIsFailure || !store.backgroundRuns.isEmpty
                         || store.backgroundRunsError != nil || store.backgroundActionError != nil {
                         Text(activeCount > 0 ? "\(activeCount)" : latestIsFailure || store.backgroundRunsError != nil || store.backgroundActionError != nil ? "!" : "✓")
-                            .font(.system(size: 9.5, weight: .bold))
+                            .font(.ui(9.5, .bold))
                             .foregroundStyle(latestIsFailure || store.backgroundRunsError != nil || store.backgroundActionError != nil ? Theme.danger : Theme.accent)
                             .frame(minWidth: 14, minHeight: 14)
-                            .background(latestIsFailure || store.backgroundRunsError != nil || store.backgroundActionError != nil ? Theme.dangerSurface : Theme.accentSurface, in: Capsule())
+                            .background(latestIsFailure || store.backgroundRunsError != nil || store.backgroundActionError != nil ? Theme.dangerSurface : Theme.accentSurface, in: RoundedRectangle(cornerRadius: 5))
                             .offset(x: 1)
                     }
                 }
@@ -98,7 +98,7 @@ struct BackgroundWorkSheet: View {
                                 toggle: { expandedRunID = expandedRunID == run.id ? nil : run.id }
                             )
                             if run.id != store.backgroundRuns.last?.id {
-                                Rectangle().fill(Theme.border).frame(height: 1)
+                                Rectangle().fill(Theme.hair).frame(height: 1)
                             }
                         }
                     }
@@ -146,9 +146,9 @@ struct BackgroundWorkSheet: View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
                 Text("Background work")
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.ui(16, .semibold))
                 Text("\(store.backgroundRuns.count) \(store.backgroundRuns.count == 1 ? "run" : "runs")")
-                    .font(.system(size: 11.5))
+                    .font(.ui(11.5))
                     .foregroundStyle(Theme.textSubtle)
             }
             Spacer()
@@ -203,19 +203,19 @@ private struct BackgroundRunCard: View {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
                         Text(run.displayTitle)
-                            .font(.system(size: 13.5, weight: .medium))
+                            .font(.ui(13.5, .medium))
                             .lineLimit(1)
                         if let parent = run.parentTitle ?? run.parentSessionId {
                             HStack(spacing: 3) {
                                 Image(systemName: "arrow.turn.down.right")
-                                    .font(.system(size: 8.5, weight: .bold))
+                                    .font(.ui(8.5, .bold))
                                 Text("Child of \(parent)")
                             }
-                            .font(.system(size: 10.5, weight: .medium))
+                            .font(.ui(10.5, .medium))
                             .foregroundStyle(Theme.accent)
                             .padding(.horizontal, 5)
                             .padding(.vertical, 1.5)
-                            .background(Theme.accentSurface, in: Capsule())
+                            .background(Theme.accentSurface, in: RoundedRectangle(cornerRadius: 5))
                         }
                     }
                     HStack(spacing: 7) {
@@ -228,7 +228,7 @@ private struct BackgroundRunCard: View {
                                 .foregroundStyle(Theme.accent)
                         }
                     }
-                    .font(.system(size: 11.5))
+                    .font(.ui(11.5))
                     .foregroundStyle(Theme.textSubtle)
                     .lineLimit(1)
                 }
@@ -241,7 +241,7 @@ private struct BackgroundRunCard: View {
                 }
                 Button(action: toggle) {
                     Image(systemName: expanded ? "chevron.up" : "chevron.down")
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.ui(10, .semibold))
                 }
                 .buttonStyle(.icon)
                 .controlSize(.mini)
@@ -250,17 +250,17 @@ private struct BackgroundRunCard: View {
             if expanded {
                 if let input = run.inputText?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Request").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.textSubtle)
-                        Text(input).font(.system(size: 12.5)).foregroundStyle(Theme.textMuted).textSelection(.enabled)
+                        Text("Request").font(.ui(11, .semibold)).foregroundStyle(Theme.textSubtle)
+                        Text(input).font(.ui(12.5)).foregroundStyle(Theme.textMuted).textSelection(.enabled)
                     }
                 }
                 if let result {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(run.error == nil ? "Result" : "Failure")
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.ui(11, .semibold))
                             .foregroundStyle(run.error == nil ? Theme.textSubtle : Theme.danger)
                         Text(result)
-                            .font(.system(size: 12.5))
+                            .font(.ui(12.5))
                             .foregroundStyle(run.error == nil ? Theme.text : Theme.danger)
                             .textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)
@@ -269,14 +269,14 @@ private struct BackgroundRunCard: View {
                     HStack(spacing: 7) {
                         ProgressView().controlSize(.mini)
                         Text("Waiting for the result…")
-                            .font(.system(size: 12.5))
+                            .font(.ui(12.5))
                             .foregroundStyle(Theme.textSubtle)
                     }
                 }
                 if !childRuns.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Child sessions (\(childRuns.count))")
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.ui(11, .semibold))
                             .foregroundStyle(Theme.textSubtle)
                         VStack(spacing: 4) {
                             ForEach(childRuns) { child in
@@ -284,10 +284,10 @@ private struct BackgroundRunCard: View {
                                     StateMark(kind: RunState.kind(run: child.state))
                                     VStack(alignment: .leading, spacing: 1) {
                                         Text(child.displayTitle)
-                                            .font(.system(size: 12, weight: .medium))
+                                            .font(.ui(12, .medium))
                                             .lineLimit(1)
                                         Text(RunState.label(child.state))
-                                            .font(.system(size: 10.5))
+                                            .font(.ui(10.5))
                                             .foregroundStyle(Theme.textSubtle)
                                     }
                                     Spacer()
@@ -296,7 +296,7 @@ private struct BackgroundRunCard: View {
                                             openChildSession(child)
                                         }
                                         .buttonStyle(.plain)
-                                        .font(.system(size: 11, weight: .medium))
+                                        .font(.ui(11, .medium))
                                         .foregroundStyle(Theme.accent)
                                     }
                                 }
@@ -311,16 +311,16 @@ private struct BackgroundRunCard: View {
                     if run.sessionId != nil {
                         Button("Open source session", action: inspectSession)
                             .buttonStyle(.plain)
-                            .font(.system(size: 11.5, weight: .medium))
+                            .font(.ui(11.5, .medium))
                     }
                     if let inspectTrace {
                         Button("Open trace", action: inspectTrace)
                             .buttonStyle(.plain)
-                            .font(.system(size: 11.5, weight: .medium))
+                            .font(.ui(11.5, .medium))
                     }
                     Spacer()
                     Text(run.activityDate.prefix(19).replacingOccurrences(of: "T", with: " "))
-                        .font(.system(size: 10.5, design: .monospaced))
+                        .font(.mono(10.5))
                         .foregroundStyle(Theme.textSubtle)
                 }
             }
