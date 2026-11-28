@@ -99,9 +99,7 @@ Rules: [Live deterministic system prompt](features/context.md#live-deterministic
 
 Automatic shell reviews go through the TypeSafe connection. Risk and operator authorization are separate judgments; the runtime enforces the policy
 floor. Trace spans project review records for inspection.
-Under shell confinement, recognized CLI observations and help use the deterministic
-read-only shell path; API authorization still applies. Unknown CLI actions or options
-remain subject to normal review.
+In-process domain tools enforce their own domain and path rules directly in Rust via `ToolExecutionContext` without shell access; `bash` and `background_process` remain subject to shell confinement and review, while plainly read-only shell commands run at once under the deterministic read-only path.
 Auto Review is risk-tiered: ordinary bounded workspace work, including
 covered cleanup, can proceed without repeated confirmation. High-risk actions keep
 stricter evidence thresholds. Reference-only action
@@ -110,16 +108,15 @@ Rules: [Command review](features/safety.md#command-review), [Security levels](fe
 
 ### Approvals and recovery
 
-Detached shell owners preserve pending CLI calls across server replacement; idempotent
+Detached shell owners preserve in-flight shell calls across server replacement; idempotent
 process-start receipts prevent duplicate launches.
 The shell execution owner serializes shared temp writes within one runtime home, across
 server and detached-worker processes. Workspace-only fences outside temp remain independent.
-Literal run-wait tool calls use the authorized runtime without a shell, so an observer does
-not hold temp while the run it follows needs that scope.
-Literal catalog Run calls likewise preserve the authenticated Caller and execute through
-their domain owners. Mutations retain the shell approval policy and run cancellation. Their
-private canonical requests are execution state, not skill instructions or compaction summaries;
-pending projections are rebuilt for each model request.
+Agent backend operations execute directly in-process via `ToolExecutionContext` without
+holding shell temp locks, while the HTTP API and `rushdino` CLI remain strictly Operator-only.
+Mutations retain approval/oversight enforcement and run cancellation, and pending approval
+checkpoints remain durable execution state rebuilt per model request rather than prompt text
+or compaction summaries.
 Rules: [Approvals](features/safety.md#approvals), [Team messaging](features/team.md#peer-messaging).
 
 ### Display feed
@@ -152,7 +149,7 @@ Windows: [Windows](features/operations.md#windows).
 - **Lean core.** The core owns chat with a team: continuity, safety and
   operability. See [The core](#the-core) and [Spaces](features/spaces.md).
 - **Logic lives in domain functions.** Tools, CLI commands and HTTP routes
-  are adapters. See [Domain functions](features/tools-and-commands.md#domain-functions) and [Command catalog](features/tools-and-commands.md#command-catalog).
+  are adapters. See [Domain functions](features/tools-and-commands.md#domain-functions).
 
 ## Direction
 
@@ -167,7 +164,7 @@ background work must not slow it.
 - **Nothing else is in the core,** not even behind a flag. A capability outside it is a Space or a skill.
 - **How work is done.** The operator works with the team through chat and `message_agent`. Agents edit files and run commands in their own workspace and run servers as Background processes. Dreaming, idle compaction and retention run on internal timers, not on a scheduler the operator programs.
 - **One install-wide scope.** Memory, Dreaming and the shell security level belong to the core and have one scope for the install. Every Space and every teammate shares them; no Space has its own.
-- **Safety is owned by the core.** One safety authority serves chat, team messaging work and background work, and a Space cannot replace or narrow it. Refreshing a provider does not end the lifetime of caller tokens or Background processes. Stopping work: [Runaway work](features/safety.md#runaway-work).
+- **Safety is owned by the core.** One safety authority serves chat, team messaging work and background work, and a Space cannot replace or narrow it. Refreshing a provider does not end the lifetime of Background processes. Stopping work: [Runaway work](features/safety.md#runaway-work).
 - **Building the core does not start background work.** Recovering state and making chat ready is separate from dispatching inbox work and scheduling Dreaming; only the serving entry point starts those.
 - **A Space that needs a capability outside the core brings its own.** Unattended work, a channel outside the app, document search or any other such capability is a new decision.
 - **Spaces extend the core.** What a Space is and what is built: [Spaces](features/spaces.md).

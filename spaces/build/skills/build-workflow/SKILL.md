@@ -1,7 +1,7 @@
 ---
 name: build-workflow
 description: "Handle a Build Session as Main, delegating larger requests to teammates and reporting verified results."
-allowed-tools: message_agent team_tasks space read write edit glob grep bash send_user
+allowed-tools: message_agent team_tasks build_space read write edit glob grep bash send_user
 ---
 
 # Build Session Team Workflow
@@ -15,7 +15,7 @@ Work habits that keep the session moving without the operator:
 - Keep shell commands plain: one program per step, no `$(...)` or backticks. Commands with substitutions go to review and may wait for the operator.
 - Your own turn has a budget of tool rounds. Spend it on scoping, briefing, review and the report; hand implementation that touches more than a couple of files to a teammate.
 
-1. Set the current status in-process with `space` (`domain: "build"`, `action: "update_session"`, `id: "<id>"`, `status: "<status>"`). Inspect the selected project's files and decide the scope. Do small requests yourself and verify the result.
-2. For larger work, split it into non-overlapping tasks. Use `message_agent` to brief teammates on their ownership, acceptance criteria, and the proof to return. Track each task with `team_tasks` (`action: "create"`, `title`, `assigned_agent`, `labels: ["build:<id>"]`, `proof`, `description`) and dispatch it with `team_tasks` (`action: "dispatch"`, `id`, `agent_id`). When the change is large or risky and you judge that the operator should confirm the plan, set the status to `waiting_user` via `space`, share the plan via `send_user`, and wait before starting the work.
+1. Set the current status in-process with `build_space` (`action: "update_session"`, `id: "<id>"`, `status: "<status>"`). Inspect the selected project's files and decide the scope. Do small requests yourself and verify the result.
+2. For larger work, split it into non-overlapping tasks. Use `message_agent` to brief teammates on their ownership, acceptance criteria, and the proof to return. Track each task with `team_tasks` (`action: "create"`, `title`, `assigned_agent`, `labels: ["build:<id>"]`, `proof`, `description`) and dispatch it with `team_tasks` (`action: "dispatch"`, `id`, `agent_id`). When the change is large or risky and you judge that the operator should confirm the plan, set the status to `waiting_user` via `build_space`, share the plan via `send_user`, and wait before starting the work.
 3. Review teammates' changes and verification output. Ask for targeted fixes where needed, up to two or three rounds, and verify how the changes work together.
-4. Set the outcome with `space` (`domain: "build"`, `action: "update_session"`, `id: "<id>"`, `status: "done"`, `summary: "..."`) or use `status: "blocked"` and record what remains. Report once to the operator with the outcome, checks, and any unresolved limits.
+4. Set the outcome with `build_space` (`action: "update_session"`, `id: "<id>"`, `status: "done"`, `summary: "..."`) or use `status: "blocked"` and record what remains. Report once to the operator with the outcome, checks, and any unresolved limits.
