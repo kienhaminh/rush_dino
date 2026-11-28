@@ -27,6 +27,15 @@ function BotMemoryEditor({ agent }: { agent: Agent }) {
       setSaved(true);
     },
   });
+  const undoMemoryMutation = useMutation({
+    mutationFn: () => agentsApi.undoMemory(agent.id),
+    onSuccess: (result) => {
+      client.setQueryData(agentKeys.memory(result.agentId), result);
+      setDraft(null);
+      setSaved(false);
+    },
+  });
+  const newest = botMemory.data?.versions?.[0];
 
   const value = draft ?? botMemory.data?.content ?? "";
   const dirty = draft !== null && draft !== (botMemory.data?.content ?? "");
@@ -35,17 +44,19 @@ function BotMemoryEditor({ agent }: { agent: Agent }) {
     <section className="panel-section" aria-label="Memory">
       <div className="panel-section-head">
         <h3 className="panel-section-label">Memory</h3>
-        {botMemory.data?.path ? (
-          <span className="truncate font-mono">
-            agents/{agent.id}/MEMORY.md
-          </span>
+        {newest ? (
+          <span className="truncate">Version {newest.version}</span>
         ) : null}
       </div>
       <p className="panel-note">
         Private to {agent.name}&apos;s seat and excluded from install-wide
         recall search.
       </p>
-      <ErrorNotice error={botMemory.error ?? saveMemoryMutation.error} />
+      <ErrorNotice
+        error={
+          botMemory.error ?? saveMemoryMutation.error ?? undoMemoryMutation.error
+        }
+      />
       {botMemory.isPending ? (
         <p className="panel-note">Loading memory…</p>
       ) : (
@@ -69,6 +80,17 @@ function BotMemoryEditor({ agent }: { agent: Agent }) {
             >
               {saveMemoryMutation.isPending ? "Saving…" : "Save memory"}
             </Button>
+            {newest ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                disabled={undoMemoryMutation.isPending}
+                onClick={() => undoMemoryMutation.mutate()}
+              >
+                Undo
+              </Button>
+            ) : null}
             {saved ? (
               <Badge variant="secondary" role="status">
                 Saved

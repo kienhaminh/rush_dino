@@ -21,6 +21,7 @@ pub mod images;
 pub mod input_requests;
 pub mod logs;
 pub mod mcp;
+pub mod memory_export;
 pub mod metrics;
 pub mod metrics_bottlenecks;
 pub mod metrics_compare;

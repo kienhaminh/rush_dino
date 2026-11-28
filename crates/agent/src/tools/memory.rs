@@ -4,13 +4,12 @@ use async_trait::async_trait;
 use serde_json::{json, Map, Value};
 use sqlx::SqlitePool;
 
-use rushdino_common::{jev::JevClient, AppError, Result};
+use rushdino_common::{AppError, Result};
 
 use crate::{
     agent_manager::AgentManager,
     agent_message_store::AgentMessageStore,
     caller::Turn,
-    memory::MemoryManager,
     observations::ObservationStore,
     recall::{history::HistoryRecall, memory::MemoryRecall},
     team_inbox::TeamInbox,
@@ -21,25 +20,19 @@ use crate::{
 /// Unified in-process recall and inbox tool (`search_memory`, `search_history`, `read_history`,
 /// `get_history`, and `inbox`).
 pub struct MemoryTool {
-    memory: Arc<MemoryManager>,
     pool: Arc<SqlitePool>,
-    jev: Option<Arc<JevClient>>,
     message_store: Arc<AgentMessageStore>,
     agent_manager: Arc<AgentManager>,
 }
 
 impl MemoryTool {
     pub fn new(
-        memory: Arc<MemoryManager>,
         pool: Arc<SqlitePool>,
-        jev: Option<Arc<JevClient>>,
         message_store: Arc<AgentMessageStore>,
         agent_manager: Arc<AgentManager>,
     ) -> Self {
         Self {
-            memory,
             pool,
-            jev,
             message_store,
             agent_manager,
         }
@@ -97,13 +90,9 @@ impl Tool for MemoryTool {
                 if let Some(limit) = args.get("limit") {
                     forward.insert("maxResults".to_owned(), limit.clone());
                 }
-                MemoryRecall::new(
-                    self.memory.clone(),
-                    ObservationStore::new(self.pool.clone()),
-                    self.jev.clone(),
-                )
-                .run(Value::Object(forward))
-                .await
+                MemoryRecall::new(ObservationStore::new(self.pool.clone()))
+                    .run(Value::Object(forward))
+                    .await
             }
             "search_history" | "read_history" | "get_history" => {
                 let mapped_action = match action {

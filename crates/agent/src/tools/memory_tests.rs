@@ -9,19 +9,19 @@ async fn memory_tool_searches_memory_and_blocks_background_inbox() {
             .await
             .unwrap(),
     );
-    let memory = Arc::new(MemoryManager::new(dir.path().to_path_buf()));
-    std::fs::create_dir_all(dir.path().join("memory")).unwrap();
-    std::fs::write(
-        dir.path().join("memory/notes.md"),
-        "alpha_recall_marker lives here\n",
+    sqlx::query(
+        "INSERT INTO derived_records (id,scope,kind,subject,attribute,claim_scope,polarity,text,status,created_at,updated_at) \
+         VALUES ('a','global','memory','marker','place','global','positive','alpha_recall_marker lives here','active','now','now')",
     )
+    .execute(pool.as_ref())
+    .await
     .unwrap();
     let agent_manager = Arc::new(AgentManager::with_pool(
         pool.clone(),
         dir.path().join("agents"),
     ));
     let store = Arc::new(AgentMessageStore::new(pool.clone()));
-    let tool = MemoryTool::new(memory, pool, None, store, agent_manager);
+    let tool = MemoryTool::new(pool, store, agent_manager);
 
     let res = tool
         .execute(json!({

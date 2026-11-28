@@ -150,7 +150,7 @@ async fn poll_once_processes_pending_writer_message_and_creates_reply() {
         )
         .await,
         store.clone(),
-        Arc::new(AgentTaskMemory::new(temp_dir.clone())),
+        Arc::new(AgentTaskMemory::new(pool.clone())),
         temp_dir.clone(),
         Arc::new(tokio::sync::Notify::new()),
         crate::safety::test_safety().await,
@@ -209,7 +209,7 @@ async fn poll_once_marks_failures_without_duplicate_reply() {
         )
         .await,
         store.clone(),
-        Arc::new(AgentTaskMemory::new(temp_dir.clone())),
+        Arc::new(AgentTaskMemory::new(pool.clone())),
         temp_dir.clone(),
         Arc::new(tokio::sync::Notify::new()),
         crate::safety::test_safety().await,
@@ -274,7 +274,7 @@ async fn poll_once_queues_blocker_message_to_main_when_teammate_fails() {
         )
         .await,
         store.clone(),
-        Arc::new(AgentTaskMemory::new(temp_dir.clone())),
+        Arc::new(AgentTaskMemory::new(pool.clone())),
         temp_dir.clone(),
         Arc::new(tokio::sync::Notify::new()),
         crate::safety::test_safety().await,
@@ -361,7 +361,7 @@ async fn poll_once_retains_multi_turn_history_across_inbox_messages() {
         )
         .await,
         store.clone(),
-        Arc::new(AgentTaskMemory::new(temp_dir.clone())),
+        Arc::new(AgentTaskMemory::new(pool.clone())),
         temp_dir.clone(),
         Arc::new(tokio::sync::Notify::new()),
         crate::safety::test_safety().await,

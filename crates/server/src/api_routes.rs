@@ -150,10 +150,10 @@ api_routes! {
         GET routes::soul_memory::get_soul_memory_state => "Soul and memory files",
     }
     "/api/system/soul-memory/file" {
-        PATCH routes::soul_memory::patch_core_file => "Edit a core soul or memory file",
+        PATCH routes::soul_memory::patch_core_file => "Edit a core soul file",
     }
     "/api/system/soul-memory/daily/:date" {
-        PUT routes::soul_memory::put_daily_memory_file => "Write a daily memory file",
+        PUT routes::soul_memory::put_daily_memory_file => "Refused: daily notes are no longer files",
     }
     "/api/system/prompt" {
         GET routes::soul_memory::get_system_prompt => "Main's system prompt",
@@ -223,8 +223,14 @@ api_routes! {
         POST routes::bot_tasks::dispatch_task => "Dispatch a Kanban board task to a bot inbox",
     }
     "/api/agents/:id/memory" {
-        GET routes::agents::get_agent_memory => "Read a peer bot's seat-scoped memory file",
-        PUT routes::agents::put_agent_memory => "Update a peer bot's seat-scoped memory file",
+        GET routes::agents::get_agent_memory => "Read a peer bot's seat notes and their versions",
+        PUT routes::agents::put_agent_memory => "Save a peer bot's seat notes as a new version",
+    }
+    "/api/agents/:id/memory/undo" {
+        POST routes::agents::undo_agent_memory_route => "Restore a peer bot's previous seat notes as a new version",
+    }
+    "/api/memory/export" {
+        GET routes::memory_export::export => "Export one Memory scope's active records as Markdown",
     }
     "/api/agents/:id/telegram" {
         GET routes::telegram::get_connection => "Read a bot's Telegram connection status",

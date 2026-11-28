@@ -3,12 +3,10 @@
 //! looks for the one most related Memory item. When it clearly relates, a short hint goes at the tail of the context, just
 //! before the user's message (which stays last, so the model answers the user, not the hint),
 //! pointing the agent at it so it searches and reads further itself if the request needs it.
-use std::{fs, path::Path};
-
 use rushdino_common::text::truncate_chars;
 use sqlx::SqlitePool;
 
-use crate::memory::MemoryManager;
+use crate::memory_scope::RecallScopes;
 
 /// Characters of a quoted excerpt.
 const EXCERPT_CHARS: usize = 160;
@@ -21,7 +19,8 @@ const STOP_WORDS: &[&str] = &[
 
 pub(crate) struct RecallSources<'a> {
     pub pool: &'a SqlitePool,
-    pub memory: &'a MemoryManager,
+    /// The scopes the turn may recall.
+    pub scopes: RecallScopes,
 }
 
 /// The words of `text` worth matching on.
@@ -85,84 +84,33 @@ pub(crate) async fn hint(sources: &RecallSources<'_>, message: &str) -> Option<S
     ))
 }
 
-/// The most related Memory item: a distilled record, else a memory-file line.
+/// The most related Memory record in the turn's scopes.
 async fn memory_line(
     sources: &RecallSources<'_>,
     terms: &[String],
     search_terms: &str,
 ) -> Option<String> {
-    let record = crate::dreaming::records::search_memory(sources.pool, &terms.join(" "), 1)
-        .await
-        .ok()
-        .and_then(|records| records.into_iter().next())
-        .filter(|record| {
-            relates(
-                shared(
-                    terms,
-                    &format!("{} {} {}", record.text, record.subject, record.attribute),
-                ),
+    let record = crate::dreaming::records::search_memory(
+        sources.pool,
+        &terms.join(" "),
+        1,
+        &sources.scopes.keys(),
+    )
+    .await
+    .ok()
+    .and_then(|records| records.into_iter().next())
+    .filter(|record| {
+        relates(
+            shared(
                 terms,
-            )
-        });
-    let command = format!("`memory` tool (`action: \"search_memory\"`, `query: \"{search_terms}\"`)" );
-    if let Some(record) = record {
-        return Some(format!(
-            "- Memory: \"{}\" → {command}",
-            excerpt(&record.text)
-        ));
-    }
-    let root = sources.memory.root().to_path_buf();
-    let terms_owned = terms.to_vec();
-    let (path, line) = tokio::task::spawn_blocking(move || best_file_line(&root, &terms_owned))
-        .await
-        .ok()??;
-    Some(format!(
-        "- Memory [{path}]: \"{}\" → {command}",
-        excerpt(&line)
-    ))
-}
-
-/// The memory-file line sharing the most terms, if it clearly relates.
-fn best_file_line(root: &Path, terms: &[String]) -> Option<(String, String)> {
-    let mut files = vec![root.join("MEMORY.md")];
-    collect_md(&root.join("memory"), &mut files);
-    let mut best: Option<(usize, String, String)> = None;
-    for file in files {
-        let Ok(content) = fs::read_to_string(&file) else {
-            continue;
-        };
-        let display = file
-            .strip_prefix(root)
-            .unwrap_or(&file)
-            .display()
-            .to_string();
-        for line in content.lines().filter(|line| !line.trim().is_empty()) {
-            let count = shared(terms, line);
-            if relates(count, terms) && best.as_ref().is_none_or(|(top, ..)| count > *top) {
-                best = Some((count, display.clone(), line.trim().to_owned()));
-            }
-        }
-    }
-    best.map(|(_, path, line)| (path, line))
-}
-
-fn collect_md(dir: &Path, files: &mut Vec<std::path::PathBuf>) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            if path.file_name().and_then(|ext| ext.to_str()) == Some("agents")
-                && dir.file_name().and_then(|ext| ext.to_str()) == Some("memory")
-            {
-                continue;
-            }
-            collect_md(&path, files);
-        } else if path.extension().and_then(|ext| ext.to_str()) == Some("md") {
-            files.push(path);
-        }
-    }
+                &format!("{} {} {}", record.text, record.subject, record.attribute),
+            ),
+            terms,
+        )
+    });
+    let command =
+        format!("`memory` tool (`action: \"search_memory\"`, `query: \"{search_terms}\"`)");
+    record.map(|record| format!("- Memory: \"{}\" → {command}", excerpt(&record.text)))
 }
 
 #[cfg(test)]

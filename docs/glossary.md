@@ -160,7 +160,7 @@ The user and agent environment in which information applies, including its inter
 A short, ephemeral pointer placed just before the user's message when Memory clearly relates to it: at most one Memory item, cut short, with the command to read further. See [Recall hint](features/context.md#recall-hint).
 
 **Dreaming**:
-The scheduled overnight or idle background pass that is the only writer of derived Memory and Guidance items. See [Dreaming](features/memory.md#dreaming).
+The scheduled overnight or idle background pass that is the only writer of derived Memory and Guidance items, apart from the one-time import of the old Memory files. See [Dreaming](features/memory.md#dreaming).
 
 **Pinned instruction**:
 An explicit user instruction or correction that reaches briefs and Main's context in the user's own words without waiting for Dreaming, install-wide; a newer one on the same claim key supersedes it. Dreaming maintains it: it may rephrase it faithfully, merge, retire or delete it, keeping the user's original words in the changelog.

@@ -2,8 +2,8 @@
 //! `memory` tool answers from global Memory and does not route through Main or the user.
 //!
 //! Failure scenarios this E2E guards:
-//! - a teammate's search returns no labelled file hit when the answer lives in MEMORY.md;
-//! - the response keeps a layer split now that Memory has one install-wide scope.
+//! - a teammate's search misses a General record, or returns another bot's;
+//! - the response keeps a layer split or a file part now that Memory is rows in SQLite.
 //!
 //! Writes `$CARGO_TARGET_TMPDIR/memory_teammate.json`.
 use rushdino_agent::runtime_context::{with_tool_execution_context, ToolExecutionContext};
@@ -19,11 +19,21 @@ async fn a_teammate_memory_search_returns_labelled_sources() {
     let home = tempfile::tempdir().expect("home");
     let mock = Mock::new("idle.".into());
     let (_api, state) = setup_with_state(home.path(), mock).await;
-    std::fs::write(
-        home.path().join("MEMORY.md"),
-        "# Preferences\nThe user drinks oolong tea.\n",
-    )
-    .expect("memory");
+    for (id, scope, text) in [
+        ("tea", "general", "The user drinks oolong tea."),
+        ("other", "bot:builder", "Builder drinks oolong too."),
+    ] {
+        sqlx::query(
+            "INSERT INTO derived_records (id,scope,kind,subject,attribute,claim_scope,polarity,text,status,created_at,updated_at,memory_scope) \
+             VALUES (?1,'global','memory','drink','tea','global','positive',?2,'active','now','now',?3)",
+        )
+        .bind(id)
+        .bind(text)
+        .bind(scope)
+        .execute(state.pool().as_ref())
+        .await
+        .expect("record");
+    }
     let engine = state.engine().expect("engine");
     let registry = engine.tool_registry();
     let tool = registry.get("memory").expect("memory tool");
@@ -38,12 +48,18 @@ async fn a_teammate_memory_search_returns_labelled_sources() {
     .await
     .expect("memory search");
     let parsed: Value = serde_json::from_str(&raw).expect("json");
-    assert_eq!(parsed["files"][0]["path"], "MEMORY.md", "{parsed}");
-    assert!(
-        parsed["files"][0]["snippet"]
-            .as_str()
-            .is_some_and(|snippet| snippet.contains("The user drinks oolong tea.")),
+    assert_eq!(
+        parsed["memory"][0]["text"], "The user drinks oolong tea.",
         "{parsed}"
+    );
+    assert_eq!(
+        parsed["memory"].as_array().map(Vec::len),
+        Some(1),
+        "{parsed}"
+    );
+    assert!(
+        parsed.get("files").is_none(),
+        "no Memory file is read: {parsed}"
     );
     assert!(
         parsed.get("global").is_none() && parsed.get("projects").is_none(),

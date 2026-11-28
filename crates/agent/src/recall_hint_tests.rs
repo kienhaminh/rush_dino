@@ -1,6 +1,6 @@
 //! Failure modes: a hint for an unrelated message (noise every turn), a hint that imports whole
-//! records instead of pointing at them, or no
-//! command telling the agent how to read further.
+//! records instead of pointing at them, no command telling the agent how to read further, or
+//! another bot's Memory in the hint.
 use std::sync::Arc;
 
 use sqlx::SqlitePool;
@@ -25,12 +25,10 @@ async fn pool() -> Arc<SqlitePool> {
 
 #[tokio::test]
 async fn a_related_message_gets_one_short_pointer_and_an_unrelated_one_none() {
-    let home = tempfile::tempdir().unwrap();
     let pool = pool().await;
-    let memory = MemoryManager::new(home.path().to_path_buf());
     let sources = RecallSources {
         pool: pool.as_ref(),
-        memory: &memory,
+        scopes: RecallScopes::default(),
     };
     let related = hint(&sources, "How do invoices round their totals?")
         .await
@@ -48,14 +46,25 @@ async fn a_related_message_gets_one_short_pointer_and_an_unrelated_one_none() {
         .is_none());
     assert!(hint(&sources, "ok").await.is_none());
 
-    // A memory file line counts when no distilled record relates.
-    std::fs::write(
-        home.path().join("MEMORY.md"),
-        "The user drinks oolong tea every morning.\n",
+    // Another bot's record never reaches this turn's hint.
+    sqlx::query(
+        "INSERT INTO derived_records (id,scope,kind,subject,attribute,claim_scope,polarity,text,status,created_at,updated_at,memory_scope) \
+         VALUES ('b','global','memory','tea','morning','global','positive','The user drinks oolong tea every morning.','active','now','now','bot:scout')",
     )
+    .execute(pool.as_ref())
+    .await
     .unwrap();
-    let tea = hint(&sources, "Which tea does the user drink?")
+    assert!(hint(&sources, "Which tea does the user drink?")
         .await
-        .expect("a memory-file line relates");
-    assert!(tea.contains("MEMORY.md"), "{tea}");
+        .is_none());
+    let scout = RecallSources {
+        pool: pool.as_ref(),
+        scopes: RecallScopes {
+            bot: Some("scout".into()),
+            project: None,
+        },
+    };
+    assert!(hint(&scout, "Which tea does the user drink?")
+        .await
+        .is_some());
 }

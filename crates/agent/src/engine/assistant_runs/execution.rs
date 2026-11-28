@@ -501,6 +501,7 @@ impl AgentEngine {
                         model,
                         &selected_skills,
                         persist_user_message,
+                        mission_id.as_deref(),
                     )
                     .await
                 })

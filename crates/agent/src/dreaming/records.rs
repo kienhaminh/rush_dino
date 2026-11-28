@@ -316,12 +316,13 @@ pub(crate) fn guidance_section<'t>(items: impl IntoIterator<Item = &'t str>) -> 
     )
 }
 
-/// Active Memory records that share a word with `query`: most shared words first, then
-/// newest; at most `limit`.
+/// Active Memory records in `scopes` that share a word with `query`: most shared words first,
+/// then newest; at most `limit`.
 pub(crate) async fn search_memory(
     pool: &SqlitePool,
     query: &str,
     limit: usize,
+    scopes: &[String],
 ) -> Result<Vec<DerivedRecord>> {
     let terms: Vec<String> = query
         .to_lowercase()
@@ -332,15 +333,24 @@ pub(crate) async fn search_memory(
     if terms.is_empty() {
         return Ok(Vec::new());
     }
-    let records = sqlx::query(&format!(
+    if scopes.is_empty() {
+        return Ok(Vec::new());
+    }
+    let sql = format!(
         "SELECT {RECORD_COLUMNS} FROM derived_records WHERE kind='memory' AND status='active' \
-         ORDER BY updated_at DESC, id"
-    ))
-    .fetch_all(pool)
-    .await?
-    .iter()
-    .map(map_record)
-    .collect::<Result<Vec<_>>>()?;
+         AND memory_scope IN ({}) ORDER BY updated_at DESC, id",
+        crate::memory_scope::placeholders(1, scopes.len())
+    );
+    let mut select = sqlx::query(&sql);
+    for scope in scopes {
+        select = select.bind(scope);
+    }
+    let records = select
+        .fetch_all(pool)
+        .await?
+        .iter()
+        .map(map_record)
+        .collect::<Result<Vec<_>>>()?;
     let mut ranked: Vec<(usize, DerivedRecord)> = records
         .into_iter()
         .filter_map(|record| {

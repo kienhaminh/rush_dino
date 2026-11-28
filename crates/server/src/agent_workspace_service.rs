@@ -89,8 +89,9 @@ pub struct AgentFileRecord {
 #[serde(rename_all = "camelCase")]
 pub struct AgentMemoryResponse {
     pub agent_id: String,
-    pub path: String,
     pub content: String,
+    /// Every saved version, newest first.
+    pub versions: Vec<rushdino_agent::agent_task_memory::SeatNoteVersion>,
 }
 
 pub(crate) async fn offline_agent_manager(state: &AppState) -> Result<AgentManager> {
@@ -281,39 +282,48 @@ pub(crate) async fn ensure_peer_bot_exists(state: &AppState, agent_id: &str) -> 
     Ok(())
 }
 
+fn seat_notes(state: &AppState) -> rushdino_agent::agent_task_memory::AgentTaskMemory {
+    rushdino_agent::agent_task_memory::AgentTaskMemory::new(state.pool())
+}
+
+async fn agent_memory(state: &AppState, agent_id: &str) -> Result<AgentMemoryResponse> {
+    let versions = seat_notes(state).seat_notes(agent_id).await?;
+    Ok(AgentMemoryResponse {
+        agent_id: agent_id.to_owned(),
+        content: versions.first().map(|v| v.text.clone()).unwrap_or_default(),
+        versions,
+    })
+}
+
 pub(crate) async fn read_agent_memory(
     state: &AppState,
     agent_id: &str,
 ) -> Result<AgentMemoryResponse> {
     ensure_peer_bot_exists(state, agent_id).await?;
-    let store = rushdino_agent::agent_task_memory::AgentTaskMemory::new(
-        state.config().data_dir.clone(),
-    );
-    let path = store.bot_memory_path(agent_id);
-    let content = fs::read_to_string(&path).unwrap_or_default();
-    Ok(AgentMemoryResponse {
-        agent_id: agent_id.to_owned(),
-        path: path.display().to_string(),
-        content,
-    })
+    agent_memory(state, agent_id).await
 }
 
+/// Saves the operator's seat notes as a new version.
 pub(crate) async fn write_agent_memory(
     state: &AppState,
     agent_id: &str,
     content: &str,
 ) -> Result<AgentMemoryResponse> {
     ensure_peer_bot_exists(state, agent_id).await?;
-    let store = rushdino_agent::agent_task_memory::AgentTaskMemory::new(
-        state.config().data_dir.clone(),
-    );
-    store.save_bot_memory(agent_id, content)?;
-    let path = store.bot_memory_path(agent_id);
-    Ok(AgentMemoryResponse {
-        agent_id: agent_id.to_owned(),
-        path: path.display().to_string(),
-        content: content.to_owned(),
-    })
+    seat_notes(state)
+        .save_bot_memory(agent_id, content, "operator")
+        .await?;
+    agent_memory(state, agent_id).await
+}
+
+/// Saves the version before the newest again.
+pub(crate) async fn undo_agent_memory(
+    state: &AppState,
+    agent_id: &str,
+) -> Result<AgentMemoryResponse> {
+    ensure_peer_bot_exists(state, agent_id).await?;
+    seat_notes(state).undo_bot_memory(agent_id).await?;
+    agent_memory(state, agent_id).await
 }
 
 pub(crate) fn format_bytes(bytes: u64) -> String {

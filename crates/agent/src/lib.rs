@@ -43,6 +43,8 @@ mod landlock_fence;
 mod managed_commands;
 pub mod memory;
 pub mod memory_bootstrap;
+pub mod memory_import;
+pub mod memory_scope;
 pub mod mission_folders;
 mod model_choice;
 pub mod observations;

@@ -2,7 +2,7 @@
 
 use std::{fs, path::Path};
 
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, Utc};
 use serde::Serialize;
 
 use rushdino_agent::engine_bootstrap::system_message;
@@ -16,7 +16,6 @@ use crate::state::AppState;
 const ALLOWED_CORE_FILES: &[&str] = &[
     "BOOTSTRAP.md",
     "SOUL.md",
-    "MEMORY.md",
     "IDENTITY.md",
     "USER.md",
     "AGENTS.md",
@@ -85,7 +84,9 @@ pub(crate) async fn get_soul_memory_state(state: &AppState) -> Result<SoulMemory
 
     let bootstrap = read_file_snapshot(&data_dir.join("BOOTSTRAP.md"), "BOOTSTRAP.md")?;
     let soul = read_file_snapshot(&data_dir.join("SOUL.md"), "SOUL.md")?;
-    let memory = read_file_snapshot(&data_dir.join("MEMORY.md"), "MEMORY.md")?;
+    // Memory lives in SQLite (docs/features/memory.md, One store): `memory` and `dailyFiles`
+    // stay in the response, always empty, for clients that still read them.
+    let memory = missing_file("MEMORY.md");
 
     let identity_files = [
         "IDENTITY.md",
@@ -98,21 +99,7 @@ pub(crate) async fn get_soul_memory_state(state: &AppState) -> Result<SoulMemory
     .map(|name| read_file_snapshot(&data_dir.join(name), name))
     .collect::<Result<Vec<_>>>()?;
 
-    let mut daily_files = fs::read_dir(data_dir.join("memory").join("daily"))?
-        .filter_map(|entry| entry.ok())
-        .map(|entry| entry.path())
-        .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("md"))
-        .map(|path| {
-            let label = path
-                .strip_prefix(&data_dir)
-                .ok()
-                .map(|relative| relative.display().to_string())
-                .unwrap_or_else(|| path.display().to_string());
-            read_file_snapshot(&path, &label)
-        })
-        .collect::<Result<Vec<_>>>()?;
-
-    daily_files.sort_by(|left, right| right.updated_at.cmp(&left.updated_at));
+    let daily_files: Vec<SoulMemoryFile> = Vec::new();
 
     // Build the injected context exactly as the engine does — same truncation applied.
     let (injected_context, truncation_warnings) = if let Ok(engine) = state.runtime.engine() {
@@ -215,30 +202,27 @@ pub(crate) fn write_core_file(
     read_file_snapshot(&path, filename)
 }
 
+/// Daily notes are no longer files: Memory lives in SQLite.
 pub(crate) fn write_daily_memory_file(
-    state: &AppState,
-    date: &str,
-    content: &str,
+    _state: &AppState,
+    _date: &str,
+    _content: &str,
 ) -> Result<SoulMemoryFile> {
-    let parsed_date = NaiveDate::parse_from_str(date, "%Y-%m-%d")
-        .map_err(|_| AppError::Validation("date must be a valid YYYY-MM-DD date".to_owned()))?;
-    let canonical_date = parsed_date.format("%Y-%m-%d").to_string();
-    if canonical_date != date {
-        return Err(AppError::Validation(
-            "date must be a valid YYYY-MM-DD date".to_owned(),
-        ));
+    Err(AppError::Validation(
+        "daily notes are no longer files: Memory lives in SQLite".to_owned(),
+    ))
+}
+
+fn missing_file(label: &str) -> SoulMemoryFile {
+    SoulMemoryFile {
+        name: label.to_owned(),
+        path: String::new(),
+        exists: false,
+        updated_at: None,
+        size_bytes: 0,
+        line_count: 0,
+        content: String::new(),
     }
-
-    let data_dir = state.config().data_dir.clone();
-    let daily_dir = data_dir.join("memory").join("daily");
-    fs::create_dir_all(&daily_dir)?;
-
-    let filename = format!("{canonical_date}.md");
-    let path = daily_dir.join(&filename);
-    fs::write(&path, content)?;
-
-    let label = format!("memory/daily/{filename}");
-    read_file_snapshot(&path, &label)
 }
 
 fn read_file_snapshot(path: &Path, label: &str) -> Result<SoulMemoryFile> {

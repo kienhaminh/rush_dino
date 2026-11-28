@@ -726,10 +726,12 @@ async fn http_rejects_caller_tokens_while_in_process_memory_and_messaging_work()
     .expect("message_agent");
     assert!(sent.contains("cli-receiver"), "{sent}");
 
-    std::fs::write(
-        home.join("MEMORY.md"),
-        "# Preferences\nThe user drinks oolong tea.\n",
+    sqlx::query(
+        "INSERT INTO derived_records (id,scope,kind,subject,attribute,claim_scope,polarity,text,status,created_at,updated_at,memory_scope) \
+         VALUES ('tea','global','memory','drink','tea','global','positive','The user drinks oolong tea.','active','now','now','general')",
     )
+    .execute(state.pool().as_ref())
+    .await
     .unwrap();
     let recalled = rushdino_agent::runtime_context::with_tool_execution_context(
         ctx,
@@ -741,7 +743,11 @@ async fn http_rejects_caller_tokens_while_in_process_memory_and_messaging_work()
     )
     .await
     .expect("memory search");
-    assert!(recalled.contains("oolong"), "{recalled}");
+    let recalled: Value = serde_json::from_str(&recalled).expect("recall JSON");
+    assert_eq!(
+        recalled["memory"][0]["text"], "The user drinks oolong tea.",
+        "{recalled}"
+    );
 
     let pool = db::init_pool(&home.join("data.db")).await.unwrap();
     let rows: Vec<(String, String, String)> = sqlx::query_as(
@@ -906,7 +912,7 @@ async fn per_bot_memory_api_persists_and_stays_isolated_from_global_recall() {
         "Prefer primary RFC drafts and secret-bot-marker-77."
     );
 
-    // Main has global MEMORY.md, not a peer-bot seat memory endpoint.
+    // Main has no seat notes: the endpoint is for peer bots only.
     let main_resp = app
         .clone()
         .oneshot(
@@ -920,25 +926,81 @@ async fn per_bot_memory_api_persists_and_stays_isolated_from_global_recall() {
         .unwrap();
     assert_eq!(main_resp.status(), StatusCode::BAD_REQUEST);
 
-    // Private per-bot task log under memory/agents/ must be excluded from install-wide MemoryRecall.
-    let task_memory = rushdino_agent::agent_task_memory::AgentTaskMemory::new(home.clone());
+    // The seat notes are rows: undo saves the previous version again, here none, and export
+    // under bot scope shows them; General export never does.
+    let undo = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/agents/research-scout/memory/undo")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(undo.status(), StatusCode::OK);
+    let undone: Value =
+        serde_json::from_slice(&to_bytes(undo.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(undone["content"], "");
+    assert_eq!(undone["versions"].as_array().unwrap().len(), 2, "{undone}");
+    assert!(
+        !home.join("agents/research-scout/MEMORY.md").exists(),
+        "seat notes are no longer a file"
+    );
+    let export = |scope: &'static str| {
+        let app = app.clone();
+        async move {
+            let response = app
+                .oneshot(
+                    Request::builder()
+                        .method(Method::GET)
+                        .uri(format!("/api/memory/export?scope={scope}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            String::from_utf8(
+                to_bytes(response.into_body(), usize::MAX)
+                    .await
+                    .unwrap()
+                    .to_vec(),
+            )
+            .unwrap()
+        }
+    };
+    assert!(!export("general").await.contains("secret-bot-marker-77"));
+
+    // A bot's private task log never reaches another turn's recall.
+    let task_memory = rushdino_agent::agent_task_memory::AgentTaskMemory::new(state.pool());
     task_memory
-        .append_task("research-scout", "Check RFC", "private-task-token-99")
+        .append_task(
+            "research-scout",
+            rushdino_agent::agent_task_memory::TaskEntry {
+                mission_id: None,
+                build_project_id: None,
+                task: "Check RFC",
+                outcome: "private-task-token-99",
+            },
+        )
+        .await
         .unwrap();
     let recall = rushdino_agent::recall::memory::MemoryRecall::new(
-        Arc::new(rushdino_agent::memory::MemoryManager::new(home.clone())),
         rushdino_agent::observations::ObservationStore::new(state.pool()),
-        None,
     );
     let raw = recall
         .run(json!({ "query": "private-task-token-99", "maxResults": 5 }))
         .await
         .expect("recall run");
     let parsed: Value = serde_json::from_str(&raw).expect("parse recall JSON");
-    assert!(
-        parsed["files"].as_array().expect("files array").is_empty(),
-        "private per-bot task log leaked into install-wide recall: {parsed}"
+    assert_eq!(
+        parsed["memory"],
+        json!([]),
+        "private per-bot task log leaked: {parsed}"
     );
+    assert_eq!(parsed["observations"], json!([]), "{parsed}");
 
     let _ = std::fs::remove_dir_all(home);
 }

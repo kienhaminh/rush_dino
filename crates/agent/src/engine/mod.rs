@@ -271,10 +271,19 @@ impl AgentEngine {
 
     /// The recall hint for `user_input` (ADR 0051): a pointer at the tail of the context to the
     /// most related Memory item, if it clearly relates.
-    pub(crate) async fn recall_hint_message(&self, user_input: &str) -> Option<Message> {
+    pub(crate) async fn recall_hint_message(
+        &self,
+        user_input: &str,
+        mission_id: Option<&str>,
+    ) -> Option<Message> {
         let sources = crate::recall_hint::RecallSources {
             pool: self.pool.as_ref(),
-            memory: self.memory.as_ref(),
+            scopes: crate::memory_scope::RecallScopes::for_turn(
+                self.pool.as_ref(),
+                "main",
+                mission_id,
+            )
+            .await,
         };
         let hint = crate::recall_hint::hint(&sources, user_input).await?;
         let mut message = Message::new(Uuid::new_v4().to_string(), Role::User, hint);

@@ -68,7 +68,7 @@ Order of work: the core first, following the adopted list in [Fast local chat](a
 Adapters that still hold rules; move each into the named domain function.
 
 - **`routes/agents.rs` reads and writes workspace files**, validates ids and file names and builds file records in the handler; move into `AgentManager`.
-- **`routes/soul_memory.rs` checks core-file names and daily-memory dates and writes the files**; move into the `memory` module.
+- **`routes/soul_memory.rs` checks core-file names and writes the files**; move into the `memory` module.
 - **SQL runs in handlers** in `routes/metrics*.rs`; move each query into its store.
 - **Only Run start/get/wait have migrated to the unified management contract**. Config and skill management still use legacy CLI/domain outcomes; Run list/abort and other namespaces are not advertised as migrated.
 - **Run admission has a conservative uncertain window**. Reservation, enqueue and receipt completion are separate durable commits. An interrupted reservation returns unknown and never re-enqueues, but has no automatic reconciliation to an admitted Run.
@@ -77,7 +77,9 @@ Adapters that still hold rules; move each into the named domain function.
 ## Memory read on every chat turn
 
 - **A detected instruction over the pin budget is dropped without telling the user.**
-- **The recall hint matches words, not meaning**, and reads every memory file and active record on each turn; it misses paraphrases and grows with Memory.
+- **The recall hint matches words, not meaning**, and reads every active record in the turn's scopes on each turn; it misses paraphrases and grows with Memory.
+- **Memory search lost model ranking.** Memory files were ranked by Jev; records are ranked by shared words only, like the recall hint.
+- **The Brain screens still read `memory` and `dailyFiles` from `/api/system/soul-memory`,** which are always empty now that Memory lives in SQLite; the web and macOS note lists show nothing and the macOS daily-note editor is refused.
 
 ## Providers and auth
 

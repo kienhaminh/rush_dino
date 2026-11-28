@@ -226,6 +226,13 @@ async fn start_build_run(
     };
     rushdino_agent::mission_folders::pin(state.pool().as_ref(), &session.mission_id, &workspace)
         .await?;
+    // Turns on this mission recall the project's Memory (docs/features/memory.md, One store).
+    rushdino_agent::memory_scope::set_project(
+        state.pool().as_ref(),
+        &session.mission_id,
+        Some(repo_id),
+    )
+    .await?;
     let prompt = build_session_prompt(session, raw_message);
     let owner = state.operator.principal().id;
     let logical_owner =

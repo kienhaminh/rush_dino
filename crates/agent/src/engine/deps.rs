@@ -133,7 +133,7 @@ pub fn build_engine_deps(
     let skills = Arc::new(
         SkillManager::new(home_dir.join("skills")).with_disabled(capabilities.disabled_skills),
     );
-    let task_memory = Arc::new(AgentTaskMemory::new(home_dir.clone()));
+    let task_memory = Arc::new(AgentTaskMemory::new(pool.clone()));
     let message_notify = runtime.inbox_notify();
     let message_store = Arc::new(AgentMessageStore::with_notify(
         pool.clone(),
@@ -171,8 +171,6 @@ pub fn build_engine_deps(
     let file_states = Arc::new(crate::file_state::FileStateStore::default());
     let message_store_c = message_store.clone();
     let agent_manager_c = agent_manager.clone();
-    let memory_c = memory.clone();
-    let jev_c = jev.clone();
     let images_c = images.clone();
     let launcher_c = process_launcher.clone();
     let registry = Arc::new_cyclic(|_| {
@@ -209,9 +207,7 @@ pub fn build_engine_deps(
             agent_manager_c,
         ));
         r.register(MemoryTool::new(
-            memory_c,
             pool_c,
-            jev_c,
             message_store.clone(),
             agent_manager.clone(),
         ));
