@@ -2,7 +2,7 @@
 title: "Glossary"
 ---
 
-Canonical vocabulary for the RushDino product: the agents it runs and what they work with. Words about working on the repository (lead, worker, brief, repo skill) are in [Working on the repository](engineering/index.md). `(planned)` distinguishes
+Canonical vocabulary for the RushDino product: the agents it runs and what they work with. Words about working on the repository (coding agent, repo skill) are in [Working on the repository](engineering/index.md). `(planned)` distinguishes
 design intent from shipped behavior; [the architecture](architecture.md) describes
 ownership and lifecycle contracts.
 

@@ -10,8 +10,8 @@ The pages in this group are for people and coding agents who change the RushDino
 
 | | The repository layer | The product layer |
 | --- | --- | --- |
-| Who | You: the lead session the user talks to, and the Codex or Antigravity workers it starts | Main (Dino), teammates, Jev, the Dreamer: agents RushDino runs for its operator |
-| Where it is defined | `AGENTS.md` at the root, this group of pages, `scripts/delegate.py` | Rust code under `crates/`, the product's own skills in `crates/common/src/skills/`, the core-file templates in `crates/common/templates/` |
+| Who | You: the coding agent the user talks to | Main (Dino), teammates, Jev, the Dreamer: agents RushDino runs for its operator |
+| Where it is defined | `AGENTS.md` at the root, this group of pages | Rust code under `crates/`, the product's own skills in `crates/common/src/skills/`, the core-file templates in `crates/common/templates/` |
 | Their docs | Engineering pages, [coding standards](../coding-standards.md) | Features, [glossary](../glossary.md), [architecture](../architecture.md) |
 | How it is checked | `cargo`, `bun`, CI, code review | tests and real-model evals of the product |
 
@@ -25,8 +25,7 @@ Rules for crossing them:
 
 | Word | In the repository layer, say | In the product layer, say |
 | --- | --- | --- |
-| agent | coding agent, lead, worker | Main, teammate, agent (glossary) |
-| delegation | coding delegation, brief, `scripts/delegate.py` | delegation, the `message_agent` tool |
+| agent | coding agent | Main, teammate, agent (glossary) |
 | skill | repo skill | skill, bundled skill |
 | review | code review | command review, Jev, Auto Review |
 | approval | the user's go-ahead to push or publish | approval of a shell command |
@@ -39,6 +38,5 @@ Rules for crossing them:
 | --- | --- |
 | [Coding standards](../coding-standards.md) | Follow the code, test, verification and git rules. |
 | [Development](development.md) | Worktrees, builds, dev services, benchmarks and the product's eval suite. |
-| [Coding delegation](coding-delegation.md) | Hand code changes to Codex or Antigravity as the lead. |
 | [Domain docs](domain.md) | Use the product vocabulary and rules in your work. |
 | [Issue tracker](issue-tracker.md) and [triage labels](triage-labels.md) | Read and write GitHub issues. |

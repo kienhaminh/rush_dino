@@ -27,11 +27,6 @@ These instructions are for you, a coding agent building RushDino. RushDino is a 
 - Rules live in domain functions; tools, CLI commands and routes only adapt. Tests are the smallest set that catches each failure mode, against real modules.
 - Schema changes are new migrations only. Details: [coding standards](docs/coding-standards.md), [schema](docs/schema.md), [development](docs/engineering/development.md).
 
-## Delegation
-
-- The lead (the session the user talks to) hands code changes to Codex or Antigravity with `scripts/delegate.py`, with a brief that quotes the rules to keep. A worker does its brief and stops if it would have to change a documented rule.
-- A worker's change is a draft until the lead has read every changed file and run the checks. Details: [coding delegation](docs/engineering/coding-delegation.md).
-
 ## Code review and verification
 
 - Before calling work done, run the checks for the areas you changed (Verification in [coding standards](docs/coding-standards.md)) and review the full diff in a fresh pass for bugs, broken rules and leftover code.
