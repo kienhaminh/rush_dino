@@ -1,3 +1,4 @@
+pub mod agent_backend_tools;
 pub mod antigravity_images;
 pub mod api_routes;
 mod background_choice;

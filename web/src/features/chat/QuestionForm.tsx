@@ -29,7 +29,7 @@ export function QuestionForm({
       chatApi.answer(
         request.requestId,
         values,
-        values?.decision === "allow"
+        values?.decision === "allow" || values?.decision === "allow_session"
           ? request.payload.approval?.command
           : undefined,
       ),
@@ -101,12 +101,19 @@ export function QuestionCard({
             Action details are unavailable. Deny this request.
           </p>
         )}
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <Button
             disabled={pending || actionUnavailable}
             onClick={() => onSubmit({ decision: "allow" })}
           >
             Allow
+          </Button>
+          <Button
+            variant="secondary"
+            disabled={pending || actionUnavailable}
+            onClick={() => onSubmit({ decision: "allow_session" })}
+          >
+            Allow for this session
           </Button>
           <Button variant="outline" disabled={pending} onClick={onCancel}>
             Deny

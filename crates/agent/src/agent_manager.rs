@@ -167,6 +167,16 @@ impl OversightLevel {
     pub fn is_stricter_or_equal(self, baseline: Self) -> bool {
         self.strictness_rank() >= baseline.strictness_rank()
     }
+
+    /// Tighten-only combination: returns the stricter of `baseline` and `requested`.
+    pub fn effective(baseline: Option<Self>, requested: Option<Self>) -> Option<Self> {
+        match (baseline, requested) {
+            (Some(base), Some(req)) if req.is_stricter_or_equal(base) => Some(req),
+            (Some(base), Some(_)) | (Some(base), None) => Some(base),
+            (None, Some(req)) => Some(req),
+            (None, None) => None,
+        }
+    }
 }
 
 /// Represents a named bot definition stored in SQLite (`bots` table).

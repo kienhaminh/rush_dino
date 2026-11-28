@@ -31,7 +31,6 @@ Order of work: the core first, following the adopted list in [Fast local chat](a
 - **The Landlock fence does not cover `chmod`, `chown`, timestamps or extended attributes, nor listing:** a command can change the mode of the runtime's database or a file outside its roots.
 - **On Linux a package cache that does not exist yet cannot be created inside the fence;** Seatbelt allows creating a listed cache.
 - **Linux before 6.2 (Landlock ABI below 3) has no fence,** so every command there asks unless it reads no file contents.
-- **Only `/healthz` shows the shell fence;** the web Settings does not show which fence applies (`shell_fence`) or that every command asks without one.
 - **Package caches outside `HOME_CACHES` fail on their first write.**
 - **SwiftPM fails inside the fence**
 - **`bash_sandbox` writes to the real home.**

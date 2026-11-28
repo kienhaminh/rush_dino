@@ -76,8 +76,6 @@ pub struct AgentRuntime {
     context_lanes: std::sync::Mutex<HashMap<String, std::sync::Weak<Mutex<()>>>>,
     waiters: Mutex<HashMap<String, Arc<Notify>>>,
     inbox_notify: Arc<Notify>,
-    /// The caller tokens of agents' running shell commands and background processes (ADR 0061).
-    caller_tokens: Arc<crate::caller_tokens::CallerTokens>,
     permission_policy: Arc<AtomicU8>,
     sandbox: Arc<std::sync::atomic::AtomicBool>,
 }
@@ -132,14 +130,9 @@ impl AgentRuntime {
             context_lanes: Default::default(),
             waiters: Mutex::new(HashMap::new()),
             inbox_notify: Arc::new(Notify::new()),
-            caller_tokens: crate::caller_tokens::CallerTokens::new(),
             permission_policy: Arc::new(AtomicU8::new(0)),
             sandbox: Arc::new(std::sync::atomic::AtomicBool::new(true)),
         }
-    }
-
-    pub fn caller_tokens(&self) -> &Arc<crate::caller_tokens::CallerTokens> {
-        &self.caller_tokens
     }
 
     pub fn permission_policy_handle(&self) -> Arc<AtomicU8> {

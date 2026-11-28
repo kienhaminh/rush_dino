@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use crate::{
     agent_manager::{validate_avatar, AgentManager, AgentTemplate, BotAvatarSpec, OversightLevel},
-    agent_message_store::{AgentMessage, AgentMessageState, AgentMessageStore, SendMessageOptions},
+    agent_message_store::{AgentMessageState, AgentMessageStore, SendMessageOptions},
     conversation::ConversationManager,
     engine_bootstrap::title_from,
 };
@@ -180,14 +180,6 @@ pub struct PersistTeammateInput {
 #[derive(Debug, Clone)]
 pub struct AssignWorkInput {
     pub agent_id: String,
-    pub message: String,
-}
-
-/// One agent handing work to another. `from` may be [`OPERATOR_ID`].
-#[derive(Debug, Clone)]
-pub struct HandoffInput {
-    pub from: String,
-    pub to: String,
     pub message: String,
 }
 
@@ -565,6 +557,92 @@ pub async fn assign_work(
             .transpose()?
     };
 
+    let context = crate::tools::bash::current_tool_execution_context();
+    let (
+        sender,
+        mission_id,
+        root_chat_conversation_id,
+        root_run_id,
+        hop_count,
+        permission_policy,
+        permission_task,
+        permission_verified,
+        oversight_override,
+    ) = if let Some(ctx) = &context {
+        let sender = ctx.actor_id.trim().to_owned();
+        if sender.is_empty() {
+            return Err(AppError::Validation(
+                "assignment caller identity is required".into(),
+            ));
+        }
+        if sender == agent_id {
+            return Err(AppError::Validation(
+                "agent cannot assign work to itself".into(),
+            ));
+        }
+        let next_hop = if ctx
+            .conversation_id
+            .as_deref()
+            .is_some_and(crate::agent_message_store::is_inbox_conversation)
+        {
+            ctx.hop_count.saturating_add(1)
+        } else {
+            ctx.hop_count
+        };
+        let mission_id = ctx.mission_id.clone().or_else(|| ctx.run_id.clone());
+        let mission_exceeded = if next_hop >= crate::team_inbox::MAX_MISSION_HOPS {
+            true
+        } else if let Some(ref mission) = mission_id {
+            messages.mission_hop_count(mission).await?
+                >= i64::from(crate::team_inbox::MAX_MISSION_HOPS) * 3
+        } else {
+            false
+        };
+        if mission_exceeded && agent_id != crate::agent_manager::MAIN_BOT_ID {
+            return Err(AppError::Validation(format!(
+                "assignment blocked to stop a runaway mission: exceeded maximum {} inter-agent hops",
+                crate::team_inbox::MAX_MISSION_HOPS
+            )));
+        }
+        if sender != crate::agent_manager::MAIN_BOT_ID
+            && agent_id != crate::agent_manager::MAIN_BOT_ID
+        {
+            let since = (chrono::Utc::now() - chrono::Duration::minutes(10))
+                .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+            if messages.pair_streak(&sender, &agent_id, &since).await? >= 4 {
+                return Err(AppError::Validation(format!(
+                    "assignment blocked to stop a loop: {sender} and {agent_id} already traded 4 consecutive messages"
+                )));
+            }
+        }
+        (
+            sender,
+            mission_id,
+            ctx.root_chat
+                .as_ref()
+                .map(|r| r.conversation_id.clone())
+                .or_else(|| ctx.conversation_id.clone()),
+            ctx.root_run_id.clone().or_else(|| ctx.run_id.clone()),
+            Some(next_hop),
+            Some(ctx.permission_policy),
+            ctx.permission_task.clone(),
+            Some(ctx.permission_verified),
+            (ctx.oversight == Some(OversightLevel::Approve)).then(|| "approve".to_owned()),
+        )
+    } else {
+        (
+            OPERATOR_ID.to_owned(),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(true),
+            None,
+        )
+    };
+
     let state = if teammate.inbox_enabled {
         AgentMessageState::Pending
     } else {
@@ -572,7 +650,7 @@ pub async fn assign_work(
     };
     let delivered = messages
         .send_structured(SendMessageOptions {
-            from: OPERATOR_ID.to_owned(),
+            from: sender.clone(),
             to: agent_id.clone(),
             content: message.to_owned(),
             state,
@@ -588,6 +666,14 @@ pub async fn assign_work(
                     .unwrap_or(model)
                     .to_owned(),
             ),
+            mission_id,
+            root_chat_conversation_id,
+            root_run_id,
+            hop_count,
+            permission_policy,
+            permission_task,
+            permission_verified,
+            oversight_override,
             ..Default::default()
         })
         .await?;
@@ -609,86 +695,10 @@ pub async fn assign_work(
         agent_id: teammate.name.clone(),
         agent_name: teammate.name,
         conversation_id,
-        from: OPERATOR_ID.to_owned(),
+        from: sender,
         to: agent_id,
         message: message.to_owned(),
     })
-}
-
-/// Hand work from one teammate (or the operator) to another. Persists an
-/// attributable inbox record. Does not call an LLM.
-pub async fn handoff(
-    manager: &AgentManager,
-    messages: &AgentMessageStore,
-    input: HandoffInput,
-) -> Result<AgentMessage> {
-    let from = input.from.trim();
-    let to = normalize_agent_name(&input.to);
-    let message = input.message.trim();
-    if from.is_empty() {
-        return Err(AppError::Validation(
-            "handoff sender is required".to_owned(),
-        ));
-    }
-    if to.is_empty() {
-        return Err(AppError::Validation(
-            "handoff receiver is required".to_owned(),
-        ));
-    }
-    if message.is_empty() {
-        return Err(AppError::Validation(
-            "handoff message is required".to_owned(),
-        ));
-    }
-    if from != OPERATOR_ID && manager.get(from).is_none() {
-        return Err(AppError::Validation(format!("unknown agent: {from}")));
-    }
-
-    deliver_message(manager, messages, from, &to, message).await
-}
-
-async fn deliver_message(
-    manager: &AgentManager,
-    messages: &AgentMessageStore,
-    from: &str,
-    to: &str,
-    content: &str,
-) -> Result<AgentMessage> {
-    if from == to {
-        return Err(AppError::Validation(
-            "agent cannot hand off work to itself".to_owned(),
-        ));
-    }
-    let target = manager
-        .get(to)
-        .ok_or_else(|| AppError::Validation(format!("unknown agent: {to}")))?;
-    if from != OPERATOR_ID
-        && from != crate::agent_manager::MAIN_BOT_ID
-        && to != crate::agent_manager::MAIN_BOT_ID
-    {
-        let since = (chrono::Utc::now() - chrono::Duration::minutes(10))
-            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-        if messages.pair_streak(from, to, &since).await? >= 4 {
-            return Err(AppError::Validation(format!(
-                "handoff blocked to stop a loop: {from} and {to} already traded 4 consecutive messages"
-            )));
-        }
-    }
-    let state = if target.inbox_enabled {
-        AgentMessageState::Pending
-    } else {
-        AgentMessageState::Processed
-    };
-    messages
-        .send_structured(SendMessageOptions {
-            from: from.to_owned(),
-            to: to.to_owned(),
-            content: content.to_owned(),
-            state,
-            kind: Some("handoff".to_owned()),
-            ..Default::default()
-        })
-        .await
 }
 
 #[cfg(test)]

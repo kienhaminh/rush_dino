@@ -10,50 +10,35 @@ use std::sync::Arc;
 use axum::{extract::State, Json};
 use serde_json::Value;
 
-use rushdino_common::{config::agent_access, AppConfig, AppError, CredentialsConfig, Result};
+use rushdino_common::{AppConfig, AppError, CredentialsConfig, Result};
 
 use crate::state::AppState;
 
 /// Redaction sentinel — used when the UI sends "***" to mean "unchanged".
 const REDACTED: &str = "***";
 
-/// GET /api/config — return the on-disk AppConfig as JSON; Main's token reads it redacted.
-pub async fn get_config(
-    State(state): State<AppState>,
-    agent: crate::routes::RequestCaller,
-) -> Result<Json<Value>> {
+/// GET /api/config — return the on-disk AppConfig as JSON.
+pub async fn get_config(State(state): State<AppState>) -> Result<Json<Value>> {
     let config = AppConfig::load_from_path(&state.config_path)?;
     let credentials = CredentialsConfig::load_from_path(&state.credentials_path)?;
-    config_response(&config, credentials, &agent)
+    config_response(&config, credentials)
 }
 
 /// The saved config plus `agent.typesafe_key_set` (including `TYPESAFE_API_KEY`).
-/// A PATCH that sends it back is ignored. An agent reads secrets redacted (ADR 0064).
-fn config_response(
-    config: &AppConfig,
-    credentials: CredentialsConfig,
-    agent: &crate::routes::RequestCaller,
-) -> Result<Json<Value>> {
+/// A PATCH that sends it back is ignored.
+fn config_response(config: &AppConfig, credentials: CredentialsConfig) -> Result<Json<Value>> {
     let credentials = credentials.with_env_fallbacks();
     let mut value = serde_json::to_value(config)
         .map_err(|e| AppError::Validation(format!("serialization error: {e}")))?;
     value["agent"]["typesafe_key_set"] = Value::Bool(credentials.has_typesafe_key());
-    if agent.caller().is_some() {
-        agent_access::redact_for_agent(&mut value);
-    }
     Ok(Json(value))
 }
 
-/// PATCH /api/config — deep-merge the JSON body into the current config and save. Main's token
-/// changes only the keys Main may set (ADR 0064).
+/// PATCH /api/config — deep-merge the JSON body into the current config and save.
 pub async fn patch_config(
     State(state): State<AppState>,
-    agent: crate::routes::RequestCaller,
     Json(patch): Json<Value>,
 ) -> Result<Json<Value>> {
-    if agent.caller().is_some() {
-        agent_access::check_agent_patch(&patch)?;
-    }
     if patch.get("default_profile_id").is_some() {
         return Err(AppError::Validation(
             "Select the chat model per request".into(),
@@ -167,7 +152,7 @@ pub async fn patch_config(
         }
     }
 
-    config_response(&updated, credentials, &agent)
+    config_response(&updated, credentials)
 }
 
 /// Serialize credentials with all secret-valued fields replaced by `REDACTED`.

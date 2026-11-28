@@ -282,11 +282,12 @@ mod tests {
 
         let listed = resolve_skills_for_prompt(&skill_manager).await;
         assert!(listed.iter().any(|skill| {
-            skill.name == "agent-cli" && skill.description.contains("rushdino CLI")
+            skill.name == "team-coordination"
+                && skill.description.contains("team board")
         }));
-        let loaded = skill_manager.load("agent-cli").unwrap();
+        let loaded = skill_manager.load("team-coordination").unwrap();
         assert!(loaded
             .instructions
-            .contains("Runs: discover, act, reconcile"));
+            .contains("message_agent"));
     }
 }

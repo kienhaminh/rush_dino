@@ -297,14 +297,17 @@ async fn removing_an_in_place_session_stops_its_processes_and_holds_the_project_
     assert!(wide["worktreePath"].is_null(), "{wide}");
     let wide_id = wide["id"].as_str().unwrap().to_owned();
     let ticks = outer.join("ticks.txt");
-    let start = format!(
-        r#"curl -s -w " %{{http_code}}" -X POST -H "x-rushdino-caller-token: $RUSHDINO_CALLER_TOKEN" -H 'content-type: application/json' "{}/api/background-processes" -d '{{"command":"while true; do echo x >> ticks.txt; sleep 0.1; done","name":"ticker"}}' > started.json 2>&1"#,
-        h.api.base
-    );
     run_task(
         &h,
         &wide_id,
-        &json!({"steps": [step("bash", json!({"command": start}))]}),
+        &json!({"steps": [step(
+            "background_process",
+            json!({
+                "action": "start",
+                "command": "while true; do echo x >> ticks.txt; sleep 0.1; done",
+                "name": "ticker"
+            })
+        )]}),
     )
     .await;
     eventually(
@@ -312,11 +315,7 @@ async fn removing_an_in_place_session_stops_its_processes_and_holds_the_project_
         |len| *len > 0,
     )
     .await;
-    assert!(
-        ticks.exists(),
-        "the ticker did not start: {}",
-        std::fs::read_to_string(outer.join("started.json")).unwrap_or_default()
-    );
+    assert!(ticks.exists(), "the ticker did not start");
     let processes = h
         .api
         .get(&format!("/api/spaces/build/sessions/{wide_id}/processes"))

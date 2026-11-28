@@ -1,10 +1,11 @@
 //! A shell command is judged before it runs, by Jev when it answers and else by the detector;
 //! a command judged risky waits for the user's OK, asked in the chat with Main.
 use std::{
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU8, Ordering},
-        Arc,
+        Arc, Mutex,
     },
     time::Duration,
 };
@@ -12,8 +13,8 @@ use std::{
 use chrono::Utc;
 use rushdino_common::{error::RefusalKind, jev::JevClient, AppError, Result};
 use rushdino_security::shell_danger::{
-    background_process_control, dangerous, has_shell_substitution, plain, plain_without_contents,
-    safe_rushdino_cli,
+    background_process_control, dangerous_in_scope, has_shell_substitution, plain,
+    plain_without_contents, WorkspaceScope,
 };
 use uuid::Uuid;
 
@@ -84,8 +85,10 @@ pub struct Guard {
     sandbox: bool,
     reviewer: Option<Arc<Reviewer>>,
     permission_policy: Arc<AtomicU8>,
-    /// The operator's Sandbox switch; off, commands are judged as on a host with no fence.
+    /// The operator's Sandbox switch; off, commands run unfenced without reverting fence-less hosts' strict fallback.
     sandbox_switch: Arc<std::sync::atomic::AtomicBool>,
+    /// Per-conversation in-memory grants created by `"Allow for this session"`.
+    session_grants: Mutex<HashMap<String, HashSet<String>>>,
 }
 
 /// Authorization selected by trusted run admission, with the original task snapshot when available.
@@ -180,7 +183,32 @@ impl Guard {
             reviewer,
             permission_policy,
             sandbox_switch,
+            session_grants: Mutex::new(HashMap::new()),
         })
+    }
+
+    pub fn has_session_grant(&self, conversation_id: &str, key: &str) -> bool {
+        self.session_grants
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(conversation_id)
+            .is_some_and(|keys| keys.contains(key))
+    }
+
+    pub fn record_session_grant(&self, conversation_id: &str, key: &str) {
+        self.session_grants
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(conversation_id.to_owned())
+            .or_default()
+            .insert(key.to_owned());
+    }
+
+    pub fn clear_session_grants(&self, conversation_id: &str) {
+        self.session_grants
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(conversation_id);
     }
 
     /// Whether the next shell command runs in the fence: the host has one and Sandbox is on.
@@ -276,10 +304,19 @@ impl Guard {
         if oversight != Some(crate::agent_manager::OversightLevel::Approve) {
             return Ok(());
         }
-        self.prompt_operator_approval(chat, agent, None, action_summary, reason, "action")
-            .await
+        self.prompt_operator_approval(
+            chat,
+            agent,
+            None,
+            action_summary,
+            reason,
+            "action",
+            "approve_oversight",
+        )
+        .await
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn prompt_operator_approval(
         &self,
         chat: Option<&Chat>,
@@ -288,7 +325,13 @@ impl Guard {
         summary: &str,
         reason: &str,
         noun: &str,
+        grant_key: &str,
     ) -> Result<()> {
+        if let Some(chat) = chat {
+            if self.has_session_grant(&chat.conversation_id, grant_key) {
+                return Ok(());
+            }
+        }
         let Some(chat) = chat else {
             return Err(AppError::Agent(format!(
                 "This {noun} {reason} and needs the user's OK, but there is no chat to ask in."
@@ -336,7 +379,11 @@ impl Guard {
                             max: None,
                             min_length: None,
                             max_length: None,
-                            options: vec![option("Allow", "allow"), option("Deny", "deny")],
+                            options: vec![
+                                option("Allow", "allow"),
+                                option("Allow for this session", "allow_session"),
+                                option("Deny", "deny"),
+                            ],
                             section: None,
                             visible_when: None,
                         }],
@@ -354,6 +401,10 @@ impl Guard {
         };
         let message = match decision.as_deref() {
             Some("allow") => return Ok(()),
+            Some("allow_session") => {
+                self.record_session_grant(&chat.conversation_id, grant_key);
+                return Ok(());
+            }
             Some("deny") | None => format!("The user did not allow this {noun}. It did not run. Tell the user they declined this attempt; do not bypass or retry under the same authorization. A later explicit operator grant for the resolved action requires a new normal approval check."),
             Some(instead) => format!("The user did not allow this {noun} and answered: {instead}"),
         };
@@ -395,7 +446,7 @@ impl Guard {
         fence: Option<&crate::seatbelt::Fence>,
         strict_approve: bool,
     ) -> Result<()> {
-        let sandboxed = self.sandboxed();
+        let host_unfenced = !self.sandbox;
         self.judge_launch(
             policy,
             agent,
@@ -405,13 +456,15 @@ impl Guard {
             cwd,
             fence,
             strict_approve,
-            sandboxed,
+            host_unfenced,
         )
         .await
     }
 
-    /// Like `authorize_launch_with_oversight`, for a launch the broker already prepared: it is
-    /// judged as fenced exactly when it carries a fence, whatever the Sandbox switch says now.
+    /// Like `authorize_launch_with_oversight`, for a launch the broker already prepared: if the
+    /// host has no fence, or the operator kept Sandbox ON yet the launch has no fence, judge it as
+    /// host-unfenced; if the operator explicitly switched Sandbox OFF on a fence-capable host,
+    /// keep standard danger-detector review without prompting on every routine command.
     #[allow(clippy::too_many_arguments)]
     pub async fn authorize_prepared_launch(
         &self,
@@ -424,7 +477,7 @@ impl Guard {
         fence: Option<&crate::seatbelt::Fence>,
         strict_approve: bool,
     ) -> Result<()> {
-        let sandboxed = self.sandbox && fence.is_some();
+        let host_unfenced = !self.sandbox || (self.sandbox_switch.load(Ordering::SeqCst) && fence.is_none());
         self.judge_launch(
             policy,
             agent,
@@ -434,7 +487,7 @@ impl Guard {
             cwd,
             fence,
             strict_approve,
-            sandboxed,
+            host_unfenced,
         )
         .await
     }
@@ -450,7 +503,7 @@ impl Guard {
         cwd: Option<&Path>,
         fence: Option<&crate::seatbelt::Fence>,
         strict_approve: bool,
-        sandboxed: bool,
+        host_unfenced: bool,
     ) -> Result<()> {
         if let Some(mut checkpoint) = crate::approval_checkpoint::current() {
             let launch = serde_json::json!({"command":command,"workspace":workspace,"cwd":cwd,"scope":fence.map(|f| format!("{:?}|{:?}", f.writable, f.protected))});
@@ -471,16 +524,24 @@ impl Guard {
                         .remove("resume_request");
                     crate::approval_checkpoint::update(current);
                 }
-                return if result.status == InputRequestStatus::Submitted
-                    && result.values.as_ref().and_then(|v| v["decision"].as_str()) == Some("allow")
+                return match result
+                    .values
+                    .as_ref()
+                    .and_then(|v| v["decision"].as_str())
+                    .filter(|_| result.status == InputRequestStatus::Submitted)
                 {
-                    Ok(())
-                } else {
-                    Err(AppError::Refused {
+                    Some("allow") => Ok(()),
+                    Some("allow_session") => {
+                        if let Some(chat) = chat {
+                            self.record_session_grant(&chat.conversation_id, "approve_oversight");
+                        }
+                        Ok(())
+                    }
+                    _ => Err(AppError::Refused {
                         kind: RefusalKind::Invalid,
                         code: APPROVAL_REJECTED,
                         message: "The user did not allow this command. It did not run.".into(),
-                    })
+                    }),
                 };
             }
             checkpoint["launch"] = launch;
@@ -491,16 +552,21 @@ impl Guard {
             GuardPolicy::Standard => None,
             GuardPolicy::AutoReview { task } => task,
         };
-        let flagged = dangerous(command);
+        let worktree_fenced = crate::tools::bash::current_tool_execution_context()
+            .is_some_and(|ctx| ctx.workspace_fenced);
+        let scope = workspace.map(|workspace| WorkspaceScope {
+            workspace,
+            cwd: cwd.unwrap_or(workspace),
+            worktree_fenced,
+        });
+        let flagged = dangerous_in_scope(command, scope);
         // The server judges the command a background process runs when it starts (ADR 0060).
-        let quick = if sandboxed {
-            plain(command)
-        } else {
+        let quick = if host_unfenced {
             plain_without_contents(command)
+        } else {
+            plain(command)
         };
-        if (flagged.is_none() && (quick || (sandboxed && !strict_approve && safe_rushdino_cli(command))))
-            || background_process_control(command)
-        {
+        if (flagged.is_none() && quick) || background_process_control(command) {
             return Ok(());
         }
         if strict_approve {
@@ -524,14 +590,15 @@ impl Guard {
                     &format!("{command}\n\nWorking directory: {approval_cwd}"),
                     reason,
                     "command",
+                    flagged.unwrap_or("approve_oversight"),
                 )
                 .await;
         }
-        let reason = if sandboxed && matches!(policy, GuardPolicy::AutoReview { .. }) {
+        let reason = if !host_unfenced && matches!(policy, GuardPolicy::AutoReview { .. }) {
             flagged.or_else(|| {
                 has_shell_substitution(command).then_some("uses shell command substitution")
             })
-        } else if sandboxed {
+        } else if !host_unfenced {
             match self.jev_risk(command, flagged, cwd.or(workspace)).await {
                 Some(risk) if risk >= bar(flagged) => Some(flagged.unwrap_or(JEV_REASON)),
                 Some(_) => None,
@@ -586,6 +653,11 @@ impl Guard {
                     }),
                 },
                 ReviewOutcome::Failed(failure) => return Err(review_failure(failure)),
+            }
+        }
+        if let Some(chat) = chat {
+            if self.has_session_grant(&chat.conversation_id, reason) {
+                return Ok(());
             }
         }
         let Some(chat) = chat else {
@@ -654,7 +726,11 @@ impl Guard {
                             max: None,
                             min_length: None,
                             max_length: None,
-                            options: vec![option("Allow", "allow"), option("Deny", "deny")],
+                            options: vec![
+                                option("Allow", "allow"),
+                                option("Allow for this session", "allow_session"),
+                                option("Deny", "deny"),
+                            ],
                             section: None,
                             visible_when: None,
                         }],
@@ -672,6 +748,10 @@ impl Guard {
         };
         let message = match decision.as_deref() {
             Some("allow") => return Ok(()),
+            Some("allow_session") => {
+                self.record_session_grant(&chat.conversation_id, reason);
+                return Ok(());
+            }
             Some("deny") | None => "The user did not allow this command. It did not run. Tell the user they declined this attempt; do not bypass or retry under the same authorization. A later explicit operator grant for the resolved action requires a new normal approval check.".to_owned(),
             Some(instead) => format!("The user did not allow this command and answered: {instead}"),
         };

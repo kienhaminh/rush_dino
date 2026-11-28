@@ -116,6 +116,7 @@ impl WaitRunInput {
 #[derive(Clone, Copy)]
 pub enum WaitExecution {
     Shell,
+    #[cfg_attr(not(test), allow(dead_code))]
     ShellFree,
 }
 
@@ -341,7 +342,7 @@ pub async fn wait(
     {
         match runtime.get_run(&input.id).await {
             Ok(snapshot) if !snapshot.state.is_terminal() => return Err(AppError::Validation(
-                "a temp-capable shell cannot block on another run; use one literal `rushdino run wait --id <id>` tool call, not a shell wrapper or polling loop".into(),
+                "a temp-capable shell cannot block on another run".into(),
             )),
             Err(error) => return observation_error(error),
             _ => {}

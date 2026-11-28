@@ -257,7 +257,7 @@ async fn a_dangerous_command_asks_in_mains_chat_and_obeys_the_answer() {
         description.contains("it deletes files recursively"),
         "{description}"
     );
-    assert_eq!(options(first), ["allow", "deny"]);
+    assert_eq!(options(first), ["allow", "allow_session", "deny"]);
     assert!(
         spec(&cards[3])["description"]
             .as_str()

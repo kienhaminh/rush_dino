@@ -343,7 +343,9 @@ impl crate::engine::AgentEngine {
             .processes
             .stop_conversation(id, crate::background_processes::reason::RESET)
             .await;
-        self.runtime.caller_tokens().revoke_conversation(id);
+        if let Some(guard) = self.tool_registry.guard() {
+            guard.clear_session_grants(id);
+        }
         let cleared = self.runtime.delete_session_runs(id).await?;
         self.pending_assistant_runs.clear(&cleared).await;
         Ok(())

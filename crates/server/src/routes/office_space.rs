@@ -16,7 +16,6 @@ use rushdino_common::{
 };
 
 use crate::office_pages::{self, NewPage, Page, PagePatch, Writer};
-use crate::routes::RequestCaller;
 use crate::state::AppState;
 
 const OFFICE_SPACE_ID: &str = "office";
@@ -43,23 +42,13 @@ pub async fn list_pages(State(state): State<AppState>) -> Result<Json<Value>> {
     Ok(Json(json!({ "items": items })))
 }
 
-/// A request with a caller token writes as that bot; the operator's has none.
-fn writer(caller: &Option<rushdino_agent::caller::Caller>) -> Writer<'_> {
-    match caller {
-        Some(caller) => Writer::Bot(&caller.actor),
-        None => Writer::Operator,
-    }
-}
-
 pub async fn create_page(
     State(state): State<AppState>,
-    caller: RequestCaller,
     Json(payload): Json<NewPage>,
 ) -> Result<Json<Page>> {
     require_office_enabled(&state)?;
-    let caller = caller.caller();
     Ok(Json(
-        office_pages::create(state.pool().as_ref(), payload, writer(&caller)).await?,
+        office_pages::create(state.pool().as_ref(), payload, Writer::Operator).await?,
     ))
 }
 
@@ -74,13 +63,11 @@ pub async fn get_page(
 pub async fn update_page(
     AxumPath(id): AxumPath<String>,
     State(state): State<AppState>,
-    caller: RequestCaller,
     Json(payload): Json<PagePatch>,
 ) -> Result<Json<Page>> {
     require_office_enabled(&state)?;
-    let caller = caller.caller();
     Ok(Json(
-        office_pages::update(state.pool().as_ref(), &id, payload, writer(&caller)).await?,
+        office_pages::update(state.pool().as_ref(), &id, payload, Writer::Operator).await?,
     ))
 }
 

@@ -1,5 +1,4 @@
-//! Commands that run on the server as the calling agent: `rushdino session search`
-//! and `memory search`. From an agent's shell they run as that agent; otherwise as trusted Main.
+//! Operator search CLI (`rushdino session search` and `memory search`).
 use clap::Subcommand;
 use colored::Colorize;
 use serde_json::json;
@@ -32,7 +31,7 @@ pub async fn memory(args: MemoryArgs) -> Result<()> {
         MemoryAction::Search { query, limit, json } => {
             let data = client()?
                 .post(
-                    "/api/agent-tools/memory",
+                    "/api/search/memory",
                     json!({"args": {"query": query, "maxResults": limit}}),
                 )
                 .await?;
@@ -49,7 +48,7 @@ pub async fn memory(args: MemoryArgs) -> Result<()> {
 pub async fn history(query: String, limit: u32, json: bool) -> Result<()> {
     let data = client()?
         .post(
-            "/api/agent-tools/history",
+            "/api/search/history",
             json!({"args": {"action": "search", "query": query, "limit": limit.min(30)}}),
         )
         .await?;

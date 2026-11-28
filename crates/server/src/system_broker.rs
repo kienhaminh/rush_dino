@@ -15,27 +15,16 @@ use crate::local_cli::LocalCliProbe;
 pub struct LocalSystemBroker {
     input_request_gate: Arc<InputRequestGate>,
     runtime: Arc<AgentRuntime>,
-    api_host: String,
-    api_port: u16,
-    commands: Option<Arc<crate::commands::CommandService>>,
     local_clis: LocalCliProbe,
     antigravity_active: tokio::sync::Mutex<()>,
     codex_images: Option<Arc<crate::codex_image_service::CodexImageService>>,
 }
 
 impl LocalSystemBroker {
-    pub fn new(
-        input_request_gate: Arc<InputRequestGate>,
-        runtime: Arc<AgentRuntime>,
-        api_host: String,
-        api_port: u16,
-    ) -> Self {
+    pub fn new(input_request_gate: Arc<InputRequestGate>, runtime: Arc<AgentRuntime>) -> Self {
         Self {
             input_request_gate,
             runtime,
-            api_host,
-            api_port,
-            commands: None,
             local_clis: LocalCliProbe::from_config(&Default::default()),
             codex_images: None,
             antigravity_active: tokio::sync::Mutex::new(()),
@@ -55,11 +44,6 @@ impl LocalSystemBroker {
         self.codex_images = Some(Arc::new(
             crate::codex_image_service::CodexImageService::new(config_path, credentials_path),
         ));
-        self
-    }
-
-    pub(crate) fn with_commands(mut self, commands: Arc<crate::commands::CommandService>) -> Self {
-        self.commands = Some(commands);
         self
     }
 }
@@ -82,31 +66,6 @@ impl SystemBroker for LocalSystemBroker {
                 .await;
         }
         Ok(())
-    }
-    async fn execute_cli(&self, request: &ShellExecRequest) -> Result<Option<ShellExecResult>> {
-        let Some(commands) = &self.commands else {
-            return Ok(None);
-        };
-        let Some(caller) = request.caller.as_ref() else {
-            return Ok(None);
-        };
-        if caller.run != request.run_id || request.host_cwd.is_some() {
-            return Ok(None);
-        }
-        let Some(result) = commands
-            .invoke_management_cli(caller, &request.command, request.timeout_secs)
-            .await?
-        else {
-            return Ok(None);
-        };
-        Ok(Some(ShellExecResult {
-            exit_status: result.exit_code().to_string(),
-            stdout: serde_json::to_string(&result)
-                .map_err(|error| AppError::Agent(error.to_string()))?,
-            stderr: String::new(),
-            cwd: request.workspace.clone(),
-            source_tag: rushdino_security::guardrail::types::SourceTag::LocalFile,
-        }))
     }
 
     async fn prepare_shell(&self, request: &ShellExecRequest) -> Result<ShellLaunch> {
@@ -165,43 +124,18 @@ impl SystemBroker for LocalSystemBroker {
             cwd,
             fence,
             env: Vec::new(),
-            caller_token: None,
         })
     }
 
     async fn activate_shell(
         &self,
-        request: &ShellExecRequest,
-        mut launch: ShellLaunch,
+        _request: &ShellExecRequest,
+        launch: ShellLaunch,
     ) -> Result<ShellLaunch> {
-        if launch.caller_token.is_some() || !launch.env.is_empty() {
+        if !launch.env.is_empty() {
             return Err(AppError::Validation(
                 "shell launch already activated".into(),
             ));
-        }
-        launch.caller_token = request.caller.clone().map(|caller| {
-            self.runtime.caller_tokens().issue(
-                caller,
-                std::time::Duration::from_secs(
-                    if rushdino_agent::approval_checkpoint::current().is_some() {
-                        365 * 24 * 3600
-                    } else {
-                        request.timeout_secs
-                    },
-                ),
-            )
-        });
-        if let Some(token) = &launch.caller_token {
-            launch.env.push((
-                rushdino_agent::caller_tokens::CALLER_TOKEN_ENV.to_owned(),
-                token.secret().to_owned(),
-            ));
-            launch
-                .env
-                .push(("RUSHDINO_HOST".to_owned(), self.api_host.clone()));
-            launch
-                .env
-                .push(("RUSHDINO_PORT".to_owned(), self.api_port.to_string()));
         }
         Ok(launch)
     }
@@ -264,7 +198,7 @@ impl SystemBroker for LocalSystemBroker {
         if output.status == "timed out" {
             return Err(AppError::Agent("shell_exec timed out".to_owned()));
         }
-        let mut stderr = redact(&launch, &output.stderr);
+        let mut stderr = output.stderr;
         if launch.fence.is_some()
             && output.status != "exit status: 0"
             && refused_by_sandbox(&stderr)
@@ -273,7 +207,7 @@ impl SystemBroker for LocalSystemBroker {
         }
         Ok(ShellExecResult {
             exit_status: output.status,
-            stdout: redact(&launch, &output.stdout),
+            stdout: output.stdout,
             stderr,
             cwd,
             source_tag: rushdino_security::guardrail::types::SourceTag::LocalFile,
@@ -282,12 +216,6 @@ impl SystemBroker for LocalSystemBroker {
 
     async fn resume_shell(&self, id: &str) -> Result<ShellExecResult> {
         let pool = self.runtime.database_pool();
-        let digest =
-            sqlx::query_scalar::<_, Vec<u8>>("SELECT token_digest FROM durable_shells WHERE id=?")
-                .bind(id)
-                .fetch_one(&*pool)
-                .await?;
-        let _lease = self.runtime.caller_tokens().hold_restored(&digest);
         rushdino_agent::durable_shell::DurableShellStore::wait(pool, id).await
     }
 
@@ -378,14 +306,6 @@ async fn ask(
     }
 
     Ok(result)
-}
-
-/// A command's output with its caller token, and anything shaped like one, hidden (ADR 0061).
-fn redact(launch: &ShellLaunch, text: &str) -> String {
-    match &launch.caller_token {
-        Some(token) => token.redact(text),
-        None => rushdino_agent::caller_tokens::redact(text),
-    }
 }
 
 fn resolve_cwd(requested: Option<&Path>, workspace: &Path) -> Result<PathBuf> {

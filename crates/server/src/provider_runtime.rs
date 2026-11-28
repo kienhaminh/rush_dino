@@ -3,7 +3,9 @@ use std::{
     sync::{atomic::Ordering, Arc},
 };
 
-use rushdino_agent::{engine_deps::EngineBuildInput, AgentConfig, AgentEngine};
+use rushdino_agent::{
+    engine_deps::EngineBuildInput, tool_registry::Tool, AgentConfig, AgentEngine,
+};
 use rushdino_common::jev::JevClient;
 use rushdino_common::{
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
@@ -155,6 +157,20 @@ pub async fn refresh_runtime_from_disk(
                     ..AgentConfig::default()
                 }
             };
+            let extra_tools: Vec<Arc<dyn Tool>> = vec![
+                Arc::new(crate::agent_backend_tools::SpaceOpsTool::new(
+                    pool.clone(),
+                    runtime.agent_runtime(),
+                    runtime.spaces().cloned(),
+                    config.data_dir.clone(),
+                )),
+                Arc::new(crate::agent_backend_tools::CapabilitiesTool::new(
+                    runtime.config_path().to_path_buf(),
+                    runtime.credentials_path().to_path_buf(),
+                    Some(resolved.profile_id.clone()),
+                    Some(resolved.provider_kind.clone()),
+                )),
+            ];
             let mut engine_inner = AgentEngine::new(
                 EngineBuildInput {
                     provider,
@@ -175,6 +191,7 @@ pub async fn refresh_runtime_from_disk(
                     capabilities: config.capabilities.clone(),
                     background: Some(Arc::new(runtime.background_choices())),
                     background_processes: runtime.background_processes().clone(),
+                    extra_tools,
                 },
                 provider_kind_label(&resolved.provider_kind).to_owned(),
                 auth_method,

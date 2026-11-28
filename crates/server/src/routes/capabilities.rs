@@ -71,21 +71,29 @@ pub struct LocalCliSummary {
 pub async fn get_capabilities(
     State(state): State<AppState>,
 ) -> Result<Json<SystemCapabilitiesResponse>> {
-    let config = AppConfig::load_from_path(&state.config_path)?;
-    let credentials = CredentialsConfig::load_from_path(&state.credentials_path)?;
     let runtime = state.runtime_status();
+    build_capabilities_response(
+        &state.config_path,
+        &state.credentials_path,
+        runtime.effective_profile_id.as_deref(),
+        runtime.effective_provider_kind.as_ref(),
+    )
+    .map(Json)
+}
+
+pub(crate) fn build_capabilities_response(
+    config_path: &std::path::Path,
+    credentials_path: &std::path::Path,
+    effective_profile_id: Option<&str>,
+    effective_provider_kind: Option<&Provider>,
+) -> Result<SystemCapabilitiesResponse> {
+    let config = AppConfig::load_from_path(config_path)?;
+    let credentials = CredentialsConfig::load_from_path(credentials_path)?;
     let probe = LocalCliProbe::from_config(&config.local_clis);
 
     let providers = available_profiles(&config, &credentials)
         .into_iter()
-        .map(|profile| {
-            summarize_provider(
-                &config,
-                &credentials,
-                &profile,
-                runtime.effective_profile_id.as_deref(),
-            )
-        })
+        .map(|profile| summarize_provider(&config, &credentials, &profile, effective_profile_id))
         .collect();
 
     let local_clis = probe
@@ -99,13 +107,11 @@ pub async fn get_capabilities(
         })
         .collect();
 
-    Ok(Json(SystemCapabilitiesResponse {
+    Ok(SystemCapabilitiesResponse {
         generated_at: Utc::now().to_rfc3339(),
-        active_provider: runtime
-            .effective_provider_kind
-            .as_ref()
+        active_provider: effective_provider_kind
             .map(|kind| provider_kind_label(kind).to_owned()),
-        effective_profile_id: runtime.effective_profile_id,
+        effective_profile_id: effective_profile_id.map(str::to_owned),
         layers: CapabilityLayersSummary {
             layer_a: CapabilityLayerInfo {
                 id: "layer_a_llm_provider",
@@ -124,7 +130,7 @@ pub async fn get_capabilities(
         },
         providers,
         local_clis,
-    }))
+    })
 }
 
 fn summarize_provider(

@@ -635,18 +635,7 @@ impl InboxDispatcher {
             .oversight_override
             .as_deref()
             .and_then(OversightLevel::parse);
-        let effective_oversight = match (baseline_oversight, requested_oversight) {
-            (Some(base), Some(req)) => {
-                if req.is_stricter_or_equal(base) {
-                    Some(req)
-                } else {
-                    Some(base)
-                }
-            }
-            (Some(base), None) => Some(base),
-            (None, Some(req)) => Some(req),
-            (None, None) => None,
-        };
+        let effective_oversight = OversightLevel::effective(baseline_oversight, requested_oversight);
         let extra_proof = message
             .expected_proof
             .as_deref()

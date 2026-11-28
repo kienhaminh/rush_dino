@@ -169,8 +169,8 @@ async fn an_agents_tier_decides_the_model_of_its_turns() {
 
     let before = mock.bodies("inbox").len();
     api.post(
-        "/api/agent-tools/inbox",
-        json!({"args": {"action": "send", "to": "mailer", "content": "hello"}}),
+        "/api/agents/mailer/assign",
+        json!({"message": "hello"}),
     )
     .await;
     let inbox = mock.wait_for("inbox", before + 1).await[before].clone();
@@ -272,26 +272,22 @@ async fn queued_assignment_uses_the_originating_main_profile() {
     tokio::time::timeout(Duration::from_secs(30), barrier.wait_for_request())
         .await
         .expect("Main reaches provider");
-    let token = support::caller_token(
-        &state,
-        rushdino_agent::caller::Caller {
-            actor: "main".into(),
-            conversation: Some("desktop".into()),
-            run: Some(run_id),
-            turn: rushdino_agent::caller::Turn::Main,
+    let marker = "origin profile assignment";
+    let engine = state.engine().expect("engine");
+    let assigned = rushdino_agent::tools::bash::with_tool_execution_context(
+        rushdino_agent::tools::bash::ToolExecutionContext {
+            actor_id: "main".into(),
+            conversation_id: Some("desktop".into()),
+            run_id: Some(run_id),
             ..Default::default()
         },
-    );
-    let marker = "origin profile assignment";
-    let (status, assigned) = api
-        .call_as(
-            token.secret(),
-            reqwest::Method::POST,
-            "/api/agents/profile-worker/assign",
-            json!({"message": marker}),
-        )
-        .await;
-    assert!(status.is_success(), "{assigned}");
+        engine.assign_work_to_agent(rushdino_agent::AssignWorkInput {
+            agent_id: "profile-worker".into(),
+            message: marker.into(),
+        }),
+    )
+    .await
+    .expect("assign work");
     barrier.release();
     let inbox = support::eventually(
         || async {
@@ -323,7 +319,7 @@ async fn queued_assignment_uses_the_originating_main_profile() {
     assert_eq!(trace.1.as_deref(), Some("gpt-6-astra"));
     let profile: Option<String> =
         sqlx::query_scalar("SELECT assignment_profile_id FROM agent_messages WHERE id=?")
-            .bind(assigned["assignmentId"].as_str().unwrap())
+            .bind(&assigned.assignment_id)
             .fetch_one(state.pool().as_ref())
             .await
             .unwrap();

@@ -112,6 +112,12 @@ async fn main_turns_send_the_basic_tools_and_point_at_the_cli() {
         "read",
         "write",
         "request_user_input",
+        "team_tasks",
+        "memory",
+        "background_process",
+        "generate_image",
+        "space",
+        "capabilities",
     ] {
         assert!(
             names.iter().any(|name| name == basic),
@@ -125,7 +131,10 @@ async fn main_turns_send_the_basic_tools_and_point_at_the_cli() {
         );
     }
     let system = system_text(&request);
-    assert!(system.contains("`rushdino` in `bash`"), "{system}");
+    assert!(
+        system.contains("team_tasks") && system.contains("operator-only"),
+        "{system}"
+    );
     assert!(!system.contains("Use tool_search"), "{system}");
 
     // Memory loads passively: only a recall hint, right before the user's message.
@@ -145,7 +154,7 @@ async fn main_turns_send_the_basic_tools_and_point_at_the_cli() {
         .find(|message| text(message).contains("## Recall hint"))
         .unwrap_or_else(|| panic!("no recall hint: {request}"));
     assert!(text(hint).contains("MEMORY.md"), "{hint}");
-    assert!(text(hint).contains("rushdino memory search"), "{hint}");
+    assert!(text(hint).contains("`memory` tool"), "{hint}");
     let hint_at = messages.iter().position(|message| message == hint).unwrap();
     assert!(
         hint_at + 3 >= messages.len(),

@@ -88,27 +88,37 @@ fn build_tooling_section(tools: &[ToolDefinition]) -> Vec<String> {
     }) {
         lines.push(format!("- {}: {}", tool.name, tool.description));
     }
-    if tools.iter().any(|tool| tool.name == "bash") {
-        lines.push(RUSHDINO_CLI.to_owned());
+    if tools.iter().any(|tool| tool.name == "team_tasks") {
+        lines.push(TEAM_TASKS_GUIDE.to_owned());
     }
-    if tools.iter().any(|tool| tool.name == "bash")
-        && tools
-            .iter()
-            .any(|tool| tool.name == "edit" || tool.name == "write")
-    {
+    if tools.iter().any(|tool| tool.name == "background_process") {
         lines.push(BACKGROUND_PROCESSES.to_owned());
     }
-    if tools.iter().any(|tool| tool.name == "message_agent") {
-        lines.push("Before messaging another bot or updating peer rules, load `team-coordination`.".to_owned());
+    if tools.iter().any(|tool| tool.name == "space") {
+        lines.push("Read or update enabled Spaces with `space` (`action: \"list\"` first to discover Space ids and schemas).".to_owned());
     }
+    if tools.iter().any(|tool| tool.name == "capabilities") {
+        lines.push("Inspect installed local CLIs and provider readiness with `capabilities`.".to_owned());
+    }
+    if tools.iter().any(|tool| tool.name == "memory") {
+        lines.push("Search distilled memory, archived conversations, and inbox messages with `memory`.".to_owned());
+    }
+    if tools.iter().any(|tool| tool.name == "generate_image") {
+        lines.push("Generate or edit images directly with `generate_image`.".to_owned());
+    }
+    if tools.iter().any(|tool| tool.name == "message_agent") {
+        lines.push("Before messaging another bot or coordinating on `/board`, load `team-coordination`.".to_owned());
+    }
+    lines.push(OPERATOR_ADMIN_NOTE.to_owned());
     lines.push(String::new());
     lines
 }
 
-const RUSHDINO_CLI: &str = "Manage RushDino via `rushdino` in `bash` (`rushdino catalog list --json` for commands, `rushdino inspect --list` or `rushdino inspect <alias|/api/...>` to read RushDino metrics, traces, logs, system status, team activity, dreams, profiles, and other read-only endpoints, `rushdino image generate` with `timeoutSeconds >= 200`); `accepted` is pending and `unknown` needs reconciliation.";
+const TEAM_TASKS_GUIDE: &str = "Manage shared Kanban tasks and inspect peer bots via `team_tasks` (`list`, `get`, `create`, `update`, `delete`, `dispatch`, `list_agents`, `get_agent`), and collaborate directly with peers via `message_agent`.";
 
-/// Long-running commands (ADR 0060).
-const BACKGROUND_PROCESSES: &str = "Run long-lived servers or watchers with `rushdino process start --name <name> -- <command>`, never `&` or `nohup`, and stop them when done.";
+const BACKGROUND_PROCESSES: &str = "Run long-lived servers or watchers with `background_process` (`start`, `list`, `status`, `logs`, `wait`, `stop`), never `&` or `nohup`, and stop them when done.";
+
+const OPERATOR_ADMIN_NOTE: &str = "Creating/editing/deleting bots, installing/removing skills, and editing host config or credentials are operator-only actions in the RushDino app (agents never authenticate to HTTP APIs or invoke `rushdino` admin subcommands).";
 
 fn build_agents_section(agents: &[AgentEntry]) -> Vec<String> {
     if agents.is_empty() {

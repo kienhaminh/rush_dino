@@ -239,13 +239,13 @@ mod tests {
         );
         assert!(untracked_avatar.exists());
 
-        let skill_path = home.path().join("skills").join("agent-cli/SKILL.md");
+        let skill_path = home.path().join("skills").join("team-coordination/SKILL.md");
         assert_eq!(
             std::fs::read_to_string(&skill_path).unwrap(),
-            include_str!("skills/agent-cli/SKILL.md")
+            include_str!("skills/team-coordination/SKILL.md")
         );
 
-        let customized = "---\nname: agent-cli\ndescription: local\n---\ncustom";
+        let customized = "---\nname: team-coordination\ndescription: local\n---\ncustom";
         std::fs::write(&skill_path, customized).unwrap();
         ensure_bundled_core_skills(home.path()).unwrap();
         assert_eq!(std::fs::read_to_string(skill_path).unwrap(), customized);

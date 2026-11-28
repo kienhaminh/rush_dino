@@ -45,14 +45,24 @@ impl PatternRegistry {
                     .into(),
                 pattern_type: SecretType::PrivateKey,
             },
-            // OpenAI API keys
+            // OpenAI / Anthropic API keys (includes sk-ant-*, sk-proj-*, sk-*)
             PatternEntry {
-                regex: r"sk-[A-Za-z0-9]{20,}".into(),
+                regex: r"sk-[A-Za-z0-9_-]{20,}".into(),
                 pattern_type: SecretType::ApiKey,
             },
-            // GitHub tokens (classic PATs: ghp_ + 36 chars, fine token: github_pat_*)
+            // GitHub tokens (classic PATs: ghp_*, fine-grained: github_pat_*)
             PatternEntry {
-                regex: r"ghp_[A-Za-z0-9]{34,}".into(),
+                regex: r"(?:ghp_[A-Za-z0-9]{34,}|github_pat_[A-Za-z0-9_]{22,})".into(),
+                pattern_type: SecretType::ApiKey,
+            },
+            // Google / Gemini API keys
+            PatternEntry {
+                regex: r"AIza[0-9A-Za-z_-]{35}".into(),
+                pattern_type: SecretType::ApiKey,
+            },
+            // Telegram BotFather tokens (<bot_id>:<secret>)
+            PatternEntry {
+                regex: r"\b\d{8,10}:[A-Za-z0-9_-]{35}\b".into(),
                 pattern_type: SecretType::ApiKey,
             },
             // RushDino caller tokens (ADR 0061)

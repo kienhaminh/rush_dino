@@ -1,4 +1,3 @@
-pub mod agent_access;
 mod compaction;
 mod credentials;
 mod load;

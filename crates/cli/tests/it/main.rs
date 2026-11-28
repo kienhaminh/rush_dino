@@ -4,7 +4,6 @@
 #[path = "../support/mod.rs"]
 mod support;
 
-mod agent_cli_skill;
 mod automatic_updates;
 mod background_processes;
 mod cli_routes;

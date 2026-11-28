@@ -1,17 +1,15 @@
 ---
 name: team-coordination
-description: Coordinates peer bots through actor messaging and self-declared rules. Use before messaging another bot, delegating peer work, or creating/updating bots and rules.
+description: Coordinates peer bots through actor messaging, shared Kanban tasks, and self-declared rules. Use before messaging another bot or coordinating on the team board.
 metadata:
   category: system
   tags: bots, messaging, rules, coordination
-allowed-tools: bash message_agent
+allowed-tools: message_agent team_tasks
 ---
 
 # Peer bot coordination
 
-Dino (`main`) is the Primary Bot, and all bots in the workspace database operate as peers. Bots communicate via `message_agent` (Actor Messaging) and execute in isolated inbox sessions with their own self-declared `rules`, `owns` scope, and oversight level.
-
-RushDino itself is driven through the `rushdino` CLI in `bash`; read the result using each command's documented output format. Load `agent-cli` before starting or following a Run.
+Dino (`main`) is the Primary Bot, and all bots in the workspace database operate as peers. Bots communicate via `message_agent` (Actor Messaging) and coordinate work on the shared Kanban board via `team_tasks` directly in-process — never call `rushdino` over HTTP or `bash`.
 
 ## Choose how the work runs
 
@@ -19,11 +17,11 @@ RushDino itself is driven through the `rushdino` CLI in `bash`; read the result 
 | --- | --- |
 | Simple, answerable now | Do it yourself with your own tools. |
 | Specialist or multi-bot work | Call `message_agent` (`to`, `content`, `kind`, `expected_proof`, `boundaries`). Bots wake automatically and reply back. |
-| Quick enqueue via CLI | `rushdino agent assign <id> --message "<task>"`. |
+| Track or dispatch board tasks | Call `team_tasks` (`list`, `get`, `create`, `update`, `delete`, `dispatch`). |
 
 ## Pick a bot by rules and contract
 
-If the target bot is already listed in `## Peer Bots` or named by the user, call `message_agent` directly — do not run `bash` first. Only if you need to check newly created bots not yet in `## Peer Bots`, run `rushdino agent list --json` as a single plain command (never pipe it into `python3`/`node` or chain extra shell commands with `;`, which triggers shell approval). Call `rushdino agent get <id> --json` only when you specifically need a bot's full contract. Match the request to a bot's `owns` scope, self-declared `rules`, `oversight` level, and capabilities. A fresh database starts with Dino alone.
+If the target bot is already listed in `## Peer Bots` or named by the user, call `message_agent` directly. If you need to inspect active bots or inspect a bot's full `owns` scope, `rules`, or `oversight` level, call `team_tasks` with `action: "list_agents"` or `action: "get_agent"`. A fresh database starts with Dino alone.
 
 For each `message_agent` call:
 - **Choose `kind`**: `request` (default, new work), `handoff` (peer handoff to another bot), `question` (blocking clarification), `deliverable` (final artifact/reply), `review_request`, or `blocker`.
@@ -36,8 +34,7 @@ For each `message_agent` call:
 
 When a bot finishes an inbox turn, its reply is posted back and wakes the requester (or Dino on the originating chat) automatically. Do not duplicate replies with an extra `message_agent` acknowledgment. Check `expected_proof`, reconcile overlaps and disagreements, and give the user one synthesized answer.
 
-## Creating or updating bots, rules & board tasks
+## Board tasks and operator-only administration
 
-- **Shared Board (`/board`)**: Dino and peer bots track and coordinate multi-step work on the shared Kanban board via `rushdino task` (`list`, `create`, `update`, `dispatch`, `delete`; see `rushdino task --help`). Keep card statuses (`backlog`, `in_progress`, `review`, `blocked`, `done`) current so peers and the operator have one source of truth.
-- Bots are stored in the SQLite `bots` table. Any active bot may create or update peer bots and their rules with `rushdino agent create` (see `rushdino agent --help` and the `agent-generator` skill).
-- Deleting a bot (`rushdino agent delete <id>`), host Security level, and credentials remain restricted.
+- **Shared Board (`/board`)**: Dino and peer bots track and coordinate multi-step work on the shared Kanban board via `team_tasks` (`list`, `get`, `create`, `update`, `dispatch`, `delete`). Keep card statuses (`backlog`, `in_progress`, `review`, `blocked`, `done`) current so peers and the operator have one source of truth.
+- Creating, updating, or deleting bots, installing/removing skills, editing host Security settings, and managing credentials are **operator-only** actions in the RushDino app. Ask the operator if a new peer bot or skill needs to be added.

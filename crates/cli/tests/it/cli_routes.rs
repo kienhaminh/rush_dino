@@ -156,8 +156,8 @@ fn every_cli_api_call_names_a_registered_route() {
         "/api/sessions/*/runs",
         "/api/background-processes/*/logs",
         "/api/commands/v1/invoke",
-        "/api/agent-tools/memory",
-        "/api/agent-tools/history",
+        "/api/search/memory",
+        "/api/search/history",
         "/api/agents/main",
     ] {
         assert!(
@@ -180,7 +180,7 @@ fn every_cli_api_call_names_a_registered_route() {
         match served {
             Some(route) => evidence.push(json!({
                 "at": call.at, "method": call.method, "path": call.path,
-                "route": route.path, "access": format!("{:?}", route.access),
+                "route": route.path,
             })),
             None => missing.push(format!(
                 "{} {} {} (registered methods: {:?})",

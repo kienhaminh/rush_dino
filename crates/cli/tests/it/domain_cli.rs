@@ -47,16 +47,8 @@ async fn rushdino(home: &Path, args: &[&str], stdin: Option<&str>) -> Call {
 }
 
 fn run(home: &Path, args: &[String], stdin: Option<String>) -> Call {
-    run_as(home, args, stdin, None)
-}
-
-/// Runs the CLI as an agent's shell would, with the caller token the server issued it.
-fn run_as(home: &Path, args: &[String], stdin: Option<String>, token: Option<&str>) -> Call {
     let mut command = Command::new(env!("CARGO_BIN_EXE_rushdino"));
-    command.env_remove(rushdino_agent::caller_tokens::CALLER_TOKEN_ENV);
-    if let Some(token) = token {
-        command.env(rushdino_agent::caller_tokens::CALLER_TOKEN_ENV, token);
-    }
+    command.env_remove("RUSHDINO_CALLER_TOKEN");
     let mut child = command
         .env("RUSHDINO_HOME", home)
         .args(args)
@@ -124,7 +116,7 @@ async fn domain_commands_drive_skills_config_and_runs() {
             .await
             .expect("open db"),
     );
-    let (app, state) = rushdino_server::build_app_with_state(
+    let (app, _state) = rushdino_server::build_app_with_state(
         Arc::new(config),
         Arc::new(credentials),
         home.join("config.toml"),
@@ -246,60 +238,13 @@ async fn domain_commands_drive_skills_config_and_runs() {
         "read, bash",
         "--json"
     ]);
-    // The tokens the server issues an agent's `bash` command (ADR 0061).
-    let issue = |caller: rushdino_agent::caller::Caller| {
-        state
-            .runtime
-            .caller_tokens()
-            .issue(caller, std::time::Duration::from_secs(600))
-    };
-    let sender = |depth: u8| rushdino_agent::caller::Caller {
-        actor: "sender".to_owned(),
-        conversation: Some("desktop".to_owned()),
-        depth,
-        ..Default::default()
-    };
     // `agent get` reads SQLite `bots` for both peer bots and `main`.
     let got_probe = call!(&["agent", "get", "probe", "--json"]).json();
     assert_eq!(got_probe["id"], "probe", "{got_probe}");
     assert_eq!(got_probe["description"], "probe", "{got_probe}");
     let got_main = call!(&["agent", "get", "main", "--json"]).json();
     assert_eq!(got_main["id"], "main", "{got_main}");
-    // From a teammate's shell, `agent handoff` sends through the agent route (ADR 0045).
-    let sender_token = issue(sender(0));
-    let caller = sender_token.secret().to_owned();
-    let handoff = [
-        "agent",
-        "handoff",
-        "--from",
-        "sender",
-        "--to",
-        "probe",
-        "--message",
-        "Rows are clean.",
-        "--json",
-    ]
-    .map(str::to_owned);
-    let home_path = home.to_path_buf();
-    let sent =
-        tokio::task::spawn_blocking(move || run_as(&home_path, &handoff, None, Some(&caller)))
-            .await
-            .expect("run rushdino");
-    assert_eq!(sent.code, 0, "{}", sent.stderr);
-    assert!(sent.stdout.contains("probe"), "{}", sent.stdout);
-    let pool = rushdino_common::db::init_pool(&home.join("data.db"))
-        .await
-        .expect("open pool");
-    let (from, to, content): (String, String, String) =
-        sqlx::query_as("SELECT from_agent, to_agent, content FROM agent_messages WHERE to_agent = 'probe'")
-            .fetch_one(&pool)
-            .await
-            .expect("sent message");
-    assert_eq!(
-        (from.as_str(), to.as_str(), content.as_str()),
-        ("sender", "probe", "Rows are clean.")
-    );
-    pool.close().await;
+
     let deleted = call!(&["agent", "delete", "probe", "--json"]).json();
     assert_eq!(deleted["deleted"], true, "{deleted}");
     let deleted_sender = call!(&["agent", "delete", "sender", "--json"]).json();
@@ -311,16 +256,6 @@ async fn domain_commands_drive_skills_config_and_runs() {
             .is_some_and(|items| items.iter().any(|agent| agent["id"] == "probe")),
         "{agents}"
     );
-    // An agent's CLI call is narrowed to what its role may do (ADR 0053): only Main starts a Run.
-    let teammate = sender_token.secret().to_owned();
-    let home_path = home.to_path_buf();
-    let refused = tokio::task::spawn_blocking(move || {
-        let args = ["run", "start", "--message", "Hello"].map(str::to_owned);
-        run_as(&home_path, &args, None, Some(&teammate))
-    })
-    .await
-    .expect("run rushdino");
-    assert_ne!(refused.code, 0, "{} {}", refused.stdout, refused.stderr);
 
     let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("domain_cli.json");
     std::fs::write(&path, serde_json::to_string_pretty(&transcript).unwrap())

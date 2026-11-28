@@ -19,23 +19,14 @@ fn respond(result: CommandResult) -> Response {
     (status, Json(result)).into_response()
 }
 
-/// The authenticated operator, or the agent its caller token stands in for (ADR 0061).
-async fn caller(
+/// The authenticated operator.
+fn caller(
     state: &AppState,
     principal: &Option<Extension<AuthenticatedOperator>>,
-    agent: &crate::routes::RequestCaller,
 ) -> Result<Caller, CommandError> {
     match principal {
-        Some(Extension(actual)) if state.operator.principal().id == actual.id => {}
-        _ => return Err(unauthenticated()),
-    }
-    match agent.caller() {
-        Some(agent) => state
-            .commands
-            .agent_principal(&agent)
-            .await
-            .map_err(|error| CommandError::invalid(error.to_string())),
-        None => Ok(Caller::Operator),
+        Some(Extension(actual)) if state.operator.principal().id == actual.id => Ok(Caller::Operator),
+        _ => Err(unauthenticated()),
     }
 }
 
@@ -83,10 +74,9 @@ async fn invoke_get(
 pub async fn list(
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedOperator>>,
-    agent: crate::routes::RequestCaller,
     Query(query): Query<HashMap<String, String>>,
 ) -> Response {
-    match caller(&state, &principal, &agent).await {
+    match caller(&state, &principal) {
         Ok(caller) => invoke_get(&state, caller, "catalog.list", query, Map::new()).await,
         Err(error) => rejected(error),
     }
@@ -96,11 +86,10 @@ pub async fn list(
 pub async fn describe(
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedOperator>>,
-    agent: crate::routes::RequestCaller,
     Path(command_id): Path<String>,
     Query(query): Query<HashMap<String, String>>,
 ) -> Response {
-    let caller = match caller(&state, &principal, &agent).await {
+    let caller = match caller(&state, &principal) {
         Ok(caller) => caller,
         Err(error) => return rejected(error),
     };
@@ -122,10 +111,9 @@ fn rejected(error: CommandError) -> Response {
 pub async fn invoke(
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedOperator>>,
-    agent: crate::routes::RequestCaller,
     body: Bytes,
 ) -> Response {
-    let caller = match caller(&state, &principal, &agent).await {
+    let caller = match caller(&state, &principal) {
         Ok(caller) => caller,
         Err(error) => return rejected(error),
     };

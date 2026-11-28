@@ -118,7 +118,7 @@ export function SecuritySettings({ config }: { config: Config }) {
           <p className="settings-row-description">
             {sandbox
               ? "Agent shell commands can write only in their workspace, the temp folders and package caches. Tools that start their own sandbox, such as Codex, cannot run."
-              : "Agent shell commands run without the write fence, Build and Research sessions included. Standard asks and Auto Review reviews every command that is not plainly read-only; Full Access runs them."}
+              : "Agent shell commands run without the write fence, Build and Research sessions included. Standard asks and Auto Review reviews dangerous commands (while routine workspace commands run); Full Access skips command checks."}
           </p>
         </div>
         <Switch

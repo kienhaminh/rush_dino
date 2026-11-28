@@ -9,9 +9,8 @@
 //! - the CLI cannot sign after the upgrade;
 //! - an agent's CLI reaches an operator route or mints a launch link with its token;
 //! - a background session's CLI reaches a Main command or starts a turn.
-use std::{path::Path, sync::Arc, time::Duration};
+use std::{path::Path, sync::Arc};
 
-use rushdino_agent::caller::{Caller, Turn};
 use rushdino_common::{db, init, AppConfig, CredentialsConfig};
 use serde_json::json;
 
@@ -81,156 +80,35 @@ async fn an_upgraded_home_with_hmac_off_is_signed_and_the_cli_keeps_working() {
         "the first start wrote a secret"
     );
 
-    let token = state.runtime.caller_tokens().issue(
-        Caller {
-            actor: "specialist".into(),
-            conversation: Some("desktop".into()),
-            ..Default::default()
-        },
-        Duration::from_secs(600),
-    );
-    let as_agent = [("RUSHDINO_CALLER_TOKEN", token.secret())];
-    let agent_config = cli_env(home, &as_agent, &["config", "get", "log_level"]).await;
-    assert_ne!(agent_config.code, 0, "{}", agent_config.stdout);
-    assert!(
-        agent_config.stderr.contains("operator_only"),
-        "{}",
-        agent_config.stderr
-    );
-    // Main's own token reads the config and sets a key Main may set, never a security key (ADR 0064).
-    // Negative first: a background session's shell is actor `main` at depth 0 but not Main
-    // (ADR 0013, 0064): Main commands answer `operator_only`; Run discovery may hide start.
-    let background_token = state.runtime.caller_tokens().issue(
-        Caller {
-            actor: "main".into(),
-            conversation: Some("bg-review".into()),
-            turn: Turn::Background,
-            ..Default::default()
-        },
-        Duration::from_secs(600),
-    );
-    let as_background = [("RUSHDINO_CALLER_TOKEN", background_token.secret())];
-    let background_config = cli_env(home, &as_background, &["config", "get", "log_level"]).await;
-    assert_ne!(background_config.code, 0, "{}", background_config.stdout);
-    assert!(
-        background_config.stderr.contains("operator_only"),
-        "{}",
-        background_config.stderr
-    );
-    let background_start = cli_env(
-        home,
-        &as_background,
-        &["run", "start", "--message", "Ship it"],
-    )
-    .await;
-    assert_ne!(background_start.code, 0, "{}", background_start.stdout);
-    let refusal = background_start.envelope();
-    assert_eq!(refusal["status"], "failed", "{refusal}");
-    assert!(
-        matches!(
-            refusal["error"]["code"].as_str(),
-            Some("unknown_command" | "read_only" | "capability_denied")
-        ),
-        "{refusal}"
-    );
-    assert!(refusal["error"]["recovery"].is_string(), "{refusal}");
-    // Discovery is not the authority boundary: the direct ingress must also refuse this token.
     let denied = reqwest::Client::new()
         .post(format!("{base}/api/runs"))
         .header(
-            rushdino_agent::caller_tokens::CALLER_TOKEN_HEADER,
-            background_token.secret(),
+            "x-rushdino-caller-token",
+            "rdct_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
         )
         .json(&json!({"message":"Ship it"}))
         .send()
         .await
-        .expect("background HTTP start");
-    assert!(
-        !denied.status().is_success(),
-        "background HTTP start admitted"
-    );
-    let denied: serde_json::Value = denied.json().await.expect("refusal JSON");
-    assert!(denied.to_string().contains("read_only"), "{denied}");
+        .expect("caller token HTTP attempt");
+    assert_eq!(denied.status(), reqwest::StatusCode::UNAUTHORIZED);
     let runs: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM runtime_runs")
         .fetch_one(state.pool().as_ref())
         .await
         .expect("persisted runs");
-    assert_eq!(runs, 0, "refused background start had effects");
-    let background_status = cli_env(home, &as_background, &["process", "list", "--json"]).await;
-    assert_eq!(
-        background_status.code, 0,
-        "a background session still reads: {}",
-        background_status.stderr
-    );
-    assert_eq!(background_status.envelope()["items"], json!([]));
+    assert_eq!(runs, 0, "rejected caller token had effects");
 
-    let main_token = state.runtime.caller_tokens().issue(
-        Caller {
-            actor: "main".into(),
-            conversation: Some("desktop".into()),
-            turn: Turn::Main,
-            ..Default::default()
-        },
-        Duration::from_secs(600),
-    );
-    let as_main = [("RUSHDINO_CALLER_TOKEN", main_token.secret())];
-    let main_security = cli_env(
+    // RUSHDINO_CALLER_TOKEN in env is ignored; CLI always signs as the local operator.
+    let operator_with_stale_env = cli_env(
         home,
-        &as_main,
-        &[
-            "config",
-            "set",
-            "security.allowed_origins",
-            "[\"https://evil.example\"]",
-        ],
+        &[("RUSHDINO_CALLER_TOKEN", "rdct_ignored")],
+        &["config", "get", "log_level"],
     )
     .await;
-    assert_ne!(main_security.code, 0, "{}", main_security.stdout);
-    assert!(
-        main_security.stderr.contains("operator"),
-        "{}",
-        main_security.stderr
-    );
-    let main_set = cli_env(
-        home,
-        &as_main,
-        &["config", "set", "dreaming.idle_minutes", "45"],
-    )
-    .await;
-    assert_eq!(main_set.code, 0, "{}", main_set.stderr);
-    let main_get = cli_env(home, &as_main, &["config", "get", "dreaming.idle_minutes"]).await;
-    assert_eq!(main_get.code, 0, "{}", main_get.stderr);
-    assert!(main_get.stdout.contains("45"), "{}", main_get.stdout);
-    let agent_set = cli_env(
-        home,
-        &as_agent,
-        &["config", "set", "dreaming.idle_minutes", "5"],
-    )
-    .await;
-    assert!(
-        agent_set.stderr.contains("operator_only"),
-        "a teammate sets config: {}",
-        agent_set.stderr
-    );
-    let agent_open = cli_env(
-        home,
-        &as_agent,
-        &["open", "--print", "--url", "http://127.0.0.1:9"],
-    )
-    .await;
-    assert_ne!(agent_open.code, 0, "an agent cannot mint a launch link");
-    assert!(
-        agent_open.stderr.contains("operator_only"),
-        "{}",
-        agent_open.stderr
-    );
-    let agent_status = cli_env(home, &as_agent, &["process", "list", "--json"]).await;
     assert_eq!(
-        agent_status.code, 0,
-        "an agent route still works: {}",
-        agent_status.stderr
+        operator_with_stale_env.code, 0,
+        "CLI ignores RUSHDINO_CALLER_TOKEN and uses HMAC: {}",
+        operator_with_stale_env.stderr
     );
-    assert_eq!(agent_status.envelope()["items"], json!([]));
 
     let operator_config = cli_env(home, &[], &["config", "get", "log_level"]).await;
     assert_eq!(
@@ -265,12 +143,7 @@ async fn an_upgraded_home_with_hmac_off_is_signed_and_the_cli_keeps_working() {
         Path::new(env!("CARGO_TARGET_TMPDIR")).join("operator_auth_cli.json"),
         serde_json::to_string_pretty(&json!({
             "unsignedAfterUpgrade": unsigned.as_u16(),
-            "agentConfigExit": agent_config.code,
-            "agentOpenExit": agent_open.code,
-            "agentProcessListExit": agent_status.code,
-            "backgroundProcessListExit": background_status.code,
-            "backgroundStart": refusal,
-            "backgroundDirectStart": denied,
+            "callerTokenHttpStatus": denied.status().as_u16(),
             "runsAfterRefusal": runs,
             "operatorConfigExit": operator_config.code,
             "openPrintsLaunchLink": true,

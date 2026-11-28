@@ -162,11 +162,6 @@ impl RuntimeState {
         &self.background_processes
     }
 
-    /// The caller tokens agents' shells and background processes hold (ADR 0061).
-    pub fn caller_tokens(&self) -> &Arc<rushdino_agent::caller_tokens::CallerTokens> {
-        self.runtime.caller_tokens()
-    }
-
     pub(crate) fn system_broker(&self) -> SharedSystemBroker {
         self.system_broker.clone()
     }

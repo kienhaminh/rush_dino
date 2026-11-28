@@ -218,7 +218,7 @@ impl Default for ToolRegistry {
 }
 
 /// The built-in tools Main runs with.
-pub const MAIN_TOOLS: [&str; 14] = [
+pub const MAIN_TOOLS: [&str; 20] = [
     "bash",
     "read",
     "write",
@@ -233,6 +233,12 @@ pub const MAIN_TOOLS: [&str; 14] = [
     "skill_load",
     "message_agent",
     "message",
+    "team_tasks",
+    "memory",
+    "background_process",
+    "generate_image",
+    "space",
+    "capabilities",
 ];
 
 /// Tools always available to non-Main teammates unless `__no_tools__` is configured.
@@ -242,6 +248,12 @@ pub const AGENT_BASE_TOOLS: &[&str] = &[
     "skill_search",
     "skill_load",
     "message_agent",
+    "team_tasks",
+    "memory",
+    "background_process",
+    "generate_image",
+    "space",
+    "capabilities",
 ];
 
 /// Parse a teammate's comma-separated `tools` field.
@@ -256,9 +268,8 @@ pub fn parse_tool_list(tools: &Option<String>) -> Vec<String> {
         .collect()
 }
 
-/// The built-in tools a teammate or specialist may hold; everything else
-/// goes through the `rushdino` CLI from `bash`.
-pub const TEAM_TOOLS: [&str; 11] = [
+/// The built-in tools a teammate or specialist may hold.
+pub const TEAM_TOOLS: [&str; 17] = [
     "bash",
     "read",
     "write",
@@ -270,6 +281,12 @@ pub const TEAM_TOOLS: [&str; 11] = [
     "skill_search",
     "skill_load",
     "message_agent",
+    "team_tasks",
+    "memory",
+    "background_process",
+    "generate_image",
+    "space",
+    "capabilities",
 ];
 
 pub struct SessionToolContext {

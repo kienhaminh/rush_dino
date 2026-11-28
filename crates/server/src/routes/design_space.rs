@@ -256,15 +256,63 @@ fn checked_folder(state: &AppState, file: &DesignFile) -> Result<PathBuf> {
     )
 }
 
-pub async fn list_files(State(state): State<AppState>) -> Result<Json<Value>> {
-    require_design_enabled(&state)?;
+pub(crate) async fn list_files_rows(pool: &sqlx::SqlitePool) -> Result<Vec<DesignFile>> {
     let rows = sqlx::query(
         "SELECT id, name, path, conversation_id, mission_id, created_at, updated_at \
          FROM design_files ORDER BY updated_at DESC, id ASC",
     )
-    .fetch_all(state.pool().as_ref())
+    .fetch_all(pool)
     .await?;
-    let items: Vec<DesignFile> = rows.iter().map(map_file).collect();
+    Ok(rows.iter().map(map_file).collect())
+}
+
+pub(crate) async fn get_file_detail(
+    pool: &sqlx::SqlitePool,
+    data_dir: &Path,
+    id: &str,
+) -> Result<Value> {
+    let file = load_file(pool, id).await?;
+    let (pages, error) = match crate::build_project_source::validate_folder(
+        &file.path,
+        data_dir,
+        dirs::home_dir().as_deref(),
+    ) {
+        Ok(folder) => (list_pages(&folder), None),
+        Err(err) => (Vec::new(), Some(err.to_string())),
+    };
+    Ok(json!({
+        "file": file,
+        "pages": pages,
+        "folderError": error,
+    }))
+}
+
+pub(crate) async fn get_frame_detail(
+    pool: &sqlx::SqlitePool,
+    data_dir: &Path,
+    id: &str,
+    frame_path: &str,
+) -> Result<Value> {
+    let file = load_file(pool, id).await?;
+    let folder = crate::build_project_source::validate_folder(
+        &file.path,
+        data_dir,
+        dirs::home_dir().as_deref(),
+    )?;
+    let (frame, full) = find_frame(&folder, frame_path.trim())?;
+    if frame.bytes > MAX_FRAME_BYTES {
+        return Err(AppError::Validation(format!(
+            "frame `{}` is over 2 MB and is not drawn",
+            frame.path
+        )));
+    }
+    let content = read_frame_text(&folder, &full, &frame.path)?;
+    Ok(json!({ "frame": frame, "content": content }))
+}
+
+pub async fn list_files(State(state): State<AppState>) -> Result<Json<Value>> {
+    require_design_enabled(&state)?;
+    let items = list_files_rows(state.pool().as_ref()).await?;
     Ok(Json(json!({ "items": items })))
 }
 
@@ -369,16 +417,9 @@ pub async fn get_file(
     State(state): State<AppState>,
 ) -> Result<Json<Value>> {
     require_design_enabled(&state)?;
-    let file = load_file(state.pool().as_ref(), &id).await?;
-    let (pages, error) = match checked_folder(&state, &file) {
-        Ok(folder) => (list_pages(&folder), None),
-        Err(err) => (Vec::new(), Some(err.to_string())),
-    };
-    Ok(Json(json!({
-        "file": file,
-        "pages": pages,
-        "folderError": error,
-    })))
+    Ok(Json(
+        get_file_detail(state.pool().as_ref(), &state.config().data_dir, &id).await?,
+    ))
 }
 
 pub async fn get_frame(
@@ -387,17 +428,15 @@ pub async fn get_frame(
     State(state): State<AppState>,
 ) -> Result<Json<Value>> {
     require_design_enabled(&state)?;
-    let file = load_file(state.pool().as_ref(), &id).await?;
-    let folder = checked_folder(&state, &file)?;
-    let (frame, full) = find_frame(&folder, query.path.trim())?;
-    if frame.bytes > MAX_FRAME_BYTES {
-        return Err(AppError::Validation(format!(
-            "frame `{}` is over 2 MB and is not drawn",
-            frame.path
-        )));
-    }
-    let content = read_frame_text(&folder, &full, &frame.path)?;
-    Ok(Json(json!({ "frame": frame, "content": content })))
+    Ok(Json(
+        get_frame_detail(
+            state.pool().as_ref(),
+            &state.config().data_dir,
+            &id,
+            &query.path,
+        )
+        .await?,
+    ))
 }
 
 #[cfg(unix)]

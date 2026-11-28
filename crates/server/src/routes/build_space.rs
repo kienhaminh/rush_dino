@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::process::Command;
+use std::sync::Arc;
 
 use axum::{
     extract::{Path as AxumPath, Query, State},
@@ -314,7 +315,7 @@ async fn prepare_session_worktree(
     .map_err(|error| AppError::Agent(format!("worktree setup failed: {error}")))?
 }
 
-async fn load_repos_with_meta(
+pub(crate) async fn load_repos_with_meta(
     pool: &sqlx::SqlitePool,
     repo_id: Option<&str>,
 ) -> Result<Vec<BuildRepo>> {
@@ -414,10 +415,10 @@ async fn project_name_map(pool: &sqlx::SqlitePool) -> Result<HashMap<String, Str
         .collect())
 }
 
-async fn active_runs_map(state: &AppState) -> HashMap<String, (String, String)> {
-    let Ok(runs) = state
-        .runtime
-        .agent_runtime()
+async fn active_runs_map_from(
+    runtime: &rushdino_agent::AgentRuntime,
+) -> HashMap<String, (String, String)> {
+    let Ok(runs) = runtime
         .list_runs(RunListFilter {
             limit: 100,
             ..Default::default()
@@ -526,22 +527,28 @@ async fn start_build_run(
     Ok(serde_json::to_value(run).unwrap_or(json!({ "id": data.run.id })))
 }
 
-async fn load_session_row(state: &AppState, id: &str) -> Result<BuildSession> {
+pub(crate) async fn load_session_by_id(
+    pool: &Arc<sqlx::SqlitePool>,
+    runtime: &rushdino_agent::AgentRuntime,
+    id: &str,
+) -> Result<BuildSession> {
     let row = sqlx::query(
         "SELECT id, title, repo_id, repo_path, base_branch, branch_name, conversation_id, \
          mission_id, status, summary, created_at, updated_at, worktree_path, pinned_at \
          FROM build_sessions WHERE id = ?1",
     )
     .bind(id)
-    .fetch_optional(state.pool().as_ref())
+    .fetch_optional(pool.as_ref())
     .await?
     .ok_or_else(|| AppError::NotFound(format!("unknown build session: {id}")))?;
-    let tasks = BotTaskStore::new(state.pool())
-        .list(None, None, None)
-        .await?;
-    let runs = active_runs_map(state).await;
-    let names = project_name_map(state.pool().as_ref()).await?;
+    let tasks = BotTaskStore::new(pool.clone()).list(None, None, None).await?;
+    let runs = active_runs_map_from(runtime).await;
+    let names = project_name_map(pool.as_ref()).await?;
     map_session(row, &tasks, &runs, &names)
+}
+
+async fn load_session_row(state: &AppState, id: &str) -> Result<BuildSession> {
+    load_session_by_id(&state.pool(), state.runtime.agent_runtime().as_ref(), id).await
 }
 
 pub async fn list_repos(State(state): State<AppState>) -> Result<Json<Value>> {
@@ -722,14 +729,13 @@ pub async fn delete_repo(
     Ok(Json(json!({ "deleted": true, "id": id })))
 }
 
-pub async fn list_sessions(
-    State(state): State<AppState>,
-    Query(query): Query<ListSessionsQuery>,
-) -> Result<Json<Value>> {
-    require_build_enabled(&state)?;
-    let status_filter = query
-        .status
-        .as_deref()
+pub(crate) async fn list_sessions_rows(
+    pool: &Arc<sqlx::SqlitePool>,
+    runtime: &rushdino_agent::AgentRuntime,
+    status_raw: Option<&str>,
+    repo_id: Option<&str>,
+) -> Result<Vec<BuildSession>> {
+    let status_filter = status_raw
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(BuildSessionStatus::parse)
@@ -742,18 +748,29 @@ pub async fn list_sessions(
          ORDER BY updated_at DESC, id ASC",
     )
     .bind(status_filter.map(|s| s.as_str()))
-    .bind(query.repo_id.as_deref().filter(|s| !s.trim().is_empty()))
-    .fetch_all(state.pool().as_ref())
+    .bind(repo_id.filter(|s| !s.trim().is_empty()))
+    .fetch_all(pool.as_ref())
     .await?;
-    let tasks = BotTaskStore::new(state.pool())
-        .list(None, None, None)
-        .await?;
-    let runs = active_runs_map(&state).await;
-    let names = project_name_map(state.pool().as_ref()).await?;
-    let items: Vec<BuildSession> = rows
-        .into_iter()
+    let tasks = BotTaskStore::new(pool.clone()).list(None, None, None).await?;
+    let runs = active_runs_map_from(runtime).await;
+    let names = project_name_map(pool.as_ref()).await?;
+    rows.into_iter()
         .map(|row| map_session(row, &tasks, &runs, &names))
-        .collect::<Result<Vec<_>>>()?;
+        .collect::<Result<Vec<_>>>()
+}
+
+pub async fn list_sessions(
+    State(state): State<AppState>,
+    Query(query): Query<ListSessionsQuery>,
+) -> Result<Json<Value>> {
+    require_build_enabled(&state)?;
+    let items = list_sessions_rows(
+        &state.pool(),
+        state.runtime.agent_runtime().as_ref(),
+        query.status.as_deref(),
+        query.repo_id.as_deref(),
+    )
+    .await?;
     Ok(Json(json!({ "items": items })))
 }
 
@@ -878,35 +895,45 @@ pub async fn create_session(
     Ok(Json(session))
 }
 
-pub async fn get_session(
-    AxumPath(id): AxumPath<String>,
-    State(state): State<AppState>,
-) -> Result<Json<Value>> {
-    require_build_enabled(&state)?;
-    let session = load_session_row(&state, &id).await?;
+pub(crate) async fn get_session_detail(
+    pool: &Arc<sqlx::SqlitePool>,
+    runtime: &rushdino_agent::AgentRuntime,
+    id: &str,
+) -> Result<Value> {
+    let session = load_session_by_id(pool, runtime, id).await?;
     let project = match session.repo_id.as_deref() {
-        Some(rid) => load_repos_with_meta(state.pool().as_ref(), Some(rid))
+        Some(rid) => load_repos_with_meta(pool.as_ref(), Some(rid))
             .await?
             .into_iter()
             .next(),
         None => None,
     };
     let tag = format!("build:{}", session.id);
-    let tasks: Vec<BotTask> = BotTaskStore::new(state.pool())
+    let tasks: Vec<BotTask> = BotTaskStore::new(pool.clone())
         .list(None, None, None)
         .await?
         .into_iter()
         .filter(|task| task.labels.iter().any(|l| l == &tag))
         .collect();
-    let team_messages: Vec<AgentMessage> = AgentMessageStore::new(state.pool())
+    let team_messages: Vec<AgentMessage> = AgentMessageStore::new(pool.clone())
         .list_for_chat_or_mission(&session.conversation_id, &session.mission_id, 100)
         .await?;
-    Ok(Json(json!({
+    Ok(json!({
         "session": session,
         "project": project,
         "tasks": tasks,
         "teamMessages": team_messages,
-    })))
+    }))
+}
+
+pub async fn get_session(
+    AxumPath(id): AxumPath<String>,
+    State(state): State<AppState>,
+) -> Result<Json<Value>> {
+    require_build_enabled(&state)?;
+    Ok(Json(
+        get_session_detail(&state.pool(), state.runtime.agent_runtime().as_ref(), &id).await?,
+    ))
 }
 
 /// The session branch's changes, pull request, checks and reviews, read from git and `gh`.
@@ -1036,13 +1063,13 @@ pub async fn get_session_diff(
     ))
 }
 
-pub async fn update_session(
-    AxumPath(id): AxumPath<String>,
-    State(state): State<AppState>,
-    Json(payload): Json<UpdateSessionRequest>,
-) -> Result<Json<BuildSession>> {
-    require_build_enabled(&state)?;
-    let current = load_session_row(&state, &id).await?;
+pub(crate) async fn update_session_row(
+    pool: &Arc<sqlx::SqlitePool>,
+    runtime: &rushdino_agent::AgentRuntime,
+    id: &str,
+    payload: UpdateSessionRequest,
+) -> Result<BuildSession> {
+    let current = load_session_by_id(pool, runtime, id).await?;
     let next_title = payload
         .title
         .as_deref()
@@ -1068,10 +1095,27 @@ pub async fn update_session(
     .bind(next_status.as_str())
     .bind(&next_summary)
     .bind(&now)
-    .bind(&id)
-    .execute(state.pool().as_ref())
+    .bind(id)
+    .execute(pool.as_ref())
     .await?;
-    Ok(Json(load_session_row(&state, &id).await?))
+    load_session_by_id(pool, runtime, id).await
+}
+
+pub async fn update_session(
+    AxumPath(id): AxumPath<String>,
+    State(state): State<AppState>,
+    Json(payload): Json<UpdateSessionRequest>,
+) -> Result<Json<BuildSession>> {
+    require_build_enabled(&state)?;
+    Ok(Json(
+        update_session_row(
+            &state.pool(),
+            state.runtime.agent_runtime().as_ref(),
+            &id,
+            payload,
+        )
+        .await?,
+    ))
 }
 
 pub async fn send_session_message(
@@ -1135,8 +1179,8 @@ pub struct DeleteSessionQuery {
 
 /// The session's recorded worktree, checked against its project; `None` when it has none or the
 /// project or folder is gone (nothing left to clean up).
-async fn session_worktree(
-    state: &AppState,
+async fn session_worktree_in(
+    pool: &sqlx::SqlitePool,
     session_id: &str,
 ) -> Result<
     Option<(
@@ -1150,7 +1194,7 @@ async fn session_worktree(
          LEFT JOIN build_repos r ON r.id = s.repo_id WHERE s.id = ?1",
     )
     .bind(session_id)
-    .fetch_optional(state.pool().as_ref())
+    .fetch_optional(pool)
     .await?;
     let Some((Some(recorded), Some(project), branch)) = row else {
         return Ok(None);
@@ -1161,7 +1205,7 @@ async fn session_worktree(
     // A turn that may write, or once could write, the project's own `.git` could have set up git
     // config that runs a command when the server syncs or compares; until the operator reviews the
     // project, the server leaves such a working copy alone.
-    if rushdino_agent::mission_folders::untrusted(state.pool().as_ref(), &project)
+    if rushdino_agent::mission_folders::untrusted(pool, &project)
         .await?
         .is_some()
     {
@@ -1171,6 +1215,19 @@ async fn session_worktree(
         Ok(worktree) => Ok(Some((project, worktree, branch))),
         Err(_) => Ok(None),
     }
+}
+
+async fn session_worktree(
+    state: &AppState,
+    session_id: &str,
+) -> Result<
+    Option<(
+        std::path::PathBuf,
+        crate::build_worktrees::SessionWorktree,
+        Option<String>,
+    )>,
+> {
+    session_worktree_in(state.pool().as_ref(), session_id).await
 }
 
 pub async fn delete_session(
@@ -1231,25 +1288,54 @@ pub async fn delete_session(
     Ok(Json(json!({ "deleted": true, "id": id })))
 }
 
-/// Bytes a session's worktree takes on disk, measured now.
-pub async fn session_disk(
-    AxumPath(id): AxumPath<String>,
-    State(state): State<AppState>,
-) -> Result<Json<Value>> {
-    require_build_enabled(&state)?;
-    load_session_row(&state, &id).await?;
-    let worktree = session_worktree(&state, &id)
+pub(crate) async fn measure_session_disk(
+    pool: &Arc<sqlx::SqlitePool>,
+    runtime: &rushdino_agent::AgentRuntime,
+    id: &str,
+) -> Result<Value> {
+    load_session_by_id(pool, runtime, id).await?;
+    let worktree = session_worktree_in(pool.as_ref(), id)
         .await?
         .map(|(_, wt, _)| wt.path);
     let bytes = match worktree.clone() {
         Some(path) => measure(vec![path]).await?,
         None => 0,
     };
-    Ok(Json(json!({
+    Ok(json!({
         "sessionId": id,
         "worktreePath": worktree.map(|path| path.to_string_lossy().into_owned()),
         "bytes": bytes,
-    })))
+    }))
+}
+
+pub(crate) async fn measure_repo_disk(pool: &sqlx::SqlitePool, id: &str) -> Result<Value> {
+    load_repo_by_id(pool, id).await?;
+    let sessions: Vec<String> = sqlx::query_scalar(
+        "SELECT id FROM build_sessions WHERE repo_id = ?1 AND worktree_path IS NOT NULL",
+    )
+    .bind(id)
+    .fetch_all(pool)
+    .await?;
+    let mut paths = Vec::new();
+    for session in &sessions {
+        if let Some((_, worktree, _)) = session_worktree_in(pool, session).await? {
+            paths.push(worktree.path);
+        }
+    }
+    let worktrees = paths.len();
+    let bytes = measure(paths).await?;
+    Ok(json!({ "repoId": id, "worktrees": worktrees, "bytes": bytes }))
+}
+
+/// Bytes a session's worktree takes on disk, measured now.
+pub async fn session_disk(
+    AxumPath(id): AxumPath<String>,
+    State(state): State<AppState>,
+) -> Result<Json<Value>> {
+    require_build_enabled(&state)?;
+    Ok(Json(
+        measure_session_disk(&state.pool(), state.runtime.agent_runtime().as_ref(), &id).await?,
+    ))
 }
 
 /// The operator confirms they checked the project's `.git` after a session that worked in the
@@ -1277,24 +1363,7 @@ pub async fn repo_disk(
     State(state): State<AppState>,
 ) -> Result<Json<Value>> {
     require_build_enabled(&state)?;
-    load_repo_by_id(state.pool().as_ref(), &id).await?;
-    let sessions: Vec<String> = sqlx::query_scalar(
-        "SELECT id FROM build_sessions WHERE repo_id = ?1 AND worktree_path IS NOT NULL",
-    )
-    .bind(&id)
-    .fetch_all(state.pool().as_ref())
-    .await?;
-    let mut paths = Vec::new();
-    for session in &sessions {
-        if let Some((_, worktree, _)) = session_worktree(&state, session).await? {
-            paths.push(worktree.path);
-        }
-    }
-    let worktrees = paths.len();
-    let bytes = measure(paths).await?;
-    Ok(Json(
-        json!({ "repoId": id, "worktrees": worktrees, "bytes": bytes }),
-    ))
+    Ok(Json(measure_repo_disk(state.pool().as_ref(), &id).await?))
 }
 
 async fn measure(paths: Vec<std::path::PathBuf>) -> Result<u64> {

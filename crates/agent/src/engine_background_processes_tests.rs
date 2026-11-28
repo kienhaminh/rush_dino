@@ -18,7 +18,6 @@ impl SystemBroker for NoExecution {
             cwd: request.workspace.clone(),
             fence: None,
             env: vec![],
-            caller_token: None,
         })
     }
 

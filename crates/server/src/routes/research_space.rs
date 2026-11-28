@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::process::Command;
+use std::sync::Arc;
 
 use axum::{
     extract::{Path as AxumPath, Query, State},
@@ -351,7 +352,10 @@ fn validate_folder(state: &AppState, raw: &str) -> Result<std::path::PathBuf> {
     )
 }
 
-async fn load_projects(pool: &sqlx::SqlitePool, id: Option<&str>) -> Result<Vec<ResearchProject>> {
+pub(crate) async fn load_projects(
+    pool: &sqlx::SqlitePool,
+    id: Option<&str>,
+) -> Result<Vec<ResearchProject>> {
     let rows = sqlx::query(
         "SELECT p.id, p.name, p.path, p.default_branch, p.primary_metric, p.created_at, p.updated_at, \
          (SELECT COUNT(*) FROM research_experiments e WHERE e.project_id = p.id) AS experiment_count, \
@@ -389,11 +393,10 @@ async fn load_project(pool: &sqlx::SqlitePool, id: &str) -> Result<ResearchProje
         .ok_or_else(|| AppError::NotFound(format!("unknown research project: {id}")))
 }
 
-/// Active bot runs by conversation id: (run id, state).
-async fn active_runs_map(state: &AppState) -> HashMap<String, (String, String)> {
-    let Ok(runs) = state
-        .runtime
-        .agent_runtime()
+async fn active_runs_map_from(
+    runtime: &rushdino_agent::AgentRuntime,
+) -> HashMap<String, (String, String)> {
+    let Ok(runs) = runtime
         .list_runs(RunListFilter {
             limit: 100,
             ..Default::default()
@@ -450,37 +453,70 @@ fn map_experiment(
     }
 }
 
-async fn list_experiment_rows(
-    state: &AppState,
+pub(crate) async fn list_experiment_rows_from(
+    pool: &sqlx::SqlitePool,
+    runtime: &rushdino_agent::AgentRuntime,
     project_id: Option<&str>,
     status: Option<&str>,
 ) -> Result<Vec<ResearchExperiment>> {
+    let status = status
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| checked_status(s, EXPERIMENT_STATUSES, "experiment"))
+        .transpose()?;
     let rows = sqlx::query(&format!(
         "SELECT {EXPERIMENT_COLUMNS} FROM research_experiments e \
          WHERE (?1 IS NULL OR e.project_id = ?1) AND (?2 IS NULL OR e.status = ?2) \
          ORDER BY e.created_at ASC, e.id ASC"
     ))
-    .bind(project_id)
-    .bind(status)
-    .fetch_all(state.pool().as_ref())
+    .bind(project_id.filter(|s| !s.trim().is_empty()))
+    .bind(status.as_deref())
+    .fetch_all(pool)
     .await?;
-    let active = active_runs_map(state).await;
+    let active = active_runs_map_from(runtime).await;
     Ok(rows
         .into_iter()
         .map(|row| map_experiment(row, &active))
         .collect())
 }
 
-async fn load_experiment(state: &AppState, id: &str) -> Result<ResearchExperiment> {
+async fn list_experiment_rows(
+    state: &AppState,
+    project_id: Option<&str>,
+    status: Option<&str>,
+) -> Result<Vec<ResearchExperiment>> {
+    list_experiment_rows_from(
+        state.pool().as_ref(),
+        state.runtime.agent_runtime().as_ref(),
+        project_id,
+        status,
+    )
+    .await
+}
+
+async fn load_experiment_in(
+    pool: &sqlx::SqlitePool,
+    runtime: &rushdino_agent::AgentRuntime,
+    id: &str,
+) -> Result<ResearchExperiment> {
     let row = sqlx::query(&format!(
         "SELECT {EXPERIMENT_COLUMNS} FROM research_experiments e WHERE e.id = ?1"
     ))
     .bind(id)
-    .fetch_optional(state.pool().as_ref())
+    .fetch_optional(pool)
     .await?
     .ok_or_else(|| AppError::NotFound(format!("unknown research experiment: {id}")))?;
-    let active = active_runs_map(state).await;
+    let active = active_runs_map_from(runtime).await;
     Ok(map_experiment(row, &active))
+}
+
+async fn load_experiment(state: &AppState, id: &str) -> Result<ResearchExperiment> {
+    load_experiment_in(
+        state.pool().as_ref(),
+        state.runtime.agent_runtime().as_ref(),
+        id,
+    )
+    .await
 }
 
 fn map_run(row: sqlx::sqlite::SqliteRow) -> ResearchRun {
@@ -620,22 +656,36 @@ pub async fn create_project(
     Ok(Json(load_project(state.pool().as_ref(), &id).await?))
 }
 
+pub(crate) async fn get_project_detail(
+    pool: &sqlx::SqlitePool,
+    runtime: &rushdino_agent::AgentRuntime,
+    id: &str,
+) -> Result<Value> {
+    let project = load_project(pool, id).await?;
+    let experiments = list_experiment_rows_from(pool, runtime, Some(id), None).await?;
+    let runs = list_runs(pool, Some(id), None).await?;
+    let papers = list_papers(pool, Some(id), None).await?;
+    Ok(json!({
+        "project": project,
+        "experiments": experiments,
+        "runs": runs,
+        "papers": papers,
+    }))
+}
+
 pub async fn get_project(
     AxumPath(id): AxumPath<String>,
     State(state): State<AppState>,
 ) -> Result<Json<Value>> {
     require_research_enabled(&state)?;
-    let pool = state.pool();
-    let project = load_project(pool.as_ref(), &id).await?;
-    let experiments = list_experiment_rows(&state, Some(&id), None).await?;
-    let runs = list_runs(pool.as_ref(), Some(&id), None).await?;
-    let papers = list_papers(pool.as_ref(), Some(&id), None).await?;
-    Ok(Json(json!({
-        "project": project,
-        "experiments": experiments,
-        "runs": runs,
-        "papers": papers,
-    })))
+    Ok(Json(
+        get_project_detail(
+            state.pool().as_ref(),
+            state.runtime.agent_runtime().as_ref(),
+            &id,
+        )
+        .await?,
+    ))
 }
 
 pub async fn update_project(
@@ -786,40 +836,39 @@ pub async fn create_experiment(
     Ok(Json(load_experiment(&state, &id).await?))
 }
 
-pub async fn get_experiment(
-    AxumPath(id): AxumPath<String>,
-    State(state): State<AppState>,
-) -> Result<Json<Value>> {
-    require_research_enabled(&state)?;
-    let pool = state.pool();
-    let experiment = load_experiment(&state, &id).await?;
+pub(crate) async fn get_experiment_detail(
+    pool: &Arc<sqlx::SqlitePool>,
+    runtime: &rushdino_agent::AgentRuntime,
+    id: &str,
+) -> Result<Value> {
+    let experiment = load_experiment_in(pool.as_ref(), runtime, id).await?;
     let project = load_project(pool.as_ref(), &experiment.project_id).await?;
     let parent = match experiment.parent_id.as_deref() {
-        Some(parent_id) => Some(load_experiment(&state, parent_id).await?),
+        Some(parent_id) => Some(load_experiment_in(pool.as_ref(), runtime, parent_id).await?),
         None => None,
     };
-    let runs = list_runs(pool.as_ref(), None, Some(&id)).await?;
-    let papers = list_papers(pool.as_ref(), None, Some(&id)).await?;
-    let team_messages: Vec<AgentMessage> = AgentMessageStore::new(state.pool())
+    let runs = list_runs(pool.as_ref(), None, Some(id)).await?;
+    let papers = list_papers(pool.as_ref(), None, Some(id)).await?;
+    let team_messages: Vec<AgentMessage> = AgentMessageStore::new(pool.clone())
         .list_for_chat_or_mission(&experiment.conversation_id, &experiment.mission_id, 100)
         .await?;
-    Ok(Json(json!({
+    Ok(json!({
         "experiment": experiment,
         "project": project,
         "parent": parent,
         "runs": runs,
         "papers": papers,
         "teamMessages": team_messages,
-    })))
+    }))
 }
 
-pub async fn update_experiment(
-    AxumPath(id): AxumPath<String>,
-    State(state): State<AppState>,
-    Json(payload): Json<UpdateExperimentRequest>,
-) -> Result<Json<ResearchExperiment>> {
-    require_research_enabled(&state)?;
-    let current = load_experiment(&state, &id).await?;
+pub(crate) async fn update_experiment_row(
+    pool: &sqlx::SqlitePool,
+    runtime: &rushdino_agent::AgentRuntime,
+    id: &str,
+    payload: UpdateExperimentRequest,
+) -> Result<ResearchExperiment> {
+    let current = load_experiment_in(pool, runtime, id).await?;
     let title = match payload.title.as_deref() {
         Some(title) => short_label(title, "experiment title", 160)?,
         None => current.title,
@@ -841,10 +890,37 @@ pub async fn update_experiment(
     .bind(text(payload.command.as_deref(), current.command))
     .bind(text(payload.summary.as_deref(), current.summary))
     .bind(now_iso())
-    .bind(&id)
-    .execute(state.pool().as_ref())
+    .bind(id)
+    .execute(pool)
     .await?;
-    Ok(Json(load_experiment(&state, &id).await?))
+    load_experiment_in(pool, runtime, id).await
+}
+
+pub async fn get_experiment(
+    AxumPath(id): AxumPath<String>,
+    State(state): State<AppState>,
+) -> Result<Json<Value>> {
+    require_research_enabled(&state)?;
+    Ok(Json(
+        get_experiment_detail(&state.pool(), state.runtime.agent_runtime().as_ref(), &id).await?,
+    ))
+}
+
+pub async fn update_experiment(
+    AxumPath(id): AxumPath<String>,
+    State(state): State<AppState>,
+    Json(payload): Json<UpdateExperimentRequest>,
+) -> Result<Json<ResearchExperiment>> {
+    require_research_enabled(&state)?;
+    Ok(Json(
+        update_experiment_row(
+            state.pool().as_ref(),
+            state.runtime.agent_runtime().as_ref(),
+            &id,
+            payload,
+        )
+        .await?,
+    ))
 }
 
 pub async fn delete_experiment(
@@ -1132,13 +1208,13 @@ fn is_finished(status: &str) -> bool {
     !matches!(status, "queued" | "running")
 }
 
-pub async fn create_run(
-    AxumPath(id): AxumPath<String>,
-    State(state): State<AppState>,
-    Json(payload): Json<RunInput>,
-) -> Result<Json<ResearchRun>> {
-    require_research_enabled(&state)?;
-    let experiment = load_experiment(&state, &id).await?;
+pub(crate) async fn create_run_row(
+    pool: &sqlx::SqlitePool,
+    runtime: &rushdino_agent::AgentRuntime,
+    id: &str,
+    payload: RunInput,
+) -> Result<ResearchRun> {
+    let experiment = load_experiment_in(pool, runtime, id).await?;
     let label = match payload.label.as_deref() {
         Some(label) => short_label(label, "run label", 40)?,
         None => {
@@ -1147,7 +1223,7 @@ pub async fn create_run(
                  ON e.id = r.experiment_id WHERE e.project_id = ?1",
             )
             .bind(&experiment.project_id)
-            .fetch_one(state.pool().as_ref())
+            .fetch_one(pool)
             .await?;
             format!("r-{:04}", count + 1)
         }
@@ -1181,19 +1257,18 @@ pub async fn create_run(
     .bind(serde_json::to_string(&fields.series).unwrap_or_else(|_| "[]".into()))
     .bind(&now)
     .bind(is_finished(&fields.status).then_some(&now))
-    .execute(state.pool().as_ref())
+    .execute(pool)
     .await?;
-    touch_project(state.pool().as_ref(), &experiment.project_id).await?;
-    Ok(Json(load_run(state.pool().as_ref(), &run_id).await?))
+    touch_project(pool, &experiment.project_id).await?;
+    load_run(pool, &run_id).await
 }
 
-pub async fn update_run(
-    AxumPath(id): AxumPath<String>,
-    State(state): State<AppState>,
-    Json(payload): Json<RunInput>,
-) -> Result<Json<ResearchRun>> {
-    require_research_enabled(&state)?;
-    let current = load_run(state.pool().as_ref(), &id).await?;
+pub(crate) async fn update_run_row(
+    pool: &sqlx::SqlitePool,
+    id: &str,
+    payload: RunInput,
+) -> Result<ResearchRun> {
+    let current = load_run(pool, id).await?;
     let label = match payload.label.as_deref() {
         Some(label) => short_label(label, "run label", 40)?,
         None => current.label.clone(),
@@ -1229,21 +1304,19 @@ pub async fn update_run(
     .bind(serde_json::to_string(&fields.series).unwrap_or_else(|_| "[]".into()))
     .bind(&now)
     .bind(finished_at)
-    .bind(&id)
-    .execute(state.pool().as_ref())
+    .bind(id)
+    .execute(pool)
     .await?;
-    Ok(Json(load_run(state.pool().as_ref(), &id).await?))
+    load_run(pool, id).await
 }
 
-// ---- Papers ---------------------------------------------------------------------------------
-
-pub async fn create_paper(
-    AxumPath(project_id): AxumPath<String>,
-    State(state): State<AppState>,
-    Json(payload): Json<CreatePaperRequest>,
-) -> Result<Json<ResearchPaper>> {
-    require_research_enabled(&state)?;
-    let project = load_project(state.pool().as_ref(), &project_id).await?;
+pub(crate) async fn create_paper_row(
+    pool: &sqlx::SqlitePool,
+    runtime: &rushdino_agent::AgentRuntime,
+    project_id: &str,
+    payload: CreatePaperRequest,
+) -> Result<ResearchPaper> {
+    let project = load_project(pool, project_id).await?;
     let title = short_label(&payload.title, "paper title", 300)?;
     let source = match payload
         .source
@@ -1287,7 +1360,7 @@ pub async fn create_paper(
         .filter(|s| !s.is_empty())
     {
         Some(experiment_id) => {
-            let experiment = load_experiment(&state, experiment_id).await?;
+            let experiment = load_experiment_in(pool, runtime, experiment_id).await?;
             if experiment.project_id != project.id {
                 return Err(AppError::Validation(
                     "the experiment belongs to another project".into(),
@@ -1310,15 +1383,60 @@ pub async fn create_paper(
     .bind(&url)
     .bind(quote)
     .bind(now_iso())
-    .execute(state.pool().as_ref())
+    .execute(pool)
     .await?;
-    touch_project(state.pool().as_ref(), &project.id).await?;
+    touch_project(pool, &project.id).await?;
+    list_papers(pool, Some(&project.id), None)
+        .await?
+        .into_iter()
+        .find(|paper| paper.id == id)
+        .ok_or_else(|| AppError::NotFound(format!("unknown research paper: {id}")))
+}
+
+pub async fn create_run(
+    AxumPath(id): AxumPath<String>,
+    State(state): State<AppState>,
+    Json(payload): Json<RunInput>,
+) -> Result<Json<ResearchRun>> {
+    require_research_enabled(&state)?;
     Ok(Json(
-        list_papers(state.pool().as_ref(), Some(&project.id), None)
-            .await?
-            .into_iter()
-            .find(|paper| paper.id == id)
-            .ok_or_else(|| AppError::NotFound(format!("unknown research paper: {id}")))?,
+        create_run_row(
+            state.pool().as_ref(),
+            state.runtime.agent_runtime().as_ref(),
+            &id,
+            payload,
+        )
+        .await?,
+    ))
+}
+
+pub async fn update_run(
+    AxumPath(id): AxumPath<String>,
+    State(state): State<AppState>,
+    Json(payload): Json<RunInput>,
+) -> Result<Json<ResearchRun>> {
+    require_research_enabled(&state)?;
+    Ok(Json(
+        update_run_row(state.pool().as_ref(), &id, payload).await?,
+    ))
+}
+
+// ---- Papers ---------------------------------------------------------------------------------
+
+pub async fn create_paper(
+    AxumPath(project_id): AxumPath<String>,
+    State(state): State<AppState>,
+    Json(payload): Json<CreatePaperRequest>,
+) -> Result<Json<ResearchPaper>> {
+    require_research_enabled(&state)?;
+    Ok(Json(
+        create_paper_row(
+            state.pool().as_ref(),
+            state.runtime.agent_runtime().as_ref(),
+            &project_id,
+            payload,
+        )
+        .await?,
     ))
 }
 

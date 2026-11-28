@@ -35,17 +35,6 @@ pub enum AgentsAction {
         #[arg(long)]
         json: bool,
     },
-    /// Hand work from one teammate to another
-    Handoff {
-        #[arg(long)]
-        from: String,
-        #[arg(long)]
-        to: String,
-        #[arg(long)]
-        message: String,
-        #[arg(long)]
-        json: bool,
-    },
     /// Delete a teammate's definition
     Delete {
         id: String,
@@ -221,31 +210,6 @@ pub async fn run(args: AgentsArgs) -> Result<()> {
                     "✔".green(),
                     agent.bold(),
                     assignment.dimmed()
-                );
-            }
-        }
-        AgentsAction::Handoff {
-            from,
-            to,
-            message,
-            json,
-        } => {
-            let data = client
-                .post(
-                    &format!("/api/agents/{from}/handoff"),
-                    json!({ "to": to, "message": message }),
-                )
-                .await?;
-            if json {
-                println!("{}", serde_json::to_string(&data).unwrap_or_default());
-            } else {
-                let sender = data["from_agent"].as_str().unwrap_or(&from);
-                let receiver = data["to_agent"].as_str().unwrap_or(&to);
-                println!(
-                    "{} handoff {} → {}",
-                    "✔".green(),
-                    sender.bold(),
-                    receiver.bold()
                 );
             }
         }

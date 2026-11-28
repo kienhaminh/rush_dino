@@ -50,15 +50,25 @@ test("approval displays the complete action and handles decisions and retry", as
     expect(host.querySelector("img")).toBeNull();
     await act(async () => button("Allow").click());
     expect(answers).toEqual([{ decision: "allow" }]);
+    await act(async () => button("Allow for this session").click());
+    expect(answers).toEqual([
+      { decision: "allow" },
+      { decision: "allow_session" },
+    ]);
     await act(async () => button("Deny").click());
     expect(cancellations).toBe(1);
     await act(async () => render(true));
     expect(button("Allow").disabled).toBe(true);
+    expect(button("Allow for this session").disabled).toBe(true);
     expect(button("Deny").disabled).toBe(true);
     await act(async () => render(false, new Error("Could not save")));
     expect(host.textContent).toContain("Could not save");
     await act(async () => button("Allow").click());
-    expect(answers).toEqual([{ decision: "allow" }, { decision: "allow" }]);
+    expect(answers).toEqual([
+      { decision: "allow" },
+      { decision: "allow_session" },
+      { decision: "allow" },
+    ]);
   } finally {
     await act(async () => root.unmount());
     host.remove();
@@ -175,11 +185,17 @@ test("only approval allow sends the full displayed command", async () => {
     await act(async () => render(true));
     await click("Allow");
     expect(calls[0]).toEqual(["request", { decision: "allow" }, command]);
+    await click("Allow for this session");
+    expect(calls[1]).toEqual([
+      "request",
+      { decision: "allow_session" },
+      command,
+    ]);
     await click("Deny");
-    expect(calls[1]).toEqual(["request", undefined, undefined]);
+    expect(calls[2]).toEqual(["request", undefined, undefined]);
     await act(async () => render(false));
     await click("Submit");
-    expect(calls[2]).toEqual(["request", {}, undefined]);
+    expect(calls[3]).toEqual(["request", {}, undefined]);
   } finally {
     chatApi.answer = original;
     await act(async () => root.unmount());

@@ -283,7 +283,7 @@ fn bot_effort_and_profile_id_persist_update_clear_and_reject_invalid() {
 }
 
 #[tokio::test]
-async fn handoff_records_kind_and_blocks_self_and_loops() {
+async fn agent_caller_assign_propagates_mission_and_context() {
     let dir = temp_dir();
     let pool = std::sync::Arc::new(
         rushdino_common::test_db::file_pool(&dir.join("data.db"))
@@ -292,60 +292,50 @@ async fn handoff_records_kind_and_blocks_self_and_loops() {
     );
     let manager = AgentManager::with_pool(pool.clone(), dir.join("agents"));
     let messages = crate::agent_message_store::AgentMessageStore::new(pool.clone());
+    let conversations = crate::conversation::ConversationManager::new(pool.clone());
     persist_teammate(&manager, persist_input("alice", "Alice role")).unwrap();
     persist_teammate(&manager, persist_input("bob", "Bob role")).unwrap();
 
-    let first = handoff(
-        &manager,
-        &messages,
-        HandoffInput {
-            from: "alice".to_owned(),
-            to: "bob".to_owned(),
-            message: "Review PR #1".to_owned(),
-        },
+    let ctx = crate::tools::bash::ToolExecutionContext {
+        actor_id: "alice".to_owned(),
+        conversation_id: Some("inbox-alice-m1".to_owned()),
+        run_id: Some("run-alice".to_owned()),
+        root_run_id: Some("root-run-1".to_owned()),
+        mission_id: Some("mission-1".to_owned()),
+        hop_count: 1,
+        permission_policy: crate::caller::PermissionPolicy::AutoReview,
+        permission_task: Some("review pr".to_owned()),
+        permission_verified: false,
+        oversight: Some(OversightLevel::Approve),
+        ..Default::default()
+    };
+
+    let assigned = crate::tools::bash::with_tool_execution_context(
+        ctx,
+        assign_work(
+            &manager,
+            &messages,
+            &conversations,
+            AssignWorkInput {
+                agent_id: "bob".to_owned(),
+                message: "Check tests".to_owned(),
+            },
+            "openai",
+            "gpt-5",
+        ),
     )
     .await
     .unwrap();
-    assert_eq!(first.kind, "handoff");
-
-    let self_err = handoff(
-        &manager,
-        &messages,
-        HandoffInput {
-            from: "alice".to_owned(),
-            to: "alice".to_owned(),
-            message: "Ping myself".to_owned(),
-        },
-    )
-    .await
-    .unwrap_err();
-    assert!(matches!(self_err, rushdino_common::AppError::Validation(_)));
-
-    for i in 1..4 {
-        let _ = handoff(
-            &manager,
-            &messages,
-            HandoffInput {
-                from: if i % 2 == 1 { "bob" } else { "alice" }.to_owned(),
-                to: if i % 2 == 1 { "alice" } else { "bob" }.to_owned(),
-                message: format!("Turn {i}"),
-            },
-        )
+    assert_eq!(assigned.from, "alice");
+    let inbox = messages
+        .list_page(10, None, Some("bob"), None, None)
         .await
         .unwrap();
-    }
-    let loop_err = handoff(
-        &manager,
-        &messages,
-        HandoffInput {
-            from: "alice".to_owned(),
-            to: "bob".to_owned(),
-            message: "Turn 4 blocked".to_owned(),
-        },
-    )
-    .await
-    .unwrap_err();
-    assert!(matches!(loop_err, rushdino_common::AppError::Validation(_)));
+    let msg = inbox.iter().find(|m| m.id == assigned.assignment_id).unwrap();
+    assert_eq!(msg.mission_id.as_deref(), Some("mission-1"));
+    assert_eq!(msg.hop_count, 2);
+    assert!(!msg.permission_verified);
+    assert_eq!(msg.oversight_override.as_deref(), Some("approve"));
 
     let _ = std::fs::remove_dir_all(&dir);
 }

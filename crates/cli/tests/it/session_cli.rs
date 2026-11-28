@@ -7,9 +7,6 @@
 //! - `run start --conversation-id` runs somewhere other than the named session;
 //! - a teammate's `run start` starts a turn in a session or Main's desktop chat;
 //! - a teammate reads a session's runs, or Main cannot.
-use std::time::Duration;
-
-use rushdino_agent::caller::{Caller, Turn};
 use serde_json::{json, Value};
 
 use crate::support::{cli_env, free_port, start_server, write_home, Cli, Http};
@@ -21,32 +18,13 @@ fn parsed(out: &Cli) -> Value {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn session_commands_reach_real_routes_with_their_tiers() {
+async fn session_commands_reach_real_routes_and_reject_caller_tokens() {
     let home_dir = tempfile::tempdir().expect("home");
     let home = home_dir.path();
     let port = free_port();
     // Runs are admitted with this profile and fail later; no model answers.
     let config = write_home(home, port, SECRET, Some("http://127.0.0.1:9"));
     let server = start_server(home, config).await;
-    let issue = |actor: &str| {
-        server.state.runtime.caller_tokens().issue(
-            Caller {
-                actor: actor.into(),
-                conversation: Some("desktop".into()),
-                turn: if actor == "main" {
-                    Turn::Main
-                } else {
-                    Turn::Agent
-                },
-                ..Default::default()
-            },
-            Duration::from_secs(600),
-        )
-    };
-    let main_token = issue("main");
-    let teammate_token = issue("specialist");
-    let as_main = [("RUSHDINO_CALLER_TOKEN", main_token.secret())];
-    let as_teammate = [("RUSHDINO_CALLER_TOKEN", teammate_token.secret())];
     let mut evidence = Vec::new();
     let mut record = |who: &str, args: &[&str], out: &Cli| {
         evidence.push(json!({
@@ -73,40 +51,18 @@ async fn session_commands_reach_real_routes_with_their_tiers() {
         "--message",
         "Summarize the notes",
     ];
-    // Negative first: a teammate's shell starts no turn in a session or Main's desktop chat.
-    let in_desktop = ["run", "start", "--message", "Ship it"];
-    for args in [&start[..], &in_desktop[..]] {
-        let out = cli_env(home, &as_teammate, args).await;
-        record("teammate", args, &out);
-        assert_ne!(out.code, 0, "a teammate started a turn: {}", out.stdout);
-        let refusal = out.envelope();
-        assert_eq!(refusal["status"], "failed", "{refusal}");
-        assert!(
-            matches!(
-                refusal["error"]["code"].as_str(),
-                Some("unknown_command" | "turn_forbidden" | "capability_denied")
-            ),
-            "{refusal}"
-        );
-        assert!(refusal["error"]["recovery"].is_string(), "{refusal}");
-    }
     for conversation in [id.as_str(), "desktop"] {
         let denied = reqwest::Client::new()
             .post(format!("http://127.0.0.1:{port}/api/runs"))
             .header(
-                rushdino_agent::caller_tokens::CALLER_TOKEN_HEADER,
-                teammate_token.secret(),
+                "x-rushdino-caller-token",
+                "rdct_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
             )
             .json(&json!({"message":"Ship it", "conversationId":conversation}))
             .send()
             .await
-            .expect("teammate HTTP start");
-        assert!(
-            !denied.status().is_success(),
-            "teammate HTTP start admitted"
-        );
-        let denied: Value = denied.json().await.expect("refusal JSON");
-        assert!(denied.to_string().contains("turn_forbidden"), "{denied}");
+            .expect("caller token HTTP start");
+        assert_eq!(denied.status(), reqwest::StatusCode::UNAUTHORIZED);
     }
     let (status, runs) = Http::new(port, Some(SECRET)).get("/api/runs").await;
     assert_eq!(status, 200, "{runs}");
@@ -133,48 +89,20 @@ async fn session_commands_reach_real_routes_with_their_tiers() {
     );
 
     let history = ["session", "history", &id, "--json"];
-    for (who, env) in [("operator", &[][..]), ("main", &as_main[..])] {
-        let out = cli_env(home, env, &history).await;
-        record(who, &history, &out);
-        assert_eq!(out.code, 0, "{who}: {}", out.stderr);
-        let runs = parsed(&out);
-        assert!(
-            runs["items"]
-                .as_array()
-                .is_some_and(|items| items.iter().any(|item| item["id"] == run_id.as_str())),
-            "{who}: {runs}"
-        );
-    }
-    let out = cli_env(home, &as_teammate, &history).await;
-    record("teammate", &history, &out);
-    assert_ne!(
-        out.code, 0,
-        "a teammate read a session's runs: {}",
-        out.stdout
+    let out = cli_env(home, &[], &history).await;
+    record("operator", &history, &out);
+    assert_eq!(out.code, 0, "operator: {}", out.stderr);
+    let runs = parsed(&out);
+    assert!(
+        runs["items"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(|item| item["id"] == run_id.as_str())),
+        "{runs}"
     );
-    assert!(out.stderr.contains("operator_only"), "{}", out.stderr);
 
-    // A teammate neither lists nor opens the operator's general sessions; Main
-    // does.
     let list = ["session", "list", "--json"];
-    let out = cli_env(home, &as_teammate, &list).await;
-    record("teammate", &list, &out);
-    assert_eq!(out.code, 0, "{}", out.stderr);
-    assert_eq!(parsed(&out)["items"], json!([]), "{}", out.stdout);
-    for session in ["desktop", id.as_str()] {
-        let get = ["session", "get", session, "--json"];
-        let out = cli_env(home, &as_teammate, &get).await;
-        record("teammate", &get, &out);
-        assert_ne!(out.code, 0, "a teammate opened {session}: {}", out.stdout);
-        assert!(
-            format!("{}{}", out.stdout, out.stderr).contains("not found"),
-            "{} {}",
-            out.stdout,
-            out.stderr
-        );
-    }
-    let out = cli_env(home, &as_main, &list).await;
-    record("main", &list, &out);
+    let out = cli_env(home, &[], &list).await;
+    record("operator", &list, &out);
     assert_eq!(out.code, 0, "{}", out.stderr);
     assert!(out.stdout.contains(&id), "{}", out.stdout);
 

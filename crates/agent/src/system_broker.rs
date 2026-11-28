@@ -37,9 +37,6 @@ pub struct ShellLaunch {
     pub cwd: PathBuf,
     pub fence: Option<crate::seatbelt::Fence>,
     pub env: Vec<(String, String)>,
-    /// The caller token in `env`, for an agent's command; whoever runs the command holds it until
-    /// the command ends, which revokes it (ADR 0061).
-    pub caller_token: Option<crate::caller_tokens::CallerToken>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -232,11 +229,6 @@ pub struct ImageGenerationRequest {
 #[async_trait]
 pub trait SystemBroker: Send + Sync {
     async fn execute_shell(&self, request: ShellExecRequest) -> Result<ShellExecResult>;
-    /// Trusted CLI operations that do not start a host shell: catalog calls and runtime
-    /// waits. Returning None leaves ordinary shell admission unchanged.
-    async fn execute_cli(&self, _request: &ShellExecRequest) -> Result<Option<ShellExecResult>> {
-        Ok(None)
-    }
 
     /// Resolves where and how `request`'s command would start, with the same refusals, directory
     /// and fence as `execute_shell`, without running it.

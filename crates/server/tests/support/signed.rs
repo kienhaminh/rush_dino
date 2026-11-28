@@ -58,16 +58,15 @@ impl Drop for OwnedServer {
     }
 }
 
-/// `app` with every request that carries no caller token or task credential signed as the
-/// operator, the way the CLI signs; a signature the test made with another secret is replaced.
+/// `app` with every request signed as the operator, the way the CLI signs; a signature
+/// the test made with another secret is replaced.
 pub fn sign_as_operator(app: Router, secret: Vec<u8>) -> Router {
     use axum::{body::Body, extract::Request, middleware::Next};
     app.layer(axum::middleware::from_fn(
         move |request: Request, next: Next| {
             let secret = secret.clone();
             async move {
-                let headers = request.headers();
-                if headers.contains_key(rushdino_agent::caller_tokens::CALLER_TOKEN_HEADER) {
+                if request.headers().contains_key("x-rushdino-caller-token") {
                     return next.run(request).await;
                 }
                 let (mut parts, body) = request.into_parts();
@@ -155,30 +154,6 @@ impl Signed {
                 .body(bytes);
         }
         let response = request.send().await.expect("request");
-        let status = response.status();
-        (status, response.json().await.unwrap_or(Value::Null))
-    }
-
-    /// Like [`Self::call`], as the agent a caller token was issued for, unsigned (what the
-    /// `rushdino` CLI sends from an agent's shell, ADR 0061).
-    pub async fn call_as(
-        &self,
-        token: &str,
-        method: reqwest::Method,
-        path: &str,
-        body: Value,
-    ) -> (reqwest::StatusCode, Value) {
-        let url = format!("{}{path}", self.base);
-        let bytes = serde_json::to_vec(&body).expect("serialize body");
-        let response = self
-            .client
-            .request(method.clone(), &url)
-            .header(rushdino_agent::caller_tokens::CALLER_TOKEN_HEADER, token)
-            .header("content-type", "application/json")
-            .body(bytes)
-            .send()
-            .await
-            .expect("request");
         let status = response.status();
         (status, response.json().await.unwrap_or(Value::Null))
     }

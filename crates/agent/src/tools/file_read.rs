@@ -110,22 +110,23 @@ impl Tool for FileReadTool {
         // The agent is trusted — the operator controls which agents run and what
         // they can access. This is not exposed to untrusted external input.
         if path.is_absolute() {
-            if file_edit_ops::is_credentials_file(path) {
+            if file_edit_ops::is_read_denied(path, &self.home_dir) {
                 return Err(AppError::Validation(
-                    "Access denied: this file contains private credentials. \
+                    "Access denied: this file contains private credentials or protected runtime state. \
                      Credentials are entered in Settings → API Keys."
                         .to_owned(),
                 ));
             }
-            self.read(path, offset, limit).await
+            let resolved = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+            self.read(&resolved, offset, limit).await
         } else {
             let root = read_root(&self.home_dir, path_str);
             let target = root.join(path_str);
             let canonical = validate_path(&target, std::slice::from_ref(&root))
                 .map_err(|e| AppError::Validation(format!("invalid path: {e}")))?;
-            if file_edit_ops::is_credentials_file(&canonical) {
+            if file_edit_ops::is_read_denied(&canonical, &self.home_dir) {
                 return Err(AppError::Validation(
-                    "Access denied: this file contains private credentials. \
+                    "Access denied: this file contains private credentials or protected runtime state. \
                      Credentials are entered in Settings → API Keys."
                         .to_owned(),
                 ));
@@ -219,5 +220,25 @@ mod tests {
         assert!(!result.contains("1\ta"));
         assert!(!result.contains("4\td"));
         assert!(result.contains("[lines 2-3 of 5 total; continue with offset 3]"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn symlink_to_credentials_toml_is_denied() {
+        let home_dir = tempfile::tempdir().unwrap();
+        let creds = home_dir.path().join("credentials.toml");
+        fs::write(&creds, "api_key = 'secret'").unwrap();
+        let workspace = home_dir.path().join("workspace");
+        fs::create_dir_all(&workspace).unwrap();
+        let link = workspace.join("innocent.txt");
+        std::os::unix::fs::symlink(&creds, &link).unwrap();
+
+        let tool = make_tool(home_dir.path().to_path_buf());
+        let result = tool.execute(json!({"path": "workspace/innocent.txt"})).await;
+        assert!(
+            result.is_err(),
+            "symlink to credentials.toml must be denied"
+        );
+        assert!(result.unwrap_err().to_string().contains("Access denied"));
     }
 }

@@ -4,8 +4,7 @@ use std::sync::Arc;
 use rushdino_common::commands::Catalog;
 
 use super::{
-    catalog_commands, machine, redaction::Redactor, system_commands, Caller, CommandHandler,
-    Registry,
+    catalog_commands, machine, redaction::Redactor, system_commands, CommandHandler, Registry,
 };
 
 /// Runtime facts the system commands report.
@@ -65,20 +64,5 @@ impl CommandService {
         let _ = self
             .management_runtime
             .set(super::management::ManagementRuntime { runtime, operator });
-    }
-
-    /// The principal of a CLI call an agent makes (ADR 0045).
-    pub async fn agent_principal(
-        &self,
-        agent: &rushdino_agent::caller::Caller,
-    ) -> rushdino_common::Result<Caller> {
-        Ok(Caller::AgentRun {
-            identity: Box::new(agent.clone()),
-            run_id: agent.run.clone().unwrap_or_default(),
-            tool_call_id: "cli".to_owned(),
-            trace: agent
-                .trace_parent()
-                .map(|(trace, span)| (trace.to_owned(), span.to_owned())),
-        })
     }
 }

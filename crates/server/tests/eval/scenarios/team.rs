@@ -125,8 +125,8 @@ pub async fn handoff_without_acknowledgements(eval: &Eval, tag: &str) -> Outcome
     eval.server
         .api
         .post(
-            &format!("/api/agents/{rex}/handoff"),
-            json!({"to": bronto, "message": "Fix the spelling in this sentence and send it back: \"Teh relase is redy for reveiw.\""}),
+            &format!("/api/agents/{bronto}/assign"),
+            json!({"message": format!("From {rex}: Fix the spelling in this sentence and send it back: \"Teh relase is redy for reveiw.\"")}),
         )
         .await;
 

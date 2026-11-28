@@ -69,11 +69,9 @@ pub async fn steer_run(
 
 pub async fn create_run(
     State(state): State<AppState>,
-    agent: crate::routes::RequestCaller,
     Json(payload): Json<CreateRunRequest>,
 ) -> Result<Json<RunSnapshot>> {
     let started = std::time::Instant::now();
-    let caller = agent.caller();
     // Legacy HTTP normalized selections before admission; command arguments remain strict.
     let mut seen_skills = std::collections::HashSet::new();
     let skill_names = payload
@@ -82,21 +80,15 @@ pub async fn create_run(
         .filter(|name| seen_skills.insert(name.clone()))
         .collect();
     let owner = state.operator.principal().id;
-    let identity = caller.as_ref().map(|caller| {
-        serde_json::json!({
-            "actor":caller.actor, "turn":caller.turn, "session":caller.session,
-            "run":caller.run, "rootSession":caller.root_session, "rootRun":caller.root_run,
-            "conversation":caller.conversation, "rootConversation":caller.root_conversation,
-        })
-    });
-    let logical_owner =
-        rushdino_common::digest::sha256_hex(serde_json::json!([owner, identity]).to_string());
+    let logical_owner = rushdino_common::digest::sha256_hex(
+        serde_json::json!([owner, Option::<serde_json::Value>::None]).to_string(),
+    );
     // Legacy HTTP has no retry key: each request is a new admission, not a retry promise.
     let request_id = Uuid::new_v4().to_string();
     let admission = crate::run_operations::start(
         state.runtime.as_ref(),
         &logical_owner,
-        caller.as_ref(),
+        None,
         &request_id,
         crate::run_operations::StartRunInput {
             message: payload.message,
@@ -145,20 +137,18 @@ pub async fn create_run(
 pub async fn list_runs(
     Query(query): Query<RunsQuery>,
     State(state): State<AppState>,
-    agent: crate::routes::RequestCaller,
 ) -> Result<Json<serde_json::Value>> {
-    let caller = agent.caller();
     let filter = RunListFilter {
         kind: query.kind,
         state: query.state,
         source: query.source,
         session_id: query.session_id,
         conversation_id: query.conversation_id,
-        reach: Some(rushdino_agent::caller::SessionReach::of(caller.as_ref())),
+        reach: Some(rushdino_agent::caller::SessionReach::of(None)),
         limit: query.limit.unwrap_or(50),
     };
     let items = match state.engine_opt() {
-        Some(engine) => engine.list_runs(filter, caller.as_ref()).await?,
+        Some(engine) => engine.list_runs(filter, None).await?,
         None => state.runtime.agent_runtime().list_runs(filter).await?,
     };
     Ok(Json(serde_json::json!({ "items": items })))
@@ -167,12 +157,9 @@ pub async fn list_runs(
 pub async fn get_run(
     Path(run_id): Path<String>,
     State(state): State<AppState>,
-    agent: crate::routes::RequestCaller,
 ) -> Result<Json<rushdino_agent::RunDetail>> {
     let engine = state.engine()?;
-    let detail = engine
-        .get_run_detail(&run_id, 100, agent.caller().as_ref())
-        .await?;
+    let detail = engine.get_run_detail(&run_id, 100, None).await?;
     Ok(Json(detail))
 }
 
@@ -188,12 +175,9 @@ pub async fn summarize_run(
 pub async fn abort_run(
     Path(run_id): Path<String>,
     State(state): State<AppState>,
-    agent: crate::routes::RequestCaller,
 ) -> Result<Json<RunSnapshot>> {
     let engine = state.engine()?;
-    engine
-        .ensure_sees_run(&run_id, agent.caller().as_ref())
-        .await?;
+    engine.ensure_sees_run(&run_id, None).await?;
     let snapshot = engine.abort_run(&run_id).await?;
 
     if let Some(request) = state.input_gate.find_pending_for_run(&run_id).await {
@@ -211,7 +195,6 @@ pub async fn wait_for_run(
     Path(run_id): Path<String>,
     Query(query): Query<WaitQuery>,
     State(state): State<AppState>,
-    agent: crate::routes::RequestCaller,
 ) -> Result<Json<RunSnapshot>> {
     let engine = state.engine()?;
     let snapshot = engine
@@ -219,7 +202,7 @@ pub async fn wait_for_run(
             &run_id,
             Duration::from_millis(query.timeout_ms.unwrap_or(25_000)),
             query.require_terminal.unwrap_or(false),
-            agent.caller().as_ref(),
+            None,
         )
         .await?;
     Ok(Json(snapshot))
@@ -229,15 +212,10 @@ pub async fn list_session_runs(
     Path(session_id): Path<String>,
     Query(query): Query<RunsQuery>,
     State(state): State<AppState>,
-    agent: crate::routes::RequestCaller,
 ) -> Result<Json<serde_json::Value>> {
     let engine = state.engine()?;
     let items = engine
-        .session_runs(
-            &session_id,
-            agent.caller().as_ref(),
-            query.limit.unwrap_or(20),
-        )
+        .session_runs(&session_id, None, query.limit.unwrap_or(20))
         .await?;
     Ok(Json(serde_json::json!({ "items": items })))
 }

@@ -36,7 +36,7 @@ async fn a_related_message_gets_one_short_pointer_and_an_unrelated_one_none() {
         .await
         .expect("a related message gets a hint");
     assert!(related.contains("Memory:"), "{related}");
-    assert!(related.contains("rushdino memory search"), "{related}");
+    assert!(related.contains("`memory` tool"), "{related}");
     assert!(
         related.contains('…'),
         "a long record is cut, not imported: {related}"

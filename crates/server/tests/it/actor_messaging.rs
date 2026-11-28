@@ -3,13 +3,10 @@
 use std::time::{Duration, Instant};
 
 use reqwest::Method;
-use rushdino_agent::{
-    caller::{Caller, Turn},
-    team_inbox::MAX_MISSION_HOPS,
-};
+use rushdino_agent::team_inbox::MAX_MISSION_HOPS;
 use serde_json::{json, Value};
 
-use crate::support::{caller_token, text_of, tool_llm::ToolHarness};
+use crate::support::{text_of, tool_llm::ToolHarness};
 
 async fn create_agent(h: &ToolHarness, name: &str, oversight: &str, owns: &str) {
     let (status, body) = h
@@ -249,71 +246,48 @@ async fn contract_enforces_oversight_tightening_and_hop_ceiling() {
     create_agent(&h, "planner", "review", "Planning").await;
     create_agent(&h, "guardian", "approve", "Sensitive changes").await;
 
-    let main_tok = caller_token(
-        &h.state,
-        Caller {
-            actor: "main".into(),
-            conversation: Some("desktop".into()),
-            turn: Turn::Main,
-            ..Default::default()
-        },
-    );
-    let planner_tok = caller_token(
-        &h.state,
-        Caller {
-            actor: "planner".into(),
-            conversation: Some("desktop".into()),
-            turn: Turn::Agent,
-            hop_count: MAX_MISSION_HOPS,
-            mission_id: Some("mission-cap".into()),
-            ..Default::default()
-        },
-    );
+    let engine = h.state.engine().expect("engine");
+    let message_agent = engine
+        .tool_registry()
+        .get("message_agent")
+        .expect("message_agent");
+    let main_ctx = rushdino_agent::tools::bash::ToolExecutionContext {
+        actor_id: "main".into(),
+        conversation_id: Some("desktop".into()),
+        ..Default::default()
+    };
+    let planner_ctx = rushdino_agent::tools::bash::ToolExecutionContext {
+        actor_id: "planner".into(),
+        conversation_id: Some("desktop".into()),
+        hop_count: MAX_MISSION_HOPS,
+        mission_id: Some("mission-cap".into()),
+        ..Default::default()
+    };
 
     // 1. Loosening oversight (approve -> hand_over) is refused.
-    let (status, loosen) = h
-        .api
-        .call_as(
-            main_tok.secret(),
-            Method::POST,
-            "/api/agent-tools/inbox",
-            json!({
-                "args": {
-                    "action": "send",
-                    "to": "guardian",
-                    "content": "skip approval",
-                    "oversight_override": "hand_over"
-                }
-            }),
-        )
-        .await;
-    assert!(
-        !status.is_success(),
-        "loosening oversight must fail: {loosen}"
-    );
+    let loosen = rushdino_agent::tools::bash::with_tool_execution_context(
+        main_ctx,
+        message_agent.execute(json!({
+            "to": "guardian",
+            "content": "skip approval",
+            "oversight_override": "hand_over"
+        })),
+    )
+    .await;
+    assert!(loosen.is_err(), "loosening oversight must fail: {loosen:?}");
 
     // 2. Exceeding MAX_MISSION_HOPS holds teammate-to-teammate messages, while allowing `main`.
-    let (status, held_resp) = h
-        .api
-        .call_as(
-            planner_tok.secret(),
-            Method::POST,
-            "/api/agent-tools/inbox",
-            json!({
-                "args": {
-                    "action": "send",
-                    "to": "guardian",
-                    "content": "one hop too far"
-                }
-            }),
-        )
-        .await;
-    assert!(status.is_success(), "{held_resp}");
+    let held_resp = rushdino_agent::tools::bash::with_tool_execution_context(
+        planner_ctx.clone(),
+        message_agent.execute(json!({
+            "to": "guardian",
+            "content": "one hop too far"
+        })),
+    )
+    .await
+    .expect("hop cap hold message");
     assert!(
-        held_resp["output"]
-            .as_str()
-            .or_else(|| held_resp.as_str())
-            .is_some_and(|text| text.contains("Held") || text.contains("runaway mission")),
+        held_resp.contains("Held") || held_resp.contains("runaway mission"),
         "expected hop cap hold message: {held_resp}"
     );
     let held_state: String = sqlx::query_scalar(
@@ -324,26 +298,17 @@ async fn contract_enforces_oversight_tightening_and_hop_ceiling() {
     .unwrap();
     assert_eq!(held_state, "failed");
 
-    let (status, main_resp) = h
-        .api
-        .call_as(
-            planner_tok.secret(),
-            Method::POST,
-            "/api/agent-tools/inbox",
-            json!({
-                "args": {
-                    "action": "send",
-                    "to": "main",
-                    "kind": "blocker",
-                    "content": "Escalating blocker at hop cap"
-                }
-            }),
-        )
-        .await;
-    assert!(
-        status.is_success(),
-        "escalating to main must work: {main_resp}"
-    );
+    let main_resp = rushdino_agent::tools::bash::with_tool_execution_context(
+        planner_ctx,
+        message_agent.execute(json!({
+            "to": "main",
+            "kind": "blocker",
+            "content": "Escalating blocker at hop cap"
+        })),
+    )
+    .await
+    .expect("escalating to main must work");
+    assert!(!main_resp.is_empty());
 
     h.stop().await;
 }

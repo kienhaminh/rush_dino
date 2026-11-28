@@ -89,12 +89,8 @@ async fn create_test_app_with_state(home: &Path) -> (axum::Router, rushdino_serv
     )
 }
 
-const TOKEN: &str = rushdino_agent::caller_tokens::CALLER_TOKEN_HEADER;
-
-/// The JSON an agent's shell used to report itself in.
-fn caller_json(caller: &rushdino_agent::caller::Caller) -> String {
-    serde_json::to_string(caller).unwrap()
-}
+const FAKE_CALLER_TOKEN: &str =
+    "rdct_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
 async fn send_json(
     app: &axum::Router,
@@ -643,40 +639,34 @@ async fn assign_records_chosen_agent_identity() {
 }
 
 #[tokio::test]
-async fn handoff_persists_sender_and_receiver() {
+async fn handoff_route_is_removed() {
     let home = std::env::temp_dir().join(format!("rushdino-team-handoff-{}", uuid::Uuid::new_v4()));
     let app = create_test_app(&home).await;
 
-    let (status, record) = send_json(
-        &app,
-        Method::POST,
-        "/api/agents/data-analyst/handoff",
-        json!({
-            "to": "writer",
-            "message": "Draft findings from notes.md"
-        }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(record["from_agent"], "data-analyst");
-    assert_eq!(record["to_agent"], "writer");
-    assert_eq!(record["content"], "Draft findings from notes.md");
-
-    let items = inbox(&home, "writer").await;
-    assert_eq!(items.len(), 1);
-    assert_eq!(items[0].0, record["id"].as_str().unwrap());
-    assert_eq!(items[0].1, "data-analyst");
-    assert_eq!(items[0].2, "writer");
+    let response = app
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/agents/data-analyst/handoff")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({
+                        "to": "writer",
+                        "message": "Draft findings from notes.md"
+                    })
+                    .to_string(),
+                ))
+                .expect("build request"),
+        )
+        .await
+        .expect("send request");
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
 
     let _ = std::fs::remove_dir_all(&home);
 }
 
-/// `rushdino agent message` and `memory search` from a teammate's shell (ADR 0045, 0046, 0061):
-/// the shell's caller token makes the server send as that teammate, queued under the conversation
-/// it works for. A token the server did not issue, or has revoked, is refused and never becomes
-/// the operator; the old self-reported caller header names nobody.
 #[tokio::test]
-async fn the_cli_messages_a_teammate_as_the_agent_whose_shell_ran_it() {
+async fn http_rejects_caller_tokens_while_in_process_memory_and_messaging_work() {
     let home = std::env::temp_dir().join(format!("rushdino-team-cli-{}", uuid::Uuid::new_v4()));
     let (app, state) = create_test_app_with_state(&home).await;
     for name in ["cli sender", "cli receiver"] {
@@ -690,51 +680,10 @@ async fn the_cli_messages_a_teammate_as_the_agent_whose_shell_ran_it() {
         .await;
         assert_eq!(status, StatusCode::OK, "{created}");
     }
-    let caller = rushdino_agent::caller::Caller {
-        actor: "cli-sender".into(),
-        conversation: Some("desktop".into()),
-        ..Default::default()
-    };
-    let send = |name: &'static str, value: String| {
-        let app = app.clone();
-        async move {
-            let response = app
-                .oneshot(
-                    Request::builder()
-                        .method(Method::POST)
-                        .uri("/api/agent-tools/inbox")
-                        .header("content-type", "application/json")
-                        .header(name, value)
-                        .body(Body::from(
-                            json!({"args": {"action": "send", "to": "cli-receiver",
-                                            "content": "Rows are clean.", "permissionPolicy": "full_access"}})
-                            .to_string(),
-                        ))
-                        .unwrap(),
-                )
-                .await
-                .unwrap();
-            let status = response.status();
-            let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-            (status, String::from_utf8_lossy(&body).into_owned())
-        }
-    };
-    let token = crate::support::caller_token(&state, caller.clone());
-    let (status, body) = send(TOKEN, token.secret().to_owned()).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert!(body.contains("cli-receiver"), "{body}");
-    let full_access = crate::support::caller_token(
-        &state,
-        rushdino_agent::caller::Caller {
-            permission_policy: rushdino_agent::caller::PermissionPolicy::FullAccess,
-            ..caller.clone()
-        },
-    );
-    let (status, body) = send(TOKEN, full_access.secret().to_owned()).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert!(body.contains("cli-receiver"), "{body}");
-    // The process-wide Standard policy is authoritative; a caller token cannot override it.
+
+    // Caller tokens are rejected outright with 401 on all HTTP routes.
     for (method, path) in [
+        (Method::POST, "/api/search/memory"),
         (Method::POST, "/api/processes"),
         (Method::POST, "/api/chat"),
         (Method::PATCH, "/api/config"),
@@ -746,60 +695,53 @@ async fn the_cli_messages_a_teammate_as_the_agent_whose_shell_ran_it() {
                     .method(method)
                     .uri(path)
                     .header("content-type", "application/json")
-                    .header(TOKEN, full_access.secret())
+                    .header("x-rushdino-caller-token", FAKE_CALLER_TOKEN)
                     .body(Body::from("{}"))
                     .unwrap(),
             )
             .await
             .unwrap();
-        assert_eq!(response.status(), StatusCode::FORBIDDEN, "{path}");
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{path}");
     }
-    // Unknown, forged and revoked tokens are refused outright.
-    for forged in [
-        "not a token".to_owned(),
-        format!("rdct_{}", "0".repeat(64)),
-        caller_json(&caller),
-    ] {
-        let (status, body) = send(TOKEN, forged.clone()).await;
-        assert_eq!(status, StatusCode::UNAUTHORIZED, "{forged}: {body}");
-    }
-    let live = token.secret().to_owned();
-    let revoked_token = crate::support::caller_token(&state, caller.clone());
-    let revoked_secret = revoked_token.secret().to_owned();
-    drop(revoked_token);
-    let (status, _) = send(TOKEN, revoked_secret).await;
-    assert_eq!(status, StatusCode::UNAUTHORIZED);
-    // The old header names nobody: without HMAC this server takes the call as the operator,
-    // which sends as Main, not as the agent the header claims.
-    let (status, body) = send("x-rushdino-caller", caller_json(&caller)).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
 
-    // A teammate reads Memory itself; there is no asking Main (ADR 0046).
+    // In-process message_agent & memory tools execute under ToolExecutionContext without HTTP tokens.
+    let engine = state.engine().expect("engine");
+    let ctx = rushdino_agent::tools::bash::ToolExecutionContext {
+        actor_id: "cli-sender".into(),
+        conversation_id: Some("desktop".into()),
+        ..Default::default()
+    };
+    let sent = rushdino_agent::tools::bash::with_tool_execution_context(
+        ctx.clone(),
+        engine
+            .tool_registry()
+            .get("message_agent")
+            .expect("message_agent")
+            .execute(json!({
+                "to": "cli-receiver",
+                "content": "Rows are clean."
+            })),
+    )
+    .await
+    .expect("message_agent");
+    assert!(sent.contains("cli-receiver"), "{sent}");
+
     std::fs::write(
         home.join("MEMORY.md"),
         "# Preferences\nThe user drinks oolong tea.\n",
     )
     .unwrap();
-    let response = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .method(Method::POST)
-                .uri("/api/agent-tools/memory")
-                .header("content-type", "application/json")
-                .header(TOKEN, live.as_str())
-                .body(Body::from(json!({"args": {"query": "oolong"}}).to_string()))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    let status = response.status();
-    let recalled = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-    let recalled = String::from_utf8_lossy(&recalled);
-    assert_eq!(status, StatusCode::OK, "{recalled}");
+    let recalled = rushdino_agent::tools::bash::with_tool_execution_context(
+        ctx,
+        engine
+            .tool_registry()
+            .get("memory")
+            .expect("memory")
+            .execute(json!({"action": "search_memory", "query": "oolong"})),
+    )
+    .await
+    .expect("memory search");
     assert!(recalled.contains("oolong"), "{recalled}");
-
-    drop(token);
 
     let pool = db::init_pool(&home.join("data.db")).await.unwrap();
     let rows: Vec<(String, String, String)> = sqlx::query_as(
@@ -808,27 +750,11 @@ async fn the_cli_messages_a_teammate_as_the_agent_whose_shell_ran_it() {
     .fetch_all(&pool)
     .await
     .unwrap();
-    assert_eq!(rows.len(), 3, "{rows:?}");
+    assert_eq!(rows.len(), 1, "{rows:?}");
     assert_eq!(
         rows[0],
         (
             "cli-sender".into(),
-            "cli-receiver@desktop".into(),
-            "standard".into()
-        )
-    );
-    assert_eq!(
-        rows[1],
-        (
-            "cli-sender".into(),
-            "cli-receiver@desktop".into(),
-            "standard".into()
-        )
-    );
-    assert_eq!(
-        rows[2],
-        (
-            "main".into(),
             "cli-receiver@desktop".into(),
             "standard".into()
         )

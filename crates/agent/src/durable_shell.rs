@@ -7,7 +7,6 @@ use crate::{
 use rushdino_common::{AppError, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use sqlx::{Row, SqlitePool};
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
@@ -64,18 +63,15 @@ impl DurableShellStore {
         frame["active_shell"] = json!({"id":id});
         crate::approval_checkpoint::update(frame);
         let checkpoint = crate::approval_checkpoint::snapshot().expect("shell checkpoint scope");
-        let token = launch
-            .caller_token
-            .as_ref()
-            .ok_or_else(|| AppError::Validation("missing shell caller token".into()))?;
         let spec = Spec {
             command: request.command.clone(),
             cwd: launch.cwd.clone(),
             fence: launch.fence.clone(),
             timeout: request.timeout_secs,
         };
+        let empty_digest: Vec<u8> = Vec::new();
         sqlx::query("INSERT INTO durable_shells(id,run_id,caller_json,token_digest,spec_json,checkpoint_json,state,heartbeat) VALUES(?,?,?,?,?,?,'starting',?)")
-            .bind(&id).bind(root).bind(serde_json::to_string(caller).map_err(invalid)?).bind(Sha256::digest(token.secret().as_bytes()).to_vec()).bind(serde_json::to_string(&spec).map_err(invalid)?).bind(checkpoint.to_string()).bind(chrono::Utc::now().timestamp_millis()).execute(&*pool).await?;
+            .bind(&id).bind(root).bind(serde_json::to_string(caller).map_err(invalid)?).bind(empty_digest).bind(serde_json::to_string(&spec).map_err(invalid)?).bind(checkpoint.to_string()).bind(chrono::Utc::now().timestamp_millis()).execute(&*pool).await?;
         let mut command = tokio::process::Command::new(std::env::current_exe()?);
         command
             .arg("--durable-shell-worker")
@@ -126,34 +122,6 @@ impl DurableShellStore {
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
     }
-
-    pub async fn restore_tokens(
-        pool: Arc<SqlitePool>,
-        tokens: &Arc<crate::caller_tokens::CallerTokens>,
-    ) -> Result<()> {
-        let rows=sqlx::query("SELECT d.id,d.caller_json,d.token_digest FROM durable_shells d JOIN runtime_runs r ON r.id=d.run_id WHERE d.state='running' AND r.abort_requested=0 AND r.state NOT IN ('completed','failed','aborted') AND d.heartbeat > (CAST(strftime('%s','now') AS INTEGER)*1000-30000)").fetch_all(&*pool).await?;
-        for row in rows {
-            let caller: Caller = serde_json::from_str(row.get("caller_json")).map_err(invalid)?;
-            let digest: Vec<u8> = row.get("token_digest");
-            tokens.restore_digest(&digest, caller)?;
-            let id: String = row.get("id");
-            let pool = pool.clone();
-            let registry = Arc::downgrade(tokens);
-            tokio::spawn(async move {
-                while let Some(tokens) = registry.upgrade() {
-                    let valid = sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT 1 FROM durable_shells d JOIN runtime_runs r ON r.id=d.run_id WHERE d.id=? AND d.state='running' AND r.abort_requested=0 AND r.state NOT IN ('completed','failed','aborted') AND d.heartbeat > (CAST(strftime('%s','now') AS INTEGER)*1000-30000))")
-                        .bind(&id).fetch_one(&*pool).await.unwrap_or(false);
-                    if !valid {
-                        tokens.revoke_digest(&digest);
-                        break;
-                    }
-                    drop(tokens);
-                    tokio::time::sleep(Duration::from_millis(100)).await;
-                }
-            });
-        }
-        Ok(())
-    }
 }
 fn invalid(error: serde_json::Error) -> AppError {
     AppError::Agent(format!("invalid durable shell state: {error}"))
@@ -182,11 +150,7 @@ pub async fn run_worker(id: &str, database: PathBuf) -> Result<()> {
     let spec: Spec = serde_json::from_str(row.get("spec_json")).map_err(invalid)?;
     let run: String = row.get("run_id");
     let mission: Option<String> = row.get("mission");
-    let token = std::env::var(crate::caller_tokens::CALLER_TOKEN_ENV).unwrap_or_default();
-    let env = [(
-        crate::caller_tokens::CALLER_TOKEN_ENV,
-        std::ffi::OsStr::new(&token),
-    )];
+    let env: [(&str, &std::ffi::OsStr); 0] = [];
     let mut execution = Box::pin(seatbelt::run_shell(
         &spec.command,
         &spec.cwd,
@@ -199,7 +163,7 @@ pub async fn run_worker(id: &str, database: PathBuf) -> Result<()> {
     let mut last = tokio::time::Instant::now();
     let result = loop {
         tokio::select! {
-            result=&mut execution => break result.map(|o|json!({"status":o.status,"stdout":crate::caller_tokens::redact(&o.stdout),"stderr":crate::caller_tokens::redact(&o.stderr)})),
+            result=&mut execution => break result.map(|o|json!({"status":o.status,"stdout":o.stdout,"stderr":o.stderr})),
             _=tokio::time::sleep(Duration::from_millis(250)) => {
                 sqlx::query("UPDATE durable_shells SET heartbeat=? WHERE id=?").bind(chrono::Utc::now().timestamp_millis()).bind(id).execute(&pool).await?;
                 let stopped:bool=sqlx::query_scalar("SELECT NOT EXISTS(SELECT 1 FROM runtime_runs WHERE id=? AND abort_requested=0 AND state NOT IN ('failed','aborted','completed'))").bind(&run).fetch_one(&pool).await?;

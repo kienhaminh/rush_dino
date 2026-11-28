@@ -136,8 +136,6 @@ pub struct Launch {
     pub name: Option<String>,
     pub lifetime: Option<Duration>,
     pub owner: Option<Caller>,
-    /// The caller token in `env`; held until the process ends, which revokes it (ADR 0061).
-    pub caller_token: Option<crate::caller_tokens::CallerToken>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -252,7 +250,7 @@ impl Entry {
     }
 
     fn push(&self, stream: Stream, bytes: &[u8]) {
-        let text = crate::caller_tokens::redact(&String::from_utf8_lossy(bytes));
+        let text = String::from_utf8_lossy(bytes);
         self.output().push(stream, &text);
         self.changed.send_modify(|version| *version += 1);
     }
@@ -398,7 +396,6 @@ impl BackgroundProcesses {
             stops,
             Instant::now() + lifetime,
             readers,
-            launch.caller_token,
         ));
         Ok(entry.view())
     }
@@ -665,7 +662,6 @@ async fn supervise(
     mut stops: mpsc::Receiver<&'static str>,
     deadline: Instant,
     readers: [Option<tokio::task::JoinHandle<()>>; 2],
-    caller_token: Option<crate::caller_tokens::CallerToken>,
 ) {
     let pgid = entry.pgid();
     let ended = tokio::select! {
@@ -677,9 +673,8 @@ async fn supervise(
         Ok(status) => (status, None),
         Err(why) => (terminate(&mut child, pgid).await, Some(why)),
     };
-    // Whatever the shell left behind in its group goes with it, and so does its caller token.
+    // Whatever the shell left behind in its group goes with it.
     kill_group(pgid, Signal::Kill);
-    drop(caller_token);
     for reader in readers.into_iter().flatten() {
         let abort = reader.abort_handle();
         if tokio::time::timeout(Duration::from_secs(2), reader)
@@ -927,9 +922,8 @@ pub fn backgrounding_hint(command: &str) -> Option<String> {
     Some(
         "This command backgrounds a process, which bash cannot keep: it is killed when the call \
          ends, or escapes every stop. Start long-running commands (dev servers, watchers, long \
-         test runs) with `rushdino process start --name <name> -- <command>`, then use \
-         `rushdino process wait <name> --for-output <regex>`, `rushdino process logs <name>` and \
-         `rushdino process stop <name>`."
+         test runs) with the `background_process` tool (`action: \"start\"`, `name`, `command`), \
+         then monitor or stop it with `action: \"wait\"`, `\"logs\"`, or `\"stop\"`."
             .to_owned(),
     )
 }
