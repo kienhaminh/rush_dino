@@ -42,6 +42,11 @@ const OfficeSpacePage = lazy(() =>
     default: module.OfficeSpacePage,
   })),
 );
+const DesignSpacePage = lazy(() =>
+  import("../features/design/DesignSpacePage").then((module) => ({
+    default: module.DesignSpacePage,
+  })),
+);
 const SettingsPage = lazy(() =>
   import("../features/settings/SettingsPage").then((module) => ({
     default: module.SettingsPage,
@@ -78,6 +83,8 @@ export function App() {
         />
         <Route path="spaces/office" element={<OfficeSpacePage />} />
         <Route path="spaces/office/:pageId" element={<OfficeSpacePage />} />
+        <Route path="spaces/design" element={<DesignSpacePage />} />
+        <Route path="spaces/design/:fileId" element={<DesignSpacePage />} />
         <Route path="spaces/*" element={<Navigate to="/spaces" replace />} />
         <Route path="settings" element={<SettingsPage />} />
         <Route path="*" element={<Navigate to="/chat" replace />} />

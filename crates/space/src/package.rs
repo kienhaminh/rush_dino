@@ -50,6 +50,11 @@ const OFFICE_MIGRATION_002: &str =
     include_str!("../../../spaces/office/migrations/002_office_page_authors.sql");
 const OFFICE_WRITER_SKILL: &str =
     include_str!("../../../spaces/office/skills/office-writer/SKILL.md");
+const DESIGN_SPACE_TOML: &str = include_str!("../../../spaces/design/space.toml");
+const DESIGN_MIGRATION_001: &str =
+    include_str!("../../../spaces/design/migrations/001_design_files.sql");
+const DESIGN_WORKFLOW_SKILL: &str =
+    include_str!("../../../spaces/design/skills/design-workflow/SKILL.md");
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct BundledSpaceSpec {
@@ -78,6 +83,12 @@ const BUNDLED_SPACE_CATALOG: &[BundledSpaceSpec] = &[
         description:
             "Pages in a tree, a block editor with to-dos and inline tables, and Dino beside every page.",
         source: "builtin:office",
+    },
+    BundledSpaceSpec {
+        id: "design",
+        version: "0.1.0",
+        description: "Design files as folders of SVG and HTML frames, drawn by bots.",
+        source: "builtin:design",
     },
 ];
 
@@ -491,6 +502,45 @@ pub fn load_package(dir: &Path) -> Result<FolderSpace> {
     Ok(space)
 }
 
+/// Writes the bundled `design` package files into `dir`.
+fn write_design_package(dir: &Path) -> Result<()> {
+    fs::create_dir_all(dir.join("migrations"))?;
+    fs::create_dir_all(dir.join("skills").join("design-workflow"))?;
+    fs::write(dir.join(MANIFEST_FILE), DESIGN_SPACE_TOML)?;
+    fs::write(
+        dir.join("migrations").join("001_design_files.sql"),
+        DESIGN_MIGRATION_001,
+    )?;
+    fs::write(
+        dir.join("skills").join("design-workflow").join("SKILL.md"),
+        DESIGN_WORKFLOW_SKILL,
+    )?;
+    Ok(())
+}
+
+/// Brings an installed bundled `design` package up to the bundled manifest and skill; migrations
+/// already on disk are never rewritten, so their ledger checksums stay valid.
+fn sync_design_package(spaces_dir: &Path) -> Result<()> {
+    let dir = spaces_dir.join("design");
+    let Ok(meta) = fs::symlink_metadata(&dir) else {
+        return Ok(());
+    };
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return Ok(());
+    }
+    let skill_dir = dir.join("skills").join("design-workflow");
+    fs::create_dir_all(&skill_dir)?;
+    let skill_path = skill_dir.join("SKILL.md");
+    if fs::read_to_string(&skill_path).ok().as_deref() != Some(DESIGN_WORKFLOW_SKILL) {
+        fs::write(&skill_path, DESIGN_WORKFLOW_SKILL)?;
+    }
+    let manifest_path = dir.join(MANIFEST_FILE);
+    if fs::read_to_string(&manifest_path).ok().as_deref() != Some(DESIGN_SPACE_TOML) {
+        fs::write(&manifest_path, DESIGN_SPACE_TOML)?;
+    }
+    Ok(())
+}
+
 /// Syncs newly bundled Space assets (`space.toml`, skills, and new migrations) into any
 /// already-installed bundled Space package directory without touching existing migration files so
 /// `space_migrations` SHA-256 checksums stay intact.
@@ -509,6 +559,11 @@ pub fn sync_bundled_space_packages(spaces_dir: &Path) -> Result<()> {
     {
         write_office_package(&office_dir)?;
     }
+    sync_build_package(spaces_dir)?;
+    sync_design_package(spaces_dir)
+}
+
+fn sync_build_package(spaces_dir: &Path) -> Result<()> {
     let build_dir = spaces_dir.join("build");
     if !build_dir.exists() {
         return Ok(());
@@ -630,6 +685,8 @@ pub async fn install_package_from_source(
     } else if source == "builtin:office" {
         fs::create_dir_all(&staged_pkg)?;
         write_office_package(&staged_pkg)?;
+    } else if source == "builtin:design" {
+        write_design_package(&staged_pkg)?;
     } else if is_remote_git_url(source) {
         let output = Command::new("git")
             .env("GIT_TERMINAL_PROMPT", "0")

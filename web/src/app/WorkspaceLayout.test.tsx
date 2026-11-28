@@ -15,7 +15,7 @@ const { WorkspaceLayout } = await import("./WorkspaceLayout");
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true;
 
-test("the shell renders installed spaces in the rail, HomeBotsSidebar on /chat, and Background work on /brain", async () => {
+test("the shell renders installed spaces in the rail, HomeBotsSidebar on /chat, and no Background work button", async () => {
   const originalFetch = globalThis.fetch;
   const paths: string[] = [];
   globalThis.fetch = (async (input: RequestInfo | URL) => {
@@ -110,32 +110,14 @@ test("the shell renders installed spaces in the rail, HomeBotsSidebar on /chat, 
             host.querySelector('[aria-label="Peer bots"]')?.textContent,
           ).toContain("Coding Architect");
         }
-        if (page === "brain") {
-          expect(background).not.toBeNull();
-          await act(async () => background!.click());
-          await act(async () => {
-            await new Promise((resolve) => setTimeout(resolve, 10));
-          });
-          expect(
-            document.querySelector('[role="dialog"]')?.textContent,
-          ).toContain("No background work yet");
-          await act(async () => {
-            document
-              .querySelector<HTMLButtonElement>(
-                '[aria-label="Close background work"]',
-              )!
-              .click();
-          });
-        } else {
-          expect(background).toBeNull();
-        }
+        expect(background).toBeNull();
       } finally {
         await act(async () => root.unmount());
         host.remove();
         client.clear();
       }
     }
-    expect(paths).toContain("/api/background-runs");
+    expect(paths).not.toContain("/api/background-runs");
   } finally {
     globalThis.fetch = originalFetch;
   }

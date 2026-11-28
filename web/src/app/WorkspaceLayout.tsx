@@ -28,7 +28,6 @@ import { HomeBotsSidebar } from "../features/home/HomeBotsSidebar";
 import { spaceKeys, spacesApi, type SpaceView } from "../features/spaces/api";
 import { QuickNavigation } from "./QuickNavigation";
 import { type RailItem, WorkspaceRail } from "./WorkspaceRail";
-import { WorkspaceControls } from "./WorkspaceControls";
 
 const KNOWN_SPACE_ICONS: ReadonlySet<QuietIconName> = new Set([
   "code",
@@ -49,6 +48,7 @@ const KNOWN_SPACE_ICONS: ReadonlySet<QuietIconName> = new Set([
   "chat",
   "home",
   "search",
+  "palette",
 ]);
 
 function resolveSpaceIcon(
@@ -463,9 +463,8 @@ function WorkspaceShell() {
             ref={setActionsSlot}
             className="page-actions ml-auto flex min-w-0 items-center"
           />
-          {/* Every page shares these controls; a page may add its own after. */}
+          {/* A page may add its own controls here. */}
           <div className="workspace-toolbar-actions flex items-center">
-            {!isSettings && !isChat && <WorkspaceControls />}
             <div ref={setControlsSlot} className="contents" />
           </div>
         </header>

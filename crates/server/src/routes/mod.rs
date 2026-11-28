@@ -11,6 +11,7 @@ pub mod background_runs;
 pub mod bot_tasks;
 pub mod browser_sessions;
 pub mod build_space;
+pub mod design_space;
 pub mod capabilities;
 pub mod chat;
 pub mod config;

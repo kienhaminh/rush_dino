@@ -1,0 +1,46 @@
+---
+title: "Design"
+description: "A Space where bots draw frames as SVG or HTML files in a folder, shown as a design file with pages, layers and an inspector."
+---
+
+`design` is an installable [Space](spaces.md) (`builtin:design`). The operator registers a folder as a **design file**; bots draw **frames** in it as SVG or HTML files; the Design screen shows the file like a design tool: pages and layers on the left, the frames on a canvas in the middle, an inspector and the chat with Main on the right.
+
+<Info>**Status:** Built (`spaces/design/` package, `/api/spaces/design/*`, `/spaces/design` screen). Not built: drawing or editing on the canvas, the Prototype tab, Assets, Share and Present, comments and live collaborator cursors; the screen shows these controls inert.</Info>
+
+## Rules
+
+### Design files, pages and frames
+
+- **A design file is a folder.** It is a name and one existing local folder the operator registers, under the same folder rules as a [Build project](spaces.md#build-space-builtinbuild-v040): an absolute path (or `~/…`) to an existing directory, stored canonical, never the runtime home, inside it or one of its parents, nor the user's home folder or one of its parents. Only the operator registers, renames or removes one; registering a folder again keeps its name unless a new one is given, and removing one leaves the folder untouched.
+- **Pages are subfolders.** Every direct subfolder that holds at least one frame is a page, in name order. Frames directly in the design file's folder form a first page named `Frames`. Hidden entries (a name starting with `.`) and symbolic links are ignored.
+- **A frame is one `.svg` or `.html` file** in a page folder, listed in name order; its name is the file name without the extension. Its size comes from the SVG root's `width` and `height` (or its `viewBox`), or from an HTML frame's `<meta name="frame-size" content="<W>x<H>">`; without either it is 1440 × 900.
+- **Frames never run code in the app.** The screen draws an SVG frame as an image and an HTML frame in a sandboxed frame without scripts, so a frame must be self-contained: inline styles, inline SVG and `data:` images. A file over 2 MB is listed but not drawn, and only the listed file itself is read: a frame or page swapped for a symbolic link is refused.
+- **The screen only reads.** Layers come from parsing the frame's markup, without running it: its elements, named by `data-name`, then `id`, then `aria-label`, then a text element's own text, then the tag. The inspector shows the selected frame's place on the canvas and its size, and for a selected SVG layer the position, size, opacity, corner radius, fill and stroke its attributes declare. Every change to a frame goes through the chat, so bots are the one write path.
+- **The `DESIGN.md` convention.** A `DESIGN.md` in the folder holds the file's design rules and tokens; the `design-workflow` skill has Main read it before drawing.
+
+Why: a design file the operator can open in any editor, diff and commit is worth more than a private format, and SVG and HTML are what models already write well. Running bot-written markup inside the app's origin would hand it the operator's session, so frames are drawn without scripts.
+
+### Chat with Main
+
+- **One conversation per design file.** The panel on the right is Main's chat for that file. Each message starts Main on the file's conversation and mission (`design-<id>`) with the `design-workflow` skill, prefixed with the design file, its folder, the page and the selected frame's path, so "this frame" means what the operator sees.
+- **Turns write only in the design file's folder.** The mission is pinned to the folder exactly like a Build Session's: every turn on it (Main's and each teammate turn it reaches) uses the folder as its workspace and the [write fence](safety.md#write-fence) allows writes only there, in the temp directories and in package caches, Full Access included. Removing a design file retires its mission's folder, so a queued turn fails instead of running unfenced.
+- **The panel shows the work.** Your messages, Main's replies and, under each reply, the tools it called as steps. While a run is working the composer steers it.
+- **No bundled bots.** Main takes the request and may hand frames to teammates the operator or bots created; the Space adds none.
+
+Why: the same fence as Build keeps a design request from writing outside the design file, and passing the selection in the prompt replaces a selection protocol between the screen and the bots.
+
+### Routes and functions
+
+- `GET /api/spaces/design/files` (`Agent`) lists design files. `POST /api/spaces/design/files` (`Operator`) registers one from `path` with an optional `name`; `PATCH /api/spaces/design/files/:id` (`Operator`) renames it and `DELETE` removes it.
+- `GET /api/spaces/design/files/:id` (`Agent`) returns the file with its pages and frames (path relative to the folder, page, name, kind, bytes, modified time). `GET /api/spaces/design/files/:id/frame?path=<relative path>` (`Agent`) returns one listed frame's text; any path that is not a listed frame is refused.
+- `POST /api/spaces/design/files/:id/messages` (`Operator`) sends or steers a message, with optional `page` and `frame` naming the selection.
+- Every route refuses with `409 space_disabled` while the Space is off.
+- Main's read-only function: `design_list_files`. The Space adds no CLI command.
+
+## Code
+
+| Path | Holds |
+| --- | --- |
+| `spaces/design/` | The package: `space.toml`, the `design_files` migration, the `design-workflow` skill |
+| `crates/server/src/routes/design_space.rs` | `/api/spaces/design/*`: design files, the frame listing and reading, the fenced chat |
+| `web/src/features/design/` | The `/spaces/design` screen: file list, pages, layers, canvas, inspector, chat panel |

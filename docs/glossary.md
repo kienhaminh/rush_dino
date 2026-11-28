@@ -18,6 +18,14 @@ _Avoid_: Workspace (an agent's working folder in code), mode, profile, plugin
 Data a Space publishes through the Space contract for other Spaces to read by kind. The only way one Space uses another's data.
 _Avoid_: Export, shared table
 
+**Design file**:
+In the `design` Space, a folder the operator registers; its subfolders are pages and its `.svg` and `.html` files are frames. See [Design](features/space-design.md).
+_Avoid_: Document, project (a Build project)
+
+**Frame**:
+In the `design` Space, one self-contained SVG or HTML file drawn on the canvas, never run as code in the app.
+_Avoid_: Artboard, screen
+
 **Song** (planned):
 In the `music` Space, one voice: a key, a meter, a tempo, a line of notes with lyrics attached note by note. Stored as MusicXML, one append-only version per save.
 

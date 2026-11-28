@@ -766,3 +766,98 @@ async fn builtin_research_space_branches_experiments_and_records_runs_and_papers
     assert_eq!(status, StatusCode::OK);
     assert!(repo.join(".git").exists());
 }
+
+#[tokio::test]
+async fn builtin_design_space_lists_and_serves_only_frames_of_registered_folders() {
+    let home = tempfile::tempdir().unwrap();
+    let design_dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(design_dir.path().join("Landing")).unwrap();
+    std::fs::write(
+        design_dir.path().join("Landing/Hero.svg"),
+        "<svg width=\"10\" height=\"10\"/>",
+    )
+    .unwrap();
+    std::fs::write(design_dir.path().join("notes.txt"), "private").unwrap();
+    let (api, _state) = start_with_spaces(home.path(), Vec::new()).await;
+
+    let (status, off) = api
+        .call(Method::GET, "/api/spaces/design/files", None)
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{off}");
+
+    let (status, installed) = api
+        .call(
+            Method::POST,
+            "/api/spaces/install",
+            Some(json!({ "source": "builtin:design" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{installed}");
+    assert_eq!(installed["screens"][0]["route"], "/spaces/design");
+
+    // The runtime home is never a design file: its turns could write there.
+    let (status, refused) = api
+        .call(
+            Method::POST,
+            "/api/spaces/design/files",
+            Some(json!({ "path": home.path() })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+
+    let (status, file) = api
+        .call(
+            Method::POST,
+            "/api/spaces/design/files",
+            Some(json!({ "path": design_dir.path(), "name": "Landing page" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{file}");
+    assert_eq!(file["name"], "Landing page");
+    let id = file["id"].as_str().unwrap().to_owned();
+    assert_eq!(file["missionId"], format!("design-{id}"));
+
+    // Registering the same folder again keeps its name unless a new one is given.
+    let (status, again) = api
+        .call(
+            Method::POST,
+            "/api/spaces/design/files",
+            Some(json!({ "path": design_dir.path() })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{again}");
+    assert_eq!(again["id"], file["id"]);
+    assert_eq!(again["name"], "Landing page");
+
+    let detail = api.get(&format!("/api/spaces/design/files/{id}")).await;
+    assert_eq!(detail["pages"][0]["name"], "Landing");
+    assert_eq!(detail["pages"][0]["frames"][0]["path"], "Landing/Hero.svg");
+    assert_eq!(detail["pages"][0]["frames"][0]["kind"], "svg");
+
+    let frame = api
+        .get(&format!(
+            "/api/spaces/design/files/{id}/frame?path=Landing%2FHero.svg"
+        ))
+        .await;
+    assert!(frame["content"].as_str().unwrap().starts_with("<svg"));
+    for refused in ["notes.txt", "Landing%2F..%2Fnotes.txt", "%2Fetc%2Fhosts"] {
+        let (status, body) = api
+            .call(
+                Method::GET,
+                &format!("/api/spaces/design/files/{id}/frame?path={refused}"),
+                None,
+            )
+            .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{refused}: {body}");
+    }
+
+    let (status, deleted) = api
+        .call(
+            Method::DELETE,
+            &format!("/api/spaces/design/files/{id}"),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{deleted}");
+    assert!(design_dir.path().join("Landing/Hero.svg").exists());
+}

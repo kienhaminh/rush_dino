@@ -1,0 +1,20 @@
+id = "design"
+version = "0.1.0"
+description = "Design files as folders of SVG and HTML frames, drawn by bots."
+
+[[screens]]
+id = "design-home"
+label = "Design"
+route = "/spaces/design"
+icon = "palette"
+
+[[queries]]
+name = "design_list_files"
+description = "List Design files: name, folder, conversation and mission (read-only)."
+sql = "SELECT id, name, path, conversation_id, mission_id, created_at, updated_at FROM design_files ORDER BY updated_at DESC, id ASC LIMIT COALESCE(?1, 50)"
+
+[[queries.params]]
+name = "limit"
+description = "Maximum number of design files to return (default 50)"
+kind = "integer"
+required = false
