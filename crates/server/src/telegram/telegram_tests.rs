@@ -6,7 +6,14 @@ fn validates_botfather_tokens_and_rejects_malformed_values() {
         validate_token_format("  123456:ABC-DEF_xyz123  ").unwrap(),
         "123456:ABC-DEF_xyz123"
     );
-    for invalid in ["", "   ", "nocolon", "short:1", "123:has space", "123:line\nbreak"] {
+    for invalid in [
+        "",
+        "   ",
+        "nocolon",
+        "short:1",
+        "123:has space",
+        "123:line\nbreak",
+    ] {
         assert!(validate_token_format(invalid).is_err(), "{invalid:?}");
     }
 }
