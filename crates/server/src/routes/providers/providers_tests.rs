@@ -83,14 +83,10 @@ fn create_profile_requires_an_api_key_only_for_api_key_auth() {
 #[tokio::test]
 async fn oauth_complete_rejects_unknown_pending_session() {
     let store = PendingOAuthStore::new();
-    let error = consume_pending_oauth_session(
-        &store,
-        "missing",
-        Duration::from_secs(300),
-        Instant::now(),
-    )
-    .await
-    .expect_err("missing session should fail");
+    let error =
+        consume_pending_oauth_session(&store, "missing", Duration::from_secs(300), Instant::now())
+            .await
+            .expect_err("missing session should fail");
 
     assert!(error.to_string().contains("expired"));
 }

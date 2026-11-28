@@ -1,26 +1,35 @@
-use std::time::Instant;
+mod oauth;
+mod profiles;
 
-use crate::provider_profiles::{
-    available_profiles, finish_oauth_sign_in, get_oauth_profile, load_profile_catalog,
-    sync_openrouter_profile, validate_base_url, MODEL_SOURCE_HEADER, OAUTH_PENDING_TTL,
-    REMOTE_VERIFIED_HEADER,
-};
-use crate::state::AppState;
-use crate::state::{OAuthOutcome, PendingOAuthSession};
 use axum::{
-    extract::{Path, Query, State},
+    extract::{Path, State},
     http::HeaderValue,
     response::{IntoResponse, Response},
     Json,
 };
 use rushdino_common::{
-    config::{AuthMethod, Provider, ProviderProfile},
+    config::{Provider, ProviderProfile},
     models::{Message, Role},
     AppConfig, AppError, CredentialsConfig, Result,
 };
 use rushdino_providers::types::{ChatRequest, ModelInfo, ThinkingLevel};
 use rushdino_providers::ProviderService;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
+
+use crate::provider_profiles::{load_profile_catalog, MODEL_SOURCE_HEADER, REMOTE_VERIFIED_HEADER};
+use crate::state::AppState;
+
+pub use oauth::{
+    connect_profile_oauth_complete, connect_profile_oauth_start, connect_profile_oauth_status,
+    CompleteOAuthRequest, OAuthStatusQuery, OAuthStatusResponse, StartOAuthResponse,
+};
+pub use profiles::{
+    create_profile, delete_profile, list_profiles, update_profile, CreateProfileRequest,
+    UpdateProfileRequest,
+};
+
+#[cfg(test)]
+use profiles::validate_create_profile_request;
 
 const CONNECTION_TEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 /// Room for reasoning models, which spend tokens thinking before any text.
@@ -46,37 +55,6 @@ impl From<AppError> for ConnectionTestError {
     }
 }
 
-pub use rushdino_common::config::NewProfile as CreateProfileRequest;
-
-#[derive(Debug, Deserialize)]
-pub struct UpdateProfileRequest {
-    pub name: String,
-    pub auth_method: AuthMethod,
-    pub base_url: Option<String>,
-    pub api_key: Option<String>,
-}
-
-#[derive(Debug, Serialize)]
-pub struct StartOAuthResponse {
-    pub session_id: String,
-    pub auth_url: String,
-    /// Whether RushDino receives the provider's redirect itself, so nothing needs pasting.
-    pub callback_listening: bool,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct OAuthStatusQuery {
-    pub session_id: String,
-}
-
-#[derive(Debug, Serialize)]
-pub struct OAuthStatusResponse {
-    /// `waiting`, `connected`, `failed` or `expired`.
-    pub status: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub message: Option<String>,
-}
-
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VerifyProviderResponse {
@@ -97,247 +75,6 @@ pub struct TestConnectionResponse {
     pub verification: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct CompleteOAuthRequest {
-    pub session_id: String,
-    pub redirect_url: String,
-}
-
-pub async fn list_profiles(State(state): State<AppState>) -> Result<Json<Vec<ProviderProfile>>> {
-    let config = AppConfig::load_from_path(&state.config_path)?;
-    let credentials = CredentialsConfig::load_from_path(&state.credentials_path)?;
-    Ok(Json(available_profiles(&config, &credentials)))
-}
-
-pub async fn create_profile(
-    State(state): State<AppState>,
-    Json(payload): Json<CreateProfileRequest>,
-) -> Result<Json<ProviderProfile>> {
-    tracing::info!("POST /api/profiles - creating profile: {}", payload.name);
-    validate_create_profile_request(&payload)?;
-    let config_guard = state.runtime.config_write_lock.lock().await;
-    let config_file_guard = state.runtime.lock_config_file().await?;
-    let mut config = AppConfig::load_from_path(&state.config_path)?;
-    let mut credentials = CredentialsConfig::load_from_path(&state.credentials_path)?;
-
-    let profile = payload.add_to(
-        uuid::Uuid::new_v4().to_string(),
-        &mut config,
-        &mut credentials,
-    );
-
-    validate_base_url(&profile)?;
-
-    // Explicitly adding the first OpenAI connection also admits custom endpoints to Main.
-    if profile.provider_kind == Provider::OpenAI
-        && config.chat_model_choice.is_none()
-        && !config
-            .profiles
-            .iter()
-            .any(|other| other.id != profile.id && other.provider_kind == Provider::OpenAI)
-    {
-        config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
-            profile_id: profile.id.clone(),
-            model: crate::provider_runtime::DEFAULT_MAIN_MODEL.to_owned(),
-        });
-    }
-
-    config.save_to_path(&state.config_path)?;
-    credentials.save_to_path(&state.credentials_path)?;
-    drop(config_file_guard);
-    drop(config_guard);
-
-    // Refresh engine with new config
-    let _ = crate::refresh_engine_provider(&state).await;
-
-    sync_openrouter_profile(&state, &profile);
-
-    Ok(Json(profile))
-}
-
-fn validate_create_profile_request(payload: &CreateProfileRequest) -> Result<()> {
-    payload.validate()
-}
-
-pub async fn update_profile(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-    Json(payload): Json<UpdateProfileRequest>,
-) -> Result<Json<ProviderProfile>> {
-    let config_guard = state.runtime.config_write_lock.lock().await;
-    let config_file_guard = state.runtime.lock_config_file().await?;
-    let mut config = AppConfig::load_from_path(&state.config_path)?;
-    let mut credentials = CredentialsConfig::load_from_path(&state.credentials_path)?;
-
-    let profile = config
-        .profiles
-        .iter_mut()
-        .find(|p| p.id == id)
-        .ok_or_else(|| AppError::Validation(format!("Profile not found: {}", id)))?;
-
-    let key_only = match profile.provider_kind {
-        Provider::OpenRouter => Some("OpenRouter"),
-        Provider::OpenCode => Some("OpenCode"),
-        Provider::Vercel => Some("Vercel AI Gateway"),
-        _ => None,
-    };
-    if let Some(name) = key_only.filter(|_| payload.auth_method != AuthMethod::ApiKey) {
-        return Err(AppError::Validation(format!(
-            "{name} requires API-key authentication"
-        )));
-    }
-
-    profile.name = payload.name;
-    profile.auth_method = payload.auth_method;
-    profile.base_url = payload.base_url;
-
-    if let Some(api_key) = payload.api_key {
-        let mut secrets = credentials.profiles.entry(id.clone()).or_default().clone();
-        if api_key.is_empty() {
-            secrets.api_key = None;
-        } else {
-            secrets.api_key = Some(api_key);
-        }
-        credentials.profiles.insert(id.clone(), secrets);
-    }
-
-    let updated_profile = profile.clone();
-
-    validate_base_url(&updated_profile)?;
-
-    config.save_to_path(&state.config_path)?;
-    credentials.save_to_path(&state.credentials_path)?;
-    drop(config_file_guard);
-    drop(config_guard);
-
-    // Refresh engine with new config
-    let _ = crate::refresh_engine_provider(&state).await;
-
-    crate::provider_connections::clear(&config.data_dir, &updated_profile.id).await;
-    sync_openrouter_profile(&state, &updated_profile);
-
-    Ok(Json(updated_profile))
-}
-
-pub async fn connect_profile_oauth_start(
-    State(state): State<AppState>,
-    Path(profile_id): Path<String>,
-) -> Result<Json<StartOAuthResponse>> {
-    let config = AppConfig::load_from_path(&state.config_path)?;
-    let profile = get_oauth_profile(&config, &profile_id)?;
-    let login = rushdino_auth::start(&profile.provider_kind)?;
-    let session_id = uuid::Uuid::new_v4().to_string();
-    let auth_url = login.auth_url.clone();
-    state
-        .pending_oauth
-        .insert(
-            session_id.clone(),
-            PendingOAuthSession::from_login(profile.id.clone(), login, Instant::now()),
-        )
-        .await;
-
-    let callback_listening = match rushdino_auth::local_callback(&profile.provider_kind) {
-        Some((port, path)) => {
-            state
-                .oauth_callback
-                .ensure_listening(&state, port, path, OAUTH_PENDING_TTL)
-                .await
-        }
-        None => false,
-    };
-
-    Ok(Json(StartOAuthResponse {
-        session_id,
-        auth_url,
-        callback_listening,
-    }))
-}
-
-pub async fn connect_profile_oauth_complete(
-    State(state): State<AppState>,
-    Path(profile_id): Path<String>,
-    Json(payload): Json<CompleteOAuthRequest>,
-) -> Result<Json<serde_json::Value>> {
-    let pending = state
-        .pending_oauth
-        .get(&payload.session_id)
-        .await
-        .ok_or_else(|| {
-            AppError::Validation("OAuth session expired or was not found. Start again.".into())
-        })?;
-    if pending.profile_id != profile_id {
-        return Err(AppError::Validation(
-            "OAuth session does not match the selected profile. Start again.".into(),
-        ));
-    }
-    finish_oauth_sign_in(&state, &payload.session_id, &payload.redirect_url).await?;
-    Ok(Json(serde_json::json!({ "status": "connected" })))
-}
-
-pub async fn connect_profile_oauth_status(
-    State(state): State<AppState>,
-    Path(profile_id): Path<String>,
-    Query(query): Query<OAuthStatusQuery>,
-) -> Result<Json<OAuthStatusResponse>> {
-    if let Some(pending) = state.pending_oauth.get(&query.session_id).await {
-        if pending.profile_id != profile_id {
-            return Err(AppError::NotFound("OAuth session not found".into()));
-        }
-        return Ok(Json(OAuthStatusResponse {
-            status: "waiting",
-            message: None,
-        }));
-    }
-    Ok(Json(
-        match state.pending_oauth.outcome(&query.session_id).await {
-            Some(OAuthOutcome::Connected) => OAuthStatusResponse {
-                status: "connected",
-                message: None,
-            },
-            Some(OAuthOutcome::Failed(message)) => OAuthStatusResponse {
-                status: "failed",
-                message: Some(message),
-            },
-            None => OAuthStatusResponse {
-                status: "expired",
-                message: None,
-            },
-        },
-    ))
-}
-
-pub async fn delete_profile(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-) -> Result<Json<serde_json::Value>> {
-    let config_guard = state.runtime.config_write_lock.lock().await;
-    let config_file_guard = state.runtime.lock_config_file().await?;
-    let mut config = AppConfig::load_from_path(&state.config_path)?;
-    let mut credentials = CredentialsConfig::load_from_path(&state.credentials_path)?;
-
-    config.fallback_profile_ids.retain(|fid| fid != &id);
-    config.profiles.retain(|p| p.id != id);
-    if config
-        .chat_model_choice
-        .as_ref()
-        .is_some_and(|choice| choice.profile_id == id)
-    {
-        config.chat_model_choice = None;
-    }
-    credentials.profiles.remove(&id);
-
-    config.save_to_path(&state.config_path)?;
-    credentials.save_to_path(&state.credentials_path)?;
-    drop(config_file_guard);
-    drop(config_guard);
-    crate::provider_connections::clear(&config.data_dir, &id).await;
-
-    // Refresh engine with new config
-    let _ = crate::refresh_engine_provider(&state).await;
-
-    Ok(Json(serde_json::json!({ "status": "deleted" })))
 }
 
 pub async fn list_provider_models(
