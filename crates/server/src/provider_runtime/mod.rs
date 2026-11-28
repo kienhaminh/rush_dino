@@ -126,41 +126,28 @@ pub async fn refresh_runtime_from_disk(
                     }
                 },
             };
-            let agent_config = {
-                use rushdino_agent::memory_bootstrap::{
-                    DEFAULT_BOOTSTRAP_MAX_CHARS, DEFAULT_BOOTSTRAP_TOTAL_MAX_CHARS,
-                };
-                AgentConfig {
-                    tool_evaluation: config.agent.tool_evaluation,
-                    acknowledge_tool_work: config.agent.acknowledge_tool_work,
-                    thinking_level: config
-                        .agent
-                        .thinking_level
-                        .as_deref()
-                        .and_then(rushdino_providers::types::ThinkingLevel::parse)
-                        .unwrap_or(rushdino_providers::types::ThinkingLevel::Medium),
-                    bootstrap_max_chars: config
-                        .bootstrap
-                        .max_chars_per_file
-                        .unwrap_or(DEFAULT_BOOTSTRAP_MAX_CHARS),
-                    bootstrap_total_max_chars: config
-                        .bootstrap
-                        .max_total_chars
-                        .unwrap_or(DEFAULT_BOOTSTRAP_TOTAL_MAX_CHARS),
-                    max_context_tokens: config
-                        .agent
-                        .max_context_tokens
-                        .unwrap_or(rushdino_providers::catalog::DEFAULT_CONTEXT_CAP),
-                    max_iterations: config
-                        .agent
-                        .max_iterations
-                        .unwrap_or(AgentConfig::default().max_iterations),
-                    repeated_tool_calls: config.limits.repeated_tool_calls,
-                    compaction: config.compaction.clone(),
-                    pinned_instructions_max_chars: config.prompt.pinned_instructions_max_chars,
-                    auto_recovery: config.agent.auto_recovery,
-                    ..AgentConfig::default()
-                }
+            let agent_config = AgentConfig {
+                tool_evaluation: config.agent.tool_evaluation,
+                acknowledge_tool_work: config.agent.acknowledge_tool_work,
+                thinking_level: config
+                    .agent
+                    .thinking_level
+                    .as_deref()
+                    .and_then(rushdino_providers::types::ThinkingLevel::parse)
+                    .unwrap_or(rushdino_providers::types::ThinkingLevel::Medium),
+                max_context_tokens: config
+                    .agent
+                    .max_context_tokens
+                    .unwrap_or(rushdino_providers::catalog::DEFAULT_CONTEXT_CAP),
+                max_iterations: config
+                    .agent
+                    .max_iterations
+                    .unwrap_or(AgentConfig::default().max_iterations),
+                repeated_tool_calls: config.limits.repeated_tool_calls,
+                compaction: config.compaction.clone(),
+                pinned_instructions_max_chars: config.prompt.pinned_instructions_max_chars,
+                auto_recovery: config.agent.auto_recovery,
+                ..AgentConfig::default()
             };
             let extra_tools: Vec<Arc<dyn Tool>> = crate::agent_tools::build_core_backend_tools(
                 runtime.spaces().cloned(),

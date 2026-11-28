@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { AsyncContent, EmptyState } from "@/components/AsyncContent";
 import { Button } from "@/components/ui/button";
-import { brainKeys, dreamsApi, soulMemoryApi } from "./api";
+import { brainKeys, dreamsApi, memoryNotesApi } from "./api";
 import {
   actorLabel,
   changeActors,
@@ -38,8 +38,8 @@ export function MemoryTab({ query }: { query: string }) {
     queryFn: ({ signal }) => dreamsApi.changes(signal),
   });
   const notes = useQuery({
-    queryKey: brainKeys.soulMemory,
-    queryFn: ({ signal }) => soulMemoryApi.state(signal),
+    queryKey: brainKeys.memoryNotes,
+    queryFn: ({ signal }) => memoryNotesApi.list(signal),
   });
   const [kind, setKind] = useState<KindFilter>("all");
   const [status, setStatus] = useState<StatusFilter>("live");

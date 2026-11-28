@@ -63,64 +63,46 @@ async fn brain_memory_management_e2e() {
     );
     let app = support::build_test_app(home.path(), config, credentials).await;
 
-    let (status, saved) = send(
-        &app,
-        Method::PATCH,
-        "/api/system/soul-memory/file",
-        json!({"filename": "MEMORY.md", "content": "# Preferences\nConcise answers\n"}),
+    std::fs::write(
+        home.path().join("MEMORY.md"),
+        "# Preferences\nConcise answers\n",
     )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(saved["content"], "# Preferences\nConcise answers\n");
-    let (status, refused) = send(
-        &app,
-        Method::PATCH,
-        "/api/system/soul-memory/file",
-        json!({"filename": "IDENTITY.md", "content": "x".repeat(2_001)}),
+    .expect("write MEMORY.md");
+    std::fs::write(
+        home.path()
+            .join("memory")
+            .join("daily")
+            .join("2024-02-29.md"),
+        "Updated note",
     )
-    .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert!(
-        refused.to_string().contains("the limit is 2000"),
-        "{refused}"
-    );
+    .expect("write daily note");
 
-    let note_path = "/api/system/soul-memory/daily/2024-02-29";
-    let (status, note) = send(
-        &app,
-        Method::PUT,
-        note_path,
-        json!({"content": "First note"}),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(note["name"], "memory/daily/2024-02-29.md");
-    let (status, note) = send(
-        &app,
-        Method::PUT,
-        note_path,
-        json!({"content": "Updated note"}),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(note["content"], "Updated note");
-    let (status, _) = send(
-        &app,
-        Method::PUT,
-        "/api/system/soul-memory/daily/2024-02-30",
-        json!({"content": "Invalid"}),
-    )
-    .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    let (status, state) = send(&app, Method::GET, "/api/system/soul-memory", json!({})).await;
+    let (status, state) = send(&app, Method::GET, "/api/system/memory-notes", json!({})).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         state["memory"]["content"],
         "# Preferences\nConcise answers\n"
     );
+    assert!(state.get("soul").is_none());
+    assert!(state.get("bootstrap").is_none());
+    assert!(state.get("identityFiles").is_none());
     assert!(state["dailyFiles"]
         .as_array()
         .expect("daily files")
         .iter()
-        .any(|file| file["content"] == "Updated note"));
+        .any(|file| file["name"] == "memory/daily/2024-02-29.md"
+            && file["content"] == "Updated note"));
+
+    let legacy_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/system/soul-memory")
+                .body(Body::empty())
+                .expect("legacy request"),
+        )
+        .await
+        .expect("legacy response");
+    assert_eq!(legacy_res.status(), StatusCode::NOT_FOUND);
 }

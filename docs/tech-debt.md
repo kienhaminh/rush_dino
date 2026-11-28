@@ -68,7 +68,6 @@ Order of work: the core first, following the adopted list in [Fast local chat](a
 Adapters that still hold rules; move each into the named domain function.
 
 - **`routes/agents.rs` reads and writes workspace files**, validates ids and file names and builds file records in the handler; move into `AgentManager`.
-- **`routes/soul_memory.rs` checks core-file names and daily-memory dates and writes the files**; move into the `memory` module.
 - **SQL runs in handlers** in `routes/metrics*.rs`; move each query into its store.
 - **Only Run start/get/wait have migrated to the unified management contract**. Config and skill management still use legacy CLI/domain outcomes; Run list/abort and other namespaces are not advertised as migrated.
 - **Run admission has a conservative uncertain window**. Reservation, enqueue and receipt completion are separate durable commits. An interrupted reservation returns unknown and never re-enqueues, but has no automatic reconciliation to an admitted Run.

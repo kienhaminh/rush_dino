@@ -385,15 +385,6 @@ fn deserialize_hour<'de, D: serde::Deserializer<'de>>(
     Ok(hour)
 }
 
-/// Bootstrap file injection limits for the system prompt.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
-pub struct BootstrapConfig {
-    /// Max characters per bootstrap file (default: 20 000).
-    pub max_chars_per_file: Option<usize>,
-    /// Max total characters for all bootstrap files combined (default: 150 000).
-    pub max_total_chars: Option<usize>,
-}
-
 /// Main chat's saved picker choice: the only model a profile runs when a run names none.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -444,8 +435,6 @@ pub struct AppConfig {
     pub openai: ProviderModelConfig,
     pub anthropic: ProviderModelConfig,
     pub security: SecurityConfig,
-    #[serde(default)]
-    pub bootstrap: BootstrapConfig,
     #[serde(default)]
     pub agent: AgentSection,
     /// External MCP servers connected via HTTP/SSE.
@@ -509,7 +498,6 @@ impl Default for AppConfig {
                 model: "claude-opus-5-5".to_owned(),
             },
             security: SecurityConfig::default(),
-            bootstrap: BootstrapConfig::default(),
             agent: AgentSection::default(),
             mcp_servers: Vec::new(),
             local_clis: LocalClisConfig::default(),

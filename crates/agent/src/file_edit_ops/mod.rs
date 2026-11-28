@@ -19,13 +19,10 @@ use edits::{MAX_DIFF_BYTES, MAX_DIFF_LINES};
 pub use edits::apply_edits;
 #[allow(unused_imports)]
 pub use edits::{prepare_write, unified_diff, Applied, Changed, Edit};
-pub(crate) use guards::{check_core_file_size, protect_runtime_config};
+pub(crate) use guards::protect_runtime_config;
 #[allow(unused_imports)]
 pub use guards::{is_credentials_file, is_protected_runtime_read, is_read_denied};
-#[cfg(test)]
-pub use ops::edit_file;
-pub(crate) use ops::edit_file_in_home;
-pub use ops::{read_file, write_file};
+pub use ops::{edit_file, read_file, write_file};
 #[allow(unused_imports)]
 pub use text::{LineEnding, TextFile};
 

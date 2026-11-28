@@ -1,7 +1,5 @@
 use rushdino_providers::types::ToolDefinition;
 
-use crate::memory_bootstrap::BootstrapContextFile;
-
 #[derive(Clone)]
 pub struct SkillEntry {
     pub name: String,
@@ -30,8 +28,6 @@ pub struct SystemPromptParams {
     pub tool_defs: Vec<ToolDefinition>,
     pub skills: Vec<SkillEntry>,
     pub agents: Vec<AgentEntry>,
-    pub ctx_files: Vec<BootstrapContextFile>,
-    pub truncation_warnings: Vec<String>,
     pub workspace_dir: Option<String>,
     pub user_preference_summary: Option<String>,
     pub guidance: Option<String>,

@@ -119,7 +119,7 @@ async function mount(path: string) {
     if (url === "/api/pinned-instructions")
       return Response.json({ pins: [], budgetChars: 600 });
     if (url === "/api/skills") return Response.json({ items: [] });
-    if (url === "/api/system/soul-memory")
+    if (url === "/api/system/memory-notes")
       return Response.json({
         dataDir: "/tmp",
         memory: {
@@ -131,9 +131,6 @@ async function mount(path: string) {
           lineCount: 1,
           content: "# Me",
         },
-        soul: null,
-        bootstrap: null,
-        identityFiles: [],
         dailyFiles: [],
       });
     if (url === "/api/dreams/journal/chg-edit/undo" && method === "POST")

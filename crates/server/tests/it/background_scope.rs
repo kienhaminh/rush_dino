@@ -131,7 +131,7 @@ async fn each_kind_offers_only_its_tools_and_refuses_the_rest() {
         ("write", json!({"path": "outside.txt", "content": "x"})),
         (
             "edit",
-            json!({"path": "USER.md", "oldText": "a", "newText": "b"}),
+            json!({"path": "MEMORY.md", "oldText": "a", "newText": "b"}),
         ),
         ("web_search", json!({"query": "x"})),
     ];
@@ -139,7 +139,7 @@ async fn each_kind_offers_only_its_tools_and_refuses_the_rest() {
         .iter()
         .map(|(tool, args)| json!({"tool": tool, "args": args}))
         .collect();
-    calls.push(json!({"tool": "read", "args": {"path": "USER.md"}}));
+    calls.push(json!({"tool": "read", "args": {"path": "MEMORY.md"}}));
     let message = json!({"calls": calls}).to_string();
     let done = run_background(&h, "machine_review", &message).await;
     assert_eq!(done["state"], "completed", "{done}");

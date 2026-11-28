@@ -79,28 +79,6 @@ export function oversightLabel(
   return OVERSIGHT_LABELS[oversight as OversightLevel] ?? oversight;
 }
 
-export type AgentFile = {
-  name: string;
-  content: string;
-  path: string;
-  missing: boolean;
-};
-
-export type AgentRuntime = {
-  files: AgentFile[];
-  skills: { name: string; description: string }[];
-  toolSections: {
-    id: string;
-    label: string;
-    tools: {
-      id: string;
-      label: string;
-      description: string;
-      enabled: boolean;
-    }[];
-  }[];
-};
-
 export type AgentInput = {
   name: string;
   displayName?: string;
@@ -202,7 +180,6 @@ export type BotTelegramStatus = {
 export const agentKeys = {
   all: ["agents"] as const,
   main: ["agents", "main"] as const,
-  runtime: (id: string) => ["agents", id, "runtime"] as const,
   memory: (id: string) => ["agents", id, "memory"] as const,
   telegram: (id: string) => ["agents", id, "telegram"] as const,
   loops: (agentId?: string) =>
@@ -214,8 +191,6 @@ export const agentsApi = {
     request<{ items: Agent[] }>("/api/agents", { signal }),
   getMain: (signal?: AbortSignal) =>
     request<Agent>("/api/agents/main", { signal }),
-  runtime: (id: string, signal?: AbortSignal) =>
-    request<AgentRuntime>(`/api/agents/${segment(id)}/runtime`, { signal }),
   getMemory: (id: string, signal?: AbortSignal) =>
     request<AgentMemory>(`/api/agents/${segment(id)}/memory`, { signal }),
   saveMemory: (id: string, content: string) =>
@@ -230,11 +205,6 @@ export const agentsApi = {
   delete: (id: string) =>
     request<{ deleted: boolean; id: string }>(`/api/agents/${segment(id)}`, {
       method: "DELETE",
-    }),
-  saveFile: (id: string, name: string, content: string) =>
-    request(`/api/agents/${segment(id)}/files/${segment(name)}`, {
-      method: "PATCH",
-      body: { content },
     }),
   resume: (id: string) =>
     request<Agent>(`/api/agents/${segment(id)}/resume`, { method: "POST" }),

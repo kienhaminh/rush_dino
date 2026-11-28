@@ -135,6 +135,6 @@ Why: a bounded review-only pilot tests whether recurring evidence produces usefu
 | `crates/agent/src/pinned_instructions.rs` | Pinned instructions |
 | `crates/server/src/dream_schedule.rs` | When a dream starts |
 | `crates/server/src/routes/dreams.rs` | Dream journal, Brain changelog and undo routes |
-| `crates/server/src/soul_memory_service.rs` | Legacy workspace memory file operations and system prompt inspection service |
-| `crates/server/src/routes/soul_memory.rs` | Legacy workspace memory file routes |
+| `crates/server/src/memory_notes_service.rs` | Workspace `MEMORY.md` / daily notes read service and system prompt / tool inspection |
+| `crates/server/src/routes/system_memory.rs` | System memory-notes, prompt, and tool inspection routes |
 | `web/src/features/brain` | The Brain screen: Memory, Knowledge and Skills |

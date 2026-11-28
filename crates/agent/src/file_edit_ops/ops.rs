@@ -8,7 +8,7 @@ use crate::file_state::{FileStateStore, Purpose};
 
 use super::{
     edits::{apply, prepare_write, unified_diff, Changed, Edit},
-    guards::{check_core_file_size, is_credentials_file},
+    guards::is_credentials_file,
     text::TextFile,
 };
 
@@ -74,25 +74,12 @@ fn paginate(text: &str, offset: usize, limit: usize) -> String {
 
 /// Applies `edits` to the text file at `path` after checking `session` read its
 /// current content; writes once, keeping line endings, BOM and permissions.
-#[cfg(test)]
 pub async fn edit_file(
     states: &FileStateStore,
     session: &str,
     path: &Path,
     label: &str,
     edits: &[Edit],
-) -> Result<Changed> {
-    edit_file_in_home(states, session, path, label, edits, None).await
-}
-
-/// Applies `edits` to `path` and enforces core-file size limits when `runtime_home` is given.
-pub(crate) async fn edit_file_in_home(
-    states: &FileStateStore,
-    session: &str,
-    path: &Path,
-    label: &str,
-    edits: &[Edit],
-    runtime_home: Option<&Path>,
 ) -> Result<Changed> {
     let _write = states.lock_writes().await;
     let bytes = match fs::read(path).await {
@@ -120,9 +107,6 @@ pub(crate) async fn edit_file_in_home(
         })
         .collect();
     let applied = apply(&file.text, &edits, !secret).map_err(AppError::Validation)?;
-    if let Some(home) = runtime_home {
-        check_core_file_size(&canonical, home, &applied.text)?;
-    }
     let out = file.encode(&applied.text);
     fs::write(&canonical, &out).await?;
     states.record(session, &canonical, &out, modified(&canonical).await);

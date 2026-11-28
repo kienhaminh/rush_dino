@@ -163,13 +163,12 @@ impl Tool for FileEditTool {
             )?;
             crate::mission_folders::check_write(&effective_workspace, &target)?;
         }
-        let changed = file_edit_ops::edit_file_in_home(
+        let changed = file_edit_ops::edit_file(
             &self.states,
             &session_key(context.as_ref()),
             &target,
             path_str,
             &edits,
-            Some(&self.workspace),
         )
         .await?;
         let count = edits.len();

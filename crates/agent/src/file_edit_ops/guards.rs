@@ -48,26 +48,6 @@ pub fn is_read_denied(path: &Path, runtime_home: &Path) -> bool {
     false
 }
 
-/// Core files directly under `runtime_home` enforce prompt character limits on save.
-pub(crate) fn check_core_file_size(path: &Path, runtime_home: &Path, content: &str) -> Result<()> {
-    let home = runtime_home
-        .canonicalize()
-        .unwrap_or_else(|_| runtime_home.to_path_buf());
-    let Some(parent) = path.parent() else {
-        return Ok(());
-    };
-    let parent_canon = parent
-        .canonicalize()
-        .unwrap_or_else(|_| parent.to_path_buf());
-    if parent_canon != home && !same_file(parent, &home) {
-        return Ok(());
-    }
-    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-        return Ok(());
-    };
-    rushdino_common::core_files::check_size(name, content)
-}
-
 /// Runtime configuration is operator-owned, even when a workspace contains it.
 pub(crate) fn protect_runtime_config(path: &Path, runtime_home: &Path) -> Result<()> {
     let home = runtime_home

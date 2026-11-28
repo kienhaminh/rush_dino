@@ -268,7 +268,7 @@ async fn offline_app_smoke_covers_core_routes() {
         "/api/runs",
         "/api/input-requests",
         "/api/system/summary",
-        "/api/system/soul-memory",
+        "/api/system/memory-notes",
         "/api/system/tools",
     ] {
         let (status, _body) = send_empty(&app, Method::GET, route).await;

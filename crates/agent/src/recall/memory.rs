@@ -108,14 +108,7 @@ impl MemoryRecall {
         let root = self.memory.root().clone();
         let memory_dir = root.join("memory");
 
-        // Root-level identity files, the canonical MEMORY.md, then the memory directory.
         let mut all_files: Vec<PathBuf> = Vec::new();
-        for name in &["SOUL.md", "USER.md", "AGENTS.md", "IDENTITY.md", "TOOLS.md"] {
-            let path = root.join(name);
-            if path.exists() {
-                all_files.push(path);
-            }
-        }
         let root_memory = root.join("MEMORY.md");
         if root_memory.exists() {
             all_files.push(root_memory);
