@@ -6,7 +6,7 @@ use axum::{
 use serde_json::json;
 use tower::ServiceExt;
 
-use rushdino_agent::tools::bash::{with_tool_execution_context, ToolExecutionContext};
+use rushdino_agent::runtime_context::{with_tool_execution_context, ToolExecutionContext};
 
 use crate::support::{
     build_test_app_with_state, mock_provider::{setup_with_state, Mock},

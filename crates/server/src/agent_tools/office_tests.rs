@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use rushdino_agent::{
     tool_registry::Tool,
-    tools::bash::{with_tool_execution_context, ToolExecutionContext},
+    runtime_context::{with_tool_execution_context, ToolExecutionContext},
 };
 use rushdino_space::SpaceLedger;
 use serde_json::{json, Value};

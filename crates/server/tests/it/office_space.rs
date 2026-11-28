@@ -172,12 +172,12 @@ async fn a_bot_writes_its_own_pages_through_office_space_tool() {
         !schema_props.contains_key("trashed"),
         "operator-only trashed must not appear in office_space schema: {schema_props:?}"
     );
-    let ctx = rushdino_agent::tools::bash::ToolExecutionContext {
+    let ctx = rushdino_agent::runtime_context::ToolExecutionContext {
         actor_id: "main".into(),
         ..Default::default()
     };
 
-    let created_raw = rushdino_agent::tools::bash::with_tool_execution_context(
+    let created_raw = rushdino_agent::runtime_context::with_tool_execution_context(
         ctx.clone(),
         office_tool.execute(json!({
             "action": "create_page",
@@ -193,7 +193,7 @@ async fn a_bot_writes_its_own_pages_through_office_space_tool() {
     assert_eq!(report["blocks"][1]["type"], "todo");
     let id = report["id"].as_str().unwrap();
 
-    let updated_raw = rushdino_agent::tools::bash::with_tool_execution_context(
+    let updated_raw = rushdino_agent::runtime_context::with_tool_execution_context(
         ctx.clone(),
         office_tool.execute(json!({
             "action": "update_page",
@@ -220,7 +220,7 @@ async fn a_bot_writes_its_own_pages_through_office_space_tool() {
         )
         .await;
     assert_eq!(plan["createdBy"], serde_json::Value::Null);
-    let err = rushdino_agent::tools::bash::with_tool_execution_context(
+    let err = rushdino_agent::runtime_context::with_tool_execution_context(
         ctx,
         office_tool.execute(json!({
             "action": "update_page",

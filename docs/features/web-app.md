@@ -106,13 +106,15 @@ Related: [Display feed](chat.md#display-feed).
 | --- | --- |
 | `web/src` | The web app |
 | `web/src/features` | One folder per screen |
-| `web/src/features/settings/developerMode.ts` | The Developer mode setting |
+| `web/src/lib` | Shared client utilities (`attentionApi.ts`, `conversationEvents.ts`, `developerMode.ts`, `dinoStatus.ts`) |
 | `web/src/components/ui` | The shared design-system components |
+| `web/src/components/conversation`, `web/src/components/attention`, `web/src/components/spaces` | Shared conversation, attention, and Space UI components |
 | `crates/server/src/web_host.rs` | The embedded web host and its gateway rules |
 | `crates/cli/src/tailscale.rs` | Tailscale Serve setup |
 | `crates/server/src/routes/browser_sessions.rs` | Launch links and browser sessions |
 | `crates/agent/src/tracing` | The span store and its queries |
 | `crates/server/src/routes/traces.rs` | Trace routes |
+| `crates/server/src/metrics_service/` | Metrics queries, comparison, prompt-cache, and subscription analysis |
 | `crates/server/src/routes/metrics.rs` | Metrics routes |
 | `crates/server/src/routes/dictation.rs` | The dictation WebSocket |
 | `crates/server/src/telegram.rs` | Per-bot Telegram polling, pairing, and message routing |

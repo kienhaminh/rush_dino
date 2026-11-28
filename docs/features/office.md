@@ -5,7 +5,7 @@ description: "A Space of pages: a page tree, a block editor with to-dos and inli
 
 `office` is a Space for writing with the team: release notes, roadmaps, meeting notes, reports. The operator keeps pages in a tree, edits them as blocks, and asks Dino about the open page in a panel beside it. Bots write pages too, and link them in their messages; inside a Space, the link opens the page beside the conversation.
 
-<Info>**Status:** Built (`builtin:office` v0.2.0: `office_pages`, `/api/spaces/office/*`, two read-only query functions, the `office-writer` skill, `rushdino office`, the `/spaces/office` screen, and the page panel in Space conversations). Not built: an inbox, templates, sharing, comments, page icons and covers of your own, rich inline text, page moves, bots editing pages they did not write, suggested edits to accept, and a layout for windows narrower than about 1000 px.</Info>
+<Info>**Status:** Built (`builtin:office` v0.2.0: `spaces::office`, `/api/spaces/office/*`, two read-only query functions, the `office-writer` skill, `rushdino office`, the `/spaces/office` screen, and the page panel in Space conversations). Not built: an inbox, templates, sharing, comments, page icons and covers of your own, rich inline text, page moves, bots editing pages they did not write, suggested edits to accept, and a layout for windows narrower than about 1000 px.</Info>
 
 It follows every rule of [Spaces](spaces.md): it installs from `/spaces` like Build, its tables are `office_…`, and switching it off hides its screen, its functions and its skill while keeping its pages.
 
@@ -78,8 +78,8 @@ All routes are Operator-only and refuse with `409 space_disabled` while Office i
 | --- | --- |
 | `spaces/office/` | The package: `space.toml` (screen, query functions), `migrations/`, the `office-writer` skill |
 | `crates/space/src/package.rs` | The bundled `builtin:office` catalog entry and installer |
-| `crates/server/src/office_pages.rs` | The page rules: validation, trash and restore, bot writes, storage |
-| `crates/server/src/office_markdown.rs` | A bot's Markdown body turned into blocks |
+| `crates/server/src/spaces/office.rs` | The page rules: validation, trash and restore, bot writes, storage |
+| `crates/server/src/spaces/office_markdown.rs` | A bot's Markdown body turned into blocks |
 | `crates/server/src/agent_tools/` | The in-process `office_space` tool adapter (`space:office:ops`) |
 | `crates/cli/src/commands/office.rs` | `rushdino office` (Operator CLI) |
 | `crates/server/src/routes/office_space.rs` | `/api/spaces/office/*` routes and asking Main |

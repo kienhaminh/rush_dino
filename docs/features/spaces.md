@@ -126,16 +126,17 @@ Why: the operator wants each Space to be a module that plugs in, adds what Main 
 | `crates/space/src/ledger.rs` | Install, upgrade, dynamic register/unregister, and uninstall; the schema checks |
 | `spaces/build/` | Bundled installable `build` Space package (`space.toml`, SQL migrations, `build-workflow` skill, `/spaces/build` screen) |
 | `spaces/research/` | Bundled installable `research` Space package; see [Research](research.md) |
-| `crates/server/src/build_space_domain.rs` | Build Space domain queries and session updates |
+| `crates/server/src/spaces/build/mod.rs` | Build Space domain queries and session updates |
 | `crates/server/src/routes/build_space.rs` | `/api/spaces/build/*` HTTP handlers |
 | `crates/server/src/agent_tools/` | `list_spaces` and per-Space dynamic tool adapters (`build_space`, `research_space`, `office_space`, `design_space`) |
-| `crates/server/src/build_project_source.rs` | Which folders may be a project, and cloning a GitHub repository into one |
-| `crates/server/src/build_project_files.rs` | The project's file list, one file and one file's diff for the Files and Changes tabs, with the path checks |
-| `crates/server/src/build_git_status.rs` | The session branch's changes (`git diff --numstat`) and its pull request, checks and reviews (`gh pr view`) for the inspector |
-| `crates/server/src/build_worktrees.rs` | Session worktrees: creating, locating, the dirty check, removal and disk size |
-| `crates/server/src/spaces.rs` | The `[spaces]` switch, Space package install/remove lifecycle, teammates/skills, and Space tool sources (`space:<id>`, `space:<id>:ops`) |
+| `crates/server/src/spaces/build/project_source.rs` | Which folders may be a project, and cloning a GitHub repository into one |
+| `crates/server/src/spaces/build/project_files.rs` | The project's file list, one file and one file's diff for the Files and Changes tabs, with the path checks |
+| `crates/server/src/spaces/build/git_status.rs` | The session branch's changes (`git diff --numstat`) and its pull request, checks and reviews (`gh pr view`) for the inspector |
+| `crates/server/src/spaces/build/worktrees.rs` | Session worktrees: creating, locating, the dirty check, removal and disk size |
+| `crates/server/src/spaces/mod.rs` | The `[spaces]` switch, Space package install/remove lifecycle, teammates/skills, and Space tool sources (`space:<id>`, `space:<id>:ops`) |
 | `spaces/design/`, `crates/server/src/routes/design_space.rs`, `web/src/features/design/` | The bundled `design` Space ([Design](space-design.md)) |
 | `crates/server/src/routes/spaces.rs` | `/api/spaces` routes |
 | `crates/cli/src/commands/spaces.rs` | `rushdino space` commands |
-| `spaces/office/`, `crates/server/src/office_pages.rs`, `crates/server/src/routes/office_space.rs` | The bundled `office` Space; see [Office](office.md#code) |
+| `spaces/office/`, `crates/server/src/spaces/office.rs`, `crates/server/src/routes/office_space.rs` | The bundled `office` Space; see [Office](office.md#code) |
 | `web/src/features/spaces/` | Spaces install/enable/disable/uninstall UI |
+| `web/src/components/spaces/` | Shared Build/Space mission feed and inspector components |

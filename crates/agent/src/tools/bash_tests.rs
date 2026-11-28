@@ -8,8 +8,9 @@ use serde_json::json;
 
 use rushdino_common::Result;
 
-use super::{references_sensitive_file, ToolExecutionContext};
+use super::references_sensitive_file;
 use crate::{
+    runtime_context::{with_tool_execution_context, ToolExecutionContext},
     system_broker::{
         InputRequest, InputRequestResult, ShellExecRequest, ShellExecResult, ShellLaunch,
         SystemBroker,
@@ -99,7 +100,7 @@ async fn shell_exec_forwards_request_to_broker() {
         parent_context: None,
         ..Default::default()
     };
-    let output = super::with_tool_execution_context(
+    let output = with_tool_execution_context(
         context.clone(),
         tool.execute(json!({
             "command": "pwd",
@@ -127,7 +128,7 @@ async fn shell_exec_forwards_request_to_broker() {
     assert_eq!(request.run_id.as_deref(), Some("run-1"));
     assert!(output.contains("cwd: /tmp/host"));
 
-    assert!(super::with_tool_execution_context(
+    assert!(with_tool_execution_context(
         context,
         tool.execute(json!({"command":"cat credentials.toml"}))
     )

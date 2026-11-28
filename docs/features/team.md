@@ -85,9 +85,13 @@ Why: forwarded reports read as several voices and bury the answer. Work that wen
 | `crates/agent/src/tools/message_agent.rs` | The `message_agent` tool |
 | `crates/agent/src/agent_message_store.rs` | Durable mission and message store |
 | `crates/agent/src/team_inbox.rs` | Peer messaging rules and loop bounds |
-| `crates/agent/src/inbox_dispatcher.rs` | Dispatch of queued inbox work, loop heartbeat, and Main wake-up |
+| `crates/agent/src/inbox_dispatcher/` | Dispatch of queued inbox work, loop heartbeat, and Main wake-up |
 | `crates/agent/src/sessions.rs` | Listing sessions and what a caller may see |
+| `crates/server/src/agent_workspace_service.rs` | Bot workspace, offline manager, skill, and view mapping service |
+| `crates/server/src/attention_service.rs` | Operator attention inbox aggregation service |
 | `crates/server/src/routes/agents.rs` | Bot runtime and management routes |
+| `crates/server/src/routes/attention.rs` | Attention inbox routes |
 | `crates/server/src/routes/agent_loops.rs` | Recurring bot loop CRUD and run routes |
 | `crates/server/src/routes/background_runs.rs` | Starting and listing background runs for UI actions |
 | `web/src/features/agents` | Bot editor modal, avatars, moods, and recurring loops used inline on Home |
+| `web/src/components/attention/AttentionDialog.tsx`, `web/src/lib/attentionApi.ts` | Unified Attention List dialog and client API |

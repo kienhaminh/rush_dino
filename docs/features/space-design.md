@@ -43,7 +43,7 @@ Why: the same fence as Build keeps a design request from writing outside the des
 | Path | Holds |
 | --- | --- |
 | `spaces/design/` | The package: `space.toml`, the `design_files` migration, the `design-workflow` skill |
-| `crates/server/src/design_space_domain.rs` | Design Space domain file, page, and frame queries |
+| `crates/server/src/spaces/design.rs` | Design Space domain file, page, and frame queries |
 | `crates/server/src/agent_tools/` | The in-process `design_space` tool adapter (`space:design:ops`) |
 | `crates/server/src/routes/design_space.rs` | `/api/spaces/design/*` HTTP handlers and fenced chat |
 | `web/src/features/design/` | The `/spaces/design` screen: file list, pages, layers, canvas, inspector, chat panel |

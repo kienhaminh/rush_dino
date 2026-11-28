@@ -706,12 +706,12 @@ async fn http_rejects_caller_tokens_while_in_process_memory_and_messaging_work()
 
     // In-process message_agent & memory tools execute under ToolExecutionContext without HTTP tokens.
     let engine = state.engine().expect("engine");
-    let ctx = rushdino_agent::tools::bash::ToolExecutionContext {
+    let ctx = rushdino_agent::runtime_context::ToolExecutionContext {
         actor_id: "cli-sender".into(),
         conversation_id: Some("desktop".into()),
         ..Default::default()
     };
-    let sent = rushdino_agent::tools::bash::with_tool_execution_context(
+    let sent = rushdino_agent::runtime_context::with_tool_execution_context(
         ctx.clone(),
         engine
             .tool_registry()
@@ -731,7 +731,7 @@ async fn http_rejects_caller_tokens_while_in_process_memory_and_messaging_work()
         "# Preferences\nThe user drinks oolong tea.\n",
     )
     .unwrap();
-    let recalled = rushdino_agent::tools::bash::with_tool_execution_context(
+    let recalled = rushdino_agent::runtime_context::with_tool_execution_context(
         ctx,
         engine
             .tool_registry()

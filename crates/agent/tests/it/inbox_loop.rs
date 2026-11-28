@@ -7,7 +7,7 @@ use rushdino_agent::{
     agent_manager::AgentManager,
     agent_message_store::{AgentMessageState, AgentMessageStore},
     team_inbox::TeamInbox,
-    tools::bash::{with_tool_execution_context, ToolExecutionContext},
+    runtime_context::{with_tool_execution_context, ToolExecutionContext},
 };
 use rushdino_common::{db, init::ensure_rushdino_dir_at};
 use serde_json::json;

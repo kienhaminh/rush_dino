@@ -2,8 +2,9 @@ use std::sync::Arc;
 
 use crate::{
     caller::Turn,
+    runtime_context::current_tool_execution_context,
     tool_registry::Tool,
-    tools::{bash::current_tool_execution_context, present_message::PresentMessageResult},
+    tools::present_message::PresentMessageResult,
 };
 use async_trait::async_trait;
 use chrono::Utc;

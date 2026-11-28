@@ -73,7 +73,8 @@ Why: free-form summaries drop boundaries and blur verified evidence with unconfi
 | Path | Holds |
 | --- | --- |
 | `crates/agent/src/system_prompt.rs` | Assembly of the flat system prompt |
-| `crates/agent/src/runtime_context.rs` | Deterministic user-turn `[sent ...]` timestamp formatting |
+| `crates/agent/src/engine/bootstrap.rs` | Engine bootstrap and live prompt context wiring |
+| `crates/agent/src/runtime_context.rs` | `ToolExecutionContext` scope and deterministic user-turn `[sent ...]` timestamp formatting |
 | `crates/agent/src/prompt_cache.rs` | Per-request `prompt_cache_key` and timestamp stamping |
 | `crates/agent/src/compaction.rs` | Context compaction |
 | `crates/agent/src/idle_compaction.rs` | Idle maintenance eligibility |

@@ -164,8 +164,8 @@ async fn system_capabilities_reports_layers_clis_and_redacts_secrets() {
         .tool_registry()
         .get("capabilities")
         .expect("capabilities tool");
-    let caps_raw = rushdino_agent::tools::bash::with_tool_execution_context(
-        rushdino_agent::tools::bash::ToolExecutionContext {
+    let caps_raw = rushdino_agent::runtime_context::with_tool_execution_context(
+        rushdino_agent::runtime_context::ToolExecutionContext {
             actor_id: "forge".to_owned(),
             conversation_id: Some("inbox-forge@desktop".to_owned()),
             run_id: Some("run-cap-1".to_owned()),

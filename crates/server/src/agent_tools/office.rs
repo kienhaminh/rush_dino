@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
 
-use rushdino_agent::{tool_registry::Tool, tools::bash::current_tool_execution_context};
+use rushdino_agent::{runtime_context::current_tool_execution_context, tool_registry::Tool};
 use rushdino_common::{AppError, Result};
 
 use super::{opt_str, required_str, to_pretty_json};

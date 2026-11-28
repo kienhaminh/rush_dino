@@ -201,7 +201,7 @@ async fn steering_during_truncation_discards_the_stale_partial_answer() {
     use rushdino_agent::{
         approval_checkpoint::{bind_pool, scope},
         caller::{PermissionPolicy, Turn},
-        tools::bash::{with_tool_execution_context, ToolExecutionContext},
+        runtime_context::{with_tool_execution_context, ToolExecutionContext},
     };
     let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
     sqlx::query("INSERT INTO runtime_runs(id,kind,state,conversation_id,title,provider,model,created_at,updated_at) VALUES('run','assistant','running','desktop','test','p','m','now','now')")
@@ -449,10 +449,8 @@ async fn recovery_during_a_continuation_cannot_refill_its_durable_budget() {
 async fn continuation_keeps_sent_progress_but_refuses_to_send_it_again() {
     use rushdino_agent::{
         caller::{PermissionPolicy, Turn},
-        tools::{
-            bash::{with_tool_execution_context, ToolExecutionContext},
-            send_message::SendUserTool,
-        },
+        runtime_context::{with_tool_execution_context, ToolExecutionContext},
+        tools::send_message::SendUserTool,
     };
     for repeated_tool in [None, Some("send_user"), Some("write")] {
         let home = tempfile::tempdir().unwrap();

@@ -274,8 +274,8 @@ async fn queued_assignment_uses_the_originating_main_profile() {
         .expect("Main reaches provider");
     let marker = "origin profile assignment";
     let engine = state.engine().expect("engine");
-    let assigned = rushdino_agent::tools::bash::with_tool_execution_context(
-        rushdino_agent::tools::bash::ToolExecutionContext {
+    let assigned = rushdino_agent::runtime_context::with_tool_execution_context(
+        rushdino_agent::runtime_context::ToolExecutionContext {
             actor_id: "main".into(),
             conversation_id: Some("desktop".into()),
             run_id: Some(run_id),

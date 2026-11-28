@@ -94,10 +94,10 @@ Why: a coding agent that cannot keep a dev server or watcher running cannot try 
 | `crates/agent/src/tools` | Core built-in tools (`crates/agent/src/tools/{team_tasks,memory,background_process,generate_image}.rs`, file, shell, web, skill, user, and messaging tools) |
 | `crates/server/src/agent_tools/` | Server-owned in-process tool adapters (`capabilities`, `list_spaces`, and per-Space `build_space`, `research_space`, `office_space`, `design_space` registered under `space:<id>:ops`) |
 | `crates/server/src/capabilities_service.rs` | Shared capabilities domain report for `GET /api/system/capabilities` and the `capabilities` tool |
-| `crates/server/src/build_space_domain.rs` | Build Space domain queries and session updates |
-| `crates/server/src/research_space_domain.rs` | Research Space domain queries, experiment updates, runs, and papers |
-| `crates/server/src/design_space_domain.rs` | Design Space domain file and frame queries |
-| `crates/server/src/office_pages.rs` | Office Space page rules, Trash/restore, and bot write validation |
+| `crates/server/src/spaces/build/mod.rs` | Build Space domain queries and session updates |
+| `crates/server/src/spaces/research.rs` | Research Space domain queries, experiment updates, runs, and papers |
+| `crates/server/src/spaces/design.rs` | Design Space domain file and frame queries |
+| `crates/server/src/spaces/office.rs` | Office Space page rules, Trash/restore, and bot write validation |
 | `crates/common/src/commands/catalog.json` | The command catalog |
 | `crates/common/src/commands/contract.rs` | The command contract |
 | `crates/server/src/commands` | Command execution on the server |

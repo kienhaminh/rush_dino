@@ -41,10 +41,11 @@ Why: an account, its cost and its terms are the operator's choices. A silent swi
 | `crates/providers/src` | Provider transports, the model catalog and tiers |
 | `crates/auth/src` | Subscription sign-in and token refresh |
 | `crates/server/src/provider_connections.rs` | The recorded connection test of each provider profile |
+| `crates/server/src/provider_profiles.rs` | Provider profile resolution, OAuth sign-in completion, and catalog loading |
 | `crates/server/src/provider_runtime.rs` | Resolving the provider for a run |
 | `crates/server/src/routes/capabilities.rs` | Read-only Layer A provider connection and Layer B local CLI capabilities summary |
 | `crates/server/src/run_overrides.rs` | The model choice of a chat turn |
 | `crates/agent/src/model_choice.rs` | The model a run is bound to |
 | `crates/providers/src/tier.rs` | Model tiers |
-| `web/src/features/chat/BotModelSettings.tsx` | Right-hand Bot Info panel model and effort controls |
-| `web/src/features/settings` | Settings, including connections |
+| `web/src/features/chat/bots/BotModelSettings.tsx` | Right-hand Bot Info panel model and effort controls |
+| `web/src/features/settings` | Settings, including connections (`providers/`, `credentials/`, `general/`, `security/`) |

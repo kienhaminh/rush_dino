@@ -47,7 +47,7 @@ Why: runs execute in the bots' own fenced shells or on machines the bots reach w
 | Path | Holds |
 | --- | --- |
 | `spaces/research/` | The bundled package: `space.toml` (screen and query functions), migrations and the `research-workflow` skill |
-| `crates/server/src/research_space_domain.rs` | Research Space domain queries, experiments, runs, and papers |
+| `crates/server/src/spaces/research.rs` | Research Space domain queries, experiments, runs, and papers |
 | `crates/server/src/agent_tools/` | The in-process `research_space` tool adapter (`space:research:ops`) |
 | `crates/server/src/routes/research_space.rs` | `/api/spaces/research/*` HTTP handlers |
 | `crates/cli/src/commands/research.rs` | `rushdino research` Operator CLI commands |

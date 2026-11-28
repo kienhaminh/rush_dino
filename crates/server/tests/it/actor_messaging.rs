@@ -251,12 +251,12 @@ async fn contract_enforces_oversight_tightening_and_hop_ceiling() {
         .tool_registry()
         .get("message_agent")
         .expect("message_agent");
-    let main_ctx = rushdino_agent::tools::bash::ToolExecutionContext {
+    let main_ctx = rushdino_agent::runtime_context::ToolExecutionContext {
         actor_id: "main".into(),
         conversation_id: Some("desktop".into()),
         ..Default::default()
     };
-    let planner_ctx = rushdino_agent::tools::bash::ToolExecutionContext {
+    let planner_ctx = rushdino_agent::runtime_context::ToolExecutionContext {
         actor_id: "planner".into(),
         conversation_id: Some("desktop".into()),
         hop_count: MAX_MISSION_HOPS,
@@ -265,7 +265,7 @@ async fn contract_enforces_oversight_tightening_and_hop_ceiling() {
     };
 
     // 1. Loosening oversight (approve -> hand_over) is refused.
-    let loosen = rushdino_agent::tools::bash::with_tool_execution_context(
+    let loosen = rushdino_agent::runtime_context::with_tool_execution_context(
         main_ctx,
         message_agent.execute(json!({
             "to": "guardian",
@@ -277,7 +277,7 @@ async fn contract_enforces_oversight_tightening_and_hop_ceiling() {
     assert!(loosen.is_err(), "loosening oversight must fail: {loosen:?}");
 
     // 2. Exceeding MAX_MISSION_HOPS holds teammate-to-teammate messages, while allowing `main`.
-    let held_resp = rushdino_agent::tools::bash::with_tool_execution_context(
+    let held_resp = rushdino_agent::runtime_context::with_tool_execution_context(
         planner_ctx.clone(),
         message_agent.execute(json!({
             "to": "guardian",
@@ -298,7 +298,7 @@ async fn contract_enforces_oversight_tightening_and_hop_ceiling() {
     .unwrap();
     assert_eq!(held_state, "failed");
 
-    let main_resp = rushdino_agent::tools::bash::with_tool_execution_context(
+    let main_resp = rushdino_agent::runtime_context::with_tool_execution_context(
         planner_ctx,
         message_agent.execute(json!({
             "to": "main",

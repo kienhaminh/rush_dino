@@ -54,6 +54,9 @@ Related: [Harness](tools-and-commands.md#harness), [Workspace](web-app.md#worksp
 | `crates/agent/src/steering.rs` | Steering requests for the active Main run |
 | `crates/agent/src/conversation_updates.rs` | Bounded display reads and invalidations behind the feed |
 | `crates/agent/src/react_loop.rs` | The model and tool loop of a run |
+| `crates/agent/src/engine/assistant_runs/` | Assistant run admission, preparation, and execution |
 | `crates/agent/src/run_recovery.rs` | Server-owned run failure classification, recovery prompts and bounded wake-up rules |
 | `crates/agent/src/tools/request_user_input.rs` | Question and form cards |
-| `web/src/features/chat` | The chat screen |
+| `web/src/features/chat` | The chat screen (`bots/`, `composer/`, `inspector/`, `state/`, `turns/`) |
+| `web/src/components/conversation` | Shared conversation transcript, trace, markdown, and question components |
+| `web/src/lib/conversationEvents.ts`, `web/src/lib/dinoStatus.ts` | Client conversation event sync and Dino status helpers |

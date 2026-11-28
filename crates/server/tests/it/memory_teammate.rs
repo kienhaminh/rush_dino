@@ -6,7 +6,7 @@
 //! - the response keeps a layer split now that Memory has one install-wide scope.
 //!
 //! Writes `$CARGO_TARGET_TMPDIR/memory_teammate.json`.
-use rushdino_agent::tools::bash::{with_tool_execution_context, ToolExecutionContext};
+use rushdino_agent::runtime_context::{with_tool_execution_context, ToolExecutionContext};
 use serde_json::{json, Value};
 
 use crate::support::{

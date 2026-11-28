@@ -28,7 +28,7 @@ use rushdino_agent::{
     system_broker::{
         InputRequest, InputRequestResult, ShellExecRequest, ShellExecResult, SystemBroker,
     },
-    tools::bash::{
+    runtime_context::{
         current_tool_execution_context, with_tool_execution_context, ToolExecutionContext,
     },
     Tool,

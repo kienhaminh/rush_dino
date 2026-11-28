@@ -720,13 +720,13 @@ async fn kanban_board_tasks_crud_and_dispatch_work_end_to_end() {
         .tool_registry()
         .get("team_tasks")
         .expect("team_tasks");
-    let ctx = rushdino_agent::tools::bash::ToolExecutionContext {
+    let ctx = rushdino_agent::runtime_context::ToolExecutionContext {
         actor_id: "scout".to_owned(),
         conversation_id: Some("inbox-scout@desktop".to_owned()),
         run_id: Some("run-board-1".to_owned()),
         ..Default::default()
     };
-    let bot_created_raw = rushdino_agent::tools::bash::with_tool_execution_context(
+    let bot_created_raw = rushdino_agent::runtime_context::with_tool_execution_context(
         ctx.clone(),
         team_tasks.execute(json!({
             "action": "create",
@@ -739,7 +739,7 @@ async fn kanban_board_tasks_crud_and_dispatch_work_end_to_end() {
     let bot_created: Value = serde_json::from_str(&bot_created_raw).expect("created json");
     assert_eq!(bot_created["createdBy"], "scout");
     let bot_task_id = bot_created["id"].as_str().unwrap().to_owned();
-    let bot_patched_raw = rushdino_agent::tools::bash::with_tool_execution_context(
+    let bot_patched_raw = rushdino_agent::runtime_context::with_tool_execution_context(
         ctx.clone(),
         team_tasks.execute(json!({
             "action": "update",
@@ -751,7 +751,7 @@ async fn kanban_board_tasks_crud_and_dispatch_work_end_to_end() {
     .expect("team_tasks update");
     let bot_patched: Value = serde_json::from_str(&bot_patched_raw).expect("patched json");
     assert_eq!(bot_patched["status"], "done");
-    let bot_deleted_raw = rushdino_agent::tools::bash::with_tool_execution_context(
+    let bot_deleted_raw = rushdino_agent::runtime_context::with_tool_execution_context(
         ctx,
         team_tasks.execute(json!({
             "action": "delete",
