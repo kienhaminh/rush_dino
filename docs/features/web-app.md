@@ -86,9 +86,12 @@ Why: per-bot tokens and one-time DM pairing let the operator talk to Dino or any
 ### Avatars
 
 - **Procedural bot faces & live moods.** Each peer bot keeps an explicit or deterministic procedural avatar (`8` shapes × `16` distinct two-eye expressions × `12` colours stored in `bots.avatar_json` and customizable in Bot Editor's visual Avatar Studio with thumbnail grids, Randomize, and Reset), animated by live working mood (`idle` eye-blink, `thinking` dots, `collaborating` orbit ring, `waiting_approval` amber notification dot, `blocked` alert, and recent `done` check). Fallback text initials follow the uppercase display-name initial rule. Personality and role routing do not depend on the avatar.
+- **A face from the id rests calm.** A bot with no stored choice takes its shape and colour from a hash of its id, and its expression from the six calm ones (`neutral`, `attentive`, `happy`, `curious`, `proud`, `shy`); the other ten are picked, never assigned.
+- **One body, lit by size.** Each shape is one plain outline in one colour with the eyes as its only marks. From 21 px up it is lit evenly from the top left, a light tint into the colour into its shade; at 20 px and below it is a flat fill.
+- **Motion that reads as alive, and only where it can be seen.** An idle bot breathes and blinks irregularly; `thinking` adds a glance side to side, `waiting_approval` a held head tilt, `blocked` one shiver that settles into a slump, and `done` one hop that lands before the check appears. Loops start at a phase taken from the id, so a list never blinks in sync. Below 36 px nothing moves and only the status mark shows; Reduce Motion stops all of it.
 - **The mascot is separate.** The branded Dino keeps its own assets and animation.
 
-Why: procedural SVG avatars give each bot a distinct, deterministic visual identity with zero external assets or network fetches, and uppercase initials provide a reliable fallback.
+Why: procedural SVG avatars give each bot a distinct, deterministic visual identity with zero external assets or network fetches, and uppercase initials provide a reliable fallback. A calm resting face keeps a roster from looking angry or scared for no reason; flat fills and stillness at small sizes keep 16–20 px chips legible and quiet in dense lists; one-off entry motions say what changed without looping for the minutes a state can last.
 
 ### Menu bar
 

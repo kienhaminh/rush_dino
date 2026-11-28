@@ -9,7 +9,7 @@ import {
   BOT_AVATAR_SHAPES,
   EXPRESSION_LABELS,
   SHAPE_LABELS,
-  SHAPE_PATHS,
+  SHAPE_GEOMETRY,
   randomBotAvatar,
   resolveBotAvatar,
   type BotAvatarSpec,
@@ -144,7 +144,7 @@ export function AvatarStudioPicker({
               >
                 <svg viewBox="0 0 64 64" className="size-6" aria-hidden="true">
                   <path
-                    d={SHAPE_PATHS[shape]}
+                    d={SHAPE_GEOMETRY[shape].d}
                     fill="currentColor"
                     fillOpacity={active ? 0.9 : 0.45}
                   />

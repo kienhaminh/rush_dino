@@ -83,3 +83,65 @@ test("all 16 expressions and all 8 shapes render distinct SVG geometry", () => {
   );
   expect(new Set(shapeMarkups).size).toBe(8);
 });
+
+test("a face from the id keeps its shape and colour and rests on a calm expression", () => {
+  // Shape and colour of bots that store nothing must not move between releases.
+  expect(resolveBotAvatar("rex", null)).toMatchObject({
+    shape: "circle",
+    color: { id: "pink" },
+  });
+  expect(resolveBotAvatar("reviewer", null)).toMatchObject({
+    shape: "squircle",
+    color: { id: "red" },
+  });
+
+  const calm = new Set([
+    "neutral",
+    "attentive",
+    "happy",
+    "curious",
+    "proud",
+    "shy",
+  ]);
+  const picked = new Set(
+    Array.from(
+      { length: 200 },
+      (_, i) => resolveBotAvatar(`bot-${i}`, null).expression,
+    ),
+  );
+  expect([...picked].every((e) => calm.has(e))).toBe(true);
+  expect(picked.size).toBe(6);
+
+  // A stored choice still wins, calm or not.
+  expect(
+    resolveBotAvatar("rex", {
+      shape: "cloud",
+      expression: "angry",
+      color: "grey",
+    }).expression,
+  ).toBe("angry");
+});
+
+test("small avatars are flat and still; larger ones are lit and move", () => {
+  const at = (size: number) =>
+    renderToStaticMarkup(<AgentAvatar id="scout" mood="blocked" size={size} />);
+  expect(at(20)).not.toContain("<linearGradient");
+  expect(at(21)).toContain("<linearGradient");
+  expect(at(35)).toContain("data-still");
+  expect(at(36)).not.toContain("data-still");
+  // The status mark stays at every size.
+  expect(at(16)).toContain('data-kind="blocked"');
+
+  // Two avatars on one page must not share a gradient id.
+  const page = renderToStaticMarkup(
+    <>
+      <AgentAvatar id="a" size={36} />
+      <AgentAvatar id="b" size={36} />
+    </>,
+  );
+  const ids = [...page.matchAll(/<linearGradient id="([^"]+)"/g)].map(
+    (m) => m[1],
+  );
+  expect(ids.length).toBe(2);
+  expect(new Set(ids).size).toBe(2);
+});

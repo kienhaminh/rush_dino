@@ -32,19 +32,114 @@ export const BOT_AVATAR_EXPRESSIONS = [
 
 export type BotAvatarExpression = (typeof BOT_AVATAR_EXPRESSIONS)[number];
 
+/** The faces a bot can rest on when it stores no choice; the rest are picked. */
+export const CALM_EXPRESSIONS = [
+  "neutral",
+  "attentive",
+  "happy",
+  "curious",
+  "proud",
+  "shy",
+] as const satisfies readonly BotAvatarExpression[];
+
+/** `top` → `hex` → `bottom` light the body from the top left above 20 px. */
 export const BOT_AVATAR_COLORS = [
-  { id: "ink", label: "Ink", hex: "#0a0a0c", eye: "#f8fafc" },
-  { id: "brown", label: "Brown", hex: "#8b5e3c", eye: "#fffbeb" },
-  { id: "red", label: "Red", hex: "#e8483f", eye: "#ffffff" },
-  { id: "orange", label: "Orange", hex: "#f08a24", eye: "#1c1917" },
-  { id: "amber", label: "Amber", hex: "#f0b429", eye: "#1c1917" },
-  { id: "green", label: "Green", hex: "#3ecf8e", eye: "#052e16" },
-  { id: "turquoise", label: "Turquoise", hex: "#2fbfa0", eye: "#042f2e" },
-  { id: "blue", label: "Blue", hex: "#3b93f0", eye: "#ffffff" },
-  { id: "purple", label: "Purple", hex: "#8b5cf6", eye: "#ffffff" },
-  { id: "pink", label: "Pink", hex: "#e152b0", eye: "#ffffff" },
-  { id: "grey", label: "Grey", hex: "#a3a3a3", eye: "#171717" },
-  { id: "cream", label: "Cream", hex: "#f1efe9", eye: "#1c1917" },
+  {
+    id: "ink",
+    label: "Ink",
+    hex: "#3a3e48",
+    top: "#75787f",
+    bottom: "#2a2d36",
+    eye: "#f1ede4",
+  },
+  {
+    id: "brown",
+    label: "Brown",
+    hex: "#a0714f",
+    top: "#bc9c84",
+    bottom: "#83583b",
+    eye: "#fff7ea",
+  },
+  {
+    id: "red",
+    label: "Red",
+    hex: "#e5604f",
+    top: "#ed9084",
+    bottom: "#c9493e",
+    eye: "#17191d",
+  },
+  {
+    id: "orange",
+    label: "Orange",
+    hex: "#f08a3c",
+    top: "#f4ad76",
+    bottom: "#d37027",
+    eye: "#17191d",
+  },
+  {
+    id: "amber",
+    label: "Amber",
+    hex: "#efb23a",
+    top: "#f4c975",
+    bottom: "#d19624",
+    eye: "#17191d",
+  },
+  {
+    id: "green",
+    label: "Green",
+    hex: "#5bbf7a",
+    top: "#8cd2a2",
+    bottom: "#45a162",
+    eye: "#17191d",
+  },
+  {
+    id: "turquoise",
+    label: "Turquoise",
+    hex: "#2fb3a6",
+    top: "#6dcac1",
+    bottom: "#229288",
+    eye: "#17191d",
+  },
+  {
+    id: "blue",
+    label: "Blue",
+    hex: "#4a9df0",
+    top: "#80baf4",
+    bottom: "#3481d3",
+    eye: "#17191d",
+  },
+  {
+    id: "purple",
+    label: "Purple",
+    hex: "#9a6cf0",
+    top: "#b898f4",
+    bottom: "#7e52d3",
+    eye: "#17191d",
+  },
+  {
+    id: "pink",
+    label: "Pink",
+    hex: "#e86a9a",
+    top: "#ef97b8",
+    bottom: "#cb5180",
+    eye: "#17191d",
+  },
+  {
+    id: "grey",
+    label: "Grey",
+    hex: "#8a94a3",
+    top: "#adb4bf",
+    bottom: "#717a89",
+    eye: "#17191d",
+  },
+  {
+    id: "cream",
+    label: "Cream",
+    hex: "#f1ede4",
+    top: "#f5f2ec",
+    bottom: "#d6cebd",
+    eye: "#17191d",
+  },
 ] as const;
 
 export type BotAvatarColor = (typeof BOT_AVATAR_COLORS)[number]["id"];
@@ -85,26 +180,57 @@ export const EXPRESSION_LABELS: Record<BotAvatarExpression, string> = {
   sleepy: "Sleepy",
 };
 
-export const SHAPE_PATHS: Record<BotAvatarShape, string> = {
-  circle:
-    "M32 6C46.36 6 58 17.64 58 32C58 46.36 46.36 58 32 58C17.64 58 6 46.36 6 32C6 17.64 17.64 6 32 6Z",
-  pebble:
-    "M34 8C49 8 58 17 57 34C56 49 45 57 30 56C14 55 7 44 8 29C9 15 19 8 34 8Z",
-  squircle:
-    "M32 7C49 7 57 15 57 32C57 49 49 57 32 57C15 57 7 49 7 32C7 15 15 7 32 7Z",
-  capsule:
-    "M20 12C12.27 12 6 18.27 6 26V38C6 45.73 12.27 52 20 52H44C51.73 52 58 45.73 58 38V26C58 18.27 51.73 12 44 12H20Z",
-  triangle:
-    "M26.8 11.2C29.1 7.2 34.9 7.2 37.2 11.2L55.6 43.2C57.9 47.2 55 52.2 50.4 52.2H13.6C9 52.2 6.1 47.2 8.4 43.2L26.8 11.2Z",
-  hexagon:
-    "M28.5 8.1C30.7 6.8 33.3 6.8 35.5 8.1L51.9 17.6C54.1 18.9 55.4 21.2 55.4 23.7V40.3C55.4 42.8 54.1 45.1 51.9 46.4L35.5 55.9C33.3 57.2 30.7 57.2 28.5 55.9L12.1 46.4C9.9 45.1 8.6 42.8 8.6 40.3V23.7C8.6 21.2 9.9 18.9 12.1 17.6L28.5 8.1Z",
-  cloud:
-    "M22 14C26.5 9.5 34.5 9.5 39 14C44.5 13 50.5 16.5 52 22C56.5 24 58.5 30 56.5 35C58 41 53.5 47 47.5 47.5C45 52.5 39 55 33.5 53.5C28 56 21 53.5 18 48C12 48.5 7 43 8 37C5 31.5 7.5 24.5 13 22.5C13.5 17 17.5 13.5 22 14Z",
-  droplet:
-    "M32 7C36.5 13.5 54 27.5 54 39.5C54 50.5 44.5 57.5 32 57.5C19.5 57.5 10 50.5 10 39.5C10 27.5 27.5 13.5 32 7Z",
+/** Each body's outline, and where its eyes sit: centre and scale of the 64 px face drawn around (32, 31). */
+export const SHAPE_GEOMETRY: Record<
+  BotAvatarShape,
+  { d: string; cx: number; cy: number; scale: number }
+> = {
+  circle: { d: "M32 6A26 26 0 1 1 31.99 6Z", cx: 32, cy: 31, scale: 1.06 },
+  pebble: {
+    d: "M33 10C48 9 58 19 57.5 33C57 47 46 56 31 55.5C16 55 6.5 46 6.5 33.5C6.5 20 18 11 33 10Z",
+    cx: 32,
+    cy: 31,
+    scale: 1.11,
+  },
+  squircle: {
+    d: "M32 7C51.5 7 57 12.5 57 32C57 51.5 51.5 57 32 57C12.5 57 7 51.5 7 32C7 12.5 12.5 7 32 7Z",
+    cx: 32,
+    cy: 31,
+    scale: 1.06,
+  },
+  capsule: {
+    d: "M32 5C42.5 5 50 12.5 50 23V41C50 51.5 42.5 59 32 59C21.5 59 14 51.5 14 41V23C14 12.5 21.5 5 32 5Z",
+    cx: 32,
+    cy: 27,
+    scale: 0.89,
+  },
+  triangle: {
+    d: "M36.4 13.8L55.1 47.2Q59.5 55 50.5 55L13.5 55Q4.5 55 8.9 47.2L27.6 13.8Q32 6 36.4 13.8Z",
+    cx: 32,
+    cy: 39,
+    scale: 0.94,
+  },
+  hexagon: {
+    d: "M37.2 7.5L51.1 15.5Q56.2 18.5 56.2 24.5L56.2 40.5Q56.2 46.5 51.1 49.5L37.2 57.5Q32 60.5 26.8 57.5L12.9 49.5Q7.8 46.5 7.8 40.5L7.8 24.5Q7.8 18.5 12.9 15.5L26.8 7.5Q32 4.5 37.2 7.5Z",
+    cx: 32,
+    cy: 31.5,
+    scale: 1.06,
+  },
+  cloud: {
+    d: "M17 52C10 52 5 46.8 5 40.2C5 34 9.6 29 15.6 28.4C16.4 19.3 23.6 12 32.6 12C40.6 12 47.4 17.8 49 25.6C55 26.8 59 32 59 38.4C59 45.9 53.3 52 46 52Z",
+    cx: 32,
+    cy: 35,
+    scale: 1.06,
+  },
+  droplet: {
+    d: "M28.6 9.4C30.4 7.2 33.6 7.2 35.4 9.4C42 17.4 52 30 52 40.5C52 51.5 43.2 59 32 59C20.8 59 12 51.5 12 40.5C12 30 22 17.4 28.6 9.4Z",
+    cx: 32,
+    cy: 41,
+    scale: 0.94,
+  },
 };
 
-function hashSeed(input: string): number {
+export function hashSeed(input: string): number {
   let h = 2166136261;
   for (let i = 0; i < input.length; i += 1) {
     h ^= input.charCodeAt(i);
@@ -129,7 +255,7 @@ export function resolveBotAvatar(
     explicit?.expression as BotAvatarExpression,
   )
     ? (explicit!.expression as BotAvatarExpression)
-    : BOT_AVATAR_EXPRESSIONS[(seed >>> 4) % BOT_AVATAR_EXPRESSIONS.length]!;
+    : CALM_EXPRESSIONS[(seed >>> 4) % CALM_EXPRESSIONS.length]!;
   const colorEntry =
     BOT_AVATAR_COLORS.find((c) => c.id === explicit?.color) ??
     BOT_AVATAR_COLORS[(seed >>> 8) % BOT_AVATAR_COLORS.length]!;
@@ -141,7 +267,7 @@ export function randomBotAvatar(): {
   expression: BotAvatarExpression;
   color: BotAvatarColor;
 } {
-  const pick = <T,>(arr: readonly T[]): T =>
+  const pick = <T>(arr: readonly T[]): T =>
     arr[Math.floor(Math.random() * arr.length)]!;
   return {
     shape: pick(BOT_AVATAR_SHAPES),
@@ -151,12 +277,7 @@ export function randomBotAvatar(): {
 }
 
 export type BotVisualState =
-  | "idle"
-  | "thinking"
-  | "orbit"
-  | "notification"
-  | "blocked"
-  | "done";
+  "idle" | "thinking" | "orbit" | "notification" | "blocked" | "done";
 
 export function deriveBotVisualState({
   mood = "idle",
