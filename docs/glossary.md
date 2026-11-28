@@ -123,24 +123,14 @@ A RushDino management operation whose execution owner retains its intent and unr
 A long-running shell command (a dev server, a watcher, a long test run) the server keeps after the `bash` call that started it. See [Background processes](features/tools-and-commands.md#background-processes).
 
 **Detached shell owner**:
-A separate runtime worker that preserves an agent shell and its pending CLI calls while the server is replaced. Its durable result reconnects the suspended tool call; cancellation and active execution time limits still apply.
-
-**Caller token**:
-The secret the server gives one agent `bash` command or Background process in `RUSHDINO_CALLER_TOKEN`, bound to that agent's run context; a `rushdino` call presenting it runs as that agent on the agent routes only (Main's also on the Main routes), and it stops working when the execution ends, its conversation is reset or its ordinary server-owned execution is lost on restart. A tracked detached shell can reconnect after server replacement using its persisted digest and original Caller; its raw token remains only in the worker environment.
-_Avoid_: caller header
-
-**Agent route**:
-An API route marked `Agent` in the route table, which any bot's Caller token may call (including peer bot creation/updates, assignments, handoffs, inbox messaging, and `GET /api/spaces`); every other route is the operator's, or a Main route, and refuses other tokens with `operator_only`.
-
-**Main route**:
-An API route marked `Main` in the route table: workspace administration (deleting bots, skills, sessions, run abort, safe config keys) that only Main's own Caller token may call besides the operator. Main is actor `main` at delegation depth 0 in a turn started as Main's in an operator chat; another bot or Background session gets `operator_only`.
+A separate runtime worker that preserves an agent shell and its pending calls while the server is replaced. Its durable result reconnects the suspended tool call; cancellation and active execution time limits still apply.
 
 **Launch token**:
 A one-time secret, valid for two minutes, that `rushdino open` gets from the signed API and puts in the web app link (`?launch=`); opening the link spends it and starts a Browser session.
 _Avoid_: login link, magic link
 
 **Browser session**:
-The signed, expiring credential the web listener (or the loopback dev gateway) issues when a Launch token is spent. The browser keeps it in origin-scoped storage and explicitly attaches it to API requests or the dictation WebSocket; cookies grant no authority. Never a Caller token, never accepted on the API listener.
+The signed, expiring credential the web listener (or the loopback dev gateway) issues when a Launch token is spent. The browser keeps it in origin-scoped storage and explicitly attaches it to API requests or the dictation WebSocket; cookies grant no authority. Never accepted on the API listener.
 
 **Run**:
 One tracked/traced execution: an agent request or delegation. This is the meaning used by runtime runs, and `/api/runs`.
