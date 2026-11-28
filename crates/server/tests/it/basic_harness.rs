@@ -4,7 +4,7 @@
 //! Failure modes this guards:
 //! - Main still receives `task`, `project`, `command` or `tool_search` schemas;
 //! - the prompt still asks Main to discover schemas with `tool_search`;
-//! - Memory is imported into the turn instead of loading passively: a related memory line must
+//! - Memory is imported into the turn instead of loading passively: a related Memory record must
 //!   reach the model only as a short recall hint just before the user's message (ADR 0051).
 
 use crate::support;
@@ -80,12 +80,14 @@ async fn main_turns_send_the_basic_tools_and_point_at_the_cli() {
             ..Default::default()
         },
     );
-    let app = support::build_test_app(home.path(), config, credentials).await;
+    // An old MEMORY.md is imported into SQLite when the app starts, then recalled from there.
     std::fs::write(
         home.path().join("MEMORY.md"),
         "The price page lists every plan in euros. PRIVATE_TAIL_MARKER\n",
     )
     .unwrap();
+    let app = support::build_test_app(home.path(), config, credentials).await;
+    assert!(home.path().join("MEMORY.md.imported").exists());
     let base = serve(app).await;
     let client = reqwest::Client::new();
 
@@ -164,7 +166,10 @@ async fn main_turns_send_the_basic_tools_and_point_at_the_cli() {
         .iter()
         .find(|message| text(message).contains("## Recall hint"))
         .unwrap_or_else(|| panic!("no recall hint: {request}"));
-    assert!(text(hint).contains("MEMORY.md"), "{hint}");
+    assert!(
+        text(hint).contains("- Memory: \"The price page lists every plan in euros."),
+        "{hint}"
+    );
     assert!(text(hint).contains("`memory` tool"), "{hint}");
     let hint_at = messages.iter().position(|message| message == hint).unwrap();
     assert!(

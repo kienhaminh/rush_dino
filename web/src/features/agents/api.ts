@@ -177,10 +177,18 @@ export type UpdateAgentLoopInput = {
   quietIfEmpty?: boolean;
 };
 
+export type SeatNoteVersion = {
+  version: number;
+  text: string;
+  source: "operator" | "dreamer" | "import" | "undo";
+  createdAt: string;
+};
+
 export type AgentMemory = {
   agentId: string;
-  path: string;
   content: string;
+  /** Every saved version, newest first. */
+  versions: SeatNoteVersion[];
 };
 
 export type BotTelegramStatus = {
@@ -222,6 +230,10 @@ export const agentsApi = {
     request<AgentMemory>(`/api/agents/${segment(id)}/memory`, {
       method: "PUT",
       body: { content },
+    }),
+  undoMemory: (id: string) =>
+    request<AgentMemory>(`/api/agents/${segment(id)}/memory/undo`, {
+      method: "POST",
     }),
   create: (body: AgentInput) =>
     request<Agent>("/api/agents", { method: "POST", body }),

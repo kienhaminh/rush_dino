@@ -427,7 +427,7 @@ test("peer bot contract opens its editor and requires confirmation before deleti
       return Response.json({ deleted: true, id: "researcher" });
     }
     if (path === "/api/agents/researcher/memory") {
-      return Response.json({ agentId: "researcher", path: "agents/researcher/MEMORY.md", content: "Check the original source first." });
+      return Response.json({ agentId: "researcher", content: "Check the original source first.", versions: [{ version: 1, text: "Check the original source first.", source: "operator", createdAt: "2026-11-28T00:00:00Z" }] });
     }
     if (path.startsWith("/api/team-activity")) {
       return Response.json({ items: [], nextCursor: null });

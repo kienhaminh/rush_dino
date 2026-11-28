@@ -9,8 +9,8 @@ use crate::{
     agent_workspace_service::{
         agent_to_list_item, agent_workspace, format_bytes, is_agent_definition_file,
         is_valid_agent_id, offline_agent_manager, read_agent_memory, read_workspace_file_record,
-        write_agent_memory, write_workspace_file_record, AgentFileRecord, AgentListItem,
-        AgentMemoryResponse,
+        undo_agent_memory, write_agent_memory, write_workspace_file_record, AgentFileRecord,
+        AgentListItem, AgentMemoryResponse,
     },
     state::AppState,
 };
@@ -352,6 +352,13 @@ pub async fn put_agent_memory(
     Ok(Json(
         write_agent_memory(&state, &agent_id, &payload.content).await?,
     ))
+}
+
+pub async fn undo_agent_memory_route(
+    Path(agent_id): Path<String>,
+    State(state): State<AppState>,
+) -> Result<Json<AgentMemoryResponse>> {
+    Ok(Json(undo_agent_memory(&state, &agent_id).await?))
 }
 
 pub async fn delete_main_agent(State(state): State<AppState>) -> Result<Json<serde_json::Value>> {

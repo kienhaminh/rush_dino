@@ -38,8 +38,6 @@ pub fn ensure_rushdino_dir_at(home: &Path) -> Result<()> {
         "documents",
         "logs",
         "skills",
-        "memory",
-        "memory/daily",
         "agents",
     ] {
         fs::create_dir_all(home.join(dir))?;
@@ -123,8 +121,6 @@ pub fn ensure_rushdino_dir_at(home: &Path) -> Result<()> {
         get_template(templates::BOOT_MD).as_bytes(),
     )?;
 
-    ensure_memory_file(home)?;
-
     Ok(())
 }
 
@@ -152,14 +148,6 @@ fn write_private_credentials_if_missing(path: &Path) -> Result<()> {
 fn write_if_missing(path: &Path, content: &[u8]) -> Result<()> {
     if !path.exists() {
         fs::write(path, content)?;
-    }
-    Ok(())
-}
-
-fn ensure_memory_file(home: &Path) -> Result<()> {
-    let canonical = home.join("MEMORY.md");
-    if !canonical.exists() {
-        fs::write(&canonical, b"# MEMORY\n\n")?;
     }
     Ok(())
 }

@@ -63,15 +63,16 @@ async fn brain_memory_management_e2e() {
     );
     let app = support::build_test_app(home.path(), config, credentials).await;
 
-    let (status, saved) = send(
+    // Memory lives in SQLite: neither MEMORY.md nor a daily note is written as a file.
+    let (status, _) = send(
         &app,
         Method::PATCH,
         "/api/system/soul-memory/file",
         json!({"filename": "MEMORY.md", "content": "# Preferences\nConcise answers\n"}),
     )
     .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(saved["content"], "# Preferences\nConcise answers\n");
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(!home.path().join("MEMORY.md").exists());
     let (status, refused) = send(
         &app,
         Method::PATCH,
@@ -85,42 +86,17 @@ async fn brain_memory_management_e2e() {
         "{refused}"
     );
 
-    let note_path = "/api/system/soul-memory/daily/2024-02-29";
-    let (status, note) = send(
-        &app,
-        Method::PUT,
-        note_path,
-        json!({"content": "First note"}),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(note["name"], "memory/daily/2024-02-29.md");
-    let (status, note) = send(
-        &app,
-        Method::PUT,
-        note_path,
-        json!({"content": "Updated note"}),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(note["content"], "Updated note");
     let (status, _) = send(
         &app,
         Method::PUT,
-        "/api/system/soul-memory/daily/2024-02-30",
-        json!({"content": "Invalid"}),
+        "/api/system/soul-memory/daily/2024-02-29",
+        json!({"content": "First note"}),
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(!home.path().join("memory/daily/2024-02-29.md").exists());
     let (status, state) = send(&app, Method::GET, "/api/system/soul-memory", json!({})).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(
-        state["memory"]["content"],
-        "# Preferences\nConcise answers\n"
-    );
-    assert!(state["dailyFiles"]
-        .as_array()
-        .expect("daily files")
-        .iter()
-        .any(|file| file["content"] == "Updated note"));
+    assert_eq!(state["memory"]["exists"], false);
+    assert_eq!(state["dailyFiles"], json!([]));
 }

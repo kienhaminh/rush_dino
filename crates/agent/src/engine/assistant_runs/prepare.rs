@@ -17,6 +17,7 @@ impl AgentEngine {
         model: &str,
         selected_skills: &[crate::skill_manager::LoadedSkill],
         persist_user_message: bool,
+        mission_id: Option<&str>,
     ) -> Result<PreparedTurn> {
         let background = self.background_kind(conversation_id).await?;
         let mut messages = self
@@ -82,7 +83,7 @@ impl AgentEngine {
         // Memory loads passively: at most a pointer at the tail of the context,
         // just before the user's message, so the agent notices it and searches itself
         // (ADR 0051).
-        messages.extend(self.recall_hint_message(user_input).await);
+        messages.extend(self.recall_hint_message(user_input, mission_id).await);
         messages.push(user_msg);
         Ok(PreparedTurn {
             messages,

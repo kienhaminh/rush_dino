@@ -141,6 +141,15 @@ async fn build_app_with_endpoint(
     spaces: Vec<Arc<dyn rushdino_space::Space>>,
 ) -> Result<(Router, AppState)> {
     rushdino_agent::approval_review::interrupt_pending(&pool).await?;
+    // Memory lives in SQLite: the old Memory files are imported once; a failure leaves them as
+    // they were and the next start tries again (docs/features/memory.md, One store).
+    match rushdino_agent::memory_import::import_memory_files(&pool, &config.data_dir).await {
+        Ok(report) if report.files > 0 => tracing::info!(?report, "imported the old Memory files"),
+        Ok(_) => {}
+        Err(error) => {
+            tracing::warn!(%error, "could not import the old Memory files; retrying on the next start")
+        }
+    }
     let credentials = request_auth::with_operator_secret(credentials, &paths.credentials)?;
     let safety = Arc::new(
         rushdino_agent::safety::Safety::load(

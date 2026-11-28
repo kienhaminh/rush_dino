@@ -29,13 +29,9 @@ impl AgentEngine {
             match kind {
                 "history" => HistoryRecall::new(self.pool.clone()).run(args).await,
                 _ => {
-                    MemoryRecall::new(
-                        self.memory.clone(),
-                        ObservationStore::new(self.pool.clone()),
-                        self.jev.clone(),
-                    )
-                    .run(args)
-                    .await
+                    MemoryRecall::new(ObservationStore::new(self.pool.clone()))
+                        .run(args)
+                        .await
                 }
             }
         };

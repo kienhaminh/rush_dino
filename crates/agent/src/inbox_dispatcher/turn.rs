@@ -140,10 +140,15 @@ impl InboxDispatcher {
         });
         let mut extra_sections: Vec<(&str, Option<String>)> = vec![
             (crate::pinned_instructions::TITLE, pins),
-            ("Bot Memory", self.task_memory.load_bot_memory(agent_name)),
+            (
+                "Bot Memory",
+                self.task_memory.load_bot_memory(agent_name).await,
+            ),
             (
                 "Recent Task Log",
-                self.task_memory.load_recent_task_log(agent_name, 2000),
+                self.task_memory
+                    .load_recent_task_log(agent_name, 2000)
+                    .await,
             ),
         ];
         let loaded_skills: Vec<_> = template
@@ -487,10 +492,19 @@ impl InboxDispatcher {
         };
         self.store.send_structured(reply_opts).await?;
 
-        if let Err(e) = self
-            .task_memory
-            .append_task(agent_name, &user_content, &response.content)
-        {
+        let project = crate::memory_scope::project_for(
+            self.store.pool().as_ref(),
+            message.mission_id.as_deref(),
+        )
+        .await
+        .unwrap_or_default();
+        let entry = crate::agent_task_memory::TaskEntry {
+            mission_id: message.mission_id.as_deref(),
+            build_project_id: project.as_deref(),
+            task: &user_content,
+            outcome: &response.content,
+        };
+        if let Err(e) = self.task_memory.append_task(agent_name, entry).await {
             tracing::warn!(agent = agent_name, error = %e, "failed to write inbox task log");
         }
 
