@@ -136,7 +136,7 @@ impl ProcessLauncher {
                     .operation_id
                     .clone()
                     .unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
-                self.guard.authorize_launch_with_oversight(
+                self.guard.authorize_prepared_launch(
                     policy,
                     &caller.actor,
                     chat.as_ref(),

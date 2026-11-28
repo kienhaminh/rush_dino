@@ -617,3 +617,33 @@ async fn a_fenced_process_keeps_the_runtime_state_closed() {
     assert!(!outside.join("escaped").exists());
     assert!(workspace.join("made").exists());
 }
+
+#[tokio::test]
+async fn a_background_process_gets_the_agent_shell_path() {
+    let home = tempfile::tempdir().unwrap();
+    let registry = BackgroundProcesses::new(home.path().join("bg"));
+    let started = registry
+        .start(launch("printf '%s\\n' \"$PATH\"", home.path()))
+        .unwrap();
+    let ended = registry
+        .wait(
+            None,
+            &started.id,
+            WaitQuery {
+                timeout_secs: Some(5),
+                ..WaitQuery::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(ended.outcome, WaitResult::Exited);
+    let expected = crate::seatbelt::shell_path();
+    assert!(
+        ended
+            .tail
+            .iter()
+            .any(|line| std::ffi::OsStr::new(&line.text) == expected),
+        "{:?} lacks {expected:?}",
+        ended.tail
+    );
+}

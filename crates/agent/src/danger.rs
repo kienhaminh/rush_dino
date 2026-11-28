@@ -79,11 +79,13 @@ pub struct Guard {
     jev: Option<(Arc<JevClient>, ExcerptRedactor)>,
     /// The workspace of an agent that has none of its own.
     home: PathBuf,
-    /// Whether shell commands run in the fence (ADR 0018); without it each one waits for the user
-    /// unless it is plainly read-only and reads no file contents.
+    /// Whether this host can fence shell commands (ADR 0018); without the fence each one waits
+    /// for the user unless it is plainly read-only and reads no file contents.
     sandbox: bool,
     reviewer: Option<Arc<Reviewer>>,
     permission_policy: Arc<AtomicU8>,
+    /// The operator's Sandbox switch; off, commands are judged as on a host with no fence.
+    sandbox_switch: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// Authorization selected by trusted run admission, with the original task snapshot when available.
@@ -146,6 +148,30 @@ impl Guard {
         reviewer: Option<Arc<Reviewer>>,
         permission_policy: Arc<AtomicU8>,
     ) -> Arc<Self> {
+        Self::new_with_switches(
+            broker,
+            jev,
+            secrets,
+            home,
+            sandbox,
+            reviewer,
+            permission_policy,
+            Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        )
+    }
+
+    /// Like `new_with_reviewer_and_policy`, following the operator's Sandbox switch too.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_with_switches(
+        broker: SharedSystemBroker,
+        jev: Option<Arc<JevClient>>,
+        secrets: Vec<String>,
+        home: PathBuf,
+        sandbox: bool,
+        reviewer: Option<Arc<Reviewer>>,
+        permission_policy: Arc<AtomicU8>,
+        sandbox_switch: Arc<std::sync::atomic::AtomicBool>,
+    ) -> Arc<Self> {
         Arc::new(Self {
             broker,
             jev: jev.map(|client| (client, ExcerptRedactor::new(secrets, JEV_EXCERPT_BYTES))),
@@ -153,7 +179,13 @@ impl Guard {
             sandbox,
             reviewer,
             permission_policy,
+            sandbox_switch,
         })
+    }
+
+    /// Whether the next shell command runs in the fence: the host has one and Sandbox is on.
+    pub fn sandboxed(&self) -> bool {
+        self.sandbox && self.sandbox_switch.load(Ordering::SeqCst)
     }
 
     /// Snapshot the operator's policy for a shell launch.
@@ -363,6 +395,63 @@ impl Guard {
         fence: Option<&crate::seatbelt::Fence>,
         strict_approve: bool,
     ) -> Result<()> {
+        let sandboxed = self.sandboxed();
+        self.judge_launch(
+            policy,
+            agent,
+            chat,
+            command,
+            workspace,
+            cwd,
+            fence,
+            strict_approve,
+            sandboxed,
+        )
+        .await
+    }
+
+    /// Like `authorize_launch_with_oversight`, for a launch the broker already prepared: it is
+    /// judged as fenced exactly when it carries a fence, whatever the Sandbox switch says now.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn authorize_prepared_launch(
+        &self,
+        policy: GuardPolicy<'_>,
+        agent: &str,
+        chat: Option<&Chat>,
+        command: &str,
+        workspace: Option<&Path>,
+        cwd: Option<&Path>,
+        fence: Option<&crate::seatbelt::Fence>,
+        strict_approve: bool,
+    ) -> Result<()> {
+        let sandboxed = self.sandbox && fence.is_some();
+        self.judge_launch(
+            policy,
+            agent,
+            chat,
+            command,
+            workspace,
+            cwd,
+            fence,
+            strict_approve,
+            sandboxed,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn judge_launch(
+        &self,
+        policy: GuardPolicy<'_>,
+        agent: &str,
+        chat: Option<&Chat>,
+        command: &str,
+        workspace: Option<&Path>,
+        cwd: Option<&Path>,
+        fence: Option<&crate::seatbelt::Fence>,
+        strict_approve: bool,
+        sandboxed: bool,
+    ) -> Result<()> {
         if let Some(mut checkpoint) = crate::approval_checkpoint::current() {
             let launch = serde_json::json!({"command":command,"workspace":workspace,"cwd":cwd,"scope":fence.map(|f| format!("{:?}|{:?}", f.writable, f.protected))});
             if let Some(request) = checkpoint.get("resume_request").cloned() {
@@ -404,12 +493,12 @@ impl Guard {
         };
         let flagged = dangerous(command);
         // The server judges the command a background process runs when it starts (ADR 0060).
-        let quick = if self.sandbox {
+        let quick = if sandboxed {
             plain(command)
         } else {
             plain_without_contents(command)
         };
-        if (flagged.is_none() && (quick || (self.sandbox && !strict_approve && safe_rushdino_cli(command))))
+        if (flagged.is_none() && (quick || (sandboxed && !strict_approve && safe_rushdino_cli(command))))
             || background_process_control(command)
         {
             return Ok(());
@@ -438,11 +527,11 @@ impl Guard {
                 )
                 .await;
         }
-        let reason = if self.sandbox && matches!(policy, GuardPolicy::AutoReview { .. }) {
+        let reason = if sandboxed && matches!(policy, GuardPolicy::AutoReview { .. }) {
             flagged.or_else(|| {
                 has_shell_substitution(command).then_some("uses shell command substitution")
             })
-        } else if self.sandbox {
+        } else if sandboxed {
             match self.jev_risk(command, flagged, cwd.or(workspace)).await {
                 Some(risk) if risk >= bar(flagged) => Some(flagged.unwrap_or(JEV_REASON)),
                 Some(_) => None,

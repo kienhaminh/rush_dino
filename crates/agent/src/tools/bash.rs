@@ -283,7 +283,7 @@ impl Tool for ShellExecTool {
                     ctx.oversight == Some(crate::agent_manager::OversightLevel::Approve)
                 });
                 guard
-                    .authorize_launch_with_oversight(
+                    .authorize_prepared_launch(
                         policy,
                         agent,
                         chat.as_ref(),

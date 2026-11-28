@@ -42,7 +42,11 @@ impl SystemBroker for MockBroker {
         Ok(ShellLaunch {
             workspace: request.workspace.clone(),
             cwd: PathBuf::from("/tmp/host"),
-            fence: None,
+            // Like the real broker on a fenced host under Standard.
+            fence: Some(crate::seatbelt::Fence {
+                writable: vec![request.workspace.clone()],
+                protected: Vec::new(),
+            }),
             env: vec![],
             caller_token: None,
         })

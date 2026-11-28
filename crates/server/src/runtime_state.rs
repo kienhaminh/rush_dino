@@ -82,6 +82,7 @@ impl RuntimeState {
         safety: Arc<rushdino_agent::safety::Safety>,
     ) -> Self {
         runtime.set_permission_policy(initial_config.security.permission_policy);
+        runtime.set_sandbox(initial_config.security.sandbox);
         let config = Arc::new(ArcSwap::new(initial_config.clone()));
         let background_processes = rushdino_agent::background_processes::BackgroundProcesses::new(
             initial_config.data_dir.join("background-processes"),
@@ -186,6 +187,7 @@ impl RuntimeState {
     ) {
         self.runtime
             .set_permission_policy(config.security.permission_policy);
+        self.runtime.set_sandbox(config.security.sandbox);
         self.config.store(config);
         self.engine.store(Some(engine));
         self.status.store(Arc::new(status));
@@ -201,6 +203,15 @@ impl RuntimeState {
         self.runtime.set_permission_policy(policy);
     }
 
+    pub(crate) fn set_sandbox(&self, on: bool) {
+        self.runtime.set_sandbox(on);
+    }
+
+    /// The operator's Sandbox switch as the next shell launch reads it.
+    pub(crate) fn sandbox(&self) -> bool {
+        self.runtime.sandbox()
+    }
+
     pub(crate) async fn lock_config_file(&self) -> Result<rushdino_common::config::ConfigLock> {
         let path = self.config_path.clone();
         tokio::task::spawn_blocking(move || rushdino_common::config::lock_config(&path))
@@ -211,6 +222,7 @@ impl RuntimeState {
     pub(crate) fn update_unavailable(&self, config: Arc<AppConfig>, status: RuntimeStatus) {
         self.runtime
             .set_permission_policy(config.security.permission_policy);
+        self.runtime.set_sandbox(config.security.sandbox);
         self.config.store(config);
         self.engine.store(None);
         self.status.store(Arc::new(status));
