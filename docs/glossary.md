@@ -26,6 +26,10 @@ _Avoid_: Document, project (a Build project)
 In the `design` Space, one self-contained SVG or HTML file drawn on the canvas, never run as code in the app.
 _Avoid_: Artboard, screen
 
+**Workspace tab** (planned):
+In the `build` Space, one view in the session panel beside a session's thread: Overview, Changes, Files or Processes (always there, in that order), or an Office page opened from the feed. Kept per browser; closing a page tab stops nothing. See [Workspace tabs](features/spaces.md#workspace-tabs).
+_Avoid_: Pane
+
 **Song** (planned):
 In the `music` Space, one voice: a key, a meter, a tempo, a line of notes with lyrics attached note by note. Stored as MusicXML, one append-only version per save.
 
