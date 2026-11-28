@@ -26,7 +26,7 @@ _Avoid_: Document, project (a Build project)
 In the `design` Space, one self-contained SVG or HTML file drawn on the canvas, never run as code in the app.
 _Avoid_: Artboard, screen
 
-**Workspace tab** (planned):
+**Workspace tab**:
 In the `build` Space, one view in the session panel beside a session's thread: Overview, Changes, Files or Processes (always there, in that order), or an Office page opened from the feed. Kept per browser; closing a page tab stops nothing. See [Workspace tabs](features/spaces.md#workspace-tabs).
 _Avoid_: Pane
 

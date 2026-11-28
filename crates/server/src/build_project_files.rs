@@ -18,6 +18,8 @@ use crate::build_git_status::{git, is_safe_branch, run, run_capped, RunError};
 pub const MAX_TREE_ENTRIES: usize = 20_000;
 /// The largest file the viewer shows; a bigger one comes back cut at this size.
 pub const MAX_FILE_BYTES: u64 = 1024 * 1024;
+/// The largest raster image the viewer can open.
+const MAX_IMAGE_BYTES: u64 = 10 * 1024 * 1024;
 /// The largest diff returned; a bigger one comes back cut at this size.
 pub const MAX_DIFF_BYTES: usize = 512 * 1024;
 /// The most `git ls-files` output read.
@@ -48,6 +50,12 @@ pub struct FileContent {
     pub content: Option<String>,
 }
 
+#[derive(Debug)]
+pub struct ImageFile {
+    pub content_type: &'static str,
+    pub bytes: Vec<u8>,
+}
+
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct FileDiff {
@@ -62,7 +70,12 @@ pub struct FileDiff {
 /// a `.git` folder (compared without case, as macOS folders are).
 pub fn safe_relative_path(raw: &str) -> Result<PathBuf> {
     let invalid = || AppError::Validation(format!("`{raw}` is not a path inside the project"));
-    if raw.is_empty() || raw.len() > 4096 || raw.contains(['\0', '\\']) {
+    // Path::components discards interior and trailing "." steps.
+    if raw.is_empty()
+        || raw.len() > 4096
+        || raw.contains(['\0', '\\'])
+        || raw.split('/').any(|part| part == ".")
+    {
         return Err(invalid());
     }
     let path = Path::new(raw);
@@ -237,6 +250,77 @@ pub async fn read_file(root: &Path, raw: &str) -> Result<FileContent> {
 }
 
 fn read_file_blocking(root: &Path, rel: &Path, raw: String) -> Result<FileContent> {
+    let (file, size) = open_project_file(root, rel)?;
+    let mut bytes = Vec::with_capacity(size.min(MAX_FILE_BYTES) as usize);
+    file.take(MAX_FILE_BYTES + 1).read_to_end(&mut bytes)?;
+    let truncated = bytes.len() as u64 > MAX_FILE_BYTES;
+    bytes.truncate(MAX_FILE_BYTES as usize);
+    let content = decode_text(&bytes, truncated);
+    Ok(FileContent {
+        path: raw,
+        size,
+        binary: content.is_none(),
+        truncated,
+        content,
+    })
+}
+
+/// One bounded raster image whose extension and signature agree.
+pub async fn read_image(root: &Path, raw: &str) -> Result<ImageFile> {
+    let rel = safe_relative_path(raw)?;
+    let root = root.to_path_buf();
+    tokio::task::spawn_blocking(move || read_image_blocking(&root, &rel))
+        .await
+        .map_err(|err| AppError::Agent(err.to_string()))?
+}
+
+fn read_image_blocking(root: &Path, rel: &Path) -> Result<ImageFile> {
+    let (file, size) = open_project_file(root, rel).map_err(|err| match err {
+        AppError::NotFound(message) => AppError::Validation(message),
+        other => other,
+    })?;
+    let too_large = || AppError::Validation("image exceeds the 10 MiB limit".into());
+    if size > MAX_IMAGE_BYTES {
+        return Err(too_large());
+    }
+    let mut bytes = Vec::with_capacity(size as usize);
+    file.take(MAX_IMAGE_BYTES + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_IMAGE_BYTES {
+        return Err(too_large());
+    }
+    let extension = rel.extension().and_then(|s| s.to_str()).unwrap_or_default();
+    let (content_type, matches) = match extension.to_ascii_lowercase().as_str() {
+        "png" => ("image/png", bytes.starts_with(b"\x89PNG\r\n\x1a\n")),
+        "jpg" | "jpeg" => ("image/jpeg", bytes.starts_with(b"\xff\xd8\xff")),
+        "gif" => (
+            "image/gif",
+            bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a"),
+        ),
+        "webp" => (
+            "image/webp",
+            bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP"),
+        ),
+        "avif" => (
+            "image/avif",
+            matches!(bytes.get(4..12), Some(b"ftypavif" | b"ftypavis")),
+        ),
+        "bmp" => ("image/bmp", bytes.starts_with(b"BM")),
+        "ico" => ("image/x-icon", bytes.starts_with(b"\0\0\x01\0")),
+        _ => return Err(AppError::Validation("unsupported image extension".into())),
+    };
+    if !matches {
+        return Err(AppError::Validation(format!(
+            "file signature does not match {content_type}"
+        )));
+    }
+    Ok(ImageFile {
+        content_type,
+        bytes,
+    })
+}
+
+fn open_project_file(root: &Path, rel: &Path) -> Result<(std::fs::File, u64)> {
+    let raw = rel.display();
     let (root, target) = resolve_inside(root, rel)?;
     let file = open_regular(&target)
         .ok_or_else(|| AppError::Validation(format!("`{raw}` is not a regular file")))?;
@@ -257,19 +341,7 @@ fn read_file_blocking(root: &Path, rel: &Path, raw: String) -> Result<FileConten
             )));
         }
     }
-    let size = meta.len();
-    let mut bytes = Vec::with_capacity(size.min(MAX_FILE_BYTES) as usize);
-    file.take(MAX_FILE_BYTES + 1).read_to_end(&mut bytes)?;
-    let truncated = bytes.len() as u64 > MAX_FILE_BYTES;
-    bytes.truncate(MAX_FILE_BYTES as usize);
-    let content = decode_text(&bytes, truncated);
-    Ok(FileContent {
-        path: raw,
-        size,
-        binary: content.is_none(),
-        truncated,
-        content,
-    })
+    Ok((file, meta.len()))
 }
 
 /// Opens `path` for reading without following a final symlink and without blocking on a FIFO,
@@ -407,6 +479,7 @@ mod tests {
             "/etc/passwd",
             "../secret",
             "docs/../../x",
+            "docs/./a.md",
             "./a",
             ".git/config",
             "sub/.GIT/hooks/pre-commit",
@@ -424,6 +497,74 @@ mod tests {
         assert_eq!(decode_text(&[0xff, 0xfe], false), None);
         // "é" is two bytes; a cut after the first keeps the text before it.
         assert_eq!(decode_text(&[b'a', 0xc3], true).as_deref(), Some("a"));
+    }
+
+    #[tokio::test]
+    async fn images_require_the_named_signature_and_fit_within_ten_mib() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for (name, signature, mime) in [
+            ("a.PnG", b"\x89PNG\r\n\x1a\n".as_slice(), "image/png"),
+            ("a.jpg", b"\xff\xd8\xff", "image/jpeg"),
+            ("a.jpeg", b"\xff\xd8\xff", "image/jpeg"),
+            ("a.gif", b"GIF87a", "image/gif"),
+            ("a.gif", b"GIF89a", "image/gif"),
+            ("a.webp", b"RIFF1234WEBP", "image/webp"),
+            ("a.avif", b"1234ftypavif", "image/avif"),
+            ("a.avif", b"1234ftypavis", "image/avif"),
+            ("a.bmp", b"BM", "image/bmp"),
+            ("a.ico", b"\0\0\x01\0", "image/x-icon"),
+        ] {
+            let path = root.join(name);
+            std::fs::write(&path, signature).unwrap();
+            let image = read_image(root, name).await.unwrap();
+            assert_eq!(image.content_type, mime, "{name}");
+            assert_eq!(image.bytes, signature);
+            std::fs::write(&path, &signature[..signature.len() - 1]).unwrap();
+            assert!(
+                matches!(read_image(root, name).await, Err(AppError::Validation(_))),
+                "{name}"
+            );
+        }
+        let path = root.join("large.bmp");
+        std::fs::write(&path, b"BM").unwrap();
+        let file = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+        let limit = 10 * 1024 * 1024;
+        file.set_len(limit).unwrap();
+        assert_eq!(
+            read_image(root, "large.bmp").await.unwrap().bytes.len() as u64,
+            limit
+        );
+        file.set_len(limit + 1).unwrap();
+        assert!(
+            matches!(read_image(root, "large.bmp").await, Err(AppError::Validation(message)) if message.contains("10 MiB"))
+        );
+    }
+
+    #[tokio::test]
+    async fn missing_images_and_links_to_external_images_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        assert!(matches!(
+            read_image(root, "missing.png").await,
+            Err(AppError::Validation(_))
+        ));
+        #[cfg(unix)]
+        {
+            let outside = tempfile::tempdir().unwrap();
+            let image = outside.path().join("private.bmp");
+            std::fs::write(&image, b"BM").unwrap();
+            std::os::unix::fs::symlink(&image, root.join("symlink.bmp")).unwrap();
+            assert!(matches!(
+                read_image(root, "symlink.bmp").await,
+                Err(AppError::Validation(_))
+            ));
+            std::fs::hard_link(&image, root.join("hardlink.bmp")).unwrap();
+            assert!(matches!(
+                read_image(root, "hardlink.bmp").await,
+                Err(AppError::Validation(_))
+            ));
+        }
     }
 
     #[tokio::test]

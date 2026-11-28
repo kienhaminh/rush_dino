@@ -1,6 +1,6 @@
 import type { BotTask } from "../board/api";
 import type { ConversationUpdates, Run } from "../chat/api";
-import { request, segment } from "@/lib/http";
+import { request, requestBlob, segment } from "@/lib/http";
 
 export type BuildSessionStatus =
   | "intake"
@@ -172,6 +172,39 @@ export interface BuildFileDiff {
   truncated: boolean;
 }
 
+export type BackgroundProcessState = "running" | "exited" | "killed";
+
+/** A background process a session's turns started (`GET /api/spaces/build/sessions/:id/processes`). */
+export interface BackgroundProcess {
+  id: string;
+  name?: string | null;
+  command: string;
+  cwd: string;
+  state: BackgroundProcessState;
+  exitCode?: number | null;
+  signal?: number | null;
+  stopReason?: string | null;
+  startedAt: string;
+  endedAt?: string | null;
+  owner?: { actor: string } | null;
+}
+
+export interface BackgroundProcessLine {
+  seq: number;
+  stream: "stdout" | "stderr";
+  text: string;
+}
+
+/** One read of a process's kept output (`GET /api/background-processes/:id/logs`). */
+export interface BackgroundProcessLogPage {
+  process: BackgroundProcess;
+  lines: BackgroundProcessLine[];
+  /** Pass as `since` to read on from here. */
+  next: number;
+  dropped: number;
+  truncated: boolean;
+}
+
 /** A local folder (`path`), or a GitHub repository (`url`) cloned into `cloneInto`. */
 export interface CreateBuildRepoInput {
   path?: string;
@@ -253,6 +286,9 @@ export const buildKeys = {
     ["spaces", "build", "file", id, path] as const,
   diff: (id: string, path: string) =>
     ["spaces", "build", "diff", id, path] as const,
+  processes: (id: string) => ["spaces", "build", "processes", id] as const,
+  raw: (id: string, path: string) =>
+    ["spaces", "build", "raw", id, path] as const,
   conversation: (conversationId: string) =>
     ["conversations", conversationId, "updates"] as const,
 };
@@ -332,6 +368,37 @@ export const buildApi = {
   getDiff(id: string, path: string): Promise<BuildFileDiff> {
     const query = new URLSearchParams({ path });
     return request(`/api/spaces/build/sessions/${segment(id)}/diff?${query}`);
+  },
+
+  /** One project image; the server serves raster images only. */
+  getRawImage(id: string, path: string, signal?: AbortSignal): Promise<Blob> {
+    const query = new URLSearchParams({ path });
+    return requestBlob(
+      `/api/spaces/build/sessions/${segment(id)}/raw?${query}`,
+      { signal },
+    );
+  },
+
+  listProcesses(id: string): Promise<{ items: BackgroundProcess[] }> {
+    return request(`/api/spaces/build/sessions/${segment(id)}/processes`);
+  },
+
+  getProcessLogs(
+    processId: string,
+    since?: number,
+  ): Promise<BackgroundProcessLogPage> {
+    const query = new URLSearchParams(
+      since === undefined ? { tail: "500" } : { since: String(since) },
+    );
+    return request(
+      `/api/background-processes/${segment(processId)}/logs?${query}`,
+    );
+  },
+
+  stopProcess(processId: string): Promise<BackgroundProcess> {
+    return request(`/api/background-processes/${segment(processId)}/stop`, {
+      method: "POST",
+    });
   },
 
   updateSession(

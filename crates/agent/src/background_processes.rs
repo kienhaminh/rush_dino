@@ -405,11 +405,20 @@ impl BackgroundProcesses {
 
     /// The processes `caller` sees, newest first.
     pub fn list(&self, caller: Option<&Caller>) -> Vec<ProcessView> {
+        self.list_where(|owner| visible(caller, owner))
+    }
+
+    /// The processes started for this mission, newest first.
+    pub fn list_mission(&self, mission: &str) -> Vec<ProcessView> {
+        self.list_where(|owner| belongs_to_mission(owner, mission))
+    }
+
+    fn list_where(&self, matches: impl Fn(Option<&Owner>) -> bool) -> Vec<ProcessView> {
         let entries = self.entries();
         entries
             .iter()
             .rev()
-            .filter(|entry| visible(caller, entry.owner.as_ref()))
+            .filter(|entry| matches(entry.owner.as_ref()))
             .map(|entry| entry.view())
             .collect()
     }
@@ -568,7 +577,7 @@ impl BackgroundProcesses {
     /// Stops the processes started for `mission`, when its Build Session or project is removed.
     pub async fn stop_mission(&self, mission: &str) -> usize {
         self.stop_where(reason::MISSION_RETIRED, |owner| {
-            owner.is_some_and(|owner| owner.mission.as_deref() == Some(mission))
+            belongs_to_mission(owner, mission)
         })
         .await
     }
@@ -797,6 +806,10 @@ fn prune_ended(entries: &mut Vec<Arc<Entry>>) {
         }
         true
     });
+}
+
+fn belongs_to_mission(owner: Option<&Owner>, mission: &str) -> bool {
+    owner.is_some_and(|owner| owner.mission.as_deref() == Some(mission))
 }
 
 /// An agent sees the processes it started; the operator sees all.

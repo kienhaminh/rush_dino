@@ -317,6 +317,28 @@ async fn removing_an_in_place_session_stops_its_processes_and_holds_the_project_
         "the ticker did not start: {}",
         std::fs::read_to_string(outer.join("started.json")).unwrap_or_default()
     );
+    let processes = h
+        .api
+        .get(&format!("/api/spaces/build/sessions/{wide_id}/processes"))
+        .await;
+    let items = processes["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "{processes}");
+    assert_eq!(items[0]["name"], "ticker");
+    assert!(items[0]["owner"].get("mission").is_none());
+
+    let sibling = tempfile::tempdir_in(&base).unwrap();
+    let sibling_repo = register(sibling.path()).await;
+    let (status, sibling_session) = create(&sibling_repo).await;
+    assert_eq!(status, StatusCode::OK, "{sibling_session}");
+    let sibling_id = sibling_session["id"].as_str().unwrap();
+    let processes = h
+        .api
+        .get(&format!(
+            "/api/spaces/build/sessions/{sibling_id}/processes"
+        ))
+        .await;
+    assert_eq!(processes["items"], json!([]));
+
     let (status, refused) = create(&project_id).await;
     assert_eq!(status, StatusCode::CONFLICT, "{refused}");
     assert!(

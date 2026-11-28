@@ -2,8 +2,10 @@ import { expect, test } from "bun:test";
 import {
   buildTree,
   docFiles,
+  isImage,
   languageFor,
   parsePatch,
+  resolveProjectPath,
   splitHighlighted,
 } from "./buildFiles";
 
@@ -79,4 +81,40 @@ test("highlightLines colours code without turning it into markup", async () => {
   expect(lines).toHaveLength(2);
   expect(lines[0]).toContainEqual({ text: "const", className: "hljs-keyword" });
   expect(lines[0]!.map((s) => s.text).join("")).toBe('const a = "<b>";');
+});
+
+test("isImage takes raster images only, in any letter case", () => {
+  expect(
+    [
+      "a.png",
+      "b.JPG",
+      "c.jpeg",
+      "d.gif",
+      "e.webp",
+      "f.avif",
+      "g.bmp",
+      "h.ico",
+    ].every(isImage),
+  ).toBe(true);
+  expect(["logo.svg", "page.html", "a.png.txt", "png"].some(isImage)).toBe(
+    false,
+  );
+});
+
+test("resolveProjectPath follows a Markdown link inside the project only", () => {
+  expect(resolveProjectPath("docs/guide/a.md", "../img/x.png")).toBe(
+    "docs/img/x.png",
+  );
+  expect(resolveProjectPath("README.md", "./assets/a%20b.png?raw=1")).toBe(
+    "assets/a b.png",
+  );
+  expect(resolveProjectPath("docs/a.md", "../../x.png")).toBeNull();
+  for (const src of [
+    "https://x.test/a.png",
+    "//x.test/a.png",
+    "/etc/a.png",
+    "data:image/png;base64,AA",
+    "../.git/a.png",
+  ])
+    expect(resolveProjectPath("docs/a.md", src)).toBeNull();
 });

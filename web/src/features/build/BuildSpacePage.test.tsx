@@ -1,8 +1,10 @@
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, beforeEach, expect, test } from "bun:test";
 
 GlobalRegistrator.register();
 afterAll(() => GlobalRegistrator.unregister());
+// The session panel keeps its tabs per session in this browser; each test starts clean.
+beforeEach(() => window.localStorage.clear());
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
@@ -574,7 +576,17 @@ test("BuildSpacePage renames the project and guards IME Enter when sending to Ma
         'a[href="https://github.com/example/rushdino/pull/491"]',
       )?.textContent,
     ).toBe("GitHub ↗");
-    // A changed file opens its diff in the side panel; Back returns to the overview.
+    // The Changes tab counts the branch's changed files.
+    const tab = (name: string) =>
+      Array.from(host.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(
+        (el) => el.textContent?.startsWith(name),
+      );
+    expect(
+      Array.from(host.querySelectorAll('[role="tab"]')).map(
+        (el) => el.textContent,
+      ),
+    ).toEqual(["Overview", "Changes2", "Files", "Processes"]);
+    // A changed file in the Inspector opens the Changes tab on its diff; Overview comes back.
     const openDiff = host.querySelector<HTMLButtonElement>(
       'button[aria-label="Open the diff of crates/server/src/routes/auth.rs"]',
     )!;
@@ -585,12 +597,47 @@ test("BuildSpacePage renames the project and guards IME Enter when sending to Ma
         'table[aria-label="Diff of crates/server/src/routes/auth.rs"]',
       )?.textContent,
     ).toContain("old check");
+    expect(tab("Changes")?.getAttribute("aria-selected")).toBe("true");
+    expect(
+      host.querySelector('ul[aria-label="Changed files"] [aria-current="true"]')
+        ?.textContent,
+    ).toContain("auth.rs");
+    await act(async () => tab("Overview")!.click());
+    await waitForText(host, "Ready to merge");
+    expect(tab("Overview")?.getAttribute("aria-selected")).toBe("true");
+    // Shortcuts: Control+Shift on macOS, Alt+Shift elsewhere, read by the physical key.
+    const mac = /Mac|iPhone|iPad/.test(
+      navigator.platform || navigator.userAgent,
+    );
+    const press = (code: string) =>
+      act(async () => {
+        window.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            code,
+            shiftKey: true,
+            ctrlKey: mac,
+            altKey: !mac,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      });
+    await press("Digit2");
+    expect(tab("Changes")?.getAttribute("aria-selected")).toBe("true");
+    await press("BracketLeft");
+    expect(tab("Overview")?.getAttribute("aria-selected")).toBe("true");
+    await press("Period");
+    expect(host.querySelector('aside[aria-label="Session panel"]')).toBeNull();
     await act(async () =>
       host
-        .querySelector<HTMLButtonElement>('button[aria-label="Back"]')!
+        .querySelector<HTMLButtonElement>(
+          'button[aria-label="Show session panel"]',
+        )!
         .click(),
     );
-    await waitForText(host, "Ready to merge");
+    expect(
+      host.querySelector('aside[aria-label="Session panel"]'),
+    ).not.toBeNull();
 
     // Session Tasks shows the task counts by board status.
     const counts = host.querySelector('dl[aria-label="Task counts"]')!;

@@ -45,6 +45,43 @@ export function isMarkdown(path: string): boolean {
   return /\.(md|mdx|markdown)$/i.test(path);
 }
 
+/** A raster image the panel shows from the raw route; SVG stays source, since it can carry script. */
+export function isImage(path: string): boolean {
+  return /\.(png|jpe?g|gif|webp|avif|bmp|ico)$/i.test(path);
+}
+
+/**
+ * The project path a Markdown file's relative link `src` points to, or `null` when it is remote,
+ * absolute, or climbs out of the project.
+ */
+export function resolveProjectPath(
+  fromFile: string,
+  src: string,
+): string | null {
+  const value = src.trim().split(/[?#]/)[0];
+  if (!value || value.startsWith("/") || value.startsWith("\\")) return null;
+  // A scheme (`https:`, `data:`, `file:`) or a protocol-relative URL is not a project file.
+  if (/^[a-z][a-z0-9+.-]*:/i.test(value)) return null;
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(value);
+  } catch {
+    return null;
+  }
+  const parts = fromFile.split("/").slice(0, -1);
+  for (const part of decoded.split("/")) {
+    if (part === "" || part === ".") continue;
+    if (part === "..") {
+      if (parts.length === 0) return null;
+      parts.pop();
+    } else parts.push(part);
+  }
+  const path = parts.join("/");
+  return path && !parts.some((part) => part.toLowerCase() === ".git")
+    ? path
+    : null;
+}
+
 /** The project's Markdown files, top-level guides (`README`, `AGENTS.md`, …) first. */
 export function docFiles(files: string[]): string[] {
   const rank = (path: string) => {
@@ -213,4 +250,19 @@ export function splitHighlighted(html: string): CodeSegment[][] {
     }
   }
   return lines;
+}
+
+export function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : "Could not read the project.";
+}
+
+/** A blob as a `data:` URL, which the page's CSP lets an image show. */
+export function blobDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () =>
+      reject(reader.error ?? new Error("Could not read the image."));
+    reader.readAsDataURL(blob);
+  });
 }

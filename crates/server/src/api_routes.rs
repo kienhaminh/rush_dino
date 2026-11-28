@@ -448,6 +448,12 @@ api_routes! {
     "/api/spaces/build/sessions/:id/file" {
         GET routes::build_space::get_session_file => "Read one file of a Build Session project",
     }
+    "/api/spaces/build/sessions/:id/raw" {
+        GET routes::build_space::get_session_raw => "Read one raster image of a Build Session project",
+    }
+    "/api/spaces/build/sessions/:id/processes" {
+        GET routes::build_space::get_session_processes => "List the background processes started for a Build Session",
+    }
     "/api/spaces/build/sessions/:id/diff" {
         GET routes::build_space::get_session_diff => "Read one file's diff on a Build Session branch",
     }

@@ -15,6 +15,22 @@ export type MarkdownLinkHandler = (href: string) => boolean;
 const MarkdownLinkContext = createContext<MarkdownLinkHandler | null>(null);
 export const MarkdownLinkProvider = MarkdownLinkContext.Provider;
 
+/**
+ * A screen can show an image a Markdown file links to (the Build panel shows
+ * images inside the project): the renderer returns the image, or null to keep
+ * the alt text. Without a provider, nothing remote or local is loaded.
+ */
+export type MarkdownImageRenderer = (src: string, alt: string) => ReactNode;
+const MarkdownImageContext = createContext<MarkdownImageRenderer | null>(null);
+export const MarkdownImageProvider = MarkdownImageContext.Provider;
+
+function MarkdownImage({ src, alt }: { src?: unknown; alt?: string }) {
+  const render = useContext(MarkdownImageContext);
+  const shown =
+    render && typeof src === "string" && src ? render(src, alt ?? "") : null;
+  return shown ?? <span className="md-image-alt">{alt || "Image"}</span>;
+}
+
 function MarkdownLink({
   href = "",
   children,
@@ -79,7 +95,7 @@ const components: Components = {
     <MarkdownLink href={href}>{children}</MarkdownLink>
   ),
   // Answers are text; opening one fetches nothing remote.
-  img: ({ alt }) => <span className="md-image-alt">{alt || "Image"}</span>,
+  img: ({ src, alt }) => <MarkdownImage src={src} alt={alt} />,
 };
 
 const remarkPlugins = [remarkGfm];

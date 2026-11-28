@@ -32,8 +32,7 @@ import { agentKeys, agentsApi, type Agent } from "@/features/agents/api";
 import type { InputRequest } from "@/features/chat/api";
 import { watchConversationChanges } from "@/features/chat/conversationEvents";
 import { MarkdownLinkProvider } from "@/features/chat/MarkdownContent";
-import { OfficePagePanel } from "@/features/office/OfficePagePanel";
-import { useOfficePagePanel } from "@/features/office/useOfficePagePanel";
+import { officeLinkPageId } from "@/features/office/officeModel";
 import { spaceKeys, spacesApi, type SpaceView } from "@/features/spaces/api";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { ApiError } from "@/lib/http";
@@ -47,8 +46,10 @@ import {
   type UpdateBuildRepoInput,
 } from "./api";
 import { BuildInspector } from "./BuildInspector";
-import { BuildSidePanel, type SidePanelViewer } from "./BuildSidePanel";
+import { SessionPanel } from "./SessionPanel";
 import { useSidePanelLayout } from "./useSidePanelLayout";
+import { usePanelShortcuts } from "./usePanelShortcuts";
+import { openPage, useSessionPanelState } from "./useSessionPanelState";
 import { BuildMissionFeed, type TimelineEntry } from "./BuildMissionFeed";
 import {
   sessionTitleFromPrompt,
@@ -220,10 +221,6 @@ function BuildWorkspace({
   const [sessionsOpen, setSessionsOpen] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const sidePanel = useSidePanelLayout();
-  const [viewer, setViewer] = useState<{
-    sessionId?: string;
-    view: SidePanelViewer;
-  } | null>(null);
 
   // An empty thread waiting for its first prompt, and the project it opens in.
   const [blankThread, setBlankThread] = useState<{ projectId?: string } | null>(
@@ -258,9 +255,20 @@ function BuildWorkspace({
 
   const activeSessionId =
     sessionId ?? (blankThread ? undefined : allSessions[0]?.id);
-  // An Office page linked in the feed opens in the inspector's place, for
-  // the session it was opened in.
-  const officePage = useOfficePagePanel(activeSessionId);
+  // The session panel's tabs, kept per session in this browser.
+  const [panelState, updatePanel] = useSessionPanelState(activeSessionId);
+  const showPanel = () => {
+    if (compact) setInspectorOpen(true);
+    else sidePanel.setOpen(true);
+  };
+  // On a narrow screen the panel is a sheet; the shortcuts wait while it is open.
+  usePanelShortcuts({
+    enabled: true,
+    state: panelState,
+    update: updatePanel,
+    open: compact ? inspectorOpen : sidePanel.open,
+    setOpen: compact ? setInspectorOpen : sidePanel.setOpen,
+  });
 
   const sessionDetailQuery = useQuery({
     queryKey: buildKeys.session(activeSessionId ?? ""),
@@ -567,19 +575,12 @@ function BuildWorkspace({
     />
   );
 
-  const openViewer = (view: SidePanelViewer | null) => {
-    setViewer(view ? { sessionId: activeSession?.id, view } : null);
-    if (view) {
-      if (compact) setInspectorOpen(true);
-      else sidePanel.setOpen(true);
-    }
-  };
-  const activeViewer =
-    viewer && viewer.sessionId === activeSession?.id ? viewer.view : null;
-
   const inspector = (
     <BuildInspector
-      onOpenDiff={(path) => openViewer({ kind: "diff", path })}
+      onOpenDiff={(path) => {
+        updatePanel({ tab: "changes", diffPath: path });
+        showPanel();
+      }}
       session={activeSession}
       tasks={sessionDetailQuery.data?.tasks ?? []}
       teamMessages={sessionDetailQuery.data?.teamMessages ?? []}
@@ -599,12 +600,14 @@ function BuildWorkspace({
   );
 
   const panel = (desktop: boolean) => (
-    <BuildSidePanel
+    <SessionPanel
       sessionId={activeSession?.id}
       overview={inspector}
-      viewer={activeViewer}
-      onViewer={openViewer}
-      onClose={desktop ? () => sidePanel.setOpen(false) : undefined}
+      state={panelState}
+      update={updatePanel}
+      onClose={
+        desktop ? () => sidePanel.setOpen(false) : () => setInspectorOpen(false)
+      }
       onResizeStart={desktop ? sidePanel.onResizeStart : undefined}
     />
   );
@@ -614,7 +617,7 @@ function BuildWorkspace({
       className={cn(
         "grid h-full min-h-0 grid-cols-1",
         sidePanel.open
-          ? "lg:grid-cols-[17rem_minmax(0,1fr)_min(var(--side-panel-width),max(280px,calc(100%-41rem)))]"
+          ? "lg:grid-cols-[17rem_minmax(0,1fr)_min(var(--side-panel-width),max(320px,calc(100%-41rem)))]"
           : "lg:grid-cols-[17rem_minmax(0,1fr)]",
       )}
       style={{ "--side-panel-width": `${sidePanel.width}px` } as CSSProperties}
@@ -635,36 +638,15 @@ function BuildWorkspace({
               </nav>
             </SheetContent>
           </Sheet>
-          <Sheet
-            open={inspectorOpen}
-            onOpenChange={(open) => {
-              setInspectorOpen(open);
-              if (!open) officePage.close();
-            }}
-          >
+          <Sheet open={inspectorOpen} onOpenChange={setInspectorOpen}>
             <SheetContent side="right" showCloseButton={false} size="sm">
-              {officePage.pageId ? (
-                <>
-                  <SheetTitle className="sr-only">Office page</SheetTitle>
-                  <OfficePagePanel
-                    pageId={officePage.pageId}
-                    onClose={officePage.close}
-                  />
-                </>
-              ) : (
-                <>
-                  <SheetHeading
-                    title="Side panel"
-                    onClose={() => setInspectorOpen(false)}
-                  />
-                  <aside
-                    aria-label="Side panel"
-                    className="flex min-h-0 flex-1 flex-col"
-                  >
-                    {panel(false)}
-                  </aside>
-                </>
-              )}
+              <SheetTitle className="sr-only">Session panel</SheetTitle>
+              <aside
+                aria-label="Session panel"
+                className="flex min-h-0 flex-1 flex-col"
+              >
+                {panel(false)}
+              </aside>
             </SheetContent>
           </Sheet>
         </>
@@ -744,10 +726,9 @@ function BuildWorkspace({
               type="button"
               variant="ghost"
               size="icon"
-              aria-label="Show side panel"
-              onClick={() =>
-                compact ? setInspectorOpen(true) : sidePanel.setOpen(true)
-              }
+              aria-label="Show session panel"
+              title="Show session panel"
+              onClick={showPanel}
             >
               <QuietIcon name="panelR" />
             </Button>
@@ -805,12 +786,11 @@ function BuildWorkspace({
                 ) : (
                   <MarkdownLinkProvider
                     value={(href) => {
-                      const opened = officePage.openLink(href);
-                      if (opened) {
-                        if (compact) setInspectorOpen(true);
-                        else sidePanel.setOpen(true);
-                      }
-                      return opened;
+                      const pageId = officeLinkPageId(href);
+                      if (!pageId) return false;
+                      updatePanel((state) => openPage(state, pageId));
+                      showPanel();
+                      return true;
                     }}
                   >
                     <BuildMissionFeed
@@ -864,16 +844,9 @@ function BuildWorkspace({
         </div>
       </section>
 
-      {compact || !sidePanel.open ? null : officePage.pageId ? (
-        <div className="flex min-h-0 flex-col border-l border-hair">
-          <OfficePagePanel
-            pageId={officePage.pageId}
-            onClose={officePage.close}
-          />
-        </div>
-      ) : (
+      {compact || !sidePanel.open ? null : (
         <aside
-          aria-label="Side panel"
+          aria-label="Session panel"
           className="flex min-h-0 flex-col border-l border-hair"
         >
           {panel(true)}

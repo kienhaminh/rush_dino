@@ -6,9 +6,10 @@ import {
 
 const WIDTH_KEY = "rushdino.build.sidePanelWidth";
 const OPEN_KEY = "rushdino.build.sidePanelOpen";
-export const SIDE_PANEL_MIN = 280;
-export const SIDE_PANEL_MAX = 720;
-const DEFAULT_WIDTH = 300;
+/** The session panel spans 320 px to 60% of the window (docs/features/spaces.md, Workspace tabs). */
+export const SIDE_PANEL_MIN = 320;
+export const SIDE_PANEL_MAX_SHARE = 0.6;
+const DEFAULT_WIDTH = 480;
 
 function readStored(key: string): string | null {
   try {
@@ -26,8 +27,15 @@ function writeStored(key: string, value: string) {
   }
 }
 
-export function clampWidth(width: number): number {
-  return Math.min(SIDE_PANEL_MAX, Math.max(SIDE_PANEL_MIN, Math.round(width)));
+export function clampWidth(
+  width: number,
+  windowWidth = typeof window === "undefined" ? 1440 : window.innerWidth,
+): number {
+  const max = Math.max(
+    SIDE_PANEL_MIN,
+    Math.floor(windowWidth * SIDE_PANEL_MAX_SHARE),
+  );
+  return Math.min(max, Math.max(SIDE_PANEL_MIN, Math.round(width)));
 }
 
 /** The desktop side panel's width and whether it is open, remembered per browser. */

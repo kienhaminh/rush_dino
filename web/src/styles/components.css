@@ -63,4 +63,18 @@
   .code-syntax .hljs-deletion {
     color: var(--destructive);
   }
+
+  /* An image file in the Build session panel, on a checkerboard so transparency shows. */
+  .image-checkerboard {
+    background-image: repeating-conic-gradient(
+      var(--item) 0 25%,
+      var(--background) 0 50%
+    );
+    background-size: 16px 16px;
+  }
+  /* A run of process output in an ANSI colour (docs/features/spaces.md, Workspace tabs). */
+  .ansi-run {
+    color: var(--ansi-fg, inherit);
+    background-color: var(--ansi-bg, transparent);
+  }
 }

@@ -5,7 +5,7 @@ description: "The operator's surface: how it is served and what it shows."
 
 The web app is the primary surface. The macOS app follows it and shares the server's contracts.
 
-<Info>**Status:** Built, except the Build screen's [workspace tabs](spaces.md#workspace-tabs). Screen layouts are only partly ported to the design mock; see Web app in [tech debt](../tech-debt.md).</Info>
+<Info>**Status:** Built. Screen layouts are only partly ported to the design mock; see Web app in [tech debt](../tech-debt.md).</Info>
 
 ## Rules
 

@@ -3,25 +3,29 @@ import { useQuery } from "@tanstack/react-query";
 import { ChevronRight, FileText, Folder } from "lucide-react";
 import { cn } from "cn";
 import { Input } from "@/components/ui/input";
-import { MarkdownContent } from "@/features/chat/MarkdownContent";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import {
+  MarkdownContent,
+  MarkdownImageProvider,
+} from "@/features/chat/MarkdownContent";
 import { buildApi, buildKeys, type BuildFileTree } from "./api";
 import {
   buildTree,
   docFiles,
+  isImage,
   isMarkdown,
   languageFor,
   parsePatch,
+  resolveProjectPath,
   sizeText,
   type CodeSegment,
   type TreeNode,
+  blobDataUrl,
+  errorText,
 } from "./buildFiles";
 
-function Note({ children }: { children: React.ReactNode }) {
+export function Note({ children }: { children: React.ReactNode }) {
   return <p className="px-1 py-2 text-sm text-muted-foreground">{children}</p>;
-}
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : "Could not read the project.";
 }
 
 /** The project's file tree, folders collapsed until opened; a filter narrows it to matches. */
@@ -186,7 +190,10 @@ export function DocsListView({
   );
 }
 
-/** One project file: rendered Markdown when `rendered`, otherwise numbered source lines. */
+/**
+ * One project file: an image, rendered Markdown when `rendered`, otherwise numbered source
+ * lines (docs/features/spaces.md, Workspace tabs).
+ */
 export function FileViewer({
   sessionId,
   path,
@@ -203,6 +210,8 @@ export function FileViewer({
   if (query.isPending) return <Note>Reading the file…</Note>;
   if (query.isError) return <Note>{errorText(query.error)}</Note>;
   const file = query.data;
+  if (isImage(path))
+    return <ImageViewer sessionId={sessionId} path={path} size={file.size} />;
   if (file.binary || file.content === null)
     return (
       <Note>Binary file, {sizeText(file.size)}. It is not shown here.</Note>
@@ -216,10 +225,119 @@ export function FileViewer({
         </Note>
       ) : null}
       {rendered && isMarkdown(path) ? (
-        <MarkdownContent content={file.content} className="px-1 text-sm" />
+        <MarkdownImageProvider
+          value={(src, alt) => {
+            const target = resolveProjectPath(path, src);
+            return target && isImage(target) ? (
+              <ProjectImage
+                sessionId={sessionId}
+                path={target}
+                alt={alt}
+                className="my-2 max-w-full rounded-lg ring-1 ring-hair"
+              />
+            ) : null;
+          }}
+        >
+          <MarkdownContent content={file.content} className="px-1 text-sm" />
+        </MarkdownImageProvider>
       ) : (
         <CodeLines text={file.content} language={languageFor(path)} />
       )}
+    </div>
+  );
+}
+
+/**
+ * A project image read through the raw route, as a data URL: the page's CSP allows `data:`
+ * images and not `blob:` ones, and the session headers rule out a plain `src`.
+ */
+function useProjectImageUrl(sessionId: string, path: string) {
+  const query = useQuery({
+    queryKey: buildKeys.raw(sessionId, path),
+    queryFn: async ({ signal }) =>
+      blobDataUrl(await buildApi.getRawImage(sessionId, path, signal)),
+    staleTime: 30_000,
+  });
+  return {
+    url: query.data ?? null,
+    error: query.error,
+    pending: query.isPending,
+  };
+}
+
+/** A project image inline in rendered Markdown; its alt text while it loads or if it cannot. */
+function ProjectImage({
+  sessionId,
+  path,
+  alt,
+  className,
+}: {
+  sessionId: string;
+  path: string;
+  alt: string;
+  className?: string;
+}) {
+  const { url } = useProjectImageUrl(sessionId, path);
+  if (!url) return <span className="md-image-alt">{alt || "Image"}</span>;
+  return <img src={url} alt={alt} title={path} className={className} />;
+}
+
+/** One image file on a checkerboard, fitted to the tab or at its own size. */
+function ImageViewer({
+  sessionId,
+  path,
+  size,
+}: {
+  sessionId: string;
+  path: string;
+  size: number;
+}) {
+  const { url, error, pending } = useProjectImageUrl(sessionId, path);
+  const [fit, setFit] = useState(true);
+  const [pixels, setPixels] = useState<{ w: number; h: number } | null>(null);
+  if (error) return <Note>{errorText(error)}</Note>;
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex items-center gap-2 px-1 text-xs text-subtle-foreground">
+        <span className="min-w-0 flex-1 truncate tabular-nums">
+          {pixels ? `${pixels.w} × ${pixels.h} · ` : ""}
+          {sizeText(size)}
+        </span>
+        <ToggleGroup
+          aria-label="Image size"
+          variant="segmented"
+          size="sm"
+          spacing={1}
+          value={[fit ? "fit" : "actual"]}
+          onValueChange={(values) => {
+            if (values[0]) setFit(values[0] === "fit");
+          }}
+        >
+          <ToggleGroupItem value="fit">Fit</ToggleGroupItem>
+          <ToggleGroupItem value="actual">100%</ToggleGroupItem>
+        </ToggleGroup>
+      </div>
+      <div className="image-checkerboard flex min-h-40 items-center justify-center overflow-auto rounded-lg p-3 ring-1 ring-hair">
+        {url ? (
+          <img
+            src={url}
+            alt={path}
+            onLoad={(event) =>
+              setPixels({
+                w: event.currentTarget.naturalWidth,
+                h: event.currentTarget.naturalHeight,
+              })
+            }
+            className={cn(
+              fit ? "max-h-[70vh] max-w-full object-contain" : "max-w-none",
+            )}
+          />
+        ) : (
+          <Note>
+            {pending ? "Reading the image…" : "The image is not shown."}
+          </Note>
+        )}
+      </div>
     </div>
   );
 }

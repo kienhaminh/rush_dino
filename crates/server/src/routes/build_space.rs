@@ -6,6 +6,8 @@ use std::process::Command;
 
 use axum::{
     extract::{Path as AxumPath, Query, State},
+    http::header,
+    response::IntoResponse,
     Json,
 };
 use chrono::{SecondsFormat, Utc};
@@ -972,6 +974,42 @@ pub async fn get_session_file(
     Ok(Json(
         crate::build_project_files::read_file(session_folder(&session), &query.path).await?,
     ))
+}
+
+/// One raster image from the session folder, for the side panel's image viewer.
+pub async fn get_session_raw(
+    AxumPath(id): AxumPath<String>,
+    Query(query): Query<ProjectPathQuery>,
+    State(state): State<AppState>,
+) -> Result<impl IntoResponse> {
+    require_build_enabled(&state)?;
+    let session = load_session_row(&state, &id).await?;
+    let image =
+        crate::build_project_files::read_image(session_folder(&session), &query.path).await?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, image.content_type),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            (header::CONTENT_DISPOSITION, "inline"),
+            (header::CONTENT_SECURITY_POLICY, "sandbox"),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
+        image.bytes,
+    ))
+}
+
+/// Background processes started by the session's turns.
+pub async fn get_session_processes(
+    AxumPath(id): AxumPath<String>,
+    State(state): State<AppState>,
+) -> Result<Json<Value>> {
+    require_build_enabled(&state)?;
+    let session = load_session_row(&state, &id).await?;
+    let items = state
+        .runtime
+        .background_processes()
+        .list_mission(&session.mission_id);
+    Ok(Json(json!({ "items": items })))
 }
 
 /// One file's diff on the session branch, for the side panel's diff view.
