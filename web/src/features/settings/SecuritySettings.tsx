@@ -8,6 +8,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
 import { ErrorNotice } from "../../components/AsyncContent";
 import { settingsApi, settingsKeys } from "./api";
 import type { Config, PermissionPolicy } from "./api";
@@ -50,6 +51,15 @@ export function SecuritySettings({ config }: { config: Config }) {
       client.setQueryData(settingsKeys.config, updated);
     },
   });
+  const sandboxMutation = useMutation({
+    mutationFn: (on: boolean) => settingsApi.saveSecurity({ sandbox: on }),
+    onSuccess: (updated) => {
+      client.setQueryData(settingsKeys.config, updated);
+    },
+  });
+  const sandbox = sandboxMutation.isPending
+    ? sandboxMutation.variables
+    : config.security.sandbox !== false;
   const policy = mutation.isPending
     ? mutation.variables
     : config.security.permission_policy;
@@ -102,8 +112,27 @@ export function SecuritySettings({ config }: { config: Config }) {
           </SelectContent>
         </Select>
       </div>
+      <div className="settings-row">
+        <div className="settings-row-content">
+          <p className="settings-row-name">Sandbox</p>
+          <p className="settings-row-description">
+            {sandbox
+              ? "Agent shell commands can write only in their workspace, the temp folders and package caches. Tools that start their own sandbox, such as Codex, cannot run."
+              : "Agent shell commands run without the write fence, Build and Research sessions included. Standard asks and Auto Review reviews every command that is not plainly read-only; Full Access runs them."}
+          </p>
+        </div>
+        <Switch
+          aria-label="Sandbox"
+          checked={sandbox}
+          disabled={sandboxMutation.isPending}
+          onCheckedChange={(checked) =>
+            sandboxMutation.mutate(Boolean(checked))
+          }
+        />
+      </div>
       <ErrorNotice error={mutation.error} />
-      {mutation.isPending && (
+      <ErrorNotice error={sandboxMutation.error} />
+      {(mutation.isPending || sandboxMutation.isPending) && (
         <p className="settings-row-description" role="status">
           Saving…
         </p>

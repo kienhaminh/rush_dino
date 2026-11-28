@@ -265,6 +265,14 @@ api_routes! {
         GET routes::agents::get_agent_memory => Main "Read a peer bot's seat-scoped memory file",
         PUT routes::agents::put_agent_memory => "Update a peer bot's seat-scoped memory file",
     }
+    "/api/agents/:id/telegram" {
+        GET routes::telegram::get_connection => "Read a bot's Telegram connection status",
+        PUT routes::telegram::connect => "Connect a bot to Telegram with a BotFather token",
+        DELETE routes::telegram::disconnect => "Disconnect a bot from Telegram and remove its token",
+    }
+    "/api/agents/:id/telegram/pair" {
+        POST routes::telegram::regenerate_pairing => "Generate a fresh one-time Telegram pairing code for a bot",
+    }
     "/api/background-processes" {
         GET routes::background_processes::list => Agent "List the background processes the caller sees",
         POST routes::background_processes::start => Agent "Start a background process as the caller",
@@ -403,9 +411,21 @@ api_routes! {
         GET routes::build_space::list_repos => Agent "List repositories tracked by Space Build",
         POST routes::build_space::register_repo => "Track a local folder in Space Build",
     }
+    "/api/spaces/build/folders" {
+        GET routes::build_space::browse_folders => "Browse directories on the machine when adding a Build project",
+    }
     "/api/spaces/build/repos/:id" {
         PATCH routes::build_space::update_repo => "Rename a Build project",
         DELETE routes::build_space::delete_repo => "Remove a tracked repository from Space Build",
+    }
+    "/api/spaces/build/repos/:id/pin" {
+        PUT routes::build_space::pin_repo => "Pin or unpin a Build project in the sidebar",
+    }
+    "/api/spaces/build/repos/:id/reviewed" {
+        POST routes::build_space::review_repo => "Confirm a Build project's .git was reviewed after an in-place session",
+    }
+    "/api/spaces/build/repos/:id/disk" {
+        GET routes::build_space::repo_disk => Agent "Measure a Build project's session worktrees on disk",
     }
     "/api/spaces/build/sessions" {
         GET routes::build_space::list_sessions => Agent "List Build Sessions",
@@ -416,11 +436,95 @@ api_routes! {
         PATCH routes::build_space::update_session => Agent "Update Build Session status, title, or summary",
         DELETE routes::build_space::delete_session => "Delete a Build Session",
     }
+    "/api/spaces/build/sessions/:id/pin" {
+        PUT routes::build_space::pin_session => "Pin or unpin a Build Session in the sidebar",
+    }
+    "/api/spaces/build/sessions/:id/git" {
+        GET routes::build_space::get_session_git => "Read a Build Session branch's changes, pull request, checks and reviews",
+    }
+    "/api/spaces/build/sessions/:id/tree" {
+        GET routes::build_space::get_session_tree => "List a Build Session project's files",
+    }
+    "/api/spaces/build/sessions/:id/file" {
+        GET routes::build_space::get_session_file => "Read one file of a Build Session project",
+    }
+    "/api/spaces/build/sessions/:id/raw" {
+        GET routes::build_space::get_session_raw => "Read one raster image of a Build Session project",
+    }
+    "/api/spaces/build/sessions/:id/processes" {
+        GET routes::build_space::get_session_processes => "List the background processes started for a Build Session",
+    }
+    "/api/spaces/build/sessions/:id/diff" {
+        GET routes::build_space::get_session_diff => "Read one file's diff on a Build Session branch",
+    }
+    "/api/spaces/build/sessions/:id/disk" {
+        GET routes::build_space::session_disk => Agent "Measure a Build Session's worktree on disk",
+    }
     "/api/spaces/build/sessions/:id/messages" {
         POST routes::build_space::send_session_message => "Send or steer an operator prompt inside a Build Session",
     }
+    "/api/spaces/research/projects" {
+        GET routes::research_space::list_projects => Agent "List Research projects",
+        POST routes::research_space::create_project => "Add a local folder as a Research project",
+    }
+    "/api/spaces/research/projects/:id" {
+        GET routes::research_space::get_project => Agent "Get a Research project with its experiments, runs, and papers",
+        PATCH routes::research_space::update_project => "Rename a Research project or change its primary metric",
+        DELETE routes::research_space::delete_project => "Remove a Research project without touching its folder",
+    }
+    "/api/spaces/research/projects/:id/papers" {
+        POST routes::research_space::create_paper => Agent "Record a paper for a Research project",
+    }
+    "/api/spaces/research/papers/:id" {
+        DELETE routes::research_space::delete_paper => "Remove a recorded Research paper",
+    }
+    "/api/spaces/research/experiments" {
+        GET routes::research_space::list_experiments => Agent "List Research experiments",
+        POST routes::research_space::create_experiment => "Create a Research experiment with its branch and conversation",
+    }
+    "/api/spaces/research/experiments/:id" {
+        GET routes::research_space::get_experiment => Agent "Get a Research experiment with runs, papers, and team messages",
+        PATCH routes::research_space::update_experiment => Agent "Update a Research experiment's status, hypothesis, command, or summary",
+        DELETE routes::research_space::delete_experiment => "Delete a Research experiment",
+    }
+    "/api/spaces/research/experiments/:id/messages" {
+        POST routes::research_space::send_experiment_message => "Send or steer an operator prompt inside a Research experiment",
+    }
+    "/api/spaces/research/experiments/:id/runs" {
+        POST routes::research_space::create_run => Agent "Record a run of a Research experiment",
+    }
+    "/api/spaces/research/runs/:id" {
+        PATCH routes::research_space::update_run => Agent "Update a recorded Research run",
+    }
     "/api/spaces/build/bootstrap-team" {
         POST routes::build_space::bootstrap_team => "Create starter Architect, Builder, and Reviewer bots in SQLite",
+    }
+    "/api/spaces/office/pages" {
+        GET routes::office_space::list_pages => Agent "List Office pages, Trash included",
+        POST routes::office_space::create_page => Agent "Create an Office page; a bot writes its own pages in Team",
+    }
+    "/api/spaces/office/pages/:id" {
+        GET routes::office_space::get_page => Agent "Get an Office page with its properties and blocks",
+        PATCH routes::office_space::update_page => Agent "Edit an Office page, or move it to or from Trash; a bot edits only its own pages",
+        DELETE routes::office_space::delete_page => "Delete an Office page in Trash for good",
+    }
+    "/api/spaces/office/pages/:id/messages" {
+        POST routes::office_space::ask_about_page => "Ask Main about an Office page, or steer its turn",
+    }
+    "/api/spaces/design/files" {
+        GET routes::design_space::list_files => Agent "List Design files",
+        POST routes::design_space::register_file => "Register a local folder as a Design file",
+    }
+    "/api/spaces/design/files/:id" {
+        GET routes::design_space::get_file => Agent "Get a Design file with its pages and frames",
+        PATCH routes::design_space::update_file => "Rename a Design file",
+        DELETE routes::design_space::delete_file => "Remove a Design file without touching its folder",
+    }
+    "/api/spaces/design/files/:id/frame" {
+        GET routes::design_space::get_frame => Agent "Read one listed frame of a Design file",
+    }
+    "/api/spaces/design/files/:id/messages" {
+        POST routes::design_space::send_message => "Send or steer a message to Main on a Design file",
     }
     "/api/profiles/:id" {
         PUT routes::providers::update_profile => "Update a provider profile",

@@ -104,7 +104,7 @@ pub fn build_engine_deps(
         jev.clone().filter(|_| config.tool_evaluation),
         trace_secrets.clone(),
     ));
-    let guard = Guard::new_with_reviewer_and_policy(
+    let guard = Guard::new_with_switches(
         system_broker.clone(),
         jev.clone(),
         trace_secrets.clone(),
@@ -116,6 +116,7 @@ pub fn build_engine_deps(
             pool.as_ref().clone(),
         ))),
         runtime.permission_policy_handle(),
+        runtime.sandbox_handle(),
     );
     let tracer = TraceStore::new(
         pool.clone(),

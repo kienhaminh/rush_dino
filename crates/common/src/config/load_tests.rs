@@ -144,3 +144,23 @@ fn a_saved_profile_of_a_removed_provider_is_named_and_left_in_place() {
         "the config was rewritten"
     );
 }
+
+#[test]
+fn sandbox_is_on_unless_the_operator_saved_it_off() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let path = home.path().join("config.toml");
+    fs::write(&path, "[security]\nallowed_origins = []\n").expect("legacy config");
+    let mut config = AppConfig::load_from_path(&path).expect("load legacy config");
+    assert!(
+        config.security.sandbox,
+        "a config without the key keeps the fence"
+    );
+    config.security.sandbox = false;
+    config.save_to_path(&path).expect("save config");
+    assert!(
+        !AppConfig::load_from_path(&path)
+            .expect("reload")
+            .security
+            .sandbox
+    );
+}

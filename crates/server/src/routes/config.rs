@@ -64,6 +64,10 @@ pub async fn patch_config(
         .get("security")
         .and_then(|security| security.get("permission_policy"))
         .is_some();
+    let changes_sandbox = patch
+        .get("security")
+        .and_then(|security| security.get("sandbox"))
+        .is_some();
     // A profile has no model of its own, so a chat choice always names one.
     if let Some(choice) = patch
         .get("chat_model_choice")
@@ -119,6 +123,12 @@ pub async fn patch_config(
             .set_permission_policy(updated.security.permission_policy);
         state.runtime.update_config(Arc::new(live));
     }
+    if changes_sandbox {
+        let mut live = (*state.config()).clone();
+        live.security.sandbox = updated.security.sandbox;
+        state.runtime.set_sandbox(updated.security.sandbox);
+        state.runtime.update_config(Arc::new(live));
+    }
     // With no model chosen nothing could start the engine, so a first choice starts it.
     let reload = execution_runtime_reload_required_from_config(&current, &updated)
         || (changes_chat_choice && state.engine_opt().is_none());
@@ -164,11 +174,13 @@ pub async fn patch_config(
 /// This prevents raw API keys and tokens from leaking through the GET endpoint.
 ///
 /// Top-level secret fields masked: `openai_api_key`, `anthropic_api_key`, `brave_api_key`,
-/// `gemini_api_key`, `api_secret`.
+/// `typesafe_api_key`, `gemini_api_key`, `api_secret`.
 ///
 /// Nested `profiles` secrets masked: each `ProfileSecrets` entry may contain
 /// `api_key`, `access_token`, and `refresh_token` — all masked here.
 /// (`token_expires_at` is a timestamp integer, not a secret, so it is left unmasked.)
+///
+/// Nested `telegram_bot_tokens` secrets masked: every per-bot token string is masked here.
 pub(super) fn mask_credentials_for_response(creds: &CredentialsConfig) -> serde_json::Value {
     let mut value = serde_json::to_value(creds)
         .unwrap_or_else(|_| serde_json::Value::Object(Default::default()));
@@ -206,6 +218,16 @@ pub(super) fn mask_credentials_for_response(creds: &CredentialsConfig) -> serde_
                             }
                         }
                     }
+                }
+            }
+        }
+        // Mask per-bot Telegram tokens inside `telegram_bot_tokens: HashMap<String, String>`.
+        if let Some(serde_json::Value::Object(ref mut tokens_map)) =
+            map.get_mut("telegram_bot_tokens")
+        {
+            for value in tokens_map.values_mut() {
+                if !value.is_null() {
+                    *value = serde_json::Value::String(REDACTED.to_owned());
                 }
             }
         }

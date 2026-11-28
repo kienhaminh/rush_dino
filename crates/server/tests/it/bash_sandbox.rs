@@ -386,3 +386,39 @@ async fn bash_writes_only_in_its_workspace() {
     write_artifact("bash_sandbox.json", &json!({"outcomes": outcomes}));
     h.stop().await;
 }
+
+/// Turning Sandbox off in Security settings reaches the shells at once, and health says so.
+#[tokio::test]
+async fn sandbox_off_is_saved_applied_and_reported() {
+    let Some(kind) = seatbelt::shell_fence() else {
+        return;
+    };
+    let base = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let home = tempfile::tempdir_in(base).expect("temp home");
+    let h = ToolHarness::start(home.path(), |_| {}).await;
+    let (status, config) = h
+        .api
+        .call(
+            Method::PATCH,
+            "/api/config",
+            Some(json!({"security": {"sandbox": false}})),
+        )
+        .await;
+    assert!(status.is_success(), "{status}: {config}");
+    assert_eq!(config["security"]["sandbox"], false, "{config}");
+    let health = h.api.get("/healthz").await;
+    assert_eq!(health["shell_sandbox"], false, "{health}");
+    assert_eq!(health["shell_fence"], "off", "{health}");
+
+    let (status, _) = h
+        .api
+        .call(
+            Method::PATCH,
+            "/api/config",
+            Some(json!({"security": {"sandbox": true}})),
+        )
+        .await;
+    assert!(status.is_success());
+    let health = h.api.get("/healthz").await;
+    assert_eq!(health["shell_fence"], kind.label(), "{health}");
+}

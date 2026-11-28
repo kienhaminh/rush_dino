@@ -277,3 +277,48 @@ async fn caller_shell_uses_its_server_endpoint_instead_of_inherited_values() {
     let tokenless = broker.activate_shell(&req, prepared).await.unwrap();
     assert!(tokenless.env.is_empty());
 }
+
+#[tokio::test]
+async fn sandbox_off_runs_build_and_ordinary_shells_unfenced_but_keeps_a_delegates_folder() {
+    if rushdino_agent::seatbelt::shell_fence().is_none() {
+        return;
+    }
+    let home = tempfile::tempdir().unwrap();
+    let pool = rushdino_common::test_db::file_pool(&home.path().join("data.db"))
+        .await
+        .expect("open db");
+    let runtime = Arc::new(rushdino_agent::AgentRuntime::new(Arc::new(pool)));
+    let broker = LocalSystemBroker::new(
+        crate::input_request_gate::InputRequestGate::new(),
+        runtime.clone(),
+        "127.0.0.1".to_owned(),
+        45678,
+    );
+    // A Build folder is stored canonical.
+    let workspace = home.path().canonicalize().unwrap();
+    let launch = |workspace_fenced: bool, workspace_only: bool| {
+        let mut req = request(&workspace, "true", None, 10);
+        req.workspace_fenced = workspace_fenced;
+        req.workspace_only = workspace_only;
+        req
+    };
+    assert!(runtime.sandbox(), "Sandbox is on by default");
+    for (fenced, only) in [(false, false), (true, false), (false, true)] {
+        let prepared = broker.prepare_shell(&launch(fenced, only)).await.unwrap();
+        assert!(prepared.fence.is_some(), "on: fenced={fenced} only={only}");
+    }
+
+    runtime.set_sandbox(false);
+    for (fenced, only, expect_fence) in [
+        (false, false, false),
+        (true, false, false),
+        (false, true, true),
+    ] {
+        let prepared = broker.prepare_shell(&launch(fenced, only)).await.unwrap();
+        assert_eq!(
+            prepared.fence.is_some(),
+            expect_fence,
+            "off: fenced={fenced} only={only}"
+        );
+    }
+}

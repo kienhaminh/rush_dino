@@ -2,7 +2,10 @@ pub mod antigravity_images;
 pub mod api_routes;
 mod background_choice;
 mod background_workers;
+pub mod build_git_status;
+pub mod build_project_files;
 pub mod build_project_source;
+pub mod build_worktrees;
 #[cfg(target_os = "macos")]
 mod codex_app_server;
 mod codex_dictation;
@@ -21,6 +24,7 @@ mod local_cli;
 pub mod mcp_manager;
 pub mod middleware;
 mod oauth_callback;
+mod office_pages;
 mod opencode_catalog;
 mod openrouter_catalog;
 pub mod operator;
@@ -36,6 +40,7 @@ pub mod spaces;
 mod startup;
 pub mod state;
 mod system_broker;
+pub mod telegram;
 mod trace_retention;
 mod update_maintenance;
 mod usage_pricing;
@@ -285,6 +290,7 @@ async fn run_server_with_state(
     }
     idle_compaction.abort();
     let _ = idle_compaction.await;
+    state.telegram.shutdown().await;
     state.runtime.background_processes().shutdown().await;
     served.map_err(|e| AppError::Agent(format!("server error: {e}")))
 }

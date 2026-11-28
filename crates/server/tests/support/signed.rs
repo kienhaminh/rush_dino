@@ -209,13 +209,7 @@ impl Signed {
 
     pub async fn events(&self, conversation: &str) -> reqwest::Response {
         let path = format!("/api/conversations/{conversation}/events");
-        let response = self
-            .client
-            .get(format!("{}{path}", self.base))
-            .header("authorization", self.authorization("GET", &path, b""))
-            .send()
-            .await
-            .expect("open conversation events");
+        let response = self.get_raw(&path).await;
         assert!(
             response.status().is_success(),
             "events: {}",
@@ -223,6 +217,15 @@ impl Signed {
         );
         assert_eq!(response.headers()["content-type"], "text/event-stream");
         response
+    }
+
+    pub async fn get_raw(&self, path: &str) -> reqwest::Response {
+        self.client
+            .get(format!("{}{path}", self.base))
+            .header("authorization", self.authorization("GET", path, b""))
+            .send()
+            .await
+            .expect("signed GET")
     }
 
     /// One admitted HTTP turn; returns its persisted display message through updates.

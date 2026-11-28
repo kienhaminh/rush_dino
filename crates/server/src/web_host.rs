@@ -281,6 +281,22 @@ fn text(status: StatusCode, message: &'static str) -> Response {
     (status, message).into_response()
 }
 
+/// The page's policy, followed by any directives a route set (the Build raw image route's
+/// `sandbox`). A browser keeps the first of a repeated directive, so a route can only add to the
+/// page's policy, never loosen it.
+fn content_security_policy(route: Option<&HeaderValue>) -> HeaderValue {
+    let extra = route
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|value| !value.is_empty() && *value != CONTENT_SECURITY_POLICY);
+    match extra.and_then(|extra| {
+        HeaderValue::from_str(&format!("{CONTENT_SECURITY_POLICY}; {extra}")).ok()
+    }) {
+        Some(combined) => combined,
+        None => HeaderValue::from_static(CONTENT_SECURITY_POLICY),
+    }
+}
+
 fn secure(headers: &mut HeaderMap) {
     let cors: Vec<HeaderName> = headers
         .keys()
@@ -291,10 +307,8 @@ fn secure(headers: &mut HeaderMap) {
         headers.remove(name);
     }
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    headers.insert(
-        header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static(CONTENT_SECURITY_POLICY),
-    );
+    let policy = content_security_policy(headers.get(header::CONTENT_SECURITY_POLICY));
+    headers.insert(header::CONTENT_SECURITY_POLICY, policy);
     headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
@@ -304,4 +318,24 @@ fn secure(headers: &mut HeaderMap) {
         HeaderValue::from_static("no-referrer"),
     );
     headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_route_policy_adds_to_the_page_policy_and_never_replaces_it() {
+        assert_eq!(content_security_policy(None), CONTENT_SECURITY_POLICY);
+        let sandbox = HeaderValue::from_static("sandbox");
+        assert_eq!(
+            content_security_policy(Some(&sandbox)),
+            format!("{CONTENT_SECURITY_POLICY}; sandbox").as_str()
+        );
+        let page = HeaderValue::from_static(CONTENT_SECURITY_POLICY);
+        assert_eq!(
+            content_security_policy(Some(&page)),
+            CONTENT_SECURITY_POLICY
+        );
+    }
 }

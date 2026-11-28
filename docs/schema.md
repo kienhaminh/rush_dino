@@ -43,6 +43,8 @@ A row stored without native blocks is null; signatures cannot be reconstructed f
 
 `bots` stores every bot definition in SQLite (`id`, `display_name`, `description`, `system_prompt`, self-declared `rules`, `owns`, `anti_jobs`, `oversight`, `proof_requirements`, tools, skills, `avatar_json`, `profile_id`, `model`, `model_tier`, `effort`, `inbox_enabled`), including the primary `main` (`Dino`) bot row alongside peer bots. Recurring loops (`agent_loops` with `timezone` and `quiet_if_empty`), loop execution history (`agent_loop_runs`), loop-linked inbox messages (`agent_messages.loop_id`), and Kanban board tasks (`bot_tasks`) live in SQLite alongside `bots`.
 
+`bot_telegram_connections` stores per-bot Telegram connection metadata, one-time pairing codes and expiry, the paired operator `allowed_chat_id`, and the long-polling cursor `last_update_id`, foreign-keyed `ON DELETE CASCADE` to `bots(id)`. Telegram BotFather tokens stay exclusively in owner-only `credentials.toml`, never in SQLite.
+
 `space_migrations` records each migration a Space applied, with its checksum, and
 `space_objects` every table, index, trigger or view it created. Uninstalling a Space drops
 exactly those objects and its rows, so the schema returns to what it was before install.

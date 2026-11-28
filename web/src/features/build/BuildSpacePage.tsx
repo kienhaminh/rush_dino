@@ -2,11 +2,13 @@ import {
   useEffect,
   useMemo,
   useState,
+  type CSSProperties,
   type KeyboardEvent,
   type ReactNode,
 } from "react";
+import { cn } from "cn";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { FolderGit2, GitBranch, Users, Wrench } from "lucide-react";
+import { FolderGit2, GitBranch, Wrench } from "lucide-react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   AsyncContent,
@@ -17,13 +19,23 @@ import { QuietIcon } from "@/components/QuietIcon";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Composer } from "@/components/ui/composer";
-import { ScrollArea } from "@/components/ui/scroll-area";
+import {
+  MessageScroller,
+  MessageScrollerButton,
+  MessageScrollerContent,
+  MessageScrollerItem,
+  MessageScrollerProvider,
+  MessageScrollerViewport,
+} from "@/components/ui/message-scroller";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { agentKeys, agentsApi, type Agent } from "@/features/agents/api";
 import type { InputRequest } from "@/features/chat/api";
 import { watchConversationChanges } from "@/features/chat/conversationEvents";
+import { MarkdownLinkProvider } from "@/features/chat/MarkdownContent";
+import { officeLinkPageId } from "@/features/office/officeModel";
 import { spaceKeys, spacesApi, type SpaceView } from "@/features/spaces/api";
 import { useIsMobile } from "@/hooks/use-mobile";
+import { ApiError } from "@/lib/http";
 import {
   buildApi,
   buildKeys,
@@ -34,14 +46,19 @@ import {
   type UpdateBuildRepoInput,
 } from "./api";
 import { BuildInspector } from "./BuildInspector";
+import { SessionPanel } from "./SessionPanel";
+import { useSidePanelLayout } from "./useSidePanelLayout";
+import { usePanelShortcuts } from "./usePanelShortcuts";
+import { openPage, useSessionPanelState } from "./useSessionPanelState";
 import { BuildMissionFeed, type TimelineEntry } from "./BuildMissionFeed";
 import {
   sessionTitleFromPrompt,
   statusBadgeVariant,
   statusLabel,
 } from "./buildMeta";
+import { ProjectReviewNotice } from "./ProjectReviewNotice";
 import { ProjectSettingsPanel } from "./ProjectSettingsPanel";
-import { ProjectSidebar } from "./ProjectSidebar";
+import { ProjectSidebar, type PinTarget } from "./ProjectSidebar";
 
 export function BuildSpacePage() {
   const { sessionId } = useParams<{ sessionId?: string }>();
@@ -203,9 +220,11 @@ function BuildWorkspace({
   const compact = useIsMobile(1024);
   const [sessionsOpen, setSessionsOpen] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
+  const sidePanel = useSidePanelLayout();
 
-  const [selectedProjectId, setSelectedProjectId] = useState<string | "all">(
-    "all",
+  // An empty thread waiting for its first prompt, and the project it opens in.
+  const [blankThread, setBlankThread] = useState<{ projectId?: string } | null>(
+    null,
   );
   const [composerText, setComposerText] = useState("");
 
@@ -234,15 +253,22 @@ function BuildWorkspace({
     [agentsQuery.data],
   );
 
-  const filteredSessions = useMemo(
-    () =>
-      selectedProjectId === "all"
-        ? allSessions
-        : allSessions.filter((item) => item.repoId === selectedProjectId),
-    [allSessions, selectedProjectId],
-  );
-
-  const activeSessionId = sessionId ?? filteredSessions[0]?.id;
+  const activeSessionId =
+    sessionId ?? (blankThread ? undefined : allSessions[0]?.id);
+  // The session panel's tabs, kept per session in this browser.
+  const [panelState, updatePanel] = useSessionPanelState(activeSessionId);
+  const showPanel = () => {
+    if (compact) setInspectorOpen(true);
+    else sidePanel.setOpen(true);
+  };
+  // On a narrow screen the panel is a sheet; the shortcuts wait while it is open.
+  usePanelShortcuts({
+    enabled: true,
+    state: panelState,
+    update: updatePanel,
+    open: compact ? inspectorOpen : sidePanel.open,
+    setOpen: compact ? setInspectorOpen : sidePanel.setOpen,
+  });
 
   const sessionDetailQuery = useQuery({
     queryKey: buildKeys.session(activeSessionId ?? ""),
@@ -254,13 +280,11 @@ function BuildWorkspace({
     sessionDetailQuery.data?.session ??
     allSessions.find((item) => item.id === activeSessionId);
 
-  const activeProject: BuildRepo | undefined =
-    selectedProjectId !== "all"
-      ? repos.find((repo) => repo.id === selectedProjectId)
-      : (sessionDetailQuery.data?.project ??
-        (activeSession?.repoId
-          ? repos.find((repo) => repo.id === activeSession.repoId)
-          : repos[0]));
+  // A session's own project; otherwise the empty thread's, or the first one.
+  const activeProject: BuildRepo | undefined = activeSession
+    ? (sessionDetailQuery.data?.project ??
+      repos.find((repo) => repo.id === activeSession.repoId))
+    : (repos.find((repo) => repo.id === blankThread?.projectId) ?? repos[0]);
 
   const activeConversationId = activeSession?.conversationId;
 
@@ -308,7 +332,8 @@ function BuildWorkspace({
   const addRepoMutation = useMutation({
     mutationFn: (input: CreateBuildRepoInput) => buildApi.createRepo(input),
     onSuccess: async (created) => {
-      setSelectedProjectId(created.id);
+      setBlankThread({ projectId: created.id });
+      onClearSession();
       await client.invalidateQueries({ queryKey: buildKeys.repos() });
     },
   });
@@ -328,7 +353,6 @@ function BuildWorkspace({
     mutationFn: (payload: CreateBuildSessionInput) =>
       buildApi.createSession(payload),
     onSuccess: async (created) => {
-      if (created.repoId) setSelectedProjectId(created.repoId);
       setSessionsOpen(false);
       await Promise.all([
         client.invalidateQueries({ queryKey: buildKeys.repos() }),
@@ -362,6 +386,25 @@ function BuildWorkspace({
             ]
           : []),
       ]);
+    },
+  });
+
+  const pinMutation = useMutation({
+    mutationFn: async ({
+      target,
+      pinned,
+    }: {
+      target: PinTarget;
+      pinned: boolean;
+    }): Promise<unknown> =>
+      target.kind === "project"
+        ? buildApi.pinRepo(target.id, pinned)
+        : buildApi.pinSession(target.id, pinned),
+    onSuccess: async (_result, { target }) => {
+      await client.invalidateQueries({
+        queryKey:
+          target.kind === "project" ? buildKeys.repos() : buildKeys.sessions(),
+      });
     },
   });
 
@@ -432,16 +475,22 @@ function BuildWorkspace({
   const sending =
     sendMessageMutation.isPending || createSessionMutation.isPending;
 
-  const handleSelectProject = (projectId: string | "all") => {
-    setSelectedProjectId(projectId);
-    if (projectId === "all") return;
-    // Show the project's first session, or none so a prompt starts one there.
+  const handleSelectProject = (projectId: string) => {
+    setSessionsOpen(false);
+    // Show the project's first session, or an empty thread there.
     const first = allSessions.find((item) => item.repoId === projectId);
     if (first) {
       onSelectSession(first.id);
     } else {
+      setBlankThread({ projectId });
       onClearSession();
     }
+  };
+
+  const handleNewThread = () => {
+    setSessionsOpen(false);
+    setBlankThread({ projectId: activeProject?.id });
+    onClearSession();
   };
 
   const handleSend = () => {
@@ -479,39 +528,62 @@ function BuildWorkspace({
     }
   };
 
+  // A project a removed in-place session could write waits for the operator's review.
+  const reviewPending =
+    createSessionMutation.error instanceof ApiError &&
+    createSessionMutation.error.code === "project_needs_review"
+      ? createSessionMutation.variables
+      : undefined;
+  const reviewProject = reviewPending
+    ? repos.find((repo) => repo.id === reviewPending.repoId)
+    : undefined;
+  const reviewMutation = useMutation({
+    mutationFn: async (payload: CreateBuildSessionInput) => {
+      if (payload.repoId) await buildApi.reviewRepo(payload.repoId);
+      return payload;
+    },
+    onSuccess: (payload) => createSessionMutation.mutate(payload),
+  });
+
   const combinedError =
     sessionsQuery.error ||
     reposQuery.error ||
     sessionDetailQuery.error ||
-    createSessionMutation.error ||
+    (reviewPending ? null : createSessionMutation.error) ||
+    reviewMutation.error ||
     sendMessageMutation.error ||
     addRepoMutation.error ||
+    pinMutation.error ||
     updateRepoMutation.error ||
     bootstrapTeamMutation.error;
 
   const sessionList = (
     <ProjectSidebar
       repos={repos}
-      sessions={filteredSessions}
-      selectedProjectId={selectedProjectId}
+      sessions={allSessions}
+      openProjectId={activeProject?.id}
       activeSessionId={activeSession?.id}
       onSelectProject={handleSelectProject}
       onSelectSession={(id) => {
         setSessionsOpen(false);
         onSelectSession(id);
       }}
+      onNewThread={handleNewThread}
+      onPin={(target, pinned) => pinMutation.mutate({ target, pinned })}
       onCreateProject={(input) => addRepoMutation.mutateAsync(input)}
       creatingProject={addRepoMutation.isPending}
-      onCreateSession={(input) => createSessionMutation.mutateAsync(input)}
-      creatingSession={createSessionMutation.isPending}
-      showHeading={!compact}
     />
   );
 
   const inspector = (
     <BuildInspector
+      onOpenDiff={(path) => {
+        updatePanel({ tab: "changes", diffPath: path });
+        showPanel();
+      }}
       session={activeSession}
       tasks={sessionDetailQuery.data?.tasks ?? []}
+      teamMessages={sessionDetailQuery.data?.teamMessages ?? []}
       agentsById={agentsById}
     >
       <ProjectSettingsPanel
@@ -527,18 +599,39 @@ function BuildWorkspace({
     </BuildInspector>
   );
 
+  const panel = (desktop: boolean) => (
+    <SessionPanel
+      sessionId={activeSession?.id}
+      overview={inspector}
+      state={panelState}
+      update={updatePanel}
+      onClose={
+        desktop ? () => sidePanel.setOpen(false) : () => setInspectorOpen(false)
+      }
+      onResizeStart={desktop ? sidePanel.onResizeStart : undefined}
+    />
+  );
+
   return (
-    <div className="grid h-full min-h-0 grid-cols-1 lg:grid-cols-[17rem_minmax(0,1fr)_20rem]">
+    <div
+      className={cn(
+        "grid h-full min-h-0 grid-cols-1",
+        sidePanel.open
+          ? "lg:grid-cols-[17rem_minmax(0,1fr)_min(var(--side-panel-width),max(320px,calc(100%-41rem)))]"
+          : "lg:grid-cols-[17rem_minmax(0,1fr)]",
+      )}
+      style={{ "--side-panel-width": `${sidePanel.width}px` } as CSSProperties}
+    >
       {compact ? (
         <>
           <Sheet open={sessionsOpen} onOpenChange={setSessionsOpen}>
             <SheetContent side="left" showCloseButton={false} size="sm">
               <SheetHeading
-                title="Build Sessions"
+                title="Threads"
                 onClose={() => setSessionsOpen(false)}
               />
               <nav
-                aria-label="Projects and Build Sessions"
+                aria-label="Threads"
                 className="flex min-h-0 flex-1 flex-col"
               >
                 {sessionList}
@@ -547,21 +640,19 @@ function BuildWorkspace({
           </Sheet>
           <Sheet open={inspectorOpen} onOpenChange={setInspectorOpen}>
             <SheetContent side="right" showCloseButton={false} size="sm">
-              <SheetHeading
-                title="Session Inspector"
-                onClose={() => setInspectorOpen(false)}
-              />
-              <ScrollArea className="min-h-0 flex-1">
-                <aside aria-label="Project and Session Inspector">
-                  {inspector}
-                </aside>
-              </ScrollArea>
+              <SheetTitle className="sr-only">Session panel</SheetTitle>
+              <aside
+                aria-label="Session panel"
+                className="flex min-h-0 flex-1 flex-col"
+              >
+                {panel(false)}
+              </aside>
             </SheetContent>
           </Sheet>
         </>
       ) : (
         <nav
-          aria-label="Projects and Build Sessions"
+          aria-label="Threads"
           className="flex min-h-0 flex-col border-r border-hair"
         >
           {sessionList}
@@ -575,7 +666,7 @@ function BuildWorkspace({
               type="button"
               variant="ghost"
               size="icon"
-              aria-label="Show build sessions"
+              aria-label="Show threads"
               onClick={() => setSessionsOpen(true)}
             >
               <QuietIcon name="list" />
@@ -630,66 +721,98 @@ function BuildWorkspace({
               ) : null}
             </p>
           </div>
-          {compact ? (
+          {compact || !sidePanel.open ? (
             <Button
               type="button"
               variant="ghost"
               size="icon"
-              aria-label="Show session inspector"
-              onClick={() => setInspectorOpen(true)}
+              aria-label="Show session panel"
+              title="Show session panel"
+              onClick={showPanel}
             >
               <QuietIcon name="panelR" />
             </Button>
           ) : null}
         </header>
 
-        <ScrollArea className="min-h-0 flex-1">
-          <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-4 pt-2 pb-6">
-            <ErrorNotice error={combinedError} />
-            {!activeSession ? (
-              <EmptyState
-                title="Start a Build Session"
-                description={
-                  activeProject
-                    ? "Describe the work you want to start in this project."
-                    : "Add a project folder to start a session."
-                }
-              />
-            ) : timeline.length === 0 &&
-              pendingRequests.length === 0 &&
-              !isRunActive ? (
-              <EmptyState
-                title="Session ready"
-                description="Send an engineering goal below to kick off analysis and autonomous team execution."
-              />
-            ) : (
-              <BuildMissionFeed
-                timeline={timeline}
-                agentsById={agentsById}
-                pendingRequests={pendingRequests}
-                conversationKey={buildKeys.conversation(
-                  activeConversationId ?? "",
+        <MessageScrollerProvider
+          key={activeSession?.id ?? "empty"}
+          autoScroll
+          defaultScrollPosition="end"
+        >
+          <MessageScroller className="min-h-0 flex-1">
+            <MessageScrollerViewport aria-label="Build conversation">
+              <MessageScrollerContent
+                className="mx-auto mt-2 w-full max-w-3xl"
+                layout="transcript"
+              >
+                {combinedError ? (
+                  <MessageScrollerItem messageId="error-notice">
+                    <ErrorNotice error={combinedError} />
+                  </MessageScrollerItem>
+                ) : null}
+                {reviewPending ? (
+                  <MessageScrollerItem messageId="project-review">
+                    <ProjectReviewNotice
+                      projectName={reviewProject?.name ?? "this project"}
+                      confirming={
+                        reviewMutation.isPending ||
+                        createSessionMutation.isPending
+                      }
+                      onConfirm={() => reviewMutation.mutate(reviewPending)}
+                    />
+                  </MessageScrollerItem>
+                ) : null}
+                {!activeSession ? (
+                  <MessageScrollerItem messageId="empty-no-session">
+                    <EmptyState
+                      title="Start a Build Session"
+                      description={
+                        activeProject
+                          ? "Describe the work you want to start in this project."
+                          : "Add a project folder to start a session."
+                      }
+                    />
+                  </MessageScrollerItem>
+                ) : timeline.length === 0 &&
+                  pendingRequests.length === 0 &&
+                  !isRunActive ? (
+                  <MessageScrollerItem messageId="empty-ready">
+                    <EmptyState
+                      title="Session ready"
+                      description="Send an engineering goal below to kick off analysis and autonomous team execution."
+                    />
+                  </MessageScrollerItem>
+                ) : (
+                  <MarkdownLinkProvider
+                    value={(href) => {
+                      const pageId = officeLinkPageId(href);
+                      if (!pageId) return false;
+                      updatePanel((state) => openPage(state, pageId));
+                      showPanel();
+                      return true;
+                    }}
+                  >
+                    <BuildMissionFeed
+                      timeline={timeline}
+                      agentsById={agentsById}
+                      pendingRequests={pendingRequests}
+                      conversationKey={buildKeys.conversation(
+                        activeConversationId ?? "",
+                      )}
+                      working={isRunActive}
+                      sessionTitle={activeSession.title}
+                    />
+                  </MarkdownLinkProvider>
                 )}
-                working={isRunActive}
-                sessionTitle={activeSession.title}
-              />
-            )}
-          </div>
-        </ScrollArea>
+              </MessageScrollerContent>
+            </MessageScrollerViewport>
+            <MessageScrollerButton aria-label="Scroll to latest" />
+          </MessageScroller>
+        </MessageScrollerProvider>
 
         <div className="shrink-0 px-4 pt-1 pb-4">
           <div className="mx-auto flex w-full max-w-3xl flex-col gap-1.5">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-xs text-subtle-foreground">
-              <span className="flex min-w-0 items-center gap-1.5">
-                <Users
-                  className="size-3.5 shrink-0 text-icon"
-                  aria-hidden="true"
-                />
-                <span className="min-w-0">
-                  Main reads your request and splits it across the team.
-                </span>
-              </span>
-            </div>
             <Composer
               label="Build prompt"
               placeholder={
@@ -721,14 +844,13 @@ function BuildWorkspace({
         </div>
       </section>
 
-      {compact ? null : (
-        <div className="flex min-h-0 flex-col border-l border-hair">
-          <ScrollArea className="min-h-0 flex-1">
-            <aside aria-label="Project and Session Inspector">
-              {inspector}
-            </aside>
-          </ScrollArea>
-        </div>
+      {compact || !sidePanel.open ? null : (
+        <aside
+          aria-label="Session panel"
+          className="flex min-h-0 flex-col border-l border-hair"
+        >
+          {panel(true)}
+        </aside>
       )}
     </div>
   );

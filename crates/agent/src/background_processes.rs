@@ -59,6 +59,7 @@ pub mod reason {
     pub const SHUTDOWN: &str = "server_shutdown";
     pub const SIGNAL: &str = "signal";
     pub const DELEGATION_ENDED: &str = "delegation_ended";
+    pub const MISSION_RETIRED: &str = "mission_retired";
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -84,6 +85,9 @@ pub struct Owner {
     pub run: Option<String>,
     #[serde(skip)]
     caller_run: Option<String>,
+    /// The Build Session mission the caller worked for, if any.
+    #[serde(skip)]
+    mission: Option<String>,
 }
 
 impl Owner {
@@ -94,6 +98,7 @@ impl Owner {
             root_conversation: caller.root_conversation.clone(),
             run: caller.root_run.clone().or_else(|| caller.run.clone()),
             caller_run: caller.run.clone(),
+            mission: caller.mission_id.clone(),
         }
     }
 }
@@ -333,6 +338,7 @@ impl BackgroundProcesses {
             .env_remove(rushdino_common::config::API_SECRET_ENV)
             .args(["-c", &launch.command])
             .current_dir(&launch.cwd)
+            .env("PATH", crate::seatbelt::shell_path())
             .envs(launch.env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
             .env(MARKER_ENV, &id)
             .stdin(Stdio::null())
@@ -399,11 +405,20 @@ impl BackgroundProcesses {
 
     /// The processes `caller` sees, newest first.
     pub fn list(&self, caller: Option<&Caller>) -> Vec<ProcessView> {
+        self.list_where(|owner| visible(caller, owner))
+    }
+
+    /// The processes started for this mission, newest first.
+    pub fn list_mission(&self, mission: &str) -> Vec<ProcessView> {
+        self.list_where(|owner| belongs_to_mission(owner, mission))
+    }
+
+    fn list_where(&self, matches: impl Fn(Option<&Owner>) -> bool) -> Vec<ProcessView> {
         let entries = self.entries();
         entries
             .iter()
             .rev()
-            .filter(|entry| visible(caller, entry.owner.as_ref()))
+            .filter(|entry| matches(entry.owner.as_ref()))
             .map(|entry| entry.view())
             .collect()
     }
@@ -555,6 +570,14 @@ impl BackgroundProcesses {
                 owner.conversation.as_deref() == Some(conversation)
                     || owner.root_conversation.as_deref() == Some(conversation)
             })
+        })
+        .await
+    }
+
+    /// Stops the processes started for `mission`, when its Build Session or project is removed.
+    pub async fn stop_mission(&self, mission: &str) -> usize {
+        self.stop_where(reason::MISSION_RETIRED, |owner| {
+            belongs_to_mission(owner, mission)
         })
         .await
     }
@@ -783,6 +806,10 @@ fn prune_ended(entries: &mut Vec<Arc<Entry>>) {
         }
         true
     });
+}
+
+fn belongs_to_mission(owner: Option<&Owner>, mission: &str) -> bool {
+    owner.is_some_and(|owner| owner.mission.as_deref() == Some(mission))
 }
 
 /// An agent sees the processes it started; the operator sees all.

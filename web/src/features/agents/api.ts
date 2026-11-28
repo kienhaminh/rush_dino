@@ -177,19 +177,36 @@ export type UpdateAgentLoopInput = {
   quietIfEmpty?: boolean;
 };
 
+export type AgentMemory = {
+  agentId: string;
+  path: string;
+  content: string;
+};
+
+export type BotTelegramStatus = {
+  agentId: string;
+  connected: boolean;
+  state: "disconnected" | "pairing" | "connected" | "error";
+  botUsername?: string | null;
+  botDisplayName?: string | null;
+  paired: boolean;
+  allowedChatId?: number | null;
+  allowedUsername?: string | null;
+  pairingCode?: string | null;
+  pairingExpiresAt?: string | null;
+  lastError?: string | null;
+  lastConnectedAt?: string | null;
+  tokenConfigured: boolean;
+};
+
 export const agentKeys = {
   all: ["agents"] as const,
   main: ["agents", "main"] as const,
   runtime: (id: string) => ["agents", id, "runtime"] as const,
   memory: (id: string) => ["agents", id, "memory"] as const,
+  telegram: (id: string) => ["agents", id, "telegram"] as const,
   loops: (agentId?: string) =>
     agentId ? (["agent-loops", agentId] as const) : (["agent-loops"] as const),
-};
-
-export type AgentMemory = {
-  agentId: string;
-  path: string;
-  content: string;
 };
 
 export const agentsApi = {
@@ -250,4 +267,21 @@ export const agentsApi = {
       `/api/agent-loops/${segment(id)}/runs?limit=${limit}`,
       { signal },
     ),
+  getTelegram: (id: string, signal?: AbortSignal) =>
+    request<BotTelegramStatus>(`/api/agents/${segment(id)}/telegram`, {
+      signal,
+    }),
+  connectTelegram: (id: string, botToken?: string) =>
+    request<BotTelegramStatus>(`/api/agents/${segment(id)}/telegram`, {
+      method: "PUT",
+      body: botToken ? { botToken } : {},
+    }),
+  regenerateTelegramPairing: (id: string) =>
+    request<BotTelegramStatus>(`/api/agents/${segment(id)}/telegram/pair`, {
+      method: "POST",
+    }),
+  disconnectTelegram: (id: string) =>
+    request<BotTelegramStatus>(`/api/agents/${segment(id)}/telegram`, {
+      method: "DELETE",
+    }),
 };

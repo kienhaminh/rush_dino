@@ -26,7 +26,7 @@ A worker's change is a **draft** until the lead has read it and seen the checks 
    python3 scripts/delegate.py run --tool codex --tier standard --mode write --brief <brief-file>
    ```
 
-   `--mode plan` is read-only and serves planning, review and diagnosis. Done when the output has a `STATUS:` line.
+   `--mode plan` is read-only and serves planning, review and diagnosis. Codex's own sandbox cannot start inside RushDino's write fence, so in a bot's shell with Sandbox on `delegate.py` stops before launching Codex and says to turn Sandbox off ([Safety](../features/safety.md#security-levels)). Done when the output has a `STATUS:` line.
 5. **Verify.** Done when every item holds:
    - `git status --short` differs from the baseline only inside the brief's file list;
    - every modified file's `git diff` is read and every new file opened (`git diff` hides untracked files);

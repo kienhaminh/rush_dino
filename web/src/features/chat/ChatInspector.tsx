@@ -1,6 +1,5 @@
 import { useState, type RefObject } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
 import { ChevronRight, Clock } from "lucide-react";
 import { ErrorNotice } from "@/components/AsyncContent";
 import { Modal } from "@/components/Modal";
@@ -15,6 +14,7 @@ import { BotModelSettings } from "./BotModelSettings";
 import { BotPanelDeveloper } from "./BotPanelDeveloper";
 import { BotPanelWork } from "./BotPanelWork";
 import { BotProfilePanel } from "./BotProfilePanel";
+import { BotTelegramDialog } from "./BotTelegramDialog";
 import { PanelSection } from "./PanelSection";
 import type { Conversation } from "./api";
 
@@ -37,6 +37,20 @@ function BotPanelSuggested({
 }) {
   const [hidden, setHidden] = useState(readSuggestedHidden);
   const [routinesOpen, setRoutinesOpen] = useState(false);
+  const [telegramOpen, setTelegramOpen] = useState(false);
+  const telegramQuery = useQuery({
+    queryKey: agentKeys.telegram(agentId),
+    queryFn: ({ signal }) => agentsApi.getTelegram(agentId, signal),
+    retry: false,
+    refetchInterval: 10000,
+  });
+  const telegram = telegramQuery.data;
+  const telegramLabel =
+    telegram?.state === "connected" && telegram.botUsername
+      ? `Telegram · @${telegram.botUsername}`
+      : telegram?.state === "pairing" && telegram.botUsername
+        ? `Pair Telegram · @${telegram.botUsername}`
+        : "Connect to Telegram";
 
   function toggleSuggested() {
     setHidden(!hidden);
@@ -74,11 +88,16 @@ function BotPanelSuggested({
             Create a routine
             <ChevronRight aria-hidden="true" />
           </button>
-          <Link to="/board" className="panel-action">
-            <QuietIcon name="kanban" />
-            Add to Board
+          <button
+            type="button"
+            className="panel-action"
+            aria-haspopup="dialog"
+            onClick={() => setTelegramOpen(true)}
+          >
+            <QuietIcon name="send" />
+            <span className="min-w-0 flex-1 truncate">{telegramLabel}</span>
             <ChevronRight aria-hidden="true" />
-          </Link>
+          </button>
         </div>
       )}
       {routinesOpen && (
@@ -88,6 +107,13 @@ function BotPanelSuggested({
         >
           <AgentLoopsPanel agentId={agentId} />
         </Modal>
+      )}
+      {telegramOpen && (
+        <BotTelegramDialog
+          agentId={agentId}
+          name={name}
+          onClose={() => setTelegramOpen(false)}
+        />
       )}
     </PanelSection>
   );

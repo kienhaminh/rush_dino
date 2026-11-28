@@ -1,228 +1,456 @@
-import { useMemo, useState, type FormEvent } from "react";
-import { FolderGit2, GitBranch, Plus } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { ScrollArea } from "@/components/ui/scroll-area";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+  Folder,
+  FolderOpen,
+  MessageCircle,
+  Pin,
+  PinOff,
+  Plus,
+  Search,
+  SquarePen,
+  X,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { StatusDot } from "@/components/ui/status-dot";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
-import type {
-  BuildRepo,
-  BuildSession,
-  CreateBuildRepoInput,
-  CreateBuildSessionInput,
-} from "./api";
-import { isGithubUrl } from "./api";
-import { repoNameFromPath, statusLabel, statusTone } from "./buildMeta";
-import { FormField } from "./InspectorSection";
+import type { BuildRepo, BuildSession, CreateBuildRepoInput } from "./api";
+import { statusLabel, statusTone } from "./buildMeta";
+import { NewProjectDialog } from "./NewProjectDialog";
+
+/** Sessions whose project was removed sit under this pseudo project. */
+const NO_PROJECT = "no-project";
 
 const rowClass =
-  "flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left transition-colors duration-(--motion-press) outline-none hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
+  "flex h-7.5 w-full min-w-0 items-center gap-2.5 rounded-lg px-2 text-left text-sm text-foreground transition-colors duration-(--motion-press) outline-none hover:bg-muted hover:duration-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
+const iconClass = "size-4 shrink-0 text-muted-foreground";
 
-/** The left column: "New build", the projects that filter the list, and the sessions. */
+type SidebarMode = "projects" | "latest";
+
+/** Newest first by last update. */
+function compareLatestSessions(a: BuildSession, b: BuildSession): number {
+  const aTime = Date.parse(a.updatedAt);
+  const bTime = Date.parse(b.updatedAt);
+  if (Number.isFinite(aTime) && Number.isFinite(bTime) && aTime !== bTime) {
+    return bTime - aTime;
+  }
+  return b.updatedAt.localeCompare(a.updatedAt);
+}
+
+export type PinTarget = { kind: "project" | "session"; id: string };
+
+/** The left column: New thread, Search, Pinned, and the Projects tree or the Latest list. */
 export function ProjectSidebar({
   repos,
   sessions,
-  selectedProjectId,
+  openProjectId,
   activeSessionId,
   onSelectProject,
   onSelectSession,
+  onNewThread,
+  onPin,
   onCreateProject,
   creatingProject,
-  onCreateSession,
-  creatingSession,
-  showHeading = true,
 }: {
   repos: BuildRepo[];
-  /** The sessions of the selected project, or all of them. */
+  /** Every session; the tree shows those of the open project. */
   sessions: BuildSession[];
-  selectedProjectId: string | "all";
+  /** The project of the thread shown, expanded in the tree. */
+  openProjectId?: string;
   activeSessionId?: string;
-  onSelectProject: (projectId: string | "all") => void;
+  onSelectProject: (projectId: string) => void;
   onSelectSession: (sessionId: string) => void;
+  onNewThread: () => void;
+  onPin: (target: PinTarget, pinned: boolean) => void;
   onCreateProject: (input: CreateBuildRepoInput) => Promise<unknown>;
   creatingProject: boolean;
-  onCreateSession: (input: CreateBuildSessionInput) => Promise<unknown>;
-  creatingSession: boolean;
-  /** Off inside the mobile Sheet, whose title already names the list. */
-  showHeading?: boolean;
 }) {
+  const [mode, setMode] = useState<SidebarMode>("projects");
   const [projectFormOpen, setProjectFormOpen] = useState(false);
-  const [sessionFormOpen, setSessionFormOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  // The open project starts expanded; the operator may fold it.
+  const [folded, setFolded] = useState<string | null>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
 
-  const groups = useMemo(() => {
-    const byKey = new Map<string, { name: string; items: BuildSession[] }>();
+  const projects = useMemo(() => {
+    const known = new Set(repos.map((repo) => repo.id));
+    const byProject = new Map<string, BuildSession[]>();
     for (const session of sessions) {
-      const repo = session.repoId
-        ? repos.find((item) => item.id === session.repoId)
-        : undefined;
-      const key = session.repoId ?? session.repoPath;
-      const group = byKey.get(key) ?? {
-        name:
-          repo?.name ??
-          session.projectName ??
-          repoNameFromPath(session.repoPath),
-        items: [],
-      };
-      group.items.push(session);
-      byKey.set(key, group);
+      const key =
+        session.repoId && known.has(session.repoId)
+          ? session.repoId
+          : NO_PROJECT;
+      byProject.set(key, [...(byProject.get(key) ?? []), session]);
     }
-    return [...byKey.entries()];
-  }, [sessions, repos]);
+    const items = repos.map((repo) => ({
+      id: repo.id,
+      name: repo.name,
+      repo: repo as BuildRepo | undefined,
+      sessions: byProject.get(repo.id) ?? [],
+    }));
+    const orphans = byProject.get(NO_PROJECT);
+    if (orphans) {
+      items.push({
+        id: NO_PROJECT,
+        name: "No project",
+        repo: undefined,
+        sessions: orphans,
+      });
+    }
+    return items;
+  }, [repos, sessions]);
+
+  const pinned = useMemo(() => {
+    const items: { at: string; node: PinnedItem }[] = [];
+    for (const repo of repos) {
+      if (repo.pinnedAt) items.push({ at: repo.pinnedAt, node: { repo } });
+    }
+    for (const session of sessions) {
+      if (session.pinnedAt)
+        items.push({ at: session.pinnedAt, node: { session } });
+    }
+    return items.sort((a, b) => a.at.localeCompare(b.at)).map((i) => i.node);
+  }, [repos, sessions]);
+
+  // The shown session's folder is open, even when its project was removed.
+  const openKey =
+    projects.find((project) =>
+      project.sessions.some((session) => session.id === activeSessionId),
+    )?.id ?? openProjectId;
+
+  const needle = query.trim().toLowerCase();
+  const tree = needle
+    ? projects
+        .map((project) =>
+          project.name.toLowerCase().includes(needle)
+            ? project
+            : {
+                ...project,
+                sessions: project.sessions.filter((session) =>
+                  session.title.toLowerCase().includes(needle),
+                ),
+              },
+        )
+        .filter(
+          (project) =>
+            project.sessions.length > 0 ||
+            project.name.toLowerCase().includes(needle),
+        )
+    : projects;
+
+  const latest = useMemo(() => {
+    const items = projects.flatMap((project) =>
+      project.sessions.map((session) => ({
+        session,
+        projectName: project.name,
+      })),
+    );
+    return items.sort((a, b) => compareLatestSessions(a.session, b.session));
+  }, [projects]);
+  const latestShown = needle
+    ? latest.filter(
+        (item) =>
+          item.session.title.toLowerCase().includes(needle) ||
+          item.projectName.toLowerCase().includes(needle),
+      )
+    : latest;
+
+  const closeSearch = () => {
+    setSearchOpen(false);
+    setQuery("");
+  };
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex flex-col gap-0.5 p-2">
-        <Button
-          type="button"
-          variant="ghost"
-          size="row"
-          aria-expanded={sessionFormOpen}
-          aria-controls="build-new-session"
-          onClick={() => setSessionFormOpen((open) => !open)}
-        >
-          <Plus />
-          New build
-        </Button>
+      <div className="flex shrink-0 flex-col p-2 pb-0">
+        <button type="button" className={rowClass} onClick={onNewThread}>
+          <SquarePen
+            className={iconClass}
+            strokeWidth={1.75}
+            aria-hidden="true"
+          />
+          <span className="min-w-0 flex-1 truncate">New thread</span>
+        </button>
+        {searchOpen ? (
+          <div className="flex h-7.5 items-center gap-2.5 rounded-lg bg-muted px-2">
+            <Search
+              className={iconClass}
+              strokeWidth={1.75}
+              aria-hidden="true"
+            />
+            <input
+              ref={searchRef}
+              type="search"
+              aria-label="Search projects and threads"
+              placeholder="Search"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") closeSearch();
+              }}
+              className="min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-subtle-foreground [&::-webkit-search-cancel-button]:hidden"
+            />
+            <button
+              type="button"
+              aria-label="Close search"
+              onClick={closeSearch}
+              className="grid size-5 place-items-center rounded-sm text-icon hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+            >
+              <X className="size-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            className={rowClass}
+            onClick={() => {
+              setSearchOpen(true);
+              requestAnimationFrame(() => searchRef.current?.focus());
+            }}
+          >
+            <Search
+              className={iconClass}
+              strokeWidth={1.75}
+              aria-hidden="true"
+            />
+            <span className="min-w-0 flex-1 truncate">Search</span>
+          </button>
+        )}
       </div>
 
-      {sessionFormOpen ? (
-        <NewSessionForm
-          repos={repos}
-          selectedProjectId={selectedProjectId}
-          creating={creatingSession}
-          onCancel={() => setSessionFormOpen(false)}
+      {projectFormOpen ? (
+        <NewProjectDialog
+          creating={creatingProject}
+          onClose={() => setProjectFormOpen(false)}
           onCreate={async (input) => {
-            await onCreateSession(input);
-            setSessionFormOpen(false);
+            await onCreateProject(input);
+            setProjectFormOpen(false);
           }}
         />
       ) : null}
 
-      <section aria-label="Projects" className="flex shrink-0 flex-col">
-        <div className="flex h-7 items-center gap-2 pr-2 pl-4">
-          <h2 className="flex-1 text-sm text-subtle-foreground">Projects</h2>
-          <Button
-            type="button"
-            size="xs"
-            variant="ghost"
-            aria-expanded={projectFormOpen}
-            aria-controls="build-new-project"
-            onClick={() => setProjectFormOpen((open) => !open)}
-          >
-            <Plus />
-            New project
-          </Button>
-        </div>
-        {projectFormOpen ? (
-          <NewProjectForm
-            creating={creatingProject}
-            onCancel={() => setProjectFormOpen(false)}
-            onCreate={async (input) => {
-              await onCreateProject(input);
-              setProjectFormOpen(false);
-            }}
-          />
-        ) : null}
-        <ul className="flex max-h-48 flex-col gap-px overflow-y-auto px-2 pb-2">
-          <li>
-            <button
-              type="button"
-              aria-pressed={selectedProjectId === "all"}
-              onClick={() => onSelectProject("all")}
-              className={cn(
-                rowClass,
-                "items-center aria-pressed:bg-sidebar-accent",
-              )}
-            >
-              <span className="min-w-0 flex-1 truncate text-sm text-foreground">
-                All projects
-              </span>
-              <span className="font-mono text-xs text-subtle-foreground">
-                {repos.length}
-              </span>
-            </button>
-          </li>
-          {repos.map((repo) => (
-            <li key={repo.id}>
-              <button
-                type="button"
-                aria-pressed={selectedProjectId === repo.id}
-                onClick={() => onSelectProject(repo.id)}
-                className={cn(rowClass, "aria-pressed:bg-sidebar-accent")}
-              >
-                <FolderGit2
-                  className="mt-0.5 size-4 shrink-0 text-icon"
-                  strokeWidth={1.75}
-                  aria-hidden="true"
-                />
-                <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                  <span className="truncate text-sm text-foreground">
-                    {repo.name}
-                  </span>
-                  <span className="truncate font-mono text-xs text-subtle-foreground">
-                    {repo.defaultBranch}
-                  </span>
-                </span>
-                <span className="font-mono text-xs text-subtle-foreground">
-                  {repo.sessionCount}
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      </section>
-
-      {showHeading ? (
-        <h2 className="flex h-7 shrink-0 items-center px-4 text-sm text-subtle-foreground">
-          Build Sessions
-        </h2>
-      ) : null}
       <ScrollArea className="min-h-0 flex-1">
-        <div className="flex flex-col gap-3 px-2 pb-3">
-          {sessions.length === 0 ? (
-            <p className="px-2 py-2 text-sm text-muted-foreground">
-              No build sessions here yet. Start one with New build or type a
-              prompt in the composer.
-            </p>
-          ) : (
-            groups.map(([key, group]) => (
-              <section
-                key={key}
-                aria-label={group.name}
-                className="flex flex-col gap-px"
-              >
-                <h3 className="flex h-7 items-center gap-2 px-2 text-sm font-medium text-foreground">
-                  <FolderGit2
-                    className="size-4 text-icon"
-                    strokeWidth={1.75}
-                    aria-hidden="true"
-                  />
-                  <span className="min-w-0 flex-1 truncate">{group.name}</span>
-                  <span className="font-mono text-xs font-normal text-subtle-foreground">
-                    {group.items.length}
-                  </span>
-                </h3>
-                <ul className="flex flex-col gap-px">
-                  {group.items.map((session) => (
-                    <li key={session.id}>
+        <div className="flex flex-col px-2 pb-3">
+          {pinned.length > 0 && !needle ? (
+            <section aria-label="Pinned" className="flex flex-col">
+              <SectionLabel>Pinned</SectionLabel>
+              <ul className="flex flex-col">
+                {pinned.map((item) =>
+                  item.repo ? (
+                    <li key={`repo-${item.repo.id}`} className="group relative">
+                      <button
+                        type="button"
+                        className={cn(rowClass, "pr-8")}
+                        onClick={() => {
+                          if (item.repo!.id !== openKey) {
+                            onSelectProject(item.repo!.id);
+                          }
+                        }}
+                      >
+                        <Folder
+                          className={iconClass}
+                          strokeWidth={1.75}
+                          aria-hidden="true"
+                        />
+                        <span className="min-w-0 flex-1 truncate">
+                          {item.repo.name}
+                        </span>
+                      </button>
+                      <PinButton
+                        pinned
+                        name={item.repo.name}
+                        onClick={() =>
+                          onPin({ kind: "project", id: item.repo!.id }, false)
+                        }
+                      />
+                    </li>
+                  ) : (
+                    <li
+                      key={`session-${item.session.id}`}
+                      className="group relative"
+                    >
+                      <SessionRow
+                        session={item.session}
+                        selected={item.session.id === activeSessionId}
+                        icon
+                        onSelect={() => onSelectSession(item.session.id)}
+                      />
+                      <PinButton
+                        pinned
+                        name={item.session.title}
+                        onClick={() =>
+                          onPin({ kind: "session", id: item.session.id }, false)
+                        }
+                      />
+                    </li>
+                  ),
+                )}
+              </ul>
+            </section>
+          ) : null}
+
+          <ToggleGroup
+            aria-label="Sidebar view"
+            variant="segmented"
+            size="sm"
+            spacing={1}
+            className="mt-3.5 w-full"
+            value={[mode]}
+            onValueChange={(values) => {
+              const next = values[0];
+              if (next === "projects" || next === "latest") setMode(next);
+            }}
+          >
+            <ToggleGroupItem value="projects" className="flex-1">
+              Projects
+            </ToggleGroupItem>
+            <ToggleGroupItem value="latest" className="flex-1">
+              Latest
+            </ToggleGroupItem>
+          </ToggleGroup>
+
+          {mode === "latest" ? (
+            <section aria-label="Latest" className="flex flex-col">
+              <SectionLabel>Latest Sessions</SectionLabel>
+              {latestShown.length === 0 ? (
+                <p className="px-2 py-1.5 text-sm text-muted-foreground">
+                  {needle
+                    ? "No project or thread matches."
+                    : "No threads yet. Start one with New thread."}
+                </p>
+              ) : (
+                <ul aria-label="Latest sessions" className="flex flex-col">
+                  {latestShown.map(({ session, projectName }) => (
+                    <li key={session.id} className="group relative">
                       <SessionRow
                         session={session}
                         selected={session.id === activeSessionId}
+                        icon
+                        projectName={projectName}
                         onSelect={() => onSelectSession(session.id)}
+                      />
+                      <PinButton
+                        pinned={Boolean(session.pinnedAt)}
+                        name={session.title}
+                        onClick={() =>
+                          onPin(
+                            { kind: "session", id: session.id },
+                            !session.pinnedAt,
+                          )
+                        }
                       />
                     </li>
                   ))}
                 </ul>
-              </section>
-            ))
+              )}
+            </section>
+          ) : (
+            <section aria-label="Projects" className="flex flex-col">
+              <div className="mt-3.5 flex h-7 items-center gap-2 pr-1 pl-2">
+                <h2 className="min-w-0 flex-1 truncate text-sm text-subtle-foreground">
+                  Projects
+                </h2>
+                <Button
+                  type="button"
+                  size="icon-xs"
+                  variant="ghost"
+                  aria-label="New project"
+                  title="New project"
+                  aria-haspopup="dialog"
+                  onClick={() => setProjectFormOpen(true)}
+                >
+                  <Plus />
+                </Button>
+              </div>
+              {tree.length === 0 ? (
+                <p className="px-2 py-1.5 text-sm text-muted-foreground">
+                  {needle
+                    ? "No project or thread matches."
+                    : "Add a project folder with New project."}
+                </p>
+              ) : (
+                <ul className="flex flex-col">
+                  {tree.map((project) => {
+                    const expanded = needle
+                      ? true
+                      : project.id === openKey && folded !== project.id;
+                    const FolderIcon = expanded ? FolderOpen : Folder;
+                    return (
+                      <li key={project.id} className="flex flex-col">
+                        <div className="group relative">
+                          <button
+                            type="button"
+                            aria-expanded={expanded}
+                            className={cn(rowClass, project.repo && "pr-8")}
+                            onClick={() => {
+                              if (project.id === openKey) {
+                                setFolded(expanded ? project.id : null);
+                                return;
+                              }
+                              setFolded(null);
+                              if (project.repo) {
+                                onSelectProject(project.id);
+                              } else if (project.sessions[0]) {
+                                onSelectSession(project.sessions[0].id);
+                              }
+                            }}
+                          >
+                            <FolderIcon
+                              className={iconClass}
+                              strokeWidth={1.75}
+                              aria-hidden="true"
+                            />
+                            <span className="min-w-0 flex-1 truncate">
+                              {project.name}
+                            </span>
+                          </button>
+                          {project.repo ? (
+                            <PinButton
+                              pinned={Boolean(project.repo.pinnedAt)}
+                              name={project.name}
+                              onClick={() =>
+                                onPin(
+                                  { kind: "project", id: project.id },
+                                  !project.repo?.pinnedAt,
+                                )
+                              }
+                            />
+                          ) : null}
+                        </div>
+                        {expanded && project.sessions.length > 0 ? (
+                          <ul
+                            aria-label={`${project.name} threads`}
+                            className="flex flex-col"
+                          >
+                            {project.sessions.map((session) => (
+                              <li key={session.id} className="group relative">
+                                <SessionRow
+                                  session={session}
+                                  selected={session.id === activeSessionId}
+                                  onSelect={() => onSelectSession(session.id)}
+                                />
+                                <PinButton
+                                  pinned={Boolean(session.pinnedAt)}
+                                  name={session.title}
+                                  onClick={() =>
+                                    onPin(
+                                      { kind: "session", id: session.id },
+                                      !session.pinnedAt,
+                                    )
+                                  }
+                                />
+                              </li>
+                            ))}
+                          </ul>
+                        ) : null}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </section>
           )}
         </div>
       </ScrollArea>
@@ -230,224 +458,98 @@ export function ProjectSidebar({
   );
 }
 
+type PinnedItem =
+  | { repo: BuildRepo; session?: undefined }
+  | { session: BuildSession; repo?: undefined };
+
+function SectionLabel({ children }: { children: ReactNode }) {
+  return (
+    <h2 className="mt-3.5 flex h-7 items-center px-2 text-sm text-subtle-foreground">
+      {children}
+    </h2>
+  );
+}
+
 function SessionRow({
   session,
   selected,
+  icon = false,
+  projectName,
   onSelect,
 }: {
   session: BuildSession;
   selected: boolean;
+  /** Pinned and Latest threads carry a thread icon; tree rows are indented instead. */
+  icon?: boolean;
+  /** Shown after the title in the Latest list, which mixes projects. */
+  projectName?: string;
   onSelect: () => void;
 }) {
+  const tone = statusTone(session.status);
   return (
     <button
       type="button"
       onClick={onSelect}
       aria-current={selected ? "page" : undefined}
-      className={cn(rowClass, "pl-8 aria-[current=page]:bg-sidebar-accent")}
+      className={cn(
+        rowClass,
+        "aria-[current=page]:bg-sidebar-accent",
+        !icon && "pl-8.5",
+        // Keep the project name clear of the pin button.
+        projectName && "pr-8",
+      )}
     >
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="truncate text-sm text-foreground">
-          {session.title}
+      {icon ? (
+        <MessageCircle
+          className={iconClass}
+          strokeWidth={1.75}
+          aria-hidden="true"
+        />
+      ) : null}
+      <span className="min-w-0 flex-1 truncate">{session.title}</span>
+      {projectName ? (
+        <span className="max-w-24 shrink-0 truncate text-xs text-subtle-foreground">
+          <span className="sr-only">, </span>
+          {projectName}
         </span>
-        <span className="flex min-w-0 items-center gap-1.5 text-xs text-subtle-foreground">
-          <span className="shrink-0">{statusLabel(session.status)}</span>
-          <span aria-hidden="true">·</span>
-          <span className="shrink-0 font-mono">
-            {session.taskCounts.done}/{session.taskCounts.total} tasks
-          </span>
-          {session.branchName ? (
-            <span className="inline-flex min-w-0 items-center gap-1 font-mono">
-              <GitBranch className="size-3 shrink-0" aria-hidden="true" />
-              <span className="truncate">{session.branchName}</span>
-            </span>
-          ) : null}
+      ) : null}
+      <span className="sr-only">, {statusLabel(session.status)}</span>
+      {tone === "idle" ? null : (
+        // A live state pulses (design.md Motion); the wrapper carries it.
+        <span
+          aria-hidden="true"
+          className={cn(
+            "flex shrink-0 group-focus-within:invisible group-hover:invisible",
+            tone === "running" && "animate-live motion-reduce:animate-none",
+          )}
+        >
+          <StatusDot status={tone} />
         </span>
-      </span>
-      {/* A live state pulses (design.md Motion); the wrapper carries it. */}
-      <span
-        className={cn(
-          "mt-1.5 flex",
-          statusTone(session.status) === "running" &&
-            "animate-live motion-reduce:animate-none",
-        )}
-      >
-        <StatusDot status={statusTone(session.status)} />
-      </span>
+      )}
     </button>
   );
 }
 
-function NewProjectForm({
-  creating,
-  onCancel,
-  onCreate,
+/** Shown, and tappable, only while its row is hovered or focused, so a tap on a row never pins it. */
+function PinButton({
+  pinned,
+  name,
+  onClick,
 }: {
-  creating: boolean;
-  onCancel: () => void;
-  onCreate: (input: CreateBuildRepoInput) => Promise<void>;
+  pinned: boolean;
+  name: string;
+  onClick: () => void;
 }) {
-  const [source, setSource] = useState("");
-  const [cloneInto, setCloneInto] = useState("");
-  const [name, setName] = useState("");
-  const github = isGithubUrl(source);
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    const trimmed = source.trim();
-    if (!trimmed) return;
-    try {
-      await onCreate({
-        ...(github
-          ? { url: trimmed, cloneInto: cloneInto.trim() || undefined }
-          : { path: trimmed }),
-        name: name.trim() || undefined,
-      });
-    } catch {
-      // The page shows the error; the form stays open to retry.
-    }
-  };
-
+  const Icon = pinned ? PinOff : Pin;
   return (
-    <form
-      id="build-new-project"
-      onSubmit={submit}
-      className="mx-2 mb-2 flex flex-col gap-2 rounded-xl bg-item p-3"
+    <button
+      type="button"
+      aria-label={`${pinned ? "Unpin" : "Pin"} ${name}`}
+      title={pinned ? "Unpin" : "Pin"}
+      onClick={onClick}
+      className="pointer-events-none absolute top-1/2 right-1.5 grid size-5.5 -translate-y-1/2 place-items-center rounded-sm text-icon opacity-0 outline-none group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 hover:bg-sidebar-accent hover:text-foreground focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-ring"
     >
-      <FormField id="new-project-path" label="Folder or GitHub URL">
-        <Input
-          id="new-project-path"
-          required
-          placeholder="/path/to/folder or https://github.com/owner/repo"
-          value={source}
-          onChange={(event) => setSource(event.target.value)}
-        />
-      </FormField>
-      {github ? (
-        <FormField id="new-project-clone-into" label="Clone into">
-          <Input
-            id="new-project-clone-into"
-            placeholder="~/RushDino/<repo> (default)"
-            value={cloneInto}
-            onChange={(event) => setCloneInto(event.target.value)}
-          />
-        </FormField>
-      ) : null}
-      <FormField id="new-project-name" label="Project name">
-        <Input
-          id="new-project-name"
-          placeholder="Display name (optional)"
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-        />
-      </FormField>
-      <div className="flex items-center justify-end gap-1.5">
-        <Button type="button" size="sm" variant="ghost" onClick={onCancel}>
-          Cancel
-        </Button>
-        <Button
-          type="submit"
-          size="sm"
-          variant="secondary"
-          disabled={creating || !source.trim()}
-        >
-          {creating && github ? "Cloning…" : "Save project"}
-        </Button>
-      </div>
-    </form>
-  );
-}
-
-function NewSessionForm({
-  repos,
-  selectedProjectId,
-  creating,
-  onCancel,
-  onCreate,
-}: {
-  repos: BuildRepo[];
-  selectedProjectId: string | "all";
-  creating: boolean;
-  onCancel: () => void;
-  onCreate: (input: CreateBuildSessionInput) => Promise<void>;
-}) {
-  // Opens on the selected project, or the first one.
-  const initial =
-    repos.find((repo) => repo.id === selectedProjectId) ?? repos[0];
-  const [title, setTitle] = useState("");
-  const [repoId, setRepoId] = useState(initial?.id ?? "");
-  const repoItems = repos.map((repo) => ({
-    value: repo.id,
-    label: `${repo.name} (${repo.defaultBranch})`,
-  }));
-  const chosenRepoId = repos.some((repo) => repo.id === repoId)
-    ? repoId
-    : (repos[0]?.id ?? "");
-
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    if (!chosenRepoId) return;
-    try {
-      await onCreate({
-        title: title.trim() || "New build session",
-        repoId: chosenRepoId,
-      });
-    } catch {
-      // The page shows the error; the form stays open to retry.
-    }
-  };
-
-  return (
-    <form
-      id="build-new-session"
-      onSubmit={submit}
-      className="mx-2 mb-2 flex flex-col gap-2 rounded-xl bg-item p-3"
-    >
-      <Input
-        aria-label="Session title"
-        placeholder="Feature or bugfix title…"
-        value={title}
-        onChange={(event) => setTitle(event.target.value)}
-      />
-      {repos.length > 0 ? (
-        <Select
-          items={repoItems}
-          value={chosenRepoId}
-          onValueChange={(value) => {
-            if (typeof value !== "string") return;
-            setRepoId(value);
-          }}
-        >
-          <SelectTrigger aria-label="Select project" className="w-full">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent align="start" alignItemWithTrigger={false}>
-            <SelectGroup>
-              {repoItems.map((item) => (
-                <SelectItem key={item.value} value={item.value}>
-                  {item.label}
-                </SelectItem>
-              ))}
-            </SelectGroup>
-          </SelectContent>
-        </Select>
-      ) : (
-        <p className="text-xs text-subtle-foreground">
-          Add a project folder before starting a session.
-        </p>
-      )}
-      <div className="flex items-center justify-end gap-1.5">
-        <Button type="button" size="sm" variant="ghost" onClick={onCancel}>
-          Cancel
-        </Button>
-        <Button
-          type="submit"
-          size="sm"
-          variant="secondary"
-          disabled={creating || !chosenRepoId}
-        >
-          Create session
-        </Button>
-      </div>
-    </form>
+      <Icon className="size-3.5" aria-hidden="true" />
+    </button>
   );
 }

@@ -50,6 +50,7 @@ It waits minutes: give the `bash` call a `timeoutSeconds` of 200.
 | `rushdino capabilities [--json]` | List installed local CLIs and configured providers | `rushdino capabilities --json` |
 | `rushdino space list [--json]` | List available Spaces | `rushdino space list --json` |
 | `rushdino build list\|get\|update\|repos [--json]` | Inspect and update Space Build sessions and tracked repos (`/spaces/build`) | `rushdino build update sess-123 --status building` |
+| `rushdino research projects\|list\|get\|update\|run add\|run update\|paper add [--json]` | Inspect Research experiments and record their runs, metrics and papers (`/spaces/research`) | `rushdino research run update run-1 --done 26 --metric success=75.1` |
 | `rushdino task list\|get\|create\|update\|dispatch\|delete [--json]` | Manage Kanban cards on the shared Bot Board (`/board`) | `rushdino task create --title "Audit diffs" --agent reviewer --json` |
 
 ---

@@ -30,11 +30,19 @@ pub enum PermissionPolicy {
     FullAccess,
 }
 
+fn sandbox_on() -> bool {
+    true
+}
+
 /// Security-related settings for the HTTP server.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SecurityConfig {
     #[serde(default)]
     pub permission_policy: PermissionPolicy,
+    /// Whether agent shells run in the write fence where the host has one; off, they run
+    /// without it, Build and Research turns included (docs/features/safety.md).
+    #[serde(default = "sandbox_on")]
+    pub sandbox: bool,
     /// TLS mode: `"proxy"` (default) or `"native"`.
     pub tls_mode: TlsMode,
     /// Path to the TLS certificate file (PEM).  Required when `tls_mode = "native"`.
@@ -57,6 +65,7 @@ impl Default for SecurityConfig {
     fn default() -> Self {
         Self {
             permission_policy: PermissionPolicy::default(),
+            sandbox: true,
             tls_mode: TlsMode::Proxy,
             tls_cert: None,
             tls_key: None,

@@ -13,6 +13,8 @@ use crate::{error::Result, init};
 pub struct CredentialsConfig {
     #[serde(default)]
     pub profiles: HashMap<String, ProfileSecrets>,
+    #[serde(default)]
+    pub telegram_bot_tokens: HashMap<String, String>,
     pub openai_api_key: Option<String>,
     pub anthropic_api_key: Option<String>,
     pub brave_api_key: Option<String>,

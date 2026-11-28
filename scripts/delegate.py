@@ -12,12 +12,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -80,6 +82,41 @@ def build_codex_args(
                 command.extend(["--add-dir", str(directory)])
     command.extend(["--json", "-o", str(out / "last_message.txt"), "-"])
     return command
+
+
+SANDBOX_EXEC = "/usr/bin/sandbox-exec"
+
+
+def inside_fence(
+    *,
+    run: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+    exists: Callable[[str], bool] = os.path.exists,
+    platform: str = sys.platform,
+) -> bool:
+    """Whether this process runs inside a macOS sandbox that refuses a nested one.
+
+    Only a refusal by `sandbox_apply` counts; anything else keeps Codex's own sandbox.
+    """
+    if platform != "darwin" or not exists(SANDBOX_EXEC):
+        return False
+    try:
+        probe = run(
+            [SANDBOX_EXEC, "-p", "(version 1)(allow default)", "/usr/bin/true"],
+            capture_output=True, text=True, timeout=10, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return probe.returncode != 0 and "sandbox_apply" in (probe.stderr or "")
+
+
+def codex_fence_error(inside: Callable[[], bool] = inside_fence) -> str | None:
+    """Why Codex cannot start here, or None: its sandbox cannot nest inside RushDino's fence."""
+    if not inside():
+        return None
+    return (
+        "codex cannot run inside RushDino's write fence: its own sandbox cannot start there. "
+        "Use --tool agy instead; Codex runs here only if the operator turns Sandbox off in Security settings."
+    )
 
 
 def build_agy_args(
@@ -272,6 +309,8 @@ def run_agent(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         parser.error(f"{args.tool} is not on PATH")
     if args.timeout <= 0:
         parser.error("--timeout must be positive")
+    if args.tool == "codex" and not args.dry_run and (blocked := codex_fence_error()):
+        parser.error(blocked)
 
     model, effort = TIERS[args.tier][args.tool]
     if args.model is not None:

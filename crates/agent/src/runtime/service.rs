@@ -79,6 +79,7 @@ pub struct AgentRuntime {
     /// The caller tokens of agents' running shell commands and background processes (ADR 0061).
     caller_tokens: Arc<crate::caller_tokens::CallerTokens>,
     permission_policy: Arc<AtomicU8>,
+    sandbox: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl AgentRuntime {
@@ -133,6 +134,7 @@ impl AgentRuntime {
             inbox_notify: Arc::new(Notify::new()),
             caller_tokens: crate::caller_tokens::CallerTokens::new(),
             permission_policy: Arc::new(AtomicU8::new(0)),
+            sandbox: Arc::new(std::sync::atomic::AtomicBool::new(true)),
         }
     }
 
@@ -142,6 +144,19 @@ impl AgentRuntime {
 
     pub fn permission_policy_handle(&self) -> Arc<AtomicU8> {
         self.permission_policy.clone()
+    }
+
+    /// The operator's Sandbox switch; on, agent shells run in the fence where the host has one.
+    pub fn sandbox_handle(&self) -> Arc<std::sync::atomic::AtomicBool> {
+        self.sandbox.clone()
+    }
+
+    pub fn sandbox(&self) -> bool {
+        self.sandbox.load(Ordering::Acquire)
+    }
+
+    pub fn set_sandbox(&self, on: bool) {
+        self.sandbox.store(on, Ordering::Release);
     }
 
     pub fn set_permission_policy(&self, policy: rushdino_common::config::PermissionPolicy) {

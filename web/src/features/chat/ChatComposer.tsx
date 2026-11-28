@@ -309,6 +309,11 @@ export function ChatComposer({
     send: (text, skillNames, steering, modelOverride) =>
       send(text, skillNames, steering, modelOverride),
   }));
+  const showDictationError =
+    !dictationErrorDismissed && Boolean(dictationError || dictation.error);
+  const hasFooterExtras = Boolean(
+    runError || showDictationError || selectedSkills.length > 0 || dictating,
+  );
   return (
     <div className="chat-composer mx-auto flex w-full shrink-0 flex-col">
       {connectionLost && (
@@ -412,11 +417,55 @@ export function ChatComposer({
             }
           },
         }}
+        leadingTools={
+          <SkillPicker
+            open={skillPickerOpen}
+            onOpenChange={changeSkillPickerOpen}
+            selectedNames={selectedSkills}
+            onSelectSkill={addSkill}
+            query={skillSearch}
+            textareaRef={textareaRef}
+            composerRef={composerRef}
+            disabled={submit.isPending || dictating || !!activeRun}
+          />
+        }
+        trailingTools={
+          <InputGroupButton
+            size="icon-sm"
+            disabled={
+              dictation.phase === "finalizing" ||
+              (connectionLost && !dictating)
+            }
+            aria-label={
+              dictation.phase === "listening"
+                ? "Stop dictation"
+                : dictating
+                  ? "Cancel dictation"
+                  : "Start dictation"
+            }
+            title={
+              dictation.phase === "listening"
+                ? "Stop dictation"
+                : dictating
+                  ? "Cancel dictation"
+                  : "Start dictation"
+            }
+            onClick={() => {
+              if (dictation.phase === "listening") void dictation.stop();
+              else if (dictating) cancelDictation();
+              else void startDictation();
+            }}
+          >
+            <QuietIcon
+              name={dictation.phase === "listening" ? "stop" : "mic"}
+            />
+          </InputGroupButton>
+        }
         tools={
-          <>
-            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
+          hasFooterExtras ? (
+            <>
               {runError && (
-                <div className="flex min-w-0 basis-full items-start gap-2 text-xs whitespace-normal text-destructive">
+                <div className="order-first flex min-w-0 basis-full items-start gap-2 text-xs whitespace-normal text-destructive">
                   <CircleAlert
                     className="mt-1 size-3 shrink-0"
                     aria-hidden="true"
@@ -426,36 +475,25 @@ export function ChatComposer({
                   </p>
                 </div>
               )}
-              {!dictationErrorDismissed &&
-                (dictationError || dictation.error) && (
-                  <div className="flex min-w-0 basis-full items-start gap-2 text-xs whitespace-normal text-muted-foreground">
-                    <CircleAlert
-                      className="mt-1 size-3 shrink-0"
-                      aria-hidden="true"
-                    />
-                    <p role="alert" className="min-w-0 flex-1 py-1">
-                      {dictationError || dictation.error}
-                    </p>
-                    <InputGroupButton
-                      variant="ghost"
-                      size="icon-xs"
-                      aria-label="Dismiss dictation message"
-                      onClick={() => setDictationErrorDismissed(true)}
-                    >
-                      <QuietIcon name="close" size={12} />
-                    </InputGroupButton>
-                  </div>
-                )}
-              <SkillPicker
-                open={skillPickerOpen}
-                onOpenChange={changeSkillPickerOpen}
-                selectedNames={selectedSkills}
-                onSelectSkill={addSkill}
-                query={skillSearch}
-                textareaRef={textareaRef}
-                composerRef={composerRef}
-                disabled={submit.isPending || dictating || !!activeRun}
-              />
+              {showDictationError && (
+                <div className="order-first flex min-w-0 basis-full items-start gap-2 text-xs whitespace-normal text-muted-foreground">
+                  <CircleAlert
+                    className="mt-1 size-3 shrink-0"
+                    aria-hidden="true"
+                  />
+                  <p role="alert" className="min-w-0 flex-1 py-1">
+                    {dictationError || dictation.error}
+                  </p>
+                  <InputGroupButton
+                    variant="ghost"
+                    size="icon-xs"
+                    aria-label="Dismiss dictation message"
+                    onClick={() => setDictationErrorDismissed(true)}
+                  >
+                    <QuietIcon name="close" size={12} />
+                  </InputGroupButton>
+                </div>
+              )}
               {selectedSkills.length > 0 && (
                 <div
                   className="flex min-w-0 flex-wrap gap-1"
@@ -500,38 +538,8 @@ export function ChatComposer({
                     </span>
                   </span>
                 ))}
-            </div>
-            <InputGroupButton
-              size="icon-sm"
-              disabled={
-                dictation.phase === "finalizing" ||
-                (connectionLost && !dictating)
-              }
-              aria-label={
-                dictation.phase === "listening"
-                  ? "Stop dictation"
-                  : dictating
-                    ? "Cancel dictation"
-                    : "Start dictation"
-              }
-              title={
-                dictation.phase === "listening"
-                  ? "Stop dictation"
-                  : dictating
-                    ? "Cancel dictation"
-                    : "Start dictation"
-              }
-              onClick={() => {
-                if (dictation.phase === "listening") void dictation.stop();
-                else if (dictating) cancelDictation();
-                else void startDictation();
-              }}
-            >
-              <QuietIcon
-                name={dictation.phase === "listening" ? "stop" : "mic"}
-              />
-            </InputGroupButton>
-          </>
+            </>
+          ) : null
         }
       />
     </div>

@@ -28,7 +28,6 @@ import { HomeBotsSidebar } from "../features/home/HomeBotsSidebar";
 import { spaceKeys, spacesApi, type SpaceView } from "../features/spaces/api";
 import { QuickNavigation } from "./QuickNavigation";
 import { type RailItem, WorkspaceRail } from "./WorkspaceRail";
-import { WorkspaceControls } from "./WorkspaceControls";
 
 const KNOWN_SPACE_ICONS: ReadonlySet<QuietIconName> = new Set([
   "code",
@@ -48,6 +47,8 @@ const KNOWN_SPACE_ICONS: ReadonlySet<QuietIconName> = new Set([
   "connector",
   "chat",
   "home",
+  "search",
+  "palette",
 ]);
 
 function resolveSpaceIcon(
@@ -116,14 +117,17 @@ const sidebarPages = new Set(["chat", "settings"]);
 export function WorkspaceLayout() {
   const location = useLocation();
   const page = (location.pathname.split("/")[1] || "chat").toLowerCase();
-  const isBuildSpace =
-    location.pathname === "/spaces/build" ||
-    location.pathname.startsWith("/spaces/build/");
+  // Spaces that draw their own header row, as chat does.
+  const fullSpace = ["build", "research", "office"].find(
+    (id) =>
+      location.pathname === `/spaces/${id}` ||
+      location.pathname.startsWith(`/spaces/${id}/`),
+  );
   const hasSidebar = sidebarPages.has(page);
   return (
     <SidebarProvider
       layout="rail"
-      data-page={isBuildSpace ? "build" : page}
+      data-page={fullSpace ?? page}
       open={hasSidebar}
       onOpenChange={() => {}}
       style={
@@ -459,9 +463,8 @@ function WorkspaceShell() {
             ref={setActionsSlot}
             className="page-actions ml-auto flex min-w-0 items-center"
           />
-          {/* Every page shares these controls; a page may add its own after. */}
+          {/* A page may add its own controls here. */}
           <div className="workspace-toolbar-actions flex items-center">
-            {!isSettings && !isChat && <WorkspaceControls />}
             <div ref={setControlsSlot} className="contents" />
           </div>
         </header>
