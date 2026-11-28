@@ -50,6 +50,7 @@
         "pages": [
           "features/spaces",
           "features/research",
+          "features/office",
           "features/music"
         ]
       },

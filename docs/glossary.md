@@ -24,6 +24,10 @@ In the `music` Space, one voice: a key, a meter, a tempo, a line of notes with l
 **Fit flag** (planned):
 A mark the `music` checker puts on a syllable whose tone or stress fights its note. It does not block a save; the operator decides.
 
+**Page**:
+In the `office` Space, one document: a title, properties and blocks, in the Team or Private section of the page tree, optionally under a parent page, written by the operator or by a bot; see [Office](features/office.md).
+_Avoid_: Doc, note, file
+
 **Team**:
 The peer Bots in the workspace: Dino (`main`) as the Primary Bot and any bots created by the operator or other bots. A new install starts with Dino alone.
 _Avoid_: Herd, crew, subordinate

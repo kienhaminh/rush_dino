@@ -43,6 +43,13 @@ const RESEARCH_SKILLS: &[(&str, &str)] = &[(
     "research-workflow",
     include_str!("../../../spaces/research/skills/research-workflow/SKILL.md"),
 )];
+const OFFICE_SPACE_TOML: &str = include_str!("../../../spaces/office/space.toml");
+const OFFICE_MIGRATION_001: &str =
+    include_str!("../../../spaces/office/migrations/001_office_pages.sql");
+const OFFICE_MIGRATION_002: &str =
+    include_str!("../../../spaces/office/migrations/002_office_page_authors.sql");
+const OFFICE_WRITER_SKILL: &str =
+    include_str!("../../../spaces/office/skills/office-writer/SKILL.md");
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct BundledSpaceSpec {
@@ -64,6 +71,13 @@ const BUNDLED_SPACE_CATALOG: &[BundledSpaceSpec] = &[
         version: "0.1.0",
         description: "Experiment projects, one branch per experiment, and the runs, metrics and papers the team records.",
         source: "builtin:research",
+    },
+    BundledSpaceSpec {
+        id: "office",
+        version: "0.2.0",
+        description:
+            "Pages in a tree, a block editor with to-dos and inline tables, and Dino beside every page.",
+        source: "builtin:office",
     },
 ];
 
@@ -89,6 +103,36 @@ fn write_research_package(dir: &Path) -> Result<()> {
     let manifest_path = dir.join(MANIFEST_FILE);
     if fs::read_to_string(&manifest_path).ok().as_deref() != Some(RESEARCH_SPACE_TOML) {
         fs::write(&manifest_path, RESEARCH_SPACE_TOML)?;
+    }
+    Ok(())
+}
+
+/// The files of the bundled `office` package, as (path inside the package, contents).
+const OFFICE_PACKAGE_FILES: &[(&str, &str)] = &[
+    (MANIFEST_FILE, OFFICE_SPACE_TOML),
+    ("migrations/001_office_pages.sql", OFFICE_MIGRATION_001),
+    (
+        "migrations/002_office_page_authors.sql",
+        OFFICE_MIGRATION_002,
+    ),
+    ("skills/office-writer/SKILL.md", OFFICE_WRITER_SKILL),
+];
+
+/// Writes the bundled `office` files into `dir`. Existing migrations are never rewritten, so
+/// their recorded checksums stay intact; the manifest and skill are refreshed.
+fn write_office_package(dir: &Path) -> Result<()> {
+    for (rel, contents) in OFFICE_PACKAGE_FILES {
+        let path = dir.join(rel);
+        if rel.starts_with("migrations/") && path.exists() {
+            continue;
+        }
+        if fs::read_to_string(&path).ok().as_deref() == Some(*contents) {
+            continue;
+        }
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(&path, contents)?;
     }
     Ok(())
 }
@@ -459,6 +503,12 @@ pub fn sync_bundled_space_packages(spaces_dir: &Path) -> Result<()> {
         }
     }
 
+    let office_dir = spaces_dir.join("office");
+    if fs::symlink_metadata(&office_dir)
+        .is_ok_and(|meta| meta.is_dir() && !meta.file_type().is_symlink())
+    {
+        write_office_package(&office_dir)?;
+    }
     let build_dir = spaces_dir.join("build");
     if !build_dir.exists() {
         return Ok(());
@@ -577,6 +627,9 @@ pub async fn install_package_from_source(
         )?;
     } else if source == "builtin:research" {
         write_research_package(&staged_pkg)?;
+    } else if source == "builtin:office" {
+        fs::create_dir_all(&staged_pkg)?;
+        write_office_package(&staged_pkg)?;
     } else if is_remote_git_url(source) {
         let output = Command::new("git")
             .env("GIT_TERMINAL_PROMPT", "0")

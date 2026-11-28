@@ -6,7 +6,7 @@ import {
   useState,
 } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Boxes, Code2, Package, type LucideIcon } from "lucide-react";
+import { Boxes, Code2, FileText, Package, type LucideIcon } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -37,6 +37,7 @@ function displaySpaceName(id: string): string {
 /** The tile art: the Space's screen icon when it names one we know. */
 function spaceIcon(id: string, screenIcon?: string): LucideIcon {
   if (screenIcon === "code" || id === "build" || id === "coding") return Code2;
+  if (screenIcon === "file" || id === "office") return FileText;
   return Boxes;
 }
 

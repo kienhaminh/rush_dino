@@ -128,11 +128,12 @@
     display: none;
   }
 }
-/* Chat and the Build and Research Spaces draw their own header row. */
+/* Chat and the Build, Research and Office Spaces draw their own header row. */
 @media (min-width: 1024px) {
   [data-layout="rail"][data-page="chat"] .quiet-header,
   [data-layout="rail"][data-page="build"] .quiet-header,
-  [data-layout="rail"][data-page="research"] .quiet-header {
+  [data-layout="rail"][data-page="research"] .quiet-header,
+  [data-layout="rail"][data-page="office"] .quiet-header {
     display: none;
   }
 }

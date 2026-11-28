@@ -7,7 +7,8 @@ afterAll(() => GlobalRegistrator.unregister());
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { MemoryRouter } = await import("react-router-dom");
-const { MarkdownContent } = await import("./MarkdownContent");
+const { MarkdownContent, MarkdownLinkProvider } =
+  await import("./MarkdownContent");
 
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -127,4 +128,45 @@ test("renders a fenced block with its language and copy button, and no images", 
   expect(host.querySelector(".md-image-alt")?.textContent).toBe("Chart");
   expect(host.querySelector("code.md-inline-code")?.textContent).toBe("inline");
   await unmount();
+});
+
+test("a screen's link handler takes over the in-app links it handles", async () => {
+  const handled: string[] = [];
+  const host = document.body.appendChild(document.createElement("div"));
+  const view = createRoot(host);
+  await act(async () =>
+    view.render(
+      <MemoryRouter>
+        <MarkdownLinkProvider
+          value={(href) => {
+            handled.push(href);
+            return href.startsWith("/spaces/office/");
+          }}
+        >
+          <MarkdownContent content="[Report](/spaces/office/p1) [Board](/board) [Web](https://example.com)" />
+        </MarkdownLinkProvider>
+      </MemoryRouter>,
+    ),
+  );
+  const click = (text: string, shiftKey = false) => {
+    const link = [...host.querySelectorAll("a")].find(
+      (a) => a.textContent === text,
+    )!;
+    const event = new MouseEvent("click", {
+      bubbles: true,
+      cancelable: true,
+      shiftKey,
+    });
+    link.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  // A shift-click keeps its browser meaning.
+  expect(click("Report", true)).toBe(false);
+  expect(click("Report")).toBe(true);
+  expect(click("Board")).toBe(false);
+  click("Web");
+  // External links never reach the handler.
+  expect(handled).toEqual(["/spaces/office/p1", "/board"]);
+  await act(async () => view.unmount());
+  host.remove();
 });

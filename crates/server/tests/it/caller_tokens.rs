@@ -501,6 +501,10 @@ const AGENT_ROUTES: &[&str] = &[
     "GET /api/spaces/build/sessions/:id",
     "PATCH /api/spaces/build/sessions/:id",
     "GET /api/spaces/build/sessions/:id/disk",
+    "GET /api/spaces/office/pages",
+    "POST /api/spaces/office/pages",
+    "GET /api/spaces/office/pages/:id",
+    "PATCH /api/spaces/office/pages/:id",
 ];
 
 /// The routes only Main's own caller token may call besides the operator (ADR 0064): read-only

@@ -118,7 +118,7 @@ export function WorkspaceLayout() {
   const location = useLocation();
   const page = (location.pathname.split("/")[1] || "chat").toLowerCase();
   // Spaces that draw their own header row, as chat does.
-  const fullSpace = ["build", "research"].find(
+  const fullSpace = ["build", "research", "office"].find(
     (id) =>
       location.pathname === `/spaces/${id}` ||
       location.pathname.startsWith(`/spaces/${id}/`),

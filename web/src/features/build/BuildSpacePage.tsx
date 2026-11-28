@@ -31,6 +31,9 @@ import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { agentKeys, agentsApi, type Agent } from "@/features/agents/api";
 import type { InputRequest } from "@/features/chat/api";
 import { watchConversationChanges } from "@/features/chat/conversationEvents";
+import { MarkdownLinkProvider } from "@/features/chat/MarkdownContent";
+import { OfficePagePanel } from "@/features/office/OfficePagePanel";
+import { useOfficePagePanel } from "@/features/office/useOfficePagePanel";
 import { spaceKeys, spacesApi, type SpaceView } from "@/features/spaces/api";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { ApiError } from "@/lib/http";
@@ -261,6 +264,9 @@ function BuildWorkspace({
   );
 
   const activeSessionId = sessionId ?? filteredSessions[0]?.id;
+  // An Office page linked in the feed opens in the inspector's place, for
+  // the session it was opened in.
+  const officePage = useOfficePagePanel(activeSessionId);
 
   const sessionDetailQuery = useQuery({
     queryKey: buildKeys.session(activeSessionId ?? ""),
@@ -618,18 +624,36 @@ function BuildWorkspace({
               </nav>
             </SheetContent>
           </Sheet>
-          <Sheet open={inspectorOpen} onOpenChange={setInspectorOpen}>
+          <Sheet
+            open={inspectorOpen}
+            onOpenChange={(open) => {
+              setInspectorOpen(open);
+              if (!open) officePage.close();
+            }}
+          >
             <SheetContent side="right" showCloseButton={false} size="sm">
-              <SheetHeading
-                title="Side panel"
-                onClose={() => setInspectorOpen(false)}
-              />
-              <aside
-                aria-label="Side panel"
-                className="flex min-h-0 flex-1 flex-col"
-              >
-                {panel(false)}
-              </aside>
+              {officePage.pageId ? (
+                <>
+                  <SheetTitle className="sr-only">Office page</SheetTitle>
+                  <OfficePagePanel
+                    pageId={officePage.pageId}
+                    onClose={officePage.close}
+                  />
+                </>
+              ) : (
+                <>
+                  <SheetHeading
+                    title="Side panel"
+                    onClose={() => setInspectorOpen(false)}
+                  />
+                  <aside
+                    aria-label="Side panel"
+                    className="flex min-h-0 flex-1 flex-col"
+                  >
+                    {panel(false)}
+                  </aside>
+                </>
+              )}
             </SheetContent>
           </Sheet>
         </>
@@ -768,16 +792,27 @@ function BuildWorkspace({
                     />
                   </MessageScrollerItem>
                 ) : (
-                  <BuildMissionFeed
-                    timeline={timeline}
-                    agentsById={agentsById}
-                    pendingRequests={pendingRequests}
-                    conversationKey={buildKeys.conversation(
-                      activeConversationId ?? "",
-                    )}
-                    working={isRunActive}
-                    sessionTitle={activeSession.title}
-                  />
+                  <MarkdownLinkProvider
+                    value={(href) => {
+                      const opened = officePage.openLink(href);
+                      if (opened) {
+                        if (compact) setInspectorOpen(true);
+                        else sidePanel.setOpen(true);
+                      }
+                      return opened;
+                    }}
+                  >
+                    <BuildMissionFeed
+                      timeline={timeline}
+                      agentsById={agentsById}
+                      pendingRequests={pendingRequests}
+                      conversationKey={buildKeys.conversation(
+                        activeConversationId ?? "",
+                      )}
+                      working={isRunActive}
+                      sessionTitle={activeSession.title}
+                    />
+                  </MarkdownLinkProvider>
                 )}
               </MessageScrollerContent>
             </MessageScrollerViewport>
@@ -818,7 +853,14 @@ function BuildWorkspace({
         </div>
       </section>
 
-      {compact || !sidePanel.open ? null : (
+      {compact || !sidePanel.open ? null : officePage.pageId ? (
+        <div className="flex min-h-0 flex-col border-l border-hair">
+          <OfficePagePanel
+            pageId={officePage.pageId}
+            onClose={officePage.close}
+          />
+        </div>
+      ) : (
         <aside
           aria-label="Side panel"
           className="flex min-h-0 flex-col border-l border-hair"
