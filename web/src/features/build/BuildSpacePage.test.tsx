@@ -1299,3 +1299,167 @@ test("BuildSpacePage sidebar: tree, pins, search and a new thread in the open pr
     globalThis.fetch = originalFetch;
   }
 });
+
+test("BuildSpacePage sidebar: Latest lists every session newest first, with Pinned and Search", async () => {
+  const originalFetch = globalThis.fetch;
+  const project = (id: string, name: string, pinnedAt?: string) => ({
+    id,
+    name,
+    path: `/tmp/${id}`,
+    defaultBranch: "main",
+    sessionCount: 1,
+    pinnedAt,
+    createdAt: "2026-11-26T00:00:00Z",
+    updatedAt: "2026-11-26T00:00:00Z",
+  });
+  const session = (
+    id: string,
+    title: string,
+    repoId: string,
+    status: string,
+    updatedAt: string,
+  ) => ({
+    id,
+    title,
+    repoId,
+    repoPath: `/tmp/${repoId}`,
+    baseBranch: "main",
+    branchName: null,
+    conversationId: `build-${id}`,
+    missionId: `mission-${id}`,
+    status,
+    summary: "",
+    taskCounts: {
+      total: 0,
+      backlog: 0,
+      inProgress: 0,
+      review: 0,
+      blocked: 0,
+      done: 0,
+    },
+    createdAt: "2026-11-26T00:00:00Z",
+    updatedAt,
+  });
+  const sessions = [
+    session("sess-1", "Old work", "repo-1", "building", "2026-11-26T01:00:00Z"),
+    session("sess-2", "Docs pass", "repo-2", "done", "2026-11-28T01:00:00Z"),
+    session("sess-3", "Mid fix", "repo-1", "done", "2026-11-27T01:00:00Z"),
+  ];
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url === "/api/spaces") {
+      return Response.json([
+        {
+          id: "build",
+          description: "Build Space",
+          installed: true,
+          enabled: true,
+          screens: [],
+          error: null,
+        },
+      ]);
+    }
+    if (url === "/api/spaces/build/repos")
+      return Response.json({
+        items: [
+          project("repo-1", "One", "2026-11-27T00:00:00Z"),
+          project("repo-2", "Two"),
+        ],
+      });
+    if (url === "/api/spaces/build/sessions")
+      return Response.json({ items: sessions });
+    if (url === "/api/spaces/build/sessions/sess-1")
+      return Response.json({
+        session: sessions[0],
+        tasks: [],
+        teamMessages: [],
+      });
+    if (url === "/api/agents") return Response.json({ items: [] });
+    if (url.startsWith("/api/conversations/")) {
+      return Response.json({
+        kind: "snapshot",
+        cursor: "1",
+        messages: [],
+        olderCursor: null,
+        state: { activeRun: null, pendingInputRequests: [] },
+      });
+    }
+    return Response.json({});
+  }) as typeof fetch;
+
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: 0 } },
+  });
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const modeButton = (name: string) =>
+    Array.from(host.querySelectorAll<HTMLButtonElement>("button")).find(
+      (btn) => btn.textContent?.trim() === name,
+    );
+  const latestRows = () =>
+    Array.from(host.querySelectorAll('ul[aria-label="Latest sessions"] li'));
+  try {
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <MemoryRouter initialEntries={["/spaces/build/sess-1"]}>
+            <Routes>
+              <Route
+                path="/spaces/build/:sessionId"
+                element={<BuildSpacePage />}
+              />
+            </Routes>
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+    });
+    await waitForText(host, "Old work");
+
+    // The tree is the default mode.
+    expect(host.querySelector('section[aria-label="Projects"]')).not.toBeNull();
+    expect(latestRows()).toHaveLength(0);
+
+    await act(async () => modeButton("Latest")!.click());
+    await flushUi();
+    expect(host.querySelector('section[aria-label="Projects"]')).toBeNull();
+    expect(host.textContent).toContain("Latest Sessions");
+    // Newest first across projects, each with its project name.
+    expect(latestRows().map((row) => row.textContent)).toEqual([
+      expect.stringContaining("Docs pass"),
+      expect.stringContaining("Mid fix"),
+      expect.stringContaining("Old work"),
+    ]);
+    expect(latestRows()[0].textContent).toContain("Two");
+    expect(latestRows()[2].textContent).toContain("One");
+    expect(
+      host.querySelector('section[aria-label="Pinned"]')?.textContent,
+    ).toContain("One");
+
+    // Search in Latest keeps sessions whose title or project name matches.
+    const searchBtn = Array.from(host.querySelectorAll("button")).find(
+      (btn) => btn.textContent === "Search",
+    )!;
+    await act(async () => searchBtn.click());
+    const search = host.querySelector<HTMLInputElement>(
+      'input[aria-label="Search projects and threads"]',
+    )!;
+    await act(async () => setFormValue(search, "two"));
+    expect(latestRows().map((row) => row.textContent)).toEqual([
+      expect.stringContaining("Docs pass"),
+    ]);
+    await act(async () => setFormValue(search, "fix"));
+    expect(latestRows().map((row) => row.textContent)).toEqual([
+      expect.stringContaining("Mid fix"),
+    ]);
+    await act(async () => setFormValue(search, ""));
+
+    await act(async () => modeButton("Projects")!.click());
+    await flushUi();
+    expect(host.querySelector('section[aria-label="Projects"]')).not.toBeNull();
+    expect(latestRows()).toHaveLength(0);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    globalThis.fetch = originalFetch;
+  }
+});
