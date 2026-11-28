@@ -11,34 +11,35 @@ Agents execute RushDino backend operations directly through typed in-process too
 
 ### In-process agent tools
 
-- **No CLI-over-HTTP loop for agents.** Agents never receive caller tokens or server addresses in `bash` and never drive RushDino over localhost HTTP. All agent backend operations run inside the backend through domain-grouped tools reading the task-local `ToolExecutionContext`.
-- **Six compact domain tools** sit beside the core file, shell, web, skill, user, and messaging tools:
+- **No CLI-over-HTTP loop for agents.** Agents never receive caller tokens or server addresses in `bash` and never drive RushDino over localhost HTTP. All agent backend operations run inside the backend through typed in-process tools reading the task-local `ToolExecutionContext`.
+- **Six core domain and discovery tools** sit beside the core file, shell, web, skill, user, and messaging tools for Main and teammates:
   - `team_tasks`: list, get, create, update, delete, and dispatch shared `/board` Kanban tasks (`bot_tasks`) and read-only bot roster entries (`list_agents`, `get_agent`). `created_by` and inbox dispatch provenance derive strictly from `ToolExecutionContext`.
   - `memory`: read-only recall across long-term Memory/Observations (`search_memory`), conversation history (`search_history`, `read_history`, `get_history`), and the caller's durable inbox (`inbox`).
   - `background_process`: start, list, check status, read logs, wait on, and stop server-owned background processes under the exact same `Guard` risk check, workspace, and OS fence as `bash`.
   - `generate_image`: generate one PNG under `documents/images` using the configured local CLI or Gemini image backends.
-  - `space`: inspect installed Spaces and read/write enabled Build, Research, Office, and Design data (`list`, `get`, `update`, etc.) respecting each Space's enabled switch and bot authorship rules.
   - `capabilities`: discover installed local CLIs (`codex`, `claude`, `agy`, `opencode`, `gh`, `git`, `ffmpeg`) and active provider transport layers before delegation.
+  - `list_spaces`: inspect installed Spaces and see which ones are currently enabled.
+- **Dynamic per-Space tools.** Each built-in Space registers its own dedicated tool (`build_space`, `research_space`, `office_space`, `design_space`) into `ToolRegistry` under source `space:<id>:ops` ONLY while that Space is enabled, and unregisters it immediately when disabled or uninstalled. Each tool exposes a focused domain schema (no mega-schema, no disabled-Space schemas exposed in model context, and no operator-only fields such as `trashed` exposed in the bot `office_space` schema) while enforcing Space-enabled checks and bot authorship rules (`Writer::Bot` from `ToolExecutionContext`).
 - **Authority comes from context.** Actor identity, conversation, run, mission confinement, oversight, and read-only scope come exclusively from `ToolExecutionContext`, never from model arguments or shell env tokens.
 - **Operator-only administration.** Creating/editing/deleting bots (`bots`), installing/removing skills, editing `config.toml`, managing credentials, starting/aborting runs over HTTP, and reading runtime metrics/logs/traces stay strictly **Operator-only** (Web UI or Operator HMAC CLI).
 
-Why: going through `bash -> rushdino CLI -> HTTP localhost -> backend` forced shell subprocess hops, per-shell bearer tokens, and redundant HTTP ACL checks on top of operations that already run inside the backend process. Grouping backend operations into six typed in-process tools keeps the schema count small while grounding every permission and attribution check directly in Rust's task-local execution context.
+Why: keeping core backend operations in six compact tools and registering per-Space tools dynamically only when each Space is enabled keeps model context lean, avoids exposing disabled-Space or operator-only parameters, and grounds every permission and attribution check directly in Rust's task-local execution context without subprocess/HTTP indirection.
 
 ### Harness
 
-- **Main's tools are fixed:** `bash`, `read`, `write`, `edit`, `glob`, `grep`, `web_search`, `web_fetch`, `request_user_input`, `send_user`, `skill_search`, `skill_load`, `message_agent`, `message`, `team_tasks`, `memory`, `background_process`, `generate_image`, `space`, and `capabilities`, plus the operator's MCP tools. The desktop Main chat has no `message`; it speaks through `send_user`.
-- **Teammates hold only the basic tools they were given,** with `bash`, `read`, `skill_search`, `skill_load`, `message_agent`, `team_tasks`, `memory`, `background_process`, `generate_image`, `space`, and `capabilities` always, and an operator MCP tool stays only when named. Other tool names in a definition are dropped. Background sessions hold `bash` and `read`.
+- **Main's tools are fixed:** `bash`, `read`, `write`, `edit`, `glob`, `grep`, `web_search`, `web_fetch`, `request_user_input`, `send_user`, `skill_search`, `skill_load`, `message_agent`, `message`, `team_tasks`, `memory`, `background_process`, `generate_image`, `capabilities`, and `list_spaces`, plus the operator's MCP tools and any enabled Space's dynamic tools (`build_space`, `research_space`, `office_space`, `design_space`, and Space query functions). The desktop Main chat has no `message`; it speaks through `send_user`.
+- **Teammates hold only the basic tools they were given,** with `bash`, `read`, `skill_search`, `skill_load`, `message_agent`, `team_tasks`, `memory`, `background_process`, `generate_image`, `capabilities`, and `list_spaces` always, plus any enabled Space's dynamic tools (`space:*`), and an operator MCP tool stays only when named. Other tool names in a definition are dropped. Background sessions hold `bash` and `read`.
 - **The loop ends when the model returns no tool calls.** No `final_answer` or `finish` call is required. Text produced alongside tool calls stays internal; plain text is the reply only when no presentation tool succeeded in the turn.
 - **The iteration limit bounds executed tool rounds.** After the last round the model may read its results and finish. A further tool request fails the run; no forced summary turns exhaustion into success, and a safety stop is not a successful answer. Messages already delivered stay visible. On operator chats with `agent.auto_recovery` enabled, the server follows up by waking Main in a separate bounded recovery turn rather than leaving only a raw error banner.
 - **A response cut off by the output limit continues in the same run, a bounded number of times.** No tool in a cut-off batch executes; the model regenerates the calls, and a regenerated call identical to one already made is refused instead of risking a repeated effect or a resent message.
 
-Why: keeping domain operations grouped into a compact, fixed set of in-process tools keeps per-turn context lean while eliminating subprocess/HTTP indirection and bearer-token exposure inside `bash`.
+Why: keeping domain operations grouped into compact core tools and dynamically registered enabled-Space tools keeps per-turn context lean while eliminating subprocess/HTTP indirection and bearer-token exposure inside `bash`.
 
 ### Domain functions
 
 - **Every rule is a domain function:** validation, authorization by caller, cross-entity checks, transitions, receipts and SQL.
 - **Tools, HTTP routes and the CLI are adapters.** An adapter parses its input, resolves the execution context or operator identity, calls one domain function and formats the result. It holds no rule.
-- **An adapter never calls another adapter.** A route does not run a tool, and an agent tool executes domain functions directly inside the backend without going over localhost HTTP.
+- **An adapter never calls another adapter.** A route does not run a tool, and a server tool adapter calls domain modules directly inside the backend without going over localhost HTTP or importing from `routes::*`.
 - **The caller is a domain input.** HTTP routes run unconditionally as the operator (authenticated by browser session or HMAC signature); agent tools build the caller from `ToolExecutionContext` so every agent sees and acts only within its own scope.
 
 Why: sharing domain functions across tools and operator HTTP/CLI adapters keeps validation and scoping uniform without routing agent tool calls back through HTTP.
@@ -89,18 +90,24 @@ Why: a coding agent that cannot keep a dev server or watcher running cannot try 
 
 | Path | Holds |
 | --- | --- |
-| `crates/agent/src/tool_registry.rs` | Which tools a run holds |
-| `crates/agent/src/tools` | The tools |
+| `crates/agent/src/tool_registry.rs` | Which tools a run holds, including `enabled_space_tools()` for `space:*` |
+| `crates/agent/src/tools` | Core built-in tools (`crates/agent/src/tools/{team_tasks,memory,background_process,generate_image}.rs`, file, shell, web, skill, user, and messaging tools) |
+| `crates/server/src/agent_tools/` | Server-owned in-process tool adapters (`capabilities`, `list_spaces`, and per-Space `build_space`, `research_space`, `office_space`, `design_space` registered under `space:<id>:ops`) |
+| `crates/server/src/capabilities_service.rs` | Shared capabilities domain report for `GET /api/system/capabilities` and the `capabilities` tool |
+| `crates/server/src/build_space_domain.rs` | Build Space domain queries and session updates |
+| `crates/server/src/research_space_domain.rs` | Research Space domain queries, experiment updates, runs, and papers |
+| `crates/server/src/design_space_domain.rs` | Design Space domain file and frame queries |
+| `crates/server/src/office_pages.rs` | Office Space page rules, Trash/restore, and bot write validation |
 | `crates/common/src/commands/catalog.json` | The command catalog |
 | `crates/common/src/commands/contract.rs` | The command contract |
 | `crates/server/src/commands` | Command execution on the server |
 | `crates/cli/src/commands` | The CLI commands |
-| `crates/cli/src/commands/inspect.rs` | `rushdino inspect [--list | <alias|/api/...>]` read-only endpoint inspection |
+| `crates/cli/src/commands/inspect.rs` | `rushdino inspect` (`--list`, `<alias>`, or `/api/...`) read-only endpoint inspection |
 | `crates/agent/src/file_edit_ops.rs` | Exact edits and diffs |
 | `crates/agent/src/file_state.rs` | What a session has read |
 | `crates/agent/src/command_output.rs` | Clipping of long output |
 | `crates/agent/src/background_processes.rs` | Background processes |
 | `crates/agent/src/images.rs` | Image generation |
 | `crates/server/src/local_cli.rs` | Local CLI binary probe (`codex`, `claude`, `agy`, `opencode`, `gh`, `git`, `ffmpeg`) |
-| `crates/server/src/routes/capabilities.rs` | `GET /api/system/capabilities` endpoint |
+| `crates/server/src/routes/capabilities.rs` | `GET /api/system/capabilities` HTTP adapter |
 | `crates/cli/src/commands/capabilities.rs` | `rushdino capabilities [--json]` command |

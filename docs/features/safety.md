@@ -26,7 +26,7 @@ Why: the operator picks the tradeoff between interactive approval, independent r
 
 ### Command review
 
-- **Scope.** Every `bash` command and every command an agent starts as a background process is judged. In-process backend tools (`read`, `write`, `edit`, `glob`, `grep`, `team_tasks`, `memory`, `space`, `capabilities`, `generate_image`) enforce their own domain and path rules inside Rust without shell access.
+- **Scope.** Every `bash` command and every command an agent starts as a background process is judged. In-process backend tools (`read`, `write`, `edit`, `glob`, `grep`, `team_tasks`, `memory`, `capabilities`, `list_spaces`, enabled per-Space tools such as `build_space`, `research_space`, `office_space`, and `design_space`, and `generate_image`) enforce their own domain and path rules inside Rust without shell access.
 - **Plainly read-only commands run at once.** A short list of read-only programs (`ls`, `pwd`, `cat`, `git status`, etc.), invoked directly with no redirect, substitution, pipeline into interpreters, or environment prefix, is not judged and nobody waits. Where no fence applies, the unjudged list shrinks to programs that read no file contents; the rest wait for the user, because nothing else stops them reading the runtime's credentials.
 - **Jev is off by default.** `agent.jev` gates the optional Jev calls in the harness: shell risk rating, memory ranking, tool-call evaluation and the Jev-backed steps of pins and Dreaming. Off, they stay disabled even when a key is saved.
 - **With Jev on,** it rates each remaining command under Standard: could it lose hard-to-recover data, expose secrets, run hidden or downloaded code, or change the machine outside the working directory. A risky rating waits for the user; a low one runs unasked. Jev's verdict decides while it answers.
@@ -77,16 +77,16 @@ Why: an operator may come back after the server has restarted. Saving the suspen
 
 Why: optional daily and weekly USD spend caps (`limits.daily_budget_usd`, `limits.weekly_budget_usd`, with `limits.allow_over_budget` as an explicit override) give the operator predictable cost bounds without hard-coded pre-call reservations that trip on worst-case estimates or an install-wide kill switch, while per-run cancellation, auto-pause, wall-time deadlines, and output limits bound individual runs.
 
-### Operator-only HTTP and no caller tokens
+### Operator-only HTTP
 
-- **No caller tokens in agent shells.** Agent `bash` commands and background processes never receive bearer caller tokens or server addresses (`RUSHDINO_CALLER_TOKEN`, `RUSHDINO_HOST`, `RUSHDINO_PORT`). All agent interactions with RushDino backend state use typed in-process tools backed by Rust task-local `ToolExecutionContext`.
-- **Operator authentication on every HTTP route.** Every route on the API listener (except `/healthz`) requires either a valid Operator HMAC signature or an authenticated Web UI browser session. There is no off switch, and no agent HTTP tier exists (`Access::Agent` / `Access::Main` are removed). Any request carrying a caller token or lacking valid operator credentials fails with `401 Unauthorized`.
+- **In-process tools only; no HTTP credentials in agent shells.** Agent `bash` commands and background processes receive no backend auth tokens or server addresses. All agent interactions with RushDino backend state use typed in-process tools backed by Rust task-local `ToolExecutionContext`.
+- **Operator authentication on every HTTP route.** Every route on the API listener (except `/healthz`) requires either a valid Operator HMAC signature or an authenticated Web UI browser session. There is no off switch; any request lacking valid operator credentials fails with `401 Unauthorized`.
 - **Admin mutations stay Operator-only.** Creating/updating/deleting bots, installing/removing skills, editing `config.toml`, managing credentials, and starting/aborting HTTP runs can only be performed by the operator via the Web UI or Operator terminal CLI.
 - **The macOS app's secret stays in the server.** The server removes it from its own environment before starting anything, so no agent shell inherits it.
 - **Browser sessions are explicit credentials, not cookies.** The web listener admits API requests only with a session credential, on top of its origin checks. Only a single-use, short-lived launch token from `rushdino open` starts a session; cross-site launch links are refused.
 - **Replay protection is bounded and signature-first.** Only a verified signature consumes a nonce, and a full nonce cache refuses new signed requests instead of dropping live protection.
 
-Why: eliminating caller tokens and agent HTTP routes removes an entire class of token-leak, header-spoofing, and privilege-escalation risks while keeping every HTTP endpoint uniformly gated behind operator credentials.
+Why: keeping all agent backend operations in-process and gating every HTTP endpoint uniformly behind operator credentials avoids shell token exposure, header spoofing, and duplicate HTTP ACL checks.
 
 ## Code
 

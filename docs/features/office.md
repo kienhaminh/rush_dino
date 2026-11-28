@@ -18,7 +18,7 @@ It follows every rule of [Spaces](spaces.md): it installs from `/spaces` like Bu
 - **Blocks** are plain text, one of: `paragraph`, `heading`, `todo` (with a done tick), `callout`, and `table`. A table block is an inline database: a name, up to 12 text columns, up to 200 rows, and a view, `table` or `board`. The board groups rows into columns by the value of one column (`groupBy`, by default the second one); a row with no value goes to **No value**. A page holds at most 2,000 blocks and its blocks at most 1 MB of JSON; text is shown as text, never as HTML.
 - **Trash.** Deleting a page moves it to **Trash**; its child pages go with it and leave the tree. Restoring a page brings it back with its children, at the top of its section when its parent is still in Trash. Only a page in Trash (itself or through a parent) can be deleted for good, which also deletes its children. Nothing is emptied on a timer.
 - **A page records who wrote it.** `createdBy` is the bot id of the bot that created it, or empty for the operator. A bot's page shows "Written by" and the bot's name under its title.
-- **Bots write their own pages.** A bot (Main or a peer bot, through `rushdino office` with its own caller token) creates pages in **Team**, at the top or under a Team page not in Trash, never in Private. It changes the title, properties and blocks of a page it created, while that page is not in Trash, and nothing else: not another bot's page, not the operator's, not Trash, not delete. The operator edits, trashes and deletes every page, a bot's included. There is no cap on how many pages a bot writes.
+- **Bots write their own pages.** A bot (Main or a peer bot, in-process via `office_space` using `ToolExecutionContext`) creates pages in **Team**, at the top or under a Team page not in Trash, never in Private. It changes the title, properties and blocks of a page it created, while that page is not in Trash, and nothing else: not another bot's page, not the operator's, not Trash, not delete (and `trashed` is omitted from the bot `office_space` schema). The operator edits, trashes and deletes every page, a bot's included. There is no cap on how many pages a bot writes.
 - **Bots write Markdown.** A bot sends its page body as `markdown`, which the server turns into blocks: `#` lines into headings, `- [ ]` and `- [x]` lines (or `* [ ]`) into to-dos, `>` lines into callouts, a pipe table (header row and `---` row) into a table block, widened to its longest row so no cell is dropped, a fenced code block into one text block, kept whole, and every other paragraph (lines up to a blank line) into a text block, as written. Writing `markdown` replaces the page's blocks; the block limits apply to the result, and conversion stops one block past the page limit.
 - **A link to a page** is `/spaces/office/<id>`; `rushdino office` prints it, and a bot links a page in a message as `[Title](/spaces/office/<id>)`.
 
@@ -61,14 +61,14 @@ Two, because each costs every chat turn ([query functions](spaces.md#query-funct
 
 ### Routes
 
-All refuse with `409 space_disabled` while Office is off.
+All routes are Operator-only and refuse with `409 space_disabled` while Office is off; bots read and write pages in-process via `office_space` under the bot rules above.
 
 | Route | Auth | Does |
 | --- | --- | --- |
-| `GET /api/spaces/office/pages` | `Agent` | Every page (without blocks), Trash included, flagged `trashed` |
-| `POST /api/spaces/office/pages` | `Agent` | Create a page from `title`, `section` or `parentId`, and optional `markdown`; a bot's page goes by the bot rules above |
-| `GET /api/spaces/office/pages/:id` | `Agent` | One page with properties and blocks |
-| `PATCH /api/spaces/office/pages/:id` | `Agent` | Change `title`, `properties`, `blocks` or `markdown` (not both), or `trashed` (trash or restore); only the fields sent change; a bot changes only its own page and never `trashed` |
+| `GET /api/spaces/office/pages` | Operator | Every page (without blocks), Trash included, flagged `trashed` |
+| `POST /api/spaces/office/pages` | Operator | Create a page from `title`, `section` or `parentId`, and optional `markdown` |
+| `GET /api/spaces/office/pages/:id` | Operator | One page with properties and blocks |
+| `PATCH /api/spaces/office/pages/:id` | Operator | Change `title`, `properties`, `blocks` or `markdown` (not both), or `trashed` (trash or restore); only the fields sent change |
 | `DELETE /api/spaces/office/pages/:id` | Operator | Delete a page in Trash for good |
 | `POST /api/spaces/office/pages/:id/messages` | Operator | Ask Main about the page, or steer its running turn |
 
@@ -80,6 +80,7 @@ All refuse with `409 space_disabled` while Office is off.
 | `crates/space/src/package.rs` | The bundled `builtin:office` catalog entry and installer |
 | `crates/server/src/office_pages.rs` | The page rules: validation, trash and restore, bot writes, storage |
 | `crates/server/src/office_markdown.rs` | A bot's Markdown body turned into blocks |
-| `crates/cli/src/commands/office.rs` | `rushdino office` |
+| `crates/server/src/agent_tools/` | The in-process `office_space` tool adapter (`space:office:ops`) |
+| `crates/cli/src/commands/office.rs` | `rushdino office` (Operator CLI) |
 | `crates/server/src/routes/office_space.rs` | `/api/spaces/office/*` routes and asking Main |
 | `web/src/features/office/` | The `/spaces/office` screen: page tree, editor, Dino panel; the page panel and the page-link handler Spaces share |

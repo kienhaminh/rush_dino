@@ -32,7 +32,7 @@ Why: the experiment's command is code from the project folder; it runs only insi
 - **The primary metric.** Each project names one metric as primary (default `success`, a percentage). An experiment's metrics are those of its latest run that has any. Each metric tile shows its delta against the parent experiment's metrics. The chart plots the primary-metric series of the experiment's latest run, and the comparison shows every experiment in the project with a value for the primary metric, highest first.
 - **Bots record papers.** A paper belongs to a project and optionally to one experiment, with a title, a source line (such as `arXiv 2026`), an optional `https://` or `http://` link and an optional supporting quote. The Literature tab lists the project's papers; the inspector's Evidence lists the experiment's. Finding papers is the bots' work with their own tools.
 - **Compute** lists the project's runs that are `queued` or `running`; the tab shows their count live.
-- **Writes go through the API, not query functions.** Bots record runs and papers and update experiments through `Agent` routes (`rushdino research …`). Main's query functions only read.
+- **Writes go through `research_space`, not query functions.** Bots record runs and papers and update experiments in-process via `research_space` (registered while `research` is enabled). `/api/spaces/research/*` and `rushdino research …` are Operator-only; Main's query functions only read.
 
 Why: runs execute in the bots' own fenced shells or on machines the bots reach with their own tools, so the Space records results instead of owning compute; connecting Modal or SSH from the server would put credentials and remote execution outside the fence.
 
@@ -47,6 +47,8 @@ Why: runs execute in the bots' own fenced shells or on machines the bots reach w
 | Path | Holds |
 | --- | --- |
 | `spaces/research/` | The bundled package: `space.toml` (screen and query functions), migrations and the `research-workflow` skill |
-| `crates/server/src/routes/research_space.rs` | `/api/spaces/research/*` projects, experiments, messages, runs and papers |
-| `crates/cli/src/commands/research.rs` | `rushdino research` commands |
+| `crates/server/src/research_space_domain.rs` | Research Space domain queries, experiments, runs, and papers |
+| `crates/server/src/agent_tools/` | The in-process `research_space` tool adapter (`space:research:ops`) |
+| `crates/server/src/routes/research_space.rs` | `/api/spaces/research/*` HTTP handlers |
+| `crates/cli/src/commands/research.rs` | `rushdino research` Operator CLI commands |
 | `web/src/features/research/` | The `/spaces/research` screen |

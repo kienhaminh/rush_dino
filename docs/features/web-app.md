@@ -22,7 +22,7 @@ Why: self-improvement needs the parent/child structure across Main and teammates
 ### Hosting
 
 - **One binary.** The server embeds the built web app and serves it on its own listener when the web app is enabled. It is off by default; init asks, or a flag decides.
-- **The web listener is a gateway.** It admits a request only with an allowed `Host`, a matching `Origin` and same-origin fetch metadata, and a write only with a same-origin `Origin`. An API request also needs a browser session, which only a one-time launch link from `rushdino open` starts; each browser opens its own. A request carrying a caller token is refused. Admitted requests run as the operator.
+- **The web listener is a gateway.** It admits a request only with an allowed `Host`, a matching `Origin` and same-origin fetch metadata, and a write only with a same-origin `Origin`. An API request also needs a browser session, which only a one-time launch link from `rushdino open` starts; each browser opens its own. Admitted requests run as the operator.
 - **Tailscale is the only remote way in.** Enabling remote access requires a running Tailscale with a MagicDNS name and publishes through Tailscale Serve. The listener binds only loopback or Tailscale addresses, and Funnel requests are refused, so the app is never public. Tailnet ACLs decide who reaches it; a browser there still needs a launch link.
 - **A development gateway applies the same rules.** Frontend development and a desktop-launched backend use a separate gateway with the same launch link, session and origin checks.
 - **Paths, not hashes.** Navigation uses browser history paths, and both hosts serve the app shell for a workspace path on direct entry and refresh; missing assets and API routes keep their own responses.

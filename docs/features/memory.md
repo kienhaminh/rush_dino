@@ -77,12 +77,12 @@ Why: unmeasured guidance accumulates, and the comprehension test catches items t
 
 ### Shared by the team
 
-- **Install-wide facts, per-bot seat memory.** Main and teammates query install-wide Memory records, Observations and daily notes through the `rushdino` CLI directly without asking Main; each peer bot also keeps an isolated role memory (`agents/<id>/MEMORY.md`) and recent task log (`memory/agents/<id>/tasks.md`) scoped to its own seat.
+- **Install-wide facts, per-bot seat memory.** Main and teammates query install-wide Memory records, Observations and daily notes in-process through the `memory` tool without asking Main; each peer bot also keeps an isolated role memory (`agents/<id>/MEMORY.md`) and recent task log (`memory/agents/<id>/tasks.md`) scoped to its own seat.
 - **Global search excludes private task logs.** Install-wide `MemoryRecall` and `recall_hint` exclude `memory/agents/**` so per-bot task logs stay isolated to that bot's own turns.
 - **Main's delegation brief carries the preferences and constraints relevant to the task.**
 - **What Memory does not answer goes back to the requester** as a blocking question in the agent's result. The agent does not ask the user itself.
 - **Recall across conversations belongs to the desktop Main conversation,** which finds all of the operator's history. Any other conversation, a background session included, recalls only itself.
-- **Sharing covers recall, not sessions and runs.** Which sessions and runs a caller lists and opens is [Main routes](safety.md#main-routes)'s rule: only the operator and Main.
+- **Sharing covers recall, not sessions and runs.** In-process history recall is scoped by `ToolExecutionContext`, while HTTP session and run management endpoints remain [Operator-only HTTP](safety.md#operator-only-http).
 - **Every run serves the operator;** there is no group audience.
 
 Why: members of one team work for the same user, so splitting what they may remember would only make teammates re-ask what Main already knows. Routing every question through Main would cost a model turn per question and keep a second path to one store. Accepted costs: interpretation is not centralized in Main, and recurring needs show up only through the conversations themselves.

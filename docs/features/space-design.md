@@ -29,18 +29,21 @@ Why: a design file the operator can open in any editor, diff and commit is worth
 
 Why: the same fence as Build keeps a design request from writing outside the design file, and passing the selection in the prompt replaces a selection protocol between the screen and the bots.
 
-### Routes and functions
+### Routes and tools
 
-- `GET /api/spaces/design/files` (`Agent`) lists design files. `POST /api/spaces/design/files` (`Operator`) registers one from `path` with an optional `name`; `PATCH /api/spaces/design/files/:id` (`Operator`) renames it and `DELETE` removes it.
-- `GET /api/spaces/design/files/:id` (`Agent`) returns the file with its pages and frames (path relative to the folder, page, name, kind, bytes, modified time). `GET /api/spaces/design/files/:id/frame?path=<relative path>` (`Agent`) returns one listed frame's text; any path that is not a listed frame is refused.
-- `POST /api/spaces/design/files/:id/messages` (`Operator`) sends or steers a message, with optional `page` and `frame` naming the selection.
-- Every route refuses with `409 space_disabled` while the Space is off.
-- Main's read-only function: `design_list_files`. The Space adds no CLI command.
+- All `/api/spaces/design/*` HTTP routes are Operator-only; bots read design files, pages, and frames in-process via `design_space` (registered under `space:design:ops` while `design` is enabled).
+- `GET /api/spaces/design/files` lists design files. `POST /api/spaces/design/files` registers one from `path` with an optional `name`; `PATCH /api/spaces/design/files/:id` renames it and `DELETE` removes it.
+- `GET /api/spaces/design/files/:id` returns the file with its pages and frames (path relative to the folder, page, name, kind, bytes, modified time). `GET /api/spaces/design/files/:id/frame?path=<relative path>` returns one listed frame's text; any path that is not a listed frame is refused.
+- `POST /api/spaces/design/files/:id/messages` sends or steers a message, with optional `page` and `frame` naming the selection.
+- Every route and `design_space` call refuses with `409 space_disabled` while the Space is off.
+- Main's read-only query function: `design_list_files`. The Space adds no CLI command.
 
 ## Code
 
 | Path | Holds |
 | --- | --- |
 | `spaces/design/` | The package: `space.toml`, the `design_files` migration, the `design-workflow` skill |
-| `crates/server/src/routes/design_space.rs` | `/api/spaces/design/*`: design files, the frame listing and reading, the fenced chat |
+| `crates/server/src/design_space_domain.rs` | Design Space domain file, page, and frame queries |
+| `crates/server/src/agent_tools/` | The in-process `design_space` tool adapter (`space:design:ops`) |
+| `crates/server/src/routes/design_space.rs` | `/api/spaces/design/*` HTTP handlers and fenced chat |
 | `web/src/features/design/` | The `/spaces/design` screen: file list, pages, layers, canvas, inspector, chat panel |
