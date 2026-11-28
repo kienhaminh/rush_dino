@@ -796,6 +796,8 @@ function BuildWorkspace({
                     <BuildMissionFeed
                       timeline={timeline}
                       agentsById={agentsById}
+                      tasks={sessionDetailQuery.data?.tasks ?? []}
+                      sessionId={activeSession.id}
                       pendingRequests={pendingRequests}
                       conversationKey={buildKeys.conversation(
                         activeConversationId ?? "",

@@ -62,6 +62,18 @@ Why: keeping Space skills and screens tied to the live `[spaces]` switch ensures
 
 Why: a project is where the code lives, not a second place to configure a team. The session panel reads git, GitHub and the folder itself instead of a copy the bots keep, so what it shows is what the repository holds; it stays read-only because a merge or a re-run is an outward action the operator takes where GitHub asks them to confirm it. Settings that duplicate what Main decides per request (who takes the work, whether to show a plan first) only add switches the operator must keep in sync, and a file boundary written into a prompt is a request, not a limit; the OS fence is.
 
+#### The thread
+
+- **The thread shows outcomes, not steps.** The operator hands the work to the team and reads what came of it; the files each bot reads or edits and the commands it runs are not shown in the thread. The feed shows, in time order:
+  1. the operator's messages and Dino's replies, as chat;
+  2. **Work items**, below the operator's first message: the session's board cards (`build:<sessionId>`), each with its title, its bot and its column, under a count of how many are done; absent while the session has no cards;
+  3. the team's hand-offs as **posts**: the sender's avatar, `From → To`, the message kind and its number among the session's posts (`#1`, `#2`, …), with the message cut to two lines until the operator opens it; scope and expected proof stay with the message on the board and in the inbox;
+  4. **Result**: once the team is idle, Dino's last reply after the team's posts shows as the session's result, with the session branch's pull request (number and branch → base), its checks (all passed, how many passed, or how many failed) and its reviews (approved or changes requested) when git and `gh` report them (the same route as the inspector);
+  5. then open questions and the working line.
+- **Times stay off the feed's rows.** Posts carry their number, not a clock; the operator's and Dino's messages keep theirs.
+
+Why: the bots split the work themselves and verifiers check it before it is reported, so the operator needs the main work items, who holds each, and the result with its proof, not each tool call. Two lines are enough to tell posts apart, and the full message is one click away.
+
 #### Workspace tabs
 
 - **The thread stays in view; the session's other views are tabs beside it.** The Build screen is the sessions sidebar, the open session's thread (its feed and composer) and the **session panel**. The panel holds the session's [workspace tabs](../glossary.md) on a strip at its top and shows the active one below. It always belongs to the open session; opening another session from the sidebar shows that session's panel as it was left.

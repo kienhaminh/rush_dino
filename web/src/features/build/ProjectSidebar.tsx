@@ -1,19 +1,25 @@
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import {
+  Check,
   Folder,
   FolderOpen,
+  ListFilter,
   MessageCircle,
   Pin,
   PinOff,
   Plus,
   Search,
-  SquarePen,
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { StatusDot } from "@/components/ui/status-dot";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 import type { BuildRepo, BuildSession, CreateBuildRepoInput } from "./api";
 import { statusLabel, statusTone } from "./buildMeta";
@@ -40,7 +46,7 @@ function compareLatestSessions(a: BuildSession, b: BuildSession): number {
 
 export type PinTarget = { kind: "project" | "session"; id: string };
 
-/** The left column: New thread, Search, Pinned, and the Projects tree or the Latest list. */
+/** The left column: session counts with New thread, Search and View, then Pinned and the Projects tree or the Latest list. */
 export function ProjectSidebar({
   repos,
   sessions,
@@ -157,6 +163,14 @@ export function ProjectSidebar({
       )
     : latest;
 
+  // Sessions that wait on the operator, and those the team is working on.
+  const needYou = sessions.filter(
+    (session) => statusTone(session.status) === "waiting",
+  ).length;
+  const running = sessions.filter(
+    (session) => statusTone(session.status) === "running",
+  ).length;
+
   const closeSearch = () => {
     setSearchOpen(false);
     setQuery("");
@@ -164,15 +178,82 @@ export function ProjectSidebar({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex shrink-0 flex-col p-2 pb-0">
-        <button type="button" className={rowClass} onClick={onNewThread}>
-          <SquarePen
-            className={iconClass}
-            strokeWidth={1.75}
-            aria-hidden="true"
-          />
-          <span className="min-w-0 flex-1 truncate">New thread</span>
-        </button>
+      <div className="flex shrink-0 flex-col gap-1 p-2 pb-0">
+        <div className="flex h-8 items-center gap-1 pl-2">
+          <p
+            aria-label="Session counts"
+            className="flex min-w-0 flex-1 items-center gap-3 truncate text-sm text-muted-foreground"
+          >
+            <span>
+              <span className="text-foreground tabular-nums">{needYou}</span>{" "}
+              Need You
+            </span>
+            <span>
+              <span className="text-foreground tabular-nums">{running}</span>{" "}
+              Running
+            </span>
+          </p>
+          <Button
+            type="button"
+            size="icon-sm"
+            variant="ghost"
+            aria-label="New thread"
+            title="New thread"
+            onClick={onNewThread}
+          >
+            <Plus />
+          </Button>
+          <Button
+            type="button"
+            size="icon-sm"
+            variant="ghost"
+            aria-label="Search"
+            title="Search"
+            aria-expanded={searchOpen}
+            onClick={() => {
+              if (searchOpen) {
+                closeSearch();
+                return;
+              }
+              setSearchOpen(true);
+              requestAnimationFrame(() => searchRef.current?.focus());
+            }}
+          >
+            <Search />
+          </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={
+                <Button
+                  type="button"
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label="View"
+                  title="View"
+                />
+              }
+            >
+              <ListFilter />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="min-w-40">
+              {(
+                [
+                  ["projects", "Projects"],
+                  ["latest", "Latest"],
+                ] as const
+              ).map(([value, label]) => (
+                <DropdownMenuItem
+                  key={value}
+                  aria-current={mode === value ? "true" : undefined}
+                  onClick={() => setMode(value)}
+                >
+                  <span className="min-w-0 flex-1">{label}</span>
+                  {mode === value ? <Check aria-hidden="true" /> : null}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
         {searchOpen ? (
           <div className="flex h-7.5 items-center gap-2.5 rounded-lg bg-muted px-2">
             <Search
@@ -201,23 +282,7 @@ export function ProjectSidebar({
               <X className="size-3.5" aria-hidden="true" />
             </button>
           </div>
-        ) : (
-          <button
-            type="button"
-            className={rowClass}
-            onClick={() => {
-              setSearchOpen(true);
-              requestAnimationFrame(() => searchRef.current?.focus());
-            }}
-          >
-            <Search
-              className={iconClass}
-              strokeWidth={1.75}
-              aria-hidden="true"
-            />
-            <span className="min-w-0 flex-1 truncate">Search</span>
-          </button>
-        )}
+        ) : null}
       </div>
 
       {projectFormOpen ? (
@@ -291,26 +356,6 @@ export function ProjectSidebar({
             </section>
           ) : null}
 
-          <ToggleGroup
-            aria-label="Sidebar view"
-            variant="segmented"
-            size="sm"
-            spacing={1}
-            className="mt-3.5 w-full"
-            value={[mode]}
-            onValueChange={(values) => {
-              const next = values[0];
-              if (next === "projects" || next === "latest") setMode(next);
-            }}
-          >
-            <ToggleGroupItem value="projects" className="flex-1">
-              Projects
-            </ToggleGroupItem>
-            <ToggleGroupItem value="latest" className="flex-1">
-              Latest
-            </ToggleGroupItem>
-          </ToggleGroup>
-
           {mode === "latest" ? (
             <section aria-label="Latest" className="flex flex-col">
               <SectionLabel>Latest Sessions</SectionLabel>
@@ -318,7 +363,7 @@ export function ProjectSidebar({
                 <p className="px-2 py-1.5 text-sm text-muted-foreground">
                   {needle
                     ? "No project or thread matches."
-                    : "No threads yet. Start one with New thread."}
+                    : "No threads yet. Start one with the + button."}
                 </p>
               ) : (
                 <ul aria-label="Latest sessions" className="flex flex-col">

@@ -175,7 +175,9 @@ test("BuildSpacePage enables Build Space and starts a session in the new project
     await flushUi();
 
     expect(host.textContent).toContain("Projects");
-    expect(host.textContent).toContain("New thread");
+    expect(
+      host.querySelector('button[aria-label="New thread"]'),
+    ).not.toBeNull();
     expect(host.textContent).toContain("Start a Build Session");
 
     const newProject = host.querySelector<HTMLButtonElement>(
@@ -464,6 +466,19 @@ test("BuildSpacePage renames the project and guards IME Enter when sending to Ma
                 position: "0",
               },
             },
+            {
+              message: {
+                id: "chat-2",
+                role: "assistant",
+                content: "Auth checks are tightened and reviewed.",
+                created_at: "2026-11-26T00:05:00Z",
+              },
+              order: {
+                createdAtText: "2026-11-26T00:05:00Z",
+                stream: 0,
+                position: "1",
+              },
+            },
           ],
           olderCursor: null,
           state: {
@@ -557,9 +572,25 @@ test("BuildSpacePage renames the project and guards IME Enter when sending to Ma
       "Implement token check in routes/auth.rs",
     );
     expect(host.textContent).toContain("Please tighten auth checks");
-    expect(host.textContent).toContain(
-      "Scope: crates/server/src/routes/auth.rs",
+    // The thread shows outcomes: work items, numbered posts without scope or proof, and the result.
+    const thread = host.querySelector('[aria-label="Build conversation"]')!;
+    expect(
+      thread.querySelector('[aria-label="Work items"]')?.textContent,
+    ).toContain("Inspect middleware routes");
+    expect(thread.textContent).toContain("0 of 1 done");
+    const post = thread.querySelector<HTMLElement>('article[aria-label*="#1"]');
+    expect(post?.textContent).toContain(
+      "Implement token check in routes/auth.rs",
     );
+    expect(thread.textContent).not.toContain("Scope:");
+    expect(thread.textContent).not.toContain("Proof:");
+    await waitForText(host, "PR #491 · build/refactor-auth-sess1 → main");
+    const result = thread.querySelector('[aria-label="Result"]');
+    expect(result?.textContent).toContain(
+      "Auth checks are tightened and reviewed.",
+    );
+    expect(result?.textContent).toContain("1/2 checks passed");
+    expect(result?.textContent).toContain("Approved");
     expect(
       host.querySelector('button[aria-current="page"]')?.textContent,
     ).toContain("Refactor auth middleware");
@@ -1288,9 +1319,13 @@ test("BuildSpacePage sidebar: tree, pins, search and a new thread in the open pr
       host.querySelector('button[aria-current="page"]')?.textContent,
     ).toContain("Old work, Building");
 
+    // The top row counts the sessions waiting on the operator and those running.
+    expect(
+      host.querySelector('[aria-label="Session counts"]')?.textContent,
+    ).toBe("0 Need You1 Running");
     // Search reaches collapsed projects.
-    const searchBtn = Array.from(host.querySelectorAll("button")).find(
-      (btn) => btn.textContent === "Search",
+    const searchBtn = host.querySelector<HTMLButtonElement>(
+      'button[aria-label="Search"]',
     )!;
     await act(async () => searchBtn.click());
     const search = host.querySelector<HTMLInputElement>(
@@ -1312,8 +1347,8 @@ test("BuildSpacePage sidebar: tree, pins, search and a new thread in the open pr
     expect(JSON.parse(pin?.body ?? "{}")).toEqual({ pinned: true });
 
     // New thread stays empty in the open project, not on its first session.
-    const newThread = Array.from(host.querySelectorAll("button")).find(
-      (btn) => btn.textContent === "New thread",
+    const newThread = host.querySelector<HTMLButtonElement>(
+      'button[aria-label="New thread"]',
     )!;
     await act(async () => newThread.click());
     await flushUi();
@@ -1439,10 +1474,20 @@ test("BuildSpacePage sidebar: Latest lists every session newest first, with Pinn
   });
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
-  const modeButton = (name: string) =>
-    Array.from(host.querySelectorAll<HTMLButtonElement>("button")).find(
-      (btn) => btn.textContent?.trim() === name,
+  // The View menu (filter icon) picks Projects or Latest.
+  const chooseView = async (name: string) => {
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>('button[aria-label="View"]')!
+        .click(),
     );
+    await flushUi();
+    const item = Array.from(
+      document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+    ).find((el) => el.textContent?.trim() === name)!;
+    await act(async () => item.click());
+    await flushUi();
+  };
   const latestRows = () =>
     Array.from(host.querySelectorAll('ul[aria-label="Latest sessions"] li'));
   try {
@@ -1466,8 +1511,7 @@ test("BuildSpacePage sidebar: Latest lists every session newest first, with Pinn
     expect(host.querySelector('section[aria-label="Projects"]')).not.toBeNull();
     expect(latestRows()).toHaveLength(0);
 
-    await act(async () => modeButton("Latest")!.click());
-    await flushUi();
+    await chooseView("Latest");
     expect(host.querySelector('section[aria-label="Projects"]')).toBeNull();
     expect(host.textContent).toContain("Latest Sessions");
     // Newest first across projects, each with its project name.
@@ -1483,8 +1527,8 @@ test("BuildSpacePage sidebar: Latest lists every session newest first, with Pinn
     ).toContain("One");
 
     // Search in Latest keeps sessions whose title or project name matches.
-    const searchBtn = Array.from(host.querySelectorAll("button")).find(
-      (btn) => btn.textContent === "Search",
+    const searchBtn = host.querySelector<HTMLButtonElement>(
+      'button[aria-label="Search"]',
     )!;
     await act(async () => searchBtn.click());
     const search = host.querySelector<HTMLInputElement>(
@@ -1500,8 +1544,7 @@ test("BuildSpacePage sidebar: Latest lists every session newest first, with Pinn
     ]);
     await act(async () => setFormValue(search, ""));
 
-    await act(async () => modeButton("Projects")!.click());
-    await flushUi();
+    await chooseView("Projects");
     expect(host.querySelector('section[aria-label="Projects"]')).not.toBeNull();
     expect(latestRows()).toHaveLength(0);
   } finally {

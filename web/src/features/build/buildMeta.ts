@@ -1,7 +1,12 @@
 import type { StatusDotStatus } from "@/components/ui/status-dot";
 import type { Agent } from "@/features/agents/api";
 import type { BotTask } from "@/features/board/api";
-import type { BuildAgentMessage, BuildSessionStatus } from "./api";
+import type {
+  BuildAgentMessage,
+  BuildPullRequest,
+  BuildSessionStatus,
+} from "./api";
+import type { TimelineEntry } from "./BuildMissionFeed";
 
 export function statusLabel(status: BuildSessionStatus): string {
   switch (status) {
@@ -150,4 +155,64 @@ export function diskSize(bytes: number): string {
   }
   const digits = unit === 0 || value >= 10 ? 0 : 1;
   return `${value.toFixed(digits)} ${units[unit]}`;
+}
+
+/** The entry shown as the session's Result: Dino's last reply, when it is the
+ * last entry, comes after at least one team post, and the team is idle. */
+export function resultEntryId(
+  timeline: readonly TimelineEntry[],
+  working: boolean,
+): string | null {
+  if (working) return null;
+  const last = timeline.at(-1);
+  if (!last || last.kind !== "chat" || last.message.role === "user") {
+    return null;
+  }
+  return timeline.some((entry) => entry.kind === "peer") ? last.id : null;
+}
+
+/** How many of the session's board cards are in Done. */
+export function workItemsDone(tasks: readonly BotTask[]): number {
+  return tasks.filter((task) => task.status === "done").length;
+}
+
+export interface PullRequestFact {
+  label: string;
+  tone: StatusDotStatus;
+}
+
+/** The Result's proof: the pull request, its checks and its reviews. */
+export function pullRequestFacts(pr: BuildPullRequest): PullRequestFact[] {
+  const facts: PullRequestFact[] = [
+    {
+      label: `PR #${pr.number} · ${pr.headBranch} → ${pr.baseBranch}`,
+      tone: "idle",
+    },
+  ];
+  const { checks, reviews } = pr;
+  if (checks.length > 0) {
+    const passed = checks.filter((check) => check.result === "passed").length;
+    const failed = checks.filter(
+      (check) => check.result === "failed" || check.result === "cancelled",
+    ).length;
+    facts.push(
+      passed === checks.length
+        ? { label: "Checks passed", tone: "done" }
+        : failed > 0
+          ? {
+              label: `${failed} check${failed === 1 ? "" : "s"} failed`,
+              tone: "failed",
+            }
+          : {
+              label: `${passed}/${checks.length} checks passed`,
+              tone: "running",
+            },
+    );
+  }
+  if (reviews.some((review) => review.state === "changes_requested")) {
+    facts.push({ label: "Changes requested", tone: "failed" });
+  } else if (reviews.some((review) => review.state === "approved")) {
+    facts.push({ label: "Approved", tone: "done" });
+  }
+  return facts;
 }
