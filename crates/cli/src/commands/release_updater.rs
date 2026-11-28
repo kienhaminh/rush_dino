@@ -1,9 +1,3 @@
-/// CLI release-updater: performs the actual binary-replacement install.
-///
-/// All shared resolution/version-check logic lives in
-/// `rushdino_common::release_check`.  This module only keeps the
-/// `self_update::backends::github::Update` builder (which is not needed by
-/// the server) and thin `upgrade` / `downgrade` entry points.
 use self_update::backends::github::Update;
 
 use rushdino_common::release_check as release;
@@ -15,12 +9,7 @@ use rushdino_common::{
     AppError, Result,
 };
 
-// Re-export types that CLI callers rely on.
 pub use rushdino_common::release_check::{ReleaseAction, ReleaseChannel};
-
-// ---------------------------------------------------------------------------
-// Public entry points
-// ---------------------------------------------------------------------------
 
 pub fn upgrade(channel: ReleaseChannel, version: Option<String>) -> Result<String> {
     let releases = fetch_releases()?;
@@ -65,9 +54,6 @@ pub fn downgrade(version: String) -> Result<String> {
     install_release(&resolved, ReleaseAction::Downgrade)
 }
 
-// ---------------------------------------------------------------------------
-// Binary installation (CLI-only: uses self_update::Update builder)
-// ---------------------------------------------------------------------------
 
 fn install_release(resolved: &ResolvedRelease, action: ReleaseAction) -> Result<String> {
     let status = Update::configure()

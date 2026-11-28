@@ -1,10 +1,3 @@
-//! Config API routes — read and update AppConfig / CredentialsConfig from the UI.
-//!
-//! GET  /api/config        — return current AppConfig as JSON
-//! PATCH /api/config       — merge JSON patch into AppConfig, save to disk
-//! GET  /api/credentials   — return CredentialsConfig as JSON
-//! PATCH /api/credentials  — merge JSON patch, skip fields whose value is "***"
-
 use std::sync::Arc;
 
 use axum::{extract::State, Json};
@@ -14,10 +7,9 @@ use rushdino_common::{AppConfig, AppError, CredentialsConfig, Result};
 
 use crate::state::AppState;
 
-/// Redaction sentinel — used when the UI sends "***" to mean "unchanged".
+/// Sentinel sent by the UI to mean "leave secret unchanged".
 const REDACTED: &str = "***";
 
-/// GET /api/config — return the on-disk AppConfig as JSON.
 pub async fn get_config(State(state): State<AppState>) -> Result<Json<Value>> {
     let config = AppConfig::load_from_path(&state.config_path)?;
     let credentials = CredentialsConfig::load_from_path(&state.credentials_path)?;
@@ -155,17 +147,8 @@ pub async fn patch_config(
     config_response(&updated, credentials)
 }
 
-/// Serialize credentials with all secret-valued fields replaced by `REDACTED`.
-/// This prevents raw API keys and tokens from leaking through the GET endpoint.
-///
-/// Top-level secret fields masked: `openai_api_key`, `anthropic_api_key`, `brave_api_key`,
-/// `typesafe_api_key`, `gemini_api_key`, `api_secret`.
-///
-/// Nested `profiles` secrets masked: each `ProfileSecrets` entry may contain
-/// `api_key`, `access_token`, and `refresh_token` — all masked here.
-/// (`token_expires_at` is a timestamp integer, not a secret, so it is left unmasked.)
-///
-/// Nested `telegram_bot_tokens` secrets masked: every per-bot token string is masked here.
+/// Mask all secret strings (`CredentialsConfig`, nested `profiles`, `telegram_bot_tokens`) with `REDACTED`;
+/// leaves `token_expires_at` unmasked.
 pub(super) fn mask_credentials_for_response(creds: &CredentialsConfig) -> serde_json::Value {
     let mut value = serde_json::to_value(creds)
         .unwrap_or_else(|_| serde_json::Value::Object(Default::default()));
@@ -264,12 +247,7 @@ pub async fn patch_credentials(
     Ok(Json(mask_credentials_for_response(&updated)))
 }
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-/// Remove any string fields equal to "***" from a JSON value (recursive).
-/// Fields that are null are also preserved to allow explicit clearing.
+/// Strips `REDACTED` fields recursively; preserves explicit `null` values for clearing.
 fn strip_redacted(value: Value) -> Value {
     match value {
         Value::Object(map) => {

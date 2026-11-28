@@ -1,11 +1,4 @@
-//! Shared utilities for the OpenAI Responses API.
-//!
-//! Translated from `openai_responses_shared.ts`.  Contains:
-//! - Message conversion (`convertResponsesMessages`)
-//! - Tool conversion (`convertResponsesTools`)
-//! - Stream processing (`processResponsesStream`)
-//!
-//! Used by both `responses.rs` (direct OpenAI) and `codex_responses.rs` (Codex).
+//! Shared helpers for the OpenAI Responses API (`responses` and `codex_responses`).
 
 use std::collections::HashMap;
 
@@ -18,11 +11,6 @@ use rushdino_common::{models::ToolCall, ProviderFailure};
 
 use crate::types::{ChatChunk, ToolDefinition, Usage};
 
-/// Normalise a single tool call ID for the Responses API.
-///
-/// Providers in `allowed_providers` use the pipe-separated `{call_id}|{item_id}`
-/// format when passing IDs back from a previous Responses-API session.
-/// Others keep IDs as-is.
 pub fn normalize_responses_tool_call_id(id: &str, allowed: bool) -> String {
     if !allowed || !id.contains('|') {
         return id.to_owned();
@@ -32,7 +20,6 @@ pub fn normalize_responses_tool_call_id(id: &str, allowed: bool) -> String {
     let call_id = parts.next().unwrap_or("");
     let item_id = parts.next().unwrap_or("");
 
-    // Sanitise: only ASCII alphanumeric, dash, underscore
     let sanitize = |s: &str| -> String {
         s.chars()
             .map(|c| {
@@ -48,15 +35,14 @@ pub fn normalize_responses_tool_call_id(id: &str, allowed: bool) -> String {
     let sanitized_call = sanitize(call_id);
     let item_sanitized = sanitize(item_id);
 
-    // Responses API requires item_id to start with "fc_"
+    // Responses API requires item_id to start with "fc_".
     let mut sanitized_item = if !item_sanitized.starts_with("fc_") {
         format!("fc_{}", item_sanitized)
     } else {
         item_sanitized
     };
 
-    // Keep IDs within the Responses API's 64-character limit without making
-    // long IDs that share a prefix collide after truncation.
+    // Enforce 64-char limit without prefix-truncation collisions.
     if sanitized_item.len() > 64 {
         let item_hash = rushdino_common::digest::sha256_hex(item_id.as_bytes());
         let prefix = sanitized_item[..47].trim_end_matches('_');
@@ -64,9 +50,7 @@ pub fn normalize_responses_tool_call_id(id: &str, allowed: bool) -> String {
     }
     let sanitized_item = sanitized_item.trim_end_matches('_').to_owned();
 
-    // The Responses API correlates function_call_output entries by call_id.
-    // Keep that ID unique when a provider repeats its call_id across output
-    // items, while retaining item_id separately for continued Responses input.
+    // Keep call_id globally unique for function_call_output correlation.
     let composite_hash = rushdino_common::digest::sha256_hex(id.as_bytes());
     let mut call_prefix = sanitized_call.trim_end_matches('_').to_owned();
     if call_prefix.is_empty() {
@@ -107,19 +91,11 @@ pub fn stable_responses_message_id(id: &str, fallback_index: usize) -> String {
     format!("{head}_{}", &hash[..16])
 }
 
-// ---------------------------------------------------------------------------
-// Message conversion
-// ---------------------------------------------------------------------------
-
-/// Options for `convert_responses_messages`.
 #[derive(Debug, Clone, Default)]
 pub struct ConvertResponsesMessagesOptions {
-    /// Whether to prepend the system prompt (default: true).
     pub include_system_prompt: bool,
 }
 
-/// Convert internal messages to the Responses API `input` array.
-/// Mirrors `convertResponsesMessages` in the TypeScript source.
 pub fn convert_responses_messages(
     messages: &[rushdino_common::models::Message],
     system_prompt: Option<&str>,
@@ -133,7 +109,6 @@ pub fn convert_responses_messages(
     let allowed = allowed_tool_call_providers.contains(provider);
     let mut result: Vec<Value> = Vec::new();
 
-    // System / developer prompt
     if options.include_system_prompt {
         if let Some(sys) = system_prompt {
             let role = if is_reasoning_model {
@@ -147,9 +122,7 @@ pub fn convert_responses_messages(
 
     for (msg_index, msg) in messages.iter().enumerate() {
         match msg.role {
-            Role::System => {
-                // Inline system messages are skipped; handled via `system_prompt` param
-            }
+            Role::System => {}
 
             Role::User => {
                 result.push(json!({
@@ -164,7 +137,6 @@ pub fn convert_responses_messages(
             Role::Assistant => {
                 let mut output: Vec<Value> = Vec::new();
 
-                // Text block
                 if !msg.content.trim().is_empty() {
                     let msg_id = stable_responses_message_id(&msg.id, msg_index);
                     output.push(json!({
@@ -180,7 +152,6 @@ pub fn convert_responses_messages(
                     }));
                 }
 
-                // Tool calls → function_call items
                 if let Some(calls) = &msg.tool_calls {
                     for call in calls {
                         let id_normalized = normalize_responses_tool_call_id(&call.id, allowed);
@@ -208,7 +179,7 @@ pub fn convert_responses_messages(
             }
 
             Role::Tool => {
-                // Use the same canonical call_id as its assistant function_call.
+                // Match the canonical call_id used by its assistant function_call.
                 let normalized = normalize_responses_tool_call_id(&msg.id, allowed);
                 let call_id = normalized.split('|').next().unwrap_or(&normalized);
 
@@ -224,12 +195,6 @@ pub fn convert_responses_messages(
     result
 }
 
-// ---------------------------------------------------------------------------
-// Tool conversion
-// ---------------------------------------------------------------------------
-
-/// Convert internal `ToolDefinition` list to Responses-API tool format.
-/// Mirrors `convertResponsesTools` in the TypeScript source.
 pub fn convert_responses_tools(tools: &[ToolDefinition], strict: Option<bool>) -> Vec<Value> {
     let strict_val = strict.unwrap_or(false);
     tools
@@ -246,14 +211,6 @@ pub fn convert_responses_tools(tools: &[ToolDefinition], strict: Option<bool>) -
         .collect()
 }
 
-// ---------------------------------------------------------------------------
-// Stream event processing
-// ---------------------------------------------------------------------------
-
-/// Process a streaming Responses-API SSE byte stream and forward `ChatChunk`s
-/// to `tx`. Mirrors `processResponsesStream` in the TypeScript source.
-///
-/// Each line of the stream is expected to be `data: <json>` (SSE format).
 pub async fn process_responses_stream(
     response: Response,
     tx: mpsc::Sender<ChatChunk>,
@@ -264,9 +221,8 @@ pub async fn process_responses_stream(
     let mut stream = response.bytes_stream();
     let mut buffer = String::new();
 
-    // Active tool calls: call_id -> (name, partial_args)
     let mut pending_calls: HashMap<String, (String, String)> = HashMap::new();
-    // Responses argument deltas are keyed by item_id, not call_id.
+    // Argument deltas are keyed by item_id rather than call_id.
     let mut item_to_call: HashMap<String, String> = HashMap::new();
 
     while let Some(item) = watchdog.next(&mut stream).await {
@@ -279,7 +235,6 @@ pub async fn process_responses_stream(
         };
         buffer.push_str(&String::from_utf8_lossy(&chunk));
 
-        // Split on double-newline (SSE event delimiter)
         while let Some(idx) = buffer.find("\n\n") {
             let chunk_text = buffer[..idx].to_owned();
             buffer = buffer[idx + 2..].to_owned();
@@ -330,14 +285,12 @@ pub async fn process_responses_stream(
                 }
 
                 match event_type {
-                    // -------------------------- Output item added --------------------------
                     "response.output_item.added" => {
                         if let Some(item_obj) = event.get("item") {
                             let item_type = item_obj
                                 .get("type")
                                 .and_then(Value::as_str)
                                 .unwrap_or_default();
-                            // (item_type tracking removed — only function_call needs handling)
 
                             if item_type == "function_call" {
                                 let item_id = item_obj
@@ -365,7 +318,6 @@ pub async fn process_responses_stream(
                         }
                     }
 
-                    // -------------------------- Text delta ---------------------------------
                     "response.output_text.delta" => {
                         let delta = event
                             .get("delta")
@@ -378,7 +330,6 @@ pub async fn process_responses_stream(
                         }
                     }
 
-                    // -------------------------- Refusal delta ------------------------------
                     "response.refusal.delta" => {
                         let delta = event
                             .get("delta")
@@ -391,7 +342,6 @@ pub async fn process_responses_stream(
                         }
                     }
 
-                    // -------------------------- Function call arguments delta --------------
                     "response.function_call_arguments.delta" => {
                         let direct_call_id = event
                             .get("call_id")
@@ -418,7 +368,6 @@ pub async fn process_responses_stream(
                         }
                     }
 
-                    // -------------------------- Output item done ---------------------------
                     "response.output_item.done" => {
                         if let Some(item_obj) = event.get("item") {
                             let item_type = item_obj
@@ -454,7 +403,7 @@ pub async fn process_responses_stream(
                                     };
                                     let arguments = serde_json::from_str(final_args)
                                         .unwrap_or_else(|_| json!({}));
-                                    // Encode as "call_id|item_id" to preserve both IDs
+                                    // Preserve both IDs for downstream Responses/Completions ID normalization.
                                     let id = if item_obj_id.is_empty() {
                                         call_id.clone()
                                     } else {
@@ -472,7 +421,6 @@ pub async fn process_responses_stream(
                         }
                     }
 
-                    // -------------------------- Completion ---------------------------------
                     "response.completed" | "response.done" | "response.incomplete" => {
                         let finish_reason = if event_type == "response.incomplete"
                             || event.pointer("/response/status").and_then(Value::as_str)
@@ -523,7 +471,6 @@ pub async fn process_responses_stream(
                         return;
                     }
 
-                    // -------------------------- Error ------------------------------------
                     "error" => {
                         let code = event
                             .get("code")
@@ -549,14 +496,13 @@ pub async fn process_responses_stream(
                         return;
                     }
 
-                    // Reasoning / thinking events — forward as thinking_delta
                     "response.reasoning_summary_text.delta" => {
                         if let Some(text) = event.get("delta").and_then(Value::as_str) {
                             let _ = tx.send(ChatChunk::thinking(text.to_owned())).await;
                         }
                     }
 
-                    _ => {} // All other events are silently ignored
+                    _ => {}
                 }
             }
         }
