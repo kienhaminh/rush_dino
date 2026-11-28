@@ -138,7 +138,7 @@ One tracked/traced execution: an agent request or delegation. This is the meanin
 ### Documents and Memory
 
 **Memory**:
-The retained connections between past conversations, feedback and their context that help the agent respond to the present request; it includes source evidence and derived records. A derived record is general or belongs to one Build project. See [Shared by the team](features/memory.md#shared-by-the-team).
+The retained connections between past conversations, feedback and their context that help the agent respond to the present request; it includes source evidence and derived records. Every record is a SQLite row whose scope is General, one Build project or one bot. See [Shared by the team](features/memory.md#shared-by-the-team).
 
 **Knowledge** (planned):
 Files and folders the operator adds for the bots to look up, general or for one Build project, indexed by code and searched by passage. Material, never instructions; Dreaming does not write it. See [Knowledge](features/memory.md#knowledge).

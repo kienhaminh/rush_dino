@@ -5,7 +5,7 @@ description: "One Memory, general or per project, a Knowledge base the bots look
 
 RushDino learns from what the user already says in conversation. It never asks for ratings.
 
-<Info>**Status:** Partly built. Pausing Memory writes when storage runs short is not built. Only Guidance targeted at `main` is delivered. Skill proposals are a pilot limited to the `handoff` skill. The bot-managed Brain is built in the server, and the web and macOS Brain screens are read-only apart from Undo. Not built: Memory per project, Knowledge, and the Brain screen's three tabs; the built screens still show Rules & Pins and Dreams tabs. The Dreamer does not merge Pinned instructions: active pins are unique per subject and attribute, so there are never two to join. Other gaps are in [tech debt](../tech-debt.md).</Info>
+<Info>**Status:** Partly built. Pausing Memory writes when storage runs short is not built. Only Guidance targeted at `main` is delivered. Skill proposals are a pilot limited to the `handoff` skill. The bot-managed Brain is built in the server, and the web and macOS Brain screens are read-only apart from Undo. Not built: Memory per project, Knowledge, the Brain screen's three tabs (the built screens still show Rules & Pins and Dreams tabs), and keeping all Memory in SQLite: `MEMORY.md`, `memory/**/*.md`, bot seat notes and bot task logs are still files in the runtime home. The Dreamer does not merge Pinned instructions: active pins are unique per subject and attribute, so there are never two to join. Other gaps are in [tech debt](../tech-debt.md).</Info>
 
 ## Rules
 
@@ -26,11 +26,21 @@ Partly built: pausing writes when storage runs short is not built.
 
 - **One store.** Memory connects past conversations and feedback, with their context and source evidence, to present work.
 - **Short-term and long-term classify access activity only.** Infrequently used Memory moves to long-term and stays searchable; the classification implies no greater authority or importance.
-- **Memory is general or per project.** Each derived Memory record belongs to the whole install or to one Build project. A turn in a Build session recalls general Memory and its own project's; every other turn recalls only general Memory. The Dreamer picks the scope from the evidence: a record whose evidence comes only from one project's sessions belongs to that project. Pinned instructions stay install-wide.
+- **All Memory lives in SQLite.** Derived Memory records, Guidance items, Pinned instructions, bot seat notes and bot task logs are rows, each with its scope, kind, text, evidence and versions. No Memory is kept in files in the runtime home, and no turn reads a Memory file.
+- **Every record has one scope:** General (the whole install), a Build project, or one bot. A turn in a Build session recalls General Memory and its own project's; every other turn recalls only General Memory; a bot's own turns also recall its bot scope. The Dreamer picks the scope from the evidence: a record whose evidence comes only from one project's sessions belongs to that project. Pinned instructions stay General.
+- **A bot's seat notes are bot-scoped records.** They are what the bot should keep in mind for its role, reach only that bot's turns (cut to 4 000 characters), and are written by the operator through `PUT /api/agents/:id/memory` or by the Dreamer. Each save is a new version with a changelog entry and an undo, like any other record.
+- **A bot's task log is rows too.** Each finished inbox task adds one row (bot, mission, project, task and outcome, each cut to 200 characters); only that bot's turns recall it, newest first. It is history, not Memory: the Dreamer reads it as evidence and never edits it.
+- **Older files are imported once.** On the first start that keeps Memory in SQLite, RushDino reads `MEMORY.md`, `memory/**/*.md` (daily notes included), `agents/<id>/MEMORY.md` and `memory/agents/<id>/tasks.md` into rows: the first two as General records with the operator's provenance and the file and line as evidence, the seat notes as bot-scoped records, the task logs as task rows. It then renames each file to `<name>.imported` and reads it never again. An import that fails leaves every file as it was and retries on the next start.
+- **Reading Memory as text is an export.** `GET /api/memory/export` returns the records of one scope as Markdown, for the operator to read or keep; it is never read back.
 - **Only the Dreamer deletes, and only derived records.** It may delete a derived Memory record, a Guidance item or a Pinned instruction. Observations, their evidence and message history are never deleted, and every deletion keeps the removed text in the changelog.
 - **Messages stay local.** When storage runs short, new writes pause; history is never deleted to make room.
 
-Why: traceability back to the original source is worth the cost of growing retained storage. Deleting a derived record loses no source, since it can be rewritten from the evidence it came from. A fact about one repository would mislead work in another, so project Memory stays inside its project.
+Why: traceability back to the original source is worth the cost of growing retained storage. Deleting a derived record loses no source, since it can be rewritten from the evidence it came from. A fact about one repository would mislead work in another, so project Memory stays inside its project. Files cannot carry a record's scope, kind, evidence or version, and anything can edit them outside the changelog; with every record in one table, the Brain screen, recall and undo read one place and the Dreamer stays the only writer of derived records.
+
+#### Open questions
+
+- **How recall matches rows:** SQLite full-text search alone, or embeddings as well.
+- **How long task-log rows are kept.**
 
 ### Dreaming
 
@@ -39,7 +49,7 @@ Partly built. [docs/tech-debt.md](../tech-debt.md) lists the gaps that touch eve
 - **Foreground work writes no derived records.** Agent tools cannot write, overwrite, summarize or merge derived Memory, and prompts do not ask agents to curate it.
 - **One background Dreamer owns every derived Memory record and Guidance item.**
 - **Hand-authored files and bot prompts stay with the user and Main.** The Dreamer never directly edits `SKILL.md` or bot prompts without operator approval.
-- **Install-wide store + per-bot seat notes.** Shared user facts and Guidance live in the install-wide store (`MEMORY.md`, `memory/*.md`, Dreaming over both operator `desktop`/`session` conversations and peer-bot `kind='agent'` turns); per-bot seat memory stays isolated per [Shared by the team](#shared-by-the-team).
+- **One store, scoped records.** Dreaming reads both operator `desktop`/`session` conversations and peer-bot `kind='agent'` turns and writes General, project or bot-scoped records into the one SQLite store; bot seat notes stay isolated per [Shared by the team](#shared-by-the-team).
 - **Dreams run on one periodic schedule,** overnight or while idle, never continuously and never on a manual trigger. One dream runs at a time; with no new activity it is skipped, and an interrupted dream resumes without duplicate effects.
 - **Edits are bounded.** The Dreamer adds, merges, splits, rephrases, retires, reclassifies, deletes or flags a conflict on a derived record. It never rewrites a whole file.
 - **New text is written from the original sources,** not from earlier derived text. It keeps every qualifier and adds nothing the sources do not say. A claim already recorded gains evidence instead of new text, and claims merge only when polarity, conditions and scope are equal.
@@ -77,8 +87,8 @@ Why: unmeasured guidance accumulates, and the comprehension test catches items t
 
 ### Shared by the team
 
-- **Install-wide facts, per-bot seat memory.** Main and teammates query install-wide Memory records, Observations and daily notes in-process through the `memory` tool without asking Main; each peer bot also keeps an isolated role memory (`agents/<id>/MEMORY.md`) and recent task log (`memory/agents/<id>/tasks.md`) scoped to its own seat.
-- **Global search excludes private task logs.** Install-wide `MemoryRecall` and `recall_hint` exclude `memory/agents/**` so per-bot task logs stay isolated to that bot's own turns.
+- **Shared facts, per-bot seat memory.** Main and teammates query the Memory records their turn may recall and Observations in-process through the `memory` tool without asking Main; each peer bot also keeps bot-scoped seat notes and a task log that reach only its own turns.
+- **Search follows scope.** `MemoryRecall` and `recall_hint` search only the scopes the turn may recall, so one bot's seat notes and task log never reach another bot's turn.
 - **Main's delegation brief carries the preferences and constraints relevant to the task.**
 - **What Memory does not answer goes back to the requester** as a blocking question in the agent's result. The agent does not ask the user itself.
 - **Recall across conversations belongs to the desktop Main conversation,** which finds all of the operator's history. Any other conversation, a background session included, recalls only itself.
