@@ -116,7 +116,7 @@ async fn main_turns_send_the_basic_tools_and_point_at_the_cli() {
         "memory",
         "background_process",
         "generate_image",
-        "space",
+        "list_spaces",
         "capabilities",
     ] {
         assert!(
@@ -124,7 +124,18 @@ async fn main_turns_send_the_basic_tools_and_point_at_the_cli() {
             "{basic} missing: {names:?}"
         );
     }
-    for gone in ["task", "project", "command", "tool_search", "agent_team"] {
+    for gone in [
+        "task",
+        "project",
+        "command",
+        "tool_search",
+        "agent_team",
+        "space",
+        "build_space",
+        "research_space",
+        "office_space",
+        "design_space",
+    ] {
         assert!(
             !names.iter().any(|name| name == gone),
             "{gone} still sent: {names:?}"

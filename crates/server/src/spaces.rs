@@ -51,6 +51,8 @@ pub struct SpaceHost {
     screens: RwLock<BTreeMap<String, Vec<SpaceScreenSpec>>>,
     /// Why each enabled Space stayed off, by id.
     errors: RwLock<BTreeMap<String, String>>,
+    /// Server dependencies needed to register per-Space operational tools alongside SQL queries.
+    op_tool_context: RwLock<Option<crate::agent_tools::SpaceOpToolContext>>,
     /// Held by every switch, install, and uninstall, so one cannot interleave with the other.
     gate: tokio::sync::Mutex<()>,
 }
@@ -81,8 +83,17 @@ impl SpaceHost {
             skills: RwLock::new(BTreeMap::new()),
             screens: RwLock::new(BTreeMap::new()),
             errors: RwLock::new(BTreeMap::new()),
+            op_tool_context: RwLock::new(None),
             gate: tokio::sync::Mutex::new(()),
         })
+    }
+
+    /// Sets the context used to register per-Space operational tools when Spaces are enabled.
+    pub fn set_op_tool_context(&self, ctx: crate::agent_tools::SpaceOpToolContext) {
+        *self
+            .op_tool_context
+            .write()
+            .expect("space op_tool_context lock poisoned") = Some(ctx);
     }
 
     pub fn ledger(&self) -> &SpaceLedger {
@@ -233,11 +244,30 @@ impl SpaceHost {
     /// Publishes the functions of the Spaces that are on and removes those of the rest.
     pub fn register_into(&self, registry: &ToolRegistry) {
         let tools = self.tools.read().expect("space tools lock poisoned");
+        let op_ctx = self
+            .op_tool_context
+            .read()
+            .expect("space op_tool_context lock poisoned")
+            .clone();
         for space in self.ledger.spaces() {
             let source = tool_source(space.id());
+            let ops_source = format!("{source}:ops");
             match tools.get(space.id()) {
-                Some(on) => registry.set_external(&source, on.clone()),
-                None => registry.remove_external(&source),
+                Some(on) => {
+                    registry.set_external(&source, on.clone());
+                    if let Some(ctx) = op_ctx.as_ref() {
+                        let ops = crate::agent_tools::build_space_op_tools_for(space.id(), ctx);
+                        if ops.is_empty() {
+                            registry.remove_external(&ops_source);
+                        } else {
+                            registry.set_external(&ops_source, ops);
+                        }
+                    }
+                }
+                None => {
+                    registry.remove_external(&source);
+                    registry.remove_external(&ops_source);
+                }
             }
         }
     }

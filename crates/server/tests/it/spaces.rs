@@ -336,6 +336,12 @@ async fn builtin_build_space_installs_enforces_skill_screens_and_rejects_routes_
     assert_eq!(installed["installed"], true);
     assert_eq!(installed["enabled"], true);
     assert_eq!(installed["screens"][0]["route"], "/spaces/build");
+    assert!(
+        main_functions(&state).contains(&"build_space".to_owned()),
+        "enabling build exposes build_space: {:?}",
+        main_functions(&state)
+    );
+    assert!(!main_functions(&state).contains(&"research_space".to_owned()));
 
     let skills = api.get("/api/skills").await;
     let workflow = skills["items"]
@@ -425,6 +431,11 @@ async fn builtin_build_space_installs_enforces_skill_screens_and_rejects_routes_
     assert_eq!(status, StatusCode::OK, "{off}");
     assert_eq!(off["enabled"], false);
     assert_eq!(off["screens"], json!([]));
+    assert!(
+        !main_functions(&state).contains(&"build_space".to_owned()),
+        "disabling build removes build_space: {:?}",
+        main_functions(&state)
+    );
 
     let (status, body) = api
         .call(
@@ -501,6 +512,7 @@ async fn builtin_research_space_branches_experiments_and_records_runs_and_papers
     assert_eq!(status, StatusCode::OK, "{installed}");
     assert_eq!(installed["enabled"], true);
     assert_eq!(installed["screens"][0]["route"], "/spaces/research");
+    assert!(main_functions(&state).contains(&"research_space".to_owned()));
 
     let (status, refused) = api
         .call(
@@ -778,7 +790,7 @@ async fn builtin_design_space_lists_and_serves_only_frames_of_registered_folders
     )
     .unwrap();
     std::fs::write(design_dir.path().join("notes.txt"), "private").unwrap();
-    let (api, _state) = start_with_spaces(home.path(), Vec::new()).await;
+    let (api, state) = start_with_spaces(home.path(), Vec::new()).await;
 
     let (status, off) = api
         .call(Method::GET, "/api/spaces/design/files", None)
@@ -794,6 +806,7 @@ async fn builtin_design_space_lists_and_serves_only_frames_of_registered_folders
         .await;
     assert_eq!(status, StatusCode::OK, "{installed}");
     assert_eq!(installed["screens"][0]["route"], "/spaces/design");
+    assert!(main_functions(&state).contains(&"design_space".to_owned()));
 
     // The runtime home is never a design file: its turns could write there.
     let (status, refused) = api

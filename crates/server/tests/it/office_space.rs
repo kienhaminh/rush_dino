@@ -141,10 +141,17 @@ async fn office_pages_and_asking_main_about_one() {
 }
 
 #[tokio::test]
-async fn a_bot_writes_its_own_pages_through_space_tool() {
+async fn a_bot_writes_its_own_pages_through_office_space_tool() {
     let home = tempfile::tempdir().unwrap();
     let mock = mock_provider::Mock::new("ok".to_owned());
     let (api, state) = mock_provider::setup_with_state(home.path(), mock).await;
+    let engine = state.engine().expect("engine");
+    assert!(
+        engine.tool_registry().get("office_space").is_none(),
+        "office_space must stay unregistered while office is disabled"
+    );
+    assert!(engine.tool_registry().get("space").is_none());
+
     let (status, _) = api
         .call(
             Method::POST,
@@ -153,8 +160,18 @@ async fn a_bot_writes_its_own_pages_through_space_tool() {
         )
         .await;
     assert_eq!(status, StatusCode::OK);
-    let engine = state.engine().expect("engine");
-    let space_tool = engine.tool_registry().get("space").expect("space tool");
+    let office_tool = engine
+        .tool_registry()
+        .get("office_space")
+        .expect("office_space tool");
+    let schema_props = office_tool.parameters()["properties"]
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+    assert!(
+        !schema_props.contains_key("trashed"),
+        "operator-only trashed must not appear in office_space schema: {schema_props:?}"
+    );
     let ctx = rushdino_agent::tools::bash::ToolExecutionContext {
         actor_id: "main".into(),
         ..Default::default()
@@ -162,8 +179,7 @@ async fn a_bot_writes_its_own_pages_through_space_tool() {
 
     let created_raw = rushdino_agent::tools::bash::with_tool_execution_context(
         ctx.clone(),
-        space_tool.execute(json!({
-            "domain": "office",
+        office_tool.execute(json!({
             "action": "create_page",
             "title": "Weekly report",
             "markdown": "# Shipped\n\n- [x] Office"
@@ -179,17 +195,21 @@ async fn a_bot_writes_its_own_pages_through_space_tool() {
 
     let updated_raw = rushdino_agent::tools::bash::with_tool_execution_context(
         ctx.clone(),
-        space_tool.execute(json!({
-            "domain": "office",
+        office_tool.execute(json!({
             "action": "update_page",
             "id": id,
-            "markdown": "Nothing new"
+            "markdown": "Nothing new",
+            "trashed": true
         })),
     )
     .await
     .expect("update_page");
     let rewritten: serde_json::Value = serde_json::from_str(&updated_raw).unwrap();
     assert_eq!(rewritten["blocks"][0]["text"], "Nothing new");
+    assert_eq!(
+        rewritten["trashed"], false,
+        "bots cannot move pages to Trash via office_space"
+    );
 
     // The operator's page stays the operator's.
     let (_, plan) = api
@@ -202,8 +222,7 @@ async fn a_bot_writes_its_own_pages_through_space_tool() {
     assert_eq!(plan["createdBy"], serde_json::Value::Null);
     let err = rushdino_agent::tools::bash::with_tool_execution_context(
         ctx,
-        space_tool.execute(json!({
-            "domain": "office",
+        office_tool.execute(json!({
             "action": "update_page",
             "id": plan["id"].as_str().unwrap(),
             "title": "Mine now"
@@ -212,4 +231,17 @@ async fn a_bot_writes_its_own_pages_through_space_tool() {
     .await
     .expect_err("bot cannot edit operator page");
     assert!(!err.to_string().is_empty());
+
+    let (status, _) = api
+        .call(
+            Method::POST,
+            "/api/spaces/office/toggle",
+            Some(json!({ "enabled": false })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        engine.tool_registry().get("office_space").is_none(),
+        "disabling office must remove office_space from ToolRegistry"
+    );
 }

@@ -157,20 +157,13 @@ pub async fn refresh_runtime_from_disk(
                     ..AgentConfig::default()
                 }
             };
-            let extra_tools: Vec<Arc<dyn Tool>> = vec![
-                Arc::new(crate::agent_backend_tools::SpaceOpsTool::new(
-                    pool.clone(),
-                    runtime.agent_runtime(),
-                    runtime.spaces().cloned(),
-                    config.data_dir.clone(),
-                )),
-                Arc::new(crate::agent_backend_tools::CapabilitiesTool::new(
-                    runtime.config_path().to_path_buf(),
-                    runtime.credentials_path().to_path_buf(),
-                    Some(resolved.profile_id.clone()),
-                    Some(resolved.provider_kind.clone()),
-                )),
-            ];
+            let extra_tools: Vec<Arc<dyn Tool>> = crate::agent_tools::build_core_backend_tools(
+                runtime.spaces().cloned(),
+                runtime.config_path().to_path_buf(),
+                runtime.credentials_path().to_path_buf(),
+                Some(resolved.profile_id.clone()),
+                Some(resolved.provider_kind.clone()),
+            );
             let mut engine_inner = AgentEngine::new(
                 EngineBuildInput {
                     provider,

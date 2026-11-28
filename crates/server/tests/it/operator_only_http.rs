@@ -118,13 +118,13 @@ async fn http_api_and_web_reject_caller_tokens_and_removed_routes_while_in_proce
 
     let spaces = with_tool_execution_context(
         ctx.clone(),
-        registry.get("space").expect("space").execute(json!({
-            "domain": "spaces",
-            "action": "list"
-        })),
+        registry
+            .get("list_spaces")
+            .expect("list_spaces")
+            .execute(json!({})),
     )
     .await
-    .expect("space list");
+    .expect("list_spaces");
     assert!(spaces.contains("items"), "{spaces}");
 
     let bg = with_tool_execution_context(
