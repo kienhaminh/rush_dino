@@ -185,3 +185,49 @@ test("a pending save blocks another selection until it settles", async () => {
     client.clear();
   }
 });
+
+test("the Sandbox switch saves only itself", async () => {
+  const client = new QueryClient();
+  const config = {
+    log_level: "info",
+    limits: { consecutive_failures_before_pause: 3 },
+    host: "localhost",
+    port: 1,
+    data_dir: "/tmp",
+    security: { permission_policy: "standard" as const, sandbox: true },
+  };
+  client.setQueryData(settingsKeys.config, config);
+  const original = settingsApi.saveSecurity;
+  const saved: unknown[] = [];
+  settingsApi.saveSecurity = async (security) => {
+    saved.push(security);
+    return { ...config, security: { ...config.security, ...security } };
+  };
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={client}>
+          <SecuritySettings config={config} />
+        </QueryClientProvider>,
+      ),
+    );
+    const toggle = host.querySelector<HTMLElement>('[aria-label="Sandbox"]')!;
+    expect(toggle).not.toBeNull();
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    await act(async () => toggle.click());
+    await waitFor(() => saved.length === 1);
+    expect(saved[0]).toEqual({ sandbox: false });
+    await waitFor(
+      () =>
+        client.getQueryData<typeof config>(settingsKeys.config)?.security
+          .sandbox === false,
+    );
+  } finally {
+    settingsApi.saveSecurity = original;
+    await act(async () => root.unmount());
+    host.remove();
+    client.clear();
+  }
+});

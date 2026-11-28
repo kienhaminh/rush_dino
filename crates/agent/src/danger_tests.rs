@@ -509,3 +509,74 @@ async fn approve_oversight_gates_mutating_file_and_mcp_actions() {
         .await
         .is_ok());
 }
+
+#[tokio::test]
+async fn with_sandbox_off_a_routine_command_is_judged_as_unfenced() {
+    let switch = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let guard = Guard::new_with_switches(
+        Arc::new(NoChat),
+        None,
+        Vec::new(),
+        PathBuf::from("/tmp"),
+        true,
+        None,
+        Arc::new(AtomicU8::new(0)),
+        switch.clone(),
+    );
+    let standard = |command: &'static str| {
+        let guard = guard.clone();
+        async move {
+            guard
+                .authorize_with_policy(GuardPolicy::Standard, "main", None, command, None)
+                .await
+        }
+    };
+    assert!(standard("cargo test").await.is_ok(), "fenced: runs unasked");
+    assert!(standard("cat Cargo.toml").await.is_ok());
+    switch.store(false, Ordering::SeqCst);
+    assert!(
+        standard("cargo test").await.is_err(),
+        "unfenced: waits for the user, and with no chat fails"
+    );
+    assert!(
+        standard("cat Cargo.toml").await.is_err(),
+        "unfenced: reading file contents is not plainly safe"
+    );
+    assert!(standard("ls").await.is_ok());
+}
+
+#[tokio::test]
+async fn a_prepared_launch_without_a_fence_is_judged_unfenced_even_with_sandbox_on() {
+    let guard = Guard::new_with_reviewer_and_policy(
+        Arc::new(NoChat),
+        None,
+        Vec::new(),
+        PathBuf::from("/tmp"),
+        true,
+        None,
+        Arc::new(AtomicU8::new(0)),
+    );
+    let fence = crate::seatbelt::Fence {
+        writable: vec![PathBuf::from("/tmp")],
+        protected: Vec::new(),
+    };
+    let judge = |fence: Option<crate::seatbelt::Fence>| {
+        let guard = guard.clone();
+        async move {
+            guard
+                .authorize_prepared_launch(
+                    GuardPolicy::Standard,
+                    "main",
+                    None,
+                    "cargo test",
+                    None,
+                    None,
+                    fence.as_ref(),
+                    false,
+                )
+                .await
+        }
+    };
+    assert!(judge(Some(fence)).await.is_ok());
+    assert!(judge(None).await.is_err(), "an unfenced launch waits for the user");
+}

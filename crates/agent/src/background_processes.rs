@@ -338,6 +338,7 @@ impl BackgroundProcesses {
             .env_remove(rushdino_common::config::API_SECRET_ENV)
             .args(["-c", &launch.command])
             .current_dir(&launch.cwd)
+            .env("PATH", crate::seatbelt::shell_path())
             .envs(launch.env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
             .env(MARKER_ENV, &id)
             .stdin(Stdio::null())

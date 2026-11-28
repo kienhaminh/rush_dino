@@ -53,6 +53,34 @@ class ArgumentBuilderTests(unittest.TestCase):
                 )
 
 
+class FenceProbeTests(unittest.TestCase):
+    def probe(self, returncode: int | None, stderr: str = "", exists: bool = True) -> bool:
+        def run(command, **_kwargs):
+            if returncode is None:
+                raise OSError("cannot start")
+            self.assertEqual(command[0], "/usr/bin/sandbox-exec")
+            return delegate.subprocess.CompletedProcess(command, returncode, "", stderr)
+        return delegate.inside_fence(run=run, exists=lambda _path: exists, platform="darwin")
+
+    def test_only_a_refused_nested_sandbox_counts_as_inside_the_fence(self) -> None:
+        self.assertTrue(self.probe(71, "sandbox-exec: sandbox_apply: Operation not permitted\n"))
+        self.assertFalse(self.probe(0))
+        self.assertFalse(self.probe(1, "something else failed"))
+        self.assertFalse(self.probe(None))
+        self.assertFalse(self.probe(71, "sandbox_apply: Operation not permitted", exists=False))
+        self.assertFalse(delegate.inside_fence(
+            run=lambda *_a, **_k: self.fail("probed off macOS"), exists=lambda _p: True, platform="linux",
+        ))
+
+
+class CodexInFenceTests(unittest.TestCase):
+    def test_codex_refuses_to_start_inside_the_fence_and_says_how_to_fix_it(self) -> None:
+        message = delegate.codex_fence_error(lambda: True)
+        self.assertIsNotNone(message)
+        self.assertIn("Sandbox", message)
+        self.assertIsNone(delegate.codex_fence_error(lambda: False))
+
+
 class PromptTests(unittest.TestCase):
     def test_every_prompt_marks_the_session_as_a_worker_before_the_brief(self) -> None:
         prompt = delegate.compose_prompt("Rename the helper.")

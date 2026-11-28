@@ -70,7 +70,7 @@ export type AgentCompactionConfig = { threshold: number; keep_recent: number };
 export type Config = {
   auto_compaction?: AutoCompactionConfig;
   compaction?: AgentCompactionConfig;
-  security: { permission_policy: PermissionPolicy };
+  security: { permission_policy: PermissionPolicy; sandbox?: boolean };
   chat_model_choice?: { profile_id: string; model: string } | null;
   agent?: {
     typesafe_key_set?: boolean;
@@ -149,7 +149,7 @@ export const settingsApi = {
       method: "PATCH",
       body,
     }),
-  saveSecurity: (security: Config["security"]) =>
+  saveSecurity: (security: Partial<Config["security"]>) =>
     request<Config>("/api/config", { method: "PATCH", body: { security } }),
   saveTypeSafeKey: (key: string) =>
     request("/api/credentials", {

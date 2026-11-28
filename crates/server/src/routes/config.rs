@@ -64,6 +64,10 @@ pub async fn patch_config(
         .get("security")
         .and_then(|security| security.get("permission_policy"))
         .is_some();
+    let changes_sandbox = patch
+        .get("security")
+        .and_then(|security| security.get("sandbox"))
+        .is_some();
     // A profile has no model of its own, so a chat choice always names one.
     if let Some(choice) = patch
         .get("chat_model_choice")
@@ -117,6 +121,12 @@ pub async fn patch_config(
         state
             .runtime
             .set_permission_policy(updated.security.permission_policy);
+        state.runtime.update_config(Arc::new(live));
+    }
+    if changes_sandbox {
+        let mut live = (*state.config()).clone();
+        live.security.sandbox = updated.security.sandbox;
+        state.runtime.set_sandbox(updated.security.sandbox);
         state.runtime.update_config(Arc::new(live));
     }
     // With no model chosen nothing could start the engine, so a first choice starts it.

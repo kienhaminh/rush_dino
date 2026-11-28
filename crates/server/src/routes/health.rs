@@ -6,6 +6,7 @@ use crate::state::AppState;
 
 pub async fn healthz(State(state): State<AppState>) -> Json<serde_json::Value> {
     let runtime = state.runtime_status();
+    let sandbox = state.runtime.sandbox();
     Json(json!({
         "status": "ok",
         "automatic_updates_supported": std::env::var("RUSHDINO_UPDATES_INSTALLABLE").is_ok_and(|v| v=="1"),
@@ -23,7 +24,7 @@ pub async fn healthz(State(state): State<AppState>) -> Json<serde_json::Value> {
             .unwrap_or_else(|| "unavailable".to_owned()),
         "effective_profile_id": runtime.effective_profile_id,
         "runtime_unavailable_error": runtime.unavailable_error,
-        "shell_sandbox": rushdino_agent::seatbelt::shell_fence().is_some(),
-        "shell_fence": rushdino_agent::seatbelt::shell_fence_label(),
+        "shell_sandbox": sandbox && rushdino_agent::seatbelt::shell_fence().is_some(),
+        "shell_fence": if sandbox { rushdino_agent::seatbelt::shell_fence_label() } else { "off" },
     }))
 }

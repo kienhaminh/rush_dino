@@ -137,26 +137,29 @@ impl SystemBroker for LocalSystemBroker {
         let cwd = resolve_cwd(request.host_cwd.as_deref(), &workspace)?;
         let full_access =
             request.permission_policy == rushdino_agent::caller::PermissionPolicy::FullAccess;
+        // The operator's Sandbox switch, read once for this launch; a delegate's one-folder fence
+        // does not follow it.
+        let sandbox = self.runtime.sandbox();
         if request.workspace_only && seatbelt::shell_fence().is_none() {
             return Err(AppError::Agent(
                 "delegated workspace requires an available shell fence".into(),
             ));
         }
-        if request.workspace_fenced && seatbelt::shell_fence().is_none() {
+        if sandbox && request.workspace_fenced && seatbelt::shell_fence().is_none() {
             return Err(AppError::Agent(
                 "a Build project folder requires an available shell fence".into(),
             ));
         }
         let fence = (request.workspace_only
-            || request.workspace_fenced
-            || !full_access && seatbelt::shell_fence().is_some())
-            .then(|| {
-                let mut fence = seatbelt::Fence::for_workspace(&workspace, &request.runtime_home);
-                if request.workspace_only {
-                    fence.writable = vec![workspace.clone()];
-                }
-                fence
-            });
+            || sandbox && request.workspace_fenced
+            || sandbox && !full_access && seatbelt::shell_fence().is_some())
+        .then(|| {
+            let mut fence = seatbelt::Fence::for_workspace(&workspace, &request.runtime_home);
+            if request.workspace_only {
+                fence.writable = vec![workspace.clone()];
+            }
+            fence
+        });
         Ok(ShellLaunch {
             workspace,
             cwd,

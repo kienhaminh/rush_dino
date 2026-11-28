@@ -304,7 +304,7 @@ const HOME_TOOL_DIRS: [&str; 5] = [
 /// `cargo test`, next to the `deps` directory) is first, so a plain `rushdino`
 /// command resolves without an absolute path. Existing toolchain folders the server's own `PATH`
 /// lacks come last, so a project's checks find `bun`, `cargo` or `node` without a `PATH` export.
-fn shell_path() -> OsString {
+pub(crate) fn shell_path() -> OsString {
     let mut dirs: Vec<PathBuf> =
         std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect();
     if let Some(dir) = cli_directory() {
