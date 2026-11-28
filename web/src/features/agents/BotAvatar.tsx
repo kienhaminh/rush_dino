@@ -1,8 +1,10 @@
+import { type CSSProperties, useId } from "react";
 import { cn } from "@/lib/utils";
 import type { AgentMood } from "./api";
 import {
-  SHAPE_PATHS,
+  SHAPE_GEOMETRY,
   deriveBotVisualState,
+  hashSeed,
   resolveBotAvatar,
   type BotAvatarExpression,
   type BotAvatarSpec,
@@ -349,6 +351,11 @@ function Eyes({
   }
 }
 
+/** At or below this size the body is a flat fill. */
+const FLAT_MAX = 20;
+/** Below this size nothing moves; only the status mark shows. */
+const STILL_BELOW = 36;
+
 export function BotAvatar({
   id,
   avatar,
@@ -368,16 +375,15 @@ export function BotAvatar({
   size?: number;
   className?: string;
 }) {
+  const gradientId = useId();
   const resolved = resolveBotAvatar(id, avatar);
   const visualState =
     visualStateOverride ??
     deriveBotVisualState({ mood, pendingApprovalCount, lastCompletedAt });
-  const eyeY =
-    resolved.shape === "triangle"
-      ? 35
-      : resolved.shape === "droplet"
-        ? 36
-        : 31;
+  const geometry = SHAPE_GEOMETRY[resolved.shape];
+  const lit = size > FLAT_MAX;
+  // Loops start at a phase from the id, so a list never blinks in sync.
+  const phase = `${-((hashSeed(id || "bot") % 640) / 100)}s`;
 
   return (
     <span
@@ -386,7 +392,14 @@ export function BotAvatar({
       data-shape={resolved.shape}
       data-expression={resolved.expression}
       data-color={resolved.color.id}
-      style={{ width: size, height: size }}
+      data-still={size < STILL_BELOW ? "" : undefined}
+      style={
+        {
+          width: size,
+          height: size,
+          "--bot-avatar-phase": phase,
+        } as CSSProperties
+      }
       aria-hidden="true"
     >
       <svg
@@ -395,18 +408,42 @@ export function BotAvatar({
         role="img"
         aria-hidden="true"
       >
-        <path
-          d={SHAPE_PATHS[resolved.shape]}
-          fill={resolved.color.hex}
-          stroke="var(--border)"
-          strokeOpacity={resolved.color.id === "cream" ? 0.9 : 0.25}
-          strokeWidth="1.5"
-        />
-        <Eyes
-          expression={resolved.expression}
-          stroke={resolved.color.eye}
-          shapeY={eyeY}
-        />
+        {lit ? (
+          <defs>
+            <linearGradient
+              id={gradientId}
+              gradientUnits="userSpaceOnUse"
+              x1="14"
+              y1="4"
+              x2="50"
+              y2="60"
+            >
+              <stop offset="0" stopColor={resolved.color.top} />
+              <stop offset="0.48" stopColor={resolved.color.hex} />
+              <stop offset="1" stopColor={resolved.color.bottom} />
+            </linearGradient>
+          </defs>
+        ) : null}
+        <g className="bot-avatar-pose">
+          <g className="bot-avatar-body">
+            <path
+              d={geometry.d}
+              fill={lit ? `url(#${gradientId})` : resolved.color.hex}
+              stroke={resolved.color.id === "cream" ? "var(--border)" : "none"}
+              strokeWidth="1.5"
+            />
+            <g
+              transform={`translate(${geometry.cx} ${geometry.cy}) scale(${geometry.scale}) translate(-32 -31)`}
+            >
+              <g className="bot-avatar-look">
+                <Eyes
+                  expression={resolved.expression}
+                  stroke={resolved.color.eye}
+                />
+              </g>
+            </g>
+          </g>
+        </g>
       </svg>
       {visualState === "notification" ? (
         <span
