@@ -15,19 +15,17 @@ use rushdino_agent::{tool_registry::Tool, tools::bash::current_tool_execution_co
 use rushdino_common::{config::Provider, error::RefusalKind, AppError, Result};
 
 use crate::{
+    build_space_domain::{
+        get_session_detail, list_sessions_rows, load_repos_with_meta, measure_repo_disk,
+        measure_session_disk, update_session_row, UpdateSessionRequest,
+    },
+    capabilities_service::build_capabilities_response,
+    design_space_domain::{get_file_detail, get_frame_detail, list_files_rows},
     office_pages::{self, NewPage, PagePatch, Section, Writer},
-    routes::{
-        build_space::{
-            get_session_detail, list_sessions_rows, load_repos_with_meta, measure_repo_disk,
-            measure_session_disk, update_session_row, UpdateSessionRequest,
-        },
-        capabilities::build_capabilities_response,
-        design_space::{get_file_detail, get_frame_detail, list_files_rows},
-        research_space::{
-            create_paper_row, create_run_row, get_experiment_detail, get_project_detail,
-            list_experiment_rows_from, load_projects, update_experiment_row, update_run_row,
-            CreatePaperRequest, RunInput, UpdateExperimentRequest,
-        },
+    research_space_domain::{
+        create_paper_row, create_run_row, get_experiment_detail, get_project_detail,
+        list_experiment_rows_from, load_projects, update_experiment_row, update_run_row,
+        CreatePaperRequest, RunInput, UpdateExperimentRequest,
     },
     spaces::SpaceHost,
 };
