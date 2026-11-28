@@ -10,6 +10,7 @@ Read the operator's request and the Build Session header for the project folder,
 
 Work habits that keep the session moving without the operator:
 
+- Every change goes docs, then tests, then code: update the feature doc, write the tests and run them to see them fail, then implement until they pass. Put this order in each teammate's brief.
 - Change files with `write` and `edit`, not shell heredocs, `sed -i` or inline scripts.
 - Keep shell commands plain: one program per step, no `$(...)` or backticks. Commands with substitutions go to review and may wait for the operator.
 - Your own turn has a budget of tool rounds. Spend it on scoping, briefing, review and the report; hand implementation that touches more than a couple of files to a teammate.

@@ -11,7 +11,7 @@ These instructions are for you, a coding agent building RushDino. RushDino is a 
 
 1. Read the feature page and the glossary terms it uses before building.
 2. A change that alters, removes or weakens a documented rule needs the user's confirmation before any code.
-3. Update the page first, then the code, then check the code against the page.
+3. Update the page first, then write the tests and run them to see them fail, then the code, then check the code against the page.
 4. Sync the docs in the same commit before calling it done. Checklist: Docs in [coding standards](docs/coding-standards.md).
 
 ## Working rules

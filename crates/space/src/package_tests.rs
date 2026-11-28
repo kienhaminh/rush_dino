@@ -152,7 +152,7 @@ async fn installs_bundled_build_space_from_catalog_source() {
         .expect("install builtin:build");
     assert_eq!(pkg.id(), "build");
     assert_eq!(pkg.version(), Some("0.4.0"));
-    assert_eq!(pkg.migrations().len(), 3);
+    assert_eq!(pkg.migrations().len(), 4);
     assert_eq!(pkg.skills().len(), 1);
     assert_eq!(pkg.skills()[0].name, "build-workflow");
     assert_eq!(pkg.screens().len(), 1);
