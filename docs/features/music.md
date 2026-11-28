@@ -18,7 +18,8 @@ flowchart LR
     C -->|valid draft| V[(Versions, as MusicXML)]
     S -->|song and remaining flags| M
     M -->|one answer| O
-    V --> W[Music screen: staff, playback, versions]
+    V --> L[Songs screen: pick a song]
+    L --> W[Song screen: staff, timeline, playback, versions]
 ```
 
 ## Rules
@@ -36,10 +37,12 @@ Decided, not built. It builds on the Space contract (`crates/space`), `/api/spac
 - **English fit reads stress from a pronunciation dictionary.** In a word of several syllables, the stressed syllable must not sit on a weaker beat than an unstressed syllable of the same word. One-syllable words are free. A word the dictionary does not hold is reported as unchecked, never guessed.
 - **The dictionary is data shipped with the binary:** the CMU Pronouncing Dictionary. It is the one thing `music` takes from outside; RushDino cannot author it.
 - **Every save is a new version.** Versions are append-only. Restoring an old one saves it again as the newest.
-- **The Space has one read-only screen.** It lists songs, draws the staff with lyrics under the notes and the flagged syllables marked, plays the melody, and shows and restores versions. Every change to a song goes through chat, so there is one write path and it always passes the checker.
+- **The Space has two screens, and neither edits a song.** Every change to a song goes through chat, so there is one write path and it always passes the checker.
+- **The songs screen picks a song.** It shows every song as a card with its length, language, newest version, fit-flag count, the teammate's state (working, waiting on the operator, done) and when it last changed, with search and a filter by state. Its New song button and its request box send a message to Main; neither creates a song directly.
+- **The song screen shows one song.** It draws the staff with lyrics under the notes and the flagged syllables marked, lists the checks the newest save passed and the remaining fit flags, and shows the selected note's pitch, position, syllable and tone or stress. A timeline under it lays out the same voice as lanes for sections, melody, lyrics and fit flags; it adds no second part. It plays the melody, lists versions and restores one, offers the shown version as a MusicXML download, and keeps the chat with Main beside it.
 - **RushDino draws and plays the song itself.** The web app renders the staff from the MusicXML RushDino wrote and plays the notes with the browser's audio synthesis. It adds no notation or audio library, and it reads only the subset of MusicXML that RushDino writes.
 - **Switched on by the operator** in `[spaces]` in `config.toml`. Off, the teammate, skill, tools and screen are hidden and the songs are kept.
-- **Routes.** The Space's tools reach only its teammate. The operator's routes list songs, read a version with its flags, and restore a version.
+- **Routes.** The Space's tools reach only its teammate. The operator's routes list songs, read a version with its flags, download a version as MusicXML, and restore a version.
 
 #### Open questions
 
@@ -47,7 +50,7 @@ Decided, not built. It builds on the Space contract (`crates/space`), `/api/spac
 - **What `music` publishes as Shared records.** Nothing is published until a second Space needs it.
 - **Importing a MusicXML file written elsewhere.**
 
-Why: a model writes plausible melodies and lyrics but cannot be trusted to count beats or to hear a tone fight a note, so code owns every rule that has a right answer and the model owns the choices that do not. Blocking only on validity keeps a deliberate artistic exception possible while guaranteeing that what is stored can always be drawn and played. Writing through tools keeps drafts cheap in tokens. Drawing and playing in-house is affordable because a song is one voice, and it keeps the web app free of a large dependency. A read-only screen avoids a second write path that could bypass the checker.
+Why: a model writes plausible melodies and lyrics but cannot be trusted to count beats or to hear a tone fight a note, so code owns every rule that has a right answer and the model owns the choices that do not. Blocking only on validity keeps a deliberate artistic exception possible while guaranteeing that what is stored can always be drawn and played. Writing through tools keeps drafts cheap in tokens. Drawing and playing in-house is affordable because a song is one voice, and it keeps the web app free of a large dependency. Screens that never edit a song avoid a second write path that could bypass the checker; splitting the list from the song gives each song the room an editor layout needs.
 
 Related: [The Space contract](spaces.md#the-contract).
 
