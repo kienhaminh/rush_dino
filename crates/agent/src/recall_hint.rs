@@ -104,7 +104,7 @@ async fn memory_line(
                 terms,
             )
         });
-    let command = format!("`rushdino memory search \"{search_terms}\"`");
+    let command = format!("`memory` tool (`action: \"search_memory\"`, `query: \"{search_terms}\"`)" );
     if let Some(record) = record {
         return Some(format!(
             "- Memory: \"{}\" → {command}",

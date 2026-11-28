@@ -48,7 +48,6 @@ impl SystemBroker for MockBroker {
                 protected: Vec::new(),
             }),
             env: vec![],
-            caller_token: None,
         })
     }
 
@@ -206,7 +205,7 @@ async fn a_backgrounded_command_is_refused_with_a_hint_and_never_runs() {
             .await
             .expect_err("backgrounded command admitted")
             .to_string();
-        assert!(error.contains("rushdino process start"), "{error}");
+        assert!(error.contains("background_process"), "{error}");
         assert!(broker.last_request.lock().unwrap().is_none());
     }
     tool.execute(json!({"command": "cargo build && cargo test"}))

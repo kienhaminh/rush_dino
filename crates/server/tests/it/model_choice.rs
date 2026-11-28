@@ -117,6 +117,7 @@ async fn start(with_key: bool) -> Instance {
         .expect("save credentials");
     let mut worker = crate::support::bot_template("routing-worker", "Test worker", "You are a worker.");
     worker.tools = Some("read".to_owned());
+    worker.profile_id = Some("recorded".to_owned());
     worker.model = Some("gpt-4.1".to_owned());
     crate::support::seed_bot_at_home(
         home.path(),
@@ -276,7 +277,20 @@ async fn assignments_select_worker_model_and_trace_while_ordinary_inbox_keeps_ag
                     .expect("stored assignment tier");
             assert_eq!(stored_tier.as_deref(), tier);
         } else {
-            let (status, sent) = instance.server.api.call(Method::POST, "/api/agent-tools/inbox", Some(json!({"args": {"action": "send", "to": "routing-worker", "content": message}}))).await;
+            let msg = json!({
+                "tool": "message_agent",
+                "args": {"to": "routing-worker", "content": message}
+            })
+            .to_string();
+            let (status, sent) = instance
+                .server
+                .api
+                .call(
+                    Method::POST,
+                    "/api/runs",
+                    Some(json!({"conversationId": "desktop", "message": msg})),
+                )
+                .await;
             assert!(status.is_success(), "{sent}");
         }
         let deadline = Instant::now() + Duration::from_secs(30);
@@ -291,7 +305,10 @@ async fn assignments_select_worker_model_and_trace_while_ordinary_inbox_keeps_ag
                     request["messages"].as_array().is_some_and(|messages| {
                         messages
                             .iter()
-                            .any(|item| crate::support::text_of(item).contains(message))
+                            .any(|item| crate::support::text_of(item).contains("You are a worker."))
+                            && messages
+                                .iter()
+                                .any(|item| crate::support::text_of(item).contains(message))
                     })
                 })
                 .map(|request| request["model"].clone());

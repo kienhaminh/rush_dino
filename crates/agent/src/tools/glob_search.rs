@@ -8,7 +8,7 @@ use rushdino_common::{AppError, Result};
 
 use rushdino_security::glob::glob_matches;
 
-use crate::{tool_registry::Tool, tools::bash::current_tool_execution_context};
+use crate::{file_edit_ops, tool_registry::Tool, tools::bash::current_tool_execution_context};
 
 pub struct GlobSearchTool {
     workspace: PathBuf,
@@ -24,7 +24,7 @@ impl GlobSearchTool {
 fn should_skip(name: &str) -> bool {
     matches!(
         name,
-        ".git" | "node_modules" | "target" | ".next" | "dist" | "__pycache__" | ".venv"
+        ".git" | ".locks" | "node_modules" | "target" | ".next" | "dist" | "__pycache__" | ".venv"
     )
 }
 
@@ -105,6 +105,9 @@ impl Tool for GlobSearchTool {
             };
 
             if !entry.file_type().is_file() {
+                continue;
+            }
+            if file_edit_ops::is_read_denied(entry.path(), &self.workspace) {
                 continue;
             }
 
@@ -220,5 +223,22 @@ mod tests {
         assert_eq!(parsed["showing"], 3);
         assert!(parsed["truncated"].as_bool().unwrap());
         assert_eq!(parsed["files"].as_array().unwrap().len(), 3);
+    }
+
+    #[tokio::test]
+    async fn skips_credentials_env_and_runtime_db() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("credentials.toml"), "secret").unwrap();
+        std::fs::write(dir.path().join(".env.local"), "secret").unwrap();
+        std::fs::write(dir.path().join("data.db"), "sqlite").unwrap();
+        std::fs::write(dir.path().join("notes.txt"), "ok").unwrap();
+
+        let tool = GlobSearchTool::new(dir.path().to_path_buf());
+        let result = tool.execute(json!({"pattern": "**/*"})).await.unwrap();
+        let parsed: Value = serde_json::from_str(&result).unwrap();
+        assert_eq!(parsed["total"], 1, "{parsed}");
+        let files = parsed["files"].as_array().unwrap();
+        assert_eq!(files.len(), 1);
+        assert!(files[0].as_str().unwrap().ends_with("notes.txt"));
     }
 }

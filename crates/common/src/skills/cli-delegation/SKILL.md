@@ -1,10 +1,10 @@
 ---
 name: cli-delegation
-description: Check installed local CLI capabilities (`rushdino capabilities --json`) before invoking external CLIs (`codex`, `claude`, `agy`, `opencode`, `gh`, `git`, `ffmpeg`) via `bash` or `rushdino process start`.
+description: Check installed local CLI capabilities (`capabilities` tool) before invoking external CLIs (`codex`, `claude`, `agy`, `opencode`, `gh`, `git`, `ffmpeg`) via `bash` or `background_process`.
 metadata:
   category: coding
   tags: cli, delegation, codex, claude, agy, capabilities
-allowed-tools: bash read
+allowed-tools: capabilities background_process bash read
 ---
 
 # CLI Delegation
@@ -13,11 +13,7 @@ Never assume an external CLI (`codex`, `claude`, `agy`, `opencode`, `gh`, `git`,
 
 ## 1. Check capabilities first
 
-Run `rushdino capabilities --json` in `bash` before delegating to or invoking any local CLI:
-
-```bash
-rushdino capabilities --json
-```
+Call the `capabilities` tool before delegating to or invoking any local CLI.
 
 Read `localClis` in the JSON output:
 - Only invoke a CLI when its entry has `"available": true`.
@@ -38,17 +34,15 @@ Pass an explicit non-interactive prompt, working directory, and appropriate time
 
 - **Codex (`codex`)**: `codex exec --cd "<workspace>" "<prompt>"`
 - **Claude Code (`claude`)**: `claude -p "<prompt>"` (inside the target workspace directory)
-- **Antigravity (`agy`)**: run `agy` with explicit subcommand/arguments per `agy --help`, or use `rushdino image generate --antigravity ...` for image generation.
+- **Antigravity (`agy`)**: run `agy` with explicit subcommand/arguments per `agy --help`, or use the `generate_image` tool (`backend: "antigravity"`) for image generation.
 
-### Long-running tasks (`rushdino process start`)
+### Long-running tasks (`background_process`)
 
-For tasks that may run longer than a single `bash` timeout (or watchers/servers), never use `&`, `nohup`, or `disown` in `bash`. Start them via the server process manager:
+For tasks that may run longer than a single `bash` timeout (or watchers/servers), never use `&`, `nohup`, or `disown` in `bash`. Start them via `background_process`:
 
-```bash
-rushdino process start --name cli-task --dir "<workspace>" -- codex exec "<prompt>"
-rushdino process wait cli-task --timeout 120
-rushdino process logs cli-task --tail 100
-rushdino process stop cli-task
-```
+- `background_process` (`action: "start"`, `name: "cli-task"`, `dir: "<workspace>"`, `command: "codex exec \"<prompt>\""`)
+- `background_process` (`action: "wait"`, `id: "cli-task"`, `timeout_secs: 120`)
+- `background_process` (`action: "logs"`, `id: "cli-task"`, `tail: 100`)
+- `background_process` (`action: "stop"`, `id: "cli-task"`)
 
 Check exit status and output before claiming success; if the external CLI fails on auth or missing sign-in, report the failure rather than attempting credential workarounds.

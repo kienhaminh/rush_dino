@@ -1,5 +1,5 @@
-//! `POST /api/agent-tools/:kind`: the tools behind `rushdino session|memory search`
-//! and `agent message|inbox`, run as the agent named by the caller token.
+//! `POST /api/search/:kind`: Operator-only search across memory and conversation history
+//! (`rushdino memory search` / `rushdino session search`).
 use axum::{extract::Path, extract::State, Json};
 use rushdino_common::Result;
 use serde::Deserialize;
@@ -9,21 +9,18 @@ use crate::state::AppState;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct AgentToolRequest {
-    /// The tool's own arguments, such as `query` and `limit`.
+pub struct SearchRequest {
     pub args: Value,
 }
 
 pub async fn run(
     Path(kind): Path<String>,
     State(state): State<AppState>,
-    agent: crate::routes::RequestCaller,
-    Json(request): Json<AgentToolRequest>,
+    Json(request): Json<SearchRequest>,
 ) -> Result<Json<Value>> {
-    let caller = agent.caller();
     let output = state
         .engine()?
-        .run_agent_tool(&kind, request.args, caller)
+        .run_operator_search(&kind, request.args)
         .await?;
     Ok(Json(
         serde_json::from_str(&output).unwrap_or(Value::String(output)),

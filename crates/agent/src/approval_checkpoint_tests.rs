@@ -148,7 +148,6 @@ impl crate::system_broker::SystemBroker for RealShellBroker {
             cwd: request.workspace.clone(),
             fence: None,
             env: vec![],
-            caller_token: None,
         })
     }
 

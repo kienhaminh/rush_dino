@@ -154,13 +154,6 @@ impl crate::engine::AgentEngine {
         .await
     }
 
-    pub async fn handoff_between_agents(
-        &self,
-        input: crate::team_ops::HandoffInput,
-    ) -> Result<crate::agent_message_store::AgentMessage> {
-        crate::team_ops::handoff(&self.agent_manager, &self.message_store, input).await
-    }
-
     pub async fn delete_agent_template(&self, name: &str) -> Result<()> {
         self.agent_manager.delete_bot(name).await
     }

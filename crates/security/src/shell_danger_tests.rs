@@ -16,8 +16,8 @@
 //! - lets the agent reset or uninstall RushDino, delete a
 //!   skill, or change a `security` setting; or flags reads and ordinary writes.
 use super::{
-    background_process_control, dangerous, has_shell_substitution, plain, plain_without_contents,
-    safe_rushdino_cli,
+    background_process_control, dangerous, dangerous_in_scope, has_shell_substitution, plain,
+    plain_without_contents, WorkspaceScope,
 };
 
 #[test]
@@ -385,7 +385,7 @@ fn only_a_lone_rushdino_process_call_is_left_to_the_server() {
 }
 
 #[test]
-fn quote_aware_substitution_and_safe_rushdino_cli_classify_accurately() {
+fn quote_aware_substitution_classifies_accurately() {
     for literal in [
         "echo 'a; b; `foo` $(bar)'",
         "rushdino agent create --name x --anti-jobs 'a; b -> c <tag>' --prompt 'hello $(world)'",
@@ -401,28 +401,6 @@ fn quote_aware_substitution_and_safe_rushdino_cli_classify_accurately() {
     ] {
         assert!(has_shell_substitution(sub), "{sub}");
     }
-
-    for safe in [
-        "rushdino agent create --new --name paper-raptor --anti-jobs 'Không xóa tệp; Không sửa gốc' --prompt 'Dùng cấu trúc -> IMRaD' --json",
-        "rushdino agent delete researcher --json",
-        "rushdino skill remove foo",
-        "rushdino config set security.permission_policy full_access",
-        "rushdino task create --title 'Fix bug' --agent scout --json",
-        "rushdino image generate --prompt 'dino' --name dino --json",
-    ] {
-        assert!(safe_rushdino_cli(safe), "{safe}");
-    }
-
-    for unsafe_or_flagged in [
-        "rushdino reset",
-        "rushdino uninstall",
-        "rushdino status > out.txt",
-        "RUSHDINO_HOST=x rushdino status",
-        "rushdino status; rm -rf /tmp/x",
-        "rushdino agent create --name $(id)",
-    ] {
-        assert!(!safe_rushdino_cli(unsafe_or_flagged), "{unsafe_or_flagged}");
-    }
 }
 
 #[test]
@@ -435,6 +413,8 @@ fn arithmetic_comments_and_plain_quoted_heredocs_are_not_substitutions() {
         "python3 - <<'PY'\nprint(f'{1}')  # `tick` $(x) \\\nPY\necho ok",
         "cat <<<'here' # it's a comment $(x)",
         "echo hi # don't $(x)",
+        "cargo test \\\n  --workspace",
+        "echo \"hello \\\n  world\"",
     ] {
         assert!(!has_shell_substitution(literal), "{literal}");
     }
@@ -481,4 +461,36 @@ fn arithmetic_comments_and_plain_quoted_heredocs_are_not_substitutions() {
     ] {
         assert!(has_shell_substitution(sub), "{sub:?}");
     }
+}
+
+#[test]
+fn workspace_scope_allows_inside_workspace_cleanup_and_worktree_git_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = dir.path().join("workspace");
+    let outside = dir.path().join("outside");
+    std::fs::create_dir_all(&workspace).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    let scope = WorkspaceScope {
+        workspace: &workspace,
+        cwd: &workspace,
+        worktree_fenced: true,
+    };
+
+    assert!(dangerous_in_scope("rm -rf dist", Some(scope)).is_none());
+    assert!(dangerous_in_scope("find ./dist -delete", Some(scope)).is_none());
+    assert!(dangerous_in_scope("git reset --hard HEAD", Some(scope)).is_none());
+    assert!(dangerous_in_scope("git clean -fdx", Some(scope)).is_none());
+    assert!(dangerous_in_scope("git branch -D old-branch", Some(scope)).is_none());
+
+    assert!(dangerous_in_scope("rm -rf /tmp/other", Some(scope)).is_some());
+    assert!(dangerous_in_scope("rm -rf ../outside", Some(scope)).is_some());
+    assert!(dangerous_in_scope("rm -rf .", Some(scope)).is_some());
+    assert!(dangerous_in_scope("git push --force origin main", Some(scope)).is_some());
+
+    let non_worktree = WorkspaceScope {
+        workspace: &workspace,
+        cwd: &workspace,
+        worktree_fenced: false,
+    };
+    assert!(dangerous_in_scope("git reset --hard HEAD", Some(non_worktree)).is_some());
 }

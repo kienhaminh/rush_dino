@@ -8,9 +8,7 @@ use crate::state::AppState;
 
 pub async fn generate_image(
     State(state): State<AppState>,
-    agent: crate::routes::RequestCaller,
     Json(request): Json<ImageRequest>,
 ) -> Result<Json<GeneratedImage>> {
-    let caller = agent.caller();
-    Ok(Json(state.engine()?.generate_image(request, caller).await?))
+    Ok(Json(state.engine()?.generate_image(request, None).await?))
 }

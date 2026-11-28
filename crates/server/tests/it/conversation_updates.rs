@@ -715,19 +715,16 @@ async fn events_require_operator_ownership_and_release_bounded_capacity_on_close
         .await
         .unwrap();
     assert_eq!(unsigned.status(), StatusCode::UNAUTHORIZED);
-    let token = crate::support::caller_token(
-        &h.state,
-        rushdino_agent::caller::Caller {
-            actor: "sse-agent".into(),
-            ..Default::default()
-        },
-    );
-    let (status, body) = h
-        .api
-        .call_as(token.secret(), Method::GET, path, json!({}))
-        .await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
-    assert_eq!(body["error"], "operator_only");
+    let rejected = reqwest::Client::new()
+        .get(format!("{}{path}", h.api.base))
+        .header(
+            "x-rushdino-caller-token",
+            "rdct_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        )
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(rejected.status(), StatusCode::UNAUTHORIZED);
     sqlx::query("INSERT INTO conversations(id,title,source,owner_id,created_at,updated_at) VALUES('sse-foreign','Private','session','another-owner','now','now')")
         .execute(&*h.state.pool()).await.unwrap();
     for id in ["sse-foreign", "sse-missing"] {

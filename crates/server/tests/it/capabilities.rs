@@ -1,7 +1,6 @@
 use std::path::{Path, PathBuf};
 
 use axum::http::StatusCode;
-use rushdino_agent::caller::Caller;
 use rushdino_common::{
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
     AppConfig, CredentialsConfig,
@@ -159,28 +158,35 @@ async fn system_capabilities_reports_layers_clis_and_redacts_secrets() {
         assert_eq!(entry["boundary"], "cli_only");
     }
 
-    // Teammate caller tokens can read capabilities too.
-    let token = support::caller_token(
-        &state,
-        Caller {
-            actor: "forge".to_owned(),
-            conversation: Some("inbox-forge@desktop".to_owned()),
-            run: Some("run-cap-1".to_owned()),
-            workspace: Some(home.path().to_string_lossy().into_owned()),
-            depth: 1,
-            ..Caller::default()
+    // Teammates read capabilities in-process; HTTP rejects caller tokens.
+    let engine = state.engine().expect("engine");
+    let caps_tool = engine
+        .tool_registry()
+        .get("capabilities")
+        .expect("capabilities tool");
+    let caps_raw = rushdino_agent::tools::bash::with_tool_execution_context(
+        rushdino_agent::tools::bash::ToolExecutionContext {
+            actor_id: "forge".to_owned(),
+            conversation_id: Some("inbox-forge@desktop".to_owned()),
+            run_id: Some("run-cap-1".to_owned()),
+            ..Default::default()
         },
-    );
-    let agent_res = reqwest::Client::new()
+        caps_tool.execute(serde_json::json!({})),
+    )
+    .await
+    .expect("in-process capabilities");
+    let caps_json: Value = serde_json::from_str(&caps_raw).expect("capabilities json");
+    assert!(caps_json["localClis"].is_array(), "{caps_json}");
+    let denied_res = reqwest::Client::new()
         .get(format!("{}/api/system/capabilities", server.base))
         .header(
-            rushdino_agent::caller_tokens::CALLER_TOKEN_HEADER,
-            token.secret(),
+            "x-rushdino-caller-token",
+            "rdct_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
         )
         .send()
         .await
         .expect("agent request");
-    assert_eq!(agent_res.status(), StatusCode::OK);
+    assert_eq!(denied_res.status(), StatusCode::UNAUTHORIZED);
 }
 
 #[tokio::test]

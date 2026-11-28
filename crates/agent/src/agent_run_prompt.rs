@@ -102,8 +102,8 @@ pub(crate) fn agent_run_messages(
     messages
 }
 
-/// How a bot on the basic harness reaches RushDino (ADR 0045).
-const TEAM_CLI: &str = "\n## RushDino CLI\nUse `message_agent` directly to message other bots or `main`. Drive RushDino via `rushdino` in `bash` (`rushdino agent list`/`get`/`create`, `rushdino space list`, `rushdino capabilities --json`, `rushdino memory search`, `rushdino catalog list --json`, `rushdino process start --name <name> -- <cmd>`).";
+/// How a bot on the basic harness reaches RushDino in-process tools.
+const TEAM_CLI: &str = "\n## Team & Backend Tools\nUse in-process tools directly instead of running `rushdino` CLI commands: `message_agent` (talk to teammates or `main`), `team_tasks` (shared Kanban cards and read-only roster inspection), `memory` (search memory, past conversations, or inbox), `list_spaces` (discover Spaces) and enabled Space tools such as `build_space`, `research_space`, `office_space`, or `design_space` (read/update enabled Spaces), `capabilities` (check local CLI/provider readiness), `background_process` (long-lived processes), and `generate_image`.";
 
 fn new_id() -> String {
     uuid::Uuid::new_v4().to_string()

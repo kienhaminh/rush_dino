@@ -160,13 +160,6 @@ pub enum UpdateAction {
 }
 
 pub async fn execute(action: UpdateAction) -> Result<()> {
-    if std::env::var_os(rushdino_agent::caller_tokens::CALLER_TOKEN_ENV).is_some()
-        && !matches!(&action, UpdateAction::Status)
-    {
-        return Err(AppError::Validation(
-            "updates can only be managed by the local operator".into(),
-        ));
-    }
     let home = init::default_home_dir();
     match action {
         UpdateAction::ValidateServer => return validate_server().await,
@@ -256,11 +249,6 @@ pub async fn run_managed() -> Result<()> {
         .try_init();
     let home = init::default_home_dir();
     updates::directory(&home)?;
-    if std::env::var_os(rushdino_agent::caller_tokens::CALLER_TOKEN_ENV).is_some() {
-        return Err(AppError::Validation(
-            "only the local operator may start the managed service".into(),
-        ));
-    }
     let _lock = acquire_lock(&home)?;
     if home.join("updates/installing.json").exists() {
         tracing::error!("unfinished update: service paused for repair; inspect rushdino updates status and retained backups");

@@ -16,7 +16,6 @@ pub mod background_processes;
 pub mod background_scope;
 pub mod bot_tasks;
 pub mod caller;
-pub mod caller_tokens;
 pub mod command_output;
 pub mod compaction;
 pub mod context;
@@ -117,7 +116,7 @@ pub use tool_registry::{Tool, ToolRegistry};
 pub use usage_metrics_store::{UsageMetricSnapshot, UsageMetricsStore};
 
 pub use team_ops::{
-    assign_work, create_agent, default_temperament, handoff, list_teammates, persist_teammate,
+    assign_work, create_agent, default_temperament, list_teammates, persist_teammate,
     persist_teammate_async, teammate_is_data_capable, validate_oversight, AssignWorkInput,
-    AssignmentRecord, HandoffInput, PersistTeammateInput, DEFAULT_TEMPERAMENTS, OPERATOR_ID,
+    AssignmentRecord, PersistTeammateInput, DEFAULT_TEMPERAMENTS, OPERATOR_ID,
 };

@@ -35,6 +35,7 @@ import {
 } from "./agentMessageNotes";
 import { ActiveTurn, AgentTurn, FailureBubble, UserTurn } from "./TurnView";
 import { turnLayout } from "./turnLayout";
+import { timeLabel } from "./timeLabels";
 import { isOutgoingRecorded, type OutgoingMessage } from "./outgoingMessage";
 import {
   beginPendingSend,
@@ -466,26 +467,6 @@ function ScrollOnSend({ request }: { request: number }) {
   return null;
 }
 
-function localDateKey(date: Date): string {
-  return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
-}
-
-function formatDateSeparator(isoString: string, today: Date): string | null {
-  const date = new Date(isoString);
-  if (Number.isNaN(date.getTime())) return null;
-
-  const todayKey = localDateKey(today);
-  if (localDateKey(date) === todayKey) return "Today";
-
-  const yesterday = new Date(today);
-  yesterday.setDate(yesterday.getDate() - 1);
-  if (localDateKey(date) === localDateKey(yesterday)) return "Yesterday";
-
-  const options: Intl.DateTimeFormatOptions = { month: "long", day: "numeric" };
-  if (date.getFullYear() !== today.getFullYear()) options.year = "numeric";
-  return new Intl.DateTimeFormat(undefined, options).format(date);
-}
-
 function MessageList({
   messages,
   layout,
@@ -502,13 +483,9 @@ function MessageList({
   return messages.map((message, index) => {
     const traceId = layout.traceIds.get(index) ?? null;
     const notes = agentNotesByIndex.get(index);
-    const date = new Date(message.created_at);
-    const key = Number.isNaN(date.getTime()) ? null : localDateKey(date);
-    const separator =
-      key && key !== previous
-        ? formatDateSeparator(message.created_at, today)
-        : null;
-    if (key) previous = key;
+    const separator = timeLabel(message.created_at, previous, today);
+    if (!Number.isNaN(Date.parse(message.created_at)))
+      previous = message.created_at;
     return (
       <Fragment key={message.id}>
         {separator && (
@@ -538,6 +515,7 @@ function MessageList({
               targetAgentIds={group.targetAgentIds}
               items={group.items}
               agents={agents}
+              createdAt={group.createdAt}
             />
           </MessageScrollerItem>
         ))}

@@ -14,7 +14,6 @@ fn launch(command: &str, cwd: &Path) -> Launch {
         name: None,
         lifetime: None,
         owner: None,
-        caller_token: None,
     }
 }
 
@@ -474,7 +473,7 @@ fn bash_points_backgrounded_commands_at_rushdino_process() {
         "setsid ./watch.sh",
     ] {
         let hint = backgrounding_hint(command).unwrap_or_else(|| panic!("{command}"));
-        assert!(hint.contains("rushdino process start"), "{hint}");
+        assert!(hint.contains("background_process"), "{hint}");
     }
     for command in [
         "cargo build && cargo test",
@@ -486,72 +485,6 @@ fn bash_points_backgrounded_commands_at_rushdino_process() {
     ] {
         assert!(backgrounding_hint(command).is_none(), "{command}");
     }
-}
-
-#[tokio::test]
-async fn a_process_holds_its_caller_token_until_it_ends_and_never_shows_it() {
-    let home = tempfile::tempdir().unwrap();
-    let registry = BackgroundProcesses::new(home.path().join("bg"));
-    let tokens = crate::caller_tokens::CallerTokens::new();
-    let caller = agent("bronto", "desktop");
-
-    let token = tokens.issue(caller.clone(), Duration::from_secs(60));
-    let secret = token.secret().to_owned();
-    let mut start = launch(
-        "echo \"token=$RUSHDINO_CALLER_TOKEN\"; echo ready; exec sleep 30",
-        home.path(),
-    );
-    start.name = Some("dev".into());
-    start.owner = Some(caller.clone());
-    start.env = vec![(
-        crate::caller_tokens::CALLER_TOKEN_ENV.into(),
-        secret.clone(),
-    )];
-    start.caller_token = Some(token);
-    registry.start(start).unwrap();
-    let ready = registry
-        .wait(Some(&caller), "dev", wait_for("^ready$", 10))
-        .await
-        .unwrap();
-    assert_eq!(ready.outcome, WaitResult::Matched);
-    assert_eq!(tokens.resolve(&secret), Some(caller.clone()));
-    let page = registry
-        .logs(Some(&caller), "dev", LogQuery::default())
-        .await
-        .unwrap();
-    let texts: Vec<&str> = page.page.lines.iter().map(|l| l.text.as_str()).collect();
-    assert!(
-        texts.contains(&"token=[REDACTED:caller_token]"),
-        "{texts:?}"
-    );
-    assert!(!texts.iter().any(|t| t.contains(&secret)), "{texts:?}");
-
-    registry.stop(Some(&caller), "dev").await.unwrap();
-    assert_eq!(
-        tokens.resolve(&secret),
-        None,
-        "a stopped process kept its token"
-    );
-
-    // A process that exits by itself revokes its token too.
-    let token = tokens.issue(caller.clone(), Duration::from_secs(60));
-    let secret = token.secret().to_owned();
-    let mut start = launch("true", home.path());
-    start.owner = Some(caller.clone());
-    start.caller_token = Some(token);
-    let started = registry.start(start).unwrap();
-    let mut changes = registry
-        .find(Some(&caller), &started.id)
-        .unwrap()
-        .changed
-        .subscribe();
-    for _ in 0..50 {
-        if tokens.resolve(&secret).is_none() {
-            return;
-        }
-        let _ = tokio::time::timeout(Duration::from_millis(100), changes.changed()).await;
-    }
-    panic!("an exited process kept its token");
 }
 
 /// A fenced process cannot read the runtime's credentials or write outside its roots, and writes in

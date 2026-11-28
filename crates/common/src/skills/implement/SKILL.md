@@ -6,7 +6,7 @@ metadata:
   author: RushDino
   version: "1"
   source: mattpocock/skills implement
-allowed-tools: read write edit glob grep bash
+allowed-tools: read write edit glob grep bash background_process
 ---
 
 # Implement
@@ -16,11 +16,11 @@ allowed-tools: read write edit glob grep bash
 3. **Find the checks.** Take the format, type-check, lint and test commands from the repository's own instructions (AGENTS.md, CONTRIBUTING, CI files); if none name them, derive them from its manifests or ask whoever assigned the work. Run each from the folder it belongs to.
 4. **Build in vertical slices.** One criterion at a time through every layer it needs, each slice proven by a test at an agreed seam (`testing`). After each slice run the fast checks (format, type check, lint, focused tests); run the full ones once at the end.
 5. **Fix failures from the output.** Read the first error and its `file:line`, fix the cause, and re-run the same check before moving on; a long output keeps its error lines, so look there before re-running with a filter. Do not silence a check (skipping tests, `#[allow]`, `--no-verify`, loosening a lint) unless the brief says so. Give a check a `timeoutSeconds` that fits a full build.
-   **Run it when a check cannot show it.** A dev server, watcher or long test run goes in the background, never `&` or `nohup` in `bash` (its process group is killed when the call ends):
-   - `rushdino process start --name dev --dir <folder> -- npm run dev` starts it under the same fence and risk check as `bash`; a quoted single argument is run as one shell line.
-   - `rushdino process wait dev --for-output "ready|listening on" --timeout 120` blocks until a line matches; it exits 1 and prints the last lines when the process dies or the time runs out.
-   - Probe it from `bash` (`curl -fsS http://127.0.0.1:<port>/health`), then read output with `rushdino process logs dev --tail 50`, `--grep "error|panic"`, or `--since <next>` for what came after an earlier read.
-   - `rushdino process stop dev` before you report, and for every process you started; `rushdino process list` shows what is still running. A process stops by itself after 4 hours (`--max-lifetime <secs>`), when its conversation is reset or when the server stops.
+   **Run it when a check cannot show it.** A dev server, watcher or long test run goes through `background_process`, never `&` or `nohup` in `bash` (its process group is killed when the call ends):
+   - `background_process` (`action: "start"`, `name: "dev"`, `dir: "<folder>"`, `command: "npm run dev"`) starts it under the same fence and risk check as `bash`.
+   - `background_process` (`action: "wait"`, `id: "dev"`, `for_output: "ready|listening on"`, `timeout_secs: 120`) blocks until a line matches or returns output/exit state if it stops.
+   - Probe it from `bash` (`curl -fsS http://127.0.0.1:<port>/health`), then read output with `background_process` (`action: "logs"`, `id: "dev"`, `tail: 50`, optional `grep` or `since`).
+   - `background_process` (`action: "stop"`, `id: "dev"`) before you report, and for every process you started; `action: "list"` shows what is still running. A process stops by itself after 4 hours (`max_lifetime_secs`), when its conversation is reset or when the server stops.
 6. **Review.** Run `code-review` against the starting point, fix what it finds, and re-run the checks.
 7. **Report.** Code work is done only when its checks ran and passed, or a failure is explained (pre-existing, or the environment cannot run it, with the command and the error line). For each criterion: delivered, with the evidence (test name, command and its result), or not delivered and why. Name the checks you ran. List anything you changed outside the brief.
 

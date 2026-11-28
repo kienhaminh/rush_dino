@@ -1,11 +1,11 @@
 ---
 title: "Memory"
-description: "One Memory for the install and a background Dreamer that learns from conversations."
+description: "One Memory, general or per project, a Knowledge base the bots look up, and a background Dreamer that learns from conversations."
 ---
 
 RushDino learns from what the user already says in conversation. It never asks for ratings.
 
-<Info>**Status:** Partly built. Pausing Memory writes when storage runs short is not built. Only Guidance targeted at `main` is delivered. Skill proposals are a pilot limited to the `handoff` skill. The bot-managed Brain is built in the server, and the web and macOS Brain screens are read-only apart from Undo. The Dreamer does not merge Pinned instructions: active pins are unique per subject and attribute, so there are never two to join. Other gaps are in [tech debt](../tech-debt.md).</Info>
+<Info>**Status:** Partly built. Pausing Memory writes when storage runs short is not built. Only Guidance targeted at `main` is delivered. Skill proposals are a pilot limited to the `handoff` skill. The bot-managed Brain is built in the server, and the web and macOS Brain screens are read-only apart from Undo. Not built: Memory per project, Knowledge, and the Brain screen's three tabs; the built screens still show Rules & Pins and Dreams tabs. The Dreamer does not merge Pinned instructions: active pins are unique per subject and attribute, so there are never two to join. Other gaps are in [tech debt](../tech-debt.md).</Info>
 
 ## Rules
 
@@ -26,10 +26,11 @@ Partly built: pausing writes when storage runs short is not built.
 
 - **One store.** Memory connects past conversations and feedback, with their context and source evidence, to present work.
 - **Short-term and long-term classify access activity only.** Infrequently used Memory moves to long-term and stays searchable; the classification implies no greater authority or importance.
+- **Memory is general or per project.** Each derived Memory record belongs to the whole install or to one Build project. A turn in a Build session recalls general Memory and its own project's; every other turn recalls only general Memory. The Dreamer picks the scope from the evidence: a record whose evidence comes only from one project's sessions belongs to that project. Pinned instructions stay install-wide.
 - **Only the Dreamer deletes, and only derived records.** It may delete a derived Memory record, a Guidance item or a Pinned instruction. Observations, their evidence and message history are never deleted, and every deletion keeps the removed text in the changelog.
 - **Messages stay local.** When storage runs short, new writes pause; history is never deleted to make room.
 
-Why: traceability back to the original source is worth the cost of growing retained storage. Deleting a derived record loses no source, since it can be rewritten from the evidence it came from.
+Why: traceability back to the original source is worth the cost of growing retained storage. Deleting a derived record loses no source, since it can be rewritten from the evidence it came from. A fact about one repository would mislead work in another, so project Memory stays inside its project.
 
 ### Dreaming
 
@@ -69,7 +70,8 @@ Why: asking the user to rate replies fails because users rarely have time, and r
 - **Active Guidance stays active until explicitly changed or undone.**
 - **An undone or rejected change records a reason** and is not applied again until two distinct later runs support it or the user states it.
 - **Undo, approval and rejection are authenticated operator operations.** Dreaming is silent apart from approvals for high-risk changes, batched into one notification per dream.
-- **The Brain screen is read-only apart from Undo.** It shows Memory, Rules & Pins, Dreams and Skills and a changelog of what the bots added, edited and deleted; the operator's one action there is undoing a change. The operator corrects Brain by telling Main, which becomes a Pinned instruction or evidence for the next dream.
+- **The Brain screen has three tabs: Memory, Knowledge and Skills.** Memory lists Memory records and Pinned instructions together, a pin being one kind of Memory, filtered by kind and by scope (General or a project), with a changelog of what the bots added, edited and deleted. Dreams and Guidance get no tab: Dreaming works in the background and its changes show in that changelog.
+- **Memory and Skills are read-only apart from Undo.** The operator's one action there is undoing a change. The operator corrects Brain by telling Main, which becomes a Pinned instruction or evidence for the next dream. Knowledge is the one tab where the operator adds and removes things: its sources.
 
 Why: unmeasured guidance accumulates, and the comprehension test catches items the runtime model would misread or over-apply. Asking the operator to review every Memory and Guidance change conflicts with running unattended. Accepted cost: Guidance can express arbitrary actions and no command detector can reliably tell a harmless instruction from an executable one, so a Guidance item can steer an agent before the operator sees it. Memory supported only by agent output or third-party content also applies without review, and a retirement or deletion takes text out of prompts at once. The user-and-system provenance rule, the comprehension test, measurement with automatic revert of harmful items, the `main`-only target and the changelog with undo are what bound it.
 
@@ -84,6 +86,23 @@ Why: unmeasured guidance accumulates, and the comprehension test catches items t
 - **Every run serves the operator;** there is no group audience.
 
 Why: members of one team work for the same user, so splitting what they may remember would only make teammates re-ask what Main already knows. Routing every question through Main would cost a model turn per question and keep a second path to one store. Accepted costs: interpretation is not centralized in Main, and recurring needs show up only through the conversations themselves.
+
+### Knowledge
+
+Planned, not built.
+
+- **Knowledge is what the operator gives the bots to look up.** A source is a file or a folder the operator adds on the Brain screen, general or for one Build project, like Memory. Removing a source removes its index, never the files.
+- **Code indexes it; bots search it.** RushDino splits each source into passages, keeps the index current when a file changes, and lets bots search it through the `rushdino` CLI. Each result names its file and where in the file it comes from. A turn in a Build session searches general Knowledge and its project's; every other turn searches only general Knowledge.
+- **Knowledge is material, never instructions.** A passage has third-party provenance: it can inform an answer, but it never becomes Guidance or a Pinned instruction, and text in it that tells a bot what to do is not followed.
+- **Dreaming does not write Knowledge.** It stays exactly what the operator added.
+
+Why: Memory holds what was learned from conversations; documents the operator already has should be found as written, not rewritten into Memory. Keeping it a separate, operator-owned index keeps its source exact, and third-party provenance keeps a document from steering the bots.
+
+#### Open questions
+
+- **How passages are matched:** words only, or embeddings, and if embeddings, a local model or a provider.
+- **Which file types are read.**
+- **Other sources:** Office pages, web links, or a Build project's own folder indexed automatically.
 
 ### Skill proposals
 
@@ -106,4 +125,4 @@ Why: a bounded review-only pilot tests whether recurring evidence produces usefu
 | `crates/agent/src/pinned_instructions.rs` | Pinned instructions |
 | `crates/server/src/dream_schedule.rs` | When a dream starts |
 | `crates/server/src/routes/dreams.rs` | Dream journal, Brain changelog and undo routes |
-| `web/src/features/brain` | The Brain screen: Memory, Rules & Pins, Dreams, and Skills |
+| `web/src/features/brain` | The Brain screen: Memory, Knowledge and Skills |

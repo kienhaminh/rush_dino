@@ -528,6 +528,25 @@ async fn legacy_durable_shell_approval_recovers_full_action_and_fails_closed_wit
     gate.resolve_with_displayed_command("legacy", allow.clone(), Some(&command))
         .await
         .unwrap();
+    let mut legacy_session = request.clone();
+    legacy_session.request_id = "legacy-session".into();
+    legacy_session.payload.spec.fields[0]
+        .options
+        .push(InputFieldOption {
+            label: "Allow for this session".into(),
+            value: "allow_session".into(),
+        });
+    store.publish(&legacy_session, &checkpoint).await.unwrap();
+    let gate_session = InputRequestGate::with_durable_store(pool.clone());
+    let allow_session = InputRequestResult::submitted(json!({"decision":"allow_session"}));
+    assert!(gate_session
+        .resolve("legacy-session", allow_session.clone())
+        .await
+        .is_err());
+    gate_session
+        .resolve_with_displayed_command("legacy-session", allow_session, Some(&command))
+        .await
+        .unwrap();
     let (_, recovered) = store.for_run("run-legacy").await.unwrap().unwrap();
     let restarted = InputRequestGate::with_durable_store(pool.clone());
     let answer = approval_checkpoint::scope(

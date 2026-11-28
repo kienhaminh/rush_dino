@@ -22,8 +22,7 @@ use serde_json::{json, Value};
 const ORIGINAL_MEMORY: &str = "# Memory\n\nORIGINAL_MEMORY_MARKER keep me.\n";
 /// `rushdino memory search` as the operator.
 async fn memory_search(api: &Signed, args: Value) -> Value {
-    api.post("/api/agent-tools/memory", json!({"args": args}))
-        .await
+    api.post("/api/search/memory", json!({"args": args})).await
 }
 
 async fn observation_count(pool: &sqlx::SqlitePool) -> i64 {

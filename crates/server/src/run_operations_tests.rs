@@ -80,8 +80,6 @@ async fn state(home: &std::path::Path) -> crate::runtime_state::RuntimeState {
     let broker = Arc::new(crate::system_broker::LocalSystemBroker::new(
         crate::input_request_gate::InputRequestGate::new(),
         runtime.clone(),
-        "127.0.0.1".into(),
-        0,
     ));
     let state = crate::runtime_state::RuntimeState::new(
         config,

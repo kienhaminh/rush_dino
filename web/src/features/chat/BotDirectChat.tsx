@@ -41,31 +41,8 @@ import { MarkdownContent } from "./MarkdownContent";
 import { QuestionForm } from "./QuestionForm";
 import { ConversationTitle } from "./ConversationTitle";
 import { MessageActionMenu } from "./TurnView";
+import { timeLabel } from "./timeLabels";
 import "./chat-layout.css";
-
-function dayKey(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
-
-function formatDayHeading(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
-  const now = new Date();
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const target = new Date(d.getFullYear(), d.getMonth(), d.getDate());
-  const diffDays = Math.round(
-    (today.getTime() - target.getTime()) / (24 * 60 * 60 * 1000),
-  );
-  if (diffDays === 0) return "Today";
-  if (diffDays === 1) return "Yesterday";
-  return d.toLocaleDateString([], {
-    weekday: "short",
-    month: "short",
-    day: "numeric",
-  });
-}
 
 function isHumanOrMain(actor: string): boolean {
   return actor === "operator" || actor === "user" || actor === "main";
@@ -353,9 +330,12 @@ export function BotDirectChat({
 
                     {messages.map((item: TeamMessage, index) => {
                       const prev = index > 0 ? messages[index - 1] : null;
-                      const showDayDivider =
-                        !prev ||
-                        dayKey(prev.created_at) !== dayKey(item.created_at);
+                      const dayHeading = timeLabel(
+                        item.created_at,
+                        prev?.created_at ?? null,
+                        new Date(),
+                      );
+                      const showDayDivider = dayHeading !== null;
                       const fromThisBot = item.from_agent === agentId;
                       const toThisBot = item.to_agent === agentId;
                       const isOperatorSide =
@@ -375,7 +355,7 @@ export function BotDirectChat({
                         >
                           <Marker className="justify-center">
                             <MarkerContent>
-                              {formatDayHeading(item.created_at)}
+                              {dayHeading}
                             </MarkerContent>
                           </Marker>
                         </MessageScrollerItem>

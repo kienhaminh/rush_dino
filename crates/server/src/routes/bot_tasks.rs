@@ -62,22 +62,8 @@ pub async fn list_tasks(
 
 pub async fn create_task(
     State(state): State<AppState>,
-    caller: crate::routes::RequestCaller,
-    Json(mut payload): Json<CreateBotTaskInput>,
+    Json(payload): Json<CreateBotTaskInput>,
 ) -> Result<Json<BotTask>> {
-    if payload
-        .created_by
-        .as_deref()
-        .is_none_or(|value| value.trim().is_empty())
-    {
-        if let Some(actor) = caller
-            .caller()
-            .map(|c| c.actor)
-            .filter(|actor| !actor.trim().is_empty())
-        {
-            payload.created_by = Some(actor);
-        }
-    }
     validate_assigned_agent(&state, payload.assigned_agent.as_deref()).await?;
     let store = BotTaskStore::new(state.pool());
     let task = store.create(payload).await?;
@@ -121,7 +107,6 @@ pub async fn delete_task(
 pub async fn dispatch_task(
     Path(id): Path<String>,
     State(state): State<AppState>,
-    caller: crate::routes::RequestCaller,
     payload: Option<Json<DispatchTaskRequest>>,
 ) -> Result<Json<Value>> {
     let store = BotTaskStore::new(state.pool());
@@ -157,13 +142,7 @@ pub async fn dispatch_task(
             agent_id: target_agent.clone(),
             message: prompt,
         });
-        let record = match caller.caller() {
-            Some(caller) => {
-                rushdino_agent::tools::bash::with_tool_execution_context(caller.context(), work)
-                    .await?
-            }
-            None => work.await?,
-        };
+        let record = work.await?;
         record.assignment_id
     } else {
         let manager = offline_agent_manager(&state).await?;

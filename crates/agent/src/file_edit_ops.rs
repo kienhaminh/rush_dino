@@ -341,6 +341,45 @@ pub fn is_credentials_file(path: &Path) -> bool {
     name == "credentials.toml" || name == ".env" || name.starts_with(".env.")
 }
 
+const PROTECTED_READ_STATE: [&str; 6] = [
+    "credentials.toml",
+    "data.db",
+    "data.db-wal",
+    "data.db-shm",
+    "data.db-journal",
+    ".locks",
+];
+
+/// Whether `path` points at protected runtime secrets, SQLite state, or lockfiles under `runtime_home`.
+pub fn is_protected_runtime_read(path: &Path, runtime_home: &Path) -> bool {
+    let home = runtime_home
+        .canonicalize()
+        .unwrap_or_else(|_| runtime_home.to_path_buf());
+    let candidate = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    PROTECTED_READ_STATE.iter().any(|name| {
+        let protected = home.join(name);
+        let protected_canon = protected.canonicalize().unwrap_or(protected);
+        candidate == protected_canon
+            || candidate.starts_with(&protected_canon)
+            || path == home.join(name)
+            || path.starts_with(home.join(name))
+            || same_file(path, &protected_canon)
+    })
+}
+
+/// Whether in-process file tools (`read`, `grep`, `glob`) must deny access to `path`.
+/// Canonicalizes `path` when possible so symlinks cannot disguise credential or runtime files.
+pub fn is_read_denied(path: &Path, runtime_home: &Path) -> bool {
+    if is_credentials_file(path) || is_protected_runtime_read(path, runtime_home) {
+        return true;
+    }
+    if let Ok(canonical) = path.canonicalize() {
+        return is_credentials_file(&canonical)
+            || is_protected_runtime_read(&canonical, runtime_home);
+    }
+    false
+}
+
 /// Core files directly under `runtime_home` enforce prompt character limits on save.
 pub(crate) fn check_core_file_size(path: &Path, runtime_home: &Path, content: &str) -> Result<()> {
     let home = runtime_home

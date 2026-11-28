@@ -695,66 +695,73 @@ async fn kanban_board_tasks_crud_and_dispatch_work_end_to_end() {
     assert_eq!(del_status, StatusCode::OK, "{deleted}");
     assert_eq!(deleted["deleted"], true);
 
-    // Peer bots can manage board tasks via caller token (Agent routes) and record createdBy.
-    let token = crate::support::caller_token(
-        &state,
-        rushdino_agent::caller::Caller {
-            actor: "scout".to_owned(),
-            conversation: Some("inbox-scout@desktop".to_owned()),
-            run: Some("run-board-1".to_owned()),
-            workspace: Some(home.to_string_lossy().into_owned()),
-            depth: 1,
-            ..Default::default()
-        },
-    );
-    let send_as_bot = |method: Method, uri: &str, body: Option<Value>| {
-        let app = app.clone();
-        let uri = uri.to_owned();
-        let token = token.secret().to_owned();
-        async move {
-            let response = app
-                .oneshot(
-                    Request::builder()
-                        .method(method)
-                        .uri(uri)
-                        .header("content-type", "application/json")
-                        .header(rushdino_agent::caller_tokens::CALLER_TOKEN_HEADER, token)
-                        .body(body.map_or_else(Body::empty, |b| Body::from(b.to_string())))
-                        .expect("build bot request"),
+    // Caller tokens are rejected on /api/tasks; peer bots manage board tasks via in-process team_tasks.
+    let denied_res = app
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/tasks")
+                .header("content-type", "application/json")
+                .header(
+                    "x-rushdino-caller-token",
+                    "rdct_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
                 )
-                .await
-                .expect("send bot request");
-            let status = response.status();
-            let payload = to_bytes(response.into_body(), usize::MAX)
-                .await
-                .expect("read bot response body");
-            (
-                status,
-                serde_json::from_slice(&payload)
-                    .unwrap_or_else(|_| json!({ "raw": String::from_utf8_lossy(&payload) })),
-            )
-        }
+                .body(Body::from(
+                    json!({ "title": "Unauthorized", "assignedAgent": "main" }).to_string(),
+                ))
+                .expect("build bot request"),
+        )
+        .await
+        .expect("send bot request");
+    assert_eq!(denied_res.status(), StatusCode::UNAUTHORIZED);
+
+    let engine = state.engine().expect("engine");
+    let team_tasks = engine
+        .tool_registry()
+        .get("team_tasks")
+        .expect("team_tasks");
+    let ctx = rushdino_agent::tools::bash::ToolExecutionContext {
+        actor_id: "scout".to_owned(),
+        conversation_id: Some("inbox-scout@desktop".to_owned()),
+        run_id: Some("run-board-1".to_owned()),
+        ..Default::default()
     };
-    let (bot_status, bot_created) = send_as_bot(
-        Method::POST,
-        "/api/tasks",
-        Some(json!({ "title": "Peer bot self-created task", "assignedAgent": "main" })),
+    let bot_created_raw = rushdino_agent::tools::bash::with_tool_execution_context(
+        ctx.clone(),
+        team_tasks.execute(json!({
+            "action": "create",
+            "title": "Peer bot self-created task",
+            "assigned_agent": "main"
+        })),
     )
-    .await;
-    assert_eq!(bot_status, StatusCode::OK, "{bot_created}");
+    .await
+    .expect("team_tasks create");
+    let bot_created: Value = serde_json::from_str(&bot_created_raw).expect("created json");
     assert_eq!(bot_created["createdBy"], "scout");
     let bot_task_id = bot_created["id"].as_str().unwrap().to_owned();
-    let (bot_patch_status, bot_patched) = send_as_bot(
-        Method::PATCH,
-        &format!("/api/tasks/{bot_task_id}"),
-        Some(json!({ "status": "done" })),
+    let bot_patched_raw = rushdino_agent::tools::bash::with_tool_execution_context(
+        ctx.clone(),
+        team_tasks.execute(json!({
+            "action": "update",
+            "id": bot_task_id,
+            "status": "done"
+        })),
     )
-    .await;
-    assert_eq!(bot_patch_status, StatusCode::OK, "{bot_patched}");
+    .await
+    .expect("team_tasks update");
+    let bot_patched: Value = serde_json::from_str(&bot_patched_raw).expect("patched json");
     assert_eq!(bot_patched["status"], "done");
-    let (bot_del_status, _) =
-        send_as_bot(Method::DELETE, &format!("/api/tasks/{bot_task_id}"), None).await;
-    assert_eq!(bot_del_status, StatusCode::OK);
+    let bot_deleted_raw = rushdino_agent::tools::bash::with_tool_execution_context(
+        ctx,
+        team_tasks.execute(json!({
+            "action": "delete",
+            "id": bot_task_id
+        })),
+    )
+    .await
+    .expect("team_tasks delete");
+    let bot_deleted: Value = serde_json::from_str(&bot_deleted_raw).expect("deleted json");
+    assert_eq!(bot_deleted["deleted"], true);
 
     let _ = std::fs::remove_dir_all(&home);
 }

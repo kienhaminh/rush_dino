@@ -19,10 +19,7 @@ mod build_project_fence;
 mod build_session_worktree;
 mod build_space;
 mod bundled_skills;
-mod caller_tokens;
 mod capabilities;
-mod cli_approval_restart;
-#[cfg(target_os = "macos")]
 mod codex_images;
 mod config_concurrency;
 mod conversation_updates;
@@ -43,6 +40,7 @@ mod host_metrics;
 mod jev_memory;
 mod jev_shell;
 mod loop_stall;
+mod operator_only_http;
 mod manual_compaction;
 mod mcp_rediscovery;
 mod mcp_tool_failures;

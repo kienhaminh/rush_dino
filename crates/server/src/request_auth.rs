@@ -6,24 +6,18 @@
 use std::{path::Path, sync::Arc};
 
 use axum::{
-    extract::{MatchedPath, Request, State},
+    extract::{Request, State},
     http::{header, HeaderValue, Method, StatusCode},
     middleware::Next,
     response::{IntoResponse, Response},
-    Json,
 };
-use rushdino_agent::{caller::Caller, caller_tokens::CALLER_TOKEN_HEADER};
 use rushdino_common::{CredentialsConfig, Result};
 use rushdino_security::{
     auth_hmac::{verify_request, AuthError, NonceCache},
     browser_session::{LaunchTokens, SessionKey},
 };
 
-use crate::{
-    api_routes::{self, Access},
-    middleware::BODY_MAX_BYTES,
-    state::AppState,
-};
+use crate::{middleware::BODY_MAX_BYTES, state::AppState};
 
 /// The operator's HMAC secret and the nonces it has seen.
 pub struct HmacAuthState {
@@ -104,9 +98,8 @@ pub struct BrowserSessionRequest;
 
 /// Authenticates every request to the API router.
 ///
-/// `/healthz` is open. A caller token runs as its agent and reaches only the routes marked for
-/// agents, and Main's also those marked for Main; a browser session (set by the web listener) or a valid HMAC signature is the operator;
-/// a task credential reaches only the command routes.
+/// `/healthz` is open. Every other route is Operator-only and requires a browser session (set by
+/// the web listener) or a valid Operator HMAC signature.
 pub async fn auth_middleware(
     State(state): State<AppState>,
     request: Request,
@@ -114,41 +107,6 @@ pub async fn auth_middleware(
 ) -> Response {
     let path = request.uri().path().to_owned();
     if path == "/healthz" {
-        return next.run(request).await;
-    }
-
-    // An agent's caller token authenticates its request on its own (ADR 0061). A token that does
-    // not resolve is refused, never treated as the operator.
-    if let Some(token) = request.headers().get(CALLER_TOKEN_HEADER) {
-        if request.headers().contains_key(header::AUTHORIZATION)
-            || request
-                .extensions()
-                .get::<BrowserSessionRequest>()
-                .is_some()
-        {
-            return (StatusCode::UNAUTHORIZED, "ambiguous credentials").into_response();
-        }
-        let caller = token
-            .to_str()
-            .ok()
-            .and_then(|token| state.runtime.caller_tokens().resolve(token));
-        let Some(caller) = caller else {
-            return (
-                StatusCode::UNAUTHORIZED,
-                "unknown, revoked or expired caller token",
-            )
-                .into_response();
-        };
-        if let Some(refusal) = caller_refusal(&request, &caller) {
-            return refusal;
-        }
-        let mut request = request;
-        request
-            .extensions_mut()
-            .insert(crate::routes::AuthenticatedCaller(caller));
-        // The token stands in for the operator's signature on the agent and Main routes, which
-        // narrow the call to the agent.
-        request.extensions_mut().insert(state.operator.principal());
         return next.run(request).await;
     }
 
@@ -208,47 +166,6 @@ pub async fn auth_middleware(
     }
 }
 
-/// Why `caller` may not call the route a request matched, if it may not: any agent reaches an
-/// `Agent` route (ADR 0063), a background session only one that reads (ADR 0013), and only Main
-/// itself a `Main` route (ADR 0064). Everything else, an unmatched path included, is the
-/// operator's.
-fn caller_refusal(request: &Request, caller: &Caller) -> Option<Response> {
-    let Some(path) = request.extensions().get::<MatchedPath>() else {
-        return Some(operator_only());
-    };
-    let (method, path) = (request.method(), path.as_str());
-    match api_routes::access(method, path) {
-        Access::Agent if caller.reads_only() && !api_routes::reads(method, path) => {
-            Some(read_only())
-        }
-        Access::Agent => None,
-        Access::Main if caller.is_main() => None,
-        Access::Main | Access::Operator => Some(operator_only()),
-    }
-}
-
-fn read_only() -> Response {
-    (
-        StatusCode::FORBIDDEN,
-        Json(serde_json::json!({
-            "error": rushdino_agent::caller::READ_ONLY,
-            "message": "A background session only reads; this caller token cannot change anything.",
-        })),
-    )
-        .into_response()
-}
-
-fn operator_only() -> Response {
-    (
-        StatusCode::FORBIDDEN,
-        Json(serde_json::json!({
-            "error": "operator_only",
-            "message": "This route is the operator's (some are also Main's); this caller token cannot call it.",
-        })),
-    )
-        .into_response()
-}
-
 /// Admits an `/api/*` request on the web listener: it needs an explicit session credential and
 /// carries no caller token. Returns the refusal, or marks the request as a browser session.
 pub(crate) fn admit_browser_api(
@@ -256,7 +173,7 @@ pub(crate) fn admit_browser_api(
     request: &mut Request,
 ) -> Option<Response> {
     let headers = request.headers_mut();
-    if headers.contains_key(CALLER_TOKEN_HEADER) {
+    if headers.contains_key("x-rushdino-caller-token") {
         return Some(
             (
                 StatusCode::UNAUTHORIZED,

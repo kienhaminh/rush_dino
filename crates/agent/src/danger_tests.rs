@@ -318,7 +318,7 @@ async fn uncertain_review_waits_for_human_and_uses_the_exact_resolved_action() {
             pool,
         ))),
     );
-    let command = format!("rm -rf build #{}", "x".repeat(1500));
+    let command = format!("rm -rf /tmp/outside-build #{}", "x".repeat(1500));
     for (index, answer) in [Some("allow"), Some("deny"), None].into_iter().enumerate() {
         let guard = guard.clone();
         let command_copy = command.clone();
@@ -511,7 +511,7 @@ async fn approve_oversight_gates_mutating_file_and_mcp_actions() {
 }
 
 #[tokio::test]
-async fn with_sandbox_off_a_routine_command_is_judged_as_unfenced() {
+async fn operator_sandbox_off_keeps_danger_judgment_while_host_unfenced_asks_on_routine_commands() {
     let switch = Arc::new(std::sync::atomic::AtomicBool::new(true));
     let guard = Guard::new_with_switches(
         Arc::new(NoChat),
@@ -533,16 +533,155 @@ async fn with_sandbox_off_a_routine_command_is_judged_as_unfenced() {
     };
     assert!(standard("cargo test").await.is_ok(), "fenced: runs unasked");
     assert!(standard("cat Cargo.toml").await.is_ok());
+    // When the operator turns Sandbox OFF on a fence-capable host, routine commands still run
+    // unasked, while dangerous commands still ask / fail without chat.
     switch.store(false, Ordering::SeqCst);
     assert!(
-        standard("cargo test").await.is_err(),
-        "unfenced: waits for the user, and with no chat fails"
+        standard("cargo test").await.is_ok(),
+        "operator sandbox off: routine commands still run unasked"
     );
     assert!(
-        standard("cat Cargo.toml").await.is_err(),
-        "unfenced: reading file contents is not plainly safe"
+        standard("cat Cargo.toml").await.is_ok(),
+        "operator sandbox off: routine file reads still run unasked"
+    );
+    assert!(
+        standard("sudo ls").await.is_err(),
+        "operator sandbox off: dangerous command still asks"
     );
     assert!(standard("ls").await.is_ok());
+
+    // Host without any OS fence (`sandbox = false`) remains strict fail-safe.
+    let unfenced_host = Guard::new_with_switches(
+        Arc::new(NoChat),
+        None,
+        Vec::new(),
+        PathBuf::from("/tmp"),
+        false,
+        None,
+        Arc::new(AtomicU8::new(0)),
+        Arc::new(std::sync::atomic::AtomicBool::new(false)),
+    );
+    assert!(unfenced_host
+        .authorize_with_policy(GuardPolicy::Standard, "main", None, "cargo test", None)
+        .await
+        .is_err());
+    assert!(unfenced_host
+        .authorize_with_policy(GuardPolicy::Standard, "main", None, "cat Cargo.toml", None)
+        .await
+        .is_err());
+    assert!(unfenced_host
+        .authorize_with_policy(GuardPolicy::Standard, "main", None, "ls", None)
+        .await
+        .is_ok());
+}
+
+struct SessionAllowChat {
+    asks: Arc<std::sync::atomic::AtomicUsize>,
+    decision: &'static str,
+}
+
+#[async_trait]
+impl SystemBroker for SessionAllowChat {
+    async fn execute_shell(&self, _: ShellExecRequest) -> Result<ShellExecResult> {
+        unreachable!()
+    }
+
+    async fn request_user_input(&self, req: InputRequest) -> Result<InputRequestResult> {
+        self.asks.fetch_add(1, Ordering::SeqCst);
+        let conversation = req.conversation_id;
+        Ok(InputRequestResult::submitted(serde_json::json!({
+            "decision": self.decision,
+            "conversation": conversation,
+        })))
+    }
+}
+
+#[tokio::test]
+async fn allow_session_grants_repeated_risky_commands_until_reset() {
+    let asks = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let guard = Guard::new_with_reviewer_and_policy(
+        Arc::new(SessionAllowChat {
+            asks: asks.clone(),
+            decision: "allow_session",
+        }),
+        None,
+        Vec::new(),
+        PathBuf::from("/tmp"),
+        true,
+        None,
+        Arc::new(AtomicU8::new(0)),
+    );
+    let chat1 = super::Chat {
+        session_id: "sess-1".to_owned(),
+        conversation_id: "conv-1".to_owned(),
+        run_id: None,
+    };
+    let chat2 = super::Chat {
+        session_id: "sess-2".to_owned(),
+        conversation_id: "conv-2".to_owned(),
+        run_id: None,
+    };
+    guard
+        .authorize_with_policy(
+            GuardPolicy::Standard,
+            "scout",
+            Some(&chat1),
+            "rm -rf /tmp/outside-1",
+            None,
+        )
+        .await
+        .unwrap();
+    guard
+        .authorize_with_policy(
+            GuardPolicy::Standard,
+            "scout",
+            Some(&chat1),
+            "rm -rf /tmp/outside-2",
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(asks.load(Ordering::SeqCst), 1, "same category skips ask");
+
+    // A different danger category ("runs as another user") is not covered and still asks.
+    guard
+        .authorize_with_policy(
+            GuardPolicy::Standard,
+            "scout",
+            Some(&chat1),
+            "sudo ls",
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(asks.load(Ordering::SeqCst), 2, "different category asks");
+
+    // A different conversation is not covered by conv-1's session grant.
+    guard
+        .authorize_with_policy(
+            GuardPolicy::Standard,
+            "scout",
+            Some(&chat2),
+            "rm -rf /tmp/outside-3",
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(asks.load(Ordering::SeqCst), 3);
+
+    // Clearing grants for conv-1 requires approval again.
+    guard.clear_session_grants("conv-1");
+    guard
+        .authorize_with_policy(
+            GuardPolicy::Standard,
+            "scout",
+            Some(&chat1),
+            "rm -rf /tmp/outside-4",
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(asks.load(Ordering::SeqCst), 4);
 }
 
 #[tokio::test]

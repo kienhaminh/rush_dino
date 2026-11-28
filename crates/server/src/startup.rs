@@ -42,7 +42,7 @@ impl ServerServices {
         pool: Arc<SqlitePool>,
         safety: Arc<rushdino_agent::safety::Safety>,
         operator: Arc<crate::operator::OperatorIdentity>,
-        api_endpoint: (String, u16),
+        _api_endpoint: (String, u16),
     ) -> Result<Self> {
         let RuntimeConfigPaths {
             config: config_path,
@@ -75,17 +75,11 @@ impl ServerServices {
             crate::provider_runtime::collect_trace_secrets(&credentials),
         )?);
         let system_broker = Arc::new(
-            LocalSystemBroker::new(
-                input_gate.clone(),
-                runtime.clone(),
-                api_endpoint.0,
-                api_endpoint.1,
-            )
-            .with_commands(commands.clone())
-            .with_codex_images(config_path.clone(), credentials_path.clone())
-            .with_local_clis(crate::local_cli::LocalCliProbe::from_config(
-                &config.local_clis,
-            )),
+            LocalSystemBroker::new(input_gate.clone(), runtime.clone())
+                .with_codex_images(config_path.clone(), credentials_path.clone())
+                .with_local_clis(crate::local_cli::LocalCliProbe::from_config(
+                    &config.local_clis,
+                )),
         ) as rushdino_agent::SharedSystemBroker;
         let runtime_state = Arc::new(RuntimeState::new(
             config.clone(),
@@ -197,13 +191,8 @@ impl ServerServices {
         if let Err(err) = refresh_runtime_from_disk(runtime_state.as_ref(), None).await {
             tracing::error!("failed to perform initial runtime refresh: {err}");
         }
-        // Retired missions stay refused across a restart, before any shell token comes back.
+        // Retired missions stay refused across a restart.
         rushdino_agent::mission_folders::load_retired(runtime_state.pool().as_ref()).await?;
-        rushdino_agent::durable_shell::DurableShellStore::restore_tokens(
-            runtime_state.pool(),
-            runtime_state.agent_runtime().caller_tokens(),
-        )
-        .await?;
         if let Some(engine) = runtime_state.engine_opt() {
             let store = rushdino_agent::approval_checkpoint::ApprovalCheckpointStore::new(
                 runtime_state.pool(),

@@ -1,6 +1,5 @@
 //! Product management adapters. The Run owner retains admission and replay.
 use async_trait::async_trait;
-use rushdino_common::commands::{cli_request, split_cli_words};
 use rushdino_common::{
     commands::{CommandError, CommandRequest, CommandResult, CommandStatus, ErrorCode, Recovery},
     error::RefusalKind,
@@ -177,94 +176,4 @@ pub(super) fn domain_error(error: AppError) -> CommandError {
         _ => ErrorCode::ExecutionFailed,
     };
     CommandError::new(code, error.to_string())
-}
-
-impl super::CommandService {
-    /// Literal product commands execute without a host shell or its temp-write fence.
-    pub(crate) async fn invoke_management_cli(
-        &self,
-        agent: &rushdino_agent::caller::Caller,
-        command: &str,
-        timeout_secs: u64,
-    ) -> rushdino_common::Result<Option<CommandResult>> {
-        let Some(words) = split_cli_words(command) else {
-            return Ok(None);
-        };
-        if words.first().map(String::as_str) != Some("rushdino") {
-            return Ok(None);
-        }
-        let args = &words[1..];
-        let action = args.iter().take_while(|arg| !arg.starts_with('-')).count();
-        let id = args[..action].join(".");
-        let Some(contract) = self
-            .registry
-            .catalog()
-            .command(&id)
-            .filter(|contract| contract.domain_owned())
-        else {
-            return Ok(None);
-        };
-        if args[action..]
-            .iter()
-            .any(|arg| matches!(arg.as_str(), "--help" | "-h"))
-        {
-            return Ok(None);
-        }
-        let fallback = if contract.effects == [rushdino_common::commands::Effect::Observation] {
-            Some(uuid::Uuid::new_v4().to_string())
-        } else {
-            rushdino_agent::managed_commands::call_identity().map(|identity| {
-                rushdino_common::digest::sha256_hex(serde_json::json!(identity).to_string())
-            })
-        };
-        let request = match cli_request(
-            contract,
-            &args[action..],
-            |_| {
-                Err(CommandError::invalid(
-                    "managed calls use inline JSON, not argument files",
-                ))
-            },
-            fallback.as_deref(),
-        ) {
-            Ok(request) => {
-                serde_json::from_value::<rushdino_common::commands::CommandRequest>(request)
-                    .map_err(|_| AppError::Validation("invalid managed command request".into()))?
-            }
-            Err(error) => {
-                return Ok(Some(CommandResult::failed(
-                    Some(id),
-                    Some(contract.contract_version),
-                    None,
-                    error,
-                )))
-            }
-        };
-        let principal = self.agent_principal(agent).await?;
-        let request = match rushdino_agent::managed_commands::prepare(agent, request.clone()).await
-        {
-            Ok(request) => request,
-            Err(error) => return Ok(Some(failed(&request, domain_error(error)))),
-        };
-        if request.command_id == "run.wait"
-            && request.arguments["id"].as_str() == agent.run.as_deref()
-        {
-            let result = failed(
-                &request,
-                CommandError::invalid("a run cannot wait for itself"),
-            );
-            rushdino_agent::managed_commands::settle(&request, &result).await?;
-            return Ok(Some(result));
-        }
-        let result = match tokio::time::timeout(std::time::Duration::from_secs(timeout_secs),
-            self.invoke_with_wait_execution(&principal, serde_json::json!(request), crate::run_operations::WaitExecution::ShellFree)).await {
-            Ok(result) => result,
-            Err(_) => failed(&request, CommandError::new(ErrorCode::TransportUnavailable,
-                "managed command observation deadline elapsed; outcome unknown, do not start duplicate work")),
-        };
-        if let Err(error) = rushdino_agent::managed_commands::settle(&request, &result).await {
-            tracing::warn!(%error, request_id=%request.request_id, "managed result could not be checkpointed; retained unknown intent");
-        }
-        Ok(Some(result))
-    }
 }

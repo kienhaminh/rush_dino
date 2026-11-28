@@ -98,7 +98,6 @@ impl ProcessLauncher {
                         name: request.name,
                         lifetime,
                         owner: None,
-                        caller_token: None,
                     })
                 })
                 .await;
@@ -170,7 +169,6 @@ impl ProcessLauncher {
                     name: request.name,
                     lifetime,
                     owner: Some(caller.clone()),
-                    caller_token: launch.caller_token,
                 })
             })
             .await

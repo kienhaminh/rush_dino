@@ -12,7 +12,7 @@ use walkdir::WalkDir;
 use rushdino_common::{AppError, Result};
 use rushdino_security::glob::glob_matches;
 
-use crate::{tool_registry::Tool, tools::bash::current_tool_execution_context};
+use crate::{file_edit_ops, tool_registry::Tool, tools::bash::current_tool_execution_context};
 
 pub struct GrepSearchTool {
     workspace: PathBuf,
@@ -28,7 +28,7 @@ impl GrepSearchTool {
 fn should_skip(name: &str) -> bool {
     matches!(
         name,
-        ".git" | "node_modules" | "target" | ".next" | "dist" | "__pycache__" | ".venv"
+        ".git" | ".locks" | "node_modules" | "target" | ".next" | "dist" | "__pycache__" | ".venv"
     )
 }
 
@@ -215,6 +215,9 @@ impl Tool for GrepSearchTool {
             if !entry.file_type().is_file() {
                 continue;
             }
+            if file_edit_ops::is_read_denied(entry.path(), &self.workspace) {
+                continue;
+            }
 
             // Apply file glob filter.
             if let Some(glob_pattern) = file_glob {
@@ -386,5 +389,26 @@ mod tests {
             let parsed: Value = serde_json::from_str(&result).unwrap();
             check(label, &parsed);
         }
+    }
+
+    #[tokio::test]
+    async fn skips_credentials_env_and_runtime_db() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("credentials.toml"), "TOKEN_SECRET=123").unwrap();
+        fs::write(dir.path().join(".env"), "TOKEN_SECRET=456").unwrap();
+        fs::write(dir.path().join("data.db"), "TOKEN_SECRET=789").unwrap();
+        fs::write(dir.path().join("notes.txt"), "TOKEN_SECRET=visible").unwrap();
+
+        let tool = GrepSearchTool::new(dir.path().to_path_buf());
+        let result = tool
+            .execute(json!({"pattern": "TOKEN_SECRET", "outputMode": "content"}))
+            .await
+            .unwrap();
+        let parsed: Value = serde_json::from_str(&result).unwrap();
+        assert_eq!(parsed["count"], 1, "{parsed}");
+        assert!(parsed["results"][0]["path"]
+            .as_str()
+            .unwrap()
+            .ends_with("notes.txt"));
     }
 }

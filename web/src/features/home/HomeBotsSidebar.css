@@ -35,10 +35,6 @@
   background: var(--muted);
 }
 
-.home-dino-hero[data-active="true"] {
-  background: var(--sidebar-accent);
-}
-
 .home-dino-avatar {
   position: relative;
   display: grid;
@@ -60,10 +56,6 @@
 
 .home-dino-hero:hover .home-status-dot {
   background: var(--muted);
-}
-
-.home-dino-hero[data-active="true"] .home-status-dot {
-  background: var(--sidebar-accent);
 }
 
 .home-dino-name {

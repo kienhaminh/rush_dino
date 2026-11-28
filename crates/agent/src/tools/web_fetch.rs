@@ -15,7 +15,7 @@ use rushdino_providers::{
     types::{ChatRequest, ThinkingLevel},
     Provider,
 };
-use rushdino_security::validation::{validate_url, ValidationError};
+use rushdino_security::validation::{validate_and_resolve_url_async, ValidationError};
 
 use crate::tool_registry::Tool;
 
@@ -50,6 +50,11 @@ impl WebFetchTool {
     /// Attach an LLM provider used to extract key information from HTML pages.
     pub fn with_provider(mut self, provider: Arc<Provider>) -> Self {
         self.provider = Some(provider);
+        self
+    }
+
+    pub fn with_allowed_hosts(mut self, hosts: Vec<String>) -> Self {
+        self.allowed_external_hosts = hosts;
         self
     }
 }
@@ -99,39 +104,73 @@ impl Tool for WebFetchTool {
             .max(100)
             .min(self.max_chars);
 
-        let url =
-            validate_url(url_str, &self.allowed_external_hosts).map_err(|e: ValidationError| {
-                AppError::Validation(format!("web_fetch URL blocked: {e}"))
-            })?;
+        let mut current_url_str = url_str.to_owned();
+        let mut hops = 0usize;
+        const MAX_REDIRECTS: usize = 3;
 
-        if url.scheme() != "http" && url.scheme() != "https" {
-            return Err(AppError::Validation("URL must be http or https".to_owned()));
-        }
+        let res = loop {
+            let (url, resolved_addrs) =
+                validate_and_resolve_url_async(&current_url_str, &self.allowed_external_hosts)
+                    .await
+                    .map_err(|e: ValidationError| {
+                        AppError::Validation(format!("web_fetch URL blocked: {e}"))
+                    })?;
 
-        let client = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(self.timeout_secs))
-            .redirect(reqwest::redirect::Policy::limited(3))
-            .build()
-            .map_err(|e| AppError::Agent(format!("http client build failed: {e}")))?;
+            if url.scheme() != "http" && url.scheme() != "https" {
+                return Err(AppError::Validation("URL must be http or https".to_owned()));
+            }
 
-        let res = client
-            .get(url.as_str())
-            .header(
-                "User-Agent",
-                "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-            )
-            .header(
-                "Accept",
-                "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
-            )
-            .send()
-            .await
-            .map_err(|e| {
-                AppError::ProviderFailed(rushdino_common::ProviderFailure::request(
-                    &e,
-                    std::time::Duration::from_secs(self.timeout_secs),
-                ))
-            })?;
+            let mut builder = reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(self.timeout_secs))
+                .redirect(reqwest::redirect::Policy::none());
+            if let Some(host) = url.host_str() {
+                let unbracketed = host.trim_start_matches('[').trim_end_matches(']');
+                if !resolved_addrs.is_empty() && unbracketed.parse::<std::net::IpAddr>().is_err() {
+                    builder = builder.resolve_to_addrs(unbracketed, &resolved_addrs);
+                }
+            }
+            let client = builder
+                .build()
+                .map_err(|e| AppError::Agent(format!("http client build failed: {e}")))?;
+
+            let res = client
+                .get(url.as_str())
+                .header(
+                    "User-Agent",
+                    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+                )
+                .header(
+                    "Accept",
+                    "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+                )
+                .send()
+                .await
+                .map_err(|e| {
+                    AppError::ProviderFailed(rushdino_common::ProviderFailure::request(
+                        &e,
+                        std::time::Duration::from_secs(self.timeout_secs),
+                    ))
+                })?;
+
+            if res.status().is_redirection() {
+                if hops >= MAX_REDIRECTS {
+                    return Err(AppError::Validation(
+                        "web_fetch exceeded maximum redirects (3)".to_owned(),
+                    ));
+                }
+                let Some(location) = res.headers().get("location").and_then(|v| v.to_str().ok())
+                else {
+                    break res;
+                };
+                let next_url = url.join(location).map_err(|e| {
+                    AppError::Validation(format!("web_fetch invalid redirect target: {e}"))
+                })?;
+                current_url_str = next_url.into();
+                hops += 1;
+                continue;
+            }
+            break res;
+        };
 
         let status = res.status();
         let content_type = res

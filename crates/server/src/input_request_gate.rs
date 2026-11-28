@@ -459,11 +459,13 @@ fn validate_approval_display(
     resumed: bool,
 ) -> Result<Option<String>> {
     if result.status != InputRequestStatus::Submitted
-        || result
-            .values
-            .as_ref()
-            .and_then(|values| values["decision"].as_str())
-            != Some("allow")
+        || !matches!(
+            result
+                .values
+                .as_ref()
+                .and_then(|values| values["decision"].as_str()),
+            Some("allow" | "allow_session")
+        )
     {
         return Ok(None);
     }

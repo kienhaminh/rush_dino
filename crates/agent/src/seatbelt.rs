@@ -103,7 +103,7 @@ const HOME_CACHES: [&str; 11] = [
 ];
 
 /// Parts of the runtime home that hold secrets and state.
-const RUNTIME_STATE: [&str; 8] = [
+const RUNTIME_STATE: [&str; 9] = [
     "config.lock",
     "config.toml",
     "config.tmp",
@@ -111,6 +111,7 @@ const RUNTIME_STATE: [&str; 8] = [
     "data.db",
     "data.db-wal",
     "data.db-shm",
+    "data.db-journal",
     ".locks",
 ];
 

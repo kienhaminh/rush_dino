@@ -388,18 +388,8 @@ impl crate::engine::AgentEngine {
             .oversight_override
             .as_deref()
             .and_then(crate::agent_manager::OversightLevel::parse);
-        let effective_oversight = match (baseline_oversight, requested_oversight) {
-            (Some(base), Some(req)) => {
-                if req.is_stricter_or_equal(base) {
-                    Some(req)
-                } else {
-                    Some(base)
-                }
-            }
-            (Some(base), None) => Some(base),
-            (None, Some(req)) => Some(req),
-            (None, None) => None,
-        };
+        let effective_oversight =
+            crate::agent_manager::OversightLevel::effective(baseline_oversight, requested_oversight);
         let wake_caller = Caller {
             actor: message.from_agent.clone(),
             turn: Turn::Agent,
@@ -748,7 +738,7 @@ impl crate::engine::AgentEngine {
             && !self.runtime.get_run(run_id).await?.state.is_terminal()
         {
             return Err(AppError::Validation(
-                "a temp-capable shell cannot block on another run; use one literal `rushdino run wait --id <id>` tool call, not a shell wrapper or polling loop".into(),
+                "a temp-capable shell cannot block on another run".into(),
             ));
         }
         self.runtime
@@ -1244,7 +1234,10 @@ impl crate::engine::AgentEngine {
             mission_id: mission_id.or_else(|| Some(run_id.clone())),
             hop_count: 0,
             permission_verified,
-            oversight: oversight_override.or_else(|| self.agent_manager.get_main().oversight),
+            oversight: crate::agent_manager::OversightLevel::effective(
+                self.agent_manager.get_main().oversight,
+                oversight_override,
+            ),
         };
 
         let effective_config = AgentConfig {

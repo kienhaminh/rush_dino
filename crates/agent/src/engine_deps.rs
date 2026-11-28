@@ -18,14 +18,15 @@ use crate::{
     runtime::AgentRuntime,
     skill_manager::SkillManager,
     system_broker::SharedSystemBroker,
-    tool_registry::{SessionToolContext, ToolRegistry},
+    tool_registry::{SessionToolContext, Tool, ToolRegistry},
     tools::{
-        agent_turn::AgentTurnCtx, bash::ShellExecTool, file_edit::FileEditTool,
-        file_read::FileReadTool, file_write::FileWriteTool, glob_search::GlobSearchTool,
-        grep_search::GrepSearchTool, message_agent::MessageAgentTool,
+        agent_turn::AgentTurnCtx, background_process::BackgroundProcessTool, bash::ShellExecTool,
+        file_edit::FileEditTool, file_read::FileReadTool, file_write::FileWriteTool,
+        generate_image::GenerateImageTool, glob_search::GlobSearchTool,
+        grep_search::GrepSearchTool, memory::MemoryTool, message_agent::MessageAgentTool,
         present_message::PresentMessageTool, request_user_input::RequestUserInputTool,
         send_message::SendUserTool, skill_load::SkillLoadTool, skill_search::SkillSearchTool,
-        web_fetch::WebFetchTool, web_search::WebSearchTool,
+        team_tasks::TeamTasksTool, web_fetch::WebFetchTool, web_search::WebSearchTool,
     },
     tracing::{ModelIdentity, SpanOpener, TraceStore},
 };
@@ -52,6 +53,8 @@ pub struct EngineBuildInput {
     pub background: Option<Arc<dyn crate::background_model::BackgroundProviderSource>>,
     /// The server's background processes; they outlive the engine (ADR 0060).
     pub background_processes: Arc<crate::background_processes::BackgroundProcesses>,
+    /// Additional in-process tools supplied by the server crate (e.g. `list_spaces`, `capabilities`).
+    pub extra_tools: Vec<Arc<dyn Tool>>,
 }
 
 pub struct EngineDeps {
@@ -96,6 +99,7 @@ pub fn build_engine_deps(
         capabilities,
         background: _,
         background_processes,
+        extra_tools,
     } = input;
     let usage_store = Arc::new(ServiceUsageStore::new(pool.clone()));
     let jev = jev.map(|client| Arc::new((*client).clone().with_usage_store(usage_store.clone())));
@@ -154,12 +158,23 @@ pub fn build_engine_deps(
     let images = Arc::new(
         crate::images::ImageGenerator::new(gemini_api_key, home_dir.join("documents/images"))
             .with_image_broker(system_broker.clone())
-            .with_usage_store(usage_store.clone()),
+            .with_usage_store(usage_c.clone()),
     );
+    let process_launcher = Arc::new(crate::engine_background_processes::ProcessLauncher {
+        processes: background_processes,
+        guard: guard.clone(),
+        broker: system_broker.clone(),
+        home: home_dir.clone(),
+        safety,
+    });
 
     let file_states = Arc::new(crate::file_state::FileStateStore::default());
     let message_store_c = message_store.clone();
     let agent_manager_c = agent_manager.clone();
+    let memory_c = memory.clone();
+    let jev_c = jev.clone();
+    let images_c = images.clone();
+    let launcher_c = process_launcher.clone();
     let registry = Arc::new_cyclic(|_| {
         let shell_exec = ShellExecTool::new(
             tool_timeout,
@@ -184,15 +199,37 @@ pub fn build_engine_deps(
         r.register(PresentMessageTool::new());
         r.register(RequestUserInputTool::new(system_broker_c.clone()));
         r.register(SendUserTool::new(pool_c.clone()));
-        r.register(MessageAgentTool::new(message_store_c, agent_manager_c));
+        r.register(MessageAgentTool::new(
+            message_store_c.clone(),
+            agent_manager_c.clone(),
+        ));
+        r.register(TeamTasksTool::new(
+            pool_c.clone(),
+            message_store_c,
+            agent_manager_c,
+        ));
+        r.register(MemoryTool::new(
+            memory_c,
+            pool_c,
+            jev_c,
+            message_store.clone(),
+            agent_manager.clone(),
+        ));
+        r.register(BackgroundProcessTool::new(launcher_c));
+        r.register(GenerateImageTool::new(images_c));
         r.register(SkillSearchTool::new(skills.clone()));
         r.register(SkillLoadTool::new(skills.clone()));
         r
     });
 
     // Build WebFetchTool, attaching the provider.
-    let web_fetch = WebFetchTool::new().with_provider(provider.clone());
+    let web_fetch = WebFetchTool::new()
+        .with_provider(provider.clone())
+        .with_allowed_hosts(allowed_external_hosts);
     registry.register(web_fetch);
+    for tool in extra_tools {
+        registry.insert(tool);
+    }
 
     let mut turn_out = None;
     let session_ctx = Arc::new_cyclic(|weak: &Weak<SessionToolContext>| {
@@ -211,14 +248,6 @@ pub fn build_engine_deps(
         registry.set_disabled(capabilities.disabled_tools);
         SessionToolContext::with_external(registry.enabled_tools(), registry.clone())
             .with_tool_metrics(tool_metrics.clone())
-    });
-
-    let process_launcher = Arc::new(crate::engine_background_processes::ProcessLauncher {
-        processes: background_processes,
-        guard,
-        broker: system_broker.clone(),
-        home: home_dir.clone(),
-        safety,
     });
     Ok(EngineDeps {
         pool: pool.clone(),

@@ -9,8 +9,6 @@ pub struct ApiClient {
     client: Client,
     base_url: String,
     signing_secret: Option<Vec<u8>>,
-    /// The caller token of the agent shell this runs in (ADR 0061); it replaces the signature.
-    caller_token: Option<String>,
 }
 
 impl ApiClient {
@@ -31,41 +29,16 @@ impl ApiClient {
                 .map_err(|_| AppError::Agent("Cannot initialize HTTP client".into()))?,
             base_url: format!("http://{}:{}", host, config.port),
             signing_secret: None,
-            caller_token: None,
         })
     }
 
     pub fn try_new() -> Result<Self> {
-        // Inside an agent's shell the server-issued token is the credential: the CLI acts as that
-        // agent and never as the operator, so it neither needs nor reads the operator's secret.
-        let caller_token = std::env::var(rushdino_agent::caller_tokens::CALLER_TOKEN_ENV)
-            .ok()
-            .map(|token| token.trim().to_owned())
-            .filter(|token| !token.is_empty());
-        let config = match AppConfig::load() {
-            Ok(config) => config,
-            // The fence closes config.toml. A caller token still reaches the server that issued
-            // it; without the token the closed credentials are what the operator path can report
-            // (ADR 0061).
-            Err(error) if config_file_unreadable(&error) => {
-                return connect_with_closed_config(caller_token, error);
-            }
-            Err(error) => return Err(error),
-        };
-        if caller_token.is_some() {
-            return Ok(Self {
-                caller_token,
-                ..Self::unsigned(&config)?
-            });
-        }
-        // The operator always signs (ADR 0063). A home that predates the secret gets one here; the
-        // server writes the same file on its first start. Inside an agent's fenced shell the file
-        // is closed (ADR 0018, 0061).
+        let config = AppConfig::load()?;
+        // The operator always signs. A home that predates the secret gets one here; the
+        // server writes the same file on its first start.
         let credential_error = |error| {
             AppError::Validation(format!(
-                "cannot read the operator's credentials to sign this request ({error}); inside \
-                 an agent's shell, rushdino authenticates with the caller token in {}",
-                rushdino_agent::caller_tokens::CALLER_TOKEN_ENV
+                "cannot read the operator's credentials to sign this request ({error})"
             ))
         };
         let credentials = CredentialsConfig::load().map_err(credential_error)?;
@@ -91,47 +64,9 @@ impl ApiClient {
         self.request(Method::POST, path, Some(body)).await
     }
 
-    /// Retry the same idempotent operation when the server connection is interrupted.
+    /// Retry hook preserved for CLI callers; operator requests execute directly.
     pub async fn post_retry_transport(&self, path: &str, body: Value) -> Result<Value> {
-        if self.caller_token.is_none() {
-            return self.post(path, body).await;
-        }
-        let bytes = serde_json::to_vec(&body)
-            .map_err(|_| AppError::Validation("Cannot serialize request".into()))?;
-        loop {
-            match self
-                .signed(Method::POST, path, Some(bytes.clone()))
-                .send()
-                .await
-            {
-                Ok(response) => {
-                    let status = response.status();
-                    match response.text().await {
-                        Ok(text) if status.is_success() => {
-                            if text.is_empty() {
-                                return Ok(Value::Null);
-                            }
-                            return serde_json::from_str(&text).map_err(|e| {
-                                AppError::Agent(format!("Failed to parse response: {e}"))
-                            });
-                        }
-                        Ok(text) => {
-                            return Err(AppError::Agent(format!("Server error {status}: {text}")));
-                        }
-                        Err(_) => tokio::time::sleep(std::time::Duration::from_secs(1)).await,
-                    }
-                }
-                Err(error)
-                    if error.is_connect()
-                        || error.is_timeout()
-                        || error.is_request()
-                        || error.is_body() =>
-                {
-                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-                }
-                Err(error) => return Err(AppError::Agent(format!("Request failed: {error}"))),
-            }
-        }
+        self.post(path, body).await
     }
 
     pub async fn patch(&self, path: &str, body: Value) -> Result<Value> {
@@ -190,9 +125,7 @@ impl ApiClient {
         let url = format!("{}{}", self.base_url, path);
         let bytes = body.as_deref().unwrap_or_default();
         let mut request = self.client.request(method.clone(), &url);
-        if let Some(token) = &self.caller_token {
-            request = request.header(rushdino_agent::caller_tokens::CALLER_TOKEN_HEADER, token);
-        } else if let Some(secret) = &self.signing_secret {
+        if let Some(secret) = &self.signing_secret {
             let now = rushdino_common::time::unix_secs();
             let nonce = format!("{:032x}", rand::rng().random::<u128>());
             // Match the server's existing path-only canonical contract.
@@ -234,62 +167,3 @@ impl ApiClient {
         }
     }
 }
-
-/// Host and port issued with a caller token. Both are required: a default port would
-/// reach a different server than the one that handed out the token.
-fn issued_endpoint(host: Option<&str>, port: Option<&str>) -> Result<(String, u16)> {
-    let host = host.map(str::trim).filter(|value| !value.is_empty());
-    let port = port.map(str::trim).filter(|value| !value.is_empty());
-    let (Some(host), Some(port)) = (host, port) else {
-        return Err(AppError::Validation(
-            "caller token has no issued server endpoint (RUSHDINO_HOST and RUSHDINO_PORT)".into(),
-        ));
-    };
-    let port = port
-        .parse::<u16>()
-        .map_err(|_| AppError::Validation(format!("RUSHDINO_PORT is not a port: {port}")))?;
-    Ok((host.to_owned(), port))
-}
-
-fn config_file_unreadable(error: &AppError) -> bool {
-    let AppError::Config(inner) = error else {
-        return false;
-    };
-    permission_denied(&inner.to_string())
-}
-
-fn permission_denied(text: &str) -> bool {
-    text.contains("Permission denied") || text.contains("os error 13")
-}
-
-fn connect_with_closed_config(caller_token: Option<String>, error: AppError) -> Result<ApiClient> {
-    if let Some(token) = caller_token {
-        let host = std::env::var("RUSHDINO_HOST").ok();
-        let port = std::env::var("RUSHDINO_PORT").ok();
-        let (host, port) = issued_endpoint(host.as_deref(), port.as_deref())?;
-        let config = AppConfig {
-            host,
-            port,
-            ..AppConfig::default()
-        };
-        return Ok(ApiClient {
-            caller_token: Some(token),
-            ..ApiClient::unsigned(&config)?
-        });
-    }
-    let credentials = rushdino_common::init::default_home_dir().join("credentials.toml");
-    match std::fs::File::open(credentials) {
-        Err(io) if io.kind() == std::io::ErrorKind::PermissionDenied => {
-            Err(AppError::Validation(format!(
-                "cannot read the operator's credentials to sign this request ({io}); inside \
-                 an agent's shell, rushdino authenticates with the caller token in {}",
-                rushdino_agent::caller_tokens::CALLER_TOKEN_ENV
-            )))
-        }
-        _ => Err(error),
-    }
-}
-
-#[cfg(test)]
-#[path = "api_client_tests.rs"]
-mod tests;

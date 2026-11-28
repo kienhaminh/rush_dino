@@ -49,9 +49,23 @@ const WRAPPERS: [(&str, &[&str]); 9] = [
     ("xargs", &["-n", "-I", "-P", "-L", "-s", "-d", "-E", "-a"]),
 ];
 
+/// Workspace bounds for deciding whether a shell cleanup/git command stays within the agent's workspace.
+#[derive(Debug, Clone, Copy)]
+pub struct WorkspaceScope<'a> {
+    pub workspace: &'a std::path::Path,
+    pub cwd: &'a std::path::Path,
+    pub worktree_fenced: bool,
+}
+
 /// Why running `command` needs the user's OK, or `None` when it does not.
 pub fn dangerous(command: &str) -> Option<&'static str> {
-    classify(command, 0)
+    dangerous_in_scope(command, None)
+}
+
+/// Like [`dangerous`], allowing routine recursive cleanup strictly inside `scope.workspace` and
+/// local git reset/clean/branch-delete inside a dedicated Build/Research worktree.
+pub fn dangerous_in_scope(command: &str, scope: Option<WorkspaceScope<'_>>) -> Option<&'static str> {
+    classify(command, 0, scope)
 }
 
 /// Whether `command` contains an unquoted/double-quoted shell substitution (`$(`, backtick,
@@ -62,15 +76,21 @@ pub fn dangerous(command: &str) -> Option<&'static str> {
 /// `(( a ))`, which is not flagged either), and the body of one plain quoted heredoc per line
 /// (`<<'EOF'` or `<<"EOF"` with a name for the delimiter, after a space, with no unquoted bracket earlier).
 /// Anything the scan cannot read safely counts as a substitution: every other heredoc form,
-/// ANSI-C quotes `$'...'`, line continuations and carriage returns.
+/// ANSI-C quotes `$'...'`, and carriage returns.
+///
+/// Backslash-newline line continuations outside single quotes, comments, and heredoc bodies are
+/// collapsed before scanning so multi-line commands run normally without hiding split tokens like
+/// `$\n(...)` or `<<E\nX`.
 pub fn has_shell_substitution(command: &str) -> bool {
+    let Some(chars) = strip_line_continuations(command) else {
+        return true;
+    };
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum Quote {
         None,
         Single,
         Double,
     }
-    let chars: Vec<char> = command.chars().collect();
     let mut quote = Quote::None;
     // An unquoted `(`, `[` or `{` anywhere earlier: after one, `<<` is not read as a heredoc and `#`
     // is not read as a comment, since either could sit inside an expansion or a subscript, which
@@ -84,7 +104,7 @@ pub fn has_shell_substitution(command: &str) -> bool {
     while i < chars.len() {
         let c = chars[i];
         let next = chars.get(i + 1).copied();
-        if c == '\r' || (c == '\\' && next == Some('\n') && quote != Quote::Single) {
+        if c == '\r' {
             return true;
         }
         let starts_word = word_start;
@@ -184,6 +204,143 @@ pub fn has_shell_substitution(command: &str) -> bool {
     quote != Quote::None || pending.is_some()
 }
 
+/// Removes POSIX backslash-newline line continuations outside single quotes, `#` comments, and
+/// plain quoted heredoc bodies, returning `None` when the input uses `\r` or brackets before a
+/// heredoc that cannot be safely delimited.
+fn strip_line_continuations(command: &str) -> Option<Vec<char>> {
+    if command.contains('\r') {
+        return None;
+    }
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Quote {
+        None,
+        Single,
+        Double,
+    }
+    let chars: Vec<char> = command.chars().collect();
+    let mut out = Vec::with_capacity(chars.len());
+    let mut quote = Quote::None;
+    let mut bracketed = false;
+    let mut word_start = true;
+    let mut pending: Option<String> = None;
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        let next = chars.get(i + 1).copied();
+        let starts_word = word_start;
+        word_start = false;
+        match quote {
+            Quote::Single => {
+                out.push(c);
+                if c == '\'' {
+                    quote = Quote::None;
+                }
+            }
+            Quote::Double => {
+                if c == '\\' {
+                    if next == Some('\n') {
+                        i += 2;
+                        continue;
+                    }
+                    out.push(c);
+                    if let Some(n) = next {
+                        out.push(n);
+                    }
+                    i += 2;
+                    continue;
+                }
+                out.push(c);
+                if c == '"' {
+                    quote = Quote::None;
+                }
+            }
+            Quote::None => match c {
+                '\\' => {
+                    if next == Some('\n') {
+                        word_start = starts_word;
+                        i += 2;
+                        continue;
+                    }
+                    out.push(c);
+                    if let Some(n) = next {
+                        out.push(n);
+                    }
+                    i += 2;
+                    continue;
+                }
+                '\'' => {
+                    quote = Quote::Single;
+                    out.push(c);
+                }
+                '"' => {
+                    quote = Quote::Double;
+                    out.push(c);
+                }
+                '#' if starts_word && !bracketed => {
+                    while i < chars.len() && chars[i] != '\n' {
+                        out.push(chars[i]);
+                        i += 1;
+                    }
+                    continue;
+                }
+                '<' if next == Some('<') && chars.get(i + 2) != Some(&'<') => {
+                    let after_space = matches!(out.last(), Some(' ' | '\t'));
+                    if let Some((delimiter, end)) = quoted_heredoc(&chars, i + 2) {
+                        if after_space && !bracketed && pending.is_none() {
+                            pending = Some(delimiter);
+                            out.extend_from_slice(&chars[i..end]);
+                            i = end;
+                            continue;
+                        }
+                    }
+                    out.push(c);
+                }
+                '(' | '[' | '{' => {
+                    if pending.is_some() {
+                        return None;
+                    }
+                    bracketed = true;
+                    word_start = c == '(';
+                    out.push(c);
+                }
+                ' ' | '\t' | ';' | '&' | '|' | ')' => {
+                    word_start = true;
+                    out.push(c);
+                }
+                '\n' => {
+                    word_start = true;
+                    out.push('\n');
+                    if let Some(delimiter) = pending.take() {
+                        i += 1;
+                        loop {
+                            if i >= chars.len() {
+                                return Some(out);
+                            }
+                            let line_end = chars[i..]
+                                .iter()
+                                .position(|&ch| ch == '\n')
+                                .map_or(chars.len(), |offset| i + offset);
+                            let is_end = chars[i..line_end].iter().copied().eq(delimiter.chars());
+                            out.extend_from_slice(&chars[i..line_end]);
+                            if line_end < chars.len() {
+                                out.push('\n');
+                            }
+                            i = line_end + 1;
+                            if is_end {
+                                break;
+                            }
+                        }
+                        continue;
+                    }
+                }
+                _ => out.push(c),
+            },
+        }
+        i += 1;
+    }
+    Some(out)
+}
+
 /// The delimiter and the index past it when `<<` is followed by `'NAME'` or `"NAME"` (a shell
 /// name) and then a space, tab, newline or the end; `None` for any other heredoc form.
 fn quoted_heredoc(chars: &[char], start: usize) -> Option<(String, usize)> {
@@ -246,61 +403,6 @@ fn arithmetic_end(chars: &[char], start: usize) -> Option<usize> {
         i += 1;
     }
     None
-}
-
-fn has_unquoted_redirection(command: &str) -> bool {
-    let mut chars = command.chars().peekable();
-    #[derive(Clone, Copy, PartialEq, Eq)]
-    enum Quote {
-        None,
-        Single,
-        Double,
-    }
-    let mut quote = Quote::None;
-    while let Some(c) = chars.next() {
-        match quote {
-            Quote::Single => {
-                if c == '\'' {
-                    quote = Quote::None;
-                }
-            }
-            Quote::Double => match c {
-                '\\' => {
-                    chars.next();
-                }
-                '"' => quote = Quote::None,
-                _ => {}
-            },
-            Quote::None => match c {
-                '\\' => {
-                    chars.next();
-                }
-                '\'' => quote = Quote::Single,
-                '"' => quote = Quote::Double,
-                '<' | '>' => return true,
-                _ => {}
-            },
-        }
-    }
-    quote != Quote::None
-}
-
-/// Whether `command` is one plain non-destructive `rushdino <subcommand> ...` invocation:
-/// single command segment, literal `rushdino` binary (no path or env prefix), no unquoted
-/// redirections or substitutions, no trailing `&`, and not flagged by `dangerous`.
-pub fn safe_rushdino_cli(command: &str) -> bool {
-    if has_shell_substitution(command)
-        || has_unquoted_redirection(command)
-        || command.trim_end().ends_with('&')
-    {
-        return false;
-    }
-    let segments = parse(command);
-    let [segment] = segments.as_slice() else {
-        return false;
-    };
-    let words = &segment.words;
-    words.len() >= 2 && words[0] == "rushdino" && dangerous(command).is_none()
 }
 
 /// Whether `command` is only a few read-only programs, chained or piped, with nothing that writes a
@@ -572,7 +674,7 @@ fn git_read_only(args: &[&str]) -> bool {
     }
 }
 
-fn classify(command: &str, depth: u8) -> Option<&'static str> {
+fn classify(command: &str, depth: u8, scope: Option<WorkspaceScope<'_>>) -> Option<&'static str> {
     if depth > MAX_DEPTH {
         return None;
     }
@@ -591,7 +693,7 @@ fn classify(command: &str, depth: u8) -> Option<&'static str> {
         }
         fetched |= program.is_some_and(|c| FETCHERS.contains(&c.name));
         if let Some(reason) = program
-            .and_then(|command| rule(&command, depth))
+            .and_then(|command| rule(&command, depth, scope))
             .or_else(|| sensitive(&segment.words))
         {
             return Some(reason);
@@ -730,15 +832,25 @@ impl<'a> Command<'a> {
     }
 }
 
-fn rule(command: &Command, depth: u8) -> Option<&'static str> {
+fn rule(command: &Command, depth: u8, scope: Option<WorkspaceScope<'_>>) -> Option<&'static str> {
     let name = command.name;
     match name {
         "sudo" | "doas" | "su" => Some("runs as another user"),
         "rm" if command.flag('r', "--recursive") || command.flag('R', "--recursive") => {
-            Some("deletes files recursively")
+            if rm_targets_inside_workspace(command.args, scope) {
+                None
+            } else {
+                Some("deletes files recursively")
+            }
         }
         "shred" => Some("deletes files recursively"),
-        "find" if find_deletes(command.args) => Some("deletes files recursively"),
+        "find" if find_deletes(command.args) => {
+            if find_targets_inside_workspace(command.args, scope) {
+                None
+            } else {
+                Some("deletes files recursively")
+            }
+        }
         "chmod" | "chown" | "chgrp" if command.flag('R', "--recursive") => {
             Some("changes permissions or owners recursively")
         }
@@ -750,7 +862,7 @@ fn rule(command: &Command, depth: u8) -> Option<&'static str> {
         }
         "diskutil" | "fdisk" | "parted" | "gdisk" => Some("changes disks"),
         _ if name.starts_with("mkfs") || name.starts_with("newfs") => Some("changes disks"),
-        "git" => git(command.args),
+        "git" => git(command.args, scope),
         "kill"
             if command
                 .args
@@ -790,7 +902,7 @@ fn rule(command: &Command, depth: u8) -> Option<&'static str> {
         }
         "osascript" => Some("controls other apps"),
         "rushdino" => rushdino(command.args),
-        _ if SHELLS.contains(&name) => nested_shell(command, depth),
+        _ if SHELLS.contains(&name) => nested_shell(command, depth, scope),
         "python" | "python3" | "node" | "ruby" | "perl" => command
             .args
             .iter()
@@ -816,18 +928,135 @@ fn rushdino(args: &[String]) -> Option<&'static str> {
 fn find_deletes(args: &[String]) -> bool {
     args.iter().enumerate().any(|(at, arg)| {
         arg == "-delete"
-            || (matches!(arg.as_str(), "-exec" | "-execdir")
-                && args
-                    .get(at + 1)
-                    .is_some_and(|next| matches!(next.as_str(), "rm" | "rmdir" | "shred")))
+            || (matches!(arg.as_str(), "-exec" | "-execdir" | "-ok" | "-okdir")
+                && args.get(at + 1).is_some_and(|next| {
+                    let base = next.rsplit('/').next().unwrap_or(next);
+                    matches!(base, "rm" | "rmdir" | "shred")
+                }))
     })
 }
 
-fn git(args: &[String]) -> Option<&'static str> {
+fn rm_targets_inside_workspace(args: &[String], scope: Option<WorkspaceScope<'_>>) -> bool {
+    let Some(scope) = scope else {
+        return false;
+    };
+    let mut targets = Vec::new();
+    let mut after_double_dash = false;
+    for arg in args {
+        if !after_double_dash && arg == "--" {
+            after_double_dash = true;
+            continue;
+        }
+        if !after_double_dash && arg.starts_with('-') {
+            continue;
+        }
+        targets.push(arg.as_str());
+    }
+    !targets.is_empty()
+        && targets
+            .into_iter()
+            .all(|target| is_safe_workspace_target(target, scope.workspace, scope.cwd, false))
+}
+
+fn find_targets_inside_workspace(args: &[String], scope: Option<WorkspaceScope<'_>>) -> bool {
+    let Some(scope) = scope else {
+        return false;
+    };
+    let roots: Vec<&str> = args
+        .iter()
+        .take_while(|arg| !arg.starts_with('-') && *arg != "!" && *arg != "(")
+        .map(String::as_str)
+        .collect();
+    if roots.is_empty() {
+        return is_safe_workspace_target(".", scope.workspace, scope.cwd, true);
+    }
+    roots
+        .into_iter()
+        .all(|root| is_safe_workspace_target(root, scope.workspace, scope.cwd, true))
+}
+
+fn lexical_normalize(path: &std::path::Path) -> Option<std::path::PathBuf> {
+    use std::path::Component;
+    let mut out = std::path::PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::Prefix(p) => out.push(p.as_os_str()),
+            Component::RootDir => out.push(component.as_os_str()),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !out.pop() {
+                    return None;
+                }
+            }
+            Component::Normal(seg) => out.push(seg),
+        }
+    }
+    Some(out)
+}
+
+fn is_safe_workspace_target(
+    target: &str,
+    workspace: &std::path::Path,
+    cwd: &std::path::Path,
+    allow_workspace_root_for_find: bool,
+) -> bool {
+    if target.is_empty()
+        || target.starts_with('~')
+        || target.contains('$')
+        || target.contains('`')
+    {
+        return false;
+    }
+    let Some(norm_workspace) = workspace
+        .canonicalize()
+        .ok()
+        .or_else(|| lexical_normalize(workspace))
+    else {
+        return false;
+    };
+    let Some(norm_cwd) = cwd.canonicalize().ok().or_else(|| lexical_normalize(cwd)) else {
+        return false;
+    };
+    if !norm_workspace.is_absolute() || norm_workspace == std::path::Path::new("/") {
+        return false;
+    }
+    if !norm_cwd.starts_with(&norm_workspace) {
+        return false;
+    }
+    let candidate = if std::path::Path::new(target).is_absolute() {
+        std::path::PathBuf::from(target)
+    } else {
+        norm_cwd.join(target)
+    };
+    let Some(resolved) = lexical_normalize(&candidate) else {
+        return false;
+    };
+    if !resolved.starts_with(&norm_workspace) {
+        return false;
+    }
+    if resolved == norm_workspace {
+        return allow_workspace_root_for_find;
+    }
+    // Reject globbing a direct wildcard like `*` inside the workspace root only if it's `*`,
+    // whereas `dist/*` or `target/*.tmp` lives under a subdirectory; keep simple check for subpaths.
+    !target.trim().eq("*")
+}
+
+fn git(args: &[String], scope: Option<WorkspaceScope<'_>>) -> Option<&'static str> {
     let mut at = 0;
+    let mut target_outside_workspace = false;
     while let Some(word) = args.get(at) {
         if !word.starts_with('-') {
             break;
+        }
+        if word == "-C" {
+            if let (Some(dir), Some(s)) = (args.get(at + 1), scope) {
+                if !is_safe_workspace_target(dir, s.workspace, s.cwd, true) {
+                    target_outside_workspace = true;
+                }
+            } else {
+                target_outside_workspace = true;
+            }
         }
         at += 1 + usize::from(word == "-C" || word == "-c");
     }
@@ -838,10 +1067,14 @@ fn git(args: &[String]) -> Option<&'static str> {
         rest.iter()
             .any(|a| a.starts_with('-') && !a.starts_with("--") && a[1..].contains(letter))
     };
+    let in_fenced_worktree =
+        scope.is_some_and(|s| s.worktree_fenced) && !target_outside_workspace;
     match sub {
-        "reset" if has("--hard") => Some("discards git work"),
-        "clean" if cluster('f') || has("--force") => Some("discards git work"),
-        "branch" if cluster('D') => Some("discards git work"),
+        "reset" if has("--hard") && !in_fenced_worktree => Some("discards git work"),
+        "clean" if (cluster('f') || has("--force")) && !in_fenced_worktree => {
+            Some("discards git work")
+        }
+        "branch" if cluster('D') && !in_fenced_worktree => Some("discards git work"),
         "filter-branch" | "filter-repo" => Some("rewrites or deletes remote git history"),
         "push"
             if has("--force")
@@ -873,12 +1106,16 @@ fn uploads(args: &[String]) -> bool {
             && args.iter().any(|a| a.starts_with('@') || a.contains("=@")))
 }
 
-fn nested_shell(command: &Command, depth: u8) -> Option<&'static str> {
+fn nested_shell(
+    command: &Command,
+    depth: u8,
+    scope: Option<WorkspaceScope<'_>>,
+) -> Option<&'static str> {
     let at = command
         .args
         .iter()
         .position(|a| a.starts_with('-') && !a.starts_with("--") && a[1..].contains('c'))?;
-    classify(command.args.get(at + 1)?, depth + 1)
+    classify(command.args.get(at + 1)?, depth + 1, scope)
 }
 
 fn sensitive(words: &[String]) -> Option<&'static str> {

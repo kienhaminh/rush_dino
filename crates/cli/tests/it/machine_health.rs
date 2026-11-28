@@ -32,7 +32,7 @@ use std::{
 
 use serde_json::{Value, json};
 use support::{
-    Evidence, Http, Server, assert_error, cli, cli_env, free_port, head_commit, start_server,
+    Evidence, Http, assert_error, cli, free_port, head_commit, start_server,
     write_evidence, write_home,
 };
 
@@ -46,38 +46,6 @@ const TARGETS: [&str; 7] = [
     "cargo-registry-cache",
     "trash",
 ];
-
-/// Runs one catalog command the way an agent does: the real `rushdino` CLI
-/// in Main's shell, with the caller token the server issues its `bash`
-/// command (ADR 0061).
-async fn agent_call(server: &Server, home: &Path, conversation: &str, args: Value) -> Value {
-    let token = server.state.runtime.caller_tokens().issue(
-        rushdino_agent::caller::Caller {
-            actor: "main".to_owned(),
-            conversation: Some(conversation.to_owned()),
-            turn: rushdino_agent::caller::Turn::Main,
-            ..Default::default()
-        },
-        std::time::Duration::from_secs(60),
-    );
-    let file = tempfile::NamedTempFile::new().expect("arguments file");
-    std::fs::write(file.path(), args["arguments"].to_string()).expect("write arguments");
-    let id = args["commandId"].as_str().expect("command id");
-    let mut words: Vec<&str> = id.split('.').collect();
-    let path = file.path().display().to_string();
-    words.extend(["--args-file", path.as_str(), "--json"]);
-    let out = cli_env(
-        home,
-        &[(
-            rushdino_agent::caller_tokens::CALLER_TOKEN_ENV,
-            token.secret(),
-        )],
-        &words,
-    )
-    .await;
-    serde_json::from_str(out.stdout.trim())
-        .unwrap_or_else(|_| panic!("one result envelope: {} {}", out.stdout, out.stderr))
-}
 
 fn write(path: &Path, bytes: usize) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -133,7 +101,7 @@ async fn machine_status_and_operator_cleanup_stay_inside_allowlisted_caches() {
     config
         .save_to_path(&home.join("config.toml"))
         .expect("save config");
-    let server = start_server(home, config).await;
+    let _server = start_server(home, config).await;
     let http = Http::new(port, Some(SECRET));
 
     // M01: the operator snapshot reports host, memory, disk and processes.
@@ -234,48 +202,18 @@ async fn machine_status_and_operator_cleanup_stay_inside_allowlisted_caches() {
     let cli_status = cli_status.envelope();
     assert_eq!(shape(&cli_status), shape(&status));
 
-    let (code, conversation) = http
-        .post("/api/conversations", &json!({"title": "machine health"}))
-        .await;
-    assert_eq!(code, 200, "{conversation}");
-    let conversation = conversation["id"].as_str().unwrap().to_owned();
-    let agent_status = agent_call(
-        &server,
-        home,
-        &conversation,
-        json!({"commandId": "machine.status", "contractVersion": 1, "arguments": {}}),
-    )
-    .await;
-    evidence.record("M03.status", "agent", agent_status.clone());
-    assert_eq!(agent_status["status"], "succeeded", "{agent_status}");
-    assert_eq!(shape(&agent_status), shape(&status));
-
-    // M04: agents neither see nor run cleanup.
-    let agent_cleanup = agent_call(
-        &server,
-        home,
-        &conversation,
-        json!({"commandId": "machine.cleanup", "contractVersion": 1, "arguments": {"targetId": "user-caches"}}),
-    )
-    .await;
-    evidence.record("M04.cleanup", "agent", agent_cleanup.clone());
-    assert_error(&agent_cleanup, "unknown_command");
-    let listed = agent_call(
-        &server,
-        home,
-        &conversation,
-        json!({"commandId": "catalog.list", "contractVersion": 1, "arguments": {"scope": "machine"}}),
-    )
-    .await;
-    evidence.record("M04.catalog", "agent", listed.clone());
-    let listed_ids: Vec<&str> = listed["data"]["items"]
-        .as_array()
-        .unwrap_or_else(|| panic!("{listed}"))
-        .iter()
-        .map(|c| c["id"].as_str().unwrap())
-        .collect();
-    assert_eq!(listed_ids, ["machine.status", "machine.usage"], "{listed}");
-    assert!(caches.join("loose.bin").exists());
+    // Caller tokens are rejected on /api/commands/v1/invoke (Operator-only HTTP).
+    let caller_denied = reqwest::Client::new()
+        .post(format!("http://127.0.0.1:{port}/api/commands/v1/invoke"))
+        .header(
+            "x-rushdino-caller-token",
+            "rdct_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        )
+        .json(&json!({"commandId": "machine.status", "contractVersion": 1, "arguments": {}}))
+        .send()
+        .await
+        .expect("caller token HTTP attempt");
+    assert_eq!(caller_denied.status(), reqwest::StatusCode::UNAUTHORIZED);
 
     // M05: targetId is an allowlist key, never a path.
     for bad in ["../../outside", "/tmp", "Library/Caches", ""] {
@@ -396,28 +334,15 @@ async fn disk_usage_scan_is_operator_started_sorted_and_bounded() {
     config
         .save_to_path(&home.join("config.toml"))
         .expect("save config");
-    let server = start_server(home, config.clone()).await;
+    let _server = start_server(home, config.clone()).await;
     let http = Http::new(port, Some(SECRET));
-    let (_, conversation) = http
-        .post("/api/conversations", &json!({"title": "disk usage"}))
-        .await;
-    let conversation = conversation["id"].as_str().unwrap().to_owned();
 
-    // U01: before any scan the listing is idle, and an agent cannot start one.
+    // U01: before any scan the listing is idle.
     let (_, idle) = http.invoke("machine.usage", 1, json!({})).await;
     evidence.record("U01.idle", "http", idle.clone());
     assert_eq!(idle["status"], "succeeded", "{idle}");
     assert_eq!(idle["data"]["scan"]["state"], "idle", "{idle}");
     assert_eq!(idle["data"]["children"], json!([]), "{idle}");
-    let agent_scan = agent_call(
-        &server,
-        home,
-        &conversation,
-        json!({"commandId": "machine.scan", "contractVersion": 1, "arguments": {}}),
-    )
-    .await;
-    evidence.record("U01.agent_scan", "agent", agent_scan.clone());
-    assert_error(&agent_scan, "unknown_command");
     let (_, still_idle) = http.invoke("machine.usage", 1, json!({})).await;
     assert_eq!(still_idle["data"]["scan"]["state"], "idle", "{still_idle}");
 
@@ -523,18 +448,6 @@ async fn disk_usage_scan_is_operator_started_sorted_and_bounded() {
         )
         .await;
     assert_error(&file, "not_found");
-
-    // U06: an agent reads the finished scan through the command tool.
-    let agent_usage = agent_call(
-        &server,
-        home,
-        &conversation,
-        json!({"commandId": "machine.usage", "contractVersion": 1, "arguments": {"path": root.join("big").display().to_string()}}),
-    )
-    .await;
-    evidence.record("U06.agent_usage", "agent", agent_usage.clone());
-    assert_eq!(agent_usage["status"], "succeeded", "{agent_usage}");
-    assert_eq!(names(&agent_usage), ["a.bin", "nested"]);
 
     // U07: a rescan keeps serving the previous result until it finishes.
     write(&root.join("new.bin"), 16 << 20);

@@ -12,39 +12,6 @@ pub mod shell_run;
 pub mod signed;
 pub mod tool_llm;
 
-/// A caller token for `caller`, issued by the server's registry as it is for that agent's shell
-/// command (ADR 0061); it works until the returned handle drops.
-pub fn caller_token(
-    state: &rushdino_server::AppState,
-    caller: rushdino_agent::caller::Caller,
-) -> rushdino_agent::caller_tokens::CallerToken {
-    state
-        .runtime
-        .caller_tokens()
-        .issue(caller, std::time::Duration::from_secs(600))
-}
-
-/// An explicit browser session for the web listener on `port`, from a launch link the
-/// way `rushdino open` makes one (ADR 0063).
-pub async fn browser_session(state: &rushdino_server::AppState, port: u16) -> String {
-    let token = state.browser_sessions.issue_launch_token();
-    let response = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .expect("client")
-        .get(format!("http://127.0.0.1:{port}/?launch={token}"))
-        .send()
-        .await
-        .expect("launch");
-    assert_eq!(response.status(), reqwest::StatusCode::SEE_OTHER);
-    response.headers()["location"]
-        .to_str()
-        .expect("redirect")
-        .strip_prefix("/#rushdino-session=")
-        .expect("session fragment")
-        .to_owned()
-}
-
 /// Polls `probe` until `ready` holds or 5 s pass, returning the last value.
 /// Trace spans are written asynchronously, so span queries need this.
 pub async fn eventually<T, Fut>(mut probe: impl FnMut() -> Fut, ready: impl Fn(&T) -> bool) -> T
