@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { StatusDot } from "@/components/ui/status-dot";
-import { FormField } from "../build/InspectorSection";
+import { FormField } from "@/components/spaces/InspectorSection";
 import type { ResearchExperiment, ResearchProject } from "./api";
 import { experimentDot, experimentTree } from "./researchMeta";
 

@@ -10,7 +10,7 @@ import {
 } from "./buildMeta";
 import type { BotTask } from "@/features/board/api";
 import type { BuildPullRequest } from "./api";
-import type { TimelineEntry } from "./BuildMissionFeed";
+import type { TimelineEntry } from "@/components/spaces/BuildMissionFeed";
 
 test("clockTime shows the time today and adds the day otherwise", () => {
   const now = new Date(2026, 10, 27, 15, 0);

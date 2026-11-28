@@ -19,7 +19,7 @@ import {
   BottlenecksPanel,
 } from "./MetricAnalysis";
 import { messageOf } from "@/lib/http";
-import { useDeveloperMode } from "../settings/developerMode";
+import { useDeveloperMode } from "@/lib/developerMode";
 import "./metrics.css";
 const tabs = [
   "Overview",

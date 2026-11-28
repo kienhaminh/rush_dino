@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { AnimationItem } from "lottie-web";
-import { MascotAvatar } from "../chat/MascotAvatar";
+import { MascotAvatar } from "@/components/conversation/MascotAvatar";
 import type { AgentMood } from "./api";
 import type { BotAvatarSpec } from "./botAvatarData";
 import { BotAvatar } from "./BotAvatar";

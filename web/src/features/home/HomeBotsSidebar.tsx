@@ -8,10 +8,10 @@ import { AgentAvatar } from "@/features/agents/AgentAvatar";
 import { AgentEditor } from "@/features/agents/AgentEditor";
 import { agentKeys, agentsApi, type Agent } from "@/features/agents/api";
 import { chatKeys, type Conversation } from "@/features/chat/api";
-import { MascotAvatar } from "@/features/chat/MascotAvatar";
-import { dinoStatus } from "@/features/chat/dinoStatus";
+import { MascotAvatar } from "@/components/conversation/MascotAvatar";
+import { dinoStatus } from "@/lib/dinoStatus";
 import { teamActivityApi } from "@/features/team-activity/api";
-import { attentionApi, attentionKeys } from "./attentionApi";
+import { attentionApi, attentionKeys } from "@/lib/attentionApi";
 import "./HomeBotsSidebar.css";
 
 function byAgentOrder(a: Agent, b: Agent) {

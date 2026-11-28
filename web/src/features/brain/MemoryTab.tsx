@@ -1,60 +1,28 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import {
-  ArrowDownUp,
-  CalendarDays,
-  FileText,
-  MessageSquareQuote,
-  Moon,
-} from "lucide-react";
 import { AsyncContent, EmptyState } from "@/components/AsyncContent";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Toggle } from "@/components/ui/toggle";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { brainKeys, dreamsApi, soulMemoryApi } from "./api";
 import {
-  brainKeys,
-  dreamsApi,
-  soulMemoryApi,
-  type BrainChange,
-  type DerivedRecord,
-  type MemoryFile,
-} from "./api";
-import {
-  actionLabel,
   actorLabel,
   changeActors,
   countKinds,
-  fileMeta,
   filterChanges,
   filterRecords,
-  formatDay,
-  formatUpdated,
   kindLabel,
   matchesQuery,
-  recordHistory,
   recordLearnedBy,
-  shortName,
   showsNotes,
   sortRecords,
-  statusLabel,
-  tierLabel,
-  verdictLabel,
   type ActorFilter,
   type KindFilter,
   type RecordOrder,
   type StatusFilter,
 } from "./brain-model";
-import {
-  BrainAvatar,
-  BrainEmptyNote,
-  BrainFacts,
-  BrainHeading,
-  BrainSplit,
-  BrainStats,
-  UsageMeter,
-} from "./BrainLayout";
+import { BrainEmptyNote, BrainHeading, BrainSplit } from "./BrainLayout";
 import { ChangesFeed } from "./ChangesFeed";
+import { NoteInspector, RecordInspector } from "./MemoryInspector";
+import { MemoryFilters, NoteRow, RecordRow } from "./MemoryRows";
 
 const feedPreview = 3;
 
@@ -145,82 +113,21 @@ export function MemoryTab({ query }: { query: string }) {
           ) : null
         }
       >
-        <div className="brain-filters">
-          <ToggleGroup
-            className="flex-wrap"
-            size="sm"
-            value={[kind]}
-            aria-label="Kind"
-            onValueChange={(values) => {
-              const next = values[0] as KindFilter | undefined;
-              if (next) setKind(next);
-            }}
-          >
-            <ToggleGroupItem value="all">
-              All <span className="brain-count">{counts.all}</span>
-            </ToggleGroupItem>
-            <ToggleGroupItem value="memory">
-              <i className="brain-key" data-kind="memory" aria-hidden="true" />
-              Memory <span className="brain-count">{counts.memory}</span>
-            </ToggleGroupItem>
-            <ToggleGroupItem value="guidance">
-              <i
-                className="brain-key"
-                data-kind="guidance"
-                aria-hidden="true"
-              />
-              Guidance <span className="brain-count">{counts.guidance}</span>
-            </ToggleGroupItem>
-            <ToggleGroupItem value="notes">
-              <i className="brain-key" data-kind="notes" aria-hidden="true" />
-              Notes <span className="brain-count">{files.length}</span>
-            </ToggleGroupItem>
-          </ToggleGroup>
-          {actors.length > 0 ? (
-            <div className="brain-by" role="group" aria-label="Learned by">
-              <span className="brain-note">Learned by</span>
-              {actors.map((value) => {
-                const name = actorLabel(value);
-                return (
-                  <button
-                    key={value}
-                    type="button"
-                    className="brain-actor"
-                    aria-pressed={actor === value}
-                    aria-label={name}
-                    title={name}
-                    onClick={() => setActor(actor === value ? "all" : value)}
-                  >
-                    <BrainAvatar name={name} />
-                  </button>
-                );
-              })}
-            </div>
-          ) : null}
-          <div className="brain-filters-end brain-filter-actions">
-            <Toggle
-              type="button"
-              size="sm"
-              pressed={order === "used"}
-              onPressedChange={(pressed) =>
-                setOrder(pressed ? "used" : "recent")
-              }
-            >
-              <ArrowDownUp aria-hidden="true" data-icon="inline-start" />
-              Most used
-            </Toggle>
-            <button
-              type="button"
-              className="brain-retired"
-              aria-pressed={status === "retired"}
-              onClick={() =>
-                setStatus(status === "retired" ? "live" : "retired")
-              }
-            >
-              Retired
-            </button>
-          </div>
-        </div>
+        <MemoryFilters
+          kind={kind}
+          counts={counts}
+          notesCount={files.length}
+          actors={actors}
+          actor={actor}
+          order={order}
+          status={status}
+          onKindChange={setKind}
+          onActorChange={setActor}
+          onOrderChange={setOrder}
+          onStatusToggle={() =>
+            setStatus(status === "retired" ? "live" : "retired")
+          }
+        />
 
         {kind === "notes" ? null : (
           <section
@@ -346,253 +253,5 @@ export function MemoryTab({ query }: { query: string }) {
         </div>
       </BrainSplit>
     </AsyncContent>
-  );
-}
-
-function sourceCount(record: DerivedRecord) {
-  const count = record.evidence.length;
-  return `${count} ${count === 1 ? "observation" : "observations"}`;
-}
-
-function RecordRow({
-  record,
-  learner,
-  selected,
-  onSelect,
-}: {
-  record: DerivedRecord;
-  learner: string;
-  selected: boolean;
-  onSelect: () => void;
-}) {
-  const uses = record.effect?.opportunities;
-  return (
-    <button
-      type="button"
-      className="brain-row"
-      data-kind={record.kind}
-      aria-current={selected ? "true" : undefined}
-      onClick={onSelect}
-    >
-      <i className="brain-row-bar" aria-hidden="true" />
-      <span className="brain-row-text">
-        {record.text}
-        {record.status === "waiting" ? (
-          <Badge variant="secondary">Waiting</Badge>
-        ) : null}
-      </span>
-      <span className="brain-row-meta">
-        <MessageSquareQuote aria-hidden="true" />
-        <span>{sourceCount(record)}</span>
-      </span>
-      <span className="brain-row-meta brain-row-learner">
-        <BrainAvatar name={learner} />
-        <span>{learner}</span>
-      </span>
-      <span className="brain-row-use">
-        {uses === undefined ? (
-          <span className="brain-note">—</span>
-        ) : (
-          <>
-            <UsageMeter uses={uses} />
-            {uses}×
-          </>
-        )}
-      </span>
-    </button>
-  );
-}
-
-function NoteRow({
-  file,
-  selected,
-  onSelect,
-}: {
-  file: MemoryFile;
-  selected: boolean;
-  onSelect: () => void;
-}) {
-  const core = file.name === "MEMORY.md";
-  return (
-    <button
-      type="button"
-      className="brain-row"
-      data-kind="notes"
-      aria-current={selected ? "true" : undefined}
-      onClick={onSelect}
-    >
-      <i className="brain-row-bar" aria-hidden="true" />
-      <span className="brain-row-text brain-mono">{shortName(file)}</span>
-      <span className="brain-row-meta">
-        {core ? (
-          <FileText aria-hidden="true" />
-        ) : (
-          <CalendarDays aria-hidden="true" />
-        )}
-        <span>{core ? "Core memory" : "Daily note"}</span>
-      </span>
-      <span className="brain-row-meta brain-row-learner" />
-      <span className="brain-row-use">
-        {file.updatedAt ? formatDay(file.updatedAt) : ""}
-      </span>
-    </button>
-  );
-}
-
-function RecordInspector({
-  record,
-  changes,
-}: {
-  record: DerivedRecord;
-  changes: BrainChange[];
-}) {
-  const history = recordHistory(record.id, changes);
-  const effect = record.effect;
-  const followed =
-    effect && effect.opportunities > 0
-      ? `${Math.round((effect.complied / effect.opportunities) * 100)}%`
-      : "—";
-  const label = [kindLabel(record.kind), record.subject, record.attribute]
-    .filter(Boolean)
-    .join(" · ");
-  return (
-    <>
-      <div className="brain-inspector-head">
-        <span className="brain-kind">
-          <i className="brain-key" data-kind={record.kind} aria-hidden="true" />
-          {label}
-        </span>
-        {record.status !== "active" ? (
-          <Badge variant="secondary">{statusLabel(record.status)}</Badge>
-        ) : null}
-      </div>
-      <p className="brain-quote">{record.text}</p>
-      {record.qualifiers.length > 0 ? (
-        <ul className="brain-qualifiers" aria-label="Qualifiers">
-          {record.qualifiers.map((qualifier) => (
-            <li key={qualifier}>{qualifier}</li>
-          ))}
-        </ul>
-      ) : null}
-      {effect ? (
-        <BrainStats
-          items={[
-            { label: "Used", value: `${effect.opportunities} times` },
-            { label: "Followed", value: followed },
-            { label: "Learned", value: formatDay(record.createdAt) },
-          ]}
-        />
-      ) : (
-        <BrainStats
-          items={[
-            { label: "Learned", value: formatDay(record.createdAt) },
-            { label: "Updated", value: formatDay(record.updatedAt) },
-            { label: "Version", value: `v${record.version}` },
-          ]}
-        />
-      )}
-      {effect ? (
-        <section className="brain-sub">
-          <BrainHeading level={3} title="How it is doing" />
-          <BrainFacts
-            items={[
-              {
-                label: "Verdict",
-                value: (
-                  <Badge
-                    variant={
-                      effect.verdict === "harmful"
-                        ? "destructive"
-                        : effect.verdict === "low_compliance"
-                          ? "attention"
-                          : "secondary"
-                    }
-                  >
-                    {verdictLabel(effect.verdict)}
-                  </Badge>
-                ),
-              },
-              { label: "Harmed", value: String(effect.harmed) },
-              { label: "Flagged", value: String(effect.flagged) },
-            ]}
-          />
-        </section>
-      ) : null}
-      <section className="brain-sub">
-        <BrainHeading level={3} title="Where it came from" />
-        <ol className="brain-trail">
-          <li className="brain-trail-step">
-            <span className="brain-trail-icon" aria-hidden="true">
-              <MessageSquareQuote />
-            </span>
-            <span>Backed by {sourceCount(record)}</span>
-          </li>
-          {history.map((change) => (
-            <li key={change.id} className="brain-trail-step">
-              {change.dreamId ? (
-                <span className="brain-trail-icon" aria-hidden="true">
-                  <Moon />
-                </span>
-              ) : (
-                <BrainAvatar name={actorLabel(change.actor)} />
-              )}
-              <span>
-                <b>{actorLabel(change.actor)}</b>{" "}
-                {actionLabel(change.action).toLowerCase()} it
-                {change.operation !== change.action &&
-                !["add", "delete", "retire"].includes(change.operation)
-                  ? ` (${change.operation.replace(/_/g, " ")})`
-                  : ""}
-                {change.undoneAt ? " · undone" : ""}
-              </span>
-              <time
-                className="brain-trail-time"
-                dateTime={change.at}
-                title={formatUpdated(change.at)}
-              >
-                {formatDay(change.at)}
-              </time>
-            </li>
-          ))}
-        </ol>
-      </section>
-      <section className="brain-sub">
-        <BrainHeading level={3} title="Who can use it" />
-        <BrainFacts
-          items={[
-            { label: "Scope", value: record.claimScope },
-            { label: "Target", value: record.target },
-            { label: "When", value: record.conditions },
-            { label: "Issue", value: record.issue },
-            { label: "Kept as", value: tierLabel(record.tier) },
-            {
-              label: "Id",
-              value: <span className="brain-mono">{record.id}</span>,
-            },
-          ]}
-        />
-      </section>
-    </>
-  );
-}
-
-function NoteInspector({ file }: { file: MemoryFile }) {
-  const core = file.name === "MEMORY.md";
-  return (
-    <>
-      <div className="brain-inspector-head">
-        <span className="brain-kind">
-          <i className="brain-key" data-kind="notes" aria-hidden="true" />
-          {core ? "Core memory" : "Daily note"}
-        </span>
-      </div>
-      <p className="brain-quote brain-mono">{shortName(file)}</p>
-      <p className="brain-note">{fileMeta(file)}</p>
-      {file.content.trim() ? (
-        <pre className="brain-file">{file.content}</pre>
-      ) : (
-        <BrainEmptyNote>This note is empty.</BrainEmptyNote>
-      )}
-    </>
   );
 }

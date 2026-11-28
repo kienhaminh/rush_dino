@@ -16,7 +16,7 @@ import { Button } from "@/components/ui/button";
 import { AgentAvatar } from "@/features/agents/AgentAvatar";
 import { agentKeys, agentsApi } from "@/features/agents/api";
 import type { InputRequest } from "@/features/chat/api";
-import { watchConversationChanges } from "@/features/chat/conversationEvents";
+import { watchConversationChanges } from "@/lib/conversationEvents";
 import { spaceKeys, spacesApi } from "@/features/spaces/api";
 import { designApi, designKeys, MAX_FRAME_BYTES, type DesignFile } from "./api";
 import { DesignCanvas, type CanvasFrame } from "./DesignCanvas";

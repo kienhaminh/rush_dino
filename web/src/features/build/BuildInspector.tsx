@@ -12,7 +12,7 @@ import {
   type BuildSession,
   type BuildTaskCounts,
 } from "./api";
-import { BuildGitSections } from "./BuildGitSections";
+import { BuildGitSections } from "./git/BuildGitSections";
 import {
   botName,
   clockTime,
@@ -24,7 +24,7 @@ import {
   InspectorRow as Row,
   InspectorSection,
   RowText,
-} from "./InspectorSection";
+} from "@/components/spaces/InspectorSection";
 
 const countKey: Record<
   (typeof BOARD_COLUMNS)[number]["id"],

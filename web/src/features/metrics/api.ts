@@ -1,4 +1,4 @@
-import type { Subscription } from "../settings/api";
+import type { Subscription } from "@/lib/subscription";
 import { request } from "@/lib/http";
 export type MetricsRange = "24h" | "7d" | "30d";
 export type LabelCount = { label: string; count: number };

@@ -1,133 +1,17 @@
 import { useId, useState } from "react";
-import { FormSelect } from "./FormSelect";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardTitle,
-} from "@/components/ui/card";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
-import { NumberInput } from "@/components/ui/number-input";
 import { parseFormattedNumber } from "@/lib/numberFormat";
-import { Textarea } from "@/components/ui/textarea";
-import {
-  AsyncContent,
-  EmptyState,
-  ErrorNotice,
-} from "../../components/AsyncContent";
+import { AsyncContent, EmptyState, ErrorNotice } from "@/components/AsyncContent";
+import { AgentLoopCard } from "./AgentLoopCard";
 import { agentsApi, agentKeys } from "./api";
-import type { Agent, AgentLoop, AgentLoopRun } from "./api";
-
-type SchedulePreset =
-  | "hourly"
-  | "daily_morning"
-  | "weekdays_9am"
-  | "weekly_friday"
-  | "interval"
-  | "cron";
-
-const PRESET_CRON: Partial<Record<SchedulePreset, string>> = {
-  hourly: "0 * * * *",
-  daily_morning: "0 7 * * *",
-  weekdays_9am: "0 9 * * 1-5",
-  weekly_friday: "0 9 * * 5",
-};
-
-function detectPreset(loop?: AgentLoop): SchedulePreset {
-  if (!loop) return "daily_morning";
-  if (loop.cronExpr === "0 * * * *") return "hourly";
-  if (loop.cronExpr === "0 7 * * *") return "daily_morning";
-  if (loop.cronExpr === "0 9 * * 1-5") return "weekdays_9am";
-  if (loop.cronExpr === "0 9 * * 5") return "weekly_friday";
-  return loop.cronExpr ? "cron" : "interval";
-}
-
-function formatSchedule(loop: AgentLoop): string {
-  const tz = loop.timezone ? ` (${loop.timezone})` : "";
-  if (loop.cronExpr) {
-    if (loop.cronExpr === "0 * * * *") return `Hourly${tz}`;
-    if (loop.cronExpr === "0 7 * * *") return `Daily 07:00${tz}`;
-    if (loop.cronExpr === "0 9 * * 1-5") return `Weekdays 09:00${tz}`;
-    if (loop.cronExpr === "0 9 * * 5") return `Fridays 09:00${tz}`;
-    return `Cron: ${loop.cronExpr}${tz}`;
-  }
-  const secs = loop.intervalSecs ?? 0;
-  if (secs >= 3600 && secs % 3600 === 0) return `Every ${secs / 3600}h`;
-  if (secs >= 60 && secs % 60 === 0) return `Every ${secs / 60}m`;
-  return `Every ${secs}s`;
-}
-
-function formatStamp(iso: string | null | undefined): string {
-  if (!iso) return "";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString([], {
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
-
-function LoopHistory({ loopId }: { loopId: string }) {
-  const runsQuery = useQuery({
-    queryKey: ["agent-loop-runs", loopId],
-    queryFn: ({ signal }) => agentsApi.listLoopRuns(loopId, 10, signal),
-    refetchInterval: 5000,
-  });
-
-  if (runsQuery.isPending) {
-    return (
-      <p className="mt-2 text-xs text-muted-foreground">Loading run history…</p>
-    );
-  }
-  if (runsQuery.error) {
-    return <ErrorNotice error={runsQuery.error} />;
-  }
-  const runs: AgentLoopRun[] = runsQuery.data?.items ?? [];
-  if (runs.length === 0) {
-    return (
-      <p className="mt-2 text-sm text-muted-foreground">
-        No runs recorded yet.
-      </p>
-    );
-  }
-  return (
-    <div className="mt-2 flex flex-col gap-1.5 border-t border-hair pt-2">
-      {runs.map((run) => (
-        <div
-          key={run.id}
-          className="flex flex-wrap items-baseline justify-between gap-2 text-xs"
-        >
-          <div className="flex min-w-0 items-center gap-1.5">
-            <Badge
-              variant={
-                run.status === "failed"
-                  ? "destructive"
-                  : run.status === "quiet"
-                    ? "secondary"
-                    : "outline"
-              }
-            >
-              {run.status}
-            </Badge>
-            <span className="truncate text-muted-foreground">
-              {run.error || run.summary || "Dispatched"}
-            </span>
-          </div>
-          <span className="text-xs text-muted-foreground">
-            {formatStamp(run.startedAt)}
-          </span>
-        </div>
-      ))}
-    </div>
-  );
-}
+import type { Agent, AgentLoop } from "./api";
+import { LoopFormCard } from "./LoopFormCard";
+import {
+  detectPreset,
+  PRESET_CRON,
+  type SchedulePreset,
+} from "./loopSchedule";
 
 export function AgentLoopsPanel({
   agentId,
@@ -284,199 +168,25 @@ export function AgentLoopsPanel({
       </div>
 
       {formOpen ? (
-        <Card size="sm">
-          <CardContent>
-            <form
-              key={editingLoop?.id ?? "new"}
-              id={formId}
-              className="flex flex-col gap-3"
-              onSubmit={(event) => {
-                event.preventDefault();
-                saveMutation.mutate(new FormData(event.currentTarget));
-              }}
-            >
-              <FieldGroup spacing="comfortable">
-                {!agentId && !editingLoop ? (
-                  <Field>
-                    <FieldLabel htmlFor={`${formId}-agent`}>Bot</FieldLabel>
-                    <FormSelect
-                      id={`${formId}-agent`}
-                      name="agentId"
-                      required
-                      options={availableAgents.map((a) => ({
-                        value: a.id,
-                        label: a.name,
-                      }))}
-                      defaultValue={availableAgents[0]?.id ?? ""}
-                    />
-                  </Field>
-                ) : null}
-                <div
-                  className={
-                    agentId
-                      ? "flex flex-col gap-2.5"
-                      : "grid gap-3 sm:grid-cols-2"
-                  }
-                >
-                  <Field className="min-w-0">
-                    <FieldLabel htmlFor={`${formId}-name`}>
-                      Routine name
-                    </FieldLabel>
-                    <Input
-                      id={`${formId}-name`}
-                      name="name"
-                      required
-                      defaultValue={editingLoop?.name ?? ""}
-                      placeholder="Morning briefing"
-                    />
-                  </Field>
-                  <Field className="min-w-0">
-                    <FieldLabel htmlFor={`${formId}-tier`}>
-                      Model tier
-                    </FieldLabel>
-                    <FormSelect
-                      id={`${formId}-tier`}
-                      name="modelTier"
-                      options={[
-                        { value: "", label: "Agent default" },
-                        { value: "fast", label: "Fast" },
-                        { value: "balanced", label: "Balanced" },
-                        { value: "deep", label: "Deep" },
-                      ]}
-                      defaultValue={editingLoop?.modelTier ?? ""}
-                    />
-                  </Field>
-                </div>
-                <div
-                  className={
-                    agentId
-                      ? "flex flex-col gap-2.5"
-                      : "grid gap-3 sm:grid-cols-2"
-                  }
-                >
-                  <Field className="min-w-0">
-                    <FieldLabel htmlFor={`${formId}-preset`}>
-                      Cadence
-                    </FieldLabel>
-                    <FormSelect
-                      id={`${formId}-preset`}
-                      options={[
-                        { value: "hourly", label: "Every hour" },
-                        { value: "daily_morning", label: "Daily at 07:00" },
-                        { value: "weekdays_9am", label: "Weekdays at 09:00" },
-                        { value: "weekly_friday", label: "Weekly on Friday" },
-                        { value: "interval", label: "Custom interval (s)" },
-                        { value: "cron", label: "Custom cron" },
-                      ]}
-                      value={preset}
-                      onValueChange={(value) =>
-                        setPreset(value as SchedulePreset)
-                      }
-                    />
-                  </Field>
-                  <Field className="min-w-0">
-                    <FieldLabel htmlFor={`${formId}-tz`}>Timezone</FieldLabel>
-                    <FormSelect
-                      id={`${formId}-tz`}
-                      options={[
-                        { value: "local", label: "Local time" },
-                        { value: "UTC", label: "UTC" },
-                      ]}
-                      value={timezone}
-                      onValueChange={(value) =>
-                        setTimezone(value === "UTC" ? "UTC" : "local")
-                      }
-                    />
-                  </Field>
-                </div>
-
-                {preset === "interval" ? (
-                  <Field>
-                    <FieldLabel htmlFor={`${formId}-interval`}>
-                      Interval (seconds)
-                    </FieldLabel>
-                    <NumberInput
-                      id={`${formId}-interval`}
-                      name="intervalSecs"
-                      decimalScale={0}
-                      allowNegative={false}
-                      thousandSeparator=","
-                      required
-                      defaultValue={editingLoop?.intervalSecs ?? 300}
-                    />
-                  </Field>
-                ) : preset === "cron" ? (
-                  <Field>
-                    <FieldLabel htmlFor={`${formId}-cron`}>
-                      Cron expression ({timezone})
-                    </FieldLabel>
-                    <Input
-                      id={`${formId}-cron`}
-                      name="cronExpr"
-                      required
-                      defaultValue={editingLoop?.cronExpr ?? "0 * * * *"}
-                      placeholder="0 * * * *"
-                    />
-                  </Field>
-                ) : (
-                  <p className="text-xs text-muted-foreground">
-                    Schedule: <code>{PRESET_CRON[preset]}</code> ({timezone})
-                  </p>
-                )}
-
-                <Field>
-                  <FieldLabel htmlFor={`${formId}-prompt`}>Prompt</FieldLabel>
-                  <Textarea
-                    id={`${formId}-prompt`}
-                    name="prompt"
-                    required
-                    rows={3}
-                    defaultValue={editingLoop?.prompt ?? ""}
-                    placeholder="Check unread work, summarize status, and raise blockers."
-                  />
-                </Field>
-
-                <Field orientation="horizontal">
-                  <Checkbox
-                    id={`${formId}-quiet`}
-                    checked={quietIfEmpty}
-                    onCheckedChange={(checked) => setQuietIfEmpty(checked)}
-                  />
-                  <FieldLabel htmlFor={`${formId}-quiet`}>
-                    Stay quiet if nothing new
-                  </FieldLabel>
-                </Field>
-              </FieldGroup>
-              <ErrorNotice error={saveMutation.error} />
-              <div className="flex justify-end gap-2">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => {
-                    setFormOpen(false);
-                    setEditingLoop(null);
-                  }}
-                >
-                  Cancel
-                </Button>
-                <Button
-                  type="submit"
-                  size="sm"
-                  disabled={saveMutation.isPending}
-                >
-                  {saveMutation.isPending
-                    ? editingLoop
-                      ? "Saving…"
-                      : "Creating…"
-                    : editingLoop
-                      ? "Save changes"
-                      : "Create routine"}
-                </Button>
-              </div>
-            </form>
-          </CardContent>
-        </Card>
+        <LoopFormCard
+          formId={formId}
+          agentId={agentId}
+          availableAgents={availableAgents}
+          editingLoop={editingLoop}
+          preset={preset}
+          timezone={timezone}
+          quietIfEmpty={quietIfEmpty}
+          pending={saveMutation.isPending}
+          error={saveMutation.error}
+          onPresetChange={setPreset}
+          onTimezoneChange={setTimezone}
+          onQuietChange={setQuietIfEmpty}
+          onCancel={() => {
+            setFormOpen(false);
+            setEditingLoop(null);
+          }}
+          onSubmit={(form) => saveMutation.mutate(form)}
+        />
       ) : null}
 
       <ErrorNotice
@@ -492,148 +202,27 @@ export function AgentLoopsPanel({
       >
         {loops.length ? (
           <div className="flex flex-col gap-2">
-            {loops.map((loop) => {
-              const rowBusy = busyLoopId === loop.id;
-              const historyOpen = expandedHistoryId === loop.id;
-              const confirmingDelete = confirmDeleteId === loop.id;
-              return (
-                <Card key={loop.id} size="sm">
-                  <CardContent>
-                    <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <CardTitle>{loop.name}</CardTitle>
-                          {!agentId ? (
-                            <Badge variant="outline">
-                              {loop.agentId === "main" ? "Dino" : loop.agentId}
-                            </Badge>
-                          ) : null}
-                          <Badge variant="secondary">
-                            {formatSchedule(loop)}
-                          </Badge>
-                          <Badge
-                            variant={loop.enabled ? "positive" : "outline"}
-                          >
-                            {loop.enabled ? "Enabled" : "Disabled"}
-                          </Badge>
-                          {loop.quietIfEmpty ? (
-                            <Badge variant="outline">Quiet if empty</Badge>
-                          ) : null}
-                          {loop.lastStatus ? (
-                            <Badge
-                              variant={
-                                loop.lastStatus === "skipped_paused"
-                                  ? "attention"
-                                  : loop.lastStatus === "failed"
-                                    ? "destructive"
-                                    : "outline"
-                              }
-                            >
-                              {loop.lastStatus}
-                            </Badge>
-                          ) : null}
-                        </div>
-                        <CardDescription>
-                          <span className="mt-1 line-clamp-2">
-                            {loop.prompt}
-                          </span>
-                        </CardDescription>
-                        {(loop.lastRunAt || loop.nextRunAt) && (
-                          <p className="mt-1 text-xs text-muted-foreground">
-                            {loop.lastRunAt
-                              ? `Last: ${formatStamp(loop.lastRunAt)}`
-                              : ""}
-                            {loop.lastRunAt && loop.nextRunAt ? " · " : ""}
-                            {loop.nextRunAt
-                              ? `Next: ${formatStamp(loop.nextRunAt)}`
-                              : ""}
-                          </p>
-                        )}
-                        {loop.lastError ? (
-                          <p className="mt-1 text-xs text-destructive">
-                            {loop.lastError}
-                          </p>
-                        ) : null}
-                      </div>
-                      <div className="flex flex-wrap items-center gap-1">
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant="outline"
-                          disabled={rowBusy}
-                          onClick={() => runMutation.mutate(loop.id)}
-                        >
-                          Run now
-                        </Button>
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant="ghost"
-                          disabled={rowBusy}
-                          onClick={() => openEdit(loop)}
-                        >
-                          Edit
-                        </Button>
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant="ghost"
-                          disabled={rowBusy}
-                          onClick={() => toggleMutation.mutate(loop)}
-                        >
-                          {loop.enabled ? "Disable" : "Enable"}
-                        </Button>
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant="ghost"
-                          onClick={() =>
-                            setExpandedHistoryId((cur) =>
-                              cur === loop.id ? null : loop.id,
-                            )
-                          }
-                        >
-                          {historyOpen ? "Hide runs" : "Runs"}
-                        </Button>
-                        {!confirmingDelete ? (
-                          <Button
-                            type="button"
-                            size="xs"
-                            variant="ghost"
-                            disabled={rowBusy}
-                            onClick={() => setConfirmDeleteId(loop.id)}
-                          >
-                            Delete
-                          </Button>
-                        ) : (
-                          <>
-                            <Button
-                              type="button"
-                              size="xs"
-                              variant="destructive"
-                              disabled={rowBusy}
-                              onClick={() => deleteMutation.mutate(loop.id)}
-                            >
-                              Confirm
-                            </Button>
-                            <Button
-                              type="button"
-                              size="xs"
-                              variant="ghost"
-                              disabled={rowBusy}
-                              onClick={() => setConfirmDeleteId(null)}
-                            >
-                              Cancel
-                            </Button>
-                          </>
-                        )}
-                      </div>
-                    </div>
-                    {historyOpen ? <LoopHistory loopId={loop.id} /> : null}
-                  </CardContent>
-                </Card>
-              );
-            })}
+            {loops.map((loop) => (
+              <AgentLoopCard
+                key={loop.id}
+                loop={loop}
+                showAgentBadge={!agentId}
+                rowBusy={busyLoopId === loop.id}
+                historyOpen={expandedHistoryId === loop.id}
+                confirmingDelete={confirmDeleteId === loop.id}
+                onRun={() => runMutation.mutate(loop.id)}
+                onEdit={() => openEdit(loop)}
+                onToggle={() => toggleMutation.mutate(loop)}
+                onToggleHistory={() =>
+                  setExpandedHistoryId((cur) =>
+                    cur === loop.id ? null : loop.id,
+                  )
+                }
+                onRequestDelete={() => setConfirmDeleteId(loop.id)}
+                onConfirmDelete={() => deleteMutation.mutate(loop.id)}
+                onCancelDelete={() => setConfirmDeleteId(null)}
+              />
+            ))}
           </div>
         ) : (
           <EmptyState

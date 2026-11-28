@@ -1,12 +1,17 @@
 import type { StatusDotStatus } from "@/components/ui/status-dot";
-import type { Agent } from "@/features/agents/api";
 import type { BotTask } from "@/features/board/api";
 import type {
   BuildAgentMessage,
   BuildPullRequest,
   BuildSessionStatus,
 } from "./api";
-import type { TimelineEntry } from "./BuildMissionFeed";
+export {
+  botName,
+  clockTime,
+  operatorText,
+  resultEntryId,
+  workItemsDone,
+} from "@/components/spaces/missionFeedHelpers";
 
 export function statusLabel(status: BuildSessionStatus): string {
   switch (status) {
@@ -83,30 +88,6 @@ export function repoNameFromPath(path: string): string {
   return parts[parts.length - 1] || path;
 }
 
-/** "14:02" today, "26 Nov 14:02" on another day; the raw value when it does not parse. */
-export function clockTime(iso: string, now: Date = new Date()): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return iso;
-  const time = date.toLocaleTimeString([], {
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  });
-  if (date.toDateString() === now.toDateString()) return time;
-  const day = date.toLocaleDateString([], { day: "numeric", month: "short" });
-  return `${day} ${time}`;
-}
-
-/** Display name for a bot id, including Dino and the operator. */
-export function botName(
-  id: string,
-  agents: ReadonlyMap<string, Agent>,
-): string {
-  if (id === "main") return "Dino";
-  if (id === "operator" || id === "user") return "You";
-  return agents.get(id)?.name ?? id;
-}
-
 /** "1m 04s" / "41s" between two timestamps; nothing when either is missing. */
 export function durationText(
   start?: string | null,
@@ -139,11 +120,6 @@ export function sessionBotCount(
   return ids.size;
 }
 
-/** What the operator typed: a Build prompt without the session header the server adds for Main. */
-export function operatorText(content: string): string {
-  return content.replace(/^\[Build Session: [^\]\n]*\]\n\n/, "");
-}
-
 /** Bytes on disk as a short size: `512 B`, `3.4 MB`, `12 GB`. */
 export function diskSize(bytes: number): string {
   const units = ["B", "KB", "MB", "GB", "TB"];
@@ -155,25 +131,6 @@ export function diskSize(bytes: number): string {
   }
   const digits = unit === 0 || value >= 10 ? 0 : 1;
   return `${value.toFixed(digits)} ${units[unit]}`;
-}
-
-/** The entry shown as the session's Result: Dino's last reply, when it is the
- * last entry, comes after at least one team post, and the team is idle. */
-export function resultEntryId(
-  timeline: readonly TimelineEntry[],
-  working: boolean,
-): string | null {
-  if (working) return null;
-  const last = timeline.at(-1);
-  if (!last || last.kind !== "chat" || last.message.role === "user") {
-    return null;
-  }
-  return timeline.some((entry) => entry.kind === "peer") ? last.id : null;
-}
-
-/** How many of the session's board cards are in Done. */
-export function workItemsDone(tasks: readonly BotTask[]): number {
-  return tasks.filter((task) => task.status === "done").length;
 }
 
 export interface PullRequestFact {

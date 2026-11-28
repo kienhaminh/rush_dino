@@ -10,13 +10,13 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { settingsApi, settingsKeys } from "@/features/settings/api";
-import { canSignIn } from "@/features/settings/subscriptionSignIn";
+import { canSignIn } from "@/features/settings/providers/subscriptionSignIn";
 import {
   subscriptionQuota,
   quotaWindowLabel,
-} from "@/features/settings/subscriptionQuota";
+} from "@/features/settings/providers/subscriptionQuota";
 
-import { QuotaResetTime } from "@/features/settings/QuotaResetTime";
+import { QuotaResetTime } from "@/features/settings/providers/QuotaResetTime";
 import type { Subscription } from "@/features/settings/api";
 
 function splitQuota(subscription?: Subscription) {

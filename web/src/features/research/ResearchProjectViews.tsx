@@ -12,7 +12,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
-import { FormField } from "../build/InspectorSection";
+import { FormField } from "@/components/spaces/InspectorSection";
 import type {
   CreateResearchExperimentInput,
   ResearchProjectDetail,

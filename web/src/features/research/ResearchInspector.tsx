@@ -2,7 +2,7 @@ import { GitBranch, Lock } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { StatusDot } from "@/components/ui/status-dot";
-import { InspectorSection } from "../build/InspectorSection";
+import { InspectorSection } from "@/components/spaces/InspectorSection";
 import type {
   ResearchExperiment,
   ResearchPaper,
