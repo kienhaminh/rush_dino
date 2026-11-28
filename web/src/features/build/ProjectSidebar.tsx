@@ -13,6 +13,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { StatusDot } from "@/components/ui/status-dot";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
 import type { BuildRepo, BuildSession, CreateBuildRepoInput } from "./api";
 import { statusLabel, statusTone } from "./buildMeta";
@@ -25,9 +26,21 @@ const rowClass =
   "flex h-7.5 w-full min-w-0 items-center gap-2.5 rounded-lg px-2 text-left text-sm text-foreground transition-colors duration-(--motion-press) outline-none hover:bg-muted hover:duration-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
 const iconClass = "size-4 shrink-0 text-muted-foreground";
 
+type SidebarMode = "projects" | "latest";
+
+/** Newest first by last update. */
+function compareLatestSessions(a: BuildSession, b: BuildSession): number {
+  const aTime = Date.parse(a.updatedAt);
+  const bTime = Date.parse(b.updatedAt);
+  if (Number.isFinite(aTime) && Number.isFinite(bTime) && aTime !== bTime) {
+    return bTime - aTime;
+  }
+  return b.updatedAt.localeCompare(a.updatedAt);
+}
+
 export type PinTarget = { kind: "project" | "session"; id: string };
 
-/** The left column: New thread, Search, Pinned, and the Projects tree. */
+/** The left column: New thread, Search, Pinned, and the Projects tree or the Latest list. */
 export function ProjectSidebar({
   repos,
   sessions,
@@ -53,6 +66,7 @@ export function ProjectSidebar({
   onCreateProject: (input: CreateBuildRepoInput) => Promise<unknown>;
   creatingProject: boolean;
 }) {
+  const [mode, setMode] = useState<SidebarMode>("projects");
   const [projectFormOpen, setProjectFormOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -125,6 +139,23 @@ export function ProjectSidebar({
             project.name.toLowerCase().includes(needle),
         )
     : projects;
+
+  const latest = useMemo(() => {
+    const items = projects.flatMap((project) =>
+      project.sessions.map((session) => ({
+        session,
+        projectName: project.name,
+      })),
+    );
+    return items.sort((a, b) => compareLatestSessions(a.session, b.session));
+  }, [projects]);
+  const latestShown = needle
+    ? latest.filter(
+        (item) =>
+          item.session.title.toLowerCase().includes(needle) ||
+          item.projectName.toLowerCase().includes(needle),
+      )
+    : latest;
 
   const closeSearch = () => {
     setSearchOpen(false);
@@ -260,110 +291,167 @@ export function ProjectSidebar({
             </section>
           ) : null}
 
-          <section aria-label="Projects" className="flex flex-col">
-            <div className="mt-3.5 flex h-7 items-center gap-2 pr-1 pl-2">
-              <h2 className="min-w-0 flex-1 truncate text-sm text-subtle-foreground">
-                Projects
-              </h2>
-              <Button
-                type="button"
-                size="icon-xs"
-                variant="ghost"
-                aria-label="New project"
-                title="New project"
-                aria-haspopup="dialog"
-                onClick={() => setProjectFormOpen(true)}
-              >
-                <Plus />
-              </Button>
-            </div>
-            {tree.length === 0 ? (
-              <p className="px-2 py-1.5 text-sm text-muted-foreground">
-                {needle
-                  ? "No project or thread matches."
-                  : "Add a project folder with New project."}
-              </p>
-            ) : (
-              <ul className="flex flex-col">
-                {tree.map((project) => {
-                  const expanded = needle
-                    ? true
-                    : project.id === openKey && folded !== project.id;
-                  const FolderIcon = expanded ? FolderOpen : Folder;
-                  return (
-                    <li key={project.id} className="flex flex-col">
-                      <div className="group relative">
-                        <button
-                          type="button"
-                          aria-expanded={expanded}
-                          className={cn(rowClass, project.repo && "pr-8")}
-                          onClick={() => {
-                            if (project.id === openKey) {
-                              setFolded(expanded ? project.id : null);
-                              return;
-                            }
-                            setFolded(null);
-                            if (project.repo) {
-                              onSelectProject(project.id);
-                            } else if (project.sessions[0]) {
-                              onSelectSession(project.sessions[0].id);
-                            }
-                          }}
-                        >
-                          <FolderIcon
-                            className={iconClass}
-                            strokeWidth={1.75}
-                            aria-hidden="true"
-                          />
-                          <span className="min-w-0 flex-1 truncate">
-                            {project.name}
-                          </span>
-                        </button>
-                        {project.repo ? (
-                          <PinButton
-                            pinned={Boolean(project.repo.pinnedAt)}
-                            name={project.name}
-                            onClick={() =>
-                              onPin(
-                                { kind: "project", id: project.id },
-                                !project.repo?.pinnedAt,
-                              )
-                            }
-                          />
-                        ) : null}
-                      </div>
-                      {expanded && project.sessions.length > 0 ? (
-                        <ul
-                          aria-label={`${project.name} threads`}
-                          className="flex flex-col"
-                        >
-                          {project.sessions.map((session) => (
-                            <li key={session.id} className="group relative">
-                              <SessionRow
-                                session={session}
-                                selected={session.id === activeSessionId}
-                                onSelect={() => onSelectSession(session.id)}
-                              />
-                              <PinButton
-                                pinned={Boolean(session.pinnedAt)}
-                                name={session.title}
-                                onClick={() =>
-                                  onPin(
-                                    { kind: "session", id: session.id },
-                                    !session.pinnedAt,
-                                  )
-                                }
-                              />
-                            </li>
-                          ))}
-                        </ul>
-                      ) : null}
+          <ToggleGroup
+            aria-label="Sidebar view"
+            variant="segmented"
+            size="sm"
+            spacing={1}
+            className="mt-3.5 w-full"
+            value={[mode]}
+            onValueChange={(values) => {
+              const next = values[0];
+              if (next === "projects" || next === "latest") setMode(next);
+            }}
+          >
+            <ToggleGroupItem value="projects" className="flex-1">
+              Projects
+            </ToggleGroupItem>
+            <ToggleGroupItem value="latest" className="flex-1">
+              Latest
+            </ToggleGroupItem>
+          </ToggleGroup>
+
+          {mode === "latest" ? (
+            <section aria-label="Latest" className="flex flex-col">
+              <SectionLabel>Latest Sessions</SectionLabel>
+              {latestShown.length === 0 ? (
+                <p className="px-2 py-1.5 text-sm text-muted-foreground">
+                  {needle
+                    ? "No project or thread matches."
+                    : "No threads yet. Start one with New thread."}
+                </p>
+              ) : (
+                <ul aria-label="Latest sessions" className="flex flex-col">
+                  {latestShown.map(({ session, projectName }) => (
+                    <li key={session.id} className="group relative">
+                      <SessionRow
+                        session={session}
+                        selected={session.id === activeSessionId}
+                        icon
+                        projectName={projectName}
+                        onSelect={() => onSelectSession(session.id)}
+                      />
+                      <PinButton
+                        pinned={Boolean(session.pinnedAt)}
+                        name={session.title}
+                        onClick={() =>
+                          onPin(
+                            { kind: "session", id: session.id },
+                            !session.pinnedAt,
+                          )
+                        }
+                      />
                     </li>
-                  );
-                })}
-              </ul>
-            )}
-          </section>
+                  ))}
+                </ul>
+              )}
+            </section>
+          ) : (
+            <section aria-label="Projects" className="flex flex-col">
+              <div className="mt-3.5 flex h-7 items-center gap-2 pr-1 pl-2">
+                <h2 className="min-w-0 flex-1 truncate text-sm text-subtle-foreground">
+                  Projects
+                </h2>
+                <Button
+                  type="button"
+                  size="icon-xs"
+                  variant="ghost"
+                  aria-label="New project"
+                  title="New project"
+                  aria-haspopup="dialog"
+                  onClick={() => setProjectFormOpen(true)}
+                >
+                  <Plus />
+                </Button>
+              </div>
+              {tree.length === 0 ? (
+                <p className="px-2 py-1.5 text-sm text-muted-foreground">
+                  {needle
+                    ? "No project or thread matches."
+                    : "Add a project folder with New project."}
+                </p>
+              ) : (
+                <ul className="flex flex-col">
+                  {tree.map((project) => {
+                    const expanded = needle
+                      ? true
+                      : project.id === openKey && folded !== project.id;
+                    const FolderIcon = expanded ? FolderOpen : Folder;
+                    return (
+                      <li key={project.id} className="flex flex-col">
+                        <div className="group relative">
+                          <button
+                            type="button"
+                            aria-expanded={expanded}
+                            className={cn(rowClass, project.repo && "pr-8")}
+                            onClick={() => {
+                              if (project.id === openKey) {
+                                setFolded(expanded ? project.id : null);
+                                return;
+                              }
+                              setFolded(null);
+                              if (project.repo) {
+                                onSelectProject(project.id);
+                              } else if (project.sessions[0]) {
+                                onSelectSession(project.sessions[0].id);
+                              }
+                            }}
+                          >
+                            <FolderIcon
+                              className={iconClass}
+                              strokeWidth={1.75}
+                              aria-hidden="true"
+                            />
+                            <span className="min-w-0 flex-1 truncate">
+                              {project.name}
+                            </span>
+                          </button>
+                          {project.repo ? (
+                            <PinButton
+                              pinned={Boolean(project.repo.pinnedAt)}
+                              name={project.name}
+                              onClick={() =>
+                                onPin(
+                                  { kind: "project", id: project.id },
+                                  !project.repo?.pinnedAt,
+                                )
+                              }
+                            />
+                          ) : null}
+                        </div>
+                        {expanded && project.sessions.length > 0 ? (
+                          <ul
+                            aria-label={`${project.name} threads`}
+                            className="flex flex-col"
+                          >
+                            {project.sessions.map((session) => (
+                              <li key={session.id} className="group relative">
+                                <SessionRow
+                                  session={session}
+                                  selected={session.id === activeSessionId}
+                                  onSelect={() => onSelectSession(session.id)}
+                                />
+                                <PinButton
+                                  pinned={Boolean(session.pinnedAt)}
+                                  name={session.title}
+                                  onClick={() =>
+                                    onPin(
+                                      { kind: "session", id: session.id },
+                                      !session.pinnedAt,
+                                    )
+                                  }
+                                />
+                              </li>
+                            ))}
+                          </ul>
+                        ) : null}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </section>
+          )}
         </div>
       </ScrollArea>
     </div>
@@ -386,12 +474,15 @@ function SessionRow({
   session,
   selected,
   icon = false,
+  projectName,
   onSelect,
 }: {
   session: BuildSession;
   selected: boolean;
-  /** Pinned threads carry a thread icon; tree rows are indented instead. */
+  /** Pinned and Latest threads carry a thread icon; tree rows are indented instead. */
   icon?: boolean;
+  /** Shown after the title in the Latest list, which mixes projects. */
+  projectName?: string;
   onSelect: () => void;
 }) {
   const tone = statusTone(session.status);
@@ -404,6 +495,8 @@ function SessionRow({
         rowClass,
         "aria-[current=page]:bg-sidebar-accent",
         !icon && "pl-8.5",
+        // Keep the project name clear of the pin button.
+        projectName && "pr-8",
       )}
     >
       {icon ? (
@@ -414,6 +507,12 @@ function SessionRow({
         />
       ) : null}
       <span className="min-w-0 flex-1 truncate">{session.title}</span>
+      {projectName ? (
+        <span className="max-w-24 shrink-0 truncate text-xs text-subtle-foreground">
+          <span className="sr-only">, </span>
+          {projectName}
+        </span>
+      ) : null}
       <span className="sr-only">, {statusLabel(session.status)}</span>
       {tone === "idle" ? null : (
         // A live state pulses (design.md Motion); the wrapper carries it.
