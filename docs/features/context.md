@@ -81,4 +81,4 @@ Why: free-form summaries drop boundaries and blur verified evidence with unconfi
 | `crates/agent/src/recall_hint.rs` | The recall hint |
 | `crates/agent/src/skill_manager.rs` | Installed skills |
 | `crates/common/src/skills` | The bundled skills |
-| `crates/providers/src/catalog.rs` | Model context windows and the 272k cap |
+| `crates/providers/src/catalog/` | Model context windows and the 272k cap |

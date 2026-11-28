@@ -117,7 +117,7 @@ Related: [Display feed](chat.md#display-feed).
 | `crates/server/src/metrics_service/` | Metrics queries, comparison, prompt-cache, and subscription analysis |
 | `crates/server/src/routes/metrics.rs` | Metrics routes |
 | `crates/server/src/routes/dictation.rs` | The dictation WebSocket |
-| `crates/server/src/telegram.rs` | Per-bot Telegram polling, pairing, and message routing |
+| `crates/server/src/telegram/` | Per-bot Telegram polling, pairing, and message routing |
 | `crates/server/src/routes/telegram.rs` | Per-bot Telegram connection routes |
 | `macos` | The macOS app |
 | `macos/Sources/RushDinoMac/Views/MenuBarContent.swift` | The macOS menu-bar menu |

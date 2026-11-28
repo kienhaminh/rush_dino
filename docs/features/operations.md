@@ -62,7 +62,7 @@ Why: agent guidance alone does not prevent a script's side effects, so defaults 
 | `crates/cli/src/main.rs` | The CLI entry point |
 | `crates/cli/src/commands` | The CLI commands |
 | `crates/cli/src/service` | The managed service on macOS, Linux and Windows |
-| `crates/cli/src/updater.rs` | The managed launcher's updater |
+| `crates/cli/src/updater/` | The managed launcher's updater |
 | `crates/common/src/updates.rs` | Downloading and staging a release |
 | `crates/server/src/update_maintenance.rs` | Admission control while an update checks for idle |
 | `crates/server/src/startup.rs` | Server startup |

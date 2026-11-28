@@ -95,7 +95,7 @@ Why: a coding agent that cannot keep a dev server or watcher running cannot try 
 | `crates/server/src/agent_tools/` | Server-owned in-process tool adapters (`capabilities`, `list_spaces`, and per-Space `build_space`, `research_space`, `office_space`, `design_space` registered under `space:<id>:ops`) |
 | `crates/server/src/capabilities_service.rs` | Shared capabilities domain report for `GET /api/system/capabilities` and the `capabilities` tool |
 | `crates/server/src/spaces/build/mod.rs` | Build Space domain queries and session updates |
-| `crates/server/src/spaces/research.rs` | Research Space domain queries, experiment updates, runs, and papers |
+| `crates/server/src/spaces/research/` | Research Space domain queries, experiment updates, runs, and papers |
 | `crates/server/src/spaces/design.rs` | Design Space domain file and frame queries |
 | `crates/server/src/spaces/office.rs` | Office Space page rules, Trash/restore, and bot write validation |
 | `crates/common/src/commands/catalog.json` | The command catalog |
@@ -103,10 +103,10 @@ Why: a coding agent that cannot keep a dev server or watcher running cannot try 
 | `crates/server/src/commands` | Command execution on the server |
 | `crates/cli/src/commands` | The CLI commands |
 | `crates/cli/src/commands/inspect.rs` | `rushdino inspect` (`--list`, `<alias>`, or `/api/...`) read-only endpoint inspection |
-| `crates/agent/src/file_edit_ops.rs` | Exact edits and diffs |
+| `crates/agent/src/file_edit_ops/` | Exact edits and diffs |
 | `crates/agent/src/file_state.rs` | What a session has read |
 | `crates/agent/src/command_output.rs` | Clipping of long output |
-| `crates/agent/src/background_processes.rs` | Background processes |
+| `crates/agent/src/background_processes/` | Background processes |
 | `crates/agent/src/images.rs` | Image generation |
 | `crates/server/src/local_cli.rs` | Local CLI binary probe (`codex`, `claude`, `agy`, `opencode`, `gh`, `git`, `ffmpeg`) |
 | `crates/server/src/routes/capabilities.rs` | `GET /api/system/capabilities` HTTP adapter |

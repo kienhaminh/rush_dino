@@ -50,7 +50,7 @@ Related: [Harness](tools-and-commands.md#harness), [Workspace](web-app.md#worksp
 | --- | --- |
 | `crates/server/src/routes/chat.rs` | HTTP admission of a chat turn |
 | `crates/server/src/routes/conversations.rs` | Conversation reads, the display feed and its stream |
-| `crates/agent/src/conversation.rs` | The conversation domain |
+| `crates/agent/src/conversation/` | The conversation domain |
 | `crates/agent/src/steering.rs` | Steering requests for the active Main run |
 | `crates/agent/src/conversation_updates.rs` | Bounded display reads and invalidations behind the feed |
 | `crates/agent/src/react_loop.rs` | The model and tool loop of a run |

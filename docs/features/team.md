@@ -79,11 +79,11 @@ Why: forwarded reports read as several voices and bury the answer. Work that wen
 | Path | Holds |
 | --- | --- |
 | `crates/common/migrations/20261125020000_bots_table.sql` | SQLite `bots` table schema |
-| `crates/agent/src/agent_manager.rs` | DB-backed bot definitions and workspace isolation |
-| `crates/agent/src/agent_progress.rs` | Live working mood derivation and progress lanes |
-| `crates/agent/src/agent_loops.rs` | Recurring agent loop store, schedule parser, and dispatcher |
+| `crates/agent/src/agent_manager/` | DB-backed bot definitions and workspace isolation |
+| `crates/agent/src/agent_progress/` | Live working mood derivation and progress lanes |
+| `crates/agent/src/agent_loops/` | Recurring agent loop store, schedule parser, and dispatcher |
 | `crates/agent/src/tools/message_agent.rs` | The `message_agent` tool |
-| `crates/agent/src/agent_message_store.rs` | Durable mission and message store |
+| `crates/agent/src/agent_message_store/` | Durable mission and message store |
 | `crates/agent/src/team_inbox.rs` | Peer messaging rules and loop bounds |
 | `crates/agent/src/inbox_dispatcher/` | Dispatch of queued inbox work, loop heartbeat, and Main wake-up |
 | `crates/agent/src/sessions.rs` | Listing sessions and what a caller may see |
