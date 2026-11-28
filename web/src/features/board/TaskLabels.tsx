@@ -1,7 +1,6 @@
 import { Badge } from "@/components/ui/badge";
 import { AgentAvatar } from "@/features/agents/AgentAvatar";
 import type { Agent } from "@/features/agents/api";
-import { MascotAvatar } from "@/components/conversation/MascotAvatar";
 import type { BotTaskPriority } from "./api";
 import { agentName, priorityLabel } from "./taskMeta";
 
@@ -56,9 +55,7 @@ export function AgentLabel({
   }
   return (
     <span className="flex min-w-0 items-center gap-1.5">
-      {id === "main" ? (
-        <MascotAvatar size={size} />
-      ) : id === "operator" ? null : (
+      {id === "operator" ? null : (
         <AgentAvatar
           id={id}
           name={agentName(id, agents)}

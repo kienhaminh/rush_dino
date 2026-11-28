@@ -8,7 +8,6 @@ import { AgentAvatar } from "@/features/agents/AgentAvatar";
 import { AgentEditor } from "@/features/agents/AgentEditor";
 import { agentKeys, agentsApi, type Agent } from "@/features/agents/api";
 import { chatKeys, type Conversation } from "@/features/chat/api";
-import { MascotAvatar } from "@/components/conversation/MascotAvatar";
 import { dinoStatus } from "@/lib/dinoStatus";
 import { teamActivityApi } from "@/features/team-activity/api";
 import { attentionApi, attentionKeys } from "@/lib/attentionApi";
@@ -146,7 +145,7 @@ export function HomeBotsSidebar({
         onClick={onNavigate}
       >
         <span className="relative grid size-14 place-items-center">
-          <MascotAvatar size={56} />
+          <AgentAvatar id="main" size={56} />
           {waiting || mainStatus.tone !== "idle" ? (
             <span className="absolute right-0 bottom-0 flex rounded-full bg-background p-0.5 group-hover:bg-muted">
               <StatusDot

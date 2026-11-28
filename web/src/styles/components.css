@@ -27,9 +27,6 @@
   .spinner {
     @apply animate-spin;
   }
-  .chrex {
-    @apply shrink-0;
-  }
 }
 
 /* highlight.js scopes in the Build side panel's file viewer, in the design's syntax tokens. */

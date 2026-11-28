@@ -94,7 +94,7 @@ Tick-box rings (`borderStrong`) are 1.7:1, so an unchecked box always carries it
 | `assets/logo-silhouette.svg` | Single-colour head silhouette; the web page mark |
 | `assets/mascot/full-body.png` | Full-body Ready to Rush render; the repository README |
 | `assets/mascot/head.svg` | Flat vector head at rest |
-| `assets/mascot/head.lottie.json` | 5-second head loop played by the web and macOS apps |
+| `assets/mascot/head.lottie.json` | 5-second head loop played by the macOS app |
 | `assets/mascot/character.json` | Branded mascot character description |
 | `macos/Resources/Assets.xcassets/AppIcon.appiconset/` | macOS app icon |
 | `landing/public/`, `landing/app/icon.png` | Landing mascot and icons |
@@ -102,7 +102,7 @@ Tick-box rings (`borderStrong`) are 1.7:1, so an unchecked box always carries it
 
 Edit the mascot drawing in `scripts/mascot-avatar.py` and run `python3 scripts/mascot-avatar.py`; it writes `head.svg`, `head.lottie.json`, `character.json` and `macos/Sources/RushDinoMac/MascotLottie.swift`. Never edit the generated files by hand. The macOS menu-bar icon is an 18 pt monochrome template rendered from `MenuBarIconContours.swift`.
 
-Agent avatars use deterministic procedural SVG faces stored in `bots.avatar_json` (customizable shape, expression, and colour, animated by live working mood), with uppercase display-name initials (falling back to ID) when no procedural avatar is rendered. Dino's branded mascot is unchanged and also appears as the pinned Main Bot avatar in Home's Bots sidebar and the Dino header in the right-hand Bot Info panel (while remaining out of dense tables, traces, and individual chat turns).
+Agent avatars use deterministic procedural SVG faces stored in `bots.avatar_json` (customizable shape, expression, and colour, animated by live working mood), with uppercase display-name initials (falling back to ID) when no procedural avatar is rendered. Main is drawn the same way with a fixed `circle` · `happy` · `blue` face; the web app no longer shows the branded mascot.
 
 ## 4. Typography
 

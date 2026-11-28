@@ -6,8 +6,7 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react";
-import { AgentAvatar, LottieAvatar } from "../agents/AgentAvatar";
-import mascotAnimation from "../../../../assets/mascot/head.lottie.json";
+import { AgentAvatar } from "../agents/AgentAvatar";
 import { Button } from "@/components/ui/button";
 import { QuietIcon } from "@/components/QuietIcon";
 import type { SequenceRow } from "./teamActivity";
@@ -198,9 +197,7 @@ export function TeamSequence({
               onClick={() => selectAgent(selectedAgent === id ? "" : id)}
             >
               <span className="team-seq-avatar grid size-[26px] place-items-center rounded-full text-xs text-muted-foreground">
-                {id === "main" ? (
-                  <LottieAvatar data={mascotAnimation} size={26} />
-                ) : known.has(id) ? (
+                {id === "main" || known.has(id) ? (
                   <AgentAvatar id={id} name={name(id)} size={26} />
                 ) : (
                   <span>{id === "operator" ? "You" : "?"}</span>

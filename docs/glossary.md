@@ -100,7 +100,7 @@ Live operational state of an Agent (`idle`, `focused`, `researching`, `collabora
 An operator-configured recurring schedule (interval or 5-field UTC cron) that dispatches prompts into a teammate's durable inbox when due, respecting `auto_pause`.
 
 **Avatar**:
-An Agent's deterministic procedural SVG avatar (`bots.avatar_json`), falling back to its uppercase display-name initial or ID. The branded Dino mascot is separate.
+An Agent's deterministic procedural SVG avatar (`bots.avatar_json`), falling back to its uppercase display-name initial or ID. Main uses a fixed one (`circle` · `happy` · `blue`); the branded Dino mascot is not an Avatar.
 _Avoid_: Icon, profile picture
 
 ### Sessions
