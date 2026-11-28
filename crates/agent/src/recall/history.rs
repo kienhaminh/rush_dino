@@ -1,6 +1,6 @@
 //! Conversation history recall: read-only and source-attributed. It never changes the current
 //! transcript. The caller is the running tool execution context.
-use crate::tools::bash::{current_tool_execution_context, ToolExecutionContext};
+use crate::runtime_context::{current_tool_execution_context, ToolExecutionContext};
 use rushdino_common::{models::DESKTOP_CONVERSATION_ID, AppError, Result};
 use serde::Deserialize;
 use serde_json::{json, Value};

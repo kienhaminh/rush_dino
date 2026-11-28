@@ -12,7 +12,7 @@ use crate::{
     agent_manager::{AgentManager, OversightLevel},
     agent_message_store::{AgentMessage, AgentMessageState, AgentMessageStore, SendMessageOptions},
     caller::Turn,
-    tools::bash::current_tool_execution_context,
+    runtime_context::current_tool_execution_context,
 };
 
 /// New messages two agents may trade alone within `LOOP_WINDOW_MINUTES`

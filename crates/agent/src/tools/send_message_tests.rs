@@ -1,11 +1,9 @@
 use super::SendUserTool;
 use crate::{
     caller::{PermissionPolicy, Turn},
+    runtime_context::{with_tool_execution_context, ToolExecutionContext},
     tool_registry::Tool,
-    tools::{
-        bash::{with_tool_execution_context, ToolExecutionContext},
-        present_message::PresentMessageResult,
-    },
+    tools::present_message::PresentMessageResult,
 };
 use serde_json::json;
 use std::sync::Arc;

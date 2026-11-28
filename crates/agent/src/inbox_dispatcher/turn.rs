@@ -1,0 +1,542 @@
+use std::sync::Arc;
+
+use uuid::Uuid;
+
+use rushdino_common::{
+    models::{Message, Role},
+    AppError, Result,
+};
+
+use super::InboxDispatcher;
+use crate::{
+    agent_manager::OversightLevel,
+    agent_message_store::{AgentMessage, AgentMessageState, SendMessageOptions},
+    agent_run_prompt::agent_run_messages,
+    conversation_completion::{TranscriptPolicy, TurnCompletion},
+    engine::{
+        assistant_runs::{forward_runtime_events, history_ids},
+        bootstrap::title_from,
+        AgentConfig,
+    },
+    react_loop::run_react_loop,
+    runtime_context::{with_tool_execution_context, RootChat, ToolExecutionContext},
+    team_inbox::MAX_MISSION_HOPS,
+    tool_registry::parse_tool_list,
+    tracing::{Attribution, SpanKind, SpanStart},
+};
+
+impl InboxDispatcher {
+    pub(super) async fn process_message(
+        &self,
+        agent_name: &str,
+        queue_key: &str,
+        message: AgentMessage,
+    ) -> Result<()> {
+        if agent_name == "main" {
+            return self.process_main_message(message).await;
+        }
+
+        self.safety.check_spend_budget().await?;
+
+        let template = self
+            .turn
+            .agent_manager
+            .get(agent_name)
+            .ok_or_else(|| AppError::Agent(format!("unknown agent: {agent_name}")))?;
+        let registry = self
+            .turn
+            .registry
+            .upgrade()
+            .ok_or_else(|| AppError::Agent("tool registry unavailable".to_owned()))?;
+        let session_ctx = self
+            .turn
+            .session_ctx
+            .upgrade()
+            .ok_or_else(|| AppError::Agent("session context unavailable".to_owned()))?;
+
+        let allowed = parse_tool_list(&template.tools);
+        let refs: Vec<&str> = allowed.iter().map(String::as_str).collect();
+        let scoped_ctx = Arc::new(session_ctx.for_teammate(&refs));
+
+        let (provider, child_config, identity) =
+            self.resolve_teammate_model(&template, &message).await?;
+
+        let agent_workspace = self
+            .home_dir
+            .join("agents")
+            .join(agent_name)
+            .join("workspace");
+        std::fs::create_dir_all(&agent_workspace)
+            .map_err(|e| AppError::Agent(format!("failed to create agent workspace: {e}")))?;
+        // A turn on a Build Session's mission works in, and writes only to, the project folder.
+        let (agent_workspace, workspace_fenced) = match crate::mission_folders::folder_for(
+            self.turn.conversation.pool().as_ref(),
+            message.mission_id.as_deref(),
+        )
+        .await?
+        {
+            Some(folder) => (folder, true),
+            None => (agent_workspace, false),
+        };
+        let child_config = AgentConfig {
+            max_iterations: crate::mission_folders::iteration_limit(
+                workspace_fenced,
+                child_config.max_iterations,
+            ),
+            ..child_config
+        };
+
+        let conv_id = crate::agent_message_store::inbox_conversation_id(agent_name, queue_key);
+        self.turn
+            .conversation
+            .create_agent_conversation_with_id(&conv_id, &format!("{agent_name}: inbox"))
+            .await?;
+        let agent_guidance = crate::dreaming::records::agent_guidance_section(
+            self.turn.conversation.pool().as_ref(),
+            agent_name,
+            true,
+        )
+        .await?;
+
+        let tool_names: Vec<String> = scoped_ctx
+            .active_definitions()
+            .iter()
+            .map(|d| d.name.clone())
+            .collect();
+        let pins = crate::pinned_instructions::PinnedInstructions::new(
+            self.turn.conversation.pool().clone(),
+            self.turn.config.pinned_instructions_max_chars,
+        )
+        .brief()
+        .await;
+        let baseline_oversight = template.oversight;
+        let requested_oversight = message
+            .oversight_override
+            .as_deref()
+            .and_then(OversightLevel::parse);
+        let effective_oversight = OversightLevel::effective(baseline_oversight, requested_oversight);
+        let extra_proof = message
+            .expected_proof
+            .as_deref()
+            .filter(|v| !v.trim().is_empty())
+            .map(|v| ("Expected Proof", Some(v.to_owned())));
+        let extra_boundaries = message
+            .boundaries
+            .as_deref()
+            .filter(|v| !v.trim().is_empty())
+            .map(|v| ("Task Boundaries", Some(v.to_owned())));
+        let extra_artifacts = (!message.artifact_refs.is_empty()).then(|| {
+            (
+                "Attached Artifacts",
+                Some(
+                    message
+                        .artifact_refs
+                        .iter()
+                        .map(|p| format!("- {p}"))
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                ),
+            )
+        });
+        let mut extra_sections: Vec<(&str, Option<String>)> = vec![
+            (crate::pinned_instructions::TITLE, pins),
+            ("Bot Memory", self.task_memory.load_bot_memory(agent_name)),
+            (
+                "Recent Task Log",
+                self.task_memory.load_recent_task_log(agent_name, 2000),
+            ),
+        ];
+        let loaded_skills: Vec<_> = template
+            .skills
+            .as_deref()
+            .unwrap_or("")
+            .split(',')
+            .map(str::trim)
+            .filter(|name| !name.is_empty() && !self.turn.skill_manager.is_disabled(name))
+            .filter_map(|name| self.turn.skill_manager.load(name).ok())
+            .collect();
+        if !loaded_skills.is_empty() {
+            let formatted = loaded_skills
+                .iter()
+                .map(|skill| format!("### {}\n{}", skill.name, skill.instructions.trim()))
+                .collect::<Vec<_>>()
+                .join("\n\n");
+            extra_sections.push(("Assigned Skills", Some(formatted)));
+        }
+        if let Some(section) = extra_proof {
+            extra_sections.push(section);
+        }
+        if let Some(section) = extra_boundaries {
+            extra_sections.push(section);
+        }
+        if let Some(section) = extra_artifacts {
+            extra_sections.push(section);
+        }
+        let provider_kind = format!("{:?}", provider.kind_and_auth().0).to_ascii_lowercase();
+        let active_model = child_config
+            .model_override
+            .as_deref()
+            .unwrap_or_else(|| provider.model());
+        let model_key = format!("{provider_kind}/{active_model}");
+        let mut prior_history = self
+            .turn
+            .conversation
+            .context_messages_with_policy(&conv_id, &model_key, false)
+            .await?;
+        prior_history = crate::context::completed_tool_history(&prior_history);
+        if let Some(last) = prior_history.last_mut() {
+            last.cache_breakpoint = Some(true);
+        }
+
+        let mut prompt_messages = agent_run_messages(
+            crate::agent_run_prompt::TeammateContract {
+                system_prompt: &template.system_prompt,
+                temperament: template.temperament.as_deref(),
+                rules: template.rules.as_deref(),
+                owns: template.owns.as_deref(),
+                anti_jobs: template.anti_jobs.as_deref(),
+                oversight: effective_oversight,
+                proof_requirements: template.proof_requirements.as_deref(),
+                guidance: (!agent_guidance.trim().is_empty()).then_some(agent_guidance.as_str()),
+            },
+            &agent_workspace,
+            &tool_names,
+            &extra_sections,
+        );
+
+        let reply_hint = if message.reply_to_message_id.is_some() {
+            format!(
+                "This is a reply to your earlier message. Continue only if follow-up work is truly needed; \
+                 your final answer closes this turn and updates {} without re-opening a reply loop.",
+                message.from_agent
+            )
+        } else {
+            format!(
+                "Your final answer is delivered back to {} as your reply automatically. \
+                 Do not send a duplicate reply with `message_agent`; use `message_agent` only when \
+                 you need to assign work to or ask a different teammate.",
+                message.from_agent
+            )
+        };
+        let user_content = format!(
+            "You received an inter-agent inbox message.\n\n\
+             From: {}\n\
+             Kind: {}\n\
+             Message ID: {}\n\
+             Mission ID: {}\n\
+             Received At: {}\n\n\
+             Message:\n{}\n\n\
+             {}\n\
+             Be concise unless the message asks for detail.",
+            message.from_agent,
+            message.kind,
+            message.id,
+            message.mission_id.as_deref().unwrap_or("(none)"),
+            message.created_at,
+            message.content,
+            reply_hint
+        );
+        let user_msg = Message::new(
+            Uuid::new_v4().to_string(),
+            Role::User,
+            user_content.clone(),
+        );
+        self.turn
+            .conversation
+            .save_message(&conv_id, &user_msg)
+            .await?;
+
+        let system_msg = prompt_messages.remove(0);
+        let mut messages = Vec::with_capacity(1 + prior_history.len() + prompt_messages.len() + 1);
+        messages.push(system_msg);
+        messages.extend(prior_history);
+        messages.extend(prompt_messages);
+        messages.push(user_msg);
+        let opening = history_ids(&messages);
+
+        let root_chat = message
+            .root_chat_conversation_id
+            .as_deref()
+            .filter(|id| !id.trim().is_empty())
+            .map(|conversation_id| RootChat {
+                session_id: Some(conversation_id.to_owned()),
+                conversation_id: conversation_id.to_owned(),
+            });
+        let span_name = format!("inbox: {agent_name}");
+        let opener = match identity {
+            Some(identity) => self.turn.spans.with_identity(identity),
+            None => self
+                .turn
+                .spans
+                .with_model(if message.assignment_tier.is_some() {
+                    child_config.model_override.as_deref()
+                } else {
+                    template.model.as_deref()
+                }),
+        };
+        let trace = opener.root(SpanStart {
+            input_excerpt: Some(&message.content),
+            attributes: Some(serde_json::json!({
+                "messageId": message.id,
+                "fromAgent": message.from_agent,
+            })),
+            attribution: Attribution {
+                conversation_id: Some(conv_id.clone()),
+                agent_id: Some(agent_name.to_owned()),
+                ..Default::default()
+            },
+            ..SpanStart::new(SpanKind::Request, &span_name)
+        });
+
+        let (tracked_run_id, event_tx, forwarder) = if let Some(runtime) = self.runtime.as_ref() {
+            let run_id = Uuid::new_v4().to_string();
+            let registered = runtime
+                .insert_assistant_run(
+                    &run_id,
+                    crate::runtime::AssistantRunParams {
+                        session_id: &conv_id,
+                        conversation_id: &conv_id,
+                        title: &format!("{agent_name}: {}", title_from(&message.content)),
+                        input_text: &message.content,
+                        provider: &provider_kind,
+                        model: active_model,
+                        fallback_profile_id: template
+                            .profile_id
+                            .as_deref()
+                            .or(message.assignment_profile_id.as_deref()),
+                        origin: crate::runtime::RunOriginMetadata {
+                            source: Some(format!("agent:{agent_name}")),
+                        },
+                        parent_session_id: message.root_chat_conversation_id.as_deref(),
+                        parent_run_id: message.root_run_id.as_deref(),
+                        selected_skills: &[],
+                    },
+                )
+                .await
+                .is_ok();
+            if registered {
+                let _ = runtime
+                    .mark_running(&run_id, "Inbox message entered active execution.")
+                    .await;
+                let (tx, rx) = tokio::sync::mpsc::channel(64);
+                let rt = runtime.clone();
+                let rid = run_id.clone();
+                let handle = tokio::spawn(async move {
+                    forward_runtime_events(rt, rid, rx).await;
+                });
+                (Some(run_id), Some(tx), Some(handle))
+            } else {
+                (None, None, None)
+            }
+        } else {
+            (None, None, None)
+        };
+
+        let child_ctx = ToolExecutionContext {
+            actor_id: agent_name.to_owned(),
+            session_id: Some(conv_id.clone()),
+            conversation_id: Some(conv_id.clone()),
+            run_id: tracked_run_id.clone(),
+            delegation_depth: 0,
+            turn: crate::caller::Turn::Agent,
+            permission_policy: message.permission_policy,
+            permission_task: message
+                .permission_verified
+                .then(|| message.permission_task.clone())
+                .flatten(),
+            workspace_override: Some(agent_workspace),
+            workspace_fenced,
+            root_run_id: message.root_run_id.clone(),
+            root_chat,
+            parent_context: Some(format!(
+                "Inbox message from {} ({})",
+                message.from_agent, message.id
+            )),
+            mission_id: message.mission_id.clone(),
+            hop_count: message.hop_count,
+            permission_verified: message.permission_verified,
+            oversight: effective_oversight,
+        };
+
+        let run = crate::model_choice::with_provider(
+            Some(provider.clone()),
+            with_tool_execution_context(
+                child_ctx,
+                Box::pin(run_react_loop(
+                    provider,
+                    registry,
+                    scoped_ctx,
+                    messages,
+                    &child_config,
+                    event_tx,
+                    None,
+                    Some(&trace),
+                )),
+            ),
+        );
+        let result =
+            crate::tracing::purpose::within(crate::tracing::Purpose::Inbox, Box::pin(run)).await;
+        if let Some(handle) = forwarder {
+            let _ = handle.await;
+        }
+        if let Err(error) = &result {
+            let msg = error.to_string();
+            trace.finish_error(Some(&msg));
+            if let (Some(runtime), Some(rid)) = (self.runtime.as_ref(), tracked_run_id.as_deref()) {
+                let _ = runtime.mark_failed(rid, &msg).await;
+            }
+        }
+        let (response, all_messages, _timing) = result?;
+        if let (Some(runtime), Some(rid)) = (self.runtime.as_ref(), tracked_run_id.as_deref()) {
+            let _ = runtime.mark_completed(rid, &response.content).await;
+        }
+
+        self.turn
+            .conversation
+            .complete_turn(
+                &conv_id,
+                TurnCompletion {
+                    notification_run: None,
+                    run_output: None,
+                    opening_ids: &opening,
+                    messages: &all_messages,
+                    transcript: TranscriptPolicy::Preserve,
+                },
+            )
+            .await
+            .inspect_err(|error| trace.finish_error(Some(&error.to_string())))?;
+        trace.finish_ok(Some(&response.content));
+
+        self.store.mark_processed(&message.id).await?;
+        let mut quiet_routine = false;
+        if let Some(loop_id) = message.loop_id.as_deref() {
+            let store =
+                crate::agent_loops::AgentLoopStore::new(self.turn.conversation.pool().clone());
+            let quiet = store
+                .get(loop_id)
+                .await
+                .ok()
+                .flatten()
+                .is_some_and(|l| l.quiet_if_empty)
+                && crate::agent_loops::is_quiet_reply(&response.content);
+            quiet_routine = quiet;
+            let status = if quiet { "quiet" } else { "completed" };
+            let summary = if quiet {
+                None
+            } else {
+                Some(title_from(&response.content))
+            };
+            let _ = store
+                .finish_run_by_message(
+                    loop_id,
+                    &message.id,
+                    status,
+                    summary,
+                    None,
+                    chrono::Utc::now(),
+                )
+                .await;
+        }
+        if quiet_routine {
+            return Ok(());
+        }
+        let synced_status = if effective_oversight == Some(OversightLevel::HandOver) {
+            crate::bot_tasks::BotTaskStatus::Done
+        } else {
+            crate::bot_tasks::BotTaskStatus::Review
+        };
+        let _ = crate::bot_tasks::BotTaskStore::new(self.turn.conversation.pool().clone())
+            .sync_from_message(&message.id, synced_status)
+            .await;
+        let sender_is_enabled_teammate = message.from_agent != crate::agent_manager::MAIN_BOT_ID
+            && self
+                .turn
+                .agent_manager
+                .get(&message.from_agent)
+                .is_some_and(|agent| agent.inbox_enabled);
+        let should_wake_sender = message.reply_to_message_id.is_none()
+            && ((message.from_agent == "main" && self.has_engine())
+                || (sender_is_enabled_teammate && message.hop_count < MAX_MISSION_HOPS));
+        let reply_state = if should_wake_sender {
+            AgentMessageState::Pending
+        } else {
+            AgentMessageState::Processed
+        };
+        let deliverable_to = if message.loop_id.is_some() {
+            crate::team_ops::OPERATOR_ID.to_owned()
+        } else {
+            message.from_agent.clone()
+        };
+        let reply_opts = SendMessageOptions {
+            from: agent_name.to_owned(),
+            to: deliverable_to,
+            content: response.content.clone(),
+            state: reply_state,
+            reply_to_message_id: Some(message.id.clone()),
+            assignment_profile_id: message.assignment_profile_id.clone(),
+            assignment_model: message.assignment_model.clone(),
+            mission_id: message.mission_id.clone(),
+            root_chat_conversation_id: message.root_chat_conversation_id.clone(),
+            root_run_id: message.root_run_id.clone(),
+            kind: Some("deliverable".to_owned()),
+            hop_count: Some(message.hop_count.saturating_add(1)),
+            permission_policy: Some(message.permission_policy),
+            permission_task: message.permission_task.clone(),
+            permission_verified: Some(message.permission_verified),
+            ..Default::default()
+        };
+        self.store.send_structured(reply_opts).await?;
+
+        if let Err(e) = self
+            .task_memory
+            .append_task(agent_name, &user_content, &response.content)
+        {
+            tracing::warn!(agent = agent_name, error = %e, "failed to write inbox task log");
+        }
+
+        Ok(())
+    }
+
+    async fn process_main_message(&self, message: AgentMessage) -> Result<()> {
+        let engine = self.upgrade_engine();
+        let reply = if let Some(engine) = engine {
+            engine.wake_main_from_inbox(&message).await?
+        } else {
+            String::new()
+        };
+        if let Some(loop_id) = message.loop_id.as_deref() {
+            let store =
+                crate::agent_loops::AgentLoopStore::new(self.turn.conversation.pool().clone());
+            let quiet = store
+                .get(loop_id)
+                .await
+                .ok()
+                .flatten()
+                .is_some_and(|l| l.quiet_if_empty)
+                && crate::agent_loops::is_quiet_reply(&reply);
+            let status = if quiet { "quiet" } else { "completed" };
+            let summary = if quiet {
+                None
+            } else if reply.trim().is_empty() {
+                Some("Dispatched to Dino".to_owned())
+            } else {
+                Some(title_from(&reply).to_owned())
+            };
+            let _ = store
+                .finish_run_by_message(
+                    loop_id,
+                    &message.id,
+                    status,
+                    summary.as_deref(),
+                    None,
+                    chrono::Utc::now(),
+                )
+                .await;
+        }
+        self.store.mark_processed(&message.id).await?;
+        let _ = crate::bot_tasks::BotTaskStore::new(self.turn.conversation.pool().clone())
+            .sync_from_message(&message.id, crate::bot_tasks::BotTaskStatus::Done)
+            .await;
+        Ok(())
+    }
+}

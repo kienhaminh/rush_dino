@@ -81,7 +81,7 @@ pub(crate) async fn load(
         return Ok(None);
     };
     let execution_conversation =
-        if let Some(context) = crate::tools::bash::current_tool_execution_context() {
+        if let Some(context) = crate::runtime_context::current_tool_execution_context() {
             if context.actor_id != "main"
                 || context.turn != crate::caller::Turn::Main
                 || context.delegation_depth != 0

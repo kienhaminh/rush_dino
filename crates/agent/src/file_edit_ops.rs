@@ -115,6 +115,7 @@ pub struct Applied {
 
 /// Applies `edits` in order to `text`, all or nothing. An error names the edit
 /// that failed, why, and where similar text is, so the caller can fix it in one try.
+#[cfg(test)]
 pub fn apply_edits(text: &str, edits: &[Edit]) -> std::result::Result<Applied, String> {
     apply(text, edits, true)
 }
@@ -497,6 +498,7 @@ fn paginate(text: &str, offset: usize, limit: usize) -> String {
 
 /// Applies `edits` to the text file at `path` after checking `session` read its
 /// current content; writes once, keeping line endings, BOM and permissions.
+#[cfg(test)]
 pub async fn edit_file(
     states: &FileStateStore,
     session: &str,

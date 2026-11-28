@@ -289,4 +289,5 @@ where
 mod tests;
 
 #[cfg(test)]
+#[path = "stall_tests.rs"]
 mod stall_tests;

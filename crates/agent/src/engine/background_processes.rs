@@ -128,7 +128,7 @@ impl ProcessLauncher {
         let chat = Chat::of(&caller.context());
         let policy =
             GuardPolicy::from_snapshot(permission_policy, caller.permission_task.as_deref());
-        crate::tools::bash::with_tool_execution_context(
+        crate::runtime_context::with_tool_execution_context(
             caller.context(),
             crate::approval_review::within_operation(
                 request
@@ -302,7 +302,7 @@ impl AgentEngine {
 }
 
 #[cfg(test)]
-#[path = "engine_background_processes_tests.rs"]
+#[path = "background_processes_tests.rs"]
 mod tests;
 
 fn contains_operation(frame: &serde_json::Value, id: &str) -> bool {

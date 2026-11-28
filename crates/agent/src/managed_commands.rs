@@ -4,8 +4,10 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+#[cfg(test)]
+use rushdino_common::commands::CommandResult;
 use rushdino_common::{
-    commands::{CommandRequest, CommandResult, CommandStatus, Recovery},
+    commands::{CommandRequest, CommandStatus, Recovery},
     AppError, Result,
 };
 use serde::{Deserialize, Serialize};
@@ -66,6 +68,7 @@ fn current() -> Option<Value> {
     })
 }
 
+#[cfg(test)]
 fn update(frame: Value) -> bool {
     if checkpoint::current().is_some() {
         checkpoint::update(frame)
@@ -85,6 +88,7 @@ pub(crate) fn set_iteration(iteration: usize) {
 }
 
 /// Stable broker fallback input in either durable scope; no model-selected text.
+#[cfg(test)]
 pub fn call_identity() -> Option<(String, u64, String)> {
     let frame = current()?;
     let iteration = if checkpoint::current().is_some() {
@@ -128,10 +132,12 @@ pub struct PendingCommand {
     pub recovery: Recovery,
 }
 
+#[cfg(test)]
 fn managed(request: &CommandRequest) -> bool {
     request.command_id == "run.start"
 }
 
+#[cfg(test)]
 fn unavailable() -> AppError {
     AppError::Agent("managed command requires a durable root checkpoint and call identity".into())
 }
@@ -150,6 +156,7 @@ fn intents(frame: &Value) -> Result<Vec<Intent>> {
     )
 }
 
+#[cfg(test)]
 fn context() -> Result<(Value, String)> {
     let frame = current().ok_or_else(unavailable)?;
     // Child frames are discarded when their parent advances its tool batch. Until the
@@ -169,6 +176,7 @@ fn context() -> Result<(Value, String)> {
     Ok((frame, call))
 }
 
+#[cfg(test)]
 async fn persist(mut frame: Value, intents: &[Intent]) -> Result<()> {
     let previous = frame.get(LEDGER).cloned();
     let attempted = serde_json::to_value(intents)
@@ -301,6 +309,7 @@ pub(crate) fn unresolved_checkpoint(run_id: &str, frame: &Value) -> Result<Optio
 /// deriving its fallback deterministically from the checkpoint call identity, never text.
 /// Non-managed commands pass through. Missing durable context fails closed, including
 /// nested frames; there is no in-memory or fabricated-run fallback.
+#[cfg(test)]
 pub async fn prepare(caller: &Caller, request: CommandRequest) -> Result<CommandRequest> {
     if !managed(&request) {
         return Ok(request);
@@ -348,6 +357,7 @@ pub async fn prepare(caller: &Caller, request: CommandRequest) -> Result<Command
 
 /// Persist the dispatch outcome and its resource owner, without putting the receipt
 /// into model context. A persistence failure after dispatch must not cause a new ID.
+#[cfg(test)]
 pub async fn settle(request: &CommandRequest, result: &CommandResult) -> Result<()> {
     if !managed(request) {
         return Ok(());

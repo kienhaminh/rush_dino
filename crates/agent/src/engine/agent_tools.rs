@@ -8,7 +8,7 @@ use crate::{
     images::{GeneratedImage, ImageRequest},
     observations::ObservationStore,
     recall::{history::HistoryRecall, memory::MemoryRecall},
-    tools::bash::with_tool_execution_context,
+    runtime_context::with_tool_execution_context,
 };
 
 impl AgentEngine {

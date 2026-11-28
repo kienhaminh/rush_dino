@@ -10,7 +10,7 @@ use crate::{
     agent_manager::{validate_avatar, AgentManager, AgentTemplate, BotAvatarSpec, OversightLevel},
     agent_message_store::{AgentMessageState, AgentMessageStore, SendMessageOptions},
     conversation::ConversationManager,
-    engine_bootstrap::title_from,
+    engine::bootstrap::title_from,
 };
 
 /// Inbox sender identity for work assigned by the human operator.
@@ -557,7 +557,7 @@ pub async fn assign_work(
             .transpose()?
     };
 
-    let context = crate::tools::bash::current_tool_execution_context();
+    let context = crate::runtime_context::current_tool_execution_context();
     let (
         sender,
         mission_id,

@@ -12,7 +12,7 @@ use crate::{
     file_edit_ops,
     file_state::{session_key, FileStateStore},
     tool_registry::Tool,
-    tools::bash::current_tool_execution_context,
+    runtime_context::current_tool_execution_context,
 };
 
 pub struct FileWriteTool {

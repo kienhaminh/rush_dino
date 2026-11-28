@@ -421,7 +421,7 @@ async fn inject_steering(
     archived: &[Message],
     close: bool,
 ) -> Result<bool> {
-    let Some(context) = crate::tools::bash::current_tool_execution_context()
+    let Some(context) = crate::runtime_context::current_tool_execution_context()
         .filter(|context| context.actor_id == "main" && context.delegation_depth == 0)
     else {
         return Ok(false);

@@ -32,7 +32,7 @@ fn each_queue_has_its_own_inbox_conversation() {
 
 #[tokio::test]
 async fn messages_to_one_teammate_from_two_conversations_land_in_two_queues() {
-    use crate::tools::bash::{with_tool_execution_context, ToolExecutionContext};
+    use crate::runtime_context::{with_tool_execution_context, ToolExecutionContext};
 
     let pool = sqlx::SqlitePool::connect(":memory:").await.unwrap();
     rushdino_common::db::run_migrations(&pool).await.unwrap();
@@ -80,7 +80,7 @@ async fn messages_to_one_teammate_from_two_conversations_land_in_two_queues() {
 #[tokio::test]
 async fn queued_policy_survives_but_unproven_task_does_not_authorize_review() {
     use crate::caller::PermissionPolicy;
-    use crate::tools::bash::with_tool_execution_context;
+    use crate::runtime_context::with_tool_execution_context;
 
     let home = tempfile::tempdir().unwrap();
     let path = home.path().join("queue.db");

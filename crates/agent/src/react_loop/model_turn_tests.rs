@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     caller::{PermissionPolicy, Turn},
-    tools::bash::{with_tool_execution_context, ToolExecutionContext},
+    runtime_context::{with_tool_execution_context, ToolExecutionContext},
 };
 use rushdino_providers::{types::ProviderConfig, ProviderService};
 

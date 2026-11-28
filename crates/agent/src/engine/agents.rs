@@ -15,7 +15,7 @@ use crate::{
     system_broker::InputRequest,
 };
 
-impl crate::engine::AgentEngine {
+impl super::AgentEngine {
     #[allow(clippy::too_many_arguments)]
     pub async fn list_team_activity_messages_filtered(
         &self,
@@ -118,7 +118,7 @@ impl crate::engine::AgentEngine {
         &self,
         input: crate::team_ops::AssignWorkInput,
     ) -> Result<crate::team_ops::AssignmentRecord> {
-        let context = crate::tools::bash::current_tool_execution_context();
+        let context = crate::runtime_context::current_tool_execution_context();
         let (profile_id, model) = if let Some(context) = context {
             let run_id = context.run_id.ok_or_else(|| {
                 rushdino_common::AppError::Validation(
