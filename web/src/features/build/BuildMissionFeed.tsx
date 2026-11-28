@@ -2,6 +2,7 @@ import { ArrowRight } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Marker, MarkerContent, MarkerIcon } from "@/components/ui/marker";
+import { MessageScrollerItem } from "@/components/ui/message-scroller";
 import { Spinner } from "@/components/ui/spinner";
 import { AgentAvatar } from "@/features/agents/AgentAvatar";
 import type { Agent } from "@/features/agents/api";
@@ -41,43 +42,48 @@ export function BuildMissionFeed({
   sessionTitle?: string;
 }) {
   return (
-    <div className="flex flex-col">
+    <>
       {timeline.map((entry, index) => {
         const previous = timeline[index - 1];
-        // 4 px between messages from one sender, 16 px when it changes.
-        const spacing = !previous
-          ? "flex flex-col"
-          : senderOf(previous) === senderOf(entry)
-            ? "mt-1 flex flex-col"
-            : "mt-4 flex flex-col";
         return (
-          <div key={entry.id} className={spacing}>
+          <MessageScrollerItem
+            key={entry.id}
+            messageId={entry.id}
+            consecutive={Boolean(
+              previous && senderOf(previous) === senderOf(entry),
+            )}
+          >
             {entry.kind === "chat" ? (
               <ChatEntry message={entry.message} />
             ) : (
               <PeerEntry message={entry.message} agentsById={agentsById} />
             )}
-          </div>
+          </MessageScrollerItem>
         );
       })}
 
       {pendingRequests.map((request) => (
-        <div key={request.requestId} className="mt-4">
+        <MessageScrollerItem
+          key={request.requestId}
+          messageId={`req-${request.requestId}`}
+        >
           <QuestionForm request={request} conversationKey={conversationKey} />
-        </div>
+        </MessageScrollerItem>
       ))}
 
       {working ? (
-        <Marker role="status" className="mt-4">
-          <MarkerIcon>
-            <Spinner />
-          </MarkerIcon>
-          <MarkerContent>
-            Build team is working on {sessionTitle ?? "this session"}…
-          </MarkerContent>
-        </Marker>
+        <MessageScrollerItem messageId="working">
+          <Marker role="status">
+            <MarkerIcon>
+              <Spinner />
+            </MarkerIcon>
+            <MarkerContent>
+              Build team is working on {sessionTitle ?? "this session"}…
+            </MarkerContent>
+          </Marker>
+        </MessageScrollerItem>
       ) : null}
-    </div>
+    </>
   );
 }
 

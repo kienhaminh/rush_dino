@@ -176,9 +176,11 @@ test("BuildSpacePage enables Build Space and starts a session in the new project
     expect(host.textContent).toContain("Build Sessions");
     expect(host.textContent).toContain("Start a Build Session");
 
-    const newProject = Array.from(host.querySelectorAll("button")).find((btn) =>
-      btn.textContent?.includes("New project"),
+    const newProject = host.querySelector<HTMLButtonElement>(
+      'button[aria-label="New project"]',
     )!;
+    expect(newProject).not.toBeNull();
+    expect(newProject.textContent?.trim()).toBe("");
     await act(async () => newProject.click());
     await flushUi();
     const dialog = document.querySelector('[role="dialog"]')!;
@@ -196,9 +198,7 @@ test("BuildSpacePage enables Build Space and starts a session in the new project
     )!;
     await act(async () => selectFolderBtn.click());
     await act(async () =>
-      dialog
-        .querySelector<HTMLButtonElement>('button[type="submit"]')!
-        .click(),
+      dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!.click(),
     );
     await flushUi();
     expect(
@@ -599,9 +599,10 @@ test("BuildSpacePage renames the project and guards IME Enter when sending to Ma
     );
     expect(inProgress?.nextElementSibling?.textContent).toBe("1");
 
-    expect(host.textContent).toContain(
+    expect(host.textContent).not.toContain(
       "Main reads your request and splits it across the team.",
     );
+    expect(host.querySelector('[data-slot="message-scroller"]')).not.toBeNull();
     expect(host.textContent).toContain("/tmp/rushdino");
     expect(host.textContent).toContain("https://github.com/example/rushdino");
 
@@ -1094,6 +1095,183 @@ test("BuildSpacePage asks for a review of a project a removed session could writ
       ),
     ).toBe(true);
     expect(host.textContent).not.toContain("before its next session");
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("BuildSpacePage switches sidebar between Projects and Latest running sessions", async () => {
+  const originalFetch = globalThis.fetch;
+  const project = (id: string, name: string, sessionCount: number) => ({
+    id,
+    name,
+    path: `/tmp/${id}`,
+    defaultBranch: "main",
+    sessionCount,
+    createdAt: "2026-11-26T00:00:00Z",
+    updatedAt: "2026-11-26T00:00:00Z",
+  });
+  const baseCounts = {
+    total: 1,
+    backlog: 0,
+    inProgress: 0,
+    review: 0,
+    blocked: 0,
+    done: 0,
+  };
+  const doneAlphaSession = {
+    id: "sess-alpha",
+    title: "Archived alpha task",
+    repoId: "repo-alpha",
+    projectName: "Alpha",
+    repoPath: "/tmp/repo-alpha",
+    baseBranch: "main",
+    branchName: null,
+    conversationId: "build-sess-alpha",
+    missionId: "mission-sess-alpha",
+    status: "done",
+    summary: "",
+    taskCounts: baseCounts,
+    activeRunId: null,
+    activeRunState: null,
+    createdAt: "2026-11-26T00:00:00Z",
+    updatedAt: "2026-11-28T05:00:00Z",
+  };
+  const runningBetaSession = {
+    id: "sess-beta",
+    title: "Live beta build",
+    repoId: "repo-beta",
+    projectName: "Beta",
+    repoPath: "/tmp/repo-beta",
+    baseBranch: "main",
+    branchName: "build/live-beta",
+    conversationId: "build-sess-beta",
+    missionId: "mission-sess-beta",
+    status: "building",
+    summary: "",
+    taskCounts: baseCounts,
+    activeRunId: "run-beta",
+    activeRunState: "running",
+    createdAt: "2026-11-26T00:00:00Z",
+    updatedAt: "2026-11-27T01:00:00Z",
+  };
+
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url === "/api/spaces") {
+      return Response.json([
+        {
+          id: "build",
+          description: "Build Space",
+          installed: true,
+          enabled: true,
+          screens: [],
+          error: null,
+        },
+      ]);
+    }
+    if (url === "/api/spaces/build/repos") {
+      return Response.json({
+        items: [
+          project("repo-alpha", "Alpha", 1),
+          project("repo-beta", "Beta", 1),
+        ],
+      });
+    }
+    if (url === "/api/spaces/build/sessions") {
+      return Response.json({ items: [doneAlphaSession, runningBetaSession] });
+    }
+    if (url === "/api/spaces/build/sessions/sess-alpha") {
+      return Response.json({
+        session: doneAlphaSession,
+        tasks: [],
+        teamMessages: [],
+      });
+    }
+    if (url === "/api/spaces/build/sessions/sess-beta") {
+      return Response.json({
+        session: runningBetaSession,
+        tasks: [],
+        teamMessages: [],
+      });
+    }
+    if (url === "/api/agents") return Response.json({ items: [] });
+    if (url.includes("/updates")) {
+      return Response.json({
+        kind: "snapshot",
+        cursor: "1",
+        messages: [],
+        olderCursor: null,
+        state: { activeRun: null, pendingInputRequests: [] },
+      });
+    }
+    return Response.json({});
+  }) as typeof fetch;
+
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: 0 } },
+  });
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+
+  try {
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <MemoryRouter initialEntries={["/spaces/build/sess-alpha"]}>
+            <Routes>
+              <Route
+                path="/spaces/build/:sessionId"
+                element={<BuildSpacePage />}
+              />
+            </Routes>
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+    });
+    await flushUi();
+
+    expect(host.querySelector('section[aria-label="Projects"]')).not.toBeNull();
+
+    // Filter to Alpha only in Projects mode: Beta session hides.
+    const alphaBtn = Array.from(
+      host.querySelectorAll<HTMLButtonElement>("button[aria-pressed]"),
+    ).find((btn) => btn.textContent?.includes("Alpha"))!;
+    await act(async () => alphaBtn.click());
+    await flushUi();
+
+    const sidebar = host.querySelector(
+      'nav[aria-label="Projects and Build Sessions"]',
+    )!;
+    expect(sidebar.textContent).not.toContain("Live beta build");
+
+    // Switch to Latest mode: hides project filter list and surfaces running Beta session first across all projects.
+    const latestTab = Array.from(
+      sidebar.querySelectorAll<HTMLButtonElement>("button"),
+    ).find((btn) => btn.textContent?.trim() === "Latest")!;
+    await act(async () => latestTab.click());
+    await flushUi();
+
+    expect(host.querySelector('section[aria-label="Projects"]')).toBeNull();
+    const latestRows = Array.from(
+      sidebar.querySelectorAll('ul[aria-label="Latest sessions"] li'),
+    );
+    expect(latestRows).toHaveLength(2);
+    expect(latestRows[0].textContent).toContain("Live beta build");
+    expect(latestRows[0].textContent).toContain("Beta");
+    expect(latestRows[1].textContent).toContain("Archived alpha task");
+    expect(latestRows[1].textContent).toContain("Alpha");
+
+    // Switch back to Projects mode: restores project list and project filter.
+    const projectsTab = Array.from(
+      sidebar.querySelectorAll<HTMLButtonElement>("button"),
+    ).find((btn) => btn.textContent?.trim() === "Projects")!;
+    await act(async () => projectsTab.click());
+    await flushUi();
+    expect(host.querySelector('section[aria-label="Projects"]')).not.toBeNull();
+    expect(sidebar.textContent).not.toContain("Live beta build");
   } finally {
     await act(async () => root.unmount());
     host.remove();

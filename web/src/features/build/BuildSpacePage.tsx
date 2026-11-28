@@ -8,7 +8,7 @@ import {
 } from "react";
 import { cn } from "cn";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { FolderGit2, GitBranch, Users, Wrench } from "lucide-react";
+import { FolderGit2, GitBranch, Wrench } from "lucide-react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   AsyncContent,
@@ -19,7 +19,14 @@ import { QuietIcon } from "@/components/QuietIcon";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Composer } from "@/components/ui/composer";
-import { ScrollArea } from "@/components/ui/scroll-area";
+import {
+  MessageScroller,
+  MessageScrollerButton,
+  MessageScrollerContent,
+  MessageScrollerItem,
+  MessageScrollerProvider,
+  MessageScrollerViewport,
+} from "@/components/ui/message-scroller";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { agentKeys, agentsApi, type Agent } from "@/features/agents/api";
 import type { InputRequest } from "@/features/chat/api";
@@ -521,12 +528,18 @@ function BuildWorkspace({
   const sessionList = (
     <ProjectSidebar
       repos={repos}
-      sessions={filteredSessions}
+      sessions={allSessions}
       selectedProjectId={selectedProjectId}
       activeSessionId={activeSession?.id}
       onSelectProject={handleSelectProject}
       onSelectSession={(id) => {
         setSessionsOpen(false);
+        if (selectedProjectId !== "all") {
+          const target = allSessions.find((item) => item.id === id);
+          if (target && target.repoId !== selectedProjectId) {
+            setSelectedProjectId("all");
+          }
+        }
         onSelectSession(id);
       }}
       onCreateProject={(input) => addRepoMutation.mutateAsync(input)}
@@ -706,62 +719,74 @@ function BuildWorkspace({
           ) : null}
         </header>
 
-        <ScrollArea className="min-h-0 flex-1">
-          <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-4 pt-2 pb-6">
-            <ErrorNotice error={combinedError} />
-            {reviewPending ? (
-              <ProjectReviewNotice
-                projectName={reviewProject?.name ?? "this project"}
-                confirming={
-                  reviewMutation.isPending || createSessionMutation.isPending
-                }
-                onConfirm={() => reviewMutation.mutate(reviewPending)}
-              />
-            ) : null}
-            {!activeSession ? (
-              <EmptyState
-                title="Start a Build Session"
-                description={
-                  activeProject
-                    ? "Describe the work you want to start in this project."
-                    : "Add a project folder to start a session."
-                }
-              />
-            ) : timeline.length === 0 &&
-              pendingRequests.length === 0 &&
-              !isRunActive ? (
-              <EmptyState
-                title="Session ready"
-                description="Send an engineering goal below to kick off analysis and autonomous team execution."
-              />
-            ) : (
-              <BuildMissionFeed
-                timeline={timeline}
-                agentsById={agentsById}
-                pendingRequests={pendingRequests}
-                conversationKey={buildKeys.conversation(
-                  activeConversationId ?? "",
+        <MessageScrollerProvider
+          key={activeSession?.id ?? "empty"}
+          autoScroll
+          defaultScrollPosition="end"
+        >
+          <MessageScroller className="min-h-0 flex-1">
+            <MessageScrollerViewport aria-label="Build conversation">
+              <MessageScrollerContent
+                className="mx-auto mt-2 w-full max-w-3xl"
+                layout="transcript"
+              >
+                {combinedError ? (
+                  <MessageScrollerItem messageId="error-notice">
+                    <ErrorNotice error={combinedError} />
+                  </MessageScrollerItem>
+                ) : null}
+                {reviewPending ? (
+                  <MessageScrollerItem messageId="project-review">
+                    <ProjectReviewNotice
+                      projectName={reviewProject?.name ?? "this project"}
+                      confirming={
+                        reviewMutation.isPending ||
+                        createSessionMutation.isPending
+                      }
+                      onConfirm={() => reviewMutation.mutate(reviewPending)}
+                    />
+                  </MessageScrollerItem>
+                ) : null}
+                {!activeSession ? (
+                  <MessageScrollerItem messageId="empty-no-session">
+                    <EmptyState
+                      title="Start a Build Session"
+                      description={
+                        activeProject
+                          ? "Describe the work you want to start in this project."
+                          : "Add a project folder to start a session."
+                      }
+                    />
+                  </MessageScrollerItem>
+                ) : timeline.length === 0 &&
+                  pendingRequests.length === 0 &&
+                  !isRunActive ? (
+                  <MessageScrollerItem messageId="empty-ready">
+                    <EmptyState
+                      title="Session ready"
+                      description="Send an engineering goal below to kick off analysis and autonomous team execution."
+                    />
+                  </MessageScrollerItem>
+                ) : (
+                  <BuildMissionFeed
+                    timeline={timeline}
+                    agentsById={agentsById}
+                    pendingRequests={pendingRequests}
+                    conversationKey={buildKeys.conversation(
+                      activeConversationId ?? "",
+                    )}
+                    working={isRunActive}
+                    sessionTitle={activeSession.title}
+                  />
                 )}
-                working={isRunActive}
-                sessionTitle={activeSession.title}
-              />
-            )}
-          </div>
-        </ScrollArea>
+              </MessageScrollerContent>
+            </MessageScrollerViewport>
+            <MessageScrollerButton aria-label="Scroll to latest" />
+          </MessageScroller>
+        </MessageScrollerProvider>
 
         <div className="shrink-0 px-4 pt-1 pb-4">
           <div className="mx-auto flex w-full max-w-3xl flex-col gap-1.5">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-xs text-subtle-foreground">
-              <span className="flex min-w-0 items-center gap-1.5">
-                <Users
-                  className="size-3.5 shrink-0 text-icon"
-                  aria-hidden="true"
-                />
-                <span className="min-w-0">
-                  Main reads your request and splits it across the team.
-                </span>
-              </span>
-            </div>
             <Composer
               label="Build prompt"
               placeholder={
