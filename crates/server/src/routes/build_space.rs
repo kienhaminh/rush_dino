@@ -722,9 +722,12 @@ pub async fn create_session(
     }
 
     let id = Uuid::new_v4().to_string();
-    if crate::build_worktrees::own_git_dir(Path::new(&repo_path)).is_some() {
-        use rushdino_agent::mission_folders::{untrusted, Untrusted};
-        match untrusted(state.pool().as_ref(), Path::new(&repo_path)).await? {
+    // Read from the database first; git (hardened, read-only) runs only to tell whether the
+    // refusal applies, since a folder without its own `.git` works in place anyway.
+    use rushdino_agent::mission_folders::{untrusted, Untrusted};
+    let trust = untrusted(state.pool().as_ref(), Path::new(&repo_path)).await?;
+    if trust.is_some() && crate::build_worktrees::own_git_dir(Path::new(&repo_path)).is_some() {
+        match trust {
             Some(Untrusted::PinnedInPlace) => return Err(AppError::Refused {
                 kind: RefusalKind::Conflict,
                 code: "project_pinned_in_place",
@@ -1119,7 +1122,6 @@ pub async fn session_disk(
     })))
 }
 
-/// Bytes all of a project's session worktrees take on disk, measured now.
 /// The operator confirms they checked the project's `.git` after a session that worked in the
 /// folder itself was removed, so worktree sessions may start there again.
 pub async fn review_repo(
@@ -1139,6 +1141,7 @@ pub async fn review_repo(
     Ok(Json(json!({ "reviewed": true, "id": id })))
 }
 
+/// Bytes all of a project's session worktrees take on disk, measured now.
 pub async fn repo_disk(
     AxumPath(id): AxumPath<String>,
     State(state): State<AppState>,

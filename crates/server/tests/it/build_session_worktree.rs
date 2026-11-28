@@ -324,6 +324,29 @@ async fn removing_an_in_place_session_stops_its_processes_and_holds_the_project_
         "{refused}"
     );
 
+    // A command still running when the session goes stops with it.
+    let late = outer.join("late.txt");
+    let slow = json!({"steps": [step("bash", json!({"command": "touch begun.txt; sleep 4; echo late > late.txt", "timeout": 30}))]});
+    let (status, sent) = h
+        .api
+        .call(
+            Method::POST,
+            &format!("/api/spaces/build/sessions/{wide_id}/messages"),
+            Some(json!({"message": slow.to_string()})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{sent}");
+    let slow_run = sent["run"]["id"].as_str().unwrap().to_owned();
+    eventually(
+        || async { outer.join("begun.txt").exists() },
+        |begun| *begun,
+    )
+    .await;
+    assert!(
+        outer.join("begun.txt").exists(),
+        "the slow command did not start"
+    );
+
     let (status, deleted) = h
         .api
         .call(
@@ -333,6 +356,19 @@ async fn removing_an_in_place_session_stops_its_processes_and_holds_the_project_
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{deleted}");
+    eventually(
+        || async { h.api.get(&format!("/api/runs/{slow_run}")).await },
+        |run| {
+            ["completed", "failed", "aborted"]
+                .contains(&run["snapshot"]["state"].as_str().unwrap_or_default())
+        },
+    )
+    .await;
+    tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+    assert!(
+        !late.exists(),
+        "the removed session's running command finished its write"
+    );
     tokio::time::sleep(std::time::Duration::from_millis(500)).await;
     let settled = std::fs::metadata(&ticks).unwrap().len();
     tokio::time::sleep(std::time::Duration::from_millis(800)).await;

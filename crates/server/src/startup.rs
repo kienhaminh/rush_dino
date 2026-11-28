@@ -197,6 +197,8 @@ impl ServerServices {
         if let Err(err) = refresh_runtime_from_disk(runtime_state.as_ref(), None).await {
             tracing::error!("failed to perform initial runtime refresh: {err}");
         }
+        // Retired missions stay refused across a restart, before any shell token comes back.
+        rushdino_agent::mission_folders::load_retired(runtime_state.pool().as_ref()).await?;
         rushdino_agent::durable_shell::DurableShellStore::restore_tokens(
             runtime_state.pool(),
             runtime_state.agent_runtime().caller_tokens(),

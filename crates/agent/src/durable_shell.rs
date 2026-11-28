@@ -175,26 +175,26 @@ pub async fn run_worker(id: &str, database: PathBuf) -> Result<()> {
     if changed.rows_affected() != 1 {
         return Err(AppError::Conflict("shell worker already owned".into()));
     }
-    let row = sqlx::query("SELECT spec_json,run_id FROM durable_shells WHERE id=?")
+    let row = sqlx::query("SELECT spec_json,run_id,json_extract(caller_json,'$.missionId') AS mission FROM durable_shells WHERE id=?")
         .bind(id)
         .fetch_one(&pool)
         .await?;
     let spec: Spec = serde_json::from_str(row.get("spec_json")).map_err(invalid)?;
     let run: String = row.get("run_id");
+    let mission: Option<String> = row.get("mission");
     let token = std::env::var(crate::caller_tokens::CALLER_TOKEN_ENV).unwrap_or_default();
     let env = [(
         crate::caller_tokens::CALLER_TOKEN_ENV,
         std::ffi::OsStr::new(&token),
     )];
-    let execution = seatbelt::run_shell(
+    let mut execution = Box::pin(seatbelt::run_shell(
         &spec.command,
         &spec.cwd,
         runtime_home,
         spec.fence.as_ref(),
         &env,
         Duration::from_secs(365 * 24 * 3600),
-    );
-    tokio::pin!(execution);
+    ));
     let mut active = Duration::ZERO;
     let mut last = tokio::time::Instant::now();
     let result = loop {
@@ -204,12 +204,18 @@ pub async fn run_worker(id: &str, database: PathBuf) -> Result<()> {
                 sqlx::query("UPDATE durable_shells SET heartbeat=? WHERE id=?").bind(chrono::Utc::now().timestamp_millis()).bind(id).execute(&pool).await?;
                 let stopped:bool=sqlx::query_scalar("SELECT NOT EXISTS(SELECT 1 FROM runtime_runs WHERE id=? AND abort_requested=0 AND state NOT IN ('failed','aborted','completed'))").bind(&run).fetch_one(&pool).await?;
                 if stopped { break Err(AppError::Agent("shell stopped by run cancellation".into())); }
+                // A removed Build Session's command stops with it (docs/features/spaces.md).
+                if let Some(mission) = mission.as_deref() {
+                    if crate::mission_folders::is_retired_in(&pool, mission).await? { break Err(AppError::Agent("shell stopped: this Build Session or its project was removed".into())); }
+                }
                 let waiting:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM approval_requests WHERE run_id=? AND state IN ('pending','answered')) OR EXISTS(SELECT 1 FROM approval_checkpoints WHERE run_id=? AND state IN ('pending','answered'))").bind(&run).bind(&run).fetch_one(&pool).await?;
                 let now=tokio::time::Instant::now(); if !waiting { active+=now-last; } last=now;
                 if active>Duration::from_secs(spec.timeout) { break Err(AppError::Agent("shell_exec timed out".into())); }
             }
         }
     };
+    // Kill the shell's process group before the row says it is done.
+    drop(execution);
     let result = result.unwrap_or_else(|e| json!({"error":e.to_string()}));
     sqlx::query(
         "UPDATE durable_shells SET state='done',result_json=?,checkpoint_json='{}' WHERE id=?",

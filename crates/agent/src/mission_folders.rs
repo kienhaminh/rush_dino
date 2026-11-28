@@ -34,14 +34,22 @@ pub async fn pin(pool: &SqlitePool, mission_id: &str, folder: &Path) -> Result<(
             folder.display()
         ))
     })?;
-    sqlx::query(
+    // A retired mission keeps an empty folder; pinning it again would revive a removed session.
+    ensure_live(Some(mission_id))?;
+    let pinned = sqlx::query(
         "INSERT INTO mission_folders (mission_id, folder) VALUES (?1, ?2)
-         ON CONFLICT(mission_id) DO UPDATE SET folder = excluded.folder",
+         ON CONFLICT(mission_id) DO UPDATE SET folder = excluded.folder
+         WHERE mission_folders.folder <> ''",
     )
     .bind(mission_id)
     .bind(folder.to_string_lossy().as_ref())
     .execute(pool)
     .await?;
+    if pinned.rows_affected() == 0 {
+        return Err(AppError::Validation(
+            "this Build Session or its project was removed; its work stops here".into(),
+        ));
+    }
     Ok(())
 }
 
@@ -102,6 +110,50 @@ pub fn ensure_live(mission_id: Option<&str>) -> Result<()> {
     Ok(())
 }
 
+/// Loads the missions retired before this start into the set [`ensure_live`] checks.
+pub async fn load_retired(pool: &SqlitePool) -> Result<()> {
+    let retired: Vec<String> =
+        sqlx::query_scalar("SELECT mission_id FROM mission_folders WHERE folder = ''")
+            .fetch_all(pool)
+            .await?;
+    RETIRED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .extend(retired);
+    Ok(())
+}
+
+/// Whether `mission_id` was retired, read from the database: for a shell worker that runs in its
+/// own process, outside this server's memory.
+pub async fn is_retired_in(pool: &SqlitePool, mission_id: &str) -> Result<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM mission_folders WHERE mission_id = ?1 AND folder = '')",
+    )
+    .bind(mission_id)
+    .fetch_one(pool)
+    .await?)
+}
+
+/// Runs `work` until it finishes or `mission_id` is retired, checking every 250 ms. Dropping the
+/// work kills a shell's process group, so a command already running stops with its session.
+pub async fn until_retired<T>(
+    mission_id: Option<&str>,
+    work: impl std::future::Future<Output = Result<T>>,
+) -> Result<T> {
+    let Some(mission) = mission_id else {
+        return work.await;
+    };
+    tokio::pin!(work);
+    loop {
+        tokio::select! {
+            done = &mut work => return done,
+            _ = tokio::time::sleep(std::time::Duration::from_millis(250)) => {
+                ensure_live(Some(mission))?;
+            }
+        }
+    }
+}
+
 /// Why the server must not run git in a Build project's `.git` for a session's working copy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Untrusted {
@@ -143,6 +195,29 @@ pub async fn mark_reviewed(pool: &SqlitePool, folder: &Path) -> Result<()> {
         return Err(AppError::Validation(
             "a live session still works in this folder itself; delete it before reviewing".into(),
         ));
+    }
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT mission_id, retired_folder FROM mission_folders
+         WHERE folder = '' AND retired_folder IS NOT NULL AND retired_folder <> ''",
+    )
+    .fetch_all(pool)
+    .await?;
+    for (mission, retired) in rows {
+        if !folder.starts_with(Path::new(&retired)) {
+            continue;
+        }
+        let running: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM durable_shells WHERE state IN ('starting', 'running')
+             AND json_extract(caller_json, '$.missionId') = ?1)",
+        )
+        .bind(&mission)
+        .fetch_one(pool)
+        .await?;
+        if running {
+            return Err(AppError::Validation(
+                "a removed session's command is still stopping in this folder; review it again in a moment".into(),
+            ));
+        }
     }
     sqlx::query(&format!(
         "INSERT INTO reviewed_folders (folder, reviewed_at) VALUES (?1, {NOW})

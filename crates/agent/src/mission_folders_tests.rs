@@ -154,4 +154,9 @@ async fn a_retired_mission_refuses_its_next_command() {
     retire(&pool, "running-1").await.unwrap();
     assert!(ensure_live(Some("running-1")).is_err());
     assert!(ensure_live(Some("running-2")).is_ok());
+    assert!(
+        pin(&pool, "running-1", dir.path()).await.is_err(),
+        "pinning a retired mission again would revive a removed session"
+    );
+    assert!(is_retired_in(&pool, "running-1").await.unwrap());
 }
