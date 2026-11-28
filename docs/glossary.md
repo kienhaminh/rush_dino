@@ -31,10 +31,13 @@ In the `build` Space, one view in the session panel beside a session's thread: O
 _Avoid_: Pane
 
 **Song** (planned):
-In the `music` Space, one voice: a key, a meter, a tempo, a line of notes with lyrics attached note by note. Stored as MusicXML, one append-only version per save.
+In the `music` Space, one sung voice (a key, a meter, a tempo, a line of notes with lyrics attached note by note) and an optional arrangement. Stored as MusicXML, one append-only version per save.
 
 **Fit flag** (planned):
-A mark the `music` checker puts on a syllable whose tone or stress fights its note. It does not block a save; the operator decides.
+A mark the `music` checker puts on a syllable whose tone or stress fights its note, or on a melody note or chord that fights the harmony. It does not block a save; the operator decides.
+
+**Arrangement** (planned):
+In the `music` Space, what plays under the sung voice: chords, a style, the accompaniment, bass and drum parts code generates from them, and a mix per track. The operator can edit it on the song screen; the melody and lyrics change only through chat. See [Arrangement](features/music.md#arrangement).
 
 **Page**:
 In the `office` Space, one document: a title, properties and blocks, in the Team or Private section of the page tree, optionally under a parent page, written by the operator or by a bot; see [Office](features/office.md).
