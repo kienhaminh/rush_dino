@@ -424,3 +424,61 @@ fn quote_aware_substitution_and_safe_rushdino_cli_classify_accurately() {
         assert!(!safe_rushdino_cli(unsafe_or_flagged), "{unsafe_or_flagged}");
     }
 }
+
+#[test]
+fn arithmetic_comments_and_plain_quoted_heredocs_are_not_substitutions() {
+    for literal in [
+        "bun run lint; a=$?; bun run build; b=$?; exit $((a||b))",
+        "echo \"$((1 + $x * 2))\"",
+        "cat > a.ts <<'EOF'\nconst s = `hi ${name}` + $(nope);\nEOF\nbun test",
+        "cat > a.sh <<\"EOF\"\necho $(id) it's\nEOF",
+        "python3 - <<'PY'\nprint(f'{1}')  # `tick` $(x) \\\nPY\necho ok",
+        "cat <<<'here' # it's a comment $(x)",
+        "echo hi # don't $(x)",
+    ] {
+        assert!(!has_shell_substitution(literal), "{literal}");
+    }
+    for sub in [
+        // Substitution hidden in or next to arithmetic.
+        "echo $(( $(id) ))",
+        "echo $((echo hi); echo x)",
+        "echo $(( (1+2) ))",
+        "echo $((1+2)",
+        // Heredocs the scan does not read as literal.
+        "cat <<EOF\nit's $(id)\nEOF",
+        "cat <<-'EOF'\n\tbody\n\tEOF\n$(id)",
+        "cat <<'EOF' $(id)\nbody\nEOF",
+        "cat <<'EOF'\nbody\nEOF\n$(id)",
+        "cat <<'A' <<'B'\nx\nA\n$(id)\nB",
+        "cat <<'EOF'\nnever closed $(id)",
+        "cat <<'EOF",
+        "cat <<E'O'F\n$(id)\nEOF",
+        "cat<<'X'\nX\n$(id)",
+        "cat <<'E'$X\nE$X\necho $(id)\nE",
+        "cat <<'X'\u{a0}Y\nX\u{a0}Y\necho $(id)\nX",
+        "cat <<<'X'\necho $(id)\nX",
+        "echo hi # <<'X'\necho $(id)\nX",
+        "echo ${x:- <<'X'}\necho $(id)\nX",
+        "echo $[1 <<'X']\necho $(id)\nX",
+        "a[1 <<'X']=x\necho $(id)\nX",
+        "(( 1 <<'X' ))\n$(id)\nX",
+        // Constructs the scan does not model.
+        "cat <<'X'\rY\nX\rY\necho $(id)\nX",
+        "cat <<E\\\nX\n$(id)\nEX",
+        "echo $\\\n(id)",
+        "echo $'\\'' $(id) #'",
+        "echo hi # '\necho $(id)\n# '",
+        // `#` that does not start a comment, and brackets a stray closer does not end.
+        "echo \\ #$(id)",
+        "echo \\;#$(id)",
+        "echo $((1))#$(id)",
+        "echo ${x:- #} $(id)",
+        "echo ${x:-] <<'X' }\necho $(id)\nX",
+        "echo ${x:-) <<'X' }\necho $(id)\nX",
+        "echo ${x:-\n #} $(id)",
+        "echo ${x:-\n <<'X' }\necho $(id)\nX",
+        "cat <<'X' ; echo ${y:-\n} $(id)\nX\nX",
+    ] {
+        assert!(has_shell_substitution(sub), "{sub:?}");
+    }
+}

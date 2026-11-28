@@ -342,6 +342,56 @@ test("BuildSpacePage renames the project and guards IME Enter when sending to Ma
       });
     }
 
+    if (
+      url ===
+      "/api/spaces/build/sessions/sess-1/diff?path=crates%2Fserver%2Fsrc%2Froutes%2Fauth.rs"
+    ) {
+      return Response.json({
+        path: "crates/server/src/routes/auth.rs",
+        patch: "@@ -1,1 +1,1 @@\n-old check\n+token check\n",
+        truncated: false,
+      });
+    }
+
+    if (url === "/api/spaces/build/sessions/sess-1/git") {
+      return Response.json({
+        changes: {
+          state: "ready",
+          totalFiles: 2,
+          files: [
+            { path: "crates/server/src/routes/auth.rs", added: 9, deleted: 3 },
+            { path: "assets/logo.png", added: null, deleted: null },
+          ],
+        },
+        pullRequest: {
+          state: "found",
+          pr: {
+            number: 491,
+            title: "Refactor auth middleware",
+            url: "https://github.com/example/rushdino/pull/491",
+            state: "open",
+            isDraft: false,
+            mergeable: "mergeable",
+            mergeState: "clean",
+            headBranch: "build/refactor-auth-sess1",
+            baseBranch: "main",
+            checks: [
+              {
+                name: "web",
+                workflow: "ci",
+                result: "passed",
+                url: "https://github.com/example/rushdino/runs/1",
+                startedAt: "2026-11-26T00:00:00Z",
+                completedAt: "2026-11-26T00:01:04Z",
+              },
+              { name: "server", workflow: "ci", result: "pending" },
+            ],
+            reviews: [{ author: "tri", state: "approved" }],
+          },
+        },
+      });
+    }
+
     if (url === "/api/spaces/build/sessions/sess-1" && method === "GET") {
       return new Response(
         JSON.stringify({
@@ -511,6 +561,37 @@ test("BuildSpacePage renames the project and guards IME Enter when sending to Ma
     expect(
       host.querySelector('button[aria-current="page"]')?.textContent,
     ).toContain("Refactor auth middleware");
+    // The inspector shows the branch's pull request, checks, reviews and changes from git.
+    expect(host.textContent).toContain("#491 Refactor auth middleware");
+    expect(host.textContent).toContain("Ready to merge");
+    expect(host.textContent).toContain("1/2 passed");
+    expect(host.textContent).toContain("Passed · 1m 04s");
+    expect(host.textContent).toContain("Approved");
+    expect(host.textContent).toContain("auth.rs+9 −3");
+    expect(host.textContent).toContain("binary");
+    expect(
+      host.querySelector(
+        'a[href="https://github.com/example/rushdino/pull/491"]',
+      )?.textContent,
+    ).toBe("GitHub ↗");
+    // A changed file opens its diff in the side panel; Back returns to the overview.
+    const openDiff = host.querySelector<HTMLButtonElement>(
+      'button[aria-label="Open the diff of crates/server/src/routes/auth.rs"]',
+    )!;
+    await act(async () => openDiff.click());
+    await waitForText(host, "token check");
+    expect(
+      host.querySelector(
+        'table[aria-label="Diff of crates/server/src/routes/auth.rs"]',
+      )?.textContent,
+    ).toContain("old check");
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>('button[aria-label="Back"]')!
+        .click(),
+    );
+    await waitForText(host, "Ready to merge");
+
     // Session Tasks shows the task counts by board status.
     const counts = host.querySelector('dl[aria-label="Task counts"]')!;
     const inProgress = Array.from(counts.querySelectorAll("dt")).find(
@@ -855,6 +936,164 @@ test("BuildSpacePage starts the next prompt in a selected project that has no se
       repoId: "repo-2",
       initialMessage: "Add a changelog",
     });
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("BuildSpacePage asks for a review of a project a removed session could write, then starts the session", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls: { url: string; method: string; body?: string }[] = [];
+  let reviewed = false;
+  const project = (id: string, name: string, sessionCount: number) => ({
+    id,
+    name,
+    path: `/tmp/${id}`,
+    defaultBranch: "main",
+    sessionCount,
+    createdAt: "2026-11-26T00:00:00Z",
+    updatedAt: "2026-11-26T00:00:00Z",
+  });
+  const session = {
+    id: "sess-1",
+    title: "Old work",
+    repoId: "repo-1",
+    repoPath: "/tmp/repo-1",
+    baseBranch: "main",
+    branchName: null,
+    conversationId: "build-sess-1",
+    missionId: "mission-sess-1",
+    status: "done",
+    summary: "",
+    taskCounts: {
+      total: 0,
+      backlog: 0,
+      inProgress: 0,
+      review: 0,
+      blocked: 0,
+      done: 0,
+    },
+    createdAt: "2026-11-26T00:00:00Z",
+    updatedAt: "2026-11-26T00:00:00Z",
+  };
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method ?? "GET";
+    const body = typeof init?.body === "string" ? init.body : undefined;
+    calls.push({ url, method, body });
+    if (url === "/api/spaces") {
+      return Response.json([
+        {
+          id: "build",
+          description: "Build Space",
+          installed: true,
+          enabled: true,
+          screens: [],
+          error: null,
+        },
+      ]);
+    }
+    if (url === "/api/spaces/build/repos")
+      return Response.json({
+        items: [project("repo-1", "One", 1), project("repo-2", "Two", 0)],
+      });
+    if (url === "/api/spaces/build/sessions" && method === "GET")
+      return Response.json({ items: [session] });
+    if (url === "/api/spaces/build/repos/repo-2/reviewed") {
+      reviewed = true;
+      return Response.json({ reviewed: true, id: "repo-2" });
+    }
+    if (url === "/api/spaces/build/sessions" && method === "POST")
+      return reviewed
+        ? Response.json({ ...session, id: "sess-new", repoId: "repo-2" })
+        : Response.json(
+            { error: "check the project", code: "project_needs_review" },
+            { status: 409 },
+          );
+    if (url === "/api/spaces/build/sessions/sess-1")
+      return Response.json({ session, tasks: [], teamMessages: [] });
+    if (url === "/api/agents") return Response.json({ items: [] });
+    if (url === "/api/conversations/build-sess-1/updates") {
+      return Response.json({
+        kind: "snapshot",
+        cursor: "1",
+        messages: [],
+        olderCursor: null,
+        state: { activeRun: null, pendingInputRequests: [] },
+      });
+    }
+    return Response.json({});
+  }) as typeof fetch;
+
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: 0 } },
+  });
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  try {
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <MemoryRouter initialEntries={["/spaces/build/sess-1"]}>
+            <Routes>
+              <Route path="/spaces/build" element={<BuildSpacePage />} />
+              <Route
+                path="/spaces/build/:sessionId"
+                element={<BuildSpacePage />}
+              />
+            </Routes>
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+    });
+    await flushUi();
+    expect(host.querySelector("h1")?.textContent).toBe("Old work");
+
+    const two = Array.from(
+      host.querySelectorAll<HTMLButtonElement>("button[aria-pressed]"),
+    ).find((btn) => btn.textContent?.includes("Two"));
+    await act(async () => two!.click());
+    await flushUi();
+
+    // The old project's session is not shown, so the prompt cannot land in it.
+    expect(host.querySelector("h1")?.textContent).toBe("Build Workspace");
+    const textarea = host.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Build prompt"]',
+    )!;
+    await act(async () => setFormValue(textarea, "Add a changelog"));
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>('button[aria-label="Send"]')!
+        .click(),
+    );
+    await flushUi();
+    expect(host.textContent).toContain("Check Two before its next session");
+    expect(host.textContent).toContain(".git/hooks");
+    const confirm = Array.from(host.querySelectorAll("button")).find((btn) =>
+      btn.textContent?.includes("I checked it"),
+    );
+    await act(async () => confirm!.click());
+    await flushUi();
+    await flushUi();
+    const posts = calls.filter(
+      (call) =>
+        call.url === "/api/spaces/build/sessions" && call.method === "POST",
+    );
+    expect(posts).toHaveLength(2);
+    expect(JSON.parse(posts[1].body ?? "{}")).toMatchObject({
+      repoId: "repo-2",
+      initialMessage: "Add a changelog",
+    });
+    expect(
+      calls.some(
+        (call) =>
+          call.url === "/api/spaces/build/repos/repo-2/reviewed" &&
+          call.method === "POST",
+      ),
+    ).toBe(true);
+    expect(host.textContent).not.toContain("before its next session");
   } finally {
     await act(async () => root.unmount());
     host.remove();

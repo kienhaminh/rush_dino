@@ -110,6 +110,9 @@ pub struct BuildSession {
     pub base_branch: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub branch_name: Option<String>,
+    /// The session's own git worktree inside its project; absent for a session working in place.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worktree_path: Option<String>,
     pub conversation_id: String,
     pub mission_id: String,
     pub status: BuildSessionStatus,
@@ -250,17 +253,11 @@ fn slugify(raw: &str) -> String {
     }
 }
 
-/// `git -C <repo>` with the repository's own hooks and fsmonitor turned off. A project folder is
-/// writable to its session's turns, so its `.git/hooks` or `.git/config` may hold code a bot
-/// planted; the server runs these commands outside the fence and must not run that code.
+/// `git -C <repo>` with the repository's own hooks, fsmonitor and lazy fetches turned off. A
+/// project folder is writable to its session's turns, so its `.git/hooks` or `.git/config` may
+/// hold code a bot planted; the server runs these commands outside the fence and must not run it.
 fn git(repo: &Path) -> Command {
-    let mut command = Command::new("git");
-    command
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .args(["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"])
-        .arg("-C")
-        .arg(repo);
-    command
+    crate::build_worktrees::git(repo)
 }
 
 fn git_stdout(repo: &Path, args: &[&str]) -> Option<String> {
@@ -278,36 +275,30 @@ fn detect_default_branch(repo: &Path) -> String {
         .unwrap_or_else(|| "main".to_owned())
 }
 
-/// Starts the session's `build/<slug>-<id>` branch at the current HEAD of a folder that is a
-/// repository's top level. Only a new branch is
-/// created: checking out an existing one could rewrite files and run the repository's filters.
-fn prepare_session_branch(
+/// Starts the session's own worktree on a new `build/<slug>-<id>` branch when the project is a
+/// repository's top level with its own `.git`; any other folder works in place with no branch.
+/// Returns `(base_branch, branch_name, worktree_path)`.
+async fn prepare_session_worktree(
     repo_path: &str,
     title: &str,
     session_id: &str,
-) -> (String, Option<String>) {
-    let path = Path::new(repo_path);
-    if repo_path.trim().is_empty() || !path.is_dir() {
-        return ("main".to_owned(), None);
-    }
-    // Only a folder that is itself a repository's top level gets a branch: a project inside
-    // another repository must never switch that repository's branch.
-    let top_level = git_stdout(path, &["rev-parse", "--show-toplevel"])
-        .and_then(|top| Path::new(&top).canonicalize().ok());
-    if top_level.is_none() || top_level != path.canonicalize().ok() {
-        return ("main".to_owned(), None);
-    }
-    let base_branch = detect_default_branch(path);
-    let short_id = &session_id[..session_id.len().min(6)];
-    let branch_name = format!("build/{}-{short_id}", slugify(title));
-
-    let created = git(path).args(["checkout", "-b", &branch_name]).output();
-    if created.is_ok_and(|out| out.status.success()) {
-        (base_branch, Some(branch_name))
-    } else {
-        tracing::warn!(repo = %path.display(), branch = %branch_name, "could not create build session branch; continuing on current HEAD");
-        (base_branch, None)
-    }
+) -> Result<(String, Option<String>, Option<String>)> {
+    let project = Path::new(repo_path).to_path_buf();
+    let short_id = session_id[..session_id.len().min(6)].to_owned();
+    let name = format!("{}-{short_id}", slugify(title));
+    let branch = format!("build/{name}");
+    tokio::task::spawn_blocking(move || {
+        let Some(worktree) = crate::build_worktrees::create(&project, &name, &branch)? else {
+            return Ok(("main".to_owned(), None, None));
+        };
+        Ok((
+            detect_default_branch(&project),
+            Some(branch),
+            Some(worktree.path.to_string_lossy().into_owned()),
+        ))
+    })
+    .await
+    .map_err(|error| AppError::Agent(format!("worktree setup failed: {error}")))?
 }
 
 async fn load_repos_with_meta(
@@ -388,6 +379,7 @@ fn map_session(
         repo_path: row.get("repo_path"),
         base_branch: row.get("base_branch"),
         branch_name: row.get("branch_name"),
+        worktree_path: row.get("worktree_path"),
         conversation_id,
         mission_id: row.get("mission_id"),
         status: BuildSessionStatus::parse(&status_raw)?,
@@ -442,11 +434,12 @@ fn build_session_prompt(session: &BuildSession, user_message: &str) -> String {
         .project_name
         .as_deref()
         .unwrap_or("Workspace default");
-    let repo = if session.repo_path.trim().is_empty() {
-        "(workspace default)"
-    } else {
-        &session.repo_path
-    };
+    let repo = session
+        .worktree_path
+        .as_deref()
+        .or(Some(session.repo_path.as_str()))
+        .filter(|path| !path.trim().is_empty())
+        .unwrap_or("(workspace default)");
     let branch = session
         .branch_name
         .as_deref()
@@ -474,7 +467,13 @@ async fn start_build_run(
         &state.config().data_dir,
         dirs::home_dir().as_deref(),
     )?;
-    rushdino_agent::mission_folders::pin(state.pool().as_ref(), &session.mission_id, &folder)
+    // A session with its own working copy is pinned to it; the project's `.git` is never part of
+    // what its bots may write.
+    let workspace = match session.worktree_path.as_deref() {
+        Some(recorded) => crate::build_worktrees::locate(&folder, Path::new(recorded))?.path,
+        None => folder,
+    };
+    rushdino_agent::mission_folders::pin(state.pool().as_ref(), &session.mission_id, &workspace)
         .await?;
     let prompt = build_session_prompt(session, raw_message);
     let owner = state.operator.principal().id;
@@ -515,7 +514,7 @@ async fn start_build_run(
 async fn load_session_row(state: &AppState, id: &str) -> Result<BuildSession> {
     let row = sqlx::query(
         "SELECT id, title, repo_id, repo_path, base_branch, branch_name, conversation_id, \
-         mission_id, status, summary, created_at, updated_at \
+         mission_id, status, summary, created_at, updated_at, worktree_path \
          FROM build_sessions WHERE id = ?1",
     )
     .bind(id)
@@ -642,7 +641,12 @@ pub async fn delete_repo(
             .fetch_all(state.pool().as_ref())
             .await?;
     for mission in missions {
-        rushdino_agent::mission_folders::retire(state.pool().as_ref(), &mission).await?;
+        rushdino_agent::mission_folders::retire_and_stop(
+            state.pool().as_ref(),
+            state.runtime.background_processes(),
+            &mission,
+        )
+        .await?;
     }
     let res = sqlx::query("DELETE FROM build_repos WHERE id = ?1")
         .bind(&id)
@@ -668,7 +672,7 @@ pub async fn list_sessions(
         .transpose()?;
     let rows = sqlx::query(
         "SELECT id, title, repo_id, repo_path, base_branch, branch_name, conversation_id, \
-         mission_id, status, summary, created_at, updated_at \
+         mission_id, status, summary, created_at, updated_at, worktree_path \
          FROM build_sessions \
          WHERE (?1 IS NULL OR status = ?1) AND (?2 IS NULL OR repo_id = ?2) \
          ORDER BY updated_at DESC, id ASC",
@@ -748,7 +752,27 @@ pub async fn create_session(
     }
 
     let id = Uuid::new_v4().to_string();
-    let (base_branch, branch_name) = prepare_session_branch(&repo_path, title, &id);
+    // Read from the database first; git (hardened, read-only) runs only to tell whether the
+    // refusal applies, since a folder without its own `.git` works in place anyway.
+    use rushdino_agent::mission_folders::{untrusted, Untrusted};
+    let trust = untrusted(state.pool().as_ref(), Path::new(&repo_path)).await?;
+    if trust.is_some() && crate::build_worktrees::own_git_dir(Path::new(&repo_path)).is_some() {
+        match trust {
+            Some(Untrusted::PinnedInPlace) => return Err(AppError::Refused {
+                kind: RefusalKind::Conflict,
+                code: "project_pinned_in_place",
+                message: "a session working in this project's folder itself (or a folder above it) can write its .git; delete that session before starting one with its own worktree".into(),
+            }),
+            Some(Untrusted::NeedsReview) => return Err(AppError::Refused {
+                kind: RefusalKind::Conflict,
+                code: "project_needs_review",
+                message: "a removed session worked in this project's folder itself and could have changed its .git; check .git/config, .git/hooks and .git/info/attributes, then confirm the review".into(),
+            }),
+            None => {}
+        }
+    }
+    let (base_branch, branch_name, worktree_path) =
+        prepare_session_worktree(&repo_path, title, &id).await?;
     let conversation = ConversationManager::new(state.pool())
         .create_owned_conversation(
             LOCAL_CONVERSATION_OWNER_ID,
@@ -765,8 +789,8 @@ pub async fn create_session(
     let now = now_iso();
     sqlx::query(
         "INSERT INTO build_sessions (id, title, repo_id, repo_path, base_branch, branch_name, \
-         conversation_id, mission_id, status, summary, created_at, updated_at) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, '', ?10, ?10)",
+         conversation_id, mission_id, status, summary, created_at, updated_at, worktree_path) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, '', ?10, ?10, ?11)",
     )
     .bind(&id)
     .bind(title)
@@ -778,6 +802,7 @@ pub async fn create_session(
     .bind(&mission_id)
     .bind(initial_status.as_str())
     .bind(&now)
+    .bind(&worktree_path)
     .execute(state.pool().as_ref())
     .await?;
 
@@ -818,6 +843,97 @@ pub async fn get_session(
         "tasks": tasks,
         "teamMessages": team_messages,
     })))
+}
+
+/// The session branch's changes, pull request, checks and reviews, read from git and `gh`.
+pub async fn get_session_git(
+    AxumPath(id): AxumPath<String>,
+    State(state): State<AppState>,
+) -> Result<Json<crate::build_git_status::GitStatus>> {
+    require_build_enabled(&state)?;
+    let session = load_session_row(&state, &id).await?;
+    sync_session_branch(&state, &session).await?;
+    let status = crate::build_git_status::read(
+        session_folder(&session),
+        &session.base_branch,
+        session.branch_name.as_deref(),
+    )
+    .await;
+    Ok(Json(status))
+}
+
+/// Brings a worktree session's branch into the project so git reads there see its commits; best
+/// effort, since the inspector shows whatever the project then holds.
+async fn sync_session_branch(state: &AppState, session: &BuildSession) -> Result<()> {
+    let Some((project, worktree, Some(branch))) = session_worktree(state, &session.id).await?
+    else {
+        return Ok(());
+    };
+    let _ = tokio::task::spawn_blocking(move || {
+        crate::build_worktrees::sync_branch(&project, &worktree, &branch)
+    })
+    .await;
+    Ok(())
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ProjectPathQuery {
+    path: String,
+}
+
+/// The folder the inspector and side panel read for a session: today the project folder. When
+/// sessions get their own work folder, this is the one place that picks it.
+fn session_folder(session: &BuildSession) -> &Path {
+    Path::new(&session.repo_path)
+}
+
+/// The project's files for the side panel's Files and Docs views.
+pub async fn get_session_tree(
+    AxumPath(id): AxumPath<String>,
+    State(state): State<AppState>,
+) -> Result<Json<crate::build_project_files::FileTree>> {
+    require_build_enabled(&state)?;
+    let session = load_session_row(&state, &id).await?;
+    Ok(Json(
+        crate::build_project_files::list_files(session_folder(&session)).await?,
+    ))
+}
+
+/// One file of the project, for the side panel's file viewer.
+pub async fn get_session_file(
+    AxumPath(id): AxumPath<String>,
+    Query(query): Query<ProjectPathQuery>,
+    State(state): State<AppState>,
+) -> Result<Json<crate::build_project_files::FileContent>> {
+    require_build_enabled(&state)?;
+    let session = load_session_row(&state, &id).await?;
+    Ok(Json(
+        crate::build_project_files::read_file(session_folder(&session), &query.path).await?,
+    ))
+}
+
+/// One file's diff on the session branch, for the side panel's diff view.
+pub async fn get_session_diff(
+    AxumPath(id): AxumPath<String>,
+    Query(query): Query<ProjectPathQuery>,
+    State(state): State<AppState>,
+) -> Result<Json<crate::build_project_files::FileDiff>> {
+    require_build_enabled(&state)?;
+    let session = load_session_row(&state, &id).await?;
+    let branch = session
+        .branch_name
+        .as_deref()
+        .ok_or_else(|| AppError::Validation("this session has no branch to compare".into()))?;
+    sync_session_branch(&state, &session).await?;
+    Ok(Json(
+        crate::build_project_files::file_diff(
+            session_folder(&session),
+            &session.base_branch,
+            branch,
+            &query.path,
+        )
+        .await?,
+    ))
 }
 
 pub async fn update_session(
@@ -910,8 +1026,56 @@ pub async fn send_session_message(
     })))
 }
 
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeleteSessionQuery {
+    #[serde(default)]
+    pub force: bool,
+}
+
+/// The session's recorded worktree, checked against its project; `None` when it has none or the
+/// project or folder is gone (nothing left to clean up).
+async fn session_worktree(
+    state: &AppState,
+    session_id: &str,
+) -> Result<
+    Option<(
+        std::path::PathBuf,
+        crate::build_worktrees::SessionWorktree,
+        Option<String>,
+    )>,
+> {
+    let row: Option<(Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT s.worktree_path, r.path, s.branch_name FROM build_sessions s \
+         LEFT JOIN build_repos r ON r.id = s.repo_id WHERE s.id = ?1",
+    )
+    .bind(session_id)
+    .fetch_optional(state.pool().as_ref())
+    .await?;
+    let Some((Some(recorded), Some(project), branch)) = row else {
+        return Ok(None);
+    };
+    let Ok(project) = Path::new(&project).canonicalize() else {
+        return Ok(None);
+    };
+    // A turn that may write, or once could write, the project's own `.git` could have set up git
+    // config that runs a command when the server syncs or compares; until the operator reviews the
+    // project, the server leaves such a working copy alone.
+    if rushdino_agent::mission_folders::untrusted(state.pool().as_ref(), &project)
+        .await?
+        .is_some()
+    {
+        return Ok(None);
+    }
+    match crate::build_worktrees::locate(&project, Path::new(&recorded)) {
+        Ok(worktree) => Ok(Some((project, worktree, branch))),
+        Err(_) => Ok(None),
+    }
+}
+
 pub async fn delete_session(
     AxumPath(id): AxumPath<String>,
+    Query(query): Query<DeleteSessionQuery>,
     State(state): State<AppState>,
 ) -> Result<Json<Value>> {
     require_build_enabled(&state)?;
@@ -920,17 +1084,128 @@ pub async fn delete_session(
             .bind(&id)
             .fetch_optional(state.pool().as_ref())
             .await?;
-    if let Some(mission) = mission {
-        rushdino_agent::mission_folders::retire(state.pool().as_ref(), &mission).await?;
+    let Some(mission) = mission else {
+        return Err(AppError::NotFound(format!("unknown build session: {id}")));
+    };
+    let worktree = session_worktree(&state, &id).await?;
+    if let (Some((project, worktree, branch)), false) = (worktree.as_ref(), query.force) {
+        let (project, worktree, branch) = (
+            project.clone(),
+            worktree.clone(),
+            branch.clone().unwrap_or_default(),
+        );
+        let dirty = tokio::task::spawn_blocking(move || {
+            crate::build_worktrees::has_uncommitted_changes(&project, &worktree, &branch)
+        })
+        .await
+        .map_err(|error| AppError::Agent(format!("worktree check failed: {error}")))??;
+        if dirty {
+            return Err(AppError::Refused {
+                kind: RefusalKind::Conflict,
+                code: "worktree_has_changes",
+                message: "this session's worktree has uncommitted changes; commit them or delete with force".into(),
+            });
+        }
     }
-    let res = sqlx::query("DELETE FROM build_sessions WHERE id = ?1")
+    rushdino_agent::mission_folders::retire_and_stop(
+        state.pool().as_ref(),
+        state.runtime.background_processes(),
+        &mission,
+    )
+    .await?;
+    if let Some((project, worktree, branch)) = worktree {
+        tokio::task::spawn_blocking(move || {
+            // Best effort: the branch reaches the project before its working copy goes.
+            if let Some(branch) = branch.as_deref() {
+                let _ = crate::build_worktrees::sync_branch(&project, &worktree, branch);
+            }
+            crate::build_worktrees::remove(&worktree)
+        })
+        .await
+        .map_err(|error| AppError::Agent(format!("worktree removal failed: {error}")))??;
+    }
+    sqlx::query("DELETE FROM build_sessions WHERE id = ?1")
         .bind(&id)
         .execute(state.pool().as_ref())
         .await?;
-    if res.rows_affected() == 0 {
-        return Err(AppError::NotFound(format!("unknown build session: {id}")));
-    }
     Ok(Json(json!({ "deleted": true, "id": id })))
+}
+
+/// Bytes a session's worktree takes on disk, measured now.
+pub async fn session_disk(
+    AxumPath(id): AxumPath<String>,
+    State(state): State<AppState>,
+) -> Result<Json<Value>> {
+    require_build_enabled(&state)?;
+    load_session_row(&state, &id).await?;
+    let worktree = session_worktree(&state, &id)
+        .await?
+        .map(|(_, wt, _)| wt.path);
+    let bytes = match worktree.clone() {
+        Some(path) => measure(vec![path]).await?,
+        None => 0,
+    };
+    Ok(Json(json!({
+        "sessionId": id,
+        "worktreePath": worktree.map(|path| path.to_string_lossy().into_owned()),
+        "bytes": bytes,
+    })))
+}
+
+/// The operator confirms they checked the project's `.git` after a session that worked in the
+/// folder itself was removed, so worktree sessions may start there again.
+pub async fn review_repo(
+    AxumPath(id): AxumPath<String>,
+    State(state): State<AppState>,
+) -> Result<Json<Value>> {
+    require_build_enabled(&state)?;
+    let repo = load_repo_by_id(state.pool().as_ref(), &id).await?;
+    let folder = Path::new(&repo.path);
+    if folder.canonicalize().ok().as_deref() != Some(folder) {
+        return Err(AppError::Validation(format!(
+            "project folder `{}` is missing or now leads elsewhere",
+            repo.path
+        )));
+    }
+    rushdino_agent::mission_folders::mark_reviewed(state.pool().as_ref(), folder).await?;
+    Ok(Json(json!({ "reviewed": true, "id": id })))
+}
+
+/// Bytes all of a project's session worktrees take on disk, measured now.
+pub async fn repo_disk(
+    AxumPath(id): AxumPath<String>,
+    State(state): State<AppState>,
+) -> Result<Json<Value>> {
+    require_build_enabled(&state)?;
+    load_repo_by_id(state.pool().as_ref(), &id).await?;
+    let sessions: Vec<String> = sqlx::query_scalar(
+        "SELECT id FROM build_sessions WHERE repo_id = ?1 AND worktree_path IS NOT NULL",
+    )
+    .bind(&id)
+    .fetch_all(state.pool().as_ref())
+    .await?;
+    let mut paths = Vec::new();
+    for session in &sessions {
+        if let Some((_, worktree, _)) = session_worktree(&state, session).await? {
+            paths.push(worktree.path);
+        }
+    }
+    let worktrees = paths.len();
+    let bytes = measure(paths).await?;
+    Ok(Json(
+        json!({ "repoId": id, "worktrees": worktrees, "bytes": bytes }),
+    ))
+}
+
+async fn measure(paths: Vec<std::path::PathBuf>) -> Result<u64> {
+    tokio::task::spawn_blocking(move || {
+        paths
+            .iter()
+            .map(|path| crate::build_worktrees::disk_usage(path))
+            .sum()
+    })
+    .await
+    .map_err(|error| AppError::Agent(format!("disk measure failed: {error}")))
 }
 
 pub async fn bootstrap_team(State(state): State<AppState>) -> Result<Json<Value>> {

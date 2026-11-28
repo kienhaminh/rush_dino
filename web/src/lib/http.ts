@@ -4,6 +4,8 @@ export class ApiError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    /** The server's refusal code, such as `project_needs_review`. */
+    readonly code?: string,
   ) {
     super(message);
   }
@@ -50,8 +52,18 @@ export async function request<T>(
     data = text;
   }
   if (!response.ok)
-    throw new ApiError(rawErrorMessage(data, response.status), response.status);
+    throw new ApiError(
+      rawErrorMessage(data, response.status),
+      response.status,
+      refusalCode(data),
+    );
   return data as T;
+}
+
+function refusalCode(data: unknown): string | undefined {
+  if (!data || typeof data !== "object") return undefined;
+  const code = (data as Record<string, unknown>).code;
+  return typeof code === "string" ? code : undefined;
 }
 
 function rawErrorMessage(data: unknown, status: number): string {

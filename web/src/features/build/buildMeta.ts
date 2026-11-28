@@ -1,6 +1,7 @@
 import type { StatusDotStatus } from "@/components/ui/status-dot";
 import type { Agent } from "@/features/agents/api";
-import type { BuildSessionStatus } from "./api";
+import type { BotTask } from "@/features/board/api";
+import type { BuildAgentMessage, BuildSessionStatus } from "./api";
 
 export function statusLabel(status: BuildSessionStatus): string {
   switch (status) {
@@ -99,4 +100,54 @@ export function botName(
   if (id === "main") return "Dino";
   if (id === "operator" || id === "user") return "You";
   return agents.get(id)?.name ?? id;
+}
+
+/** "1m 04s" / "41s" between two timestamps; nothing when either is missing. */
+export function durationText(
+  start?: string | null,
+  end?: string | null,
+): string | null {
+  if (!start || !end) return null;
+  const ms = Date.parse(end) - Date.parse(start);
+  if (!Number.isFinite(ms) || ms < 0) return null;
+  const total = Math.round(ms / 1000);
+  const minutes = Math.floor(total / 60);
+  const seconds = total % 60;
+  return minutes
+    ? `${minutes}m ${String(seconds).padStart(2, "0")}s`
+    : `${seconds}s`;
+}
+
+/** The bots that took part: task assignees and both ends of every team message, not the operator. */
+export function sessionBotCount(
+  tasks: BotTask[],
+  teamMessages: BuildAgentMessage[],
+): number {
+  const ids = new Set<string>();
+  for (const task of tasks) if (task.assignedAgent) ids.add(task.assignedAgent);
+  for (const message of teamMessages) {
+    ids.add(message.from_agent);
+    ids.add(message.to_agent);
+  }
+  ids.delete("operator");
+  ids.delete("user");
+  return ids.size;
+}
+
+/** What the operator typed: a Build prompt without the session header the server adds for Main. */
+export function operatorText(content: string): string {
+  return content.replace(/^\[Build Session: [^\]\n]*\]\n\n/, "");
+}
+
+/** Bytes on disk as a short size: `512 B`, `3.4 MB`, `12 GB`. */
+export function diskSize(bytes: number): string {
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let value = Math.max(0, bytes);
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  const digits = unit === 0 || value >= 10 ? 0 : 1;
+  return `${value.toFixed(digits)} ${units[unit]}`;
 }

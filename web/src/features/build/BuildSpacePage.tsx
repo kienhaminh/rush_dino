@@ -2,9 +2,11 @@ import {
   useEffect,
   useMemo,
   useState,
+  type CSSProperties,
   type KeyboardEvent,
   type ReactNode,
 } from "react";
+import { cn } from "cn";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FolderGit2, GitBranch, Users, Wrench } from "lucide-react";
 import { Link, useNavigate, useParams } from "react-router-dom";
@@ -24,6 +26,7 @@ import type { InputRequest } from "@/features/chat/api";
 import { watchConversationChanges } from "@/features/chat/conversationEvents";
 import { spaceKeys, spacesApi, type SpaceView } from "@/features/spaces/api";
 import { useIsMobile } from "@/hooks/use-mobile";
+import { ApiError } from "@/lib/http";
 import {
   buildApi,
   buildKeys,
@@ -34,12 +37,15 @@ import {
   type UpdateBuildRepoInput,
 } from "./api";
 import { BuildInspector } from "./BuildInspector";
+import { BuildSidePanel, type SidePanelViewer } from "./BuildSidePanel";
+import { useSidePanelLayout } from "./useSidePanelLayout";
 import { BuildMissionFeed, type TimelineEntry } from "./BuildMissionFeed";
 import {
   sessionTitleFromPrompt,
   statusBadgeVariant,
   statusLabel,
 } from "./buildMeta";
+import { ProjectReviewNotice } from "./ProjectReviewNotice";
 import { ProjectSettingsPanel } from "./ProjectSettingsPanel";
 import { ProjectSidebar } from "./ProjectSidebar";
 
@@ -203,6 +209,11 @@ function BuildWorkspace({
   const compact = useIsMobile(1024);
   const [sessionsOpen, setSessionsOpen] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
+  const sidePanel = useSidePanelLayout();
+  const [viewer, setViewer] = useState<{
+    sessionId?: string;
+    view: SidePanelViewer;
+  } | null>(null);
 
   const [selectedProjectId, setSelectedProjectId] = useState<string | "all">(
     "all",
@@ -479,11 +490,29 @@ function BuildWorkspace({
     }
   };
 
+  // A project a removed in-place session could write waits for the operator's review.
+  const reviewPending =
+    createSessionMutation.error instanceof ApiError &&
+    createSessionMutation.error.code === "project_needs_review"
+      ? createSessionMutation.variables
+      : undefined;
+  const reviewProject = reviewPending
+    ? repos.find((repo) => repo.id === reviewPending.repoId)
+    : undefined;
+  const reviewMutation = useMutation({
+    mutationFn: async (payload: CreateBuildSessionInput) => {
+      if (payload.repoId) await buildApi.reviewRepo(payload.repoId);
+      return payload;
+    },
+    onSuccess: (payload) => createSessionMutation.mutate(payload),
+  });
+
   const combinedError =
     sessionsQuery.error ||
     reposQuery.error ||
     sessionDetailQuery.error ||
-    createSessionMutation.error ||
+    (reviewPending ? null : createSessionMutation.error) ||
+    reviewMutation.error ||
     sendMessageMutation.error ||
     addRepoMutation.error ||
     updateRepoMutation.error ||
@@ -508,10 +537,22 @@ function BuildWorkspace({
     />
   );
 
+  const openViewer = (view: SidePanelViewer | null) => {
+    setViewer(view ? { sessionId: activeSession?.id, view } : null);
+    if (view) {
+      if (compact) setInspectorOpen(true);
+      else sidePanel.setOpen(true);
+    }
+  };
+  const activeViewer =
+    viewer && viewer.sessionId === activeSession?.id ? viewer.view : null;
+
   const inspector = (
     <BuildInspector
+      onOpenDiff={(path) => openViewer({ kind: "diff", path })}
       session={activeSession}
       tasks={sessionDetailQuery.data?.tasks ?? []}
+      teamMessages={sessionDetailQuery.data?.teamMessages ?? []}
       agentsById={agentsById}
     >
       <ProjectSettingsPanel
@@ -527,8 +568,27 @@ function BuildWorkspace({
     </BuildInspector>
   );
 
+  const panel = (desktop: boolean) => (
+    <BuildSidePanel
+      sessionId={activeSession?.id}
+      overview={inspector}
+      viewer={activeViewer}
+      onViewer={openViewer}
+      onClose={desktop ? () => sidePanel.setOpen(false) : undefined}
+      onResizeStart={desktop ? sidePanel.onResizeStart : undefined}
+    />
+  );
+
   return (
-    <div className="grid h-full min-h-0 grid-cols-1 lg:grid-cols-[17rem_minmax(0,1fr)_20rem]">
+    <div
+      className={cn(
+        "grid h-full min-h-0 grid-cols-1",
+        sidePanel.open
+          ? "lg:grid-cols-[17rem_minmax(0,1fr)_min(var(--side-panel-width),max(280px,calc(100%-41rem)))]"
+          : "lg:grid-cols-[17rem_minmax(0,1fr)]",
+      )}
+      style={{ "--side-panel-width": `${sidePanel.width}px` } as CSSProperties}
+    >
       {compact ? (
         <>
           <Sheet open={sessionsOpen} onOpenChange={setSessionsOpen}>
@@ -548,14 +608,15 @@ function BuildWorkspace({
           <Sheet open={inspectorOpen} onOpenChange={setInspectorOpen}>
             <SheetContent side="right" showCloseButton={false} size="sm">
               <SheetHeading
-                title="Session Inspector"
+                title="Side panel"
                 onClose={() => setInspectorOpen(false)}
               />
-              <ScrollArea className="min-h-0 flex-1">
-                <aside aria-label="Project and Session Inspector">
-                  {inspector}
-                </aside>
-              </ScrollArea>
+              <aside
+                aria-label="Side panel"
+                className="flex min-h-0 flex-1 flex-col"
+              >
+                {panel(false)}
+              </aside>
             </SheetContent>
           </Sheet>
         </>
@@ -630,13 +691,15 @@ function BuildWorkspace({
               ) : null}
             </p>
           </div>
-          {compact ? (
+          {compact || !sidePanel.open ? (
             <Button
               type="button"
               variant="ghost"
               size="icon"
-              aria-label="Show session inspector"
-              onClick={() => setInspectorOpen(true)}
+              aria-label="Show side panel"
+              onClick={() =>
+                compact ? setInspectorOpen(true) : sidePanel.setOpen(true)
+              }
             >
               <QuietIcon name="panelR" />
             </Button>
@@ -646,6 +709,15 @@ function BuildWorkspace({
         <ScrollArea className="min-h-0 flex-1">
           <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-4 pt-2 pb-6">
             <ErrorNotice error={combinedError} />
+            {reviewPending ? (
+              <ProjectReviewNotice
+                projectName={reviewProject?.name ?? "this project"}
+                confirming={
+                  reviewMutation.isPending || createSessionMutation.isPending
+                }
+                onConfirm={() => reviewMutation.mutate(reviewPending)}
+              />
+            ) : null}
             {!activeSession ? (
               <EmptyState
                 title="Start a Build Session"
@@ -721,14 +793,13 @@ function BuildWorkspace({
         </div>
       </section>
 
-      {compact ? null : (
-        <div className="flex min-h-0 flex-col border-l border-hair">
-          <ScrollArea className="min-h-0 flex-1">
-            <aside aria-label="Project and Session Inspector">
-              {inspector}
-            </aside>
-          </ScrollArea>
-        </div>
+      {compact || !sidePanel.open ? null : (
+        <aside
+          aria-label="Side panel"
+          className="flex min-h-0 flex-col border-l border-hair"
+        >
+          {panel(true)}
+        </aside>
       )}
     </div>
   );

@@ -1,9 +1,16 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { CalendarDays, FileText, MessageSquareQuote, Moon } from "lucide-react";
+import {
+  ArrowDownUp,
+  CalendarDays,
+  FileText,
+  MessageSquareQuote,
+  Moon,
+} from "lucide-react";
 import { AsyncContent, EmptyState } from "@/components/AsyncContent";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Toggle } from "@/components/ui/toggle";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import {
   brainKeys,
@@ -26,12 +33,16 @@ import {
   kindLabel,
   matchesQuery,
   recordHistory,
+  recordLearnedBy,
   shortName,
+  showsNotes,
+  sortRecords,
   statusLabel,
   tierLabel,
   verdictLabel,
   type ActorFilter,
   type KindFilter,
+  type RecordOrder,
   type StatusFilter,
 } from "./brain-model";
 import {
@@ -65,6 +76,7 @@ export function MemoryTab({ query }: { query: string }) {
   const [kind, setKind] = useState<KindFilter>("all");
   const [status, setStatus] = useState<StatusFilter>("live");
   const [actor, setActor] = useState<ActorFilter>("all");
+  const [order, setOrder] = useState<RecordOrder>("recent");
   const [feedOpen, setFeedOpen] = useState(false);
   const [picked, setPicked] = useState<Picked>(null);
 
@@ -75,12 +87,20 @@ export function MemoryTab({ query }: { query: string }) {
     ...(notes.data?.dailyFiles ?? []),
   ];
   const counts = countKinds(allRecords, status);
-  const shown =
-    kind === "notes" ? [] : filterRecords(allRecords, { kind, status, query });
-  const shownNotes =
-    status === "live" && (kind === "all" || kind === "notes")
-      ? files.filter((file) => matchesQuery(query, file.name, file.content))
-      : [];
+  const shown = sortRecords(
+    filterRecords(allRecords, {
+      kind,
+      status,
+      query,
+      actor,
+      changes: allChanges,
+    }),
+    order,
+  );
+  const showNotes = showsNotes(kind, status, actor);
+  const shownNotes = showNotes
+    ? files.filter((file) => matchesQuery(query, file.name, file.content))
+    : [];
   const feed = filterChanges(allChanges, {
     kinds: kind === "memory" || kind === "guidance" ? [kind] : undefined,
     actor,
@@ -96,14 +116,14 @@ export function MemoryTab({ query }: { query: string }) {
     picked && "note" in picked
       ? files.find((file) => file.name === picked.note)
       : undefined;
-  const groups: { kind: "memory" | "guidance"; items: DerivedRecord[] }[] = (
-    ["memory", "guidance"] as const
-  )
-    .map((value) => ({
-      kind: value,
-      items: shown.filter((item) => item.kind === value),
-    }))
-    .filter((group) => group.items.length > 0);
+  const groups = (
+    order === "used" && kind === "all"
+      ? [{ kind: null, items: shown }]
+      : (["memory", "guidance"] as const).map((value) => ({
+          kind: value,
+          items: shown.filter((item) => item.kind === value),
+        }))
+  ).filter((group) => group.items.length > 0);
 
   return (
     <AsyncContent
@@ -127,6 +147,7 @@ export function MemoryTab({ query }: { query: string }) {
       >
         <div className="brain-filters">
           <ToggleGroup
+            className="flex-wrap"
             size="sm"
             value={[kind]}
             aria-label="Kind"
@@ -155,21 +176,50 @@ export function MemoryTab({ query }: { query: string }) {
               Notes <span className="brain-count">{files.length}</span>
             </ToggleGroupItem>
           </ToggleGroup>
-          <span className="brain-filters-end">
-            <ToggleGroup
-              variant="segmented"
+          {actors.length > 0 ? (
+            <div className="brain-by" role="group" aria-label="Learned by">
+              <span className="brain-note">Learned by</span>
+              {actors.map((value) => {
+                const name = actorLabel(value);
+                return (
+                  <button
+                    key={value}
+                    type="button"
+                    className="brain-actor"
+                    aria-pressed={actor === value}
+                    aria-label={name}
+                    title={name}
+                    onClick={() => setActor(actor === value ? "all" : value)}
+                  >
+                    <BrainAvatar name={name} />
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
+          <div className="brain-filters-end brain-filter-actions">
+            <Toggle
+              type="button"
               size="sm"
-              value={[status]}
-              aria-label="Status"
-              onValueChange={(values) => {
-                const next = values[0] as StatusFilter | undefined;
-                if (next) setStatus(next);
-              }}
+              pressed={order === "used"}
+              onPressedChange={(pressed) =>
+                setOrder(pressed ? "used" : "recent")
+              }
             >
-              <ToggleGroupItem value="live">In use</ToggleGroupItem>
-              <ToggleGroupItem value="retired">Retired</ToggleGroupItem>
-            </ToggleGroup>
-          </span>
+              <ArrowDownUp aria-hidden="true" data-icon="inline-start" />
+              Most used
+            </Toggle>
+            <button
+              type="button"
+              className="brain-retired"
+              aria-pressed={status === "retired"}
+              onClick={() =>
+                setStatus(status === "retired" ? "live" : "retired")
+              }
+            >
+              Retired
+            </button>
+          </div>
         </div>
 
         {kind === "notes" ? null : (
@@ -189,33 +239,11 @@ export function MemoryTab({ query }: { query: string }) {
                     aria-expanded={feedOpen}
                     onClick={() => setFeedOpen((open) => !open)}
                   >
-                    {feedOpen ? "Show fewer" : `View all ${feed.length}`}
+                    {feedOpen ? "Show fewer" : "View all"}
                   </Button>
                 ) : null
               }
             />
-            {actors.length > 1 ? (
-              <div className="brain-by">
-                <span className="brain-note">Learned by</span>
-                <ToggleGroup
-                  size="sm"
-                  value={[actor]}
-                  aria-label="Learned by"
-                  onValueChange={(values) => {
-                    const next = values[0] as ActorFilter | undefined;
-                    if (next) setActor(next);
-                  }}
-                >
-                  <ToggleGroupItem value="all">Anyone</ToggleGroupItem>
-                  {actors.map((value) => (
-                    <ToggleGroupItem key={value} value={value}>
-                      <BrainAvatar name={actorLabel(value)} />
-                      {actorLabel(value)}
-                    </ToggleGroupItem>
-                  ))}
-                </ToggleGroup>
-              </div>
-            ) : null}
             {changes.error ? (
               <BrainEmptyNote>Unable to load recent changes.</BrainEmptyNote>
             ) : changes.isPending ? (
@@ -241,28 +269,31 @@ export function MemoryTab({ query }: { query: string }) {
         )}
 
         <div className="brain-list">
-          {groups.length > 0 ? (
+          {groups.length > 0 || shownNotes.length > 0 ? (
             <div className="brain-cols" aria-hidden="true">
               <span />
               <span>{status === "live" ? "Memory" : "Retired"}</span>
               <span>Learned from</span>
-              <span>Kept as</span>
+              <span>Learned by</span>
               <span className="brain-cols-end">Used</span>
             </div>
           ) : null}
           {groups.map((group) => (
             <section key={group.kind} className="brain-group">
-              <BrainHeading
-                level={3}
-                title={kindLabel(group.kind)}
-                count={group.items.length}
-                marker={group.kind}
-              />
+              {group.kind ? (
+                <BrainHeading
+                  level={3}
+                  title={kindLabel(group.kind)}
+                  count={group.items.length}
+                  marker={group.kind}
+                />
+              ) : null}
               <ul className="brain-rows">
                 {group.items.map((item) => (
                   <li key={item.id}>
                     <RecordRow
                       record={item}
+                      learner={actorLabel(recordLearnedBy(item.id, allChanges))}
                       selected={record?.id === item.id}
                       onSelect={() => setPicked({ record: item.id })}
                     />
@@ -293,17 +324,16 @@ export function MemoryTab({ query }: { query: string }) {
               </ul>
             </section>
           ) : null}
-          {notes.error &&
-          status === "live" &&
-          kind !== "memory" &&
-          kind !== "guidance" ? (
+          {notes.error && showNotes ? (
             <BrainEmptyNote>
               Unable to load MEMORY.md and daily notes.
             </BrainEmptyNote>
           ) : null}
           {groups.length === 0 && shownNotes.length === 0 ? (
-            query ? (
-              <BrainEmptyNote>No memories match “{query}”.</BrainEmptyNote>
+            query || actor !== "all" ? (
+              <BrainEmptyNote>
+                {query ? `No memories match “${query}”.` : "No memories match."}
+              </BrainEmptyNote>
             ) : status === "retired" ? (
               <BrainEmptyNote>Nothing has been retired.</BrainEmptyNote>
             ) : (
@@ -326,10 +356,12 @@ function sourceCount(record: DerivedRecord) {
 
 function RecordRow({
   record,
+  learner,
   selected,
   onSelect,
 }: {
   record: DerivedRecord;
+  learner: string;
   selected: boolean;
   onSelect: () => void;
 }) {
@@ -353,7 +385,10 @@ function RecordRow({
         <MessageSquareQuote aria-hidden="true" />
         <span>{sourceCount(record)}</span>
       </span>
-      <span className="brain-row-meta">{tierLabel(record.tier)}</span>
+      <span className="brain-row-meta brain-row-learner">
+        <BrainAvatar name={learner} />
+        <span>{learner}</span>
+      </span>
       <span className="brain-row-use">
         {uses === undefined ? (
           <span className="brain-note">—</span>
@@ -396,9 +431,7 @@ function NoteRow({
         )}
         <span>{core ? "Core memory" : "Daily note"}</span>
       </span>
-      <span className="brain-row-meta">
-        {file.lineCount} {file.lineCount === 1 ? "line" : "lines"}
-      </span>
+      <span className="brain-row-meta brain-row-learner" />
       <span className="brain-row-use">
         {file.updatedAt ? formatDay(file.updatedAt) : ""}
       </span>

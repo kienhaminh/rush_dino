@@ -123,3 +123,141 @@ async fn project_messages_start_main_with_the_session_context() {
         "Main's provider request should contain the Build Session header and operator message"
     );
 }
+
+#[tokio::test]
+async fn the_inspector_reads_the_session_branch_changes_from_git() {
+    let home = tempfile::tempdir().unwrap();
+    let repo_dir = tempfile::tempdir().unwrap();
+    let repo = repo_dir.path();
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .args([
+                "-c",
+                "user.email=a@b",
+                "-c",
+                "user.name=x",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .arg("-C")
+            .arg(repo)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    git(&["init", "--quiet", "--initial-branch=dev"]);
+    std::fs::write(repo.join("a.txt"), "one\ntwo\n").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "--quiet", "-m", "init"]);
+
+    let mock = mock_provider::Mock::new("ok".to_owned());
+    let (api, _state) = mock_provider::setup_with_state(home.path(), mock).await;
+    let (status, _) = api
+        .call(
+            Method::POST,
+            "/api/spaces/install",
+            Some(json!({ "source": "builtin:build" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, project) = api
+        .call(
+            Method::POST,
+            "/api/spaces/build/repos",
+            Some(json!({ "path": repo })),
+        )
+        .await;
+    let (status, session) = api
+        .call(
+            Method::POST,
+            "/api/spaces/build/sessions",
+            Some(json!({ "title": "Edit a", "repoId": project["id"] })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{session}");
+    assert_eq!(session["baseBranch"], "dev");
+    assert!(session["branchName"]
+        .as_str()
+        .unwrap()
+        .starts_with("build/edit-a-"));
+
+    // Only commits on the branch count, made in the session's own working copy; an uncommitted
+    // edit does not.
+    let worktree = std::path::PathBuf::from(session["worktreePath"].as_str().unwrap());
+    std::fs::write(worktree.join("a.txt"), "one\n2\nthree\n").unwrap();
+    let in_worktree = std::process::Command::new("git")
+        .args([
+            "-c",
+            "user.email=a@b",
+            "-c",
+            "user.name=a",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .arg("-C")
+        .arg(&worktree)
+        .args(["commit", "--quiet", "-am", "edit"])
+        .output()
+        .unwrap();
+    assert!(
+        in_worktree.status.success(),
+        "{}",
+        String::from_utf8_lossy(&in_worktree.stderr)
+    );
+    std::fs::write(worktree.join("draft.txt"), "wip").unwrap();
+    std::fs::write(repo.join("draft.txt"), "wip").unwrap();
+
+    let id = session["id"].as_str().unwrap();
+    let status = api
+        .get(&format!("/api/spaces/build/sessions/{id}/git"))
+        .await;
+    assert_eq!(status["changes"]["state"], "ready", "{status}");
+    assert_eq!(status["changes"]["totalFiles"], 1);
+    assert_eq!(
+        status["changes"]["files"][0],
+        json!({ "path": "a.txt", "added": 2, "deleted": 1 })
+    );
+    // No `origin`, so there is no pull request to look up.
+    assert_eq!(
+        status["pullRequest"],
+        json!({ "state": "unavailable", "reason": "no_github_remote" })
+    );
+
+    // The side panel lists files with `.gitignore` honoured, reads one and shows its diff.
+    std::fs::write(repo.join(".gitignore"), "build/\n").unwrap();
+    std::fs::create_dir_all(repo.join("build")).unwrap();
+    std::fs::write(repo.join("build/out.js"), "x").unwrap();
+    let tree = api
+        .get(&format!("/api/spaces/build/sessions/{id}/tree"))
+        .await;
+    assert_eq!(tree["source"], "git", "{tree}");
+    assert_eq!(tree["files"], json!([".gitignore", "a.txt", "draft.txt"]));
+    let file = api
+        .get(&format!("/api/spaces/build/sessions/{id}/file?path=a.txt"))
+        .await;
+    // The file view still reads the project's own checkout; the side panel moves to the
+    // session's working copy separately.
+    assert_eq!(file["content"], "one\ntwo\n");
+    let diff = api
+        .get(&format!("/api/spaces/build/sessions/{id}/diff?path=a.txt"))
+        .await;
+    assert!(
+        diff["patch"].as_str().unwrap().contains("-two\n+2\n+three"),
+        "{diff}"
+    );
+    for refused in ["../escape", ".git/config", "%2Fetc%2Fpasswd"] {
+        let (status, body) = api
+            .call(
+                Method::GET,
+                &format!("/api/spaces/build/sessions/{id}/file?path={refused}"),
+                None,
+            )
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}: {body}");
+    }
+}

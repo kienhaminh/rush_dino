@@ -40,6 +40,8 @@ export interface BuildSession {
   repoPath: string;
   baseBranch: string;
   branchName?: string | null;
+  /** The session's own git worktree inside its project; absent when it works in place. */
+  worktreePath?: string | null;
   conversationId: string;
   missionId: string;
   status: BuildSessionStatus;
@@ -49,6 +51,12 @@ export interface BuildSession {
   activeRunState?: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface BuildSessionDisk {
+  sessionId: string;
+  worktreePath?: string | null;
+  bytes: number;
 }
 
 export interface BuildAgentMessage {
@@ -69,6 +77,95 @@ export interface BuildSessionDetail {
   project?: BuildRepo | null;
   tasks: BotTask[];
   teamMessages: BuildAgentMessage[];
+}
+
+/** Why the inspector has no changes or pull request to show. */
+export type BuildGitUnavailableReason =
+  | "no_branch"
+  | "invalid_branch"
+  | "no_folder"
+  | "git_missing"
+  | "git_failed"
+  | "no_github_remote"
+  | "gh_missing"
+  | "gh_signed_out"
+  | "gh_failed";
+
+export interface BuildFileChange {
+  path: string;
+  /** `null` for a binary file. */
+  added: number | null;
+  deleted: number | null;
+}
+
+export type BuildChangesStatus =
+  | { state: "unavailable"; reason: BuildGitUnavailableReason }
+  | { state: "ready"; files: BuildFileChange[]; totalFiles: number };
+
+export type BuildCheckResult =
+  "passed" | "failed" | "pending" | "skipped" | "neutral" | "cancelled";
+
+export interface BuildCheck {
+  name: string;
+  workflow?: string | null;
+  result: BuildCheckResult;
+  url?: string | null;
+  startedAt?: string | null;
+  completedAt?: string | null;
+}
+
+export interface BuildReview {
+  author: string;
+  state: "approved" | "changes_requested" | "commented" | "dismissed" | string;
+  submittedAt?: string | null;
+}
+
+export interface BuildPullRequest {
+  number: number;
+  title: string;
+  url?: string | null;
+  state: "open" | "closed" | "merged" | string;
+  isDraft: boolean;
+  mergeable: "mergeable" | "conflicting" | "unknown" | string;
+  mergeState: string;
+  headBranch: string;
+  baseBranch: string;
+  checks: BuildCheck[];
+  reviews: BuildReview[];
+}
+
+export type BuildPullRequestStatus =
+  | { state: "unavailable"; reason: BuildGitUnavailableReason }
+  | { state: "none" }
+  | { state: "found"; pr: BuildPullRequest };
+
+/** The session branch as git and `gh` see it (`GET /api/spaces/build/sessions/:id/git`). */
+export interface BuildGitStatus {
+  changes: BuildChangesStatus;
+  pullRequest: BuildPullRequestStatus;
+}
+
+/** The project's files (`GET /api/spaces/build/sessions/:id/tree`). */
+export interface BuildFileTree {
+  /** `/`-separated paths relative to the project folder, sorted. */
+  files: string[];
+  truncated: boolean;
+  /** `git` when `.gitignore` was honoured, `folder` when the folder was walked. */
+  source: "git" | "folder";
+}
+
+export interface BuildFileContent {
+  path: string;
+  size: number;
+  binary: boolean;
+  truncated: boolean;
+  content: string | null;
+}
+
+export interface BuildFileDiff {
+  path: string;
+  patch: string;
+  truncated: boolean;
 }
 
 /** A local folder (`path`), or a GitHub repository (`url`) cloned into `cloneInto`. */
@@ -144,6 +241,13 @@ export const buildKeys = {
   sessions: (filters?: { status?: string; repoId?: string }) =>
     ["spaces", "build", "sessions", filters ?? {}] as const,
   session: (id: string) => ["spaces", "build", "session", id] as const,
+  /** Not under `session(id)`, so a chat refetch does not rerun `git` and `gh`. */
+  sessionGit: (id: string) => ["spaces", "build", "git", id] as const,
+  tree: (id: string) => ["spaces", "build", "tree", id] as const,
+  file: (id: string, path: string) =>
+    ["spaces", "build", "file", id, path] as const,
+  diff: (id: string, path: string) =>
+    ["spaces", "build", "diff", id, path] as const,
   conversation: (conversationId: string) =>
     ["conversations", conversationId, "updates"] as const,
 };
@@ -207,6 +311,24 @@ export const buildApi = {
     return request(`/api/spaces/build/sessions/${segment(id)}`);
   },
 
+  getSessionGit(id: string): Promise<BuildGitStatus> {
+    return request(`/api/spaces/build/sessions/${segment(id)}/git`);
+  },
+
+  getTree(id: string): Promise<BuildFileTree> {
+    return request(`/api/spaces/build/sessions/${segment(id)}/tree`);
+  },
+
+  getFile(id: string, path: string): Promise<BuildFileContent> {
+    const query = new URLSearchParams({ path });
+    return request(`/api/spaces/build/sessions/${segment(id)}/file?${query}`);
+  },
+
+  getDiff(id: string, path: string): Promise<BuildFileDiff> {
+    const query = new URLSearchParams({ path });
+    return request(`/api/spaces/build/sessions/${segment(id)}/diff?${query}`);
+  },
+
   updateSession(
     id: string,
     input: UpdateBuildSessionInput,
@@ -225,6 +347,17 @@ export const buildApi = {
       method: "POST",
       body: input,
     });
+  },
+
+  /** Confirms the operator checked the project's `.git` after a session worked in it directly. */
+  reviewRepo(id: string): Promise<{ reviewed: boolean; id: string }> {
+    return request(`/api/spaces/build/repos/${segment(id)}/reviewed`, {
+      method: "POST",
+    });
+  },
+
+  sessionDisk(id: string): Promise<BuildSessionDisk> {
+    return request(`/api/spaces/build/sessions/${segment(id)}/disk`);
   },
 
   deleteSession(id: string): Promise<{ deleted: boolean; id: string }> {

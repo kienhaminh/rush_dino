@@ -418,6 +418,12 @@ api_routes! {
         PATCH routes::build_space::update_repo => "Rename a Build project",
         DELETE routes::build_space::delete_repo => "Remove a tracked repository from Space Build",
     }
+    "/api/spaces/build/repos/:id/reviewed" {
+        POST routes::build_space::review_repo => "Confirm a Build project's .git was reviewed after an in-place session",
+    }
+    "/api/spaces/build/repos/:id/disk" {
+        GET routes::build_space::repo_disk => Agent "Measure a Build project's session worktrees on disk",
+    }
     "/api/spaces/build/sessions" {
         GET routes::build_space::list_sessions => Agent "List Build Sessions",
         POST routes::build_space::create_session => "Create a Build Session with branch and conversation",
@@ -426,6 +432,21 @@ api_routes! {
         GET routes::build_space::get_session => Agent "Get Build Session detail, tasks, and peer messages",
         PATCH routes::build_space::update_session => Agent "Update Build Session status, title, or summary",
         DELETE routes::build_space::delete_session => "Delete a Build Session",
+    }
+    "/api/spaces/build/sessions/:id/git" {
+        GET routes::build_space::get_session_git => "Read a Build Session branch's changes, pull request, checks and reviews",
+    }
+    "/api/spaces/build/sessions/:id/tree" {
+        GET routes::build_space::get_session_tree => "List a Build Session project's files",
+    }
+    "/api/spaces/build/sessions/:id/file" {
+        GET routes::build_space::get_session_file => "Read one file of a Build Session project",
+    }
+    "/api/spaces/build/sessions/:id/diff" {
+        GET routes::build_space::get_session_diff => "Read one file's diff on a Build Session branch",
+    }
+    "/api/spaces/build/sessions/:id/disk" {
+        GET routes::build_space::session_disk => Agent "Measure a Build Session's worktree on disk",
     }
     "/api/spaces/build/sessions/:id/messages" {
         POST routes::build_space::send_session_message => "Send or steer an operator prompt inside a Build Session",

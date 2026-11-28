@@ -16,6 +16,7 @@ mod bash_sandbox;
 mod basic_harness;
 mod brain;
 mod build_project_fence;
+mod build_session_worktree;
 mod build_space;
 mod bundled_skills;
 mod caller_tokens;

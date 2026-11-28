@@ -56,17 +56,39 @@ pub fn dangerous(command: &str) -> Option<&'static str> {
 
 /// Whether `command` contains an unquoted/double-quoted shell substitution (`$(`, backtick,
 /// `<(`, `>(`) or unclosed quotes (treated conservatively as potentially containing one).
-/// Text inside single quotes `'...'` is literal in POSIX shells and returns `false`.
+///
+/// Literal text is not a substitution: single-quoted text, comments, `$((...))` holding only
+/// arithmetic (names, numbers, `$name`, operators; a name's value can still be evaluated, as in
+/// `(( a ))`, which is not flagged either), and the body of one plain quoted heredoc per line
+/// (`<<'EOF'` or `<<"EOF"` with a name for the delimiter, after a space, with no unquoted bracket earlier).
+/// Anything the scan cannot read safely counts as a substitution: every other heredoc form,
+/// ANSI-C quotes `$'...'`, line continuations and carriage returns.
 pub fn has_shell_substitution(command: &str) -> bool {
-    let mut chars = command.chars().peekable();
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum Quote {
         None,
         Single,
         Double,
     }
+    let chars: Vec<char> = command.chars().collect();
     let mut quote = Quote::None;
-    while let Some(c) = chars.next() {
+    // An unquoted `(`, `[` or `{` anywhere earlier: after one, `<<` is not read as a heredoc and `#`
+    // is not read as a comment, since either could sit inside an expansion or a subscript, which
+    // may run across lines.
+    let mut bracketed = false;
+    // Whether this character starts a word: after an unescaped space, tab, newline or `;&|()`.
+    let mut word_start = true;
+    // The quoted heredoc opened on this line, whose body starts on the next one.
+    let mut pending: Option<String> = None;
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        let next = chars.get(i + 1).copied();
+        if c == '\r' || (c == '\\' && next == Some('\n') && quote != Quote::Single) {
+            return true;
+        }
+        let starts_word = word_start;
+        word_start = false;
         match quote {
             Quote::Single => {
                 if c == '\'' {
@@ -74,27 +96,156 @@ pub fn has_shell_substitution(command: &str) -> bool {
                 }
             }
             Quote::Double => match c {
-                '\\' => {
-                    chars.next();
-                }
+                '\\' => i += 1,
                 '"' => quote = Quote::None,
                 '`' => return true,
-                '$' if chars.peek() == Some(&'(') => return true,
+                '$' if next == Some('(') => match arithmetic_end(&chars, i) {
+                    Some(end) => {
+                        i = end;
+                        continue;
+                    }
+                    None => return true,
+                },
                 _ => {}
             },
             Quote::None => match c {
-                '\\' => {
-                    chars.next();
-                }
+                '\\' => i += 1,
+                '$' if next == Some('\'') => return true,
                 '\'' => quote = Quote::Single,
                 '"' => quote = Quote::Double,
                 '`' => return true,
-                '$' | '<' | '>' if chars.peek() == Some(&'(') => return true,
+                '#' if starts_word && !bracketed => {
+                    while i < chars.len() && chars[i] != '\n' {
+                        i += 1;
+                    }
+                    continue;
+                }
+                '$' if next == Some('(') => match arithmetic_end(&chars, i) {
+                    Some(end) => {
+                        i = end;
+                        continue;
+                    }
+                    None => return true,
+                },
+                '<' | '>' if next == Some('(') => return true,
+                '<' if next == Some('<') && chars.get(i + 2) == Some(&'<') => {
+                    i += 3;
+                    continue;
+                }
+                '<' if next == Some('<') => {
+                    let after_space = i > 0 && matches!(chars[i - 1], ' ' | '\t');
+                    let Some((delimiter, end)) = quoted_heredoc(&chars, i + 2) else {
+                        return true;
+                    };
+                    if !after_space || bracketed || pending.is_some() {
+                        return true;
+                    }
+                    pending = Some(delimiter);
+                    i = end;
+                    continue;
+                }
+                '(' | '[' | '{' => {
+                    // A bracketed word can run across lines, so a heredoc body may not start at
+                    // the next newline.
+                    if pending.is_some() {
+                        return true;
+                    }
+                    bracketed = true;
+                    word_start = c == '(';
+                }
+                ' ' | '\t' | ';' | '&' | '|' | ')' => word_start = true,
+                '\n' => {
+                    word_start = true;
+                    if let Some(delimiter) = pending.take() {
+                        // Skip the literal body up to and including the delimiter line.
+                        i += 1;
+                        loop {
+                            if i >= chars.len() {
+                                return true;
+                            }
+                            let line_end = chars[i..]
+                                .iter()
+                                .position(|&c| c == '\n')
+                                .map_or(chars.len(), |offset| i + offset);
+                            let is_end = chars[i..line_end].iter().copied().eq(delimiter.chars());
+                            i = line_end + 1;
+                            if is_end {
+                                break;
+                            }
+                        }
+                        continue;
+                    }
+                }
                 _ => {}
             },
         }
+        i += 1;
     }
-    quote != Quote::None
+    quote != Quote::None || pending.is_some()
+}
+
+/// The delimiter and the index past it when `<<` is followed by `'NAME'` or `"NAME"` (a shell
+/// name) and then a space, tab, newline or the end; `None` for any other heredoc form.
+fn quoted_heredoc(chars: &[char], start: usize) -> Option<(String, usize)> {
+    let quote = *chars.get(start)?;
+    if quote != '\'' && quote != '"' {
+        return None;
+    }
+    let close = start + 1 + chars[start + 1..].iter().position(|&c| c == quote)?;
+    let word: String = chars[start + 1..close].iter().collect();
+    let mut name = word.chars();
+    let valid = name
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && name.all(|c| c.is_ascii_alphanumeric() || c == '_');
+    let after = chars.get(close + 1).copied();
+    (valid && matches!(after, None | Some(' ' | '\t' | '\n'))).then_some((word, close + 1))
+}
+
+/// The index just past `$((...))` starting at `start` (the `$`) when the parentheses hold only
+/// arithmetic: names, numbers, `$name`, spaces and operators. `None` for anything else, including
+/// nested parentheses, quotes or another `$(`, which the caller treats as a substitution.
+fn arithmetic_end(chars: &[char], start: usize) -> Option<usize> {
+    if chars.get(start + 2) != Some(&'(') {
+        return None;
+    }
+    let mut i = start + 3;
+    while i < chars.len() {
+        match chars[i] {
+            ')' => return (chars.get(i + 1) == Some(&')')).then_some(i + 2),
+            '$' => {
+                if !chars.get(i + 1).is_some_and(|n| {
+                    n.is_ascii_alphanumeric() || *n == '_' || *n == '?' || *n == '#'
+                }) {
+                    return None;
+                }
+            }
+            c if c.is_ascii_alphanumeric()
+                || matches!(
+                    c,
+                    '_' | ' '
+                        | '+'
+                        | '-'
+                        | '*'
+                        | '/'
+                        | '%'
+                        | '<'
+                        | '>'
+                        | '='
+                        | '!'
+                        | '&'
+                        | '|'
+                        | '^'
+                        | '~'
+                        | '?'
+                        | ':'
+                        | ','
+                ) => {}
+            _ => return None,
+        }
+        i += 1;
+    }
+    None
 }
 
 fn has_unquoted_redirection(command: &str) -> bool {
