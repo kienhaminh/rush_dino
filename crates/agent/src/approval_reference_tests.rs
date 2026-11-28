@@ -190,7 +190,7 @@ async fn bounded_window_keeps_whole_newest_messages() {
 async fn nested_execution_cannot_borrow_the_roots_reference_by_its_audit_run_id() {
     use crate::{
         caller::{Caller, Turn},
-        tools::bash::with_tool_execution_context,
+        runtime_context::with_tool_execution_context,
     };
     let dir = tempfile::tempdir().unwrap();
     let pool = rushdino_common::test_db::file_pool(&dir.path().join("db.sqlite"))

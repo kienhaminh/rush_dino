@@ -73,7 +73,7 @@ pub struct EngineDeps {
     pub spans: SpanOpener,
     pub turn_ctx: AgentTurnCtx,
     pub images: Arc<crate::images::ImageGenerator>,
-    pub(crate) process_launcher: Arc<crate::engine_background_processes::ProcessLauncher>,
+    pub(crate) process_launcher: Arc<super::background_processes::ProcessLauncher>,
 }
 
 pub fn build_engine_deps(
@@ -160,7 +160,7 @@ pub fn build_engine_deps(
             .with_image_broker(system_broker.clone())
             .with_usage_store(usage_c.clone()),
     );
-    let process_launcher = Arc::new(crate::engine_background_processes::ProcessLauncher {
+    let process_launcher = Arc::new(super::background_processes::ProcessLauncher {
         processes: background_processes,
         guard: guard.clone(),
         broker: system_broker.clone(),

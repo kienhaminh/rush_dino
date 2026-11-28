@@ -296,7 +296,7 @@ async fn agent_caller_assign_propagates_mission_and_context() {
     persist_teammate(&manager, persist_input("alice", "Alice role")).unwrap();
     persist_teammate(&manager, persist_input("bob", "Bob role")).unwrap();
 
-    let ctx = crate::tools::bash::ToolExecutionContext {
+    let ctx = crate::runtime_context::ToolExecutionContext {
         actor_id: "alice".to_owned(),
         conversation_id: Some("inbox-alice-m1".to_owned()),
         run_id: Some("run-alice".to_owned()),
@@ -310,7 +310,7 @@ async fn agent_caller_assign_propagates_mission_and_context() {
         ..Default::default()
     };
 
-    let assigned = crate::tools::bash::with_tool_execution_context(
+    let assigned = crate::runtime_context::with_tool_execution_context(
         ctx,
         assign_work(
             &manager,

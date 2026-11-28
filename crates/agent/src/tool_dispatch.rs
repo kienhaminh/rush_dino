@@ -232,7 +232,7 @@ pub(crate) async fn dispatch_tool_calls(
                             crate::approval_review::within_call(call.id.clone(), async {
                                 if let Some(guard) = mcp_guard {
                                     let context =
-                                        crate::tools::bash::current_tool_execution_context();
+                                        crate::runtime_context::current_tool_execution_context();
                                     let agent = context
                                         .as_ref()
                                         .map_or("main", |ctx| ctx.actor_id.as_str());

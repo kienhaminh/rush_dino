@@ -191,7 +191,8 @@ async fn in_flight_shell_without_receipt_is_unknown_and_not_rerun() {
 }
 
 async fn shell_side_effect_survives_restart(stale_request: bool) {
-    use crate::tools::bash::{with_tool_execution_context, ShellExecTool, ToolExecutionContext};
+    use crate::runtime_context::{with_tool_execution_context, ToolExecutionContext};
+    use crate::tools::bash::ShellExecTool;
     use std::time::Duration;
 
     let home = tempfile::tempdir().unwrap();

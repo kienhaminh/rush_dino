@@ -9,12 +9,23 @@ use uuid::Uuid;
 use crate::{
     agent_manager::AgentManager,
     conversation::ConversationManager,
-    engine_deps::build_engine_deps,
     memory::MemoryManager,
     runtime::AgentRuntime,
     tool_registry::{SessionToolContext, ToolRegistry},
     usage_metrics_store::UsageMetricsStore,
 };
+
+mod agent_tools;
+mod agents;
+pub(crate) mod assistant_runs;
+pub(crate) mod background;
+pub mod background_processes;
+pub mod bootstrap;
+mod conversations;
+pub mod deps;
+mod skills;
+
+use deps::build_engine_deps;
 
 #[derive(Debug, Clone)]
 pub struct AgentConfig {
@@ -90,11 +101,11 @@ pub struct AgentEngine {
     pub(crate) thinking_level_override: Arc<RwLock<Option<ThinkingLevel>>>,
     pub(crate) runtime: Arc<AgentRuntime>,
     pub(crate) safety: Arc<crate::safety::Safety>,
-    pub(crate) pending_assistant_runs: crate::engine_assistant_runs::PendingAssistantRuns,
+    pub(crate) pending_assistant_runs: assistant_runs::PendingAssistantRuns,
     pub(crate) tracer: Arc<crate::tracing::TraceStore>,
     pub(crate) background: crate::background_model::BackgroundModels,
     pub(crate) images: Arc<crate::images::ImageGenerator>,
-    pub(crate) process_launcher: Arc<crate::engine_background_processes::ProcessLauncher>,
+    pub(crate) process_launcher: Arc<background_processes::ProcessLauncher>,
     pub(crate) inbox_dispatcher: Arc<crate::inbox_dispatcher::InboxDispatcher>,
     inbox_task: std::sync::Mutex<Option<crate::inbox_dispatcher::InboxTask>>,
 }
@@ -189,7 +200,7 @@ impl AgentEngine {
     }
 
     pub fn new(
-        input: crate::engine_deps::EngineBuildInput,
+        input: deps::EngineBuildInput,
         provider_name: String,
         auth_method: AuthMethod,
     ) -> Result<Self> {
@@ -279,7 +290,7 @@ impl AgentEngine {
         )
     }
 
-    pub fn config(&self) -> &crate::engine::AgentConfig {
+    pub fn config(&self) -> &AgentConfig {
         &self.config
     }
 

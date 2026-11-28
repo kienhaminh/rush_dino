@@ -12,7 +12,7 @@ use std::{
 
 use sha2::{Digest, Sha256};
 
-use crate::tools::bash::ToolExecutionContext;
+use crate::runtime_context::ToolExecutionContext;
 
 /// Files remembered across all sessions before the oldest are forgotten; a
 /// forgotten file needs a fresh read.

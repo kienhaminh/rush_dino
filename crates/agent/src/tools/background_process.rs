@@ -8,7 +8,7 @@ use rushdino_common::{AppError, Result};
 use crate::{
     background_processes::{LogQuery, Stream, WaitQuery},
     caller::Caller,
-    engine_background_processes::{ProcessLauncher, StartProcess},
+    engine::background_processes::{ProcessLauncher, StartProcess},
     tool_registry::Tool,
 };
 

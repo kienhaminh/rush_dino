@@ -10,7 +10,7 @@ pub use types::{
 
 /// A stopped run or ancestor must not start or publish another step.
 pub(crate) async fn check_active_execution() -> rushdino_common::Result<()> {
-    let Some(context) = crate::tools::bash::current_tool_execution_context() else {
+    let Some(context) = crate::runtime_context::current_tool_execution_context() else {
         return Ok(());
     };
     let (Some(run), Some(pool)) = (context.run_id, crate::approval_checkpoint::bound_pool()) else {
@@ -35,7 +35,7 @@ pub(crate) async fn check_active_execution() -> rushdino_common::Result<()> {
 pub(crate) async fn interrupt_on_abort<T>(
     work: impl std::future::Future<Output = rushdino_common::Result<T>>,
 ) -> rushdino_common::Result<T> {
-    if crate::tools::bash::current_tool_execution_context()
+    if crate::runtime_context::current_tool_execution_context()
         .and_then(|context| context.run_id)
         .is_none()
         || crate::approval_checkpoint::bound_pool().is_none()

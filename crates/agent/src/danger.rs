@@ -26,7 +26,7 @@ use crate::{
         InputRequestPayload, InputRequestSpec, InputRequestStatus, SharedSystemBroker,
         ShellApprovalDetails,
     },
-    tools::bash::ToolExecutionContext,
+    runtime_context::ToolExecutionContext,
     tracing::redact::ExcerptRedactor,
 };
 
@@ -552,7 +552,7 @@ impl Guard {
             GuardPolicy::Standard => None,
             GuardPolicy::AutoReview { task } => task,
         };
-        let worktree_fenced = crate::tools::bash::current_tool_execution_context()
+        let worktree_fenced = crate::runtime_context::current_tool_execution_context()
             .is_some_and(|ctx| ctx.workspace_fenced);
         let scope = workspace.map(|workspace| WorkspaceScope {
             workspace,

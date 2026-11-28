@@ -4,7 +4,7 @@ use rushdino_common::Result;
 
 use crate::skill_manager::Skill;
 
-impl crate::engine::AgentEngine {
+impl super::AgentEngine {
     pub fn list_skills(&self) -> Result<Vec<Skill>> {
         self.skill_manager.list()
     }

@@ -1,90 +1,18 @@
-use std::{future::Future, path::PathBuf, sync::Arc};
+use std::{path::PathBuf, sync::Arc};
 
 use async_trait::async_trait;
 use serde_json::{json, Value};
 
 use rushdino_common::{AppError, Result};
 
+pub use crate::runtime_context::{
+    current_tool_execution_context, with_tool_execution_context, workspace_only,
+    writes_workspace_only, RootChat, ToolExecutionContext,
+};
 use crate::{
     system_broker::{SharedSystemBroker, ShellExecRequest},
     tool_registry::Tool,
 };
-
-/// The chat of the top-level run a delegated context acts for; its questions are asked there.
-#[derive(Debug, Clone)]
-pub struct RootChat {
-    pub session_id: Option<String>,
-    pub conversation_id: String,
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct ToolExecutionContext {
-    pub actor_id: String,
-    pub session_id: Option<String>,
-    pub conversation_id: Option<String>,
-    pub run_id: Option<String>,
-    pub delegation_depth: u8,
-    /// Per-agent workspace directory override. When set, file tools resolve
-    /// relative paths against this directory instead of the engine's default.
-    pub workspace_override: Option<PathBuf>,
-    /// `workspace_override` is a Build project folder the turn's mission is pinned to: shell and
-    /// file tools write only there, temp and package caches, even under Full Access
-    /// (`crate::mission_folders`).
-    pub workspace_fenced: bool,
-    /// The top-level run an actor context acts for; limits on that run apply to its
-    /// teammate turns too.
-    pub root_run_id: Option<String>,
-    pub root_chat: Option<RootChat>,
-    /// Brief summary of the parent/requesting agent's context, passed down so
-    /// child agents understand the broader task chain they belong to.
-    pub parent_context: Option<String>,
-    /// The kind of turn, which decides whether actor `main` is Main (ADR 0064); a context built
-    /// for another agent from this one never copies it.
-    pub turn: crate::caller::Turn,
-    pub permission_policy: crate::caller::PermissionPolicy,
-    pub permission_task: Option<String>,
-    /// Linked chain identifier for inter-agent messages started from one turn.
-    pub mission_id: Option<String>,
-    /// Number of inter-agent message hops taken within the current mission.
-    pub hop_count: u8,
-    /// True only when `permission_task` came from an authenticated operator turn
-    /// or was propagated through a verified message chain.
-    pub permission_verified: bool,
-    /// Effective behavioral oversight level for this bot turn (`hand_over`, `review`, `approve`).
-    pub oversight: Option<crate::agent_manager::OversightLevel>,
-}
-
-tokio::task_local! {
-    static TOOL_EXECUTION_CONTEXT: ToolExecutionContext;
-}
-
-pub fn with_tool_execution_context<F, T>(
-    context: ToolExecutionContext,
-    future: F,
-) -> impl Future<Output = T>
-where
-    F: Future<Output = T>,
-{
-    TOOL_EXECUTION_CONTEXT.scope(context, future)
-}
-
-pub fn current_tool_execution_context() -> Option<ToolExecutionContext> {
-    TOOL_EXECUTION_CONTEXT.try_with(Clone::clone).ok()
-}
-
-tokio::task_local! {
-    static WORKSPACE_ONLY: ();
-}
-
-/// Runs `future` with shell writes confined to the workspace.
-pub async fn workspace_only<F: Future>(future: F) -> F::Output {
-    WORKSPACE_ONLY.scope((), future).await
-}
-
-/// Whether the running turn's shell is confined to its workspace (see `workspace_only`).
-pub fn writes_workspace_only() -> bool {
-    WORKSPACE_ONLY.try_with(|()| ()).is_ok()
-}
 
 pub struct ShellExecTool {
     timeout_secs: u64,

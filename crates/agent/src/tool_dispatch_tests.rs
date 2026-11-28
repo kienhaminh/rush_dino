@@ -10,7 +10,7 @@ use super::{dispatch_tool_calls, DispatchContext};
 use crate::{
     react_loop_guard::TurnGuard,
     tool_registry::ToolRegistry,
-    tools::bash::{with_tool_execution_context, ToolExecutionContext},
+    runtime_context::{with_tool_execution_context, ToolExecutionContext},
     tools::present_message::PresentMessageTool,
 };
 

@@ -272,7 +272,7 @@ impl AgentMessageStore {
     pub async fn send_structured(&self, opts: SendMessageOptions) -> Result<AgentMessage> {
         let id = Uuid::new_v4().to_string();
         let now = Utc::now().to_rfc3339();
-        let context = crate::tools::bash::current_tool_execution_context();
+        let context = crate::runtime_context::current_tool_execution_context();
 
         let permission_policy = opts.permission_policy.unwrap_or_else(|| {
             context

@@ -4,7 +4,7 @@ use rushdino_common::models::{ConversationKind, Role};
 use rushdino_common::{models::Message, Result};
 use rushdino_providers::{catalog::context_budget, Provider};
 
-impl crate::engine::AgentEngine {
+impl super::AgentEngine {
     pub async fn list_owned_conversations(
         &self,
         owner_id: &str,
