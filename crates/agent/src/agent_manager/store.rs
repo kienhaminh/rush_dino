@@ -268,6 +268,9 @@ impl AgentManager {
                 .bind(name)
                 .execute(pool.as_ref())
                 .await?;
+            crate::agent_message_store::AgentMessageStore::new(pool.clone())
+                .fail_undelivered_for_agent(name, "recipient bot was deleted")
+                .await?;
         }
         self.remove_cached_and_workspace(name)
     }

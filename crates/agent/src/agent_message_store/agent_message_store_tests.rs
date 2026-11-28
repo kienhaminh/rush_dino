@@ -184,3 +184,151 @@ async fn assignment_tier_survives_queue_and_ordinary_messages_remain_unrouted() 
         None
     );
 }
+
+#[tokio::test]
+async fn reconcile_interrupted_processing_fails_processing_only_and_syncs_dependents() {
+    let pool = std::sync::Arc::new(sqlx::SqlitePool::connect(":memory:").await.unwrap());
+    rushdino_common::db::run_migrations(&pool).await.unwrap();
+    let store = super::AgentMessageStore::new(pool.clone());
+
+    let processing = store
+        .send_structured(super::SendMessageOptions {
+            from: "main".to_owned(),
+            to: "ankylo".to_owned(),
+            content: "stuck build".to_owned(),
+            state: super::AgentMessageState::Processing,
+            loop_id: Some("loop-1".to_owned()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let pending = store
+        .send(
+            "main",
+            "ankylo",
+            "queued next",
+            super::AgentMessageState::Pending,
+            None,
+        )
+        .await
+        .unwrap();
+
+    sqlx::query(
+        "INSERT INTO agent_loops \
+         (id, agent_id, name, prompt, interval_secs, cron_expr, enabled, model_tier, \
+          timezone, quiet_if_empty, next_run_at, last_run_at, last_message_id, last_status, last_error, created_at, updated_at) \
+         VALUES ('loop-1', 'ankylo', 'check', 'run', 60, NULL, 1, NULL, NULL, 0, NULL, NULL, NULL, NULL, NULL, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+    )
+    .execute(pool.as_ref())
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO agent_loop_runs \
+         (id, loop_id, agent_id, message_id, status, summary, error, started_at, finished_at) \
+         VALUES ('loop-run-1', 'loop-1', 'ankylo', ?1, 'dispatched', NULL, NULL, '2026-01-01T00:00:00Z', NULL)",
+    )
+    .bind(&processing.id)
+    .execute(pool.as_ref())
+    .await
+    .unwrap();
+
+    let tasks = crate::bot_tasks::BotTaskStore::new(pool.clone());
+    let task = tasks
+        .create(crate::bot_tasks::CreateBotTaskInput {
+            title: "Build task".to_owned(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    tasks
+        .mark_dispatched(&task.id, "ankylo", &processing.id)
+        .await
+        .unwrap();
+
+    let count = store
+        .reconcile_interrupted_processing("server restarted before inbox message finished")
+        .await
+        .unwrap();
+    assert_eq!(count, 1);
+
+    let after_processing = store.get(&processing.id).await.unwrap().unwrap();
+    assert_eq!(after_processing.state, super::AgentMessageState::Failed);
+    assert_eq!(
+        after_processing.failure_reason.as_deref(),
+        Some("server restarted before inbox message finished")
+    );
+    let after_pending = store.get(&pending.id).await.unwrap().unwrap();
+    assert_eq!(after_pending.state, super::AgentMessageState::Pending);
+
+    let updated_task = tasks.get(&task.id).await.unwrap().unwrap();
+    assert_eq!(updated_task.status, crate::bot_tasks::BotTaskStatus::Blocked);
+
+    let loop_status: String =
+        sqlx::query_scalar("SELECT status FROM agent_loop_runs WHERE id = 'loop-run-1'")
+            .fetch_one(pool.as_ref())
+            .await
+            .unwrap();
+    assert_eq!(loop_status, "failed");
+}
+
+#[tokio::test]
+async fn fail_undelivered_for_agent_clears_pending_and_processing_for_deleted_bot() {
+    let pool = std::sync::Arc::new(sqlx::SqlitePool::connect(":memory:").await.unwrap());
+    rushdino_common::db::run_migrations(&pool).await.unwrap();
+    let store = super::AgentMessageStore::new(pool);
+
+    let deleted_pending = store
+        .send(
+            "main",
+            "vanished",
+            "pending work",
+            super::AgentMessageState::Pending,
+            None,
+        )
+        .await
+        .unwrap();
+    let deleted_processing = store
+        .send(
+            "main",
+            "vanished",
+            "active work",
+            super::AgentMessageState::Processing,
+            None,
+        )
+        .await
+        .unwrap();
+    let other_pending = store
+        .send(
+            "main",
+            "keeper",
+            "still waiting",
+            super::AgentMessageState::Pending,
+            None,
+        )
+        .await
+        .unwrap();
+
+    let count = store
+        .fail_undelivered_for_agent("vanished", "recipient bot was deleted")
+        .await
+        .unwrap();
+    assert_eq!(count, 2);
+
+    assert_eq!(
+        store.get(&deleted_pending.id).await.unwrap().unwrap().state,
+        super::AgentMessageState::Failed
+    );
+    assert_eq!(
+        store
+            .get(&deleted_processing.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .state,
+        super::AgentMessageState::Failed
+    );
+    assert_eq!(
+        store.get(&other_pending.id).await.unwrap().unwrap().state,
+        super::AgentMessageState::Pending
+    );
+}

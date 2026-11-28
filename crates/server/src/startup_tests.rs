@@ -196,3 +196,61 @@ async fn core_startup_and_provider_refresh_leave_background_work_pending() {
     state.engine().unwrap().stop_background_work().await;
     provider.abort();
 }
+
+#[tokio::test]
+async fn startup_reconciles_processing_inbox_messages_without_pausing_bot() {
+    let home = tempfile::tempdir().unwrap();
+    init::ensure_rushdino_dir_at(home.path()).unwrap();
+    let config_path = home.path().join("config.toml");
+    let credentials_path = home.path().join("credentials.toml");
+    let config = AppConfig::load_from_path(&config_path).unwrap();
+    let credentials = CredentialsConfig::default();
+    credentials.save_to_path(&credentials_path).unwrap();
+    let pool = Arc::new(
+        rushdino_common::test_db::file_pool(&home.path().join("data.db"))
+            .await
+            .unwrap(),
+    );
+    let store = AgentMessageStore::new(pool.clone());
+    let stuck = store
+        .send(
+            "main",
+            "architect",
+            "Web lane, build session interrupted",
+            AgentMessageState::Processing,
+            None,
+        )
+        .await
+        .unwrap();
+
+    let (_app, state) = crate::build_app_with_state(
+        Arc::new(config),
+        Arc::new(credentials),
+        config_path,
+        credentials_path,
+        pool.clone(),
+    )
+    .await
+    .unwrap();
+
+    let after = store.get(&stuck.id).await.unwrap().unwrap();
+    assert_eq!(after.state, AgentMessageState::Failed);
+    assert_eq!(
+        after.failure_reason.as_deref(),
+        Some("server restarted before inbox message finished")
+    );
+
+    let statuses = rushdino_agent::derive_agent_statuses(
+        pool.as_ref(),
+        state.runtime.safety().auto_pause.as_ref(),
+        &[],
+        &["architect".to_owned()],
+    )
+    .await
+    .unwrap();
+    let status = statuses.get("architect").expect("architect status");
+    assert_eq!(status.mood, rushdino_agent::AgentMood::Idle);
+    assert_eq!(status.active_task, None);
+    assert!(!status.health.paused());
+    assert_eq!(status.health.consecutive_failures, 0);
+}

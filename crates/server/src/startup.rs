@@ -149,6 +149,15 @@ impl ServerServices {
                 .await?;
         }
         runtime_bg.reconcile_incomplete_runs(&booted_at).await?;
+        let reconciled_inbox = rushdino_agent::AgentMessageStore::new(runtime_state.pool())
+            .reconcile_interrupted_processing("server restarted before inbox message finished")
+            .await?;
+        if reconciled_inbox > 0 {
+            tracing::info!(
+                count = reconciled_inbox,
+                "reconciled interrupted processing inbox messages after restart"
+            );
+        }
         rushdino_agent::conversation::ConversationManager::new(runtime_state.pool())
             .create_user_conversation_with_id("desktop", "Desktop", "local", "desktop")
             .await?;

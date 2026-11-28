@@ -236,4 +236,93 @@ impl AgentMessageStore {
             .await?;
         Ok(())
     }
+
+    pub async fn reconcile_interrupted_processing(&self, reason: &str) -> Result<usize> {
+        let rows = sqlx::query(
+            "SELECT id, loop_id FROM agent_messages WHERE state = 'processing'",
+        )
+        .fetch_all(self.pool.as_ref())
+        .await?;
+        self.fail_rows_and_sync(rows, reason, "state = 'processing'")
+            .await
+    }
+
+    pub async fn fail_undelivered_for_agent(&self, agent_name: &str, reason: &str) -> Result<usize> {
+        let rows = sqlx::query(
+            "SELECT id, loop_id FROM agent_messages \
+             WHERE to_agent = ?1 AND state IN ('pending', 'processing')",
+        )
+        .bind(agent_name)
+        .fetch_all(self.pool.as_ref())
+        .await?;
+        self.fail_rows_and_sync(rows, reason, "state IN ('pending', 'processing')")
+            .await
+    }
+
+    async fn fail_rows_and_sync(
+        &self,
+        rows: Vec<sqlx::sqlite::SqliteRow>,
+        reason: &str,
+        allowed_states_sql: &str,
+    ) -> Result<usize> {
+        let update_sql = format!(
+            "UPDATE agent_messages SET state = 'failed', failure_reason = ?2 \
+             WHERE id = ?1 AND {allowed_states_sql}"
+        );
+        let mut updated = 0usize;
+        for row in rows {
+            let id: String = row.try_get("id")?;
+            let loop_id: Option<String> = row.try_get("loop_id")?;
+            let res = sqlx::query(&update_sql)
+                .bind(&id)
+                .bind(reason)
+                .execute(self.pool.as_ref())
+                .await?;
+            if res.rows_affected() > 0 {
+                self.sync_failed_dependents(&id, loop_id.as_deref(), reason)
+                    .await;
+                updated += 1;
+            }
+        }
+        Ok(updated)
+    }
+
+    pub(crate) async fn sync_failed_dependents(
+        &self,
+        message_id: &str,
+        loop_id: Option<&str>,
+        reason: &str,
+    ) {
+        if let Some(loop_id) = loop_id {
+            let store = crate::agent_loops::AgentLoopStore::new(self.pool.clone());
+            if let Err(error) = store
+                .finish_run_by_message(
+                    loop_id,
+                    message_id,
+                    "failed",
+                    None,
+                    Some(reason),
+                    chrono::Utc::now(),
+                )
+                .await
+            {
+                tracing::warn!(
+                    %message_id,
+                    %loop_id,
+                    %error,
+                    "failed to fail loop run during inbox reconciliation"
+                );
+            }
+        }
+        if let Err(error) = crate::bot_tasks::BotTaskStore::new(self.pool.clone())
+            .sync_from_message(message_id, crate::bot_tasks::BotTaskStatus::Blocked)
+            .await
+        {
+            tracing::warn!(
+                %message_id,
+                %error,
+                "failed to sync bot task during inbox reconciliation"
+            );
+        }
+    }
 }

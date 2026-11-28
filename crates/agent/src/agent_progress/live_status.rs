@@ -128,11 +128,21 @@ pub async fn derive_agent_statuses(
         }
     }
 
+    let paused_agents: HashSet<&str> = health_map
+        .iter()
+        .filter_map(|(id, health)| health.paused().then_some(id.as_str()))
+        .collect();
     let mut statuses = HashMap::with_capacity(agent_ids.len());
     for agent_id in agent_ids {
         let health = health_map.get(agent_id).cloned().unwrap_or_default();
-        let mut status =
-            derive_agent_live_status(agent_id, health, &runs, &messages, pending_input_requests);
+        let mut status = derive_agent_live_status(
+            agent_id,
+            health,
+            &runs,
+            &messages,
+            pending_input_requests,
+            &paused_agents,
+        );
         status.last_completed_at = last_completed_map.remove(agent_id);
         statuses.insert(agent_id.clone(), status);
     }
@@ -145,6 +155,7 @@ pub(crate) fn derive_agent_live_status(
     runs: &[ActiveRunSignal],
     messages: &[ActiveMessageSignal],
     pending_input_requests: &[InputRequest],
+    paused_agents: &HashSet<&str>,
 ) -> AgentLiveStatus {
     let pending_inbox_count = messages
         .iter()
@@ -254,7 +265,7 @@ pub(crate) fn derive_agent_live_status(
     }
     if let Some(collab_msg) = messages
         .iter()
-        .find(|msg| is_collaborating_message(agent_id, msg))
+        .find(|msg| is_collaborating_message(agent_id, msg, paused_agents))
     {
         return AgentLiveStatus {
             mood: AgentMood::Collaborating,
@@ -316,17 +327,26 @@ fn is_collaboration_tool(tool_name: &str) -> bool {
     matches!(tool_name, "message_agent" | "agent_inbox")
 }
 
-fn is_collaborating_message(agent_id: &str, msg: &ActiveMessageSignal) -> bool {
+fn is_collaborating_message(
+    agent_id: &str,
+    msg: &ActiveMessageSignal,
+    paused_agents: &HashSet<&str>,
+) -> bool {
     if msg.to_agent == agent_id && msg.state == AgentMessageState::Processing {
         return matches!(msg.kind.as_str(), "handoff" | "question" | "review_request")
             || !matches!(msg.from_agent.as_str(), "operator" | "main" | "loop");
     }
-    msg.from_agent == agent_id
+    if msg.from_agent == agent_id
         && matches!(
             msg.state,
             AgentMessageState::Pending | AgentMessageState::Processing
         )
         && msg.to_agent != "operator"
+    {
+        return !(msg.state == AgentMessageState::Pending
+            && paused_agents.contains(msg.to_agent.as_str()));
+    }
+    false
 }
 
 fn matches_agent_key(value: &str, agent_id: &str) -> bool {

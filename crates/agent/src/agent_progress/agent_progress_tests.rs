@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use super::*;
 use crate::system_broker::{InputRequestKind, InputRequestPayload, InputRequestSpec};
 
@@ -40,7 +42,8 @@ fn run_signal(state: RunState, active_tool: Option<&str>) -> ActiveRunSignal {
 #[test]
 fn derives_all_six_working_moods_with_clear_precedence() {
     // 1. Idle when nothing is active.
-    let idle = derive_agent_live_status("scout", ItemHealth::default(), &[], &[], &[]);
+    let empty_paused = HashSet::new();
+    let idle = derive_agent_live_status("scout", ItemHealth::default(), &[], &[], &[], &empty_paused);
     assert_eq!(idle.mood, AgentMood::Idle);
     assert_eq!(idle.pending_inbox_count, 0);
     assert_eq!(idle.active_task, None);
@@ -58,6 +61,7 @@ fn derives_all_six_working_moods_with_clear_precedence() {
             kind: "request".to_owned(),
         }],
         &[],
+        &empty_paused,
     );
     assert_eq!(focused.mood, AgentMood::Focused);
     assert_eq!(focused.pending_inbox_count, 1);
@@ -73,6 +77,7 @@ fn derives_all_six_working_moods_with_clear_precedence() {
         &[run_signal(RunState::Running, Some("web_search"))],
         &[],
         &[],
+        &empty_paused,
     );
     assert_eq!(researching.mood, AgentMood::Researching);
 
@@ -89,6 +94,7 @@ fn derives_all_six_working_moods_with_clear_precedence() {
             kind: "handoff".to_owned(),
         }],
         &[],
+        &empty_paused,
     );
     assert_eq!(collaborating.mood, AgentMood::Collaborating);
     assert_eq!(
@@ -103,6 +109,7 @@ fn derives_all_six_working_moods_with_clear_precedence() {
         &[run_signal(RunState::Running, Some("web_search"))],
         &[],
         &[input_req("desktop", "Scout wants to run a risky command")],
+        &empty_paused,
     );
     assert_eq!(waiting.mood, AgentMood::WaitingApproval);
     assert_eq!(
@@ -122,17 +129,20 @@ fn derives_all_six_working_moods_with_clear_precedence() {
         &[run_signal(RunState::Running, Some("web_search"))],
         &[],
         &[input_req("desktop", "Scout wants to run a risky command")],
+        &empty_paused,
     );
     assert_eq!(blocked.mood, AgentMood::Blocked);
 }
 
 #[test]
 fn main_bot_tracks_desktop_runs_and_pending_approvals() {
+    let empty_paused = HashSet::new();
     let mut main_run = run_signal(RunState::Running, Some("web_search"));
     main_run.conversation_id = Some("desktop".to_owned());
     main_run.session_id = Some("desktop".to_owned());
     main_run.source = Some("desktop".to_owned());
-    let researching = derive_agent_live_status("main", ItemHealth::default(), &[main_run], &[], &[]);
+    let researching =
+        derive_agent_live_status("main", ItemHealth::default(), &[main_run], &[], &[], &empty_paused);
     assert_eq!(researching.mood, AgentMood::Researching);
 
     let waiting = derive_agent_live_status(
@@ -144,6 +154,7 @@ fn main_bot_tracks_desktop_runs_and_pending_approvals() {
             input_req("desktop", "Confirm shell command"),
             input_req("desktop", "Scout wants to run a risky command"),
         ],
+        &empty_paused,
     );
     assert_eq!(waiting.mood, AgentMood::WaitingApproval);
     assert_eq!(waiting.pending_approval_count, 1);
@@ -154,7 +165,46 @@ fn main_bot_tracks_desktop_runs_and_pending_approvals() {
         &[],
         &[],
         &[input_req("desktop", "Scout wants to run a risky command")],
+        &empty_paused,
     );
     assert_eq!(scout_waiting.mood, AgentMood::WaitingApproval);
     assert_eq!(scout_waiting.pending_approval_count, 1);
+}
+
+#[test]
+fn sender_is_not_stuck_collaborating_when_recipient_is_paused() {
+    let paused = HashSet::from(["scribe"]);
+    let msg = ActiveMessageSignal {
+        from_agent: "scout".to_owned(),
+        to_agent: "scribe".to_owned(),
+        content: "Waiting on paused peer".to_owned(),
+        state: AgentMessageState::Pending,
+        kind: "request".to_owned(),
+    };
+    let scout = derive_agent_live_status(
+        "scout",
+        ItemHealth::default(),
+        &[],
+        std::slice::from_ref(&msg),
+        &[],
+        &paused,
+    );
+    assert_eq!(scout.mood, AgentMood::Idle);
+    assert_eq!(scout.active_task, None);
+
+    let scribe = derive_agent_live_status(
+        "scribe",
+        ItemHealth {
+            consecutive_failures: 3,
+            failing_run_ids: vec!["r1".to_owned()],
+            paused_reason: Some("auto_paused_failures".to_owned()),
+            paused_at: Some("2026-11-25T00:00:00Z".to_owned()),
+        },
+        &[],
+        &[msg],
+        &[],
+        &paused,
+    );
+    assert_eq!(scribe.mood, AgentMood::Blocked);
+    assert_eq!(scribe.pending_inbox_count, 1);
 }

@@ -109,6 +109,7 @@ impl InboxDispatcher {
                     _ = stopped.changed() => {
                         workers.abort_all();
                         while workers.join_next().await.is_some() {}
+                        self.reconcile_aborted_queues(&active).await;
                         break;
                     }
                     _ = self.message_notify.notified() => {}

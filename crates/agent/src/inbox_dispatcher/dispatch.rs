@@ -6,11 +6,70 @@ use rushdino_common::Result;
 
 use super::InboxDispatcher;
 use crate::{
-    agent_message_store::{AgentMessage, AgentMessageState, SendMessageOptions},
+    agent_message_store::{inbox_conversation_id, AgentMessage, AgentMessageState, SendMessageOptions},
     team_inbox::MAX_MISSION_HOPS,
 };
 
 impl InboxDispatcher {
+    pub(super) async fn reconcile_aborted_queues(&self, active: &HashSet<String>) {
+        if active.is_empty() {
+            return;
+        }
+        const REASON: &str = "inbox worker stopped during reload or shutdown";
+        let pool = self.turn.conversation.pool();
+        for queue_key in active {
+            let rows = match sqlx::query(
+                "SELECT id, to_agent, loop_id FROM agent_messages WHERE queue_key = ?1 AND state = 'processing'",
+            )
+            .bind(queue_key)
+            .fetch_all(pool.as_ref())
+            .await
+            {
+                Ok(rows) => rows,
+                Err(error) => {
+                    tracing::warn!(%queue_key, %error, "failed to inspect interrupted inbox queue");
+                    continue;
+                }
+            };
+            let mut to_agents = HashSet::new();
+            for row in rows {
+                let id: String = row.get("id");
+                let to_agent: String = row.get("to_agent");
+                let loop_id: Option<String> = row.get("loop_id");
+                if let Err(error) = self.store.mark_failed(&id, REASON).await {
+                    tracing::warn!(%queue_key, message_id = %id, %error, "failed to mark interrupted inbox message failed");
+                    continue;
+                }
+                self.store
+                    .sync_failed_dependents(&id, loop_id.as_deref(), REASON)
+                    .await;
+                to_agents.insert(to_agent);
+            }
+            if let Some(runtime) = self.runtime.as_ref() {
+                for to_agent in to_agents {
+                    let conv_id = inbox_conversation_id(&to_agent, queue_key);
+                    let run_ids: Vec<String> = match sqlx::query_scalar(
+                        "SELECT id FROM runtime_runs WHERE conversation_id = ?1 \
+                         AND state NOT IN ('completed', 'failed', 'aborted')",
+                    )
+                    .bind(&conv_id)
+                    .fetch_all(pool.as_ref())
+                    .await
+                    {
+                        Ok(ids) => ids,
+                        Err(error) => {
+                            tracing::warn!(%conv_id, %error, "failed to query interrupted inbox runs");
+                            continue;
+                        }
+                    };
+                    for run_id in run_ids {
+                        let _ = runtime.mark_failed(&run_id, REASON).await;
+                    }
+                }
+            }
+        }
+    }
+
     pub(super) async fn fail_claimed_messages(&self, queue_key: &str, error: &str) -> Result<()> {
         let messages: Vec<String> = sqlx::query_scalar(
             "SELECT id FROM agent_messages WHERE queue_key=? AND state='processing'",
