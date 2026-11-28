@@ -107,7 +107,7 @@ function OpenRouterProfile({
         }
       >
         {(sync.error || models.error) && (
-          <div className="settings-provider-nested">
+          <div className="pb-3 pl-8">
             <ErrorNotice error={sync.error ?? models.error} />
           </div>
         )}
@@ -138,10 +138,10 @@ export function OpenRouterSection({
         />
       ))}
       {!profiles.length && (
-        <div className="settings-row">
+        <div className="flex min-h-14 min-w-0 items-center justify-between gap-4 py-3 max-md:gap-3">
           <ProviderLogo kind="openrouter" size={20} />
-          <div className="settings-row-content">
-            <p className="settings-row-name">OpenRouter</p>
+          <div className="min-w-0 flex-1">
+            <p className="m-0 text-sm font-medium break-words">OpenRouter</p>
           </div>
           <DropdownMenu>
             <DropdownMenuTrigger

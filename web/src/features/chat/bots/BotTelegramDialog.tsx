@@ -129,7 +129,7 @@ export function BotTelegramDialog({
         )}
 
         {status?.state === "connected" && (
-          <div className="panel-box">
+          <div className="flex flex-col rounded-xl border border-border bg-card p-1">
             <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
               <div className="flex items-center gap-2 text-sm font-medium">
                 <StatusDot status="done" />
@@ -148,7 +148,7 @@ export function BotTelegramDialog({
         )}
 
         {status?.state === "pairing" && (
-          <div className="panel-box">
+          <div className="flex flex-col rounded-xl border border-border bg-card p-1">
             <div className="flex flex-col gap-3 px-3 py-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-sm font-medium">

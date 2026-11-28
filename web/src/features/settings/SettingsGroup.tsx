@@ -23,18 +23,25 @@ export function SettingsGroup({
   children: ReactNode;
 }) {
   return (
-    <section className="settings-group" aria-label={title || label}>
+    <section
+      className="flex min-w-0 flex-col gap-2"
+      aria-label={title || label}
+    >
       {title ? (
-        <div className="settings-group-header">
-          <h2 className="settings-group-title">{title}</h2>
+        <div className="flex min-h-6 items-center justify-between gap-3 px-0.5">
+          <h2 className="m-0 text-sm font-normal text-subtle-foreground">
+            {title}
+          </h2>
           {action}
         </div>
       ) : null}
       {description ? (
-        <p className="settings-group-description">{description}</p>
+        <p className="-mt-1 max-w-[560px] px-0.5 text-sm text-subtle-foreground">
+          {description}
+        </p>
       ) : null}
       <Card variant="flush">
-        <div className="settings-list">{children}</div>
+        <div className="px-4 py-1 max-md:px-3">{children}</div>
       </Card>
     </section>
   );

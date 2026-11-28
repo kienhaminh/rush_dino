@@ -67,22 +67,26 @@ export function FreeModels({
             </p>
           </div>
           <div
-            className="settings-free-models"
             role="region"
             aria-label={`Free models · ${profile.name}`}
           >
             {free.map((model) => (
-              <div key={model.id} className="settings-row">
-                <div className="settings-row-content">
-                  <p className="settings-row-name">{model.name || model.id}</p>
-                  <div className="settings-free-model-tags">
+              <div
+                key={model.id}
+                className="flex min-h-12 min-w-0 items-center justify-between gap-4 py-2 max-md:gap-3"
+              >
+                <div className="min-w-0 flex-1">
+                  <p className="m-0 text-sm font-medium break-words">
+                    {model.name || model.id}
+                  </p>
+                  <div className="mt-1 flex flex-wrap gap-1">
                     {tags ? (
                       tags(model)
                     ) : (
                       <Badge variant="positive">Free</Badge>
                     )}
                   </div>
-                  <p className="settings-row-description settings-free-model-id">
+                  <p className="mt-0.5 max-w-[470px] font-mono text-xs break-words text-subtle-foreground">
                     {model.id}
                   </p>
                 </div>

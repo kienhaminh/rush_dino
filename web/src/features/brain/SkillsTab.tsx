@@ -24,9 +24,9 @@ export function SkillsTab({ query }: { query: string }) {
   const selected = items.find((skill) => skill.name === picked) ?? null;
   const group = (title: string, list: SkillRecord[]) =>
     list.length > 0 ? (
-      <section className="brain-group">
+      <section className="flex flex-col gap-1">
         <BrainHeading level={3} title={title} count={list.length} />
-        <ul className="brain-rows">
+        <ul className="flex flex-col gap-1">
           {list.map((skill) => (
             <li key={skill.name}>
               <button
@@ -38,11 +38,11 @@ export function SkillsTab({ query }: { query: string }) {
                 }
                 onClick={() => setPicked(skill.name)}
               >
-                <span className="brain-row-icon" aria-hidden="true">
-                  <Zap />
+                <span className="flex text-icon" aria-hidden="true">
+                  <Zap className="size-4" />
                 </span>
                 <span className="brain-row-text">
-                  <span className="brain-mono">{skill.name}</span>
+                  <span className="font-mono text-xs">{skill.name}</span>
                   {skill.enabled ? null : (
                     <Badge variant="secondary">Turned off</Badge>
                   )}
@@ -69,7 +69,7 @@ export function SkillsTab({ query }: { query: string }) {
         onClose={() => setPicked(null)}
         inspector={selected ? <SkillInspector skill={selected} /> : null}
       >
-        <p className="brain-lede">
+        <p className="max-w-[640px] text-muted-foreground">
           A skill teaches the bots one kind of work. Ask Main to add or change
           one.
         </p>
@@ -93,16 +93,16 @@ export function SkillsTab({ query }: { query: string }) {
 function SkillInspector({ skill }: { skill: SkillRecord }) {
   return (
     <>
-      <div className="brain-inspector-head">
+      <div className="flex min-h-7 flex-wrap items-center gap-2 pr-8">
         <span className="brain-kind">
           <Zap aria-hidden="true" />
           {skill.isBuiltIn ? "Built-in skill" : "Your skill"}
         </span>
         {skill.enabled ? null : <Badge variant="secondary">Turned off</Badge>}
       </div>
-      <p className="brain-quote brain-mono">{skill.name}</p>
+      <p className="font-mono text-lg font-medium break-words">{skill.name}</p>
       {skill.description ? (
-        <p className="brain-body">{skill.description}</p>
+        <p className="text-muted-foreground">{skill.description}</p>
       ) : null}
       <section className="brain-sub">
         <BrainHeading level={3} title="Details" />
@@ -117,7 +117,7 @@ function SkillInspector({ skill }: { skill: SkillRecord }) {
             {
               label: "Tools",
               value: skill.tools.length ? (
-                <span className="brain-tags">
+                <span className="flex flex-wrap gap-1">
                   {skill.tools.map((tool) => (
                     <Badge key={tool} variant="outline">
                       {tool}
@@ -130,7 +130,7 @@ function SkillInspector({ skill }: { skill: SkillRecord }) {
             },
             {
               label: "Path",
-              value: <span className="brain-mono">{skill.path}</span>,
+              value: <span className="font-mono text-xs">{skill.path}</span>,
             },
           ]}
         />
@@ -138,7 +138,9 @@ function SkillInspector({ skill }: { skill: SkillRecord }) {
       <section className="brain-sub">
         <BrainHeading level={3} title="Instructions" />
         {skill.instructions.trim() ? (
-          <pre className="brain-file">{skill.instructions}</pre>
+          <pre className="max-h-[60dvh] overflow-auto rounded-lg bg-surface-sunken p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words">
+            {skill.instructions}
+          </pre>
         ) : (
           <BrainEmptyNote>No instructions.</BrainEmptyNote>
         )}

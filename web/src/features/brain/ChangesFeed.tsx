@@ -78,7 +78,7 @@ function ChangeRow({
     change.action === "deleted" || change.action === "retired" ? "" : text;
   const body = (
     <>
-      {struck ? <s className="brain-feed-old">{struck}</s> : null}
+      {struck ? <s className="text-subtle-foreground">{struck}</s> : null}
       {struck && shown ? " " : null}
       {shown}
     </>
@@ -90,7 +90,10 @@ function ChangeRow({
       className="brain-feed-row"
       data-undone={change.undoneAt ? "" : undefined}
     >
-      <span className="brain-feed-op" data-action={change.action}>
+      <span
+        className="text-xs font-medium text-muted-foreground"
+        data-action={change.action}
+      >
         {actionLabel(change.action)}
       </span>
       <BrainAvatar name={actorLabel(change.actor)} />
@@ -108,7 +111,7 @@ function ChangeRow({
           {body}
         </span>
       )}
-      <span className="brain-feed-meta">
+      <span className="flex items-center gap-2 font-mono text-xs whitespace-nowrap text-subtle-foreground tabular-nums">
         {change.attribute ? (
           <span className="brain-feed-attr">{change.attribute}</span>
         ) : null}
@@ -126,7 +129,7 @@ function ChangeRow({
           {formatWhen(change.at)}
         </time>
       </span>
-      <span className="brain-feed-action">
+      <span className="flex justify-end">
         {canUndo && change.undoable && !change.undoneAt ? (
           <DropdownMenu>
             <DropdownMenuTrigger

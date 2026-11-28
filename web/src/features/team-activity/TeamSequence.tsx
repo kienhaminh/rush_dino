@@ -197,7 +197,7 @@ export function TeamSequence({
               title={`${name(id)} · ${sent(id)} sent · ${received(id)} received`}
               onClick={() => selectAgent(selectedAgent === id ? "" : id)}
             >
-              <span className="team-seq-avatar">
+              <span className="team-seq-avatar grid size-[26px] place-items-center rounded-full text-xs text-muted-foreground">
                 {id === "main" ? (
                   <LottieAvatar data={mascotAnimation} size={26} />
                 ) : known.has(id) ? (
@@ -206,7 +206,9 @@ export function TeamSequence({
                   <span>{id === "operator" ? "You" : "?"}</span>
                 )}
               </span>
-              <span className="team-seq-lane-name">{name(id)}</span>
+              <span className="max-w-full truncate text-sm font-medium">
+                {name(id)}
+              </span>
             </button>
           ))}
         </div>
@@ -220,7 +222,7 @@ export function TeamSequence({
           }}
         >
           {older && (
-            <div className="team-seq-older">
+            <div className="flex justify-center pb-1">
               <Button
                 variant="ghost"
                 size="xs"

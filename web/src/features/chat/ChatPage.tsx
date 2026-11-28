@@ -1,4 +1,3 @@
-import "./ChatMotion.css";
 import { useIsMobile } from "@/hooks/use-mobile";
 import {
   Fragment,

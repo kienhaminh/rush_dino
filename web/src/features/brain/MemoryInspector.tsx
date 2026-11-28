@@ -45,7 +45,7 @@ export function RecordInspector({
     .join(" · ");
   return (
     <>
-      <div className="brain-inspector-head">
+      <div className="flex min-h-7 flex-wrap items-center gap-2 pr-8">
         <span className="brain-kind">
           <i className="brain-key" data-kind={record.kind} aria-hidden="true" />
           {label}
@@ -54,9 +54,12 @@ export function RecordInspector({
           <Badge variant="secondary">{statusLabel(record.status)}</Badge>
         ) : null}
       </div>
-      <p className="brain-quote">{record.text}</p>
+      <p className="text-lg font-medium break-words">{record.text}</p>
       {record.qualifiers.length > 0 ? (
-        <ul className="brain-qualifiers" aria-label="Qualifiers">
+        <ul
+          className="flex list-disc flex-col gap-1 pl-4 text-muted-foreground"
+          aria-label="Qualifiers"
+        >
           {record.qualifiers.map((qualifier) => (
             <li key={qualifier}>{qualifier}</li>
           ))}
@@ -108,7 +111,7 @@ export function RecordInspector({
       ) : null}
       <section className="brain-sub">
         <BrainHeading level={3} title="Where it came from" />
-        <ol className="brain-trail">
+        <ol className="flex flex-col">
           <li className="brain-trail-step">
             <span className="brain-trail-icon" aria-hidden="true">
               <MessageSquareQuote />
@@ -134,7 +137,7 @@ export function RecordInspector({
                 {change.undoneAt ? " · undone" : ""}
               </span>
               <time
-                className="brain-trail-time"
+                className="ml-auto flex-none pl-2 font-mono text-xs text-subtle-foreground tabular-nums"
                 dateTime={change.at}
                 title={formatUpdated(change.at)}
               >
@@ -155,7 +158,7 @@ export function RecordInspector({
             { label: "Kept as", value: tierLabel(record.tier) },
             {
               label: "Id",
-              value: <span className="brain-mono">{record.id}</span>,
+              value: <span className="font-mono text-xs">{record.id}</span>,
             },
           ]}
         />
@@ -168,16 +171,20 @@ export function NoteInspector({ file }: { file: MemoryFile }) {
   const core = file.name === "MEMORY.md";
   return (
     <>
-      <div className="brain-inspector-head">
+      <div className="flex min-h-7 flex-wrap items-center gap-2 pr-8">
         <span className="brain-kind">
           <i className="brain-key" data-kind="notes" aria-hidden="true" />
           {core ? "Core memory" : "Daily note"}
         </span>
       </div>
-      <p className="brain-quote brain-mono">{shortName(file)}</p>
-      <p className="brain-note">{fileMeta(file)}</p>
+      <p className="font-mono text-lg font-medium break-words">
+        {shortName(file)}
+      </p>
+      <p className="text-subtle-foreground">{fileMeta(file)}</p>
       {file.content.trim() ? (
-        <pre className="brain-file">{file.content}</pre>
+        <pre className="max-h-[60dvh] overflow-auto rounded-lg bg-surface-sunken p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words">
+          {file.content}
+        </pre>
       ) : (
         <BrainEmptyNote>This note is empty.</BrainEmptyNote>
       )}

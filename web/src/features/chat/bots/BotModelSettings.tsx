@@ -181,7 +181,7 @@ export function BotModelSettings({
 
   return (
     <>
-      <div className="panel-kv">
+      <div className="flex min-h-9 items-center justify-between gap-2 pr-1 pl-2 text-base">
         <span>Model</span>
         <ModelPicker
           profiles={profiles}
@@ -193,7 +193,7 @@ export function BotModelSettings({
           side="left"
         />
       </div>
-      <div className="panel-kv">
+      <div className="flex min-h-9 items-center justify-between gap-2 pr-1 pl-2 text-base">
         <span>Effort</span>
         <Select
           items={effortOptions.map((value) => ({
@@ -232,7 +232,7 @@ export function BotModelSettings({
           </SelectContent>
         </Select>
       </div>
-      <div className="panel-kv">
+      <div className="flex min-h-9 items-center justify-between gap-2 pr-1 pl-2 text-base">
         <span>Oversight</span>
         <Select
           items={oversightOptions}
@@ -257,7 +257,9 @@ export function BotModelSettings({
         </Select>
       </div>
       {disabled && (
-        <p className="panel-note">Finish the current turn to change setup.</p>
+        <p className="p-2 text-sm text-muted-foreground">
+          Finish the current turn to change setup.
+        </p>
       )}
       <ErrorNotice error={mutation.error} />
     </>

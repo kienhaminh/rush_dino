@@ -87,13 +87,15 @@ export function TypeSafeCredential({ config }: { config: Config }) {
     setEditing(true);
   };
   return (
-    <div className="settings-provider" role="group" aria-label="TypeSafe">
-      <div className="settings-row">
+    <div role="group" aria-label="TypeSafe">
+      <div className="flex min-h-14 min-w-0 items-center justify-between gap-3 py-3 max-sm:flex-wrap">
         <ProviderLogo kind="typesafe" size={20} />
-        <div className="settings-row-content">
+        <div className="min-w-0 flex-1 max-sm:basis-[calc(100%-32px)]">
           <div className="flex flex-wrap items-center gap-2">
-            <strong className="settings-row-name">TypeSafe</strong>
-            <span className="settings-row-meta">Jev</span>
+            <strong className="m-0 text-sm font-medium break-words">
+              TypeSafe
+            </strong>
+            <span className="text-sm text-subtle-foreground">Jev</span>
             {(connected || verification.isPending) && (
               <ConnectionIndicator
                 key={verification.submittedAt}
@@ -107,7 +109,7 @@ export function TypeSafeCredential({ config }: { config: Config }) {
               />
             )}
           </div>
-          <div className="settings-provider-detail">
+          <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs break-words text-muted-foreground empty:hidden">
             {verification.isPending ? (
               <span role="status">Testing connection…</span>
             ) : failed ? (
@@ -118,7 +120,7 @@ export function TypeSafeCredential({ config }: { config: Config }) {
           </div>
           <ApiKeyGuide />
         </div>
-        <div className="settings-provider-actions">
+        <div className="flex flex-none flex-wrap items-center gap-1 max-sm:ml-8">
           {!keySet && (
             <Button variant="secondary" onClick={openEditor}>
               Connect
@@ -159,11 +161,15 @@ export function TypeSafeCredential({ config }: { config: Config }) {
         </div>
       </div>
       <div
-        className="settings-provider-feedback"
+        className={
+          feedback
+            ? "m-0 flex items-start gap-2 pb-3 pl-8 text-xs break-words text-destructive"
+            : "hidden"
+        }
         role="alert"
         hidden={!feedback}
       >
-        <AlertCircle aria-hidden="true" />
+        <AlertCircle className="mt-px size-3.5 flex-none" aria-hidden="true" />
         <span>{feedback instanceof Error ? feedback.message : feedback}</span>
       </div>
       {editing && (

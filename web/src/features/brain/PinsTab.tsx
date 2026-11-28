@@ -39,7 +39,7 @@ export function PinsTab({ query }: { query: string }) {
       errorTitle="Unable to load pins"
     >
       <BrainSplit label="Rules and pins">
-        <p className="brain-lede">
+        <p className="max-w-[640px] text-muted-foreground">
           Your explicit instructions, in your own words. Tell Main to add or
           change one; the Dreamer keeps them tidy.
           {budget > 0
@@ -47,7 +47,10 @@ export function PinsTab({ query }: { query: string }) {
             : ""}
         </p>
         {feed.length > 0 ? (
-          <section className="brain-block" aria-label="Recent pin changes">
+          <section
+            className="flex flex-col gap-2"
+            aria-label="Recent pin changes"
+          >
             <BrainHeading title="Recent changes" />
             <ChangesFeed
               changes={feed.slice(0, 5)}
@@ -57,7 +60,7 @@ export function PinsTab({ query }: { query: string }) {
             />
           </section>
         ) : null}
-        <section className="brain-group">
+        <section className="flex flex-col gap-1">
           <BrainHeading
             level={3}
             title="Pinned"
@@ -65,7 +68,7 @@ export function PinsTab({ query }: { query: string }) {
             marker="pin"
           />
           {active.length > 0 ? (
-            <ul className="brain-cards">
+            <ul className="flex flex-col gap-1">
               {active.map((pin) => (
                 <PinCard key={pin.id} pin={pin} />
               ))}
@@ -80,14 +83,14 @@ export function PinsTab({ query }: { query: string }) {
           )}
         </section>
         {superseded.length > 0 ? (
-          <section className="brain-group">
+          <section className="flex flex-col gap-1">
             <BrainHeading
               level={3}
               title="Replaced"
               count={superseded.length}
               note="· a newer pin on the same subject took over"
             />
-            <ul className="brain-cards">
+            <ul className="flex flex-col gap-1">
               {superseded.map((pin) => (
                 <PinCard key={pin.id} pin={pin} />
               ))}
@@ -101,9 +104,20 @@ export function PinsTab({ query }: { query: string }) {
 
 function PinCard({ pin }: { pin: PinnedInstruction }) {
   return (
-    <li className="brain-card" data-muted={pin.supersededBy ? "" : undefined}>
-      <p className="brain-card-text">{pin.text}</p>
-      <div className="brain-card-meta">
+    <li
+      className="flex flex-col gap-1 rounded-lg bg-item px-4 py-3"
+      data-muted={pin.supersededBy ? "" : undefined}
+    >
+      <p
+        className={
+          pin.supersededBy
+            ? "text-base whitespace-pre-wrap break-words text-muted-foreground"
+            : "text-base whitespace-pre-wrap break-words"
+        }
+      >
+        {pin.text}
+      </p>
+      <div className="flex flex-wrap items-center gap-2 font-mono text-xs text-subtle-foreground tabular-nums">
         {pin.subject || pin.attribute ? (
           <Badge variant="secondary">
             {[pin.subject, pin.attribute].filter(Boolean).join(" · ")}

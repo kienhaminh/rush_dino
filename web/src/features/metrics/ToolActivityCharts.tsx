@@ -109,8 +109,8 @@ function ActivityHeatmap({ data, zone }: { data: ToolActivity; zone: string }) {
   };
   return (
     <section aria-label="Tool call activity heatmap">
-      <div className="tool-activity-heading">
-        <h4>Activity by day and hour</h4>
+      <div className="mt-5 mb-3 flex flex-wrap items-baseline justify-between gap-2">
+        <h4 className="m-0">Activity by day and hour</h4>
       </div>
       <div
         role="grid"
@@ -185,7 +185,7 @@ function ActivityHeatmap({ data, zone }: { data: ToolActivity; zone: string }) {
           const cell = payload == null ? undefined : cells[payload];
           return (
             <TooltipContent variant="surface" side="top" sideOffset={6}>
-              <div className="tool-heatmap-popup">
+              <div className="flex min-w-[154px] flex-col items-stretch gap-2 tabular-nums">
                 {cell && (
                   <>
                     <b>
@@ -194,11 +194,16 @@ function ActivityHeatmap({ data, zone }: { data: ToolActivity; zone: string }) {
                     {cell.counts ? (
                       <>
                         <span>{number(total(cell.counts))} recorded calls</span>
-                        <div className="tool-heatmap-popup-outcomes">
+                        <div className="grid gap-1">
                           {outcomes.map((o) => (
-                            <span key={o.key}>
+                            <span
+                              key={o.key}
+                              className="flex items-center gap-2"
+                            >
                               {o.label}
-                              <b>{number(cell.counts![o.key])}</b>
+                              <b className="ml-auto pl-5">
+                                {number(cell.counts![o.key])}
+                              </b>
                             </span>
                           ))}
                         </div>
@@ -276,10 +281,10 @@ export function ToolActivityCharts({
     : null;
   const isHour = range === "24h";
   return (
-    <section className="tool-activity" aria-label="Tool call activity">
+    <section className="min-w-0" aria-label="Tool call activity">
       <div className="metrics-toolbar">
         <h3>Tool call activity</h3>
-        <div className="tool-activity-filter">
+        <div className="flex items-center gap-2 text-sm text-muted-foreground max-sm:w-full max-sm:justify-between">
           <span>Tool</span>
           <Select
             items={toolOptions}
@@ -306,7 +311,7 @@ export function ToolActivityCharts({
           </Select>
         </div>
       </div>
-      <p className="metrics-muted">
+      <p className="metrics-muted mt-2 mb-5">
         Recorded execution outcomes, grouped by call start time. Local time ·
         UTC{zone}. These are execution results, not quality estimates.
       </p>
@@ -328,26 +333,36 @@ export function ToolActivityCharts({
       ) : (
         <>
           <div
-            className="tool-activity-totals"
+            className="mt-5 mb-6 grid grid-cols-4 gap-4 max-sm:grid-cols-2"
             aria-label="Tool execution totals"
           >
-            <div>
-              <strong>{compact(calls)}</strong>
-              <span>Recorded calls</span>
+            <div className="flex min-w-0 flex-col gap-1">
+              <strong className="text-2xl font-semibold tabular-nums">
+                {compact(calls)}
+              </strong>
+              <span className="text-xs text-muted-foreground">
+                Recorded calls
+              </span>
             </div>
-            <div>
-              <strong>
+            <div className="flex min-w-0 flex-col gap-1">
+              <strong className="text-2xl font-semibold tabular-nums">
                 {percent(completed ? totals.succeeded / completed : null)}
               </strong>
-              <span>Success rate · finished calls</span>
+              <span className="text-xs text-muted-foreground">
+                Success rate · finished calls
+              </span>
             </div>
-            <div>
-              <strong>{number(totals.failed)}</strong>
-              <span>Failed</span>
+            <div className="flex min-w-0 flex-col gap-1">
+              <strong className="text-2xl font-semibold tabular-nums">
+                {number(totals.failed)}
+              </strong>
+              <span className="text-xs text-muted-foreground">Failed</span>
             </div>
-            <div>
-              <strong>{number(totals.blocked)}</strong>
-              <span>Blocked</span>
+            <div className="flex min-w-0 flex-col gap-1">
+              <strong className="text-2xl font-semibold tabular-nums">
+                {number(totals.blocked)}
+              </strong>
+              <span className="text-xs text-muted-foreground">Blocked</span>
             </div>
           </div>
           {!calls && (

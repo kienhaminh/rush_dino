@@ -1,5 +1,4 @@
-/* StatusDot has no queued form; queued is a blue ring the size of a small
-   StatusDot. */
+/* Team Activity: sequence diagram geometry, directional arrows, bursts, and responsive toolbar. */
 .team-dot-queued {
   display: inline-block;
   flex-shrink: 0;
@@ -16,23 +15,6 @@
 .team-key.is-reply {
   border-top-style: dashed;
 }
-/* Under the diagram, out of the way of the filters. */
-.team-legend {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 12px;
-  margin-top: 8px;
-  font-size: var(--type-micro);
-  color: var(--text-subtle);
-}
-.team-legend > span {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-/* The sequence: a sticky row of lanes over one scrolling body of arrows. */
 .team-seq {
   --time: 64px;
   min-width: 0;
@@ -74,26 +56,10 @@
     0 0 0 2px var(--sidebar-accent),
     0 0 0 3.5px var(--primary);
 }
-.team-seq-lane:focus-visible {
+.team-seq-lane:focus-visible,
+.team-seq-row:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: -2px;
-}
-.team-seq-avatar {
-  display: grid;
-  place-items: center;
-  width: 26px;
-  height: 26px;
-  border-radius: 50%;
-  font-size: var(--type-micro);
-  color: var(--muted-foreground);
-}
-.team-seq-lane-name {
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--type-secondary);
-  font-weight: 500;
 }
 .team-seq-body {
   max-height: max(420px, calc(100vh - 210px));
@@ -101,11 +67,6 @@
   padding: 8px 0 12px;
   min-width: max-content;
   width: 100%;
-}
-.team-seq-older {
-  display: flex;
-  justify-content: center;
-  padding-bottom: 4px;
 }
 .team-seq-day {
   display: grid;
@@ -132,10 +93,6 @@
 }
 .team-seq-row[aria-pressed="true"] {
   background: var(--sidebar-accent);
-}
-.team-seq-row:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: -2px;
 }
 .team-seq-row time {
   padding-left: 16px;
@@ -255,7 +212,6 @@
 .team-seq-burst .team-seq-label {
   font-weight: 500;
 }
-/* A burst's arrow stays neutral; its flagged states are counted beside it. */
 .team-seq-burst .team-seq-arrow {
   --arrow: color-mix(in srgb, var(--foreground) 45%, transparent);
 }
@@ -321,13 +277,11 @@
   font-weight: 500;
   color: var(--arrow);
 }
-/* The queued rule is a faded blue; its label keeps full-strength link blue. */
 .team-seq-arrow[data-state="pending"] .team-seq-label b {
   color: var(--accent-foreground);
 }
 
-/* One row: count, filters, refresh. Narrow, the filters take a row of
-   their own and share it equally. */
+/* One row: count, filters, refresh. Narrow, the filters take a row of their own. */
 .team-toolbar {
   container-type: inline-size;
   margin-bottom: 8px;
@@ -357,6 +311,11 @@
   gap: 8px;
   min-width: 0;
 }
+.team-day {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
 @container (max-width: 520px) {
   .team-toolbar-row {
     grid-template-columns: minmax(0, 1fr) auto;
@@ -377,140 +336,11 @@
   }
 }
 
-.team-exchange-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-.team-exchange-parties {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  font-size: var(--type-secondary);
-  font-weight: 500;
-}
-.team-exchange-parties svg {
-  flex-shrink: 0;
-  color: var(--muted-foreground);
-}
-.team-exchange-time {
-  margin-left: auto;
-  flex-shrink: 0;
-  font-family: var(--font-mono);
-  font-size: var(--type-micro);
-  color: var(--text-subtle);
-}
-.team-reply-body {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
-  overflow-wrap: anywhere;
-  font-size: var(--type-secondary);
-  line-height: 1.5;
-  color: color-mix(in srgb, var(--foreground) 78%, transparent);
-}
-
-.team-detail-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: -4px -8px 0 0;
-}
-.team-detail-head h2 {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  font-size: var(--type-body);
-  font-weight: 500;
-}
-.team-detail-head a {
-  font-weight: 500;
-}
-.team-detail-meta {
-  margin-top: 2px;
-  font-family: var(--font-mono);
-  font-size: var(--type-micro);
-  color: var(--text-subtle);
-}
-.team-detail-link {
-  color: var(--foreground);
-  text-decoration: underline;
-  text-decoration-color: var(--hair-strong);
-  text-underline-offset: 3px;
-  cursor: pointer;
-}
-.team-detail-link:hover {
-  text-decoration-color: currentColor;
-}
-.team-detail-body {
-  margin: 12px 0 16px;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  font-size: var(--type-secondary);
-  line-height: 1.6;
-}
-.team-detail-failure {
-  margin-bottom: 16px;
-  font-size: var(--type-secondary);
-  color: var(--destructive);
-}
-.team-detail-replies-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding-top: 12px;
-  margin-bottom: 8px;
-  border-top: 1px solid var(--hair);
-  font-size: var(--type-secondary);
-  font-weight: 500;
-}
-.team-detail-replies-title span {
-  font-family: var(--font-mono);
-  font-size: var(--type-micro);
-  font-weight: 400;
-  color: var(--text-subtle);
-}
-.team-replies {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.team-reply {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 8px 12px;
-  margin: 0 -12px;
-  border-radius: var(--corner-md);
-  text-align: left;
-  cursor: pointer;
-}
-.team-reply:hover {
-  background: var(--muted);
-}
-.team-reply:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: -2px;
-}
-
-/* The opened message sits under its arrow, across the lanes. */
 .team-seq-detail {
   position: relative;
   margin: 2px 16px 12px calc(var(--time) + 4px);
-  /* No wider than the visible diagram on a phone. */
   max-width: min(720px, calc(100cqw - var(--time) - 20px));
   padding: 12px 16px 16px;
   border-radius: var(--corner-md);
   background: var(--background);
-}
-.team-day {
-  display: flex;
-  align-items: center;
-  gap: 4px;
 }

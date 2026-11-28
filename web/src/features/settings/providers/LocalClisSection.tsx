@@ -48,22 +48,22 @@ export function LocalClisSection() {
       }
     >
       {query.isPending ? (
-        <div className="settings-row">
-          <p className="settings-row-description">
+        <div className="flex min-h-14 min-w-0 items-center justify-between gap-4 py-3 max-md:gap-3">
+          <p className="mt-0.5 max-w-[470px] text-xs text-muted-foreground">
             Checking installed coding agent CLIs…
           </p>
         </div>
       ) : null}
 
       {query.error ? (
-        <div className="settings-row">
+        <div className="flex min-h-14 min-w-0 items-center justify-between gap-4 py-3 max-md:gap-3">
           <ErrorNotice error={query.error} />
         </div>
       ) : null}
 
       {!query.isPending && !query.error && clis.length === 0 ? (
-        <div className="settings-row">
-          <p className="settings-row-description">
+        <div className="flex min-h-14 min-w-0 items-center justify-between gap-4 py-3 max-md:gap-3">
+          <p className="mt-0.5 max-w-[470px] text-xs text-muted-foreground">
             No coding agent CLIs found.
           </p>
         </div>
@@ -72,15 +72,20 @@ export function LocalClisSection() {
       {clis.map((cli) => {
         const meta = CODING_CLI_META[cli.id];
         return (
-          <div className="settings-row" key={cli.id}>
+          <div
+            className="flex min-h-14 min-w-0 items-center justify-between gap-4 py-3 max-md:gap-3"
+            key={cli.id}
+          >
             {meta ? (
               <ProviderLogo kind={meta.logoKind} size={20} />
             ) : (
               <Terminal className="size-5 shrink-0 text-icon" />
             )}
-            <div className="settings-row-content">
+            <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-1.5">
-                <p className="settings-row-name">{meta?.label ?? cli.binary}</p>
+                <p className="m-0 text-sm font-medium break-words">
+                  {meta?.label ?? cli.binary}
+                </p>
                 <span className="font-mono text-xs text-subtle-foreground">
                   {cli.binary}
                 </span>
@@ -91,19 +96,27 @@ export function LocalClisSection() {
                 ))}
               </div>
               {cli.available && cli.path ? (
-                <p className="settings-row-description settings-mono">
+                <p className="mt-0.5 max-w-[470px] font-mono text-xs break-words text-muted-foreground">
                   {cli.path}
                 </p>
               ) : (
-                <p className="settings-row-description">
+                <p className="mt-0.5 max-w-[470px] text-xs text-muted-foreground">
                   Not installed on PATH — {cli.usageHint}
                 </p>
               )}
             </div>
             <span
-              className="settings-connection"
+              className="inline-flex flex-none items-center gap-2 text-sm text-muted-foreground"
               data-state={cli.available ? "connected" : "missing"}
             >
+              <i
+                className={
+                  cli.available
+                    ? "size-1.5 flex-none rounded-full bg-success-fill"
+                    : "size-1.5 flex-none rounded-full bg-icon"
+                }
+                aria-hidden="true"
+              />
               {cli.available ? "Ready" : "Missing"}
             </span>
           </div>

@@ -67,8 +67,8 @@ export function MetricsPage() {
   const refresh = () =>
     void client.invalidateQueries({ queryKey: ["metrics"] });
   return (
-    <div className="metrics-page flex min-h-0 flex-1 flex-col">
-      <div className="metrics-heading">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col text-sm">
+      <div className="metrics-heading mx-auto w-full max-w-[1400px] px-6 pt-6 pb-4 max-sm:px-4 max-sm:pt-5 max-sm:pb-3">
         <PageHeading
           title="Metrics"
           subtitle="Usage, costs, and performance for the selected time range."
@@ -113,7 +113,7 @@ export function MetricsPage() {
         aria-label="Metrics"
       >
         {developerMode && (
-          <div className="metrics-bar">
+          <div className="mx-auto flex min-h-7 w-full max-w-[1400px] flex-none flex-wrap items-center justify-between gap-3 px-6 pb-4 max-sm:gap-2 max-sm:px-4 max-sm:pb-3">
             <div className="metrics-tabs">
               <TabsList aria-label="Metrics views" wrap>
                 {visibleTabs.map((t) => (

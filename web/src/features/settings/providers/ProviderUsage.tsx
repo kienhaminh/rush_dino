@@ -35,10 +35,10 @@ export function ProviderUsage({
   const single = windows.length === 1;
   return (
     <section
-      className="settings-provider-usage"
+      className="mb-3 ml-8 text-xs tabular-nums max-sm:ml-0"
       aria-label={`Usage for ${profileName}`}
     >
-      <div className="settings-provider-usage-heading">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2 font-medium">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
           <span>
             {single ? quotaWindowLabel(windows[0]!.label) : "Usage limits"}
@@ -82,11 +82,11 @@ export function ProviderUsage({
           <Skeleton className="h-1.5 w-full" />
         </div>
       ) : (
-        <div className="settings-provider-usage-windows">
+        <div className="grid grid-cols-1 gap-4 empty:hidden">
           {windows.map((window) => {
             const remaining = remainingPercent(window);
             return (
-              <div className="settings-provider-usage-window" key={window.id}>
+              <div className="flex flex-col gap-2" key={window.id}>
                 {!single && (
                   <div className="flex flex-wrap items-baseline justify-between gap-2">
                     <span>{quotaWindowLabel(window.label)}</span>
@@ -119,7 +119,9 @@ function remainingPercent(window: UsageWindow): number {
 function Remaining({ window }: { window: UsageWindow }) {
   return (
     <span className="font-normal">
-      <strong>{percent(remainingPercent(window))}%</strong>{" "}
+      <strong className="text-sm font-medium">
+        {percent(remainingPercent(window))}%
+      </strong>{" "}
       <span className="text-muted-foreground">remaining</span>
     </span>
   );

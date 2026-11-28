@@ -179,7 +179,7 @@ export function ContextWindow({
   if (!metrics)
     return (
       <div>
-        <p className="runtime-note">
+        <p className="my-1 text-xs text-muted-foreground">
           {compacted
             ? "Context refreshed. Usage updates after the next reply."
             : "Context not measured yet. Send a message to collect usage."}
@@ -192,7 +192,7 @@ export function ContextWindow({
   return (
     <div>
       <div
-        className="context-total"
+        className="mb-2 flex justify-between gap-2 text-sm tabular-nums"
         aria-label={
           used === null
             ? "Context usage unavailable"
@@ -210,7 +210,7 @@ export function ContextWindow({
                   ? "Context used"
                   : "Recorded context"}
         </span>
-        <span>
+        <span className="text-muted-foreground">
           {used === null
             ? "—"
             : `${amount(used)}${limit ? ` / ${compact(limit)}` : " tokens"}`}
@@ -218,7 +218,7 @@ export function ContextWindow({
       </div>
       {limit && used !== null && (
         <div
-          className="context-meter"
+          className="mb-2 flex h-2 gap-px overflow-hidden rounded-sm bg-border"
           role="meter"
           aria-label={
             estimated ? "Estimated context window used" : "Context window used"
@@ -234,7 +234,7 @@ export function ContextWindow({
               <i
                 key={part.label}
                 title={`${part.label}: ${amount(part.tokens, hasParts || estimated)}`}
-                className="swatch"
+                className="swatch h-full flex-none"
                 style={
                   {
                     width: `${(part.tokens / Math.max(limit, sum, used)) * 100}%`,
@@ -246,7 +246,7 @@ export function ContextWindow({
         </div>
       )}
       {developerMode && (
-        <p className="runtime-note context-progress-label">
+        <p className="my-1 flex justify-between text-xs text-muted-foreground">
           <span>{used !== null ? "Estimate" : ""}</span>
           <span aria-label="Prompt caching">
             {cacheRate === null
@@ -256,19 +256,26 @@ export function ContextWindow({
         </p>
       )}
       {used !== null && !limit && (
-        <p className="runtime-note">Window limit unavailable</p>
+        <p className="my-1 text-xs text-muted-foreground">
+          Window limit unavailable
+        </p>
       )}
       {developerMode &&
         rows.map((part) => (
-          <div className="context-part" key={part.label}>
+          <div
+            className="grid grid-cols-[8px_minmax(0,1fr)_42px_42px] items-center gap-1 text-xs leading-5 tabular-nums"
+            key={part.label}
+          >
             <i
-              className="swatch"
+              className="swatch size-2 rounded-sm"
               style={{ "--swatch": part.color } as CSSProperties}
               aria-hidden="true"
             />
             <span>{part.label}</span>
-            <span>{amount(part.tokens, hasParts || estimated)}</span>
-            <span>
+            <span className="text-right text-muted-foreground">
+              {amount(part.tokens, hasParts || estimated)}
+            </span>
+            <span className="text-right">
               {limit
                 ? `${hasParts || estimated ? "≈" : ""}${((part.tokens / limit) * 100).toFixed(1)}%`
                 : "—"}
@@ -276,11 +283,13 @@ export function ContextWindow({
           </div>
         ))}
       {developerMode && free !== null && (
-        <div className="context-part context-free">
-          <i aria-hidden="true" />
+        <div className="grid grid-cols-[8px_minmax(0,1fr)_42px_42px] items-center gap-1 text-xs leading-5 text-muted-foreground tabular-nums">
+          <i className="size-2 rounded-sm bg-border" aria-hidden="true" />
           <span>Free space</span>
-          <span>{amount(free)}</span>
-          <span>
+          <span className="text-right text-muted-foreground">
+            {amount(free)}
+          </span>
+          <span className="text-right">
             {estimated ? "≈" : ""}
             {((free / limit!) * 100).toFixed(1)}%
           </span>
@@ -304,7 +313,9 @@ export function ContextWindow({
         </ContextActions>
       )}
       {developerMode && !hasParts && trace.isFetching && (
-        <p className="runtime-note">Loading usage breakdown…</p>
+        <p className="my-1 text-xs text-muted-foreground">
+          Loading usage breakdown…
+        </p>
       )}
       {developerMode && trace.isError && (
         <Button variant="ghost" size="xs" onClick={() => void trace.refetch()}>

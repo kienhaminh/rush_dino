@@ -121,14 +121,14 @@ export function MessageTrace({
       }}
     >
       <DialogContent size="xl" layout="panel" showCloseButton={false}>
-        <div className="trace-toolbar">
+        <div className="flex h-[44px] min-h-[44px] flex-row items-center gap-3 border-b border-border px-4 max-md:h-auto max-md:flex-wrap max-md:gap-2 max-md:p-3">
           <DialogHeader>
             <DialogTitle>Trace</DialogTitle>
           </DialogHeader>
-          <div className="trace-id flex-1">
+          <div className="min-w-0 flex-1 truncate font-mono text-xs">
             <DialogDescription>{currentTraceId}</DialogDescription>
           </div>
-          <div className="trace-toolbar-actions">
+          <div className="ml-auto flex shrink-0 items-center gap-2 max-md:basis-full max-md:justify-between max-md:gap-1">
             {currentTraceId !== traceId && (
               <Button
                 variant="ghost"
@@ -176,7 +176,7 @@ export function MessageTrace({
             </Button>
           </div>
         </div>
-        <div className="trace-browser-scroll">
+        <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
           <ScrollArea
             className="size-full"
             viewportProps={{
@@ -185,10 +185,16 @@ export function MessageTrace({
               role: "region",
             }}
           >
-            <aside className="trace-recent" aria-label="Recent traces">
-              <div className="trace-list-filters">
-                <h3>
-                  Recent traces <span>{recent.data?.total ?? ""}</span>
+            <aside
+              className="flex min-h-0 min-w-0 flex-col border-r border-border bg-popover max-md:flex-none max-md:border-r-0 max-md:border-b"
+              aria-label="Recent traces"
+            >
+              <div className="flex flex-col gap-2 border-b border-border p-3">
+                <h3 className="text-sm font-semibold text-muted-foreground">
+                  Recent traces{" "}
+                  <span className="ml-2 font-normal">
+                    {recent.data?.total ?? ""}
+                  </span>
                 </h3>
                 <label className="sr-only" htmlFor="trace-scope">
                   Trace scope
@@ -228,7 +234,7 @@ export function MessageTrace({
                     </SelectGroup>
                   </SelectContent>
                 </Select>
-                <div className="trace-filter-pair">
+                <div className="flex gap-2">
                   <Select
                     items={[
                       { value: "", label: "Any status" },
@@ -299,12 +305,12 @@ export function MessageTrace({
                   </Select>
                 </div>
               </div>
-              <div className="trace-history-scroll">
+              <div className="min-h-0 min-w-0 flex-1 overflow-hidden max-md:flex-none">
                 <ScrollArea
                   className="size-full"
                   viewportProps={{
                     "aria-label": "Trace history results",
-                    className: "trace-history-list",
+                    className: "h-full min-h-0 p-3 max-md:h-auto",
                     role: "region",
                   }}
                 >
@@ -322,13 +328,15 @@ export function MessageTrace({
                       />
                     ))}
                     {recent.data?.items.length === 0 && (
-                      <p className="trace-empty">No traces match</p>
+                      <p className="p-5 text-sm text-muted-foreground">
+                        No traces match
+                      </p>
                     )}
                   </AsyncContent>
                 </ScrollArea>
               </div>
               {recent.data && recent.data.total > 50 && (
-                <div className="trace-pagination">
+                <div className="flex items-center justify-between border-t border-border p-2 text-xs">
                   <Button
                     variant="ghost"
                     size="sm"

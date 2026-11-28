@@ -195,7 +195,7 @@ test("BoardPage renders Kanban columns, moves, dispatches, and filters tasks", a
     ).toBe(true);
 
     // Dragging the card onto Blocked moves it there.
-    const card = host.querySelector<HTMLElement>("article.board-card")!;
+    const card = host.querySelector<HTMLElement>("article")!;
     const blocked = host.querySelector<HTMLElement>(
       'section[aria-label="Blocked column"]',
     )!;
@@ -217,7 +217,7 @@ test("BoardPage renders Kanban columns, moves, dispatches, and filters tasks", a
           call.body === JSON.stringify({ status: "blocked" }),
       ),
     ).toBe(true);
-    expect(blocked.querySelector("article.board-card")?.textContent).toContain(
+    expect(blocked.querySelector("article")?.textContent).toContain(
       "Review PRs",
     );
 

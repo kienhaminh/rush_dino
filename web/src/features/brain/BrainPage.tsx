@@ -65,7 +65,7 @@ function BrainScreen({ tab }: { tab: BrainTab }) {
   }, []);
 
   const search = (
-    <div className="brain-find">
+    <div className={narrow ? "w-full min-w-0" : "w-[248px] min-w-0"}>
       <InputGroup>
         <InputGroupAddon>
           <Search aria-hidden="true" />
@@ -85,7 +85,10 @@ function BrainScreen({ tab }: { tab: BrainTab }) {
           }}
         />
         <InputGroupAddon align="inline-end">
-          <kbd className="brain-kbd" aria-hidden="true">
+          <kbd
+            className="inline-grid h-[18px] min-w-[18px] place-items-center rounded-sm bg-muted font-sans text-xs text-subtle-foreground max-md:sr-only"
+            aria-hidden="true"
+          >
             /
           </kbd>
         </InputGroupAddon>
@@ -106,9 +109,11 @@ function BrainScreen({ tab }: { tab: BrainTab }) {
             {views.map(({ value, label, icon: Icon }) => (
               <TabsTrigger key={value} value={value}>
                 <Icon aria-hidden="true" />
-                <span className="brain-tab-label">{label}</span>
+                <span className="max-md:sr-only">{label}</span>
                 {counts[value] === undefined ? null : (
-                  <span className="brain-tab-count">{counts[value]}</span>
+                  <span className="text-sm font-normal text-subtle-foreground tabular-nums max-md:sr-only">
+                    {counts[value]}
+                  </span>
                 )}
               </TabsTrigger>
             ))}
@@ -116,7 +121,7 @@ function BrainScreen({ tab }: { tab: BrainTab }) {
         </Tabs>
       </PageActions>
       {narrow ? null : <PageActions>{search}</PageActions>}
-      {narrow ? <div className="brain-mobile-find">{search}</div> : null}
+      {narrow ? <div className="flex-none px-4 pb-1">{search}</div> : null}
       {tab === "memory" ? (
         <MemoryTab query={query} />
       ) : tab === "pins" ? (
