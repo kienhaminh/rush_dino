@@ -127,3 +127,20 @@ fn build_system_prompt_is_deterministic_and_sorts_tools_skills_and_agents() {
     assert!(prompt_a.contains("## User Preferences"));
     assert!(prompt_a.contains("Prefers concise responses."));
 }
+
+#[test]
+fn list_spaces_tool_adds_per_space_tool_guidance() {
+    let mut params = make_params();
+    params.tool_defs = vec![ToolDefinition {
+        name: "list_spaces".to_owned(),
+        description: "List Spaces".to_owned(),
+        parameters: serde_json::Value::Null,
+    }];
+    let prompt = build_system_prompt(params);
+    assert!(prompt.contains("`list_spaces`"));
+    assert!(prompt.contains("`build_space`"));
+    assert!(prompt.contains("`research_space`"));
+    assert!(prompt.contains("`office_space`"));
+    assert!(prompt.contains("`design_space`"));
+    assert!(!prompt.contains("with `space` (`action: \"list\"`"));
+}

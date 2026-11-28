@@ -53,7 +53,7 @@ pub struct EngineBuildInput {
     pub background: Option<Arc<dyn crate::background_model::BackgroundProviderSource>>,
     /// The server's background processes; they outlive the engine (ADR 0060).
     pub background_processes: Arc<crate::background_processes::BackgroundProcesses>,
-    /// Additional in-process tools supplied by the server crate (e.g. `space`, `capabilities`).
+    /// Additional in-process tools supplied by the server crate (e.g. `list_spaces`, `capabilities`).
     pub extra_tools: Vec<Arc<dyn Tool>>,
 }
 

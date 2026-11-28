@@ -94,8 +94,8 @@ fn build_tooling_section(tools: &[ToolDefinition]) -> Vec<String> {
     if tools.iter().any(|tool| tool.name == "background_process") {
         lines.push(BACKGROUND_PROCESSES.to_owned());
     }
-    if tools.iter().any(|tool| tool.name == "space") {
-        lines.push("Read or update enabled Spaces with `space` (`action: \"list\"` first to discover Space ids and schemas).".to_owned());
+    if tools.iter().any(|tool| tool.name == "list_spaces") {
+        lines.push("Discover Space ids and enabled status with `list_spaces`, then read or update enabled Spaces with their dedicated tools (such as `build_space`, `research_space`, `office_space`, or `design_space` when enabled).".to_owned());
     }
     if tools.iter().any(|tool| tool.name == "capabilities") {
         lines.push("Inspect installed local CLIs and provider readiness with `capabilities`.".to_owned());

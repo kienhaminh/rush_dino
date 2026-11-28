@@ -10,7 +10,7 @@ use serde_json::Value;
 use rushdino_common::Result;
 use rushdino_providers::types::ToolDefinition;
 
-/// Tool sources named `space:<id>` hold a Space's functions for Main, not an MCP server's.
+/// Tool sources named `space:<id>` hold a Space's functions, not an MCP server's.
 pub const SPACE_SOURCE_PREFIX: &str = "space:";
 
 #[async_trait]
@@ -94,6 +94,22 @@ impl ToolRegistry {
     /// External tools the live configuration offers.
     pub fn enabled_external_tools(&self) -> Vec<Arc<dyn Tool>> {
         self.external_tools()
+            .into_iter()
+            .filter(|tool| !self.is_disabled(tool.name()))
+            .collect()
+    }
+
+    /// Enabled external tools contributed by active Spaces (`space:<id>`).
+    pub fn enabled_space_tools(&self) -> Vec<Arc<dyn Tool>> {
+        let space_tools: Vec<Arc<dyn Tool>> = self
+            .external
+            .read()
+            .expect("tool registry lock poisoned")
+            .iter()
+            .filter(|(source, _)| source.starts_with(SPACE_SOURCE_PREFIX))
+            .flat_map(|(_, tools)| tools.iter().cloned())
+            .collect();
+        space_tools
             .into_iter()
             .filter(|tool| !self.is_disabled(tool.name()))
             .collect()
@@ -237,8 +253,8 @@ pub const MAIN_TOOLS: [&str; 20] = [
     "memory",
     "background_process",
     "generate_image",
-    "space",
     "capabilities",
+    "list_spaces",
 ];
 
 /// Tools always available to non-Main teammates unless `__no_tools__` is configured.
@@ -252,8 +268,8 @@ pub const AGENT_BASE_TOOLS: &[&str] = &[
     "memory",
     "background_process",
     "generate_image",
-    "space",
     "capabilities",
+    "list_spaces",
 ];
 
 /// Parse a teammate's comma-separated `tools` field.
@@ -285,8 +301,8 @@ pub const TEAM_TOOLS: [&str; 17] = [
     "memory",
     "background_process",
     "generate_image",
-    "space",
     "capabilities",
+    "list_spaces",
 ];
 
 pub struct SessionToolContext {
@@ -313,8 +329,7 @@ impl SessionToolContext {
         }
     }
 
-    /// Main's simple harness: these built-in tools plus the operator's MCP tools, all sent every
-    /// request. RushDino itself is driven through the `rushdino` CLI from `bash` (ADR 0045).
+    /// Main's simple harness: `MAIN_TOOLS` plus enabled external tools (MCP and Space tools).
     pub fn for_main(&self) -> Self {
         Self {
             tools: self
@@ -446,12 +461,20 @@ impl SessionToolContext {
             .cloned()
             .collect();
         if let Some(external) = &self.external {
-            tools.extend(
-                external
-                    .enabled_external_tools()
-                    .into_iter()
-                    .filter(|tool| !no_tools && allowed.contains(&tool.name())),
-            );
+            if !no_tools {
+                for tool in external.enabled_space_tools() {
+                    if !tools.iter().any(|existing| existing.name() == tool.name()) {
+                        tools.push(tool);
+                    }
+                }
+                for tool in external.enabled_external_tools() {
+                    if allowed.contains(&tool.name())
+                        && !tools.iter().any(|existing| existing.name() == tool.name())
+                    {
+                        tools.push(tool);
+                    }
+                }
+            }
         }
         Self {
             tools,
