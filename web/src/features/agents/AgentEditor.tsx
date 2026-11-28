@@ -13,8 +13,8 @@ import {
 } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { Modal } from "../../components/Modal";
-import { ErrorNotice } from "../../components/AsyncContent";
+import { Modal } from "@/components/Modal";
+import { ErrorNotice } from "@/components/AsyncContent";
 import { agentsApi, agentKeys, oversightLabel } from "./api";
 import type { Agent, BotAvatarSpec, OversightLevel } from "./api";
 import { AvatarStudioPicker } from "./AvatarStudioPicker";

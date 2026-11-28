@@ -1,7 +1,7 @@
 import { Badge } from "@/components/ui/badge";
 import { AgentAvatar } from "@/features/agents/AgentAvatar";
 import type { Agent } from "@/features/agents/api";
-import { MascotAvatar } from "@/features/chat/MascotAvatar";
+import { MascotAvatar } from "@/components/conversation/MascotAvatar";
 import type { BotTaskPriority } from "./api";
 import { agentName, priorityLabel } from "./taskMeta";
 

@@ -18,7 +18,7 @@ import {
   AsyncContent,
   EmptyState,
   ErrorNotice,
-} from "../../components/AsyncContent";
+} from "@/components/AsyncContent";
 import { PageActions } from "@/components/PageActions";
 import { agentKeys } from "../agents/api";
 import { brainKeys } from "../brain/api";

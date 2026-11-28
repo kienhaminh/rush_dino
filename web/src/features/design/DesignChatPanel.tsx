@@ -5,8 +5,8 @@ import { Composer } from "@/components/ui/composer";
 import { Spinner } from "@/components/ui/spinner";
 import { StatusDot } from "@/components/ui/status-dot";
 import type { InputRequest, Message } from "@/features/chat/api";
-import { MarkdownContent } from "@/features/chat/MarkdownContent";
-import { QuestionForm } from "@/features/chat/QuestionForm";
+import { MarkdownContent } from "@/components/conversation/MarkdownContent";
+import { QuestionForm } from "@/components/conversation/QuestionForm";
 import { stepLabel, stripDesignHeader } from "./frameModel";
 
 /**

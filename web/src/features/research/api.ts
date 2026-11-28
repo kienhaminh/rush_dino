@@ -1,5 +1,5 @@
 import type { ConversationUpdates, Run } from "../chat/api";
-import type { BuildAgentMessage } from "../build/api";
+import type { BuildAgentMessage } from "@/components/spaces/BuildMissionFeed";
 import { request, segment } from "@/lib/http";
 
 export type ExperimentStatus =

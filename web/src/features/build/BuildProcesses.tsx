@@ -11,16 +11,16 @@ import { Square } from "lucide-react";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { StatusDot } from "@/components/ui/status-dot";
-import { parseAnsiLines, type AnsiSegment, type AnsiStyle } from "./ansi";
+import { parseAnsiLines, type AnsiSegment, type AnsiStyle } from "./session/ansi";
 import {
   buildApi,
   buildKeys,
   type BackgroundProcess,
   type BackgroundProcessLine,
 } from "./api";
-import { Note } from "./BuildFileViews";
-import { errorText } from "./buildFiles";
-import { useSessionProcesses } from "./useSessionProcesses";
+import { Note } from "./files/BuildFileViews";
+import { errorText } from "./files/buildFiles";
+import { useSessionProcesses } from "./session/useSessionProcesses";
 
 /** How often a running process's output is reread while the tab is shown. */
 const OUTPUT_REFRESH_MS = 1_000;

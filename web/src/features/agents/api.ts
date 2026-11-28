@@ -1,4 +1,4 @@
-import { request, segment } from "../../lib/http";
+import { request, segment } from "@/lib/http";
 import type { BotAvatarSpec } from "./botAvatarData";
 
 export type { BotAvatarSpec };

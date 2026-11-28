@@ -6,9 +6,9 @@ import { Composer } from "@/components/ui/composer";
 import { StatusDot } from "@/components/ui/status-dot";
 import { AgentAvatar } from "@/features/agents/AgentAvatar";
 import type { InputRequest, Message } from "@/features/chat/api";
-import { watchConversationChanges } from "@/features/chat/conversationEvents";
-import { MarkdownContent } from "@/features/chat/MarkdownContent";
-import { QuestionForm } from "@/features/chat/QuestionForm";
+import { watchConversationChanges } from "@/lib/conversationEvents";
+import { MarkdownContent } from "@/components/conversation/MarkdownContent";
+import { QuestionForm } from "@/components/conversation/QuestionForm";
 import { officeApi, officeKeys, type Page } from "./api";
 import { newId, pageTitle, stripPageHeader } from "./officeModel";
 

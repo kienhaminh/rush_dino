@@ -63,18 +63,8 @@ export interface BuildSessionDisk {
   bytes: number;
 }
 
-export interface BuildAgentMessage {
-  id: string;
-  from_agent: string;
-  to_agent: string;
-  content: string;
-  created_at: string;
-  state: string;
-  kind: string;
-  expected_proof?: string | null;
-  boundaries?: string | null;
-  reply_to_message_id?: string | null;
-}
+import type { BuildAgentMessage } from "@/components/spaces/BuildMissionFeed";
+export type { BuildAgentMessage };
 
 export interface BuildSessionDetail {
   session: BuildSession;

@@ -10,7 +10,7 @@ import {
 } from "@/components/ui/command";
 import { agentKeys, agentsApi } from "@/features/agents/api";
 import { spaceKeys, spacesApi } from "@/features/spaces/api";
-import { Modal } from "../components/Modal";
+import { Modal } from "@/components/Modal";
 
 export function QuickNavigation({ onClose }: { onClose: () => void }) {
   const navigate = useNavigate();

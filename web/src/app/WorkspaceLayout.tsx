@@ -21,9 +21,9 @@ import {
   SidebarTrigger,
   useSidebar,
 } from "@/components/ui/sidebar";
-import { request } from "../lib/http";
-import { useSustainedOffline } from "../lib/connectionState";
-import { MascotAvatar } from "../features/chat/MascotAvatar";
+import { request } from "@/lib/http";
+import { useSustainedOffline } from "@/lib/connectionState";
+import { MascotAvatar } from "@/components/conversation/MascotAvatar";
 import { HomeBotsSidebar } from "../features/home/HomeBotsSidebar";
 import { spaceKeys, spacesApi, type SpaceView } from "../features/spaces/api";
 import { QuickNavigation } from "./QuickNavigation";

@@ -25,32 +25,32 @@ import {
   MessageScrollerButton,
 } from "@/components/ui/message-scroller";
 import { Marker, MarkerContent } from "@/components/ui/marker";
-import { AsyncContent } from "../../components/AsyncContent";
-import { useChat } from "./useChat";
-import { EmptyChatState } from "./EmptyChatState";
-import { AgentMessageNote } from "./AgentMessageNote";
+import { AsyncContent } from "@/components/AsyncContent";
+import { useChat } from "./state/useChat";
+import { EmptyChatState } from "./turns/EmptyChatState";
+import { AgentMessageNote } from "./turns/AgentMessageNote";
 import {
   groupAgentNotesByMessageIndex,
   type AgentNoteGroup,
-} from "./agentMessageNotes";
-import { ActiveTurn, AgentTurn, FailureBubble, UserTurn } from "./TurnView";
-import { turnLayout } from "./turnLayout";
-import { timeLabel } from "./timeLabels";
-import { isOutgoingRecorded, type OutgoingMessage } from "./outgoingMessage";
+} from "./turns/agentMessageNotes";
+import { ActiveTurn, AgentTurn, FailureBubble, UserTurn } from "./turns/TurnView";
+import { turnLayout } from "./turns/turnLayout";
+import { timeLabel } from "./turns/timeLabels";
+import { isOutgoingRecorded, type OutgoingMessage } from "./state/outgoingMessage";
 import {
   beginPendingSend,
   savePendingSend,
   usePendingSend,
-} from "./usePendingSend";
-import { useTurnTrace } from "./useTurnTrace";
-import { QuestionForm } from "./QuestionForm";
-import { ChatInspector } from "./ChatInspector";
-import { BotDirectChat } from "./BotDirectChat";
-import { dinoStatus, liveTeammateCount } from "./dinoStatus";
-import { messageOf } from "../../lib/http";
-import { isLoopbackHost, useSustainedOffline } from "../../lib/connectionState";
+} from "./state/usePendingSend";
+import { useTurnTrace } from "./turns/useTurnTrace";
+import { QuestionForm } from "@/components/conversation/QuestionForm";
+import { ChatInspector } from "./inspector/ChatInspector";
+import { BotDirectChat } from "./bots/BotDirectChat";
+import { dinoStatus, liveTeammateCount } from "@/lib/dinoStatus";
+import { messageOf } from "@/lib/http";
+import { isLoopbackHost, useSustainedOffline } from "@/lib/connectionState";
 import type { Message } from "./api";
-import { type ChatComposerHandle, ChatComposer } from "./ChatComposer";
+import { type ChatComposerHandle, ChatComposer } from "./composer/ChatComposer";
 import "./chat-layout.css";
 
 export function ChatPage() {

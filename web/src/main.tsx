@@ -12,9 +12,9 @@ import "@fontsource/be-vietnam-pro/700.css";
 import "@fontsource/jetbrains-mono/400.css";
 import "@fontsource/jetbrains-mono/500.css";
 import "./styles.css";
-import { initializeAppearance } from "./features/settings/appearance";
-import { workspaceUrl } from "./lib/workspaceUrl";
-import { captureBrowserSession } from "./lib/browserSession";
+import { initializeAppearance } from "./features/settings/general/appearance";
+import { workspaceUrl } from "@/lib/workspaceUrl";
+import { captureBrowserSession } from "@/lib/browserSession";
 
 captureBrowserSession();
 const canonicalUrl = workspaceUrl(new URL(window.location.href));

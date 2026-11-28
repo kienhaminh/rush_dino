@@ -1,4 +1,4 @@
-import { request, segment } from "../../lib/http";
+import { request, segment } from "@/lib/http";
 export type ReasoningEffort =
   "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 export type Run = {

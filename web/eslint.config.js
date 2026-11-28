@@ -113,7 +113,7 @@ export default defineConfig([
   },
   {
     // The mascot is fixed brand artwork, not a themeable interface control.
-    files: ["src/features/chat/MascotAvatar.tsx"],
+    files: ["src/components/conversation/MascotAvatar.tsx"],
     rules: { "shadcn/no-raw-colors": "off" },
   },
   { files: ["vite.config.ts"], languageOptions: { globals: globals.node } },

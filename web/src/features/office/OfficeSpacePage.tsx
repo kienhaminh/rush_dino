@@ -14,7 +14,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { MarkdownLinkProvider } from "@/features/chat/MarkdownContent";
+import { MarkdownLinkProvider } from "@/components/conversation/MarkdownContent";
 import { spaceKeys, spacesApi } from "@/features/spaces/api";
 import {
   officeApi,
