@@ -12,6 +12,7 @@ pub mod inspect;
 pub mod open;
 pub mod process;
 pub mod release_updater;
+pub mod research;
 pub mod reset;
 pub mod runs;
 pub mod scoped;

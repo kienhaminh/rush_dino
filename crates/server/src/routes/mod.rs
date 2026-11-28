@@ -35,6 +35,7 @@ pub mod metrics_tool_quality;
 pub mod openrouter_oauth;
 pub mod pinned_instructions;
 pub mod providers;
+pub mod research_space;
 pub mod runs;
 pub mod sessions;
 pub mod skills;

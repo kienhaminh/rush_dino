@@ -32,6 +32,11 @@ const BuildSpacePage = lazy(() =>
     default: module.BuildSpacePage,
   })),
 );
+const ResearchSpacePage = lazy(() =>
+  import("../features/research/ResearchSpacePage").then((module) => ({
+    default: module.ResearchSpacePage,
+  })),
+);
 const SettingsPage = lazy(() =>
   import("../features/settings/SettingsPage").then((module) => ({
     default: module.SettingsPage,
@@ -40,7 +45,9 @@ const SettingsPage = lazy(() =>
 
 function AgentChatRedirect() {
   const { id } = useParams();
-  return <Navigate to={id ? `/chat/${encodeURIComponent(id)}` : "/chat"} replace />;
+  return (
+    <Navigate to={id ? `/chat/${encodeURIComponent(id)}` : "/chat"} replace />
+  );
 }
 
 export function App() {
@@ -59,6 +66,11 @@ export function App() {
         <Route path="spaces" element={<SpacesPage />} />
         <Route path="spaces/build" element={<BuildSpacePage />} />
         <Route path="spaces/build/:sessionId" element={<BuildSpacePage />} />
+        <Route path="spaces/research" element={<ResearchSpacePage />} />
+        <Route
+          path="spaces/research/:experimentId"
+          element={<ResearchSpacePage />}
+        />
         <Route path="spaces/*" element={<Navigate to="/spaces" replace />} />
         <Route path="settings" element={<SettingsPage />} />
         <Route path="*" element={<Navigate to="/chat" replace />} />

@@ -1,6 +1,7 @@
 //! Missions pinned to one folder (docs/features/safety.md, Write fence).
 //!
-//! A Build Session's mission is pinned to its project folder when the session starts. Every turn
+//! A Build Session's or Research experiment's mission is pinned to its project folder when its
+//! first turn starts. Every turn
 //! on that mission (Main's and each teammate's) then uses the folder as its workspace, and its
 //! shell and file tools may write only there, in the temp directories and in package caches, even
 //! under Full Access. Only the server pins a mission, from a folder the operator registered; no
@@ -245,7 +246,7 @@ pub async fn folder_for(pool: &SqlitePool, mission_id: Option<&str>) -> Result<O
     };
     if folder.is_empty() {
         return Err(AppError::Validation(
-            "this Build Session or its project was removed; its work stops here".into(),
+            "this mission's session or project was removed; its work stops here".into(),
         ));
     }
     let canonical = Path::new(&folder).canonicalize().map_err(|error| {

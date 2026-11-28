@@ -48,6 +48,7 @@ const KNOWN_SPACE_ICONS: ReadonlySet<QuietIconName> = new Set([
   "connector",
   "chat",
   "home",
+  "search",
 ]);
 
 function resolveSpaceIcon(
@@ -116,14 +117,17 @@ const sidebarPages = new Set(["chat", "settings"]);
 export function WorkspaceLayout() {
   const location = useLocation();
   const page = (location.pathname.split("/")[1] || "chat").toLowerCase();
-  const isBuildSpace =
-    location.pathname === "/spaces/build" ||
-    location.pathname.startsWith("/spaces/build/");
+  // Spaces that draw their own header row, as chat does.
+  const fullSpace = ["build", "research"].find(
+    (id) =>
+      location.pathname === `/spaces/${id}` ||
+      location.pathname.startsWith(`/spaces/${id}/`),
+  );
   const hasSidebar = sidebarPages.has(page);
   return (
     <SidebarProvider
       layout="rail"
-      data-page={isBuildSpace ? "build" : page}
+      data-page={fullSpace ?? page}
       open={hasSidebar}
       onOpenChange={() => {}}
       style={
