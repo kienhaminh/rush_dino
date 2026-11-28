@@ -42,6 +42,7 @@ pub mod soul_memory;
 pub mod spaces;
 pub mod system;
 pub mod team_activity;
+pub mod telegram;
 pub mod traces;
 pub mod version;
 

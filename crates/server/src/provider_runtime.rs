@@ -52,6 +52,12 @@ pub fn collect_trace_secrets(credentials: &CredentialsConfig) -> Vec<String> {
             }
         }
     }
+    for token in credentials.telegram_bot_tokens.values() {
+        let trimmed = token.trim();
+        if !trimmed.is_empty() {
+            secrets.push(trimmed.to_owned());
+        }
+    }
     secrets
 }
 

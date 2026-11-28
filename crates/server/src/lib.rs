@@ -36,6 +36,7 @@ pub mod spaces;
 mod startup;
 pub mod state;
 mod system_broker;
+pub mod telegram;
 mod trace_retention;
 mod update_maintenance;
 mod usage_pricing;
@@ -285,6 +286,7 @@ async fn run_server_with_state(
     }
     idle_compaction.abort();
     let _ = idle_compaction.await;
+    state.telegram.shutdown().await;
     state.runtime.background_processes().shutdown().await;
     served.map_err(|e| AppError::Agent(format!("server error: {e}")))
 }

@@ -186,6 +186,7 @@ test("narrow direct chat opens bot details and routines, then assigns work", asy
     await waitFor(() => Boolean(host.textContent?.includes("Trace the failing auth test.")));
 
     expect(host.textContent).toContain("Messaged coding-builder");
+    expect(button(host, "Hand off")).toBeUndefined();
     const pill = host.querySelector<HTMLButtonElement>('[aria-controls="chat-runtime-status"]')!;
     expect(pill.getAttribute("aria-expanded")).toBe("false");
     await act(async () => pill.click());

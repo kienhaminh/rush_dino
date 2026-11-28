@@ -246,6 +246,8 @@ pub struct AppState {
     openrouter_oauth_endpoint: Arc<RwLock<String>>,
     /// MCP server manager — manages connections and discovered tools.
     pub mcp_manager: Arc<McpManager>,
+    /// Per-bot Telegram Bot API connections and long-poll workers.
+    pub telegram: Arc<crate::telegram::TelegramManager>,
 }
 
 /// The application composes the chat runtime with its owners.
@@ -297,6 +299,7 @@ impl AppState {
                 rushdino_auth::oauth_pkce::openrouter::TOKEN_URL.to_owned(),
             )),
             mcp_manager: cfg.mcp_manager,
+            telegram: Arc::new(crate::telegram::TelegramManager::new()),
         }
     }
 
@@ -321,6 +324,11 @@ impl AppState {
     /// Points the sign-in callback at `port` instead of the provider's registered one.
     pub fn set_oauth_callback_port_for_tests(&self, port: u16) {
         self.oauth_callback.set_port_for_tests(port);
+    }
+
+    #[cfg(feature = "test-support")]
+    pub async fn set_telegram_api_base_for_tests(&self, base: &str) {
+        self.telegram.set_api_base_for_tests(base).await;
     }
 
     pub async fn set_openrouter_oauth_endpoint_for_tests(&self, endpoint: &str) {

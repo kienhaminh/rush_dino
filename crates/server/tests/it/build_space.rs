@@ -21,6 +21,25 @@ async fn project_messages_start_main_with_the_session_context() {
         .await;
     assert_eq!(status, StatusCode::OK, "{installed}");
 
+    // Folder browser lists child directories on the machine and flags git repos.
+    std::fs::create_dir_all(repo_dir.path().join("child-git/.git")).unwrap();
+    let encoded_root = url::form_urlencoded::byte_serialize(
+        repo_dir.path().to_string_lossy().as_bytes(),
+    )
+    .collect::<String>();
+    let listing = api
+        .get(&format!("/api/spaces/build/folders?path={encoded_root}"))
+        .await;
+    assert_eq!(
+        listing["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["name"] == "child-git")
+            .and_then(|entry| entry["isGitRepo"].as_bool()),
+        Some(true)
+    );
+
     let (status, repo) = api
         .call(
             Method::POST,

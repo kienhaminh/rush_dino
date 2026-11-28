@@ -25,16 +25,7 @@ import {
   MessageScrollerProvider,
   MessageScrollerViewport,
 } from "@/components/ui/message-scroller";
-import { Input } from "@/components/ui/input";
 import { Marker, MarkerContent } from "@/components/ui/marker";
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { AsyncContent, ErrorNotice } from "@/components/AsyncContent";
 import { AgentAvatar } from "@/features/agents/AgentAvatar";
 import { agentKeys, agentsApi, type Agent } from "@/features/agents/api";
@@ -148,9 +139,6 @@ export function BotDirectChat({
   );
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [olderError, setOlderError] = useState<unknown>(null);
-  const [handoffOpen, setHandoffOpen] = useState(false);
-  const [handoffTarget, setHandoffTarget] = useState("");
-  const [handoffMessage, setHandoffMessage] = useState("");
 
   const client = useQueryClient();
 
@@ -195,30 +183,6 @@ export function BotDirectChat({
       await Promise.all([
         client.invalidateQueries({
           queryKey: ["team-activity", "direct", agentId],
-        }),
-        client.invalidateQueries({
-          queryKey: ["team-activity", "sidebar-previews"],
-        }),
-        client.invalidateQueries({ queryKey: agentKeys.all }),
-      ]);
-    },
-  });
-
-  const handoffMutation = useMutation({
-    mutationFn: ({ to, message }: { to: string; message: string }) =>
-      request(`/api/agents/${segment(agentId)}/handoff`, {
-        method: "POST",
-        body: { to, message },
-      }),
-    onSuccess: async (_data, vars) => {
-      setHandoffMessage("");
-      setHandoffOpen(false);
-      await Promise.all([
-        client.invalidateQueries({
-          queryKey: ["team-activity", "direct", agentId],
-        }),
-        client.invalidateQueries({
-          queryKey: ["team-activity", "direct", vars.to],
         }),
         client.invalidateQueries({
           queryKey: ["team-activity", "sidebar-previews"],
@@ -277,14 +241,6 @@ export function BotDirectChat({
     () =>
       new Map((agentsQuery.data?.items ?? []).map((item) => [item.id, item])),
     [agentsQuery.data?.items],
-  );
-
-  const otherPeers = useMemo(
-    () =>
-      (agentsQuery.data?.items ?? []).filter(
-        (candidate) => candidate.id !== "main" && candidate.id !== agentId,
-      ),
-    [agentsQuery.data?.items, agentId],
   );
 
   const handleSubmit = () => {
@@ -555,87 +511,6 @@ export function BotDirectChat({
           </p>
         ) : null}
 
-        {handoffOpen && otherPeers[0]
-          ? (() => {
-              const defaultPeer = otherPeers[0];
-              const selectedPeer =
-                otherPeers.find(
-                  (p) => p.id === (handoffTarget || defaultPeer.id),
-                ) ?? defaultPeer;
-              return (
-                <section
-                  className="direct-handoff-form"
-                  aria-label={`Hand off from ${displayName}`}
-                >
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-sm font-medium">
-                      Hand off from {displayName} to:
-                    </span>
-                    <Select
-                      items={otherPeers.map((peer) => ({
-                        value: peer.id,
-                        label: peer.name,
-                      }))}
-                      value={selectedPeer.id}
-                      onValueChange={(value) => {
-                        if (value) setHandoffTarget(value);
-                      }}
-                    >
-                      <SelectTrigger size="sm" aria-label="Handoff recipient">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectGroup>
-                          {otherPeers.map((peer) => (
-                            <SelectItem key={peer.id} value={peer.id}>
-                              {peer.name}
-                            </SelectItem>
-                          ))}
-                        </SelectGroup>
-                      </SelectContent>
-                    </Select>
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="ghost"
-                      className="ml-auto"
-                      onClick={() => setHandoffOpen(false)}
-                    >
-                      Cancel
-                    </Button>
-                  </div>
-                  <div className="flex gap-2">
-                    <Input
-                      type="text"
-                      aria-label="Handoff instructions"
-                      className="flex-1"
-                      placeholder={`Task or context to pass to ${selectedPeer.name}…`}
-                      value={handoffMessage}
-                      onChange={(e) => setHandoffMessage(e.target.value)}
-                    />
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      disabled={
-                        !handoffMessage.trim() || handoffMutation.isPending
-                      }
-                      onClick={() =>
-                        handoffMutation.mutate({
-                          to: selectedPeer.id,
-                          message: handoffMessage.trim(),
-                        })
-                      }
-                    >
-                      {handoffMutation.isPending ? "Sending…" : "Send handoff"}
-                    </Button>
-                  </div>
-                  <ErrorNotice error={handoffMutation.error} />
-                </section>
-              );
-            })()
-          : null}
-
         {noProviders ? (
           <p className="px-1 text-sm text-muted-foreground">
             Connect a provider in{" "}
@@ -660,18 +535,6 @@ export function BotDirectChat({
           }}
           onSubmit={handleSubmit}
           sending={sendMutation.isPending}
-          tools={
-            otherPeers.length > 0 ? (
-              <Button
-                type="button"
-                size="xs"
-                variant="ghost"
-                onClick={() => setHandoffOpen((cur) => !cur)}
-              >
-                Hand off
-              </Button>
-            ) : null
-          }
         />
       </div>
     </div>

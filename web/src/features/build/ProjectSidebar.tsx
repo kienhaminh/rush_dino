@@ -19,9 +19,8 @@ import type {
   CreateBuildRepoInput,
   CreateBuildSessionInput,
 } from "./api";
-import { isGithubUrl } from "./api";
 import { repoNameFromPath, statusLabel, statusTone } from "./buildMeta";
-import { FormField } from "./InspectorSection";
+import { NewProjectDialog } from "./NewProjectDialog";
 
 const rowClass =
   "flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left transition-colors duration-(--motion-press) outline-none hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
@@ -113,18 +112,17 @@ export function ProjectSidebar({
             type="button"
             size="xs"
             variant="ghost"
-            aria-expanded={projectFormOpen}
-            aria-controls="build-new-project"
-            onClick={() => setProjectFormOpen((open) => !open)}
+            aria-haspopup="dialog"
+            onClick={() => setProjectFormOpen(true)}
           >
             <Plus />
             New project
           </Button>
         </div>
         {projectFormOpen ? (
-          <NewProjectForm
+          <NewProjectDialog
             creating={creatingProject}
-            onCancel={() => setProjectFormOpen(false)}
+            onClose={() => setProjectFormOpen(false)}
             onCreate={async (input) => {
               await onCreateProject(input);
               setProjectFormOpen(false);
@@ -275,85 +273,6 @@ function SessionRow({
         <StatusDot status={statusTone(session.status)} />
       </span>
     </button>
-  );
-}
-
-function NewProjectForm({
-  creating,
-  onCancel,
-  onCreate,
-}: {
-  creating: boolean;
-  onCancel: () => void;
-  onCreate: (input: CreateBuildRepoInput) => Promise<void>;
-}) {
-  const [source, setSource] = useState("");
-  const [cloneInto, setCloneInto] = useState("");
-  const [name, setName] = useState("");
-  const github = isGithubUrl(source);
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    const trimmed = source.trim();
-    if (!trimmed) return;
-    try {
-      await onCreate({
-        ...(github
-          ? { url: trimmed, cloneInto: cloneInto.trim() || undefined }
-          : { path: trimmed }),
-        name: name.trim() || undefined,
-      });
-    } catch {
-      // The page shows the error; the form stays open to retry.
-    }
-  };
-
-  return (
-    <form
-      id="build-new-project"
-      onSubmit={submit}
-      className="mx-2 mb-2 flex flex-col gap-2 rounded-xl bg-item p-3"
-    >
-      <FormField id="new-project-path" label="Folder or GitHub URL">
-        <Input
-          id="new-project-path"
-          required
-          placeholder="/path/to/folder or https://github.com/owner/repo"
-          value={source}
-          onChange={(event) => setSource(event.target.value)}
-        />
-      </FormField>
-      {github ? (
-        <FormField id="new-project-clone-into" label="Clone into">
-          <Input
-            id="new-project-clone-into"
-            placeholder="~/RushDino/<repo> (default)"
-            value={cloneInto}
-            onChange={(event) => setCloneInto(event.target.value)}
-          />
-        </FormField>
-      ) : null}
-      <FormField id="new-project-name" label="Project name">
-        <Input
-          id="new-project-name"
-          placeholder="Display name (optional)"
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-        />
-      </FormField>
-      <div className="flex items-center justify-end gap-1.5">
-        <Button type="button" size="sm" variant="ghost" onClick={onCancel}>
-          Cancel
-        </Button>
-        <Button
-          type="submit"
-          size="sm"
-          variant="secondary"
-          disabled={creating || !source.trim()}
-        >
-          {creating && github ? "Cloning…" : "Save project"}
-        </Button>
-      </div>
-    </form>
   );
 }
 

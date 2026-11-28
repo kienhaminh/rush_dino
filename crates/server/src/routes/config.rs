@@ -164,11 +164,13 @@ pub async fn patch_config(
 /// This prevents raw API keys and tokens from leaking through the GET endpoint.
 ///
 /// Top-level secret fields masked: `openai_api_key`, `anthropic_api_key`, `brave_api_key`,
-/// `gemini_api_key`, `api_secret`.
+/// `typesafe_api_key`, `gemini_api_key`, `api_secret`.
 ///
 /// Nested `profiles` secrets masked: each `ProfileSecrets` entry may contain
 /// `api_key`, `access_token`, and `refresh_token` — all masked here.
 /// (`token_expires_at` is a timestamp integer, not a secret, so it is left unmasked.)
+///
+/// Nested `telegram_bot_tokens` secrets masked: every per-bot token string is masked here.
 pub(super) fn mask_credentials_for_response(creds: &CredentialsConfig) -> serde_json::Value {
     let mut value = serde_json::to_value(creds)
         .unwrap_or_else(|_| serde_json::Value::Object(Default::default()));
@@ -206,6 +208,16 @@ pub(super) fn mask_credentials_for_response(creds: &CredentialsConfig) -> serde_
                             }
                         }
                     }
+                }
+            }
+        }
+        // Mask per-bot Telegram tokens inside `telegram_bot_tokens: HashMap<String, String>`.
+        if let Some(serde_json::Value::Object(ref mut tokens_map)) =
+            map.get_mut("telegram_bot_tokens")
+        {
+            for value in tokens_map.values_mut() {
+                if !value.is_null() {
+                    *value = serde_json::Value::String(REDACTED.to_owned());
                 }
             }
         }

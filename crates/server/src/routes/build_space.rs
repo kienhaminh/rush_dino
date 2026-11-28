@@ -123,6 +123,13 @@ pub struct BuildSession {
     pub updated_at: String,
 }
 
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowseFoldersQuery {
+    pub path: Option<String>,
+    pub show_hidden: Option<bool>,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RegisterRepoRequest {
@@ -191,6 +198,29 @@ fn require_build_enabled(state: &AppState) -> Result<()> {
         });
     }
     Ok(())
+}
+
+/// GET /api/spaces/build/folders — browse directories on the operator's machine.
+pub async fn browse_folders(
+    State(state): State<AppState>,
+    Query(query): Query<BrowseFoldersQuery>,
+) -> Result<Json<crate::build_project_source::FolderBrowseResult>> {
+    require_build_enabled(&state)?;
+    let runtime_home = state.config().data_dir.clone();
+    let user_home = dirs::home_dir();
+    let path = query.path;
+    let show_hidden = query.show_hidden.unwrap_or(false);
+    let result = tokio::task::spawn_blocking(move || {
+        crate::build_project_source::browse_folders(
+            path.as_deref(),
+            &runtime_home,
+            user_home.as_deref(),
+            show_hidden,
+        )
+    })
+    .await
+    .map_err(|err| AppError::Agent(format!("folder browse task failed: {err}")))??;
+    Ok(Json(result))
 }
 
 fn now_iso() -> String {

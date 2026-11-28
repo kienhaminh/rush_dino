@@ -26,6 +26,9 @@ impl AppState {
                 if let Some(engine) = self.engine_opt() {
                     engine.start_background_work();
                 }
+                if let Err(error) = self.telegram.start_all_workers(self).await {
+                    tracing::warn!(%error, "failed to start Telegram pollers");
+                }
                 crate::dream_schedule::spawn_dream_scheduler(self.clone());
                 Ok::<(), AppError>(())
             })

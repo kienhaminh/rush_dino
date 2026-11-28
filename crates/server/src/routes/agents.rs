@@ -439,6 +439,9 @@ pub async fn delete_agent(
         Some(engine) => engine.delete_agent_template(&agent_id).await?,
         None => offline_agent_manager(&state).await?.delete_bot(&agent_id).await?,
     }
+    if let Err(error) = state.telegram.cleanup_deleted_bot(&state, &agent_id).await {
+        tracing::warn!(agent_id = %agent_id, %error, "failed to clean up deleted bot Telegram token");
+    }
     Ok(Json(serde_json::json!({ "deleted": true, "id": agent_id })))
 }
 
