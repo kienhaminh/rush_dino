@@ -726,10 +726,12 @@ async fn http_rejects_caller_tokens_while_in_process_memory_and_messaging_work()
     .expect("message_agent");
     assert!(sent.contains("cli-receiver"), "{sent}");
 
-    std::fs::write(
-        home.join("MEMORY.md"),
-        "# Preferences\nThe user drinks oolong tea.\n",
+    sqlx::query(
+        "INSERT INTO derived_records (id,scope,kind,subject,attribute,claim_scope,polarity,text,status,created_at,updated_at,memory_scope) \
+         VALUES ('tea','global','memory','drink','tea','global','positive','The user drinks oolong tea.','active','now','now','general')",
     )
+    .execute(state.pool().as_ref())
+    .await
     .unwrap();
     let recalled = rushdino_agent::tools::bash::with_tool_execution_context(
         ctx,
@@ -741,7 +743,11 @@ async fn http_rejects_caller_tokens_while_in_process_memory_and_messaging_work()
     )
     .await
     .expect("memory search");
-    assert!(recalled.contains("oolong"), "{recalled}");
+    let recalled: Value = serde_json::from_str(&recalled).expect("recall JSON");
+    assert_eq!(
+        recalled["memory"][0]["text"], "The user drinks oolong tea.",
+        "{recalled}"
+    );
 
     let pool = db::init_pool(&home.join("data.db")).await.unwrap();
     let rows: Vec<(String, String, String)> = sqlx::query_as(
