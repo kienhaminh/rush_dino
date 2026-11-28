@@ -6,7 +6,9 @@
 //! under Full Access. Only the server pins a mission, from a folder the operator registered; no
 //! request or tool argument names the folder.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex};
 
 use rushdino_common::{AppError, Result};
 use sqlx::SqlitePool;
@@ -43,30 +45,113 @@ pub async fn pin(pool: &SqlitePool, mission_id: &str, folder: &Path) -> Result<(
     Ok(())
 }
 
+/// Missions retired since the server started. A turn checks its folder once, when it starts; its
+/// shell commands and file writes check this set too, so removing a session stops a turn that is
+/// already running at its next command.
+static RETIRED: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
+
+/// Timestamps compared by text; milliseconds keep a review and a later retirement apart.
+const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
+
 /// Retires `mission_id`'s folder when its session or project is removed. The row stays with an
-/// empty folder, so a message still queued on the mission fails instead of running unfenced.
+/// empty folder, so a message still queued on the mission fails instead of running unfenced, and
+/// keeps the folder it had, so [`untrusted`] can ask for the operator's review of it. The caller
+/// also stops the mission's background processes.
 pub async fn retire(pool: &SqlitePool, mission_id: &str) -> Result<()> {
-    sqlx::query(
+    RETIRED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert(mission_id.to_owned());
+    sqlx::query(&format!(
         "INSERT INTO mission_folders (mission_id, folder) VALUES (?1, '')
-         ON CONFLICT(mission_id) DO UPDATE SET folder = ''",
-    )
+         ON CONFLICT(mission_id) DO UPDATE SET
+           retired_folder = CASE WHEN folder <> '' THEN folder ELSE retired_folder END,
+           retired_at = CASE WHEN folder <> '' THEN {NOW} ELSE retired_at END,
+           folder = ''"
+    ))
     .bind(mission_id)
     .execute(pool)
     .await?;
     Ok(())
 }
 
-/// Whether a live mission is pinned to `folder` (canonical) or to a folder above it, so its turns
-/// may write `folder`'s files and its `.git`. A Build working copy inside such a folder is not
-/// safe for the server to fetch from or remove.
-pub async fn pinned_over(pool: &SqlitePool, folder: &Path) -> Result<bool> {
-    let pinned: Vec<String> =
-        sqlx::query_scalar("SELECT folder FROM mission_folders WHERE folder <> ''")
+/// Retires `mission_id` and stops its background processes; returns how many it stopped. A
+/// command already running finishes or meets its own time limit.
+pub async fn retire_and_stop(
+    pool: &SqlitePool,
+    processes: &crate::background_processes::BackgroundProcesses,
+    mission_id: &str,
+) -> Result<usize> {
+    retire(pool, mission_id).await?;
+    Ok(processes.stop_mission(mission_id).await)
+}
+
+/// Refuses work for a mission retired while its turn was running.
+pub fn ensure_live(mission_id: Option<&str>) -> Result<()> {
+    let retired = mission_id.is_some_and(|mission| {
+        RETIRED
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .contains(mission)
+    });
+    if retired {
+        return Err(AppError::Validation(
+            "this Build Session or its project was removed; its work stops here".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Why the server must not run git in a Build project's `.git` for a session's working copy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Untrusted {
+    /// A live mission is pinned to the folder or a folder above it, so its turns can write the
+    /// folder's `.git`.
+    PinnedInPlace,
+    /// A mission that was pinned there was retired after the folder's last review; what its turns
+    /// left in `.git` stays until the operator has looked.
+    NeedsReview,
+}
+
+/// Whether `folder` (canonical) is unsafe for the server's own git commands, and why.
+pub async fn untrusted(pool: &SqlitePool, folder: &Path) -> Result<Option<Untrusted>> {
+    let rows: Vec<(String, Option<String>, Option<String>)> =
+        sqlx::query_as("SELECT folder, retired_folder, retired_at FROM mission_folders")
             .fetch_all(pool)
             .await?;
-    Ok(pinned
-        .iter()
-        .any(|pinned| folder.starts_with(Path::new(pinned))))
+    let over = |pinned: &str| !pinned.is_empty() && folder.starts_with(Path::new(pinned));
+    if rows.iter().any(|(pinned, _, _)| over(pinned)) {
+        return Ok(Some(Untrusted::PinnedInPlace));
+    }
+    let reviewed: Option<String> =
+        sqlx::query_scalar("SELECT reviewed_at FROM reviewed_folders WHERE folder = ?1")
+            .bind(folder.to_string_lossy().as_ref())
+            .fetch_optional(pool)
+            .await?;
+    let reviewed = reviewed.unwrap_or_default();
+    let tainted = rows.iter().any(|(_, retired, at)| {
+        retired.as_deref().is_some_and(over)
+            && at.as_deref().unwrap_or_default() > reviewed.as_str()
+    });
+    Ok(tainted.then_some(Untrusted::NeedsReview))
+}
+
+/// Records the operator's review of `folder` (canonical): missions retired over it until now no
+/// longer hold it back. Refused while a live mission is still pinned over it.
+pub async fn mark_reviewed(pool: &SqlitePool, folder: &Path) -> Result<()> {
+    if untrusted(pool, folder).await? == Some(Untrusted::PinnedInPlace) {
+        return Err(AppError::Validation(
+            "a live session still works in this folder itself; delete it before reviewing".into(),
+        ));
+    }
+    sqlx::query(&format!(
+        "INSERT INTO reviewed_folders (folder, reviewed_at) VALUES (?1, {NOW})
+         ON CONFLICT(folder) DO UPDATE SET reviewed_at = excluded.reviewed_at"
+    ))
+    .bind(folder.to_string_lossy().as_ref())
+    .execute(pool)
+    .await?;
+    Ok(())
 }
 
 /// The folder `mission_id` is pinned to, if any. A pinned folder that no longer exists fails, so

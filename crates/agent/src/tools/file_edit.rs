@@ -158,6 +158,9 @@ impl Tool for FileEditTool {
 
         // Checked last, after any approval wait, so the target is judged as it is when written.
         if context.as_ref().is_some_and(|ctx| ctx.workspace_fenced) {
+            crate::mission_folders::ensure_live(
+                context.as_ref().and_then(|ctx| ctx.mission_id.as_deref()),
+            )?;
             crate::mission_folders::check_write(&effective_workspace, &target)?;
         }
         let changed = file_edit_ops::edit_file_in_home(

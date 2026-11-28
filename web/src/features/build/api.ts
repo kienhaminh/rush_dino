@@ -325,6 +325,13 @@ export const buildApi = {
     });
   },
 
+  /** Confirms the operator checked the project's `.git` after a session worked in it directly. */
+  reviewRepo(id: string): Promise<{ reviewed: boolean; id: string }> {
+    return request(`/api/spaces/build/repos/${segment(id)}/reviewed`, {
+      method: "POST",
+    });
+  },
+
   sessionDisk(id: string): Promise<BuildSessionDisk> {
     return request(`/api/spaces/build/sessions/${segment(id)}/disk`);
   },

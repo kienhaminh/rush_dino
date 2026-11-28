@@ -407,6 +407,9 @@ api_routes! {
         PATCH routes::build_space::update_repo => "Rename a Build project",
         DELETE routes::build_space::delete_repo => "Remove a tracked repository from Space Build",
     }
+    "/api/spaces/build/repos/:id/reviewed" {
+        POST routes::build_space::review_repo => "Confirm a Build project's .git was reviewed after an in-place session",
+    }
     "/api/spaces/build/repos/:id/disk" {
         GET routes::build_space::repo_disk => Agent "Measure a Build project's session worktrees on disk",
     }

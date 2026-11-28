@@ -26,6 +26,7 @@ import type { InputRequest } from "@/features/chat/api";
 import { watchConversationChanges } from "@/features/chat/conversationEvents";
 import { spaceKeys, spacesApi, type SpaceView } from "@/features/spaces/api";
 import { useIsMobile } from "@/hooks/use-mobile";
+import { ApiError } from "@/lib/http";
 import {
   buildApi,
   buildKeys,
@@ -44,6 +45,7 @@ import {
   statusBadgeVariant,
   statusLabel,
 } from "./buildMeta";
+import { ProjectReviewNotice } from "./ProjectReviewNotice";
 import { ProjectSettingsPanel } from "./ProjectSettingsPanel";
 import { ProjectSidebar } from "./ProjectSidebar";
 
@@ -488,11 +490,29 @@ function BuildWorkspace({
     }
   };
 
+  // A project a removed in-place session could write waits for the operator's review.
+  const reviewPending =
+    createSessionMutation.error instanceof ApiError &&
+    createSessionMutation.error.code === "project_needs_review"
+      ? createSessionMutation.variables
+      : undefined;
+  const reviewProject = reviewPending
+    ? repos.find((repo) => repo.id === reviewPending.repoId)
+    : undefined;
+  const reviewMutation = useMutation({
+    mutationFn: async (payload: CreateBuildSessionInput) => {
+      if (payload.repoId) await buildApi.reviewRepo(payload.repoId);
+      return payload;
+    },
+    onSuccess: (payload) => createSessionMutation.mutate(payload),
+  });
+
   const combinedError =
     sessionsQuery.error ||
     reposQuery.error ||
     sessionDetailQuery.error ||
-    createSessionMutation.error ||
+    (reviewPending ? null : createSessionMutation.error) ||
+    reviewMutation.error ||
     sendMessageMutation.error ||
     addRepoMutation.error ||
     updateRepoMutation.error ||
@@ -689,6 +709,15 @@ function BuildWorkspace({
         <ScrollArea className="min-h-0 flex-1">
           <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-4 pt-2 pb-6">
             <ErrorNotice error={combinedError} />
+            {reviewPending ? (
+              <ProjectReviewNotice
+                projectName={reviewProject?.name ?? "this project"}
+                confirming={
+                  reviewMutation.isPending || createSessionMutation.isPending
+                }
+                onConfirm={() => reviewMutation.mutate(reviewPending)}
+              />
+            ) : null}
             {!activeSession ? (
               <EmptyState
                 title="Start a Build Session"

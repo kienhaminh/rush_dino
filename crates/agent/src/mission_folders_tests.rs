@@ -88,7 +88,7 @@ fn build_turns_get_more_tool_rounds_but_never_fewer() {
 }
 
 #[tokio::test]
-async fn a_folder_is_pinned_over_by_a_live_mission_on_it_or_above_it() {
+async fn a_folder_a_mission_could_write_stays_untrusted_until_the_operator_reviews_it() {
     let pool = SqlitePool::connect(":memory:").await.unwrap();
     rushdino_common::db::run_migrations(&pool).await.unwrap();
     let root = tempfile::tempdir().unwrap();
@@ -96,16 +96,62 @@ async fn a_folder_is_pinned_over_by_a_live_mission_on_it_or_above_it() {
     let worktree = project.join(".rushdino/worktrees/s-1");
     std::fs::create_dir_all(&worktree).unwrap();
     let project = project.canonicalize().unwrap();
+    let sibling = root.path().join("sibling");
+    std::fs::create_dir_all(&sibling).unwrap();
+    let sibling = sibling.canonicalize().unwrap();
 
     pin(&pool, "inside", &worktree).await.unwrap();
-    assert!(
-        !pinned_over(&pool, &project).await.unwrap(),
+    retire(&pool, "inside").await.unwrap();
+    assert_eq!(
+        untrusted(&pool, &project).await.unwrap(),
+        None,
         "a working copy inside the project cannot write the project's .git"
     );
     pin(&pool, "in-place", &project).await.unwrap();
-    assert!(pinned_over(&pool, &project).await.unwrap());
+    assert_eq!(
+        untrusted(&pool, &project).await.unwrap(),
+        Some(Untrusted::PinnedInPlace)
+    );
+    assert!(mark_reviewed(&pool, &project).await.is_err());
     retire(&pool, "in-place").await.unwrap();
-    assert!(!pinned_over(&pool, &project).await.unwrap());
+    assert_eq!(
+        untrusted(&pool, &project).await.unwrap(),
+        Some(Untrusted::NeedsReview),
+        "retiring does not undo what the mission's turns left in .git"
+    );
+    mark_reviewed(&pool, &project).await.unwrap();
+    assert_eq!(untrusted(&pool, &project).await.unwrap(), None);
+
     pin(&pool, "above", root.path()).await.unwrap();
-    assert!(pinned_over(&pool, &project).await.unwrap());
+    assert_eq!(
+        untrusted(&pool, &project).await.unwrap(),
+        Some(Untrusted::PinnedInPlace)
+    );
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    retire(&pool, "above").await.unwrap();
+    assert_eq!(
+        untrusted(&pool, &project).await.unwrap(),
+        Some(Untrusted::NeedsReview),
+        "a review covers only missions retired before it"
+    );
+    mark_reviewed(&pool, &project).await.unwrap();
+    assert_eq!(untrusted(&pool, &project).await.unwrap(), None);
+    assert_eq!(
+        untrusted(&pool, &sibling).await.unwrap(),
+        Some(Untrusted::NeedsReview),
+        "reviewing one project does not clear its siblings"
+    );
+}
+
+#[tokio::test]
+async fn a_retired_mission_refuses_its_next_command() {
+    let pool = SqlitePool::connect(":memory:").await.unwrap();
+    rushdino_common::db::run_migrations(&pool).await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    pin(&pool, "running-1", dir.path()).await.unwrap();
+    assert!(ensure_live(Some("running-1")).is_ok());
+    assert!(ensure_live(None).is_ok());
+    retire(&pool, "running-1").await.unwrap();
+    assert!(ensure_live(Some("running-1")).is_err());
+    assert!(ensure_live(Some("running-2")).is_ok());
 }

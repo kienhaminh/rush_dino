@@ -611,7 +611,12 @@ pub async fn delete_repo(
             .fetch_all(state.pool().as_ref())
             .await?;
     for mission in missions {
-        rushdino_agent::mission_folders::retire(state.pool().as_ref(), &mission).await?;
+        rushdino_agent::mission_folders::retire_and_stop(
+            state.pool().as_ref(),
+            state.runtime.background_processes(),
+            &mission,
+        )
+        .await?;
     }
     let res = sqlx::query("DELETE FROM build_repos WHERE id = ?1")
         .bind(&id)
@@ -717,15 +722,21 @@ pub async fn create_session(
     }
 
     let id = Uuid::new_v4().to_string();
-    if rushdino_agent::mission_folders::pinned_over(state.pool().as_ref(), Path::new(&repo_path))
-        .await?
-        && crate::build_worktrees::own_git_dir(Path::new(&repo_path)).is_some()
-    {
-        return Err(AppError::Refused {
-            kind: RefusalKind::Conflict,
-            code: "project_pinned_in_place",
-            message: "a session working in this project's folder itself (or a folder above it) can write its .git; delete that session before starting one with its own worktree".into(),
-        });
+    if crate::build_worktrees::own_git_dir(Path::new(&repo_path)).is_some() {
+        use rushdino_agent::mission_folders::{untrusted, Untrusted};
+        match untrusted(state.pool().as_ref(), Path::new(&repo_path)).await? {
+            Some(Untrusted::PinnedInPlace) => return Err(AppError::Refused {
+                kind: RefusalKind::Conflict,
+                code: "project_pinned_in_place",
+                message: "a session working in this project's folder itself (or a folder above it) can write its .git; delete that session before starting one with its own worktree".into(),
+            }),
+            Some(Untrusted::NeedsReview) => return Err(AppError::Refused {
+                kind: RefusalKind::Conflict,
+                code: "project_needs_review",
+                message: "a removed session worked in this project's folder itself and could have changed its .git; check .git/config, .git/hooks and .git/info/attributes, then confirm the review".into(),
+            }),
+            None => {}
+        }
     }
     let (base_branch, branch_name, worktree_path) =
         prepare_session_worktree(&repo_path, title, &id).await?;
@@ -1014,9 +1025,13 @@ async fn session_worktree(
     let Ok(project) = Path::new(&project).canonicalize() else {
         return Ok(None);
     };
-    // A turn that may write the project's own `.git` could have set up git config that runs a
-    // command when the server syncs or compares; the server leaves such a working copy alone.
-    if rushdino_agent::mission_folders::pinned_over(state.pool().as_ref(), &project).await? {
+    // A turn that may write, or once could write, the project's own `.git` could have set up git
+    // config that runs a command when the server syncs or compares; until the operator reviews the
+    // project, the server leaves such a working copy alone.
+    if rushdino_agent::mission_folders::untrusted(state.pool().as_ref(), &project)
+        .await?
+        .is_some()
+    {
         return Ok(None);
     }
     match crate::build_worktrees::locate(&project, Path::new(&recorded)) {
@@ -1059,7 +1074,12 @@ pub async fn delete_session(
             });
         }
     }
-    rushdino_agent::mission_folders::retire(state.pool().as_ref(), &mission).await?;
+    rushdino_agent::mission_folders::retire_and_stop(
+        state.pool().as_ref(),
+        state.runtime.background_processes(),
+        &mission,
+    )
+    .await?;
     if let Some((project, worktree, branch)) = worktree {
         tokio::task::spawn_blocking(move || {
             // Best effort: the branch reaches the project before its working copy goes.
@@ -1100,6 +1120,25 @@ pub async fn session_disk(
 }
 
 /// Bytes all of a project's session worktrees take on disk, measured now.
+/// The operator confirms they checked the project's `.git` after a session that worked in the
+/// folder itself was removed, so worktree sessions may start there again.
+pub async fn review_repo(
+    AxumPath(id): AxumPath<String>,
+    State(state): State<AppState>,
+) -> Result<Json<Value>> {
+    require_build_enabled(&state)?;
+    let repo = load_repo_by_id(state.pool().as_ref(), &id).await?;
+    let folder = Path::new(&repo.path);
+    if folder.canonicalize().ok().as_deref() != Some(folder) {
+        return Err(AppError::Validation(format!(
+            "project folder `{}` is missing or now leads elsewhere",
+            repo.path
+        )));
+    }
+    rushdino_agent::mission_folders::mark_reviewed(state.pool().as_ref(), folder).await?;
+    Ok(Json(json!({ "reviewed": true, "id": id })))
+}
+
 pub async fn repo_disk(
     AxumPath(id): AxumPath<String>,
     State(state): State<AppState>,

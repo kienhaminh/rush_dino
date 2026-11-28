@@ -230,6 +230,139 @@ async fn a_session_commits_in_its_own_worktree_and_nowhere_else() {
     );
 }
 
+#[tokio::test]
+async fn removing_an_in_place_session_stops_its_processes_and_holds_the_project_for_review() {
+    if seatbelt::shell_fence().is_none() {
+        return;
+    }
+    let base = Path::new(env!("CARGO_TARGET_TMPDIR")).join("build_session_review");
+    let _ = std::fs::remove_dir_all(&base);
+    let outer = base.join("outer");
+    let project = outer.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let outer = outer.canonicalize().unwrap();
+    let project = project.canonicalize().unwrap();
+    git(&project, &["init", "-q", "-b", "main"]);
+    std::fs::write(project.join("README.md"), "hello\n").unwrap();
+    git(&project, &["add", "README.md"]);
+    git(
+        &project,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-qm",
+            "init",
+        ],
+    );
+
+    let home = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let h = ToolHarness::start(home.path(), |_| {}).await;
+    let (status, body) = h
+        .api
+        .call(
+            Method::POST,
+            "/api/spaces/install",
+            Some(json!({"source": "builtin:build"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let register = |path: &Path| {
+        let body = json!({"path": path});
+        async {
+            let (status, repo) = h
+                .api
+                .call(Method::POST, "/api/spaces/build/repos", Some(body))
+                .await;
+            assert_eq!(status, StatusCode::OK, "{repo}");
+            repo["id"].as_str().unwrap().to_owned()
+        }
+    };
+    let outer_id = register(&outer).await;
+    let project_id = register(&project).await;
+    let create = |repo: &str| {
+        let body = json!({"title": "Review probe", "repoId": repo});
+        async {
+            h.api
+                .call(Method::POST, "/api/spaces/build/sessions", Some(body))
+                .await
+        }
+    };
+
+    // A session on the plain parent folder works in place, over the repository's `.git`.
+    let (status, wide) = create(&outer_id).await;
+    assert_eq!(status, StatusCode::OK, "{wide}");
+    assert!(wide["worktreePath"].is_null(), "{wide}");
+    let wide_id = wide["id"].as_str().unwrap().to_owned();
+    let ticks = outer.join("ticks.txt");
+    let start = format!(
+        r#"curl -s -w " %{{http_code}}" -X POST -H "x-rushdino-caller-token: $RUSHDINO_CALLER_TOKEN" -H 'content-type: application/json' "{}/api/background-processes" -d '{{"command":"while true; do echo x >> ticks.txt; sleep 0.1; done","name":"ticker"}}' > started.json 2>&1"#,
+        h.api.base
+    );
+    run_task(
+        &h,
+        &wide_id,
+        &json!({"steps": [step("bash", json!({"command": start}))]}),
+    )
+    .await;
+    eventually(
+        || async { std::fs::metadata(&ticks).map(|m| m.len()).unwrap_or(0) },
+        |len| *len > 0,
+    )
+    .await;
+    assert!(
+        ticks.exists(),
+        "the ticker did not start: {}",
+        std::fs::read_to_string(outer.join("started.json")).unwrap_or_default()
+    );
+    let (status, refused) = create(&project_id).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    assert!(
+        refused.to_string().contains("project_pinned_in_place"),
+        "{refused}"
+    );
+
+    let (status, deleted) = h
+        .api
+        .call(
+            Method::DELETE,
+            &format!("/api/spaces/build/sessions/{wide_id}"),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{deleted}");
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    let settled = std::fs::metadata(&ticks).unwrap().len();
+    tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+    assert_eq!(
+        std::fs::metadata(&ticks).unwrap().len(),
+        settled,
+        "the removed session's background process kept writing"
+    );
+
+    // What the removed session's bots may have left in the repository's `.git` is still there.
+    let (status, refused) = create(&project_id).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    assert!(
+        refused.to_string().contains("project_needs_review"),
+        "{refused}"
+    );
+    let (status, reviewed) = h
+        .api
+        .call(
+            Method::POST,
+            &format!("/api/spaces/build/repos/{project_id}/reviewed"),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{reviewed}");
+    let (status, session) = create(&project_id).await;
+    assert_eq!(status, StatusCode::OK, "{session}");
+    assert!(session["worktreePath"].is_string(), "{session}");
+}
+
 async fn run_task(h: &ToolHarness, session_id: &str, task: &Value) {
     let (status, sent) = h
         .api

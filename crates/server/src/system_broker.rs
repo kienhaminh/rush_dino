@@ -116,6 +116,15 @@ impl SystemBroker for LocalSystemBroker {
                 request.workspace.display()
             ))
         })?;
+        // A removed Build Session's turn may still be running; its next command stops here.
+        if request.workspace_fenced {
+            rushdino_agent::mission_folders::ensure_live(
+                request
+                    .caller
+                    .as_ref()
+                    .and_then(|caller| caller.mission_id.as_deref()),
+            )?;
+        }
         // A pinned Build folder is stored canonical; one that now resolves elsewhere was swapped
         // for a link by a command, and the fence must not follow it.
         if request.workspace_fenced && workspace != request.workspace {
