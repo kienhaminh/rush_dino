@@ -81,6 +81,9 @@ pub struct BuildRepo {
     pub path: String,
     pub default_branch: String,
     pub source_url: Option<String>,
+    /// When the operator pinned it to the sidebar; absent when not pinned.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pinned_at: Option<String>,
     pub session_count: usize,
     pub created_at: String,
     pub updated_at: String,
@@ -118,6 +121,9 @@ pub struct BuildSession {
     pub status: BuildSessionStatus,
     pub summary: String,
     pub task_counts: BuildTaskCounts,
+    /// When the operator pinned it to the sidebar; absent when not pinned.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pinned_at: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub active_run_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -148,6 +154,11 @@ pub struct RegisterRepoRequest {
 #[serde(rename_all = "camelCase")]
 pub struct UpdateRepoRequest {
     pub name: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PinRequest {
+    pub pinned: bool,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -306,7 +317,7 @@ async fn load_repos_with_meta(
     repo_id: Option<&str>,
 ) -> Result<Vec<BuildRepo>> {
     let rows = sqlx::query(
-        "SELECT id, name, path, default_branch, source_url, created_at, updated_at, \
+        "SELECT id, name, path, default_branch, source_url, pinned_at, created_at, updated_at, \
          (SELECT COUNT(*) FROM build_sessions WHERE repo_id = build_repos.id) AS session_count \
          FROM build_repos WHERE (?1 IS NULL OR id = ?1) ORDER BY updated_at DESC, id ASC",
     )
@@ -321,6 +332,7 @@ async fn load_repos_with_meta(
             path: row.get("path"),
             default_branch: row.get("default_branch"),
             source_url: row.get("source_url"),
+            pinned_at: row.get("pinned_at"),
             session_count: row.get::<i64, _>("session_count") as usize,
             created_at: row.get("created_at"),
             updated_at: row.get("updated_at"),
@@ -380,6 +392,7 @@ fn map_session(
         base_branch: row.get("base_branch"),
         branch_name: row.get("branch_name"),
         worktree_path: row.get("worktree_path"),
+        pinned_at: row.get("pinned_at"),
         conversation_id,
         mission_id: row.get("mission_id"),
         status: BuildSessionStatus::parse(&status_raw)?,
@@ -514,7 +527,7 @@ async fn start_build_run(
 async fn load_session_row(state: &AppState, id: &str) -> Result<BuildSession> {
     let row = sqlx::query(
         "SELECT id, title, repo_id, repo_path, base_branch, branch_name, conversation_id, \
-         mission_id, status, summary, created_at, updated_at, worktree_path \
+         mission_id, status, summary, created_at, updated_at, worktree_path, pinned_at \
          FROM build_sessions WHERE id = ?1",
     )
     .bind(id)
@@ -630,6 +643,55 @@ pub async fn update_repo(
     Ok(Json(load_repo_by_id(state.pool().as_ref(), &id).await?))
 }
 
+/// Pins or unpins a project for the sidebar; `updated_at`, and so list order, stays as it is.
+pub async fn pin_repo(
+    AxumPath(id): AxumPath<String>,
+    State(state): State<AppState>,
+    Json(payload): Json<PinRequest>,
+) -> Result<Json<BuildRepo>> {
+    require_build_enabled(&state)?;
+    set_pin(&state, "build_repos", &id, payload.pinned).await?;
+    Ok(Json(load_repo_by_id(state.pool().as_ref(), &id).await?))
+}
+
+/// Pins or unpins a session for the sidebar; `updated_at`, and so list order, stays as it is.
+pub async fn pin_session(
+    AxumPath(id): AxumPath<String>,
+    State(state): State<AppState>,
+    Json(payload): Json<PinRequest>,
+) -> Result<Json<BuildSession>> {
+    require_build_enabled(&state)?;
+    set_pin(&state, "build_sessions", &id, payload.pinned).await?;
+    Ok(Json(load_session_row(&state, &id).await?))
+}
+
+/// Keeps an existing pin's time, so re-pinning does not reorder the Pinned list.
+async fn set_pin(state: &AppState, table: &'static str, id: &str, pinned: bool) -> Result<()> {
+    let result = if pinned {
+        let sql = format!("UPDATE {table} SET pinned_at = COALESCE(pinned_at, ?1) WHERE id = ?2");
+        sqlx::query(&sql)
+            .bind(now_iso())
+            .bind(id)
+            .execute(state.pool().as_ref())
+            .await?
+    } else {
+        let sql = format!("UPDATE {table} SET pinned_at = NULL WHERE id = ?1");
+        sqlx::query(&sql)
+            .bind(id)
+            .execute(state.pool().as_ref())
+            .await?
+    };
+    if result.rows_affected() == 0 {
+        let kind = if table == "build_repos" {
+            "repo"
+        } else {
+            "session"
+        };
+        return Err(AppError::NotFound(format!("unknown build {kind}: {id}")));
+    }
+    Ok(())
+}
+
 pub async fn delete_repo(
     AxumPath(id): AxumPath<String>,
     State(state): State<AppState>,
@@ -672,7 +734,7 @@ pub async fn list_sessions(
         .transpose()?;
     let rows = sqlx::query(
         "SELECT id, title, repo_id, repo_path, base_branch, branch_name, conversation_id, \
-         mission_id, status, summary, created_at, updated_at, worktree_path \
+         mission_id, status, summary, created_at, updated_at, worktree_path, pinned_at \
          FROM build_sessions \
          WHERE (?1 IS NULL OR status = ?1) AND (?2 IS NULL OR repo_id = ?2) \
          ORDER BY updated_at DESC, id ASC",

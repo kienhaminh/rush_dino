@@ -173,7 +173,7 @@ test("BuildSpacePage enables Build Space and starts a session in the new project
     await flushUi();
 
     expect(host.textContent).toContain("Projects");
-    expect(host.textContent).toContain("Build Sessions");
+    expect(host.textContent).toContain("New thread");
     expect(host.textContent).toContain("Start a Build Session");
 
     const newProject = host.querySelector<HTMLButtonElement>(
@@ -912,7 +912,7 @@ test("BuildSpacePage starts the next prompt in a selected project that has no se
     expect(host.querySelector("h1")?.textContent).toBe("Old work");
 
     const two = Array.from(
-      host.querySelectorAll<HTMLButtonElement>("button[aria-pressed]"),
+      host.querySelectorAll<HTMLButtonElement>("button[aria-expanded]"),
     ).find((btn) => btn.textContent?.includes("Two"));
     await act(async () => two!.click());
     await flushUi();
@@ -1053,7 +1053,7 @@ test("BuildSpacePage asks for a review of a project a removed session could writ
     expect(host.querySelector("h1")?.textContent).toBe("Old work");
 
     const two = Array.from(
-      host.querySelectorAll<HTMLButtonElement>("button[aria-pressed]"),
+      host.querySelectorAll<HTMLButtonElement>("button[aria-expanded]"),
     ).find((btn) => btn.textContent?.includes("Two"));
     await act(async () => two!.click());
     await flushUi();
@@ -1102,64 +1102,56 @@ test("BuildSpacePage asks for a review of a project a removed session could writ
   }
 });
 
-test("BuildSpacePage switches sidebar between Projects and Latest running sessions", async () => {
+test("BuildSpacePage sidebar: tree, pins, search and a new thread in the open project", async () => {
   const originalFetch = globalThis.fetch;
-  const project = (id: string, name: string, sessionCount: number) => ({
+  const calls: { url: string; method: string; body?: string }[] = [];
+  const project = (id: string, name: string, pinnedAt?: string) => ({
     id,
     name,
     path: `/tmp/${id}`,
     defaultBranch: "main",
-    sessionCount,
+    sessionCount: 1,
+    pinnedAt,
     createdAt: "2026-11-26T00:00:00Z",
     updatedAt: "2026-11-26T00:00:00Z",
   });
-  const baseCounts = {
-    total: 1,
-    backlog: 0,
-    inProgress: 0,
-    review: 0,
-    blocked: 0,
-    done: 0,
-  };
-  const doneAlphaSession = {
-    id: "sess-alpha",
-    title: "Archived alpha task",
-    repoId: "repo-alpha",
-    projectName: "Alpha",
-    repoPath: "/tmp/repo-alpha",
+  const session = (
+    id: string,
+    title: string,
+    repoId: string | null,
+    status: string,
+  ) => ({
+    id,
+    title,
+    repoId,
+    repoPath: `/tmp/${repoId ?? "gone"}`,
     baseBranch: "main",
     branchName: null,
-    conversationId: "build-sess-alpha",
-    missionId: "mission-sess-alpha",
-    status: "done",
+    conversationId: `build-${id}`,
+    missionId: `mission-${id}`,
+    status,
     summary: "",
-    taskCounts: baseCounts,
-    activeRunId: null,
-    activeRunState: null,
+    taskCounts: {
+      total: 0,
+      backlog: 0,
+      inProgress: 0,
+      review: 0,
+      blocked: 0,
+      done: 0,
+    },
     createdAt: "2026-11-26T00:00:00Z",
-    updatedAt: "2026-11-28T05:00:00Z",
-  };
-  const runningBetaSession = {
-    id: "sess-beta",
-    title: "Live beta build",
-    repoId: "repo-beta",
-    projectName: "Beta",
-    repoPath: "/tmp/repo-beta",
-    baseBranch: "main",
-    branchName: "build/live-beta",
-    conversationId: "build-sess-beta",
-    missionId: "mission-sess-beta",
-    status: "building",
-    summary: "",
-    taskCounts: baseCounts,
-    activeRunId: "run-beta",
-    activeRunState: "running",
-    createdAt: "2026-11-26T00:00:00Z",
-    updatedAt: "2026-11-27T01:00:00Z",
-  };
-
-  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    updatedAt: "2026-11-26T00:00:00Z",
+  });
+  const sessions = [
+    session("sess-1", "Old work", "repo-1", "building"),
+    session("sess-2", "Docs pass", "repo-2", "intake"),
+    session("sess-3", "Orphan fix", null, "done"),
+  ];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
+    const method = init?.method ?? "GET";
+    const body = typeof init?.body === "string" ? init.body : undefined;
+    calls.push({ url, method, body });
     if (url === "/api/spaces") {
       return Response.json([
         {
@@ -1172,33 +1164,27 @@ test("BuildSpacePage switches sidebar between Projects and Latest running sessio
         },
       ]);
     }
-    if (url === "/api/spaces/build/repos") {
+    if (url === "/api/spaces/build/repos")
       return Response.json({
         items: [
-          project("repo-alpha", "Alpha", 1),
-          project("repo-beta", "Beta", 1),
+          project("repo-1", "One", "2026-11-27T00:00:00Z"),
+          project("repo-2", "Two"),
         ],
       });
-    }
-    if (url === "/api/spaces/build/sessions") {
-      return Response.json({ items: [doneAlphaSession, runningBetaSession] });
-    }
-    if (url === "/api/spaces/build/sessions/sess-alpha") {
+    if (url === "/api/spaces/build/sessions" && method === "GET")
+      return Response.json({ items: sessions });
+    if (url === "/api/spaces/build/sessions" && method === "POST")
+      return Response.json({ ...sessions[0], id: "sess-new" });
+    if (url.endsWith("/pin") && method === "PUT")
+      return Response.json({ ...sessions[0], pinnedAt: "2026-11-28" });
+    if (url === "/api/spaces/build/sessions/sess-1")
       return Response.json({
-        session: doneAlphaSession,
+        session: sessions[0],
         tasks: [],
         teamMessages: [],
       });
-    }
-    if (url === "/api/spaces/build/sessions/sess-beta") {
-      return Response.json({
-        session: runningBetaSession,
-        tasks: [],
-        teamMessages: [],
-      });
-    }
     if (url === "/api/agents") return Response.json({ items: [] });
-    if (url.includes("/updates")) {
+    if (url.startsWith("/api/conversations/")) {
       return Response.json({
         kind: "snapshot",
         cursor: "1",
@@ -1215,63 +1201,98 @@ test("BuildSpacePage switches sidebar between Projects and Latest running sessio
   });
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
-
+  const folder = (name: string) =>
+    Array.from(
+      host.querySelectorAll<HTMLButtonElement>(
+        'section[aria-label="Projects"] button[aria-expanded]',
+      ),
+    ).find((btn) => btn.textContent === name);
+  const treeText = () =>
+    host.querySelector('section[aria-label="Projects"]')?.textContent ?? "";
   try {
     await act(async () => {
       root.render(
         <QueryClientProvider client={client}>
-          <MemoryRouter initialEntries={["/spaces/build/sess-alpha"]}>
+          <MemoryRouter initialEntries={["/spaces/build/sess-1"]}>
             <Routes>
+              <Route path="/spaces/build" element={<BuildSpacePage />} />
               <Route
                 path="/spaces/build/:sessionId"
                 element={<BuildSpacePage />}
               />
             </Routes>
+            <LocationProbe />
           </MemoryRouter>
         </QueryClientProvider>,
       );
     });
-    await flushUi();
+    await waitForText(host, "Old work");
 
-    expect(host.querySelector('section[aria-label="Projects"]')).not.toBeNull();
+    // Only the open project is expanded; a removed project's sessions sit under No project.
+    expect(folder("One")?.getAttribute("aria-expanded")).toBe("true");
+    expect(folder("Two")?.getAttribute("aria-expanded")).toBe("false");
+    expect(folder("No project")?.getAttribute("aria-expanded")).toBe("false");
+    expect(treeText()).toContain("Old work");
+    expect(treeText()).not.toContain("Docs pass");
+    expect(
+      host.querySelector('section[aria-label="Pinned"]')?.textContent,
+    ).toContain("One");
+    expect(
+      host.querySelector('button[aria-current="page"]')?.textContent,
+    ).toContain("Old work, Building");
 
-    // Filter to Alpha only in Projects mode: Beta session hides.
-    const alphaBtn = Array.from(
-      host.querySelectorAll<HTMLButtonElement>("button[aria-pressed]"),
-    ).find((btn) => btn.textContent?.includes("Alpha"))!;
-    await act(async () => alphaBtn.click());
-    await flushUi();
-
-    const sidebar = host.querySelector(
-      'nav[aria-label="Projects and Build Sessions"]',
+    // Search reaches collapsed projects.
+    const searchBtn = Array.from(host.querySelectorAll("button")).find(
+      (btn) => btn.textContent === "Search",
     )!;
-    expect(sidebar.textContent).not.toContain("Live beta build");
+    await act(async () => searchBtn.click());
+    const search = host.querySelector<HTMLInputElement>(
+      'input[aria-label="Search projects and threads"]',
+    )!;
+    await act(async () => setFormValue(search, "docs"));
+    expect(treeText()).toContain("Docs pass");
+    expect(treeText()).not.toContain("Old work");
+    await act(async () => setFormValue(search, ""));
 
-    // Switch to Latest mode: hides project filter list and surfaces running Beta session first across all projects.
-    const latestTab = Array.from(
-      sidebar.querySelectorAll<HTMLButtonElement>("button"),
-    ).find((btn) => btn.textContent?.trim() === "Latest")!;
-    await act(async () => latestTab.click());
-    await flushUi();
-
-    expect(host.querySelector('section[aria-label="Projects"]')).toBeNull();
-    const latestRows = Array.from(
-      sidebar.querySelectorAll('ul[aria-label="Latest sessions"] li'),
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>('button[aria-label="Pin Old work"]')!
+        .click(),
     );
-    expect(latestRows).toHaveLength(2);
-    expect(latestRows[0].textContent).toContain("Live beta build");
-    expect(latestRows[0].textContent).toContain("Beta");
-    expect(latestRows[1].textContent).toContain("Archived alpha task");
-    expect(latestRows[1].textContent).toContain("Alpha");
-
-    // Switch back to Projects mode: restores project list and project filter.
-    const projectsTab = Array.from(
-      sidebar.querySelectorAll<HTMLButtonElement>("button"),
-    ).find((btn) => btn.textContent?.trim() === "Projects")!;
-    await act(async () => projectsTab.click());
     await flushUi();
-    expect(host.querySelector('section[aria-label="Projects"]')).not.toBeNull();
-    expect(sidebar.textContent).not.toContain("Live beta build");
+    const pin = calls.find((call) => call.method === "PUT");
+    expect(pin?.url).toBe("/api/spaces/build/sessions/sess-1/pin");
+    expect(JSON.parse(pin?.body ?? "{}")).toEqual({ pinned: true });
+
+    // New thread stays empty in the open project, not on its first session.
+    const newThread = Array.from(host.querySelectorAll("button")).find(
+      (btn) => btn.textContent === "New thread",
+    )!;
+    await act(async () => newThread.click());
+    await flushUi();
+    expect(host.querySelector('[data-testid="location"]')?.textContent).toBe(
+      "/spaces/build",
+    );
+    expect(host.querySelector("h1")?.textContent).toBe("Build Workspace");
+    expect(folder("One")?.getAttribute("aria-expanded")).toBe("true");
+    const textarea = host.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Build prompt"]',
+    )!;
+    await act(async () => setFormValue(textarea, "Add a changelog"));
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>('button[aria-label="Send"]')!
+        .click(),
+    );
+    await flushUi();
+    const created = calls.find(
+      (call) =>
+        call.url === "/api/spaces/build/sessions" && call.method === "POST",
+    );
+    expect(JSON.parse(created?.body ?? "{}")).toMatchObject({
+      repoId: "repo-1",
+      initialMessage: "Add a changelog",
+    });
   } finally {
     await act(async () => root.unmount());
     host.remove();

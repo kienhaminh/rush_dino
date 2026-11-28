@@ -418,6 +418,9 @@ api_routes! {
         PATCH routes::build_space::update_repo => "Rename a Build project",
         DELETE routes::build_space::delete_repo => "Remove a tracked repository from Space Build",
     }
+    "/api/spaces/build/repos/:id/pin" {
+        PUT routes::build_space::pin_repo => "Pin or unpin a Build project in the sidebar",
+    }
     "/api/spaces/build/repos/:id/reviewed" {
         POST routes::build_space::review_repo => "Confirm a Build project's .git was reviewed after an in-place session",
     }
@@ -432,6 +435,9 @@ api_routes! {
         GET routes::build_space::get_session => Agent "Get Build Session detail, tasks, and peer messages",
         PATCH routes::build_space::update_session => Agent "Update Build Session status, title, or summary",
         DELETE routes::build_space::delete_session => "Delete a Build Session",
+    }
+    "/api/spaces/build/sessions/:id/pin" {
+        PUT routes::build_space::pin_session => "Pin or unpin a Build Session in the sidebar",
     }
     "/api/spaces/build/sessions/:id/git" {
         GET routes::build_space::get_session_git => "Read a Build Session branch's changes, pull request, checks and reviews",

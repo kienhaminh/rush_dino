@@ -31,6 +31,7 @@ const BUILD_MIGRATION_003: &str =
     include_str!("../../../spaces/build/migrations/003_simplify_projects.sql");
 const BUILD_MIGRATION_004: &str =
     include_str!("../../../spaces/build/migrations/004_session_worktrees.sql");
+const BUILD_MIGRATION_005: &str = include_str!("../../../spaces/build/migrations/005_pins.sql");
 const BUILD_WORKFLOW_SKILL: &str =
     include_str!("../../../spaces/build/skills/build-workflow/SKILL.md");
 
@@ -590,6 +591,11 @@ fn sync_build_package(spaces_dir: &Path) -> Result<()> {
         fs::write(&mig_004, BUILD_MIGRATION_004)?;
     }
 
+    let mig_005 = migrations_dir.join("005_pins.sql");
+    if !mig_005.exists() {
+        fs::write(&mig_005, BUILD_MIGRATION_005)?;
+    }
+
     let skill_dir = build_dir.join("skills").join("build-workflow");
     fs::create_dir_all(&skill_dir)?;
     let skill_path = skill_dir.join("SKILL.md");
@@ -672,6 +678,10 @@ pub async fn install_package_from_source(
                 .join("migrations")
                 .join("004_session_worktrees.sql"),
             BUILD_MIGRATION_004,
+        )?;
+        fs::write(
+            staged_pkg.join("migrations").join("005_pins.sql"),
+            BUILD_MIGRATION_005,
         )?;
         fs::write(
             staged_pkg

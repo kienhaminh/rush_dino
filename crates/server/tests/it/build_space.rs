@@ -23,10 +23,9 @@ async fn project_messages_start_main_with_the_session_context() {
 
     // Folder browser lists child directories on the machine and flags git repos.
     std::fs::create_dir_all(repo_dir.path().join("child-git/.git")).unwrap();
-    let encoded_root = url::form_urlencoded::byte_serialize(
-        repo_dir.path().to_string_lossy().as_bytes(),
-    )
-    .collect::<String>();
+    let encoded_root =
+        url::form_urlencoded::byte_serialize(repo_dir.path().to_string_lossy().as_bytes())
+            .collect::<String>();
     let listing = api
         .get(&format!("/api/spaces/build/folders?path={encoded_root}"))
         .await;
@@ -86,6 +85,54 @@ async fn project_messages_start_main_with_the_session_context() {
     assert_eq!(by_project["items"][0]["id"], session_id);
     let projects = api.get("/api/spaces/build/repos").await;
     assert_eq!(projects["items"][0]["sessionCount"], 1);
+
+    // A pin is kept on the row and leaves updatedAt, so list order, untouched.
+    let (status, pinned) = api
+        .call(
+            Method::PUT,
+            &format!("/api/spaces/build/sessions/{session_id}/pin"),
+            Some(json!({ "pinned": true })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{pinned}");
+    let pinned_at = pinned["pinnedAt"].as_str().unwrap().to_owned();
+    assert_eq!(pinned["updatedAt"], session["updatedAt"]);
+    let (_, repinned) = api
+        .call(
+            Method::PUT,
+            &format!("/api/spaces/build/sessions/{session_id}/pin"),
+            Some(json!({ "pinned": true })),
+        )
+        .await;
+    assert_eq!(repinned["pinnedAt"], pinned_at.as_str());
+    let (status, repo_pin) = api
+        .call(
+            Method::PUT,
+            &format!("/api/spaces/build/repos/{repo_id}/pin"),
+            Some(json!({ "pinned": true })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{repo_pin}");
+    assert!(repo_pin["pinnedAt"].is_string());
+    assert_eq!(repo_pin["updatedAt"], projects["items"][0]["updatedAt"]);
+    let (_, unpinned) = api
+        .call(
+            Method::PUT,
+            &format!("/api/spaces/build/sessions/{session_id}/pin"),
+            Some(json!({ "pinned": false })),
+        )
+        .await;
+    assert!(unpinned.get("pinnedAt").is_none(), "{unpinned}");
+    let listed = api.get("/api/spaces/build/sessions").await;
+    assert!(listed["items"][0].get("pinnedAt").is_none());
+    let (status, _) = api
+        .call(
+            Method::PUT,
+            "/api/spaces/build/sessions/missing/pin",
+            Some(json!({ "pinned": true })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
     let message = "Review the invoice retry flow.";
     let (status, sent) = api
         .call(

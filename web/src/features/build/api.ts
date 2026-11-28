@@ -27,6 +27,8 @@ export interface BuildRepo {
   path: string;
   defaultBranch: string;
   sourceUrl?: string | null;
+  /** When the operator pinned it to the sidebar; absent when not pinned. */
+  pinnedAt?: string | null;
   sessionCount: number;
   createdAt: string;
   updatedAt: string;
@@ -47,6 +49,8 @@ export interface BuildSession {
   status: BuildSessionStatus;
   summary: string;
   taskCounts: BuildTaskCounts;
+  /** When the operator pinned it to the sidebar; absent when not pinned. */
+  pinnedAt?: string | null;
   activeRunId?: string | null;
   activeRunState?: string | null;
   createdAt: string;
@@ -237,7 +241,8 @@ export interface BootstrapBuildTeamResponse {
 export const buildKeys = {
   all: ["spaces", "build"] as const,
   repos: () => ["spaces", "build", "repos"] as const,
-  folders: (path?: string) => ["spaces", "build", "folders", path ?? ""] as const,
+  folders: (path?: string) =>
+    ["spaces", "build", "folders", path ?? ""] as const,
   sessions: (filters?: { status?: string; repoId?: string }) =>
     ["spaces", "build", "sessions", filters ?? {}] as const,
   session: (id: string) => ["spaces", "build", "session", id] as const,
@@ -350,6 +355,20 @@ export const buildApi = {
   },
 
   /** Confirms the operator checked the project's `.git` after a session worked in it directly. */
+  pinRepo(id: string, pinned: boolean): Promise<BuildRepo> {
+    return request(`/api/spaces/build/repos/${segment(id)}/pin`, {
+      method: "PUT",
+      body: { pinned },
+    });
+  },
+
+  pinSession(id: string, pinned: boolean): Promise<BuildSession> {
+    return request(`/api/spaces/build/sessions/${segment(id)}/pin`, {
+      method: "PUT",
+      body: { pinned },
+    });
+  },
+
   reviewRepo(id: string): Promise<{ reviewed: boolean; id: string }> {
     return request(`/api/spaces/build/repos/${segment(id)}/reviewed`, {
       method: "POST",

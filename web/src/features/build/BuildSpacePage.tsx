@@ -57,7 +57,7 @@ import {
 } from "./buildMeta";
 import { ProjectReviewNotice } from "./ProjectReviewNotice";
 import { ProjectSettingsPanel } from "./ProjectSettingsPanel";
-import { ProjectSidebar } from "./ProjectSidebar";
+import { ProjectSidebar, type PinTarget } from "./ProjectSidebar";
 
 export function BuildSpacePage() {
   const { sessionId } = useParams<{ sessionId?: string }>();
@@ -225,8 +225,9 @@ function BuildWorkspace({
     view: SidePanelViewer;
   } | null>(null);
 
-  const [selectedProjectId, setSelectedProjectId] = useState<string | "all">(
-    "all",
+  // An empty thread waiting for its first prompt, and the project it opens in.
+  const [blankThread, setBlankThread] = useState<{ projectId?: string } | null>(
+    null,
   );
   const [composerText, setComposerText] = useState("");
 
@@ -255,15 +256,8 @@ function BuildWorkspace({
     [agentsQuery.data],
   );
 
-  const filteredSessions = useMemo(
-    () =>
-      selectedProjectId === "all"
-        ? allSessions
-        : allSessions.filter((item) => item.repoId === selectedProjectId),
-    [allSessions, selectedProjectId],
-  );
-
-  const activeSessionId = sessionId ?? filteredSessions[0]?.id;
+  const activeSessionId =
+    sessionId ?? (blankThread ? undefined : allSessions[0]?.id);
   // An Office page linked in the feed opens in the inspector's place, for
   // the session it was opened in.
   const officePage = useOfficePagePanel(activeSessionId);
@@ -278,13 +272,11 @@ function BuildWorkspace({
     sessionDetailQuery.data?.session ??
     allSessions.find((item) => item.id === activeSessionId);
 
-  const activeProject: BuildRepo | undefined =
-    selectedProjectId !== "all"
-      ? repos.find((repo) => repo.id === selectedProjectId)
-      : (sessionDetailQuery.data?.project ??
-        (activeSession?.repoId
-          ? repos.find((repo) => repo.id === activeSession.repoId)
-          : repos[0]));
+  // A session's own project; otherwise the empty thread's, or the first one.
+  const activeProject: BuildRepo | undefined = activeSession
+    ? (sessionDetailQuery.data?.project ??
+      repos.find((repo) => repo.id === activeSession.repoId))
+    : (repos.find((repo) => repo.id === blankThread?.projectId) ?? repos[0]);
 
   const activeConversationId = activeSession?.conversationId;
 
@@ -332,7 +324,8 @@ function BuildWorkspace({
   const addRepoMutation = useMutation({
     mutationFn: (input: CreateBuildRepoInput) => buildApi.createRepo(input),
     onSuccess: async (created) => {
-      setSelectedProjectId(created.id);
+      setBlankThread({ projectId: created.id });
+      onClearSession();
       await client.invalidateQueries({ queryKey: buildKeys.repos() });
     },
   });
@@ -352,7 +345,6 @@ function BuildWorkspace({
     mutationFn: (payload: CreateBuildSessionInput) =>
       buildApi.createSession(payload),
     onSuccess: async (created) => {
-      if (created.repoId) setSelectedProjectId(created.repoId);
       setSessionsOpen(false);
       await Promise.all([
         client.invalidateQueries({ queryKey: buildKeys.repos() }),
@@ -386,6 +378,25 @@ function BuildWorkspace({
             ]
           : []),
       ]);
+    },
+  });
+
+  const pinMutation = useMutation({
+    mutationFn: async ({
+      target,
+      pinned,
+    }: {
+      target: PinTarget;
+      pinned: boolean;
+    }): Promise<unknown> =>
+      target.kind === "project"
+        ? buildApi.pinRepo(target.id, pinned)
+        : buildApi.pinSession(target.id, pinned),
+    onSuccess: async (_result, { target }) => {
+      await client.invalidateQueries({
+        queryKey:
+          target.kind === "project" ? buildKeys.repos() : buildKeys.sessions(),
+      });
     },
   });
 
@@ -456,16 +467,22 @@ function BuildWorkspace({
   const sending =
     sendMessageMutation.isPending || createSessionMutation.isPending;
 
-  const handleSelectProject = (projectId: string | "all") => {
-    setSelectedProjectId(projectId);
-    if (projectId === "all") return;
-    // Show the project's first session, or none so a prompt starts one there.
+  const handleSelectProject = (projectId: string) => {
+    setSessionsOpen(false);
+    // Show the project's first session, or an empty thread there.
     const first = allSessions.find((item) => item.repoId === projectId);
     if (first) {
       onSelectSession(first.id);
     } else {
+      setBlankThread({ projectId });
       onClearSession();
     }
+  };
+
+  const handleNewThread = () => {
+    setSessionsOpen(false);
+    setBlankThread({ projectId: activeProject?.id });
+    onClearSession();
   };
 
   const handleSend = () => {
@@ -528,6 +545,7 @@ function BuildWorkspace({
     reviewMutation.error ||
     sendMessageMutation.error ||
     addRepoMutation.error ||
+    pinMutation.error ||
     updateRepoMutation.error ||
     bootstrapTeamMutation.error;
 
@@ -535,24 +553,17 @@ function BuildWorkspace({
     <ProjectSidebar
       repos={repos}
       sessions={allSessions}
-      selectedProjectId={selectedProjectId}
+      openProjectId={activeProject?.id}
       activeSessionId={activeSession?.id}
       onSelectProject={handleSelectProject}
       onSelectSession={(id) => {
         setSessionsOpen(false);
-        if (selectedProjectId !== "all") {
-          const target = allSessions.find((item) => item.id === id);
-          if (target && target.repoId !== selectedProjectId) {
-            setSelectedProjectId("all");
-          }
-        }
         onSelectSession(id);
       }}
+      onNewThread={handleNewThread}
+      onPin={(target, pinned) => pinMutation.mutate({ target, pinned })}
       onCreateProject={(input) => addRepoMutation.mutateAsync(input)}
       creatingProject={addRepoMutation.isPending}
-      onCreateSession={(input) => createSessionMutation.mutateAsync(input)}
-      creatingSession={createSessionMutation.isPending}
-      showHeading={!compact}
     />
   );
 
@@ -613,11 +624,11 @@ function BuildWorkspace({
           <Sheet open={sessionsOpen} onOpenChange={setSessionsOpen}>
             <SheetContent side="left" showCloseButton={false} size="sm">
               <SheetHeading
-                title="Build Sessions"
+                title="Threads"
                 onClose={() => setSessionsOpen(false)}
               />
               <nav
-                aria-label="Projects and Build Sessions"
+                aria-label="Threads"
                 className="flex min-h-0 flex-1 flex-col"
               >
                 {sessionList}
@@ -659,7 +670,7 @@ function BuildWorkspace({
         </>
       ) : (
         <nav
-          aria-label="Projects and Build Sessions"
+          aria-label="Threads"
           className="flex min-h-0 flex-col border-r border-hair"
         >
           {sessionList}
@@ -673,7 +684,7 @@ function BuildWorkspace({
               type="button"
               variant="ghost"
               size="icon"
-              aria-label="Show build sessions"
+              aria-label="Show threads"
               onClick={() => setSessionsOpen(true)}
             >
               <QuietIcon name="list" />
