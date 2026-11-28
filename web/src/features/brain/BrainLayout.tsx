@@ -23,14 +23,17 @@ export function BrainSplit({
 }) {
   const narrow = useIsMobile(1024);
   return (
-    <div className="brain">
+    <div className="brain flex h-full min-h-0 flex-1 text-sm text-foreground">
       <ScrollArea className="min-h-0 min-w-0 flex-1">
         <section className="brain-main" aria-label={label}>
           {children}
         </section>
       </ScrollArea>
       {inspector && !narrow ? (
-        <aside className="brain-inspector" aria-label={inspectorLabel}>
+        <aside
+          className="flex min-h-0 w-[340px] flex-none flex-col border-l border-hair"
+          aria-label={inspectorLabel}
+        >
           <ScrollArea className="min-h-0 flex-1">
             <div className="brain-inspector-body">
               <InspectorClose label={inspectorLabel} onClose={onClose} />
@@ -69,7 +72,7 @@ function InspectorClose({
   onClose: () => void;
 }) {
   return (
-    <div className="brain-inspector-close">
+    <div className="absolute top-3 right-3">
       <Button
         type="button"
         variant="ghost"
@@ -107,10 +110,14 @@ export function BrainHeading({
       ) : null}
       <Tag>{title}</Tag>
       {count === undefined ? null : (
-        <span className="brain-count">{count}</span>
+        <span className="font-normal text-subtle-foreground tabular-nums">
+          {count}
+        </span>
       )}
       {note ? <span className="brain-note">{note}</span> : null}
-      {action ? <span className="brain-heading-action">{action}</span> : null}
+      {action ? (
+        <span className="ml-auto flex items-center gap-1">{action}</span>
+      ) : null}
     </div>
   );
 }
@@ -142,11 +149,13 @@ export function BrainStats({
   items: { label: string; value: ReactNode }[];
 }) {
   return (
-    <dl className="brain-stats">
+    <dl className="grid grid-cols-3 gap-1">
       {items.map((item) => (
         <div key={item.label} className="brain-stat">
-          <dt>{item.label}</dt>
-          <dd>{item.value}</dd>
+          <dt className="text-xs text-subtle-foreground">{item.label}</dt>
+          <dd className="font-mono font-medium whitespace-nowrap tabular-nums">
+            {item.value}
+          </dd>
         </div>
       ))}
     </dl>
@@ -165,11 +174,14 @@ export function BrainFacts({
   );
   if (shown.length === 0) return null;
   return (
-    <dl className="brain-facts">
+    <dl className="flex flex-col gap-1">
       {shown.map((item) => (
-        <div key={item.label} className="brain-fact">
-          <dt>{item.label}</dt>
-          <dd>{item.value}</dd>
+        <div
+          key={item.label}
+          className="grid min-h-7 grid-cols-[72px_minmax(0,1fr)] items-center gap-x-3"
+        >
+          <dt className="text-muted-foreground">{item.label}</dt>
+          <dd className="min-w-0 break-words">{item.value}</dd>
         </div>
       ))}
     </dl>
@@ -177,5 +189,5 @@ export function BrainFacts({
 }
 
 export function BrainEmptyNote({ children }: { children: ReactNode }) {
-  return <p className="brain-empty-note">{children}</p>;
+  return <p className="px-0.5 py-2 text-muted-foreground">{children}</p>;
 }

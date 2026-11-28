@@ -48,8 +48,8 @@ export function AutoCompactionSettings() {
             compaction={config.data.compaction}
           />
         ) : (
-          <div className="settings-row">
-            <p className="settings-row-description">
+          <div className="flex min-h-14 min-w-0 items-center justify-between gap-4 py-3 max-md:gap-3">
+            <p className="mt-0.5 max-w-[470px] text-xs text-muted-foreground">
               Auto compaction settings are unavailable. Refresh to try again.
             </p>
           </div>
@@ -211,9 +211,9 @@ function CompactionForm({
         </FieldGroup>
       </fieldset>
       <ErrorNotice error={mutation.error} />
-      <div className="settings-save-row">
+      <div className="flex flex-wrap items-center justify-end gap-3 py-3">
         {mutation.isSuccess && (
-          <p role="status" className="settings-save-status">
+          <p role="status" className="m-0 text-sm text-muted-foreground">
             Saved
           </p>
         )}

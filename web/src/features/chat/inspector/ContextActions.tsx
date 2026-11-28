@@ -55,12 +55,12 @@ export function ContextActions({
         </Button>
       </div>
       {compact.isError && (
-        <p className="runtime-note" role="alert">
+        <p className="my-1 text-xs text-muted-foreground" role="alert">
           Could not compact session. {messageOf(compact.error)}
         </p>
       )}
       {compact.isSuccess && !compacted && (
-        <p className="runtime-note" role="status">
+        <p className="my-1 text-xs text-muted-foreground" role="status">
           No older history to compact.
         </p>
       )}

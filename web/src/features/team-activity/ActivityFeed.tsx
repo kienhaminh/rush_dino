@@ -165,20 +165,23 @@ export function ActivityFeed({
                   : undefined
               }
             />
-            <p className="team-legend" aria-label="Legend">
-              <span>
+            <p
+              className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-subtle-foreground"
+              aria-label="Legend"
+            >
+              <span className="inline-flex items-center gap-1">
                 <i className="team-key" /> Message
               </span>
-              <span>
+              <span className="inline-flex items-center gap-1">
                 <i className="team-key is-reply" /> Reply
               </span>
-              <span>
+              <span className="inline-flex items-center gap-1">
                 <StatusDot size="sm" status="running" /> Processing
               </span>
-              <span>
+              <span className="inline-flex items-center gap-1">
                 <i className="team-dot-queued" /> Queued
               </span>
-              <span>
+              <span className="inline-flex items-center gap-1">
                 <StatusDot size="sm" status="failed" /> Failed
               </span>
             </p>

@@ -55,7 +55,7 @@ function BotPanelSuggested({
       action={
         <button
           type="button"
-          className="panel-toggle"
+          className="cursor-pointer bg-transparent text-sm font-normal text-subtle-foreground hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
           aria-expanded={!hidden}
           onClick={toggleSuggested}
         >
@@ -64,7 +64,7 @@ function BotPanelSuggested({
       }
     >
       {!hidden && (
-        <div className="panel-box">
+        <div className="flex flex-col rounded-xl border border-border bg-card p-1">
           <button
             type="button"
             className="panel-action"
@@ -119,12 +119,14 @@ function BotPanelCommunication({
 
   return (
     <PanelSection title="Communication">
-      <div className="panel-box">
+      <div className="flex flex-col rounded-xl border border-border bg-card p-1">
         <div className="panel-row cursor-default hover:bg-transparent">
           <QuietIcon name="send" />
-          <span className="panel-row-text">
-            <span>Telegram</span>
-            <span>{status}</span>
+          <span className="flex min-w-0 flex-1 flex-col">
+            <span className="truncate">Telegram</span>
+            <span className="truncate text-xs text-subtle-foreground">
+              {status}
+            </span>
           </span>
           <Button
             variant="secondary"
@@ -182,7 +184,7 @@ function BotPanel({
     <>
       <button
         type="button"
-        className="bot-panel-close"
+        className="absolute top-3 right-3 z-1 grid size-7 cursor-pointer place-items-center rounded-full border border-border bg-card text-icon hover:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
         aria-label="Close panel"
         title="Close panel"
         onClick={onClose}
@@ -190,7 +192,7 @@ function BotPanel({
         <QuietIcon name="close" />
       </button>
       <ScrollArea className="min-h-0 flex-1 overflow-hidden">
-        <div className="panel-stack">
+        <div className="flex flex-col gap-4 px-4 pt-3 pb-4">
           <BotProfilePanel agent={agent} name={name} isDino={isDino} />
           <BotPanelWork
             agentId={agentId}
@@ -200,11 +202,11 @@ function BotPanel({
           <BotPanelSuggested agentId={agentId} name={name} />
           <BotPanelCommunication agentId={agentId} name={name} />
           <PanelSection title="Setup">
-            <div className="panel-box">
+            <div className="flex flex-col rounded-xl border border-border bg-card p-1">
               {agent?.id ? (
                 <BotModelSettings bot={agent} disabled={turnRunning} />
               ) : (
-                <p className="panel-note">
+                <p className="p-2 text-sm text-muted-foreground">
                   {mainBot.isError
                     ? "Bot setup unavailable."
                     : "Loading bot setup…"}
@@ -298,7 +300,7 @@ export function ChatInspector({
       <aside
         id="chat-runtime-status"
         aria-label={`About ${name}`}
-        className="bot-panel"
+        className="relative flex min-h-0 min-w-0 flex-none basis-[300px] border-l border-hair bg-background"
       >
         {content}
       </aside>

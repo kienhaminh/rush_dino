@@ -140,12 +140,14 @@ export function ProviderRow({
         : failedVerification.message
       : null;
   return (
-    <div className="settings-provider" role="group" aria-label={profile.name}>
-      <div className="settings-row">
+    <div role="group" aria-label={profile.name}>
+      <div className="flex min-h-14 min-w-0 items-center justify-between gap-3 py-3 max-sm:flex-wrap">
         <ProviderLogo kind={profile.provider_kind} size={20} />
-        <div className="settings-row-content">
+        <div className="min-w-0 flex-1 max-sm:basis-[calc(100%-32px)]">
           <div className="flex flex-wrap items-center gap-2">
-            <strong className="settings-row-name">{profile.name}</strong>
+            <strong className="m-0 text-sm font-medium break-words">
+              {profile.name}
+            </strong>
             {(connected || verification.isPending) && (
               <ConnectionIndicator
                 key={verification.submittedAt}
@@ -161,7 +163,7 @@ export function ProviderRow({
               />
             )}
           </div>
-          <div className="settings-provider-detail">
+          <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs break-words text-muted-foreground empty:hidden">
             {showStatus && (
               <span role="status">
                 {state === "failed" ? (
@@ -187,7 +189,7 @@ export function ProviderRow({
             )}
           </div>
         </div>
-        <div className="settings-provider-actions">
+        <div className="flex flex-none flex-wrap items-center gap-1 max-sm:ml-8">
           <Button
             type="button"
             variant="secondary"
@@ -252,11 +254,15 @@ export function ProviderRow({
         </div>
       </div>
       <p
-        className="settings-provider-feedback"
+        className={
+          feedback
+            ? "m-0 flex items-start gap-2 pb-3 pl-8 text-xs break-words text-destructive"
+            : "hidden"
+        }
         role={verification.error ? "alert" : "status"}
         hidden={!feedback}
       >
-        <AlertCircle aria-hidden="true" />
+        <AlertCircle className="mt-px size-3.5 flex-none" aria-hidden="true" />
         <span>{feedback}</span>
       </p>
       {children}

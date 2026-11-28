@@ -21,10 +21,22 @@ export function PriorityBadge({ priority }: { priority: BotTaskPriority }) {
 export function PriorityBars({ priority }: { priority: BotTaskPriority }) {
   const level = { low: 1, medium: 2, high: 3, urgent: 3 }[priority];
   return (
-    <span className="board-priority-bars" aria-hidden="true">
-      {[1, 2, 3].map((bar) => (
-        <i key={bar} data-on={bar <= level ? "true" : undefined} />
-      ))}
+    <span
+      className="inline-flex h-2.5 items-end gap-0.5"
+      aria-hidden="true"
+    >
+      <i
+        className="h-1 w-[3px] rounded-sm bg-current opacity-30 data-[on]:opacity-100"
+        data-on={1 <= level ? "true" : undefined}
+      />
+      <i
+        className="h-[7px] w-[3px] rounded-sm bg-current opacity-30 data-[on]:opacity-100"
+        data-on={2 <= level ? "true" : undefined}
+      />
+      <i
+        className="h-2.5 w-[3px] rounded-sm bg-current opacity-30 data-[on]:opacity-100"
+        data-on={3 <= level ? "true" : undefined}
+      />
     </span>
   );
 }
@@ -71,7 +83,11 @@ export function TaskTime({ value }: { value?: string | null }) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return <span>{value}</span>;
   return (
-    <time className="board-time" dateTime={value} title={date.toString()}>
+    <time
+      className="font-mono text-xs tabular-nums"
+      dateTime={value}
+      title={date.toString()}
+    >
       {timeFormat.format(date)}
     </time>
   );

@@ -28,7 +28,7 @@ export function MetricsTools({
   active: boolean;
 }) {
   return (
-    <div className="metrics-details metrics-tools">
+    <div className="flex min-w-0 flex-col gap-8">
       <ToolActivityCharts
         data={data.toolActivity}
         range={range}
@@ -61,7 +61,7 @@ export function MetricsCache({
   const d = q.data;
   return (
     <section
-      className="metrics-card metrics-prompt-cache"
+      className="metrics-prompt-cache flex min-w-0 flex-col gap-3"
       aria-label="Prompt cache effectiveness"
     >
       <div className="metrics-toolbar">
@@ -142,7 +142,7 @@ export function MetricsCache({
               ]}
             />
             {d.points.at(-1) && (
-              <p className="metrics-cache-latest metrics-muted">
+              <p className="metrics-muted font-mono text-xs">
                 Call {d.points.at(-1)!.callIndex} · {d.points.at(-1)!.model} ·{" "}
                 {compact(d.points.at(-1)!.promptTokens)} input ·{" "}
                 {d.points.at(-1)!.cacheReadTokens == null

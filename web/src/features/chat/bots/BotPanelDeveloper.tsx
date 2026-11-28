@@ -55,7 +55,7 @@ export function BotPanelDeveloper({
 
   return (
     <PanelSection title="Developer">
-      <div className="panel-box">
+      <div className="flex flex-col rounded-xl border border-border bg-card p-1">
         <Accordion multiple value={expanded} onValueChange={setExpanded}>
           <Stack
             id="context"

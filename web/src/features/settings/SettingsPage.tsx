@@ -23,7 +23,6 @@ import { LocalClisSection } from "./providers/LocalClisSection";
 import { ConnectorsSection } from "./general/ConnectorsSection";
 import { OpenRouterSection } from "./providers/OpenRouterSection";
 import { VercelFreeModels } from "./providers/FreeModels";
-import "./settings.css";
 import { MetricsPage } from "../metrics/MetricsPage";
 
 export function SettingsPage() {
@@ -104,9 +103,9 @@ export function SettingsPage() {
         tabIndex: 0,
       }}
     >
-      <div className="settings-column">
-        <header className="settings-heading">
-          <h1 className="settings-title">
+      <div className="mx-auto flex w-full max-w-[640px] flex-col gap-6">
+        <header className="flex min-h-8 flex-wrap items-center justify-between gap-4">
+          <h1 className="m-0 text-2xl font-semibold tracking-tight">
             {providersView
               ? "Providers"
               : securityView
@@ -133,7 +132,7 @@ export function SettingsPage() {
         >
           {providersView ? (
             <div
-              className="settings-sections"
+              className="flex flex-col gap-6"
               role="region"
               aria-label="Provider settings"
             >
@@ -207,14 +206,14 @@ export function SettingsPage() {
                 </AsyncContent>
               </SettingsGroup>
               {profiles.data?.length ? (
-                <p className="settings-footnote">
+                <p className="m-0 px-0.5 text-xs text-subtle-foreground">
                   Connection tests send a short request and may use tokens.
                 </p>
               ) : null}
             </div>
           ) : config.data && securityView ? (
             <div
-              className="settings-sections"
+              className="flex flex-col gap-6"
               role="region"
               aria-label="Security settings"
             >
@@ -224,23 +223,35 @@ export function SettingsPage() {
             </div>
           ) : config.data ? (
             <div
-              className="settings-sections"
+              className="flex flex-col gap-6"
               role="region"
               aria-label="General settings"
             >
               <SettingsGroup title="Local server">
-                <div className="settings-row">
-                  <div className="settings-row-content">
-                    <p className="settings-row-name">Connection</p>
-                    <div className="settings-server-meta">
+                <div className="flex min-h-14 min-w-0 items-center justify-between gap-4 py-3 max-md:gap-3">
+                  <div className="min-w-0 flex-1">
+                    <p className="m-0 text-sm font-medium break-words">
+                      Connection
+                    </p>
+                    <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                       <span
-                        className="settings-connection"
+                        className="inline-flex flex-none items-center gap-2 text-xs text-muted-foreground"
                         data-state={connection.toLowerCase()}
                         role="status"
                       >
+                        <i
+                          className={
+                            connection === "Connected"
+                              ? "size-1.5 flex-none rounded-full bg-success-fill"
+                              : connection === "Disconnected"
+                                ? "size-1.5 flex-none rounded-full bg-destructive"
+                                : "size-1.5 flex-none rounded-full bg-icon"
+                          }
+                          aria-hidden="true"
+                        />
                         {connection}
                       </span>
-                      <span className="settings-server-address">
+                      <span className="font-mono text-xs break-words text-muted-foreground">
                         {config.data.host}:{config.data.port}
                       </span>
                     </div>
@@ -255,10 +266,12 @@ export function SettingsPage() {
                   ) : null}
                 </div>
                 {developerMode && (
-                  <div className="settings-row">
-                    <span className="settings-row-name">Runtime home</span>
+                  <div className="flex min-h-14 min-w-0 items-center justify-between gap-4 py-3 max-md:gap-3">
+                    <span className="m-0 text-sm font-medium break-words">
+                      Runtime home
+                    </span>
                     <span
-                      className="settings-path"
+                      className="max-w-[70%] truncate text-right font-mono text-xs text-muted-foreground max-md:max-w-[60%]"
                       title={config.data.data_dir}
                     >
                       {config.data.data_dir}
@@ -269,10 +282,10 @@ export function SettingsPage() {
               <ConnectorsSection />
               <LocalClisSection />
               <SettingsGroup title="Appearance">
-                <div className="settings-row settings-row-wrap">
-                  <div className="settings-row-content">
-                    <p className="settings-row-name">Theme</p>
-                    <p className="settings-row-description">
+                <div className="flex min-h-14 min-w-0 items-center justify-between gap-4 py-3 max-md:flex-wrap max-md:gap-3">
+                  <div className="min-w-0 flex-1 max-md:basis-full">
+                    <p className="m-0 text-sm font-medium break-words">Theme</p>
+                    <p className="mt-0.5 max-w-[470px] text-xs text-muted-foreground">
                       Use your device setting or choose a theme.
                     </p>
                   </div>
@@ -280,10 +293,12 @@ export function SettingsPage() {
                 </div>
               </SettingsGroup>
               <SettingsGroup title="Developer">
-                <div className="settings-row">
-                  <div className="settings-row-content">
-                    <p className="settings-row-name">Developer mode</p>
-                    <p className="settings-row-description">
+                <div className="flex min-h-14 min-w-0 items-center justify-between gap-4 py-3 max-md:gap-3">
+                  <div className="min-w-0 flex-1">
+                    <p className="m-0 text-sm font-medium break-words">
+                      Developer mode
+                    </p>
+                    <p className="mt-0.5 max-w-[470px] text-xs text-muted-foreground">
                       Show traces, context details, host activity and detailed
                       metrics in this browser.
                     </p>

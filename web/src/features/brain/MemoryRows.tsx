@@ -57,24 +57,36 @@ export function MemoryFilters({
         }}
       >
         <ToggleGroupItem value="all">
-          All <span className="brain-count">{counts.all}</span>
+          All{" "}
+          <span className="font-normal text-subtle-foreground tabular-nums">
+            {counts.all}
+          </span>
         </ToggleGroupItem>
         <ToggleGroupItem value="memory">
           <i className="brain-key" data-kind="memory" aria-hidden="true" />
-          Memory <span className="brain-count">{counts.memory}</span>
+          Memory{" "}
+          <span className="font-normal text-subtle-foreground tabular-nums">
+            {counts.memory}
+          </span>
         </ToggleGroupItem>
         <ToggleGroupItem value="guidance">
           <i className="brain-key" data-kind="guidance" aria-hidden="true" />
-          Guidance <span className="brain-count">{counts.guidance}</span>
+          Guidance{" "}
+          <span className="font-normal text-subtle-foreground tabular-nums">
+            {counts.guidance}
+          </span>
         </ToggleGroupItem>
         <ToggleGroupItem value="notes">
           <i className="brain-key" data-kind="notes" aria-hidden="true" />
-          Notes <span className="brain-count">{notesCount}</span>
+          Notes{" "}
+          <span className="font-normal text-subtle-foreground tabular-nums">
+            {notesCount}
+          </span>
         </ToggleGroupItem>
       </ToggleGroup>
       {actors.length > 0 ? (
         <div className="brain-by" role="group" aria-label="Learned by">
-          <span className="brain-note">Learned by</span>
+          <span className="text-subtle-foreground">Learned by</span>
           {actors.map((value) => {
             const name = actorLabel(value);
             return (
@@ -93,7 +105,7 @@ export function MemoryFilters({
           })}
         </div>
       ) : null}
-      <div className="brain-filters-end brain-filter-actions">
+      <div className="ml-auto flex items-center gap-1">
         <Toggle
           type="button"
           size="sm"
@@ -158,7 +170,7 @@ export function RecordRow({
       </span>
       <span className="brain-row-use">
         {uses === undefined ? (
-          <span className="brain-note">—</span>
+          <span className="text-subtle-foreground">—</span>
         ) : (
           <>
             <UsageMeter uses={uses} />
@@ -189,7 +201,9 @@ export function NoteRow({
       onClick={onSelect}
     >
       <i className="brain-row-bar" aria-hidden="true" />
-      <span className="brain-row-text brain-mono">{shortName(file)}</span>
+      <span className="brain-row-text font-mono text-xs">
+        {shortName(file)}
+      </span>
       <span className="brain-row-meta">
         {core ? (
           <FileText aria-hidden="true" />

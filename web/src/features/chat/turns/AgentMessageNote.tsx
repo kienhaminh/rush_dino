@@ -81,7 +81,7 @@ export function AgentMessageNote({
         ) : null}
       </div>
       {expanded ? (
-        <div className="direct-handoff-card w-full max-w-lg">
+        <div className="w-full max-w-lg rounded-xl bg-item px-3 py-2 text-sm text-foreground">
           <div className="flex flex-col gap-2">
             {items.map((item) => {
               const target =

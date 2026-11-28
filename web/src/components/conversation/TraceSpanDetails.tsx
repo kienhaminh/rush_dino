@@ -22,18 +22,18 @@ export function TraceHistoryRow({
   return (
     <button
       type="button"
-      className="trace-history-row"
+      className="flex w-full flex-col gap-1 rounded-xl px-3 py-2 text-left hover:bg-muted aria-[pressed=true]:bg-muted"
       aria-pressed={pressed}
       onClick={onSelect}
     >
-      <span className="trace-history-title">
+      <span className="flex items-center gap-2">
         <TraceStatus status={item.status} />
-        <b>{item.name}</b>
+        <b className="truncate text-sm font-medium">{item.name}</b>
       </span>
       {item.failureClass && (
-        <span className="trace-failure">{item.failureClass}</span>
+        <span className="text-destructive">{item.failureClass}</span>
       )}
-      <small>
+      <small className="font-mono text-xs text-muted-foreground">
         {new Date(item.startedAt).toLocaleString()} ·{" "}
         {item.durationMs == null ? "—" : duration(item.durationMs)} ·{" "}
         {item.spanCount} spans
@@ -97,16 +97,24 @@ export function SpanDetails({
     ],
   ];
   return (
-    <section className="trace-details-content">
-      <div className={rootCause ? "trace-failure" : "trace-detail-kind"}>
+    <section className="space-y-4">
+      <div
+        className={
+          rootCause
+            ? "font-mono text-xs font-semibold tracking-wider text-destructive uppercase"
+            : "font-mono text-xs font-semibold tracking-wider uppercase"
+        }
+      >
         {span.kind}
         {rootCause ? " · root cause" : ""}
       </div>
-      <h3>{span.name}</h3>
-      <div className="trace-detail-status">
+      <h3 className="mt-4 text-xl font-semibold break-words">{span.name}</h3>
+      <div className="flex items-center gap-2">
         <TraceStatus status={span.status} />
         {span.failureClass && (
-          <span className="trace-failure">{span.failureClass}</span>
+          <span className="trace-failure text-destructive">
+            {span.failureClass}
+          </span>
         )}
       </div>
       {sections.map(([title, fields]) => {
@@ -114,13 +122,20 @@ export function SpanDetails({
           ([, value]) => value != null && value !== "",
         );
         return values.length > 0 ? (
-          <div className="trace-detail-section" key={title}>
-            <h4>{title}</h4>
+          <div key={title}>
+            <h4 className="mb-1 text-sm font-semibold text-muted-foreground">
+              {title}
+            </h4>
             <dl>
               {values.map(([label, value]) => (
-                <div key={label}>
-                  <dt>{label}</dt>
-                  <dd title={String(value)}>{value}</dd>
+                <div
+                  key={label}
+                  className="grid grid-cols-[118px_minmax(0,1fr)] gap-2 font-mono text-xs leading-normal"
+                >
+                  <dt className="text-muted-foreground">{label}</dt>
+                  <dd className="break-words" title={String(value)}>
+                    {value}
+                  </dd>
                 </div>
               ))}
             </dl>
@@ -138,9 +153,13 @@ export function SpanDetails({
         ],
       ].map(([label, value]) =>
         value ? (
-          <div className="trace-detail-section" key={label}>
-            <h4>{label}</h4>
-            <pre>{value}</pre>
+          <div key={label}>
+            <h4 className="mb-1 text-sm font-semibold text-muted-foreground">
+              {label}
+            </h4>
+            <pre className="m-0 rounded-lg border border-border p-2 font-mono text-xs leading-normal whitespace-pre-wrap break-words">
+              {value}
+            </pre>
           </div>
         ) : null,
       )}

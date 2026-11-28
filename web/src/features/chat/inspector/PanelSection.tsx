@@ -12,9 +12,9 @@ export function PanelSection({
   children: ReactNode;
 }) {
   return (
-    <section className="panel-section" aria-label={title}>
-      <div className="panel-section-head">
-        <h3 className="panel-section-label">{title}</h3>
+    <section className="flex flex-col gap-1.5" aria-label={title}>
+      <div className="flex items-center justify-between gap-2 px-0.5">
+        <h3 className="text-sm font-normal text-subtle-foreground">{title}</h3>
         {action}
       </div>
       {children}
@@ -31,9 +31,9 @@ export function PanelField({
   children: ReactNode;
 }) {
   return (
-    <div className="panel-field">
-      <dt className="panel-field-label">{label}</dt>
-      <dd className="panel-field-value">{children}</dd>
+    <div className="flex flex-col gap-0.5 p-2">
+      <dt className="text-sm text-subtle-foreground">{label}</dt>
+      <dd className="text-base break-words text-foreground">{children}</dd>
     </div>
   );
 }

@@ -120,7 +120,7 @@ function Scatter({
   }));
   if (!measured.length) {
     return (
-      <p className="metrics-chart-empty">
+      <p className="grid min-h-[120px] place-items-center text-sm text-muted-foreground">
         {tools.length
           ? "Execution timing unavailable."
           : "No tools match these filters."}
@@ -307,8 +307,8 @@ export function ToolOptimizationCharts({
   const judged = quality.reduce((sum, q) => sum + q.judged, 0);
   const selection = tools.find((t) => t.name === selected);
   return (
-    <section className="tool-optimization" aria-label="Tool optimization">
-      <div className="tool-optimization-filters">
+    <section className="py-4" aria-label="Tool optimization">
+      <div className="mb-7 flex flex-wrap items-center gap-3">
         <Select
           items={groups}
           value={group}
@@ -370,10 +370,10 @@ export function ToolOptimizationCharts({
       {!data ? (
         <p className="metrics-muted">Tool optimization unavailable.</p>
       ) : (
-        <div className="tool-optimization-grid">
-          <section aria-label="Tool efficiency">
-            <div className="tool-optimization-heading">
-              <h3>Execution efficiency</h3>
+        <div className="grid grid-cols-2 gap-7 max-md:grid-cols-1">
+          <section className="min-w-0" aria-label="Tool efficiency">
+            <div className="mb-2 flex min-h-6 flex-wrap items-center gap-2">
+              <h3 className="m-0">Execution efficiency</h3>
               <Tooltip>
                 <TooltipTrigger
                   render={
@@ -414,15 +414,20 @@ export function ToolOptimizationCharts({
               </span>
             </div>
             {selection && (
-              <p className="tool-efficiency-selection" aria-live="polite">
+              <p
+                className="mt-3 text-sm text-muted-foreground tabular-nums"
+                aria-live="polite"
+              >
                 {describe(selection)}
               </p>
             )}
           </section>
-          <section aria-label="Tool quality trend">
-            <div className="tool-optimization-heading">
-              <h3>Quality over time</h3>
-              <span className="metrics-estimate-label">Estimate</span>
+          <section className="min-w-0" aria-label="Tool quality trend">
+            <div className="mb-2 flex min-h-6 flex-wrap items-center gap-2">
+              <h3 className="m-0">Quality over time</h3>
+              <span className="rounded-md border border-border px-2 py-0.5 text-xs font-medium text-muted-foreground">
+                Estimate
+              </span>
               <Tooltip>
                 <TooltipTrigger
                   render={
@@ -442,7 +447,7 @@ export function ToolOptimizationCharts({
                 </TooltipContent>
               </Tooltip>
             </div>
-            <p className="tool-quality-coverage metrics-muted">
+            <p className="metrics-muted mt-0 mb-1">
               {number(judged)}/{number(calls)} assessed
               {calls ? ` · ${percent(judged / calls)}` : ""}
             </p>

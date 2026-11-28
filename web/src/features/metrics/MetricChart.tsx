@@ -84,7 +84,7 @@ export function MetricChart({
       ? duration
       : number;
   return (
-    <div className="metrics-chart">
+    <div className="min-w-0">
       {legend && (
         <div className="metrics-legend">
           {series.map((s) => (
@@ -102,11 +102,15 @@ export function MetricChart({
               {s.name}
             </span>
           ))}
-          {legendExtra && <b className="metrics-legend-extra">{legendExtra}</b>}
+          {legendExtra && (
+            <b className="ml-auto text-sm font-medium text-foreground tabular-nums">
+              {legendExtra}
+            </b>
+          )}
         </div>
       )}
       {!hasData ? (
-        <p className="metrics-chart-empty">
+        <p className="grid min-h-[120px] place-items-center text-sm text-muted-foreground">
           No measured activity in this range.
         </p>
       ) : (

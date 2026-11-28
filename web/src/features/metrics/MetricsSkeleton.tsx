@@ -2,7 +2,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 
 function ChartPlaceholder() {
   return (
-    <div className="metrics-skeleton-chart">
+    <div className="flex min-w-0 flex-col gap-3">
       <Skeleton className="h-4 w-36" />
       <Skeleton className="h-3 w-48 max-w-full" />
       <Skeleton className="mt-3 h-56 w-full" />
@@ -12,7 +12,7 @@ function ChartPlaceholder() {
 
 function RowsPlaceholder() {
   return (
-    <div className="metrics-skeleton-rows">
+    <div className="flex flex-col gap-6">
       {Array.from({ length: 5 }, (_, i) => (
         <div key={i} className="flex items-center justify-between gap-4">
           <Skeleton className="h-4 w-2/5" />
@@ -33,7 +33,7 @@ export function MetricsSkeleton({
   const rows = ["compare", "bottlenecks"].includes(view);
   return (
     <div
-      className="metrics-skeleton"
+      className="min-w-0"
       role="status"
       aria-label={label}
       aria-busy="true"
@@ -41,7 +41,7 @@ export function MetricsSkeleton({
       <span className="sr-only">{label}</span>
       <div aria-hidden="true">
         {rows ? (
-          <div className="metrics-skeleton-grid">
+          <div className="grid grid-cols-2 gap-6 max-sm:grid-cols-1">
             {Array.from({ length: 2 }, (_, i) => (
               <div className="space-y-5" key={i}>
                 <Skeleton className="h-5 w-32" />
@@ -52,7 +52,7 @@ export function MetricsSkeleton({
         ) : (
           <div className="space-y-7">
             {["overview", "tools"].includes(view) && (
-              <div className="metrics-skeleton-totals">
+              <div className="grid grid-cols-4 gap-6 max-sm:grid-cols-2 max-sm:gap-5">
                 {[0, 1, 2, 3].map((i) => (
                   <div className="space-y-3" key={i}>
                     <Skeleton className="h-3 w-20 max-w-full" />
@@ -64,7 +64,9 @@ export function MetricsSkeleton({
             )}
             <div
               className={
-                view === "overview" ? "metrics-skeleton-grid" : undefined
+                view === "overview"
+                  ? "grid grid-cols-2 gap-6 max-sm:grid-cols-1"
+                  : undefined
               }
             >
               <ChartPlaceholder />

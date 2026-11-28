@@ -19,13 +19,13 @@ type RankedSectionProps = {
 
 function RankedSection({ title, empty, children, note }: RankedSectionProps) {
   return (
-    <section className="metrics-ranked-section min-w-0">
-      <h3>{title}</h3>
+    <section className="min-w-0">
+      <h3 className="mt-0 mb-2">{title}</h3>
       {note ? (
-        <p className="metrics-muted metrics-ranked-note">{note}</p>
+        <p className="metrics-muted mt-0 mb-1.5 text-xs">{note}</p>
       ) : null}
       {empty ? (
-        <p className="metrics-muted metrics-ranked-empty">
+        <p className="metrics-muted border-t border-border py-3 text-sm">
           Nothing ranked in this range.
         </p>
       ) : (
@@ -45,7 +45,7 @@ function RankedRow({
   traceId?: string | null;
 }) {
   return (
-    <div className="metrics-ranked-row flex min-w-0 items-start gap-3 border-t py-3">
+    <div className="flex min-w-0 items-start gap-3 border-t border-border py-3">
       <div className="min-w-0 flex-1">
         <div className="break-words text-sm font-medium">{title}</div>
         <div className="metrics-muted mt-1 break-words text-xs">{detail}</div>
@@ -61,7 +61,7 @@ function shortId(id: string) {
 
 function BottlenecksContent({ data }: { data: BottlenecksResponse }) {
   return (
-    <div className="metrics-bottlenecks min-w-0">
+    <div className="flex min-w-0 flex-col gap-7">
       <RankedSection title="Prompt parts" empty={data.promptParts.length === 0}>
         {data.promptParts.map((item) => (
           <RankedRow

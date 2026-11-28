@@ -32,7 +32,10 @@ export function BotProfilePanel({
   });
 
   return (
-    <section className="bot-panel-profile" aria-label={`${name} profile`}>
+    <section
+      className="flex flex-col items-center gap-1 pt-6 pb-1 text-center"
+      aria-label={`${name} profile`}
+    >
       {isDino ? (
         <LottieAvatar data={mascotAnimation} size={56} framed={false} />
       ) : (
@@ -46,7 +49,7 @@ export function BotProfilePanel({
           size={56}
         />
       )}
-      <h2>{name}</h2>
+      <h2 className="text-lg font-medium break-words">{name}</h2>
       {!isDino && agent && (
         <div className="flex flex-wrap items-center justify-center gap-1.5">
           <AgentMoodBadge mood={agent.mood} title={agent.activeTask} />

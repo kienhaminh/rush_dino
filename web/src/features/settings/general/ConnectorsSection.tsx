@@ -31,13 +31,13 @@ export function ConnectorsSection() {
   return (
     <SettingsGroup title="Connectors">
       {connectors.error && (
-        <div className="settings-row">
+        <div className="flex min-h-14 min-w-0 items-center justify-between gap-4 py-3 max-md:gap-3">
           <ErrorNotice error={connectors.error} />
         </div>
       )}
       {!connectors.error && items.length === 0 && (
-        <div className="settings-row">
-          <p className="settings-row-description">
+        <div className="flex min-h-14 min-w-0 items-center justify-between gap-4 py-3 max-md:gap-3">
+          <p className="mt-0.5 max-w-[470px] text-xs text-muted-foreground">
             {connectors.isPending
               ? "Loading connectors…"
               : "No MCP connectors configured."}
@@ -45,10 +45,13 @@ export function ConnectorsSection() {
         </div>
       )}
       {items.map(({ name, status, tool_count }) => (
-        <div className="settings-row" key={name}>
-          <div className="settings-row-content">
-            <p className="settings-row-name">{name}</p>
-            <p className="settings-row-description">
+        <div
+          className="flex min-h-14 min-w-0 items-center justify-between gap-4 py-3 max-md:gap-3"
+          key={name}
+        >
+          <div className="min-w-0 flex-1">
+            <p className="m-0 text-sm font-medium break-words">{name}</p>
+            <p className="mt-0.5 max-w-[470px] text-xs text-muted-foreground">
               {tool_count} {tool_count === 1 ? "tool" : "tools"}
             </p>
           </div>
