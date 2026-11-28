@@ -239,6 +239,13 @@ export function hashSeed(input: string): number {
   return h >>> 0;
 }
 
+/** Main stores no choice; it always wears this face. */
+export const MAIN_BOT_AVATAR = {
+  shape: "circle",
+  expression: "happy",
+  color: "blue",
+} as const satisfies BotAvatarSpec;
+
 export function resolveBotAvatar(
   agentId: string,
   explicit?: BotAvatarSpec | null,
@@ -247,6 +254,7 @@ export function resolveBotAvatar(
   expression: BotAvatarExpression;
   color: (typeof BOT_AVATAR_COLORS)[number];
 } {
+  if (agentId === "main") explicit = MAIN_BOT_AVATAR;
   const seed = hashSeed(agentId || "bot");
   const shape = BOT_AVATAR_SHAPES.includes(explicit?.shape as BotAvatarShape)
     ? (explicit!.shape as BotAvatarShape)

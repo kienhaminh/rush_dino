@@ -9,7 +9,7 @@ import {
   EmptyContent,
 } from "@/components/ui/empty";
 import { ArrowUpLeft, Sparkles } from "lucide-react";
-import { MascotAvatar } from "@/components/conversation/MascotAvatar";
+import { AgentAvatar } from "@/features/agents/AgentAvatar";
 
 const STARTER_PROMPTS = [
   "What can you do on this machine?",
@@ -27,7 +27,7 @@ export function EmptyChatState({
     <Empty className="min-h-full" variant="plain" size="lg">
       <EmptyHeader>
         <EmptyMedia>
-          <MascotAvatar size={compact ? 64 : 88} />
+          <AgentAvatar id="main" size={compact ? 64 : 88} />
         </EmptyMedia>
         <Badge variant="outline">Main bot · Chief of Staff</Badge>
         <EmptyTitle>

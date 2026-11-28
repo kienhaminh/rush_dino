@@ -145,3 +145,25 @@ test("small avatars are flat and still; larger ones are lit and move", () => {
   expect(ids.length).toBe(2);
   expect(new Set(ids).size).toBe(2);
 });
+
+test("Main is a bot like the rest, with a fixed happy blue circle", () => {
+  for (const stored of [
+    null,
+    { shape: "cloud", expression: "angry", color: "red" },
+  ]) {
+    const main = resolveBotAvatar("main", stored);
+    expect([main.shape, main.expression, main.color.id]).toEqual([
+      "circle",
+      "happy",
+      "blue",
+    ]);
+  }
+  const html = renderToStaticMarkup(
+    <AgentAvatar id="main" mood="blocked" size={56} />,
+  );
+  expect(html).toContain('class="bot-avatar"');
+  expect(html).toContain('data-shape="circle"');
+  expect(html).toContain('data-expression="happy"');
+  expect(html).toContain('data-color="blue"');
+  expect(html).toContain('data-kind="blocked"');
+});

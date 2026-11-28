@@ -23,7 +23,7 @@ import {
 } from "@/components/ui/sidebar";
 import { request } from "@/lib/http";
 import { useSustainedOffline } from "@/lib/connectionState";
-import { MascotAvatar } from "@/components/conversation/MascotAvatar";
+import { AgentAvatar } from "@/features/agents/AgentAvatar";
 import { HomeBotsSidebar } from "../features/home/HomeBotsSidebar";
 import { spaceKeys, spacesApi, type SpaceView } from "../features/spaces/api";
 import { QuickNavigation } from "./QuickNavigation";
@@ -356,7 +356,7 @@ function WorkspaceShell() {
               <SidebarGroup className="md:hidden">
                 {!isChat ? (
                   <SidebarMenu>
-                    {nav("/chat", "Dino", <MascotAvatar size={20} />)}
+                    {nav("/chat", "Dino", <AgentAvatar id="main" size={20} />)}
                   </SidebarMenu>
                 ) : null}
                 <SidebarGroupLabel>Workspace</SidebarGroupLabel>

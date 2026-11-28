@@ -4,11 +4,10 @@ import { ErrorNotice } from "@/components/AsyncContent";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { AgentAvatar, LottieAvatar } from "@/features/agents/AgentAvatar";
+import { AgentAvatar } from "@/features/agents/AgentAvatar";
 import { AgentMoodBadge } from "@/features/agents/AgentMoodBadge";
 import { agentKeys, agentsApi, type Agent } from "@/features/agents/api";
 import { attentionKeys } from "@/lib/attentionApi";
-import mascotAnimation from "../../../../../assets/mascot/head.lottie.json";
 
 export function BotProfilePanel({
   agent,
@@ -36,19 +35,15 @@ export function BotProfilePanel({
       className="flex flex-col items-center gap-1 pt-6 pb-1 text-center"
       aria-label={`${name} profile`}
     >
-      {isDino ? (
-        <LottieAvatar data={mascotAnimation} size={56} framed={false} />
-      ) : (
-        <AgentAvatar
-          id={agent?.id ?? name}
-          name={name}
-          avatar={agent?.avatar}
-          mood={agent?.mood}
-          pendingApprovalCount={agent?.pendingApprovalCount}
-          lastCompletedAt={agent?.lastCompletedAt}
-          size={56}
-        />
-      )}
+      <AgentAvatar
+        id={agent?.id ?? (isDino ? "main" : name)}
+        name={name}
+        avatar={agent?.avatar}
+        mood={agent?.mood}
+        pendingApprovalCount={agent?.pendingApprovalCount}
+        lastCompletedAt={agent?.lastCompletedAt}
+        size={56}
+      />
       <h2 className="text-lg font-medium break-words">{name}</h2>
       {!isDino && agent && (
         <div className="flex flex-wrap items-center justify-center gap-1.5">
