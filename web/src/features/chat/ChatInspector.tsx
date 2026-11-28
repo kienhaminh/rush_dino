@@ -2,6 +2,7 @@ import { useState, type RefObject } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronRight, Clock } from "lucide-react";
 import { ErrorNotice } from "@/components/AsyncContent";
+import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/Modal";
 import { QuietIcon } from "@/components/QuietIcon";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -37,20 +38,6 @@ function BotPanelSuggested({
 }) {
   const [hidden, setHidden] = useState(readSuggestedHidden);
   const [routinesOpen, setRoutinesOpen] = useState(false);
-  const [telegramOpen, setTelegramOpen] = useState(false);
-  const telegramQuery = useQuery({
-    queryKey: agentKeys.telegram(agentId),
-    queryFn: ({ signal }) => agentsApi.getTelegram(agentId, signal),
-    retry: false,
-    refetchInterval: 10000,
-  });
-  const telegram = telegramQuery.data;
-  const telegramLabel =
-    telegram?.state === "connected" && telegram.botUsername
-      ? `Telegram · @${telegram.botUsername}`
-      : telegram?.state === "pairing" && telegram.botUsername
-        ? `Pair Telegram · @${telegram.botUsername}`
-        : "Connect to Telegram";
 
   function toggleSuggested() {
     setHidden(!hidden);
@@ -88,16 +75,6 @@ function BotPanelSuggested({
             Create a routine
             <ChevronRight aria-hidden="true" />
           </button>
-          <button
-            type="button"
-            className="panel-action"
-            aria-haspopup="dialog"
-            onClick={() => setTelegramOpen(true)}
-          >
-            <QuietIcon name="send" />
-            <span className="min-w-0 flex-1 truncate">{telegramLabel}</span>
-            <ChevronRight aria-hidden="true" />
-          </button>
         </div>
       )}
       {routinesOpen && (
@@ -108,6 +85,58 @@ function BotPanelSuggested({
           <AgentLoopsPanel agentId={agentId} />
         </Modal>
       )}
+    </PanelSection>
+  );
+}
+
+function BotPanelCommunication({
+  agentId,
+  name,
+}: {
+  agentId: string;
+  name: string;
+}) {
+  const [telegramOpen, setTelegramOpen] = useState(false);
+  const telegramQuery = useQuery({
+    queryKey: agentKeys.telegram(agentId),
+    queryFn: ({ signal }) => agentsApi.getTelegram(agentId, signal),
+    retry: false,
+    refetchInterval: 10000,
+  });
+  const telegram = telegramQuery.data;
+  const status =
+    telegram?.state === "connected" && telegram.botUsername
+      ? `Connected · @${telegram.botUsername}`
+      : telegram?.state === "pairing" && telegram.botUsername
+        ? `Waiting to pair · @${telegram.botUsername}`
+        : `Chat with ${name} outside the app`;
+  const action =
+    telegram?.state === "connected"
+      ? "Manage"
+      : telegram?.state === "pairing"
+        ? "Pair"
+        : "Connect";
+
+  return (
+    <PanelSection title="Communication">
+      <div className="panel-box">
+        <div className="panel-row cursor-default hover:bg-transparent">
+          <QuietIcon name="send" />
+          <span className="panel-row-text">
+            <span>Telegram</span>
+            <span>{status}</span>
+          </span>
+          <Button
+            variant="secondary"
+            size="xs"
+            aria-haspopup="dialog"
+            aria-label={`${action} Telegram`}
+            onClick={() => setTelegramOpen(true)}
+          >
+            {action}
+          </Button>
+        </div>
+      </div>
       {telegramOpen && (
         <BotTelegramDialog
           agentId={agentId}
@@ -169,6 +198,7 @@ function BotPanel({
             onNavigate={onNavigate}
           />
           <BotPanelSuggested agentId={agentId} name={name} />
+          <BotPanelCommunication agentId={agentId} name={name} />
           <PanelSection title="Setup">
             <div className="panel-box">
               {agent?.id ? (

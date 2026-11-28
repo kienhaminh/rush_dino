@@ -33,7 +33,7 @@ function button(container: ParentNode, label: string) {
   );
 }
 
-test("Suggested replaces Add to Board with Connect to Telegram and opens the connection flow", async () => {
+test("Communication holds Telegram, out of Suggested, and Connect opens the connection flow", async () => {
   let telegramState: Record<string, unknown> = {
     agentId: "main",
     connected: false,
@@ -110,12 +110,15 @@ test("Suggested replaces Add to Board with Connect to Telegram and opens the con
       ),
     );
 
-    const suggested = () =>
-      host.querySelector('section[aria-label="Suggested"]')!;
-    await waitFor(() => Boolean(button(suggested(), "Connect to Telegram")));
-    expect(suggested().textContent).not.toContain("Add to Board");
+    const section = (name: string) =>
+      host.querySelector(`section[aria-label="${name}"]`)!;
+    await waitFor(() => Boolean(button(section("Communication"), "Connect")));
+    expect(section("Suggested").textContent).not.toContain("Telegram");
+    expect(section("Communication").textContent).toContain(
+      "Chat with Dino outside the app",
+    );
 
-    await act(async () => button(suggested(), "Connect to Telegram")!.click());
+    await act(async () => button(section("Communication"), "Connect")!.click());
     const dialog = () => document.querySelector('[role="dialog"]')!;
     await waitFor(() =>
       Boolean(dialog()?.textContent?.includes("Telegram · Dino")),

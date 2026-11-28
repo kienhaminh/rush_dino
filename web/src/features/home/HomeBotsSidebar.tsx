@@ -137,7 +137,6 @@ export function HomeBotsSidebar({
       <Link
         to="/chat"
         className="home-dino-hero"
-        data-active={mainActive || undefined}
         aria-label={
           waiting ? "Dino · Main bot · Waiting on you" : "Dino · Main bot"
         }
