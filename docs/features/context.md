@@ -52,11 +52,11 @@ Why: one fixed budget would compact large-window models far too early and let sm
 
 ### Unified minimalist flat prompt
 
-- **Same DB-backed model for Main and peer bots.** Dino (`main`) is a row in the SQLite `bots` table (`id = 'main'`) alongside every peer bot. Legacy OpenClaw core markdown files (`AGENTS.md`, `SOUL.md`, `IDENTITY.md`, `BOOTSTRAP.md`, `USER.md`) are no longer injected into system prompts or used to gate onboarding.
+- **Same DB-backed model for Main and peer bots.** Dino (`main`) and every peer bot live solely as rows in the SQLite `bots` table (`id = 'main'` for Dino); no legacy OpenClaw core markdown templates (`AGENTS.md`, `SOUL.md`, `IDENTITY.md`, `BOOTSTRAP.md`, `USER.md`, `TOOLS.md`, `HEARTBEAT.md`, `BOOT.md`) are seeded or read.
 - **One deterministic Markdown prompt.** Rules, sorted tooling/CLI index, active bot contract (`system_prompt`, temperament, `## Rules & Permissions`, ownership, anti-jobs, oversight, required proof), skill discovery/index, sorted `## Peer Bots`, workspace path, and optional `## Learned guidance` / `## Pinned instructions` render into one deterministic `system` message.
 - **Operational guidance is loaded on demand.** Delegation and peer bot management live in a skill; the prompt keeps a one-line pointer to it.
 
-Why: replacing multi-file OpenClaw templates and multi-layer Epoch machinery with one flat deterministic prompt cuts prompt tokens, reduces latency, and makes edits apply predictably on the next turn.
+Why: storing every bot in SQLite `bots` with one flat deterministic prompt eliminates disk template drift, cuts prompt tokens, reduces latency, and makes edits apply predictably on the next turn.
 
 ### Unified multi-turn context window
 
@@ -81,4 +81,4 @@ Why: free-form summaries drop boundaries and blur verified evidence with unconfi
 | `crates/agent/src/recall_hint.rs` | The recall hint |
 | `crates/agent/src/skill_manager.rs` | Installed skills |
 | `crates/common/src/skills` | The bundled skills |
-| `crates/providers/src/catalog.rs` | Model context windows and the 272k cap |
+| `crates/providers/src/catalog/` | Model context windows and the 272k cap |

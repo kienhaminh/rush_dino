@@ -146,20 +146,14 @@ api_routes! {
     "/api/search/:kind" {
         POST routes::search::run => "Run a memory or conversation history search",
     }
-    "/api/system/soul-memory" {
-        GET routes::soul_memory::get_soul_memory_state => "Soul and memory files",
-    }
-    "/api/system/soul-memory/file" {
-        PATCH routes::soul_memory::patch_core_file => "Edit a core soul file",
-    }
-    "/api/system/soul-memory/daily/:date" {
-        PUT routes::soul_memory::put_daily_memory_file => "Refused: daily notes are no longer files",
+    "/api/system/memory-notes" {
+        GET routes::system_memory::get_memory_notes => "Workspace MEMORY.md and daily memory notes",
     }
     "/api/system/prompt" {
-        GET routes::soul_memory::get_system_prompt => "Main's system prompt",
+        GET routes::system_memory::get_system_prompt => "Main's system prompt",
     }
     "/api/system/tools" {
-        GET routes::soul_memory::get_registered_tools => "Registered agent tools",
+        GET routes::system_memory::get_registered_tools => "Registered agent tools",
     }
     "/api/agents" {
         GET routes::agents::list_agents => "List agents",
@@ -206,9 +200,6 @@ api_routes! {
     }
     "/api/agents/:id/runtime" {
         GET routes::agents::get_agent_runtime => "Agent runtime state",
-    }
-    "/api/agents/:id/files/:filename" {
-        PATCH routes::agents::update_agent_file => "Edit an agent workspace file",
     }
     "/api/tasks" {
         GET routes::bot_tasks::list_tasks => "List Kanban board bot tasks",

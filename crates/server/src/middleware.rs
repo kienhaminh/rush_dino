@@ -19,14 +19,7 @@ use rushdino_common::AppConfig;
 use crate::provider_profiles::{MODEL_SOURCE_HEADER, REMOTE_VERIFIED_HEADER};
 use crate::state::AppState;
 
-// ---------------------------------------------------------------------------
-// CORS
-// ---------------------------------------------------------------------------
-
-/// Build a CORS layer that restricts allowed origins to those in `config`.
-///
-/// If the `security.allowed_origins` list is empty, falls back to a
-/// localhost-only policy (safe default for local dev).
+/// Restricts CORS to `security.allowed_origins`, falling back to localhost-only when empty.
 pub fn cors_layer(config: &AppConfig) -> CorsLayer {
     let cors = CorsLayer::new()
         .allow_methods(tower_http::cors::Any)
@@ -56,16 +49,10 @@ pub fn cors_layer(config: &AppConfig) -> CorsLayer {
     cors.allow_origin(parsed)
 }
 
-// ---------------------------------------------------------------------------
-// Request body limit
-// ---------------------------------------------------------------------------
-
 pub const BODY_MAX_BYTES: usize = 2 * 1024 * 1024;
 const BODY_DRAIN_MAX_BYTES: usize = 16 * BODY_MAX_BYTES;
 
-/// Buffers every request body up to [`BODY_MAX_BYTES`]. A larger body is
-/// read to its end, up to [`BODY_DRAIN_MAX_BYTES`], then refused with a
-/// typed 413.
+/// Buffers bodies up to [`BODY_MAX_BYTES`]; oversized bodies drain up to [`BODY_DRAIN_MAX_BYTES`] before returning 413.
 pub async fn body_limit_middleware(request: Request, next: Next) -> Response {
     let (parts, body) = request.into_parts();
     let mut stream = body.into_data_stream();
@@ -98,14 +85,6 @@ pub async fn body_limit_middleware(request: Request, next: Next) -> Response {
         .await
 }
 
-// ---------------------------------------------------------------------------
-// Rate limiting middleware
-// ---------------------------------------------------------------------------
-
-/// Axum middleware that applies per-IP GCRA rate limiting.
-///
-/// Returns `429 Too Many Requests` with a `Retry-After` header when a limit
-/// is exceeded.
 pub async fn rate_limit_middleware(
     axum::extract::State(state): axum::extract::State<AppState>,
     request: Request,
@@ -153,12 +132,7 @@ pub async fn rate_limit_middleware(
     }
 }
 
-/// Extract the client IP address, honoring `X-Forwarded-For` only when the
-/// TCP peer address belongs to a configured trusted proxy CIDR.
-///
-/// When `trusted_proxies` is empty (the default), `X-Forwarded-For` is never
-/// trusted and the raw TCP peer address is always returned — preventing IP
-/// spoofing by any client that can set arbitrary headers.
+/// Uses `X-Forwarded-For` only when the TCP peer matches `trusted_proxies`; otherwise returns the raw peer IP to block spoofing.
 fn extract_ip(request: &Request, trusted_proxies: &[IpNet]) -> IpAddr {
     let peer_ip = request
         .extensions()

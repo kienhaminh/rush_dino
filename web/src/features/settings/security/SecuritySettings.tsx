@@ -66,11 +66,15 @@ export function SecuritySettings({ config }: { config: Config }) {
   const selected = policies.find((option) => option.value === policy);
   return (
     <div>
-      <div className="settings-row settings-row-wrap">
-        <div className="settings-row-content">
-          <p className="settings-row-name">Permission policy</p>
-          <p className="settings-row-description">{selected?.description}</p>
-          <p className="settings-row-note">
+      <div className="flex min-h-14 min-w-0 items-center justify-between gap-4 py-3 max-md:flex-wrap max-md:gap-3">
+        <div className="min-w-0 flex-1 max-md:basis-full">
+          <p className="m-0 text-sm font-medium break-words">
+            Permission policy
+          </p>
+          <p className="mt-0.5 max-w-[470px] text-xs text-muted-foreground">
+            {selected?.description}
+          </p>
+          <p className="mt-1 max-w-[470px] text-xs text-subtle-foreground">
             All bots share this local workspace and saved connections; use each
             bot&apos;s Oversight level (Hand over, Review, Approve) to gate
             risky or irreversible actions.
@@ -112,10 +116,10 @@ export function SecuritySettings({ config }: { config: Config }) {
           </SelectContent>
         </Select>
       </div>
-      <div className="settings-row">
-        <div className="settings-row-content">
-          <p className="settings-row-name">Sandbox</p>
-          <p className="settings-row-description">
+      <div className="flex min-h-14 min-w-0 items-center justify-between gap-4 py-3 max-md:gap-3">
+        <div className="min-w-0 flex-1">
+          <p className="m-0 text-sm font-medium break-words">Sandbox</p>
+          <p className="mt-0.5 max-w-[470px] text-xs text-muted-foreground">
             {sandbox
               ? "Agent shell commands can write only in their workspace, the temp folders and package caches. Tools that start their own sandbox, such as Codex, cannot run."
               : "Agent shell commands run without the write fence, Build and Research sessions included. Standard asks and Auto Review reviews dangerous commands (while routine workspace commands run); Full Access skips command checks."}
@@ -133,7 +137,10 @@ export function SecuritySettings({ config }: { config: Config }) {
       <ErrorNotice error={mutation.error} />
       <ErrorNotice error={sandboxMutation.error} />
       {(mutation.isPending || sandboxMutation.isPending) && (
-        <p className="settings-row-description" role="status">
+        <p
+          className="mt-0.5 max-w-[470px] text-xs text-muted-foreground"
+          role="status"
+        >
           Saving…
         </p>
       )}

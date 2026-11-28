@@ -92,10 +92,10 @@ Why: keeping all agent backend operations in-process and gating every HTTP endpo
 
 | Path | Holds |
 | --- | --- |
-| `crates/security/src/shell_danger.rs` | The shell danger detector |
-| `crates/agent/src/approval_review.rs` | Automatic review of a command |
+| `crates/security/src/shell_danger/` | The shell danger detector |
+| `crates/agent/src/approval_review/` | Automatic review of a command |
 | `crates/security/src/confinement.rs` | The Seatbelt policy for a confined process |
-| `crates/agent/src/seatbelt.rs` | The macOS fence |
+| `crates/agent/src/seatbelt/` | The macOS fence |
 | `crates/agent/src/landlock_fence.rs` | The Linux fence |
 | `crates/agent/src/tools/bash.rs` | The `bash` tool |
 | `crates/agent/src/durable_shell.rs` | Shells that outlive a server replacement |

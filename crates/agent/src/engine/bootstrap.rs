@@ -43,11 +43,6 @@ pub fn title_from(input: &str) -> &str {
     &input[..input.floor_char_boundary(60)]
 }
 
-/// Legacy OpenClaw onboarding files are retired; main runs directly from SQLite `bots`.
-pub fn onboarding_done(_memory: &MemoryManager) -> bool {
-    true
-}
-
 pub fn system_prompt_params(
     config: &AgentConfig,
     memory: &MemoryManager,
@@ -102,8 +97,6 @@ pub fn system_prompt_params(
         tool_defs,
         skills,
         agents: agent_entries,
-        ctx_files: vec![],
-        truncation_warnings: vec![],
         workspace_dir: Some(memory.root().display().to_string()),
         user_preference_summary: None,
         guidance: None,
@@ -143,12 +136,6 @@ impl super::AgentEngine {
         std::sync::Arc::new(self.session_ctx.for_main())
     }
 
-    pub(crate) fn retire_bootstrap(&self) {
-        if onboarding_done(&self.memory) {
-            self.memory.delete_named("BOOTSTRAP.md");
-        }
-    }
-
     /// Main's base prompt without guidance/pins — used by Dreaming comprehension tests so
     /// candidate guidance can be substituted cleanly.
     pub(crate) async fn build_main_base_prompt_without_guidance(&self) -> Result<String> {
@@ -176,7 +163,6 @@ impl super::AgentEngine {
         background: Option<crate::background_scope::BackgroundKind>,
         source: Option<&str>,
     ) -> Result<Message> {
-        self.retire_bootstrap();
         let skills = resolve_skills_for_prompt(self.skill_manager.as_ref()).await;
         let main_bot = self.agent_manager.get_main();
         let agents = self.agent_manager.list();

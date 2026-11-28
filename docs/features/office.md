@@ -77,7 +77,7 @@ All routes are Operator-only and refuse with `409 space_disabled` while Office i
 | Path | Holds |
 | --- | --- |
 | `spaces/office/` | The package: `space.toml` (screen, query functions), `migrations/`, the `office-writer` skill |
-| `crates/space/src/package.rs` | The bundled `builtin:office` catalog entry and installer |
+| `crates/space/src/package/` | The bundled `builtin:office` catalog entry and installer |
 | `crates/server/src/spaces/office.rs` | The page rules: validation, trash and restore, bot writes, storage |
 | `crates/server/src/spaces/office_markdown.rs` | A bot's Markdown body turned into blocks |
 | `crates/server/src/agent_tools/` | The in-process `office_space` tool adapter (`space:office:ops`) |

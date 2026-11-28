@@ -13,7 +13,6 @@ import { HelpCircle } from "lucide-react";
 import { chatApi, chatKeys } from "@/features/chat/api";
 import type { InputRequest } from "@/features/chat/api";
 import { AgentForm } from "./AgentForm";
-import "./QuestionForm.css";
 
 export function QuestionForm({
   request,
@@ -72,24 +71,30 @@ export function QuestionCard({
   if (approval)
     return (
       <section
-        className="approval-gate w-4/5 max-w-[540px] min-w-0 max-md:w-full"
+        className="flex w-4/5 max-w-[540px] min-w-0 flex-col gap-3 rounded-xl bg-attention-surface p-4 text-foreground max-md:w-full"
         aria-label={spec.title}
       >
-        <p className="approval-gate-eyebrow">
-          <HelpCircle aria-hidden="true" />
+        <p className="flex items-center gap-1 font-mono text-xs font-medium tracking-wider text-attention uppercase">
+          <HelpCircle className="size-3.5" aria-hidden="true" />
           Approval needed
         </p>
-        <h3 className="approval-gate-title">{spec.title}</h3>
+        <h3 className="text-lg font-medium">{spec.title}</h3>
         {approval.summary && (
-          <p className="approval-gate-summary">{approval.summary}</p>
+          <p className="text-sm whitespace-pre-wrap break-words text-muted-foreground">
+            {approval.summary}
+          </p>
         )}
-        <div className="approval-gate-field">
-          <p>Working directory</p>
-          <code>{approval.cwd}</code>
+        <div className="flex min-w-0 flex-col gap-1 text-sm">
+          <p className="text-muted-foreground">Working directory</p>
+          <code className="block min-w-0 rounded-lg bg-background px-3 py-2 font-mono text-xs whitespace-pre-wrap break-words">
+            {approval.cwd}
+          </code>
         </div>
-        <div className="approval-gate-field">
-          <p>Command</p>
-          <pre>{approval.command}</pre>
+        <div className="flex min-w-0 flex-col gap-1 text-sm">
+          <p className="text-muted-foreground">Command</p>
+          <pre className="block min-w-0 rounded-lg bg-background px-3 py-2 font-mono text-xs whitespace-pre-wrap break-words">
+            {approval.command}
+          </pre>
         </div>
         {!!error && (
           <p role="alert" className="text-sm text-destructive">

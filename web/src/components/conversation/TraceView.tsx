@@ -93,15 +93,17 @@ export function TraceView({
   };
   return (
     <>
-      <div className="trace-main">
+      <div className="flex min-h-0 min-w-0 flex-col max-md:flex-none">
         {root && (
-          <div className="trace-summary">
-            <div>
+          <div className="border-b border-border px-4 py-3">
+            <div className="flex items-center gap-2">
               <TraceStatus status={root.status} />
-              <h3>{root.name}</h3>
-              <span>{root.kind}</span>
+              <h3 className="min-w-0 truncate text-lg font-semibold">
+                {root.name}
+              </h3>
+              <span className="text-xs text-muted-foreground">{root.kind}</span>
             </div>
-            <p>
+            <p className="mt-2 font-mono text-xs leading-normal text-muted-foreground">
               {new Date(root.startedAt).toLocaleString()} ·{" "}
               {root.durationMs == null ? "—" : duration(root.durationMs)} ·{" "}
               {trace?.spans.length} spans · {llm.length} LLM calls
@@ -115,7 +117,7 @@ export function TraceView({
             {failure && (
               <button
                 type="button"
-                className="trace-failure-link"
+                className="trace-failure-link mt-2 text-left text-sm text-destructive hover:underline"
                 onClick={jumpToFailure}
               >
                 Failed at {failure.kind} “{failure.name}” ·{" "}
@@ -124,12 +126,12 @@ export function TraceView({
             )}
           </div>
         )}
-        <div className="trace-tree-scroll">
+        <div className="min-h-0 min-w-0 flex-1 overflow-hidden max-md:flex-none">
           <ScrollArea
             className="size-full"
             viewportProps={{
               "aria-label": "Trace spans",
-              className: "trace-tree",
+              className: "h-full min-h-0 p-3 max-md:h-auto",
               role: "region",
             }}
           >
@@ -235,7 +237,7 @@ export function TraceView({
               );
             })}
             {rows.length === 0 && (
-              <p className="trace-empty">
+              <p className="p-5 text-sm text-muted-foreground">
                 No spans match. Try another span filter.
               </p>
             )}
@@ -243,12 +245,12 @@ export function TraceView({
         </div>
       </div>
       {selected && (
-        <div className="trace-details-scroll">
+        <div className="h-full min-h-0 min-w-0 overflow-hidden border-l border-border bg-popover max-md:h-auto max-md:flex-none max-md:border-t max-md:border-l-0">
           <ScrollArea
             className="size-full"
             viewportProps={{
               "aria-label": "Span details",
-              className: "trace-details",
+              className: "h-full min-h-0 min-w-0 p-5 max-md:h-auto",
               role: "region",
             }}
           >

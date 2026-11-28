@@ -1,0 +1,332 @@
+//! Consolidate (ADR 0035): a dream reads its scope's Observations since its checkpoint in
+//! batches and asks the runtime model to propose operations from the closed set. Every
+//! operation is checked before anything is written: its evidence must resolve, Guidance must
+//! rest only on user or system Observations and read "When ‹condition›, ‹action›", a claim
+//! already recorded under its key gains evidence instead of new text, claims of another
+//! polarity, condition or scope stay apart with a logged near-collision, every stored
+//! qualifier must survive an edit, and Jev must find the text faithful to its sources. A
+//! failed check drops the operation with its reason in the journal; the records stay as they
+//! were. New and rewritten Guidance must also pass the comprehension test; an item with one
+//! episode waits for a second before it is tested and proposed. Each batch commits with the checkpoint past it, unless the operation bound cut it
+//! short, in which case the next dream proposes it again and skips the edits already pending.
+use std::{collections::HashMap, sync::Arc};
+
+use rushdino_common::{jev::JevClient, AppError, Result};
+use rushdino_providers::Provider;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use sqlx::SqlitePool;
+
+pub(super) use super::checks;
+use super::{
+    records::{self, DerivedRecord, DreamChange},
+    runs, Checkpoint, DreamScope,
+};
+use crate::{observations::{Observation, ObservationStore}, pinned_instructions::PinSnapshot};
+
+mod add;
+mod edits;
+mod guards;
+mod merge_split;
+mod pins;
+mod propose;
+
+pub(super) use guards::kept_qualifiers;
+use guards::{cited, cited_ids, contents, edit_key};
+use propose::BATCH;
+
+pub(crate) enum Consolidated {
+    Done,
+    /// The operation bound was reached; the rest waits for the next dream.
+    Bounded,
+    OverBudget,
+    Deferred(String),
+}
+
+pub(crate) struct Consolidator<'a> {
+    pub pool: &'a Arc<SqlitePool>,
+    pub jev: Option<&'a JevClient>,
+    pub provider: &'a Provider,
+    pub model: &'a str,
+    /// Main's base prompt without guidance/pins, for comprehension tests.
+    pub base_prompt: &'a str,
+    pub dream_id: &'a str,
+    pub scope: &'a DreamScope,
+    pub max_operations: usize,
+    /// Tokens the dream may still spend.
+    pub token_budget: u64,
+    /// The longest a Pinned instruction may be.
+    pub pin_max_chars: usize,
+}
+
+/// Why an operation is not written.
+pub(super) enum Stop {
+    Drop(String),
+    /// An undo or rejection of the claim key, named by its change id, blocks the operation.
+    Block(String, String),
+    Defer(String),
+    Fail(AppError),
+}
+
+impl From<AppError> for Stop {
+    fn from(error: AppError) -> Self {
+        Self::Fail(error)
+    }
+}
+
+pub(super) type Checked<T> = std::result::Result<T, Stop>;
+
+/// What one batch will write, in order.
+#[derive(Default)]
+pub(super) struct Plan {
+    pub(super) records: Vec<DerivedRecord>,
+    pub(super) changes: Vec<DreamChange>,
+    pub(super) attached: Vec<(String, Vec<String>)>,
+    /// Waiting `add`s that end their wait, with the item's final text; written last.
+    pub(super) settled: Vec<(DreamChange, String)>,
+    /// Comprehension cases passed: record, change, episode and whether the item applies.
+    pub(super) cases: Vec<(String, String, String, bool)>,
+    /// Operations written, toward the dream's bound.
+    pub(super) operations: usize,
+    /// Tokens spent on comprehension tests.
+    pub tokens: u64,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub(super) struct Proposed {
+    pub(super) op: String,
+    pub(super) kind: Option<String>,
+    pub(super) subject: Option<String>,
+    pub(super) attribute: Option<String>,
+    pub(super) scope: Option<String>,
+    pub(super) polarity: Option<String>,
+    pub(super) conditions: Option<String>,
+    pub(super) target: Option<String>,
+    pub(super) issue: Option<String>,
+    pub(super) text: Option<String>,
+    pub(super) qualifiers: Vec<String>,
+    pub(super) evidence: Vec<String>,
+    pub(super) record: Option<String>,
+    pub(super) records: Vec<String>,
+    pub(super) parts: Vec<Proposed>,
+    pub(super) reason: Option<String>,
+    pub(super) tier: Option<String>,
+    pub(super) near_miss: Option<String>,
+    /// The pinned instruction a `pin_*` operation names.
+    pub(super) pin: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub(super) struct Proposal {
+    pub(super) operations: Vec<Proposed>,
+}
+
+/// The batch's Observations and the records shown, by label.
+pub(super) struct Labels<'a> {
+    pub(super) observations: HashMap<String, &'a Observation>,
+    pub(super) records: HashMap<String, String>,
+    /// Active pinned instructions shown.
+    pub(super) pins: HashMap<String, PinSnapshot>,
+    /// Recent user requests.
+    pub(super) requests: HashMap<String, String>,
+}
+
+impl Consolidator<'_> {
+    pub async fn run(&self, after: i64) -> Result<Consolidated> {
+        let store = ObservationStore::new(self.pool.clone());
+        let mut after = after;
+        let mut operations = 0;
+        let mut spent = 0;
+        loop {
+            let batch = store.list_since(after, BATCH).await?;
+            let Some(last) = batch.last().map(|observation| observation.sequence) else {
+                return Ok(Consolidated::Done);
+            };
+            if spent >= self.token_budget {
+                return Ok(Consolidated::OverBudget);
+            }
+            let mut known = records::current(self.pool, self.scope).await?;
+            let mut pending = records::pending_edits(self.pool, self.scope).await?;
+            pending.extend(records::unfinished_edits(self.pool, self.scope, after).await?);
+            let (proposal, labels, mut tokens) = self.propose(&batch, &known).await?;
+            let mut plan = Plan::default();
+            let mut complete = true;
+            for proposed in proposal.operations {
+                // A batch the bound cut short is proposed again; what it already wrote is
+                // skipped and does not count.
+                if edit_key(&proposed, &labels, &known).is_some_and(|key| pending.contains(&key)) {
+                    continue;
+                }
+                if plan.operations + operations >= self.max_operations {
+                    complete = false;
+                    break;
+                }
+                let op = proposed.op.clone();
+                match self.plan(&proposed, &labels, &mut known, &mut plan).await {
+                    Ok(()) => {}
+                    Err(Stop::Drop(reason)) => plan
+                        .changes
+                        .push(self.dropped(&op, &proposed, &labels, reason)),
+                    Err(Stop::Block(reason, rejection)) => {
+                        let mut dropped = self.dropped(&op, &proposed, &labels, reason);
+                        dropped.detail["blockedBy"] = Value::from(rejection);
+                        plan.changes.push(dropped);
+                    }
+                    Err(Stop::Defer(reason)) => {
+                        self.commit(Plan::default(), None, tokens + plan.tokens)
+                            .await?;
+                        return Ok(Consolidated::Deferred(reason));
+                    }
+                    Err(Stop::Fail(error)) => return Err(error),
+                }
+            }
+            operations += plan.operations;
+            tokens += plan.tokens;
+            spent += tokens;
+            for change in &mut plan.changes {
+                if let Some(detail) = change.detail.as_object_mut() {
+                    detail.insert("batchThrough".to_owned(), Value::from(last));
+                }
+            }
+            self.commit(plan, complete.then_some(last), tokens).await?;
+            if !complete {
+                return Ok(Consolidated::Bounded);
+            }
+            after = last;
+        }
+    }
+
+    async fn plan(
+        &self,
+        proposed: &Proposed,
+        labels: &Labels<'_>,
+        known: &mut Vec<DerivedRecord>,
+        plan: &mut Plan,
+    ) -> Checked<()> {
+        match proposed.op.as_str() {
+            "add" => self.add(proposed, labels, known, plan).await,
+            "rephrase" => self.rephrase(proposed, labels, known, plan).await,
+            "merge" => self.merge(proposed, labels, known, plan).await,
+            "split" => self.split(proposed, labels, known, plan).await,
+            "retire" | "reclassify" | "delete" => {
+                self.status_change(proposed, labels, known, plan).await
+            }
+            "pin_rephrase" | "pin_retire" | "pin_delete" => {
+                self.pin_change(proposed, labels, plan).await
+            }
+            "flag_conflict" => self.flag_conflict(proposed, labels, known, plan),
+            other => Err(Stop::Drop(format!("{other} is not an operation"))),
+        }
+    }
+
+    pub(super) fn change(&self, operation: &str, status: &str) -> DreamChange {
+        DreamChange::new(self.dream_id, self.scope, operation, status)
+    }
+
+    fn dropped(
+        &self,
+        op: &str,
+        proposed: &Proposed,
+        labels: &Labels<'_>,
+        reason: String,
+    ) -> DreamChange {
+        let operation = if matches!(
+            op,
+            "add"
+                | "merge"
+                | "split"
+                | "rephrase"
+                | "retire"
+                | "delete"
+                | "flag_conflict"
+                | "reclassify"
+                | "pin_rephrase"
+                | "pin_retire"
+                | "pin_delete"
+        ) {
+            op
+        } else {
+            "add"
+        };
+        let mut change = self.change(operation, "dropped");
+        change.record_id = proposed
+            .record
+            .as_deref()
+            .and_then(|label| labels.records.get(label))
+            .cloned();
+        change.pin_id = proposed
+            .pin
+            .as_deref()
+            .and_then(|label| labels.pins.get(label))
+            .map(|pin| pin.id.clone());
+        change.text = proposed.text.clone();
+        change.evidence = proposed
+            .evidence
+            .iter()
+            .filter_map(|label| labels.observations.get(label))
+            .map(|observation| observation.id.clone())
+            .collect();
+        change.detail = json!({"proposed": op});
+        change.reason = Some(reason);
+        change
+    }
+
+    /// Writes `plan` and, when `through` is set, moves the checkpoint past it, in one
+    /// transaction.
+    async fn commit(&self, plan: Plan, through: Option<i64>, tokens: u64) -> Result<()> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        for record in &plan.records {
+            records::insert_record(&mut tx, record).await?;
+        }
+        for (record, evidence) in &plan.attached {
+            records::attach(&mut tx, record, evidence).await?;
+        }
+        for change in &plan.changes {
+            records::insert_change(&mut tx, change).await?;
+        }
+        for (change, text) in &plan.settled {
+            records::settle_waiting(&mut tx, change, text).await?;
+        }
+        for (record, change, episode, applies) in &plan.cases {
+            records::insert_case(&mut tx, record, change, episode, *applies, self.model, true)
+                .await?;
+        }
+        let applying = plan
+            .changes
+            .iter()
+            .chain(plan.settled.iter().map(|(change, _)| change))
+            .filter(|change| change.status == "proposed");
+        for change in applying {
+            // An earlier change of this batch moved the record on: this one cannot apply.
+            match records::apply_auto(&mut tx, &change.id).await {
+                Ok(()) => {}
+                Err(AppError::Conflict(reason)) => {
+                    records::drop_change(&mut tx, &change.id, &reason).await?;
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        if let Some(sequence) = through {
+            runs::advance(
+                &mut tx,
+                self.scope,
+                Checkpoint {
+                    observation_sequence: sequence,
+                    ..Checkpoint::default()
+                },
+            )
+            .await?;
+        }
+        runs::count_operations(
+            &mut tx,
+            self.dream_id,
+            i64::try_from(plan.operations).unwrap_or(i64::MAX),
+            i64::try_from(tokens).unwrap_or(i64::MAX),
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+}

@@ -13,13 +13,6 @@
 .page-heading .actions {
   flex-shrink: 0;
 }
-.collection-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px;
-  margin-bottom: 24px;
-}
 .content-loading {
   display: flex;
   min-width: 0;
@@ -54,10 +47,6 @@
   }
   .page-heading .actions {
     justify-content: flex-start;
-  }
-  .collection-toolbar {
-    gap: 8px;
-    margin-bottom: 16px;
   }
   .content-loading {
     padding: 24px 16px;

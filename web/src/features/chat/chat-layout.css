@@ -91,12 +91,25 @@
   position: relative;
   min-inline-size: 0;
 }
-/* A bot-to-bot message opened from its marker in a direct thread. */
-.direct-handoff-card {
-  padding: 8px 12px;
-  border-radius: var(--corner-lg);
-  background: var(--item);
-  color: var(--foreground);
-  font-size: var(--type-secondary);
-  line-height: 18px;
+
+.chat-context-summary {
+  opacity: 0;
+  transform: translateY(2px);
+  visibility: hidden;
+  transition:
+    opacity var(--motion-press) ease-out,
+    transform var(--motion-press) ease-out,
+    visibility 0s var(--motion-press);
+}
+.chat-context-summary[data-visible="true"] {
+  opacity: 1;
+  transform: translateY(0);
+  visibility: visible;
+  transition-delay: 0s;
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-context-summary {
+    transition: none;
+    transform: none;
+  }
 }

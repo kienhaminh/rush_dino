@@ -99,9 +99,12 @@ export function TaskDrawer({
         className="overflow-hidden"
       >
         <div className="flex min-h-0 flex-1 flex-col">
-          <div className="task-drawer-head">
-            <span className="task-drawer-crumb">
-              Board <span aria-hidden="true">/</span> <code>{task.id}</code>
+          <div className="flex h-12 flex-none items-center gap-2 border-b border-hair pr-3 pl-5">
+            <span className="mr-auto flex min-w-0 items-center gap-1 text-sm text-subtle-foreground">
+              Board <span aria-hidden="true">/</span>{" "}
+              <code className="truncate font-mono text-xs text-muted-foreground">
+                {task.id}
+              </code>
             </span>
             <SheetClose
               render={
@@ -127,9 +130,13 @@ export function TaskDrawer({
           ) : (
             <>
               <ScrollArea className="min-h-0 flex-1">
-                <div className="task-drawer-body">
+                <div className="flex flex-col gap-4 px-5 pt-4 pb-5">
                   <span
-                    className="task-status"
+                    className={
+                      statusTone[task.status] === "done"
+                        ? "inline-flex h-6 items-center gap-2 self-start rounded-md bg-success-surface px-2 text-xs font-medium text-success"
+                        : "inline-flex h-6 items-center gap-2 self-start rounded-md bg-muted px-2 text-xs font-medium text-muted-foreground"
+                    }
                     data-tone={statusTone[task.status]}
                   >
                     <StatusDot status={statusTone[task.status]} />
@@ -140,7 +147,7 @@ export function TaskDrawer({
                     Task details
                   </SheetDescription>
 
-                  <dl className="task-fields">
+                  <dl className="grid grid-cols-[112px_minmax(0,1fr)] gap-y-1 text-sm">
                     <TaskField label="Assignee">
                       <AgentLabel
                         id={task.assignedAgent}
@@ -188,12 +195,18 @@ export function TaskDrawer({
                     ) : null}
                   </dl>
 
-                  <section className="task-section" aria-label="Description">
-                    <h3>Description</h3>
+                  <section aria-label="Description">
+                    <h3 className="mb-1 text-sm font-medium text-subtle-foreground">
+                      Description
+                    </h3>
                     {task.description ? (
-                      <p>{task.description}</p>
+                      <p className="text-base leading-normal whitespace-pre-wrap break-words">
+                        {task.description}
+                      </p>
                     ) : (
-                      <p className="text-subtle-foreground">No description.</p>
+                      <p className="text-base leading-normal text-subtle-foreground">
+                        No description.
+                      </p>
                     )}
                   </section>
 
@@ -203,10 +216,10 @@ export function TaskDrawer({
                 </div>
               </ScrollArea>
 
-              <div className="task-drawer-foot">
+              <div className="flex flex-none flex-wrap items-center gap-2 border-t border-hair px-4 py-3">
                 {confirmDelete ? (
                   <>
-                    <span className="task-drawer-confirm">
+                    <span className="mr-auto text-sm text-foreground">
                       Delete this task?
                     </span>
                     <Button
@@ -284,9 +297,13 @@ function TaskField({
   children: ReactNode;
 }) {
   return (
-    <div className="task-field">
-      <dt>{label}</dt>
-      <dd>{children}</dd>
+    <div className="contents">
+      <dt className="flex min-h-7 items-center text-subtle-foreground">
+        {label}
+      </dt>
+      <dd className="flex min-h-7 min-w-0 items-center gap-2 text-foreground">
+        {children}
+      </dd>
     </div>
   );
 }
@@ -297,7 +314,7 @@ function ExpectedProof({ value }: { value?: string | null }) {
   if (/^https?:\/\/\S+$/.test(text)) {
     return (
       <a
-        className="task-link"
+        className="break-words text-accent-foreground underline decoration-transparent underline-offset-4 hover:decoration-current"
         href={text}
         target="_blank"
         rel="noreferrer noopener"
@@ -361,7 +378,7 @@ function TaskEditForm({
       onSubmit={handleSubmit}
     >
       <ScrollArea className="min-h-0 flex-1">
-        <div className="task-drawer-body">
+        <div className="flex flex-col gap-4 px-5 pt-4 pb-5">
           <SheetTitle size="lg">Edit task</SheetTitle>
           <SheetDescription className="sr-only">
             Change the task's fields, then save.
@@ -440,7 +457,7 @@ function TaskEditForm({
           <ErrorNotice error={saveMutation.error} />
         </div>
       </ScrollArea>
-      <div className="task-drawer-foot">
+      <div className="flex flex-none flex-wrap items-center gap-2 border-t border-hair px-4 py-3">
         <Button
           type="button"
           size="sm"

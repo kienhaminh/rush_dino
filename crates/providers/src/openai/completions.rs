@@ -1,8 +1,4 @@
-//! OpenAI Chat Completions streaming provider.
-//!
-//! Translated from `openai_completions.ts`.  Implements the `/chat/completions`
-//! endpoint with streaming support, compat detection (Mistral, Grok, Groq, Z.ai,
-//! OpenRouter, etc.) and reasoning/thinking block handling.
+//! OpenAI-compatible `/chat/completions` streaming provider.
 
 use std::collections::HashMap;
 
@@ -14,11 +10,6 @@ use rushdino_common::Result;
 use super::{completions_body::request_body, completions_stream::process_completions_stream};
 use crate::types::{ChatChunk, ChatRequest, ChatResponse};
 
-// ---------------------------------------------------------------------------
-// Compat settings
-// ---------------------------------------------------------------------------
-
-/// Which field to use for the maximum number of output tokens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MaxTokensField {
     MaxTokens,
@@ -29,21 +20,17 @@ pub enum MaxTokensField {
 #[path = "completions_finish_tests.rs"]
 mod finish_tests;
 
-/// Thinking/reasoning format used by an endpoint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ThinkingFormat {
     OpenAI,
     Zai,
 }
 
-/// Resolved compatibility options for a specific provider / base-URL combination.
-/// Mirrors `Required<OpenAICompletionsCompat>` from the TypeScript source.
 #[derive(Debug, Clone)]
 pub struct OpenAICompletionsCompat {
     pub supports_store: bool,
     pub supports_developer_role: bool,
     pub supports_reasoning_effort: bool,
-    /// Maps our effort levels ("minimal"…"xhigh") to provider-specific strings.
     pub reasoning_effort_map: HashMap<String, String>,
     pub max_tokens_field: MaxTokensField,
     pub requires_mistral_tool_ids: bool,
@@ -51,28 +38,17 @@ pub struct OpenAICompletionsCompat {
     pub supports_strict_mode: bool,
 }
 
-// ---------------------------------------------------------------------------
-// Provider struct
-// ---------------------------------------------------------------------------
-
-/// Options for a completions streaming call.
 #[derive(Debug, Clone, Default)]
 pub struct CompletionsStreamOptions {
-    pub reasoning_effort: Option<String>, // "minimal"|"low"|"medium"|"high"|"xhigh"
+    pub reasoning_effort: Option<String>,
 }
 
-/// Streaming provider for the OpenAI `/chat/completions` endpoint.
-///
-/// Workflows with any OpenAI-compatible backend (Mistral, Grok, Groq, OpenRouter,
-/// Vercel AI Gateway, Z.ai, etc.) by auto-detecting compat settings from the
-/// configured `base_url` / `provider` hint.
 #[derive(Clone)]
 pub struct CompletionsProvider {
     client: Client,
     pub base_url: String,
     pub model: String,
     pub api_key: Option<String>,
-    /// Optional provider hint for compat detection (e.g. "mistral", "xai", "groq").
     pub provider_hint: Option<String>,
 }
 
@@ -92,12 +68,6 @@ impl CompletionsProvider {
         }
     }
 
-    // -----------------------------------------------------------------------
-    // Compat detection
-    // -----------------------------------------------------------------------
-
-    /// Auto-detect compat settings from `provider_hint` and `base_url`.
-    /// Mirrors `detectCompat` in the TypeScript source.
     fn detect_compat(&self) -> OpenAICompletionsCompat {
         let provider = self.provider_hint.as_deref().unwrap_or("");
         let base_url = &self.base_url;
@@ -109,7 +79,7 @@ impl CompletionsProvider {
         let is_cerebras = provider == "cerebras" || base_url.contains("cerebras.ai");
         let is_opencode = provider == "opencode" || base_url.contains("opencode.ai");
         let is_openrouter = provider == "openrouter" || base_url.contains("openrouter.ai");
-        // The gateway forwards to many vendors, so it gets the portable request shape.
+        // Gateway forwards to multiple vendors, so it needs the portable request shape.
         let is_vercel = provider == "vercel" || base_url.contains("ai-gateway.vercel.sh");
         let is_chutes = base_url.contains("chutes.ai");
         let is_deepseek = base_url.contains("deepseek.com");
@@ -126,7 +96,7 @@ impl CompletionsProvider {
 
         let use_max_tokens = is_mistral || is_chutes || is_openrouter || is_vercel;
 
-        // Groq + qwen3-32b maps all effort levels to "default"
+        // Groq + qwen3-32b accepts only "default" as reasoning_effort.
         let reasoning_effort_map: HashMap<String, String> =
             if is_groq && self.model == "qwen/qwen3-32b" {
                 ["minimal", "low", "medium", "high", "xhigh"]
@@ -156,10 +126,6 @@ impl CompletionsProvider {
             supports_strict_mode: !is_openrouter && !is_vercel,
         }
     }
-
-    // -----------------------------------------------------------------------
-    // Public API
-    // -----------------------------------------------------------------------
 
     pub async fn chat(&self, request: ChatRequest) -> Result<ChatResponse> {
         let reasoning_effort = request

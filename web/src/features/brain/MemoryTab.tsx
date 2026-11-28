@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { AsyncContent, EmptyState } from "@/components/AsyncContent";
 import { Button } from "@/components/ui/button";
-import { brainKeys, dreamsApi, soulMemoryApi } from "./api";
+import { brainKeys, dreamsApi, memoryNotesApi } from "./api";
 import {
   actorLabel,
   changeActors,
@@ -38,8 +38,8 @@ export function MemoryTab({ query }: { query: string }) {
     queryFn: ({ signal }) => dreamsApi.changes(signal),
   });
   const notes = useQuery({
-    queryKey: brainKeys.soulMemory,
-    queryFn: ({ signal }) => soulMemoryApi.state(signal),
+    queryKey: brainKeys.memoryNotes,
+    queryFn: ({ signal }) => memoryNotesApi.list(signal),
   });
   const [kind, setKind] = useState<KindFilter>("all");
   const [status, setStatus] = useState<StatusFilter>("live");
@@ -131,7 +131,7 @@ export function MemoryTab({ query }: { query: string }) {
 
         {kind === "notes" ? null : (
           <section
-            className="brain-block"
+            className="flex flex-col gap-2"
             aria-label="Recent changes by the bots"
           >
             <BrainHeading
@@ -182,11 +182,11 @@ export function MemoryTab({ query }: { query: string }) {
               <span>{status === "live" ? "Memory" : "Retired"}</span>
               <span>Learned from</span>
               <span>Learned by</span>
-              <span className="brain-cols-end">Used</span>
+              <span className="text-right">Used</span>
             </div>
           ) : null}
           {groups.map((group) => (
-            <section key={group.kind} className="brain-group">
+            <section key={group.kind} className="flex flex-col gap-1">
               {group.kind ? (
                 <BrainHeading
                   level={3}
@@ -195,7 +195,7 @@ export function MemoryTab({ query }: { query: string }) {
                   marker={group.kind}
                 />
               ) : null}
-              <ul className="brain-rows">
+              <ul className="flex flex-col gap-1">
                 {group.items.map((item) => (
                   <li key={item.id}>
                     <RecordRow
@@ -210,7 +210,7 @@ export function MemoryTab({ query }: { query: string }) {
             </section>
           ))}
           {shownNotes.length > 0 ? (
-            <section className="brain-group">
+            <section className="flex flex-col gap-1">
               <BrainHeading
                 level={3}
                 title="Notes"
@@ -218,7 +218,7 @@ export function MemoryTab({ query }: { query: string }) {
                 marker="notes"
                 note="MEMORY.md and daily notes"
               />
-              <ul className="brain-rows">
+              <ul className="flex flex-col gap-1">
                 {shownNotes.map((file) => (
                   <li key={file.name}>
                     <NoteRow

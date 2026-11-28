@@ -36,7 +36,7 @@ Why: keeping Space skills and screens tied to the live `[spaces]` switch ensures
 
 ### The contract
 
-- **`crates/space`** holds the `Space` trait (id, optional version, description, migrations, query functions, teammates, skills, screens) and the declarative folder-package loader/installer (`package.rs`). It depends on `common` and `agent`, never on `server`. A Space depends on the contract, the core on no Space, and no Space on another.
+- **`crates/space`** holds the `Space` trait (id, optional version, description, migrations, query functions, teammates, skills, screens) and the declarative folder-package loader/installer (`package/`). It depends on `common` and `agent`, never on `server`. A Space depends on the contract, the core on no Space, and no Space on another.
 - **Zero pre-installed Spaces, with one-click built-in options.** RushDino starts with an empty Space list. Users install optional standalone Space packages (`~/.rushdino/spaces/<id>/`) on demand from a local directory, git URL (`https://`, `ssh://`, `git@`), or built-in catalog source (`builtin:build`) containing `space.toml`, `migrations/*.sql`, and optional `skills/<name>/SKILL.md` and `[[screens]]`. The bundled `build` Space lives in `spaces/build/` (formerly `coding`) and exposes the `/spaces/build` screen; the bundled `research` Space lives in `spaces/research/` and exposes `/spaces/research` ([Research](research.md)); the bundled `office` Space lives in `spaces/office/` and exposes `/spaces/office` ([Office](office.md)); the bundled `design` Space lives in `spaces/design/` and exposes `/spaces/design` ([Design](space-design.md)). All four are offered for one-click install on `/spaces`.
 - **Routes and CLI.** `GET /api/spaces` lists each installed Space's id, optional version, description, whether it is installed in SQLite, whether it is on, its active screens, and the error that kept it off. `GET /api/spaces/catalog` lists bundled installable Space packages (`build` via `builtin:build`, `research` via `builtin:research`, `office` via `builtin:office`, `design` via `builtin:design`). `POST /api/spaces/install`, `POST /api/spaces/<id>/toggle`, `POST /api/spaces/<id>/query`, `POST /api/spaces/<id>/uninstall`, and `/api/spaces/build/*` are all Operator-only HTTP endpoints. Bots discover installed and enabled Spaces via `list_spaces` and read/update an enabled Space's records directly in-process via its dedicated dynamic tool (`build_space`, `research_space`, `office_space`, `design_space`), registered under `space:<id>:ops` only while that Space is enabled (refusing with `409 space_disabled` when off).
 
@@ -122,12 +122,12 @@ Why: the operator wants each Space to be a module that plugs in, adds what Main 
 | Path | Holds |
 | --- | --- |
 | `crates/space/src/lib.rs` | The `Space` trait, teammate/skill/screen specs, the read-only handle and the function rules |
-| `crates/space/src/package.rs` | Folder-based Space package parser (`space.toml`, `migrations/*.sql`, `skills/`), `FolderSpace`, git/path installer |
+| `crates/space/src/package/` | Folder-based Space package parser (`space.toml`, `migrations/*.sql`, `skills/`), `FolderSpace`, git/path installer |
 | `crates/space/src/ledger.rs` | Install, upgrade, dynamic register/unregister, and uninstall; the schema checks |
 | `spaces/build/` | Bundled installable `build` Space package (`space.toml`, SQL migrations, `build-workflow` skill, `/spaces/build` screen) |
 | `spaces/research/` | Bundled installable `research` Space package; see [Research](research.md) |
 | `crates/server/src/spaces/build/mod.rs` | Build Space domain queries and session updates |
-| `crates/server/src/routes/build_space.rs` | `/api/spaces/build/*` HTTP handlers |
+| `crates/server/src/routes/build_space/` | `/api/spaces/build/*` HTTP handlers |
 | `crates/server/src/agent_tools/` | `list_spaces` and per-Space dynamic tool adapters (`build_space`, `research_space`, `office_space`, `design_space`) |
 | `crates/server/src/spaces/build/project_source.rs` | Which folders may be a project, and cloning a GitHub repository into one |
 | `crates/server/src/spaces/build/project_files.rs` | The project's file list, one file and one file's diff for the Files and Changes tabs, with the path checks |

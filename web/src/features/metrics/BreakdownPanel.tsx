@@ -46,8 +46,8 @@ export function BreakdownPanel({
 
   return (
     <section className="metrics-breakdown min-w-0">
-      <div className="metrics-toolbar metrics-breakdown-header">
-        <h2>Prompt breakdown</h2>
+      <div className="metrics-toolbar mb-3 min-h-7">
+        <h2 className="m-0">Prompt breakdown</h2>
         <ToggleGroup
           multiple={false}
           value={[groupBy]}
@@ -81,8 +81,8 @@ export function BreakdownPanel({
       ) : null}
 
       {hasBreakdown ? (
-        <div className="metrics-breakdown-grid min-w-0">
-          <div className="metrics-breakdown-chart min-w-0">
+        <div className="grid min-w-0 grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)] items-start gap-x-9 gap-y-4 max-sm:grid-cols-1 max-sm:gap-5">
+          <div className="contents min-w-0">
             {allTokens > 0 ? (
               <MetricChart
                 label={`Prompt token breakdown by ${groupBy}`}
@@ -92,24 +92,24 @@ export function BreakdownPanel({
                 showLabels={false}
               />
             ) : (
-              <p className="metrics-muted metrics-chart-empty">
+              <p className="metrics-muted grid min-h-[120px] place-items-center text-sm">
                 Prompt breakdowns were recorded, with zero tokens across the
                 selected parts.
               </p>
             )}
-            <p className="metrics-muted metrics-breakdown-note">
+            <p className="metrics-muted col-span-full row-start-2 m-0 text-sm max-sm:row-start-3">
               {groupBy === "day" && "Day groups use UTC. "}
               Mean prompt breakdown is estimated per call; totals multiply each
               mean by its group’s call count. Skill and agent indexes are part
               of L2 slow.
             </p>
           </div>
-          <div className="metrics-breakdown-totals min-w-0">
-            <h3>Totals</h3>
+          <div className="col-start-2 row-start-1 min-w-0 max-sm:col-start-1 max-sm:row-start-2">
+            <h3 className="mt-0 mb-2">Totals</h3>
             <div className="flex flex-col">
               {totals.map((part) => (
                 <div
-                  className="metrics-breakdown-total flex min-w-0 items-center gap-2"
+                  className="flex min-h-7 min-w-0 items-center gap-2 text-sm"
                   key={part.key}
                 >
                   <i
@@ -121,7 +121,7 @@ export function BreakdownPanel({
                   <span className="shrink-0 font-medium tabular-nums">
                     {compact(part.tokens)}
                   </span>
-                  <span className="metrics-muted metrics-breakdown-share shrink-0 text-right tabular-nums">
+                  <span className="metrics-muted min-w-[48px] shrink-0 text-right text-sm tabular-nums">
                     {allTokens > 0 ? percent(part.tokens / allTokens) : "—"}
                   </span>
                 </div>

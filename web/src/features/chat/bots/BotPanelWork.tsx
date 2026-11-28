@@ -28,20 +28,25 @@ function WorkRowContent({
 }) {
   return (
     <>
-      <span className="panel-work-mark" aria-hidden="true">
+      <span
+        className="mt-0.5 grid size-4 flex-none place-items-center self-start text-icon"
+        aria-hidden="true"
+      >
         {mark === "waiting" ? (
           <StatusDot status="waiting" />
         ) : mark === "done" ? (
-          <span className="panel-work-done">
-            <Check />
+          <span className="grid size-3.5 place-items-center rounded-full bg-success-fill text-signal-foreground">
+            <Check className="size-3" />
           </span>
         ) : (
           <Spinner />
         )}
       </span>
-      <span className="panel-row-text">
-        <span title={title}>{title}</span>
-        <span>
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="truncate" title={title}>
+          {title}
+        </span>
+        <span className="truncate text-xs text-subtle-foreground">
           {meta}
           {status && <span className="sr-only">, {status}</span>}
         </span>
@@ -85,7 +90,7 @@ export function BotPanelWork({
 
   return (
     <PanelSection title="Work">
-      <div className="panel-box">
+      <div className="flex flex-col rounded-xl border border-border bg-card p-1">
         {items.length > 0 && (
           <ul>
             {items.slice(0, visibleCount).map((item) => (
@@ -129,7 +134,7 @@ export function BotPanelWork({
           <ErrorNotice error={error} />
         ) : (
           items.length === 0 && (
-            <p className="panel-note">
+            <p className="p-2 text-sm text-muted-foreground">
               {pending ? "Loading work…" : "No work to show."}
             </p>
           )
@@ -137,7 +142,7 @@ export function BotPanelWork({
         {items.length > visibleCount && (
           <button
             type="button"
-            className="panel-more"
+            className="h-8 cursor-pointer rounded-lg text-sm font-normal text-muted-foreground hover:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
             onClick={() => setVisibleCount((count) => count + pageSize)}
           >
             Show more

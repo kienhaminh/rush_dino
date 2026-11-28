@@ -43,16 +43,19 @@ function CohortPicker({
 }) {
   return (
     <section className="min-w-0">
-      <h3 className="metrics-cohort-title">{title}</h3>
+      <h3 className="mt-0 mb-2">{title}</h3>
       <div>
         {dimensions.map((dimension) => {
           const value = filters[dimension.field] ?? "";
           const available = options?.[dimension.id] ?? [];
           const choices = [...new Set([...available, value].filter(Boolean))];
           return (
-            <label key={dimension.id} className="metrics-cohort-row min-w-0">
-              <span className="metrics-muted">{dimension.label}</span>
-              <div className="metrics-cohort-control min-w-0">
+            <label
+              key={dimension.id}
+              className="flex min-h-9 min-w-0 items-center gap-3 text-sm text-secondary-foreground"
+            >
+              <span className="metrics-muted text-sm">{dimension.label}</span>
+              <div className="ml-auto w-[200px] max-w-[75%] min-w-0">
                 <Select
                   items={[
                     { value: "", label: "Any" },
@@ -121,7 +124,7 @@ function CompareTable({ response }: { response: CompareResponse }) {
 
   const rows = compareRows(a, b, delta);
   return (
-    <div className="metrics-comparison-table min-w-0">
+    <div className="mt-8 min-w-0">
       <table className="metrics-table w-full table-fixed text-xs sm:text-sm">
         <thead>
           <tr>
@@ -151,7 +154,7 @@ function CompareTable({ response }: { response: CompareResponse }) {
               improved == null
                 ? ""
                 : improved
-                  ? "metrics-improved"
+                  ? "text-success"
                   : "text-destructive";
             return (
               <tr key={row.label}>
@@ -230,7 +233,7 @@ export function ComparePanel({
         </div>
       ) : null}
 
-      <div className="metrics-cohorts min-w-0">
+      <div className="grid min-w-0 grid-cols-2 gap-11 max-lg:gap-7 max-sm:grid-cols-1 max-sm:gap-6">
         <CohortPicker
           title="Cohort A"
           filters={a}
@@ -250,7 +253,7 @@ export function ComparePanel({
       </div>
 
       {!hasAnyFilters ? (
-        <p className="metrics-muted metrics-comparison-hint">
+        <p className="metrics-muted mt-7">
           Choose at least one filter for cohort A or B to compare them.
         </p>
       ) : (

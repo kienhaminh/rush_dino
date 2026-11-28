@@ -846,8 +846,6 @@ fn write_home(
     secret: &str,
 ) -> (String, Vec<String>, Option<String>) {
     rushdino_common::init::ensure_rushdino_dir_at(home).expect("initialize eval home");
-    // The eval measures an onboarded assistant, not the first-run introduction.
-    let _ = std::fs::remove_file(home.join("BOOTSTRAP.md"));
     let fresh = AppConfig::load_from_path(&home.join("config.toml")).expect("load default config");
     let mut config =
         AppConfig::load_from_path(&source.join("config.toml")).expect("load source config");

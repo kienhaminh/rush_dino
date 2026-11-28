@@ -68,11 +68,11 @@ export function DreamsTab({ query }: { query: string }) {
   return (
     <BrainSplit label="Dreams">
       <div className="brain-filters">
-        <p className="brain-lede">
+        <p className="max-w-[640px] text-muted-foreground">
           Dreams run on a schedule, overnight or while idle. Each one reads new
           conversations and keeps Memory, Guidance and pins up to date.
         </p>
-        <span className="brain-filters-end">
+        <span className="ml-auto">
           <ToggleGroup
             variant="segmented"
             size="sm"
@@ -84,13 +84,22 @@ export function DreamsTab({ query }: { query: string }) {
             }}
           >
             <ToggleGroupItem value="runs">
-              Runs <span className="brain-count">{runItems.length}</span>
+              Runs{" "}
+              <span className="font-normal text-subtle-foreground tabular-nums">
+                {runItems.length}
+              </span>
             </ToggleGroupItem>
             <ToggleGroupItem value="journal">
-              Journal <span className="brain-count">{changeItems.length}</span>
+              Journal{" "}
+              <span className="font-normal text-subtle-foreground tabular-nums">
+                {changeItems.length}
+              </span>
             </ToggleGroupItem>
             <ToggleGroupItem value="records">
-              Records <span className="brain-count">{recordItems.length}</span>
+              Records{" "}
+              <span className="font-normal text-subtle-foreground tabular-nums">
+                {recordItems.length}
+              </span>
             </ToggleGroupItem>
           </ToggleGroup>
         </span>
@@ -139,7 +148,7 @@ function List<T>({
   render: (item: T) => ReactNode;
 }) {
   if (items.length > 0)
-    return <ul className="brain-cards">{items.map(render)}</ul>;
+    return <ul className="flex flex-col gap-1">{items.map(render)}</ul>;
   return query ? (
     <BrainEmptyNote>Nothing matches “{query}”.</BrainEmptyNote>
   ) : (
@@ -152,16 +161,18 @@ const plural = (count: number, word: string) =>
 
 function RunCard({ run }: { run: DreamRun }) {
   return (
-    <li className="brain-card">
-      <div className="brain-card-meta">
-        <span className="brain-card-title">{triggerLabel(run.trigger)}</span>
-        <span className="brain-run-status">
+    <li className="flex flex-col gap-1 rounded-lg bg-item px-4 py-3">
+      <div className="flex flex-wrap items-center gap-2 font-mono text-xs text-subtle-foreground tabular-nums">
+        <span className="font-medium text-foreground">
+          {triggerLabel(run.trigger)}
+        </span>
+        <span className="inline-flex items-center gap-1 text-foreground">
           <StatusDot status={runDot(run.status)} />
           {runStatusLabel(run.status)}
         </span>
         <time dateTime={run.startedAt}>{formatUpdated(run.startedAt)}</time>
       </div>
-      <p className="brain-card-sub">
+      <p className="text-xs text-muted-foreground">
         {plural(run.observations, "observation")} ·{" "}
         {plural(run.operations, "change")} · {run.tokens.toLocaleString()}{" "}
         tokens
@@ -173,8 +184,8 @@ function RunCard({ run }: { run: DreamRun }) {
 
 function ChangeCard({ change }: { change: DreamChange }) {
   return (
-    <li className="brain-card">
-      <div className="brain-card-meta">
+    <li className="flex flex-col gap-1 rounded-lg bg-item px-4 py-3">
+      <div className="flex flex-wrap items-center gap-2 font-mono text-xs text-subtle-foreground tabular-nums">
         <Badge variant="outline">{change.operation.replace(/_/g, " ")}</Badge>
         <Badge variant="secondary">
           {change.undoneAt ? "undone" : change.status}
@@ -183,12 +194,18 @@ function ChangeCard({ change }: { change: DreamChange }) {
           {formatUpdated(change.createdAt)}
         </time>
       </div>
-      {change.text ? <p className="brain-card-text">{change.text}</p> : null}
+      {change.text ? (
+        <p className="text-base whitespace-pre-wrap break-words">
+          {change.text}
+        </p>
+      ) : null}
       {change.gateReason ? (
-        <p className="brain-card-sub">Gate: {change.gateReason}</p>
+        <p className="text-xs text-muted-foreground">
+          Gate: {change.gateReason}
+        </p>
       ) : null}
       {change.reason ? (
-        <p className="brain-card-sub">Reason: {change.reason}</p>
+        <p className="text-xs text-muted-foreground">Reason: {change.reason}</p>
       ) : null}
     </li>
   );
@@ -196,8 +213,8 @@ function ChangeCard({ change }: { change: DreamChange }) {
 
 function RecordCard({ record }: { record: DerivedRecord }) {
   return (
-    <li className="brain-card">
-      <div className="brain-card-meta">
+    <li className="flex flex-col gap-1 rounded-lg bg-item px-4 py-3">
+      <div className="flex flex-wrap items-center gap-2 font-mono text-xs text-subtle-foreground tabular-nums">
         <Badge variant="outline">{kindLabel(record.kind)}</Badge>
         <Badge variant="secondary">{statusLabel(record.status)}</Badge>
         {record.attribute ? (
@@ -210,7 +227,7 @@ function RecordCard({ record }: { record: DerivedRecord }) {
           {formatUpdated(record.updatedAt)}
         </time>
       </div>
-      <p className="brain-card-text">{record.text}</p>
+      <p className="text-base whitespace-pre-wrap break-words">{record.text}</p>
     </li>
   );
 }

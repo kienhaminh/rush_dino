@@ -28,7 +28,6 @@ import {
 import { AgentLabel, PriorityBadge } from "./TaskLabels";
 import { TaskDrawer } from "./TaskDrawer";
 import { statusTone } from "./taskMeta";
-import "./BoardPage.css";
 
 const priorityFilterOptions = [
   { value: "all", label: "All priorities" },
@@ -157,11 +156,15 @@ export function BoardPage() {
   ];
 
   return (
-    <div className="board" role="region" aria-label="Board">
+    <div
+      className="flex min-h-0 min-w-0 flex-1 flex-col"
+      role="region"
+      aria-label="Board"
+    >
       <h1 className="sr-only">Board</h1>
 
-      <div className="board-filters">
-        <div className="board-search">
+      <div className="flex flex-wrap items-center gap-2 px-5 max-md:px-4">
+        <div className="w-[220px] max-md:w-auto max-md:flex-[1_1_160px]">
           <Input
             aria-label="Search tasks"
             type="search"
@@ -188,10 +191,15 @@ export function BoardPage() {
             </SelectGroup>
           </SelectContent>
         </Select>
-        <div className="board-bots" role="group" aria-label="Filter by bot">
+        <div
+          className="flex min-w-0 flex-wrap gap-1 max-md:w-full max-md:flex-nowrap max-md:overflow-x-auto"
+          role="group"
+          aria-label="Filter by bot"
+        >
           {botFilters.map((filter) => (
             <Toggle
               key={filter.id}
+              className="max-md:shrink-0"
               variant="outline"
               pressed={agentFilter === filter.id}
               onPressedChange={() => setAgentFilter(filter.id)}
@@ -206,7 +214,7 @@ export function BoardPage() {
         </div>
       </div>
 
-      <div className="board-notice">
+      <div className="px-5 pt-2 empty:hidden max-md:px-4">
         <ErrorNotice error={moveMutation.error ?? dispatchMutation.error} />
       </div>
 
@@ -216,14 +224,14 @@ export function BoardPage() {
         retry={tasksQuery.refetch}
       >
         <ScrollArea horizontal className="min-h-0 flex-1">
-          <div className="board-columns">
+          <div className="grid h-full grid-cols-[repeat(5,minmax(220px,1fr))] gap-3 px-5 pt-4 pb-5 max-md:grid-cols-[repeat(5,minmax(256px,82vw))] max-md:px-4 max-md:pt-3 max-md:pb-4">
             {BOARD_COLUMNS.map((col) => {
               const items = tasksByColumn[col.id];
               return (
                 <section
                   key={col.id}
                   aria-label={`${col.label} column`}
-                  className="board-column"
+                  className="flex min-h-0 flex-col rounded-xl bg-item p-2 transition-colors duration-150 ease-out data-[drag-over=true]:bg-sidebar-accent data-[drag-over=true]:ring-1 data-[drag-over=true]:ring-hair-strong data-[drag-over=true]:ring-inset"
                   data-drag-over={
                     dragOverColumn === col.id ? "true" : undefined
                   }
@@ -245,16 +253,22 @@ export function BoardPage() {
                     handleDropOnColumn(col.id);
                   }}
                 >
-                  <div className="board-column-head">
+                  <div className="mb-2 flex h-7 items-center gap-2 px-1">
                     <StatusDot status={statusTone[col.id]} />
-                    <h2>{col.label}</h2>
-                    <span className="board-count">{items.length}</span>
+                    <h2 className="text-base font-medium text-foreground">
+                      {col.label}
+                    </h2>
+                    <span className="font-mono text-xs text-subtle-foreground">
+                      {items.length}
+                    </span>
                   </div>
 
                   <ScrollArea className="min-h-0 flex-1">
-                    <div className="board-cards">
+                    <div className="flex flex-col gap-2">
                       {items.length === 0 ? (
-                        <p className="board-empty">{col.hint}</p>
+                        <p className="px-1 py-2 text-sm text-subtle-foreground">
+                          {col.hint}
+                        </p>
                       ) : (
                         items.map((task) => (
                           <TaskCard
@@ -328,7 +342,7 @@ function TaskCard({
   return (
     <article
       draggable
-      className="board-card"
+      className="flex cursor-pointer flex-col gap-2 rounded-lg bg-item-raised p-3 text-foreground transition-[background-color,box-shadow] duration-150 ease-out hover:bg-muted data-[dragging=true]:bg-sidebar-accent data-[dragging=true]:shadow-float data-[selected=true]:ring data-[selected=true]:ring-signal data-[selected=true]:ring-inset"
       data-selected={selected ? "true" : undefined}
       data-dragging={dragging ? "true" : undefined}
       onDragStart={(event) => {
@@ -338,10 +352,10 @@ function TaskCard({
       onDragEnd={onDragEnd}
       onClick={onOpen}
     >
-      <h3 className="board-card-heading">
+      <h3 className="min-w-0">
         <button
           type="button"
-          className="board-card-title"
+          className="block w-full cursor-pointer text-left text-base font-normal leading-normal break-words text-inherit focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
           aria-haspopup="dialog"
           onClick={(event) => {
             event.stopPropagation();
@@ -353,7 +367,9 @@ function TaskCard({
       </h3>
 
       {task.description ? (
-        <p className="board-card-description">{task.description}</p>
+        <p className="line-clamp-2 text-sm text-muted-foreground">
+          {task.description}
+        </p>
       ) : null}
 
       <div className="flex flex-wrap gap-1">
@@ -367,7 +383,7 @@ function TaskCard({
 
       {/* Controls here act on the card without opening it. */}
       <div
-        className="board-card-foot"
+        className="flex min-w-0 cursor-default items-center gap-2 text-sm text-muted-foreground"
         onClick={(event) => event.stopPropagation()}
       >
         <AgentLabel id={task.assignedAgent} agents={agents} />

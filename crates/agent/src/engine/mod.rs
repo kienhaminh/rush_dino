@@ -37,10 +37,6 @@ pub struct AgentConfig {
     /// Optional model override. When set, overrides the chat model choice for this agent's requests.
     pub model_override: Option<String>,
     pub thinking_level: ThinkingLevel,
-    /// Max characters per bootstrap file injected into the system prompt.
-    pub bootstrap_max_chars: usize,
-    /// Max total characters for all bootstrap files combined.
-    pub bootstrap_total_max_chars: usize,
     /// Delay in milliseconds between react loop iterations (after tool execution,
     /// before the next LLM call). Prevents rapid-fire tool cycling.
     pub turn_delay_ms: u64,
@@ -66,8 +62,6 @@ impl Default for AgentConfig {
             model_override: None,
             system_prompt: "You are RushDino, a local-first AI agent.".to_owned(),
             thinking_level: ThinkingLevel::Medium,
-            bootstrap_max_chars: crate::memory_bootstrap::DEFAULT_BOOTSTRAP_MAX_CHARS,
-            bootstrap_total_max_chars: crate::memory_bootstrap::DEFAULT_BOOTSTRAP_TOTAL_MAX_CHARS,
             turn_delay_ms: 0,
             repeated_tool_calls: 3,
             compaction: Default::default(),

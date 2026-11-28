@@ -1,8 +1,7 @@
 //! Shared agent workspace, offline manager, skill, and view mapping helpers.
 
-use std::{collections::HashSet, fs, path::Path};
+use std::{collections::HashSet, path::Path};
 
-use chrono::{DateTime, Utc};
 use serde::Serialize;
 
 use rushdino_agent::{AgentManager, SkillManager};
@@ -205,65 +204,6 @@ pub(crate) fn parse_configured_ids(configured: Option<&str>) -> Vec<String> {
 
 pub(crate) fn is_valid_agent_id(id: &str) -> bool {
     !id.is_empty() && !id.starts_with('.') && !id.contains('/') && !id.contains('\\')
-}
-
-pub(crate) fn is_agent_definition_file(file_name: &str, agent_id: &str) -> bool {
-    file_name == "instructions.md"
-        || file_name == format!("{agent_id}.md")
-        || file_name == format!("{agent_id}.toml")
-}
-
-pub(crate) fn read_workspace_file_record(
-    agents_dir: &Path,
-    agent_id: &str,
-    file_name: &str,
-) -> AgentFileRecord {
-    let workspace_dir = agents_dir.join(agent_id);
-    let path = workspace_dir.join(file_name);
-    let path_display = path.display().to_string();
-    match fs::read_to_string(&path) {
-        Ok(content) => {
-            let size = fs::metadata(&path)
-                .map(|m| format_bytes(m.len()))
-                .unwrap_or_else(|_| "-".to_owned());
-            let updated_at = fs::metadata(&path)
-                .ok()
-                .and_then(|m| m.modified().ok())
-                .map(|modified| DateTime::<Utc>::from(modified).to_rfc3339())
-                .unwrap_or_else(|| "-".to_owned());
-            AgentFileRecord {
-                name: file_name.to_owned(),
-                path: path_display,
-                size,
-                updated_at,
-                missing: false,
-                content,
-            }
-        }
-        Err(_) => AgentFileRecord {
-            name: file_name.to_owned(),
-            path: path_display,
-            size: "0 B".to_owned(),
-            updated_at: "missing".to_owned(),
-            missing: true,
-            content: String::new(),
-        },
-    }
-}
-
-pub(crate) fn write_workspace_file_record(
-    agents_dir: &Path,
-    agent_id: &str,
-    file_name: &str,
-    content: &str,
-) -> Result<AgentFileRecord> {
-    let workspace_dir = agents_dir.join(agent_id);
-    fs::create_dir_all(&workspace_dir)
-        .map_err(|e| AppError::Agent(format!("failed to create workspace dir: {e}")))?;
-    let path = workspace_dir.join(file_name);
-    fs::write(&path, content)
-        .map_err(|e| AppError::Agent(format!("failed to write file: {e}")))?;
-    Ok(read_workspace_file_record(agents_dir, agent_id, file_name))
 }
 
 pub(crate) async fn ensure_peer_bot_exists(state: &AppState, agent_id: &str) -> Result<()> {

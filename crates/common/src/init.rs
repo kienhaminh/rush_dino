@@ -4,7 +4,7 @@ use std::{
 };
 
 use crate::error::Result;
-use crate::templates::{self, get_template};
+use crate::templates;
 
 /// Returns the RushDino data directory. Default is always `~/.rushdino`.
 /// Use `RUSHDINO_HOME` to override.
@@ -73,53 +73,6 @@ pub fn ensure_rushdino_dir_at(home: &Path) -> Result<()> {
     }
     #[cfg(windows)]
     write_private_credentials_if_missing(&credentials_path)?;
-
-    // Default workspace identity files.
-
-    write_if_missing(
-        &home.join("SOUL.md"),
-        get_template(templates::SOUL_MD).as_bytes(),
-    )?;
-
-    write_if_missing(
-        &home.join("IDENTITY.md"),
-        get_template(templates::IDENTITY_MD).as_bytes(),
-    )?;
-
-    write_if_missing(
-        &home.join("USER.md"),
-        get_template(templates::USER_MD).as_bytes(),
-    )?;
-
-    write_if_missing(
-        &home.join("TOOLS.md"),
-        get_template(templates::TOOLS_MD).as_bytes(),
-    )?;
-
-    write_if_missing(
-        &home.join("AGENTS.md"),
-        get_template(templates::AGENTS_MD).as_bytes(),
-    )?;
-
-    let identity_is_default = fs::read_to_string(home.join("IDENTITY.md"))
-        .map(|c| c.trim() == get_template(templates::IDENTITY_MD).trim())
-        .unwrap_or(true);
-    if identity_is_default {
-        write_if_missing(
-            &home.join("BOOTSTRAP.md"),
-            get_template(templates::BOOTSTRAP_MD).as_bytes(),
-        )?;
-    }
-
-    write_if_missing(
-        &home.join("HEARTBEAT.md"),
-        get_template(templates::HEARTBEAT_MD).as_bytes(),
-    )?;
-
-    write_if_missing(
-        &home.join("BOOT.md"),
-        get_template(templates::BOOT_MD).as_bytes(),
-    )?;
 
     Ok(())
 }

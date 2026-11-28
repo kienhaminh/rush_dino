@@ -12,7 +12,6 @@ import { MascotAvatar } from "@/components/conversation/MascotAvatar";
 import { dinoStatus } from "@/lib/dinoStatus";
 import { teamActivityApi } from "@/features/team-activity/api";
 import { attentionApi, attentionKeys } from "@/lib/attentionApi";
-import "./HomeBotsSidebar.css";
 
 function byAgentOrder(a: Agent, b: Agent) {
   const aSpace = a.spaceOwner ? 1 : 0;
@@ -109,8 +108,11 @@ export function HomeBotsSidebar({
   const waiting = Boolean(attentionQuery.data?.items?.length);
 
   return (
-    <div className="home-bots-shell" aria-label="Home bots workspace">
-      <div className="home-bots-topbar">
+    <div
+      className="flex min-h-0 flex-1 flex-col gap-1 px-2 pt-1 pb-2"
+      aria-label="Home bots workspace"
+    >
+      <div className="flex min-h-7 items-center justify-end gap-0.5">
         <h2 className="sr-only">Bots</h2>
         <Button
           type="button"
@@ -136,17 +138,17 @@ export function HomeBotsSidebar({
 
       <Link
         to="/chat"
-        className="home-dino-hero"
+        className="group mb-2 flex flex-col items-center gap-1 rounded-lg p-2 text-center text-foreground no-underline transition-colors duration-150 ease-out hover:bg-muted"
         aria-label={
           waiting ? "Dino · Main bot · Waiting on you" : "Dino · Main bot"
         }
         aria-current={mainActive ? "page" : undefined}
         onClick={onNavigate}
       >
-        <span className="home-dino-avatar">
+        <span className="relative grid size-14 place-items-center">
           <MascotAvatar size={56} />
           {waiting || mainStatus.tone !== "idle" ? (
-            <span className="home-status-dot">
+            <span className="absolute right-0 bottom-0 flex rounded-full bg-background p-0.5 group-hover:bg-muted">
               <StatusDot
                 status={
                   waiting || mainStatus.tone === "waiting"
@@ -158,12 +160,14 @@ export function HomeBotsSidebar({
             </span>
           ) : null}
         </span>
-        <span className="home-dino-name">Dino</span>
-        <span className="home-dino-sub">Main · {mainStatus.label}</span>
+        <span className="text-base font-medium leading-5">Dino</span>
+        <span className="text-sm text-subtle-foreground">
+          Main · {mainStatus.label}
+        </span>
       </Link>
 
       {teammates.length > 0 ? (
-        <nav className="home-bots-list" aria-label="Peer bots">
+        <nav className="flex flex-col gap-0.5" aria-label="Peer bots">
           {teammates.map((agent) => {
             const active = activeAgentId === agent.id;
             const needsYou = (agent.pendingApprovalCount ?? 0) > 0;
@@ -176,7 +180,7 @@ export function HomeBotsSidebar({
               <Link
                 key={agent.id}
                 to={`/chat/${encodeURIComponent(agent.id)}`}
-                className="home-bot-row"
+                className="flex min-w-0 items-center gap-3 rounded-lg p-2 text-foreground no-underline transition-colors duration-150 ease-out hover:bg-muted data-[active=true]:bg-sidebar-accent"
                 data-active={active || undefined}
                 aria-current={active ? "page" : undefined}
                 title={
@@ -185,7 +189,7 @@ export function HomeBotsSidebar({
                 }
                 onClick={onNavigate}
               >
-                <span className="home-bot-avatar-wrap">
+                <span className="relative flex-none">
                   <AgentAvatar
                     id={agent.id}
                     name={agent.name}
@@ -196,17 +200,19 @@ export function HomeBotsSidebar({
                     size={36}
                   />
                 </span>
-                <span className="home-bot-meta">
-                  <span className="home-bot-name-row">
-                    <span className="home-bot-name">{agent.name}</span>
+                <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <span className="flex min-w-0 items-baseline gap-1">
+                    <span className="truncate text-base font-medium leading-5">
+                      {agent.name}
+                    </span>
                     {agent.spaceOwner ? (
-                      <span className="home-bot-space-tag">
+                      <span className="ml-auto flex-none font-mono text-xs text-subtle-foreground">
                         {agent.spaceOwner}
                       </span>
                     ) : null}
                   </span>
                   <span
-                    className="home-bot-preview"
+                    className="truncate text-sm text-muted-foreground data-[attention=true]:text-foreground"
                     data-attention={needsYou || undefined}
                   >
                     {needsYou
@@ -221,7 +227,7 @@ export function HomeBotsSidebar({
                   />
                 ) : (agent.pendingInboxCount ?? 0) > 0 ? (
                   <span
-                    className="home-bot-inbox-count"
+                    className="min-w-4.5 flex-none text-right font-mono text-xs tabular-nums text-subtle-foreground"
                     title={`${agent.pendingInboxCount} queued`}
                   >
                     {agent.pendingInboxCount}

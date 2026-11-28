@@ -41,14 +41,14 @@ function BotMemoryEditor({ agent }: { agent: Agent }) {
   const dirty = draft !== null && draft !== (botMemory.data?.content ?? "");
 
   return (
-    <section className="panel-section" aria-label="Memory">
-      <div className="panel-section-head">
-        <h3 className="panel-section-label">Memory</h3>
+    <section className="flex flex-col gap-1.5" aria-label="Memory">
+      <div className="flex items-center justify-between gap-2 px-0.5">
+        <h3 className="text-sm font-normal text-subtle-foreground">Memory</h3>
         {newest ? (
           <span className="truncate">Version {newest.version}</span>
         ) : null}
       </div>
-      <p className="panel-note">
+      <p className="p-2 text-sm text-muted-foreground">
         Private to {agent.name}&apos;s seat and excluded from install-wide
         recall search.
       </p>
@@ -58,7 +58,7 @@ function BotMemoryEditor({ agent }: { agent: Agent }) {
         }
       />
       {botMemory.isPending ? (
-        <p className="panel-note">Loading memory…</p>
+        <p className="p-2 text-sm text-muted-foreground">Loading memory…</p>
       ) : (
         <div className="flex flex-col gap-2">
           <Textarea
@@ -136,7 +136,7 @@ export function BotContractDialog({
       busy={deleteMutation.isPending}
     >
       <div className="flex flex-col gap-4">
-        <dl className="panel-box">
+        <dl className="flex flex-col rounded-xl border border-border bg-card p-1">
           <PanelField label="Rules">
             <span className="whitespace-pre-wrap">
               {agent.rules || "Not specified"}

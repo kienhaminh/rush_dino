@@ -97,19 +97,19 @@ export function MetricsOverview({ data }: { data: MetricsResponse }) {
     .filter((group) => group.items.length > 0);
   return (
     <>
-      <div className="metrics-kpis">
+      <div className="metrics-kpis mb-1 grid grid-cols-4 gap-8 max-lg:gap-6 max-sm:grid-cols-2">
         {kpis.map((k) => (
-          <section key={k.name}>
+          <section key={k.name} className="py-0.5">
             <h3>{k.name}</h3>
             <div className="metrics-value">{k.value}</div>
-            <p className="metrics-muted">{k.detail}</p>
+            <p className="text-xs text-muted-foreground">{k.detail}</p>
             {k.values.some((value) => value > 0) && (
               <Sparkline values={k.values} index={k.index} />
             )}
           </section>
         ))}
       </div>
-      <div className="metrics-minor">
+      <div className="mt-5 mb-7 grid grid-cols-5 gap-8 max-lg:gap-5 max-sm:grid-cols-2 max-sm:gap-4">
         {[
           {
             name: "Latency",
@@ -135,10 +135,21 @@ export function MetricsOverview({ data }: { data: MetricsResponse }) {
             detail: "Server log",
           },
         ].map((k) => (
-          <section key={k.name}>
-            <h3>{k.name}</h3>
-            <strong>{k.value}</strong>
-            {k.detail && <span className="metrics-muted">{k.detail}</span>}
+          <section
+            key={k.name}
+            className="flex min-w-0 flex-col items-start gap-1"
+          >
+            <h3 className="m-0 text-xs font-normal text-muted-foreground">
+              {k.name}
+            </h3>
+            <strong className="text-base font-semibold tabular-nums">
+              {k.value}
+            </strong>
+            {k.detail && (
+              <span className="text-xs font-normal text-muted-foreground">
+                {k.detail}
+              </span>
+            )}
           </section>
         ))}
       </div>
@@ -175,7 +186,7 @@ export function MetricsOverview({ data }: { data: MetricsResponse }) {
                   ]}
                 />
               ) : (
-                <p className="metrics-chart-empty">
+                <p className="grid min-h-[120px] place-items-center text-sm text-muted-foreground">
                   Summary available; no time series to show.
                 </p>
               )}
@@ -204,7 +215,7 @@ export function MetricsOverview({ data }: { data: MetricsResponse }) {
                   ]}
                 />
               ) : (
-                <p className="metrics-chart-empty">
+                <p className="grid min-h-[120px] place-items-center text-sm text-muted-foreground">
                   Summary available; no time series to show.
                 </p>
               )}
@@ -212,21 +223,21 @@ export function MetricsOverview({ data }: { data: MetricsResponse }) {
           )}
         </div>
       ) : (
-        <p className="metrics-muted metrics-no-chart-data">
+        <p className="metrics-muted mt-1 mb-4">
           No token or latency measurements in this range.
         </p>
       )}
       {(topModels.length > 0 || stateGroups.length > 0) && (
-        <div className="metrics-rankings metrics-overview-rankings">
+        <div className="mt-8 grid grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] gap-8 max-lg:gap-6 max-sm:mt-7 max-sm:grid-cols-1 max-sm:gap-6">
           {topModels.length > 0 && (
-            <section>
-              <h3>Tokens by model</h3>
+            <section className="min-w-0">
+              <h3 className="mb-2">Tokens by model</h3>
               {topModels.map((v, i) => (
                 <div className="metrics-rank" key={`${v.provider}/${v.model}`}>
                   <span title={`${v.provider} · ${v.model}`}>{v.model}</span>
-                  <div className="metrics-track">
+                  <div className="flex h-1.5 min-w-[36px] flex-1 overflow-hidden rounded-sm bg-sidebar-accent">
                     <i
-                      className="swatch"
+                      className="swatch h-full"
                       style={
                         {
                           width: `${modelTotal ? (v.totalTokens / modelTotal) * 100 : 0}%`,

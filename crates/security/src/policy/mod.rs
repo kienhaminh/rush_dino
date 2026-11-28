@@ -1,9 +1,3 @@
-// Sandbox policy module: type definitions and YAML loading utilities.
-//
-// Agents load their sandbox configuration from a YAML file on disk. The file
-// format is described by the types in `types.rs`. This module exposes those
-// types and provides convenience constructors for loading policies.
-
 pub mod types;
 pub use types::*;
 
@@ -11,7 +5,6 @@ use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 
-/// Errors that can occur when loading a sandbox policy file.
 #[derive(Debug, Error)]
 pub enum PolicyError {
     #[error("failed to read policy file {path}: {source}")]
@@ -31,10 +24,7 @@ pub enum PolicyError {
 }
 
 impl SandboxPolicy {
-    /// Load a `SandboxPolicy` from a YAML file at the given path.
-    ///
-    /// `~` in filesystem `path` and `deny` entries is expanded to the user's
-    /// home directory before the policy is returned.
+    /// Loads a YAML `SandboxPolicy`, expanding leading `~` in filesystem rules.
     pub fn load(path: &Path) -> Result<Self, PolicyError> {
         let raw = std::fs::read_to_string(path).map_err(|source| PolicyError::Io {
             path: path.to_owned(),
@@ -52,11 +42,6 @@ impl SandboxPolicy {
         Ok(policy)
     }
 
-    /// Look up a sandbox policy file for a specific agent.
-    ///
-    /// Checks for `<agents_dir>/<agent_id>/sandbox.yaml`. Returns `Ok(None)`
-    /// if the file does not exist (meaning no sandbox is configured for that
-    /// agent).
     pub fn load_for_agent(agents_dir: &Path, agent_id: &str) -> Result<Option<Self>, PolicyError> {
         let policy_path = agents_dir.join(agent_id).join("sandbox.yaml");
 
@@ -68,13 +53,6 @@ impl SandboxPolicy {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Tilde expansion helpers
-// ---------------------------------------------------------------------------
-
-/// Expand `~` at the start of a path string to the user's home directory.
-///
-/// Returns an error if the platform cannot locate the user home directory.
 fn expand_tilde(path: &Path) -> Result<PathBuf, PolicyError> {
     let s = path.to_string_lossy();
     if s.starts_with('~') {
@@ -92,7 +70,6 @@ fn expand_tilde(path: &Path) -> Result<PathBuf, PolicyError> {
     }
 }
 
-/// Walk the entire policy and expand `~` in every path field.
 fn expand_tilde_in_policy(policy: &mut SandboxPolicy) -> Result<(), PolicyError> {
     let fs = &mut policy.sandbox.filesystem;
 
@@ -106,10 +83,6 @@ fn expand_tilde_in_policy(policy: &mut SandboxPolicy) -> Result<(), PolicyError>
 
     Ok(())
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 #[path = "mod_tests.rs"]

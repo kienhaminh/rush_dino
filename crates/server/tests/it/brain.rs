@@ -63,40 +63,24 @@ async fn brain_memory_management_e2e() {
     );
     let app = support::build_test_app(home.path(), config, credentials).await;
 
-    // Memory lives in SQLite: neither MEMORY.md nor a daily note is written as a file.
-    let (status, _) = send(
-        &app,
-        Method::PATCH,
-        "/api/system/soul-memory/file",
-        json!({"filename": "MEMORY.md", "content": "# Preferences\nConcise answers\n"}),
-    )
-    .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert!(!home.path().join("MEMORY.md").exists());
-    let (status, refused) = send(
-        &app,
-        Method::PATCH,
-        "/api/system/soul-memory/file",
-        json!({"filename": "IDENTITY.md", "content": "x".repeat(2_001)}),
-    )
-    .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert!(
-        refused.to_string().contains("the limit is 2000"),
-        "{refused}"
-    );
-
-    let (status, _) = send(
-        &app,
-        Method::PUT,
-        "/api/system/soul-memory/daily/2024-02-29",
-        json!({"content": "First note"}),
-    )
-    .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert!(!home.path().join("memory/daily/2024-02-29.md").exists());
-    let (status, state) = send(&app, Method::GET, "/api/system/soul-memory", json!({})).await;
+    let (status, state) = send(&app, Method::GET, "/api/system/memory-notes", json!({})).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(state["memory"]["exists"], false);
     assert_eq!(state["dailyFiles"], json!([]));
+    assert!(state.get("soul").is_none());
+    assert!(state.get("bootstrap").is_none());
+    assert!(state.get("identityFiles").is_none());
+
+    let legacy_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/system/soul-memory")
+                .body(Body::empty())
+                .expect("legacy request"),
+        )
+        .await
+        .expect("legacy response");
+    assert_eq!(legacy_res.status(), StatusCode::NOT_FOUND);
 }

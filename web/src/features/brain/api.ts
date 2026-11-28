@@ -10,12 +10,9 @@ export type MemoryFile = {
   content: string;
 };
 
-export type SoulMemoryState = {
+export type MemoryNotesState = {
   dataDir: string;
-  bootstrap: MemoryFile;
-  soul: MemoryFile;
   memory: MemoryFile;
-  identityFiles: MemoryFile[];
   dailyFiles: MemoryFile[];
 };
 
@@ -142,7 +139,7 @@ export type GuidanceEffect = {
 };
 
 export const brainKeys = {
-  soulMemory: ["system", "soul-memory"] as const,
+  memoryNotes: ["system", "memory-notes"] as const,
   skills: ["skills"] as const,
   pins: ["pinned-instructions"] as const,
   dreamRuns: ["dreams", "runs"] as const,
@@ -151,9 +148,9 @@ export const brainKeys = {
   changes: ["brain", "changes"] as const,
 };
 
-export const soulMemoryApi = {
-  state: (signal?: AbortSignal) =>
-    request<SoulMemoryState>("/api/system/soul-memory", { signal }),
+export const memoryNotesApi = {
+  list: (signal?: AbortSignal) =>
+    request<MemoryNotesState>("/api/system/memory-notes", { signal }),
 };
 
 export const skillsApi = {

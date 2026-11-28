@@ -18,6 +18,19 @@ fn prompt_in(
 fn uses_main_bot_from_db_and_ignores_legacy_core_markdown_files() {
     let home = tempfile::tempdir().unwrap();
     rushdino_common::init::ensure_rushdino_dir_at(home.path()).unwrap();
+    for legacy in [
+        "MEMORY.md",
+        "SOUL.md",
+        "IDENTITY.md",
+        "USER.md",
+        "AGENTS.md",
+        "BOOTSTRAP.md",
+        "TOOLS.md",
+        "HEARTBEAT.md",
+        "BOOT.md",
+    ] {
+        assert!(!home.path().join(legacy).exists(), "should not seed {legacy}");
+    }
     std::fs::write(home.path().join("IDENTITY.md"), "Legacy Identity").unwrap();
     std::fs::write(home.path().join("SOUL.md"), "Legacy Soul").unwrap();
     std::fs::write(home.path().join("AGENTS.md"), "Legacy Agents").unwrap();

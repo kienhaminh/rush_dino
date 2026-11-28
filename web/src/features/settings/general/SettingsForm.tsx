@@ -210,9 +210,9 @@ export function SettingsForm({ config }: { config: Config }) {
         )}
       </FieldGroup>
       <ErrorNotice error={mutation.error} />
-      <div className="settings-save-row">
+      <div className="flex flex-wrap items-center justify-end gap-3 py-3">
         {savedRevision === editRevision ? (
-          <p className="settings-save-status" role="status">
+          <p className="m-0 text-sm text-muted-foreground" role="status">
             Settings saved.
           </p>
         ) : null}

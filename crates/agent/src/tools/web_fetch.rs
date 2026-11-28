@@ -1,6 +1,3 @@
-//! Web fetch tool — fetch and extract readable content from a URL.
-//! Ported from OpenClaw's web_fetch tool.
-
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -22,9 +19,7 @@ use crate::tool_registry::Tool;
 const DEFAULT_MAX_CHARS: usize = 50_000;
 const DEFAULT_MAX_RESPONSE_BYTES: usize = 2_000_000;
 const DEFAULT_TIMEOUT_SECS: u64 = 30;
-/// Maximum characters of stripped text fed to the LLM for extraction.
 const LLM_INPUT_LIMIT: usize = 40_000;
-/// Maximum tokens the LLM may produce when extracting content.
 const LLM_EXTRACT_MAX_TOKENS: u32 = 2048;
 
 pub struct WebFetchTool {
@@ -32,7 +27,6 @@ pub struct WebFetchTool {
     max_response_bytes: usize,
     timeout_secs: u64,
     allowed_external_hosts: Vec<String>,
-    /// Optional LLM provider for HTML-to-summary extraction.
     provider: Option<Arc<Provider>>,
 }
 
@@ -47,7 +41,6 @@ impl WebFetchTool {
         }
     }
 
-    /// Attach an LLM provider used to extract key information from HTML pages.
     pub fn with_provider(mut self, provider: Arc<Provider>) -> Self {
         self.provider = Some(provider);
         self
@@ -205,7 +198,6 @@ impl Tool for WebFetchTool {
                     serde_json::to_string_pretty(&parsed).unwrap_or_else(|_| extracted.clone());
             }
         } else if content_type.contains("text/html") {
-            // Extract <main> or <body> content first, then strip HTML tags.
             let scoped = extract_main_content(&extracted);
             let plain = strip_html(&scoped);
             let provider =
@@ -251,41 +243,28 @@ impl Tool for WebFetchTool {
     }
 }
 
-/// Extract the content inside `<main>` or `<body>`, whichever is found first.
-/// Falls back to the full HTML if neither tag is present.
 fn extract_main_content(html: &str) -> String {
     let lower = html.to_lowercase();
 
-    // Try <main> first — it's the most focused content region.
     if let Some(content) = extract_tag_content(html, &lower, "main") {
         return content;
     }
-    // Fall back to <body>.
     if let Some(content) = extract_tag_content(html, &lower, "body") {
         return content;
     }
-    // No recognizable structure — return as-is.
     html.to_owned()
 }
 
-/// Find the first occurrence of `<tag ...>` and its matching `</tag>`, returning
-/// the inner content. Uses the pre-lowercased `lower` for case-insensitive
-/// matching while slicing from the original `html` to preserve casing.
 fn extract_tag_content(html: &str, lower: &str, tag: &str) -> Option<String> {
     let open_pattern = format!("<{tag}");
     let close_pattern = format!("</{tag}>");
 
     let open_start = lower.find(&open_pattern)?;
-    // Skip past the opening tag's `>`.
     let after_open = lower[open_start..].find('>')? + open_start + 1;
     let close_start = lower[after_open..].find(&close_pattern)? + after_open;
     Some(html[after_open..close_start].to_owned())
 }
 
-/// Strip HTML tags and return plain text.
-///
-/// Removes `<script>` and `<style>` blocks entirely (content included).
-/// Adds line breaks for block-level elements. Decodes common HTML entities.
 fn strip_html(html: &str) -> String {
     let html_lower = html.to_lowercase();
     let mut out = String::with_capacity(html.len() / 3);
@@ -299,10 +278,8 @@ fn strip_html(html: &str) -> String {
             continue;
         }
 
-        // We are at '<'.
         let rest_lower = &html_lower[i..];
 
-        // Skip entire script / style blocks (tag + content + closing tag).
         let block_end = if rest_lower.starts_with("<script") {
             html_lower[i..].find("</script>").map(|e| i + e + 9)
         } else if rest_lower.starts_with("<style") {
@@ -317,7 +294,6 @@ fn strip_html(html: &str) -> String {
             continue;
         }
 
-        // Regular tag: skip to '>' and emit whitespace.
         if let Some(end) = html[i..].find('>') {
             let tag_snippet = &html_lower[i..i + end + 1];
             let is_block = [
@@ -338,7 +314,6 @@ fn strip_html(html: &str) -> String {
         }
     }
 
-    // Decode common HTML entities.
     let out = out
         .replace("&amp;", "&")
         .replace("&lt;", "<")
@@ -351,7 +326,6 @@ fn strip_html(html: &str) -> String {
         .replace("&ndash;", "–")
         .replace("&hellip;", "…");
 
-    // Collapse whitespace: trim each line, drop empty lines.
     out.lines()
         .map(str::trim)
         .filter(|l| !l.is_empty())
@@ -359,9 +333,7 @@ fn strip_html(html: &str) -> String {
         .join("\n")
 }
 
-/// Call the LLM to extract and summarize key information from stripped web page text.
 async fn extract_with_llm(provider: &Provider, url: &str, text: &str) -> Result<String> {
-    // Limit input size to avoid excessive token usage.
     let truncated_text = if text.len() > LLM_INPUT_LIMIT {
         let boundary = text
             .char_indices()

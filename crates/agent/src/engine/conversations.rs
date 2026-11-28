@@ -303,9 +303,6 @@ impl super::AgentEngine {
                             idle.map(|settings| (provider.label(), model, max_tokens, settings)),
                         )
                         .await?;
-                    if compacted && conversation.kind == ConversationKind::User {
-                        self.retire_bootstrap();
-                    }
                     Ok(compacted)
                 }
                 .await;

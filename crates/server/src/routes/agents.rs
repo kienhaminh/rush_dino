@@ -7,10 +7,9 @@ use rushdino_common::{AppError, Result};
 use super::agent_runtime_view::{self, AgentSkillRecord, AgentToolSection};
 use crate::{
     agent_workspace_service::{
-        agent_to_list_item, agent_workspace, format_bytes, is_agent_definition_file,
-        is_valid_agent_id, offline_agent_manager, read_agent_memory, read_workspace_file_record,
-        undo_agent_memory, write_agent_memory, write_workspace_file_record, AgentFileRecord,
-        AgentListItem, AgentMemoryResponse,
+        agent_to_list_item, agent_workspace, format_bytes, is_valid_agent_id,
+        offline_agent_manager, read_agent_memory, undo_agent_memory, write_agent_memory,
+        AgentFileRecord, AgentListItem, AgentMemoryResponse,
     },
     state::AppState,
 };
@@ -186,7 +185,6 @@ pub async fn get_agent_runtime(
     State(state): State<AppState>,
 ) -> Result<Json<AgentRuntimeResponse>> {
     let engine = state.engine_opt();
-    let config = state.config();
     if !is_valid_agent_id(&id) {
         return Err(AppError::Validation("invalid agent id".to_owned()));
     }
@@ -197,7 +195,6 @@ pub async fn get_agent_runtime(
     }
     .ok_or_else(|| AppError::Validation(format!("unknown agent: {id}")))?;
 
-    let agents_dir = config.data_dir.join("agents");
     let file = AgentFileRecord {
         name: "instructions.md".to_owned(),
         path: match agent.space_owner.as_deref() {
@@ -213,19 +210,6 @@ pub async fn get_agent_runtime(
         missing: false,
         content: agent.system_prompt.clone(),
     };
-    let mut files = vec![file];
-
-    // Add workspace files
-    for ws_file in [
-        "SOUL.md",
-        "AGENTS.md",
-        "USER.md",
-        "IDENTITY.md",
-        "TOOLS.md",
-        "HEARTBEAT.md",
-    ] {
-        files.push(read_workspace_file_record(&agents_dir, &id, ws_file));
-    }
 
     let (tool_sections, skills) = match engine.as_ref() {
         Some(engine) => (
@@ -236,100 +220,11 @@ pub async fn get_agent_runtime(
     };
 
     Ok(Json(AgentRuntimeResponse {
-        files,
+        files: vec![file],
         tools_profile: "runtime".to_owned(),
         tool_sections,
         skills,
     }))
-}
-
-#[derive(Debug, serde::Deserialize)]
-pub struct UpdateAgentFileRequest {
-    pub content: String,
-}
-
-pub async fn update_agent_file(
-    Path((agent_id, file_name)): Path<(String, String)>,
-    State(state): State<AppState>,
-    Json(payload): Json<UpdateAgentFileRequest>,
-) -> Result<Json<AgentFileRecord>> {
-    let config = state.config();
-    if !is_valid_agent_id(&agent_id)
-        || file_name.contains('/')
-        || file_name.contains('\\')
-        || file_name.is_empty()
-    {
-        return Err(AppError::Validation(
-            "invalid agent id or filename".to_owned(),
-        ));
-    }
-
-    if let Some(owner) = state
-        .engine_opt()
-        .and_then(|engine| engine.get_agent_template(&agent_id))
-        .and_then(|agent| agent.space_owner)
-    {
-        return Err(AppError::Refused {
-            kind: rushdino_common::error::RefusalKind::Conflict,
-            code: "space_owned",
-            message: format!(
-                "teammate `{agent_id}` is owned by space `{owner}` and cannot be edited"
-            ),
-        });
-    }
-
-    let agents_dir = config.data_dir.join("agents");
-
-    if is_agent_definition_file(&file_name, &agent_id) {
-        let updated = match state.engine_opt() {
-            Some(engine) => {
-                let existing = engine
-                    .get_agent_template(&agent_id)
-                    .ok_or_else(|| AppError::Validation(format!("unknown agent: {agent_id}")))?;
-                engine
-                    .persist_teammate(rushdino_agent::PersistTeammateInput {
-                        name: agent_id.clone(),
-                        display_name: existing.display_name,
-                        description: Some(existing.description),
-                        system_prompt: payload.content,
-                        ..Default::default()
-                    })
-                    .await?
-            }
-            None => {
-                let offline = offline_agent_manager(&state).await?;
-                let existing = offline
-                    .get(&agent_id)
-                    .ok_or_else(|| AppError::Validation(format!("unknown agent: {agent_id}")))?;
-                rushdino_agent::persist_teammate_async(
-                    &offline,
-                    rushdino_agent::PersistTeammateInput {
-                        name: agent_id.clone(),
-                        display_name: existing.display_name,
-                        description: Some(existing.description),
-                        system_prompt: payload.content,
-                        ..Default::default()
-                    },
-                )
-                .await?
-            }
-        };
-        return Ok(Json(AgentFileRecord {
-            name: file_name,
-            path: format!("db:bots/{agent_id}"),
-            size: format_bytes(updated.system_prompt.len() as u64),
-            updated_at: "Database".to_owned(),
-            missing: false,
-            content: updated.system_prompt,
-        }));
-    }
-
-    Ok(Json(write_workspace_file_record(
-        &agents_dir,
-        &agent_id,
-        &file_name,
-        &payload.content,
-    )?))
 }
 
 #[derive(Debug, serde::Deserialize)]

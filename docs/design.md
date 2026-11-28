@@ -179,7 +179,7 @@ The landing page may extend the app's style within these limits:
 
 ## 7. Voice and tone
 
-The product voice follows the agent's `SOUL.md`: helpful, not performative.
+The product voice matches Dino's default tone: helpful, not performative.
 
 - **Plain and direct.** Say what happened and what's next.
 - **Honest about risk.** Name the exact command, file or recipient before asking for approval.

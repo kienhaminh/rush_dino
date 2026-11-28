@@ -85,6 +85,7 @@ fn tool_replies(request: &Value) -> Vec<String> {
 async fn each_kind_offers_only_its_tools_and_refuses_the_rest() {
     let home = tempfile::tempdir().expect("home");
     let h = ToolHarness::start(home.path(), |_| {}).await;
+    std::fs::write(home.path().join("sample.txt"), "hello\n").expect("sample");
     let mut artifact = json!({});
 
     assert_eq!(BackgroundKind::ALL.len(), EXPECTED.len());
@@ -131,7 +132,7 @@ async fn each_kind_offers_only_its_tools_and_refuses_the_rest() {
         ("write", json!({"path": "outside.txt", "content": "x"})),
         (
             "edit",
-            json!({"path": "USER.md", "oldText": "a", "newText": "b"}),
+            json!({"path": "sample.txt", "oldText": "a", "newText": "b"}),
         ),
         ("web_search", json!({"query": "x"})),
     ];
@@ -139,7 +140,7 @@ async fn each_kind_offers_only_its_tools_and_refuses_the_rest() {
         .iter()
         .map(|(tool, args)| json!({"tool": tool, "args": args}))
         .collect();
-    calls.push(json!({"tool": "read", "args": {"path": "USER.md"}}));
+    calls.push(json!({"tool": "read", "args": {"path": "sample.txt"}}));
     let message = json!({"calls": calls}).to_string();
     let done = run_background(&h, "machine_review", &message).await;
     assert_eq!(done["state"], "completed", "{done}");

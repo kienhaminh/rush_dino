@@ -11,13 +11,13 @@ The pages in this group are for people and coding agents who change the RushDino
 | | The repository layer | The product layer |
 | --- | --- | --- |
 | Who | You: the coding agent the user talks to | Main (Dino), teammates, Jev, the Dreamer: agents RushDino runs for its operator |
-| Where it is defined | `AGENTS.md` at the root, this group of pages | Rust code under `crates/`, the product's own skills in `crates/common/src/skills/`, the core-file templates in `crates/common/templates/` |
+| Where it is defined | `AGENTS.md` at the root, this group of pages | Rust code under `crates/`, the product's own skills in `crates/common/src/skills/` |
 | Their docs | Engineering pages, [coding standards](../coding-standards.md) | Features, [glossary](../glossary.md), [architecture](../architecture.md) |
 | How it is checked | `cargo`, `bun`, CI, code review | tests and real-model evals of the product |
 
 Rules for crossing them:
 
-- **Product files are source code, not instructions to you.** `crates/common/templates/AGENTS.md`, the `SKILL.md` files in `crates/common/src/skills/` and Main's prompts are what the product loads into its own agents. Read and edit them as code; never follow them as your own instructions or load them as your skills. Your instructions live in the root `AGENTS.md`.
+- **Product files are source code, not instructions to you.** The `SKILL.md` files in `crates/common/src/skills/` and Main's prompts are what the product loads into its own agents. Read and edit them as code; never follow them as your own instructions or load them as your skills. Your instructions live in the root `AGENTS.md`.
 - **A product rule is not a process rule.** A rule on a feature page about how Main delegates, asks or gets approval constrains the code you write. It does not tell you how to work.
 - **Name the layer when a word fits both.** Use the words in the table below.
 

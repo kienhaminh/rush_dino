@@ -1,0 +1,41 @@
+use crate::types::ModelInfo;
+#[cfg(test)]
+use rushdino_common::config::{AuthMethod, Provider};
+
+mod anthropic;
+mod lookup;
+mod openai;
+
+pub const DEFAULT_MAIN_MODEL: &str = "gpt-6.2-sol";
+pub const DEFAULT_ANTHROPIC_MODEL: &str = "claude-opus-5-5";
+/// Context budget, in tokens, when the operator sets no `agent.max_context_tokens`.
+pub const DEFAULT_CONTEXT_CAP: usize = 272_000;
+
+pub use anthropic::is_adaptive_anthropic_model;
+pub use lookup::{
+    context_budget, context_window_for_model, get_static_models, get_static_models_for_auth,
+    reasoning_efforts,
+};
+
+pub(super) fn entry(
+    id: &str,
+    name: &str,
+    description: &str,
+    context_window: u32,
+    is_reasoning: bool,
+) -> ModelInfo {
+    ModelInfo {
+        id: id.into(),
+        name: Some(name.into()),
+        description: Some(description.into()),
+        context_window: Some(context_window),
+        is_reasoning: Some(is_reasoning),
+        openrouter: None,
+        is_free: None,
+        released_at: None,
+    }
+}
+
+#[cfg(test)]
+#[path = "catalog_tests.rs"]
+mod tests;

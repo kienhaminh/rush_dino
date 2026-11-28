@@ -5,22 +5,16 @@ use serde::{Deserialize, Serialize};
 use super::{AutoCompactionConfig, ProviderModelConfig, ProviderProfile};
 use crate::init;
 
-// ---------------------------------------------------------------------------
-// TLS / security configuration
-// ---------------------------------------------------------------------------
-
-/// TLS termination mode for the HTTP server.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum TlsMode {
-    /// No TLS — plain HTTP.  Use this when TLS is terminated upstream (Nginx/Caddy).
+    /// Plain HTTP; TLS terminated upstream.
     #[default]
     Proxy,
-    /// Native TLS — `axum-server` binds HTTPS directly using the cert/key paths below.
+    /// Direct HTTPS via `axum-server` using `tls_cert` and `tls_key`.
     Native,
 }
 
-/// Operator-selected permission policy for agent execution.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum PermissionPolicy {
@@ -34,7 +28,6 @@ fn sandbox_on() -> bool {
     true
 }
 
-/// Security-related settings for the HTTP server.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SecurityConfig {
     #[serde(default)]
@@ -43,14 +36,12 @@ pub struct SecurityConfig {
     /// without it, Build and Research turns included (docs/features/safety.md).
     #[serde(default = "sandbox_on")]
     pub sandbox: bool,
-    /// TLS mode: `"proxy"` (default) or `"native"`.
     pub tls_mode: TlsMode,
-    /// Path to the TLS certificate file (PEM).  Required when `tls_mode = "native"`.
+    /// Required when `tls_mode = "native"`.
     pub tls_cert: Option<PathBuf>,
-    /// Path to the TLS private key file (PEM).  Required when `tls_mode = "native"`.
+    /// Required when `tls_mode = "native"`.
     pub tls_key: Option<PathBuf>,
-    /// Allowed CORS origins.  If empty, falls back to `localhost`-only defaults.
-    /// Example: `["http://localhost:3000", "https://yourdomain.com"]`
+    /// Empty falls back to localhost-only CORS defaults.
     pub allowed_origins: Vec<String>,
     /// SSRF: hosts explicitly allowed even if their IPs are in private ranges.
     pub allowed_external_hosts: Vec<String>,
@@ -127,14 +118,10 @@ impl Default for AgentSection {
     }
 }
 
-/// Configuration for a single external MCP server (HTTP/SSE transport).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct McpServerConfig {
-    /// Display name for this server (e.g. "filesystem").
     pub name: String,
-    /// SSE endpoint URL (e.g. "http://localhost:3100/sse").
     pub url: String,
-    /// Optional Authorization header value (e.g. "Bearer sk-...").
     pub auth_header: Option<String>,
 }
 
@@ -398,15 +385,6 @@ fn deserialize_hour<'de, D: serde::Deserializer<'de>>(
     Ok(hour)
 }
 
-/// Bootstrap file injection limits for the system prompt.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
-pub struct BootstrapConfig {
-    /// Max characters per bootstrap file (default: 20 000).
-    pub max_chars_per_file: Option<usize>,
-    /// Max total characters for all bootstrap files combined (default: 150 000).
-    pub max_total_chars: Option<usize>,
-}
-
 /// Main chat's saved picker choice: the only model a profile runs when a run names none.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -457,8 +435,6 @@ pub struct AppConfig {
     pub openai: ProviderModelConfig,
     pub anthropic: ProviderModelConfig,
     pub security: SecurityConfig,
-    #[serde(default)]
-    pub bootstrap: BootstrapConfig,
     #[serde(default)]
     pub agent: AgentSection,
     /// External MCP servers connected via HTTP/SSE.
@@ -522,7 +498,6 @@ impl Default for AppConfig {
                 model: "claude-opus-5-5".to_owned(),
             },
             security: SecurityConfig::default(),
-            bootstrap: BootstrapConfig::default(),
             agent: AgentSection::default(),
             mcp_servers: Vec::new(),
             local_clis: LocalClisConfig::default(),
