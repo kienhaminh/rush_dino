@@ -1,0 +1,447 @@
+//! Background processes (ADR 0060): long-running shell commands, such as dev servers, watchers
+//! and long test runs, that an agent starts and keeps working past. The server holds them, so
+//! they outlive the `bash` call that started them; the caller reads their output, waits for a
+//! line, and stops them. Admission (risk check, fence, workspace) is
+//! `AgentEngine::start_background_process`; this registry runs, observes and stops them.
+
+mod helpers;
+mod supervisor;
+mod types;
+
+use std::{
+    path::{Path, PathBuf},
+    process::Stdio,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use chrono::Utc;
+use rushdino_common::{AppError, Result};
+use tokio::{
+    process::Command,
+    sync::{mpsc, watch},
+    time::Instant,
+};
+
+pub use crate::background_process_output::{Line, Page, Stream};
+#[cfg(test)]
+use crate::background_process_output::LINE_MAX_BYTES;
+use crate::{
+    background_process_output::{Output, Selection},
+    caller::Caller,
+};
+
+pub use helpers::{backgrounding_hint, command_from_words};
+pub use types::{
+    reason, Launch, LogPage, LogQuery, Owner, ProcessView, State, WaitOutcome, WaitQuery,
+    WaitResult,
+};
+use types::{Entry, Record, Status};
+
+/// How long a process runs when its start names no lifetime.
+pub const DEFAULT_LIFETIME: Duration = Duration::from_secs(4 * 3600);
+/// The longest lifetime a start may name.
+pub const MAX_LIFETIME: Duration = Duration::from_secs(24 * 3600);
+/// How long a stop waits after SIGTERM before it kills the process group.
+pub const STOP_GRACE: Duration = Duration::from_secs(5);
+/// Processes running at once, across every caller.
+pub const MAX_RUNNING: usize = 32;
+/// The longest a wait or a followed read blocks.
+pub const MAX_WAIT: Duration = Duration::from_secs(3600);
+/// Ended processes kept for reading, newest first.
+pub(super) const ENDED_KEPT: usize = 50;
+/// A partial line with no newline after this long is kept as a line.
+pub(super) const PARTIAL_FLUSH: Duration = Duration::from_millis(200);
+/// Lines a read with neither `tail` nor `since` returns.
+const DEFAULT_TAIL: usize = 100;
+/// Lines a failed wait returns, to show why.
+const WAIT_TAIL: usize = 20;
+/// The running processes' groups, so a server that crashed has its leftovers stopped on restart.
+pub(super) const RECORDS: &str = "running.json";
+/// Set in every background process's environment to its ID.
+pub const MARKER_ENV: &str = "RUSHDINO_BACKGROUND_PROCESS";
+
+/// The server's background processes, in memory: they die with the server, which stops them at
+/// shutdown and stops a crashed server's leftovers when it starts again.
+pub struct BackgroundProcesses {
+    root: PathBuf,
+    entries: Mutex<Vec<Arc<Entry>>>,
+}
+
+impl BackgroundProcesses {
+    /// A registry keeping its records under `root`; stops the process groups a previous server
+    /// left running there.
+    pub fn new(root: PathBuf) -> Arc<Self> {
+        supervisor::reap(&root);
+        Arc::new(Self {
+            root,
+            entries: Mutex::new(Vec::new()),
+        })
+    }
+
+    fn entries(&self) -> std::sync::MutexGuard<'_, Vec<Arc<Entry>>> {
+        self.entries.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Starts `launch` in its own process group, with stdout and stderr kept as numbered lines.
+    pub fn start(self: &Arc<Self>, launch: Launch) -> Result<ProcessView> {
+        if launch.command.trim().is_empty() {
+            return Err(AppError::Validation("command is required".into()));
+        }
+        if let Some(name) = &launch.name {
+            helpers::validate_name(name)?;
+        }
+        let lifetime = launch.lifetime.unwrap_or(DEFAULT_LIFETIME);
+        if lifetime.is_zero() || lifetime > MAX_LIFETIME {
+            return Err(AppError::Validation(format!(
+                "max lifetime must be 1 to {} seconds",
+                MAX_LIFETIME.as_secs()
+            )));
+        }
+        let owner = launch.owner.as_ref().map(Owner::of);
+        {
+            let entries = self.entries();
+            let running: Vec<&Arc<Entry>> = entries.iter().filter(|e| e.running()).collect();
+            if running.len() >= MAX_RUNNING {
+                return Err(AppError::Conflict(format!(
+                    "{MAX_RUNNING} background processes are already running; stop one first"
+                )));
+            }
+            if let Some(name) = &launch.name {
+                let same = |e: &&&Arc<Entry>| {
+                    e.name.as_ref() == Some(name)
+                        && e.owner.as_ref().map(|o| &o.actor) == owner.as_ref().map(|o| &o.actor)
+                };
+                if let Some(existing) = running.iter().find(same) {
+                    return Err(AppError::Conflict(format!(
+                        "background process {name} is already running as {}; stop it or pick another name",
+                        existing.id
+                    )));
+                }
+            }
+        }
+
+        let id = format!("proc_{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
+        let mut command = match &launch.fence {
+            Some(fence) => crate::seatbelt::fenced_command(Path::new("/bin/sh"), fence),
+            None => Command::new("/bin/sh"),
+        };
+        command
+            .env_remove(rushdino_common::config::API_SECRET_ENV)
+            .args(["-c", &launch.command])
+            .current_dir(&launch.cwd)
+            .env("PATH", crate::seatbelt::shell_path())
+            .envs(launch.env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+            .env(MARKER_ENV, &id)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(false);
+        #[cfg(unix)]
+        command.process_group(0);
+        let mut child = command.spawn().map_err(|error| {
+            AppError::Agent(format!("could not start the background process: {error}"))
+        })?;
+        let started_at = Utc::now();
+        let (changed, _) = watch::channel(0);
+        let (stop, stops) = mpsc::channel(1);
+        let entry = Arc::new(Entry {
+            id,
+            name: launch.name,
+            command: launch.command,
+            cwd: launch.cwd,
+            fenced: launch.fence.is_some(),
+            owner,
+            started_at,
+            expires_at: started_at
+                + chrono::Duration::from_std(lifetime).unwrap_or(chrono::Duration::MAX),
+            pid: child.id(),
+            output: Mutex::new(Output::default()),
+            status: Mutex::new(Status {
+                state: State::Running,
+                exit_code: None,
+                signal: None,
+                stop_reason: None,
+                ended_at: None,
+            }),
+            changed,
+            stop,
+        });
+        let readers = [
+            child
+                .stdout
+                .take()
+                .map(|out| tokio::spawn(supervisor::read_stream(entry.clone(), Stream::Stdout, out))),
+            child
+                .stderr
+                .take()
+                .map(|err| tokio::spawn(supervisor::read_stream(entry.clone(), Stream::Stderr, err))),
+        ];
+        {
+            let mut entries = self.entries();
+            entries.push(entry.clone());
+            supervisor::prune_ended(&mut entries);
+        }
+        self.write_records();
+        tokio::spawn(supervisor::supervise(
+            Arc::downgrade(self),
+            entry.clone(),
+            child,
+            stops,
+            Instant::now() + lifetime,
+            readers,
+        ));
+        Ok(entry.view())
+    }
+
+    /// The processes `caller` sees, newest first.
+    pub fn list(&self, caller: Option<&Caller>) -> Vec<ProcessView> {
+        self.list_where(|owner| helpers::visible(caller, owner))
+    }
+
+    /// The processes started for this mission, newest first.
+    pub fn list_mission(&self, mission: &str) -> Vec<ProcessView> {
+        self.list_where(|owner| helpers::belongs_to_mission(owner, mission))
+    }
+
+    fn list_where(&self, matches: impl Fn(Option<&Owner>) -> bool) -> Vec<ProcessView> {
+        let entries = self.entries();
+        entries
+            .iter()
+            .rev()
+            .filter(|entry| matches(entry.owner.as_ref()))
+            .map(|entry| entry.view())
+            .collect()
+    }
+
+    pub fn get(&self, caller: Option<&Caller>, key: &str) -> Result<ProcessView> {
+        Ok(self.find(caller, key)?.view())
+    }
+
+    /// The process `key` names (its ID, or its name, a running one first) that `caller` sees.
+    fn find(&self, caller: Option<&Caller>, key: &str) -> Result<Arc<Entry>> {
+        let entries = self.entries();
+        let seen: Vec<&Arc<Entry>> = entries
+            .iter()
+            .filter(|entry| helpers::visible(caller, entry.owner.as_ref()))
+            .collect();
+        seen.iter()
+            .find(|entry| entry.id == key)
+            .or_else(|| {
+                let named = seen
+                    .iter()
+                    .rev()
+                    .filter(|entry| entry.name.as_deref() == Some(key));
+                named
+                    .clone()
+                    .find(|entry| entry.running())
+                    .or_else(|| named.clone().next())
+            })
+            .map(|entry| Arc::clone(entry))
+            .ok_or_else(|| AppError::NotFound(format!("no background process {key}")))
+    }
+
+    /// Output lines of `key`: the last `tail`, or from `since`, filtered by `grep` and `stream`;
+    /// the last 100 when neither is given. With `follow_for_secs`, waits that long for more output
+    /// first (or until the process ends), from where the output stood at the call.
+    pub async fn logs(
+        &self,
+        caller: Option<&Caller>,
+        key: &str,
+        query: LogQuery,
+    ) -> Result<LogPage> {
+        let entry = self.find(caller, key)?;
+        let grep = query.grep.as_deref().map(helpers::compile).transpose()?;
+        let mut since = query.since;
+        if let Some(secs) = query.follow_for_secs {
+            let wait = Duration::from_secs(secs).min(MAX_WAIT);
+            if since.is_none() && query.tail.is_none() {
+                since = Some(entry.output().next_seq());
+            }
+            let mut changes = entry.changed.subscribe();
+            let deadline = Instant::now() + wait;
+            while entry.running() {
+                if tokio::time::timeout_at(deadline, changes.changed())
+                    .await
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        }
+        let tail = match (query.tail, since) {
+            (None, None) => Some(DEFAULT_TAIL),
+            (tail, _) => tail,
+        };
+        let page = entry.output().select(&Selection {
+            tail,
+            since,
+            grep: grep.as_ref(),
+            stream: query.stream,
+        });
+        Ok(LogPage {
+            process: entry.view(),
+            page,
+        })
+    }
+
+    /// Waits until an output line matches `for_output`, or, without it, until the process ends;
+    /// gives up when the process ends without a match or the timeout passes.
+    pub async fn wait(
+        &self,
+        caller: Option<&Caller>,
+        key: &str,
+        query: WaitQuery,
+    ) -> Result<WaitOutcome> {
+        let entry = self.find(caller, key)?;
+        let pattern = query
+            .for_output
+            .as_deref()
+            .map(helpers::compile)
+            .transpose()?;
+        let timeout = Duration::from_secs(query.timeout_secs.unwrap_or(60));
+        if timeout.is_zero() || timeout > MAX_WAIT {
+            return Err(AppError::Validation(format!(
+                "timeout must be 1 to {} seconds",
+                MAX_WAIT.as_secs()
+            )));
+        }
+        let since = query.since.unwrap_or(0);
+        let deadline = Instant::now() + timeout;
+        let mut changes = entry.changed.subscribe();
+        let outcome = loop {
+            changes.borrow_and_update();
+            if let Some(pattern) = &pattern {
+                if let Some(line) = entry.output().find(since, pattern) {
+                    break (WaitResult::Matched, Some(line));
+                }
+            }
+            if !entry.running() {
+                break (WaitResult::Exited, None);
+            }
+            if tokio::time::timeout_at(deadline, changes.changed())
+                .await
+                .is_err()
+            {
+                break (WaitResult::TimedOut, None);
+            }
+        };
+        let tail = match outcome.0 {
+            WaitResult::Matched => Vec::new(),
+            _ => {
+                entry
+                    .output()
+                    .select(&Selection {
+                        tail: Some(WAIT_TAIL),
+                        ..Selection::default()
+                    })
+                    .lines
+            }
+        };
+        Ok(WaitOutcome {
+            outcome: outcome.0,
+            line: outcome.1,
+            process: entry.view(),
+            tail,
+        })
+    }
+
+    /// Stops `key`: SIGTERM to its process group, SIGKILL after the grace period.
+    pub async fn stop(&self, caller: Option<&Caller>, key: &str) -> Result<ProcessView> {
+        let entry = self.find(caller, key)?;
+        supervisor::stop_entry(&entry, reason::STOPPED).await;
+        Ok(entry.view())
+    }
+
+    /// Stops every running process; returns how many it stopped.
+    pub async fn stop_all(&self, why: &'static str) -> usize {
+        self.stop_where(why, |_| true).await
+    }
+
+    /// Stops the processes started from `conversation` or a run working for it.
+    pub async fn stop_conversation(&self, conversation: &str, why: &'static str) -> usize {
+        self.stop_where(why, |owner| {
+            owner.is_some_and(|owner| {
+                owner.conversation.as_deref() == Some(conversation)
+                    || owner.root_conversation.as_deref() == Some(conversation)
+            })
+        })
+        .await
+    }
+
+    /// Stops the processes started for `mission`, when its Build Session or project is removed.
+    pub async fn stop_mission(&self, mission: &str) -> usize {
+        self.stop_where(reason::MISSION_RETIRED, |owner| {
+            helpers::belongs_to_mission(owner, mission)
+        })
+        .await
+    }
+
+    /// Stops the processes started by `run`.
+    pub async fn stop_run(&self, run: &str, why: &'static str) -> usize {
+        self.stop_where(why, |owner| {
+            owner.is_some_and(|owner| owner.caller_run.as_deref() == Some(run))
+        })
+        .await
+    }
+
+    pub async fn shutdown(&self) {
+        let stopped = self.stop_all(reason::SHUTDOWN).await;
+        if stopped > 0 {
+            tracing::info!(stopped, "stopped background processes at shutdown");
+        }
+    }
+
+    async fn stop_where(
+        &self,
+        why: &'static str,
+        matches: impl Fn(Option<&Owner>) -> bool,
+    ) -> usize {
+        let targets: Vec<Arc<Entry>> = self
+            .entries()
+            .iter()
+            .filter(|entry| entry.running() && matches(entry.owner.as_ref()))
+            .cloned()
+            .collect();
+        futures::future::join_all(
+            targets
+                .iter()
+                .map(|entry| supervisor::stop_entry(entry, why)),
+        )
+        .await;
+        targets.len()
+    }
+
+    pub(super) fn write_records(&self) {
+        let records: Vec<Record> = self
+            .entries()
+            .iter()
+            .filter(|entry| entry.running())
+            .filter_map(|entry| {
+                Some(Record {
+                    id: entry.id.clone(),
+                    pgid: entry.pgid()?,
+                    started: entry.started_at.timestamp(),
+                })
+            })
+            .collect();
+        let path = self.root.join(RECORDS);
+        let written = if records.is_empty() {
+            match std::fs::remove_file(&path) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+                _ => Ok(()),
+            }
+        } else {
+            std::fs::create_dir_all(&self.root).and_then(|()| {
+                std::fs::write(&path, serde_json::to_vec(&records).unwrap_or_default())
+            })
+        };
+        if let Err(error) = written {
+            tracing::warn!(%error, "could not record running background processes");
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "background_processes_tests.rs"]
+mod tests;
