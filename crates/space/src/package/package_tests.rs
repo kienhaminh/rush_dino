@@ -341,12 +341,12 @@ async fn syncs_and_upgrades_existing_build_space_package() {
     .unwrap();
     fs::write(
         build_dir.join("migrations/001_build_tables.sql"),
-        include_str!("../../../spaces/build/migrations/001_build_tables.sql"),
+        include_str!("../../../../spaces/build/migrations/001_build_tables.sql"),
     )
     .unwrap();
     fs::write(
         build_dir.join("migrations/002_build_projects.sql"),
-        include_str!("../../../spaces/build/migrations/002_build_projects.sql"),
+        include_str!("../../../../spaces/build/migrations/002_build_projects.sql"),
     )
     .unwrap();
     fs::write(
