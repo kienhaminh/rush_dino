@@ -133,7 +133,7 @@ async fn callback(State(state): State<AppState>, RawQuery(query): RawQuery) -> i
             "This sign-in link has expired. Return to RushDino and start again.",
         );
     };
-    match crate::routes::providers::finish_oauth_sign_in(&state, &session_id, &query).await {
+    match crate::provider_profiles::finish_oauth_sign_in(&state, &session_id, &query).await {
         Ok(()) => page(
             StatusCode::OK,
             "Signed in to RushDino. You can close this tab.",

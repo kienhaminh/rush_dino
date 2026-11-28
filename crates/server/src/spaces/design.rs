@@ -3,13 +3,16 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde::Serialize;
 use serde_json::{json, Value};
 use sqlx::Row;
+use uuid::Uuid;
 
-use rushdino_common::{AppError, Result};
+use rushdino_agent::conversation::ConversationManager;
+use rushdino_common::{models::LOCAL_CONVERSATION_OWNER_ID, AppError, Result};
 
 /// Frames directly in the design file's folder form this first page.
 pub const ROOT_PAGE: &str = "Frames";
@@ -197,7 +200,7 @@ pub async fn list_files_rows(pool: &sqlx::SqlitePool) -> Result<Vec<DesignFile>>
 
 pub async fn get_file_detail(pool: &sqlx::SqlitePool, data_dir: &Path, id: &str) -> Result<Value> {
     let file = load_file(pool, id).await?;
-    let (pages, error) = match crate::build_project_source::validate_folder(
+    let (pages, error) = match crate::spaces::build::project_source::validate_folder(
         &file.path,
         data_dir,
         dirs::home_dir().as_deref(),
@@ -219,7 +222,7 @@ pub async fn get_frame_detail(
     frame_path: &str,
 ) -> Result<Value> {
     let file = load_file(pool, id).await?;
-    let folder = crate::build_project_source::validate_folder(
+    let folder = crate::spaces::build::project_source::validate_folder(
         &file.path,
         data_dir,
         dirs::home_dir().as_deref(),
@@ -284,6 +287,87 @@ fn read_frame_text(folder: &Path, full: &Path, relative: &str) -> Result<String>
     String::from_utf8(bytes).map_err(|err| unreadable(&err))
 }
 
+pub(crate) async fn register_file_row(
+    pool: &Arc<sqlx::SqlitePool>,
+    name: &str,
+    given_name: Option<&str>,
+    path: &str,
+) -> Result<DesignFile> {
+    let existing: Option<String> = sqlx::query_scalar("SELECT id FROM design_files WHERE path = ?1")
+        .bind(path)
+        .fetch_optional(pool.as_ref())
+        .await?;
+    if let Some(id) = existing {
+        // Registering a folder again renames it only when a name is given.
+        sqlx::query(
+            "UPDATE design_files SET name = COALESCE(?1, name), updated_at = ?2 WHERE id = ?3",
+        )
+        .bind(given_name)
+        .bind(now_iso())
+        .bind(&id)
+        .execute(pool.as_ref())
+        .await?;
+        return load_file(pool.as_ref(), &id).await;
+    }
+    let id = Uuid::new_v4().to_string();
+    let conversation = ConversationManager::new(pool.clone())
+        .create_owned_conversation(
+            LOCAL_CONVERSATION_OWNER_ID,
+            "session",
+            &format!("Design: {name}"),
+        )
+        .await?;
+    sqlx::query(
+        "INSERT INTO design_files (id, name, path, conversation_id, mission_id, created_at, updated_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",
+    )
+    .bind(&id)
+    .bind(name)
+    .bind(path)
+    .bind(&conversation.id)
+    .bind(format!("design-{id}"))
+    .bind(now_iso())
+    .execute(pool.as_ref())
+    .await?;
+    load_file(pool.as_ref(), &id).await
+}
+
+pub(crate) async fn update_file_row(
+    pool: &sqlx::SqlitePool,
+    id: &str,
+    name: &str,
+) -> Result<DesignFile> {
+    let result = sqlx::query("UPDATE design_files SET name = ?1, updated_at = ?2 WHERE id = ?3")
+        .bind(name)
+        .bind(now_iso())
+        .bind(id)
+        .execute(pool)
+        .await?;
+    if result.rows_affected() == 0 {
+        return Err(AppError::NotFound(format!("unknown design file: {id}")));
+    }
+    load_file(pool, id).await
+}
+
+pub(crate) async fn delete_file_row(pool: &sqlx::SqlitePool, id: &str) -> Result<()> {
+    let file = load_file(pool, id).await?;
+    rushdino_agent::mission_folders::retire(pool, &file.mission_id).await?;
+    sqlx::query("DELETE FROM design_files WHERE id = ?1")
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+pub(crate) async fn touch_file(pool: &sqlx::SqlitePool, id: &str) -> Result<()> {
+    sqlx::query("UPDATE design_files SET updated_at = ?1 WHERE id = ?2")
+        .bind(now_iso())
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
 #[cfg(test)]
-#[path = "design_space_domain_tests.rs"]
+#[path = "design_tests.rs"]
 mod tests;

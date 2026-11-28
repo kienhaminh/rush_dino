@@ -528,10 +528,10 @@ api_routes! {
         GET routes::version::check_version => "Check for a newer release",
     }
     "/api/version/prepare" {
-        POST crate::update_maintenance::prepare_handler => "Prepare an idle server for an update",
+        POST routes::version::prepare_handler => "Prepare an idle server for an update",
     }
     "/api/version/cancel" {
-        POST crate::update_maintenance::cancel_handler => "Release update maintenance",
+        POST routes::version::cancel_handler => "Release update maintenance",
     }
     "/api/version/upgrade" {
         POST routes::version::trigger_upgrade => "Upgrade to the newest release",

@@ -5,7 +5,7 @@ use serde::Serialize;
 use rushdino_agent::{AgentEngine, AgentTemplate};
 use rushdino_common::Result;
 
-use super::{agent_view::parse_configured_ids, skills::is_built_in_skill_name};
+use crate::agent_workspace_service::{is_built_in_skill_name, parse_configured_ids};
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]

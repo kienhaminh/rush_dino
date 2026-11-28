@@ -79,7 +79,7 @@ pub async fn patch_config(
         .map_err(|e| AppError::Validation(format!("invalid config: {e}")))?;
     let credentials = CredentialsConfig::load_from_path(&state.credentials_path)?;
     if changes_chat_choice {
-        let profiles = super::providers::available_profiles(&updated, &credentials);
+        let profiles = crate::provider_profiles::available_profiles(&updated, &credentials);
         if let Some(choice) = updated.chat_model_choice.as_mut() {
             if !profiles
                 .iter()

@@ -10,7 +10,7 @@ use rushdino_agent::{tool_registry::Tool, tools::bash::current_tool_execution_co
 use rushdino_common::{AppError, Result};
 
 use super::{opt_str, required_str, to_pretty_json};
-use crate::office_pages::{self, NewPage, PagePatch, Section, Writer};
+use crate::spaces::office::{self as office_pages, NewPage, PagePatch, Section, Writer};
 
 pub struct OfficeSpaceTool {
     pool: Arc<SqlitePool>,

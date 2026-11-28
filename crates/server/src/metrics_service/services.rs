@@ -4,7 +4,7 @@ use rushdino_common::Result;
 use serde::Serialize;
 use sqlx::{Row, SqlitePool};
 
-use super::metrics::{MetricsBucket, MetricsTotals};
+use super::{MetricsBucket, MetricsTotals};
 
 #[derive(Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]

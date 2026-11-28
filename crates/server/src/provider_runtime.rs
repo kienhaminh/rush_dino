@@ -318,7 +318,7 @@ pub async fn resolve_selected_provider(
         return resolve_profile_provider(config, credentials, credentials_path, profile_id).await;
     };
     let (profile, mut catalog) =
-        crate::routes::providers::load_profile_catalog(config, profile_id)?;
+        crate::provider_profiles::load_profile_catalog(config, profile_id)?;
     let listed = |catalog: &[rushdino_providers::types::ModelInfo]| {
         catalog.iter().any(|entry| entry.id == model)
     };

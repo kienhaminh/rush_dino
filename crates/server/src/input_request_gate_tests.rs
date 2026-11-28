@@ -612,3 +612,148 @@ async fn legacy_durable_shell_approval_recovers_full_action_and_fails_closed_wit
         .unwrap()
         .is_some());
 }
+
+
+fn sample_spec() -> InputRequestSpec {
+    InputRequestSpec {
+        version: 1,
+        columns: 1,
+        kind: InputRequestKind::Question,
+        title: "Project details".to_owned(),
+        description: Some("Tell me about the target".to_owned()),
+        submit_label: None,
+        cancel_label: None,
+        fields: vec![InputFieldSpec {
+            name: "project_name".to_owned(),
+            label: "Project name".to_owned(),
+            description: Some("Used in the final summary".to_owned()),
+            field_type: InputFieldType::Select,
+            required: true,
+            placeholder: None,
+            default_value: None,
+            min: None,
+            max: None,
+            min_length: None,
+            max_length: None,
+            options: vec![
+                InputFieldOption {
+                    label: "RushDino".to_owned(),
+                    value: "rushdino".to_owned(),
+                },
+                InputFieldOption {
+                    label: "Gateway".to_owned(),
+                    value: "gateway".to_owned(),
+                },
+            ],
+            section: None,
+            visible_when: None,
+        }],
+        sections: Vec::new(),
+    }
+}
+
+#[tokio::test]
+async fn request_is_delivered_and_resolves_with_submitted_values() {
+    let gate = InputRequestGate::with_timeout(Duration::from_secs(1));
+    let mut rx = gate.register_session("session-1").await;
+
+    let gate_clone = gate.clone();
+    let waiter = tokio::spawn(async move {
+        gate_clone
+            .request_input(
+                "session-1",
+                "conv-1",
+                Some("run-1"),
+                InputRequestPayload {
+                    spec: sample_spec(),
+                    approval: None,
+                },
+            )
+            .await
+    });
+
+    let request = rx.recv().await.expect("request should be emitted");
+    assert_eq!(request.session_id, "session-1");
+    assert_eq!(request.conversation_id, "conv-1");
+    assert_eq!(request.run_id.as_deref(), Some("run-1"));
+    assert_eq!(request.payload.spec.fields.len(), 1);
+
+    let resolution = InputRequestResult::submitted(json!({
+        "project_name": "rushdino"
+    }));
+    let resolved = gate
+        .resolve(&request.request_id, resolution.clone())
+        .await
+        .expect("request should resolve");
+    assert_eq!(resolved.request_id, request.request_id);
+
+    let result = waiter
+        .await
+        .expect("waiter should complete")
+        .expect("request should succeed");
+    assert_eq!(result, resolution);
+}
+
+#[tokio::test]
+async fn request_survives_session_unregister_for_reload_recovery() {
+    let gate = InputRequestGate::with_timeout(Duration::from_secs(1));
+    let mut rx = gate.register_session("session-1").await;
+
+    let gate_clone = gate.clone();
+    let waiter = tokio::spawn(async move {
+        gate_clone
+            .request_input(
+                "session-1",
+                "conv-1",
+                Some("run-1"),
+                InputRequestPayload {
+                    spec: sample_spec(),
+                    approval: None,
+                },
+            )
+            .await
+    });
+
+    let request = rx.recv().await.expect("request should be emitted");
+    gate.unregister_session("session-1").await;
+
+    assert!(gate.has_pending(&request.request_id).await);
+
+    let result = InputRequestResult::cancelled();
+    gate.resolve(&request.request_id, result.clone())
+        .await
+        .expect("reload recovery should still resolve");
+
+    let waited = waiter
+        .await
+        .expect("waiter should complete")
+        .expect("request should succeed");
+    assert_eq!(waited, result);
+}
+
+#[tokio::test]
+async fn request_times_out_when_unanswered() {
+    let gate = InputRequestGate::with_timeout(Duration::from_millis(50));
+    let before = gate.live_revision();
+
+    let result = gate
+        .request_input(
+            "session-1",
+            "conv-1",
+            Some("run-1"),
+            InputRequestPayload {
+                spec: sample_spec(),
+                approval: None,
+            },
+        )
+        .await;
+
+    assert!(result.is_err());
+    let (after, pending) = gate.live_snapshot_for_conversation("conv-1");
+    assert!(pending.is_empty());
+    assert_eq!(
+        after,
+        before + 2,
+        "publication and timeout cleanup both advance the cursor"
+    );
+}

@@ -2,7 +2,7 @@ use rushdino_common::Result;
 use serde::Serialize;
 use sqlx::{Row, SqlitePool};
 
-use super::metrics::LabelCount;
+use super::LabelCount;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]

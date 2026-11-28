@@ -7,8 +7,8 @@ use serde::Serialize;
 
 use crate::{
     local_cli::{LocalCliCapability, LocalCliProbe},
+    provider_profiles::available_profiles,
     provider_runtime::provider_kind_label,
-    routes::providers::available_profiles,
 };
 
 #[derive(Debug, Serialize)]

@@ -10,7 +10,7 @@ use rushdino_agent::{tool_registry::Tool, AgentRuntime};
 use rushdino_common::{AppError, Result};
 
 use super::{opt_str, required_str, to_pretty_json};
-use crate::build_space_domain::{
+use crate::spaces::build::{
     get_session_detail, list_sessions_rows, load_repos_with_meta, measure_repo_disk,
     measure_session_disk, update_session_row, UpdateSessionRequest,
 };

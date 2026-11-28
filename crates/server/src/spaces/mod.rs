@@ -1,6 +1,11 @@
 //! The server's owner of the listed Spaces: applies the `[spaces]` switch and offers the
 //! query functions, teammates, skills and screens of every Space that is on.
 
+pub mod build;
+pub mod design;
+pub mod office;
+pub mod research;
+
 use std::{
     collections::{BTreeMap, HashSet},
     path::{Path, PathBuf},

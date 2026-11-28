@@ -6,7 +6,9 @@ use serde::{Deserialize, Serialize};
 use rushdino_agent::{AssignWorkInput, AssignmentRecord, PersistTeammateInput};
 use rushdino_common::{AppError, Result};
 
-use crate::routes::agent_view::{agent_to_list_item, agent_workspace, AgentListItem};
+use crate::agent_workspace_service::{
+    agent_to_list_item, agent_workspace, offline_agent_manager, AgentListItem,
+};
 use crate::state::AppState;
 
 #[derive(Debug, Deserialize)]
@@ -115,7 +117,7 @@ pub async fn persist_agent(
     let template = match engine.as_ref() {
         Some(engine) => engine.persist_teammate(input).await?,
         None => {
-            let offline = super::agents::offline_agent_manager(&state).await?;
+            let offline = offline_agent_manager(&state).await?;
             rushdino_agent::persist_teammate_async(&offline, input).await?
         }
     };

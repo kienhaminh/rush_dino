@@ -448,5 +448,5 @@ fn ensure_excluded(common_dir: &Path) -> Result<()> {
 }
 
 #[cfg(test)]
-#[path = "build_worktrees_tests.rs"]
+#[path = "worktrees_tests.rs"]
 mod tests;

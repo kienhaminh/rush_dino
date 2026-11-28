@@ -10,7 +10,7 @@ use rushdino_agent::tool_registry::Tool;
 use rushdino_common::{AppError, Result};
 
 use super::{required_str, to_pretty_json};
-use crate::design_space_domain::{get_file_detail, get_frame_detail, list_files_rows};
+use crate::spaces::design::{get_file_detail, get_frame_detail, list_files_rows};
 
 pub struct DesignSpaceTool {
     pool: Arc<SqlitePool>,

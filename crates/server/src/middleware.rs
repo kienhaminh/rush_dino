@@ -16,7 +16,7 @@ use tower_http::cors::CorsLayer;
 use rushdino_common::commands::{CommandError, CommandResult, ErrorCode};
 use rushdino_common::AppConfig;
 
-use crate::routes::providers::{MODEL_SOURCE_HEADER, REMOTE_VERIFIED_HEADER};
+use crate::provider_profiles::{MODEL_SOURCE_HEADER, REMOTE_VERIFIED_HEADER};
 use crate::state::AppState;
 
 // ---------------------------------------------------------------------------

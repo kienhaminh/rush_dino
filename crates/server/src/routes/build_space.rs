@@ -1,8 +1,7 @@
 //! Routes for the Space Build (`builtin:build`) project folders and Main-led sessions.
-//! Shared domain queries and types live in `crate::build_space_domain`.
+//! Shared domain queries and types live in `crate::spaces::build`.
 
 use std::path::Path;
-use std::process::Command;
 
 use axum::{
     extract::{Path as AxumPath, Query, State},
@@ -22,11 +21,14 @@ use rushdino_common::{
     Result,
 };
 
-use super::agents::offline_agent_manager;
-use crate::build_space_domain::{
-    get_session_detail, list_sessions_rows, load_repo_by_id, load_repos_with_meta,
-    load_session_by_id, measure_repo_disk, measure_session_disk, now_iso, session_worktree_in,
-    update_session_row, BuildRepo, BuildSession, BuildSessionStatus, UpdateSessionRequest,
+use crate::agent_workspace_service::offline_agent_manager;
+use crate::spaces::build::{
+    advance_session_status_row, delete_repo_row, delete_session_row, detect_default_branch,
+    find_repo_id_by_path, get_session_detail, git_status, insert_session_row, list_sessions_rows,
+    load_repo_by_id, load_repos_with_meta, load_session_by_id, measure_repo_disk,
+    measure_session_disk, project_files, project_source, register_repo_row, session_mission_id,
+    session_worktree_in, set_pin_row, touch_session_row, update_repo_row, update_session_row,
+    worktrees, BuildRepo, BuildSession, BuildSessionStatus, UpdateSessionRequest,
 };
 use crate::state::AppState;
 
@@ -110,14 +112,14 @@ fn require_build_enabled(state: &AppState) -> Result<()> {
 pub async fn browse_folders(
     State(state): State<AppState>,
     Query(query): Query<BrowseFoldersQuery>,
-) -> Result<Json<crate::build_project_source::FolderBrowseResult>> {
+) -> Result<Json<project_source::FolderBrowseResult>> {
     require_build_enabled(&state)?;
     let runtime_home = state.config().data_dir.clone();
     let user_home = dirs::home_dir();
     let path = query.path;
     let show_hidden = query.show_hidden.unwrap_or(false);
     let result = tokio::task::spawn_blocking(move || {
-        crate::build_project_source::browse_folders(
+        project_source::browse_folders(
             path.as_deref(),
             &runtime_home,
             user_home.as_deref(),
@@ -152,28 +154,6 @@ fn slugify(raw: &str) -> String {
     }
 }
 
-/// `git -C <repo>` with the repository's own hooks, fsmonitor and lazy fetches turned off. A
-/// project folder is writable to its session's turns, so its `.git/hooks` or `.git/config` may
-/// hold code a bot planted; the server runs these commands outside the fence and must not run it.
-fn git(repo: &Path) -> Command {
-    crate::build_worktrees::git(repo)
-}
-
-fn git_stdout(repo: &Path, args: &[&str]) -> Option<String> {
-    let output = git(repo).args(args).output().ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let text = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-    (!text.is_empty()).then_some(text)
-}
-
-fn detect_default_branch(repo: &Path) -> String {
-    git_stdout(repo, &["rev-parse", "--abbrev-ref", "HEAD"])
-        .filter(|b| b != "HEAD")
-        .unwrap_or_else(|| "main".to_owned())
-}
-
 /// Starts the session's own worktree on a new `build/<slug>-<id>` branch when the project is a
 /// repository's top level with its own `.git`; any other folder works in place with no branch.
 /// Returns `(base_branch, branch_name, worktree_path)`.
@@ -187,7 +167,7 @@ async fn prepare_session_worktree(
     let name = format!("{}-{short_id}", slugify(title));
     let branch = format!("build/{name}");
     tokio::task::spawn_blocking(move || {
-        let Some(worktree) = crate::build_worktrees::create(&project, &name, &branch)? else {
+        let Some(worktree) = worktrees::create(&project, &name, &branch)? else {
             return Ok(("main".to_owned(), None, None));
         };
         Ok((
@@ -233,7 +213,7 @@ async fn start_build_run(
         AppError::Validation("this session has no project; start a new session in a project".into())
     })?;
     let repo = load_repo_by_id(state.pool().as_ref(), repo_id).await?;
-    let folder = crate::build_project_source::validate_folder(
+    let folder = project_source::validate_folder(
         &repo.path,
         &state.config().data_dir,
         dirs::home_dir().as_deref(),
@@ -241,7 +221,7 @@ async fn start_build_run(
     // A session with its own working copy is pinned to it; the project's `.git` is never part of
     // what its bots may write.
     let workspace = match session.worktree_path.as_deref() {
-        Some(recorded) => crate::build_worktrees::locate(&folder, Path::new(recorded))?.path,
+        Some(recorded) => worktrees::locate(&folder, Path::new(recorded))?.path,
         None => folder,
     };
     rushdino_agent::mission_folders::pin(state.pool().as_ref(), &session.mission_id, &workspace)
@@ -311,19 +291,19 @@ pub async fn register_repo(
         .filter(|u| !u.is_empty());
     let (canonical, source_url) = match (path, url) {
         (Some(path), None) => (
-            crate::build_project_source::validate_folder(path, runtime_home, user_home.as_deref())?,
+            project_source::validate_folder(path, runtime_home, user_home.as_deref())?,
             None,
         ),
         (None, Some(url)) => {
-            let repo = crate::build_project_source::parse_github_url(url)?;
-            let dest = crate::build_project_source::clone_target(
+            let repo = project_source::parse_github_url(url)?;
+            let dest = project_source::clone_target(
                 &repo,
                 payload.clone_into.as_deref(),
                 runtime_home,
                 user_home.as_deref(),
             )?;
-            crate::build_project_source::clone_into(&repo, &dest).await?;
-            let folder = crate::build_project_source::validate_folder(
+            project_source::clone_into(&repo, &dest).await?;
+            let folder = project_source::validate_folder(
                 &dest.to_string_lossy(),
                 runtime_home,
                 user_home.as_deref(),
@@ -346,23 +326,16 @@ pub async fn register_repo(
         .or_else(|| canonical.file_name().and_then(|name| name.to_str()))
         .unwrap_or("repo");
 
-    let id: String = sqlx::query_scalar(
-        "INSERT INTO build_repos (id, name, path, default_branch, source_url, created_at, updated_at) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6) \
-         ON CONFLICT(path) DO UPDATE SET name = excluded.name, \
-         default_branch = excluded.default_branch, \
-         source_url = COALESCE(excluded.source_url, build_repos.source_url), \
-         updated_at = excluded.updated_at RETURNING id",
-    )
-    .bind(Uuid::new_v4().to_string())
-    .bind(name)
-    .bind(path.as_ref())
-    .bind(default_branch)
-    .bind(source_url)
-    .bind(now_iso())
-    .fetch_one(state.pool().as_ref())
-    .await?;
-    Ok(Json(load_repo_by_id(state.pool().as_ref(), &id).await?))
+    Ok(Json(
+        register_repo_row(
+            state.pool().as_ref(),
+            name,
+            path.as_ref(),
+            &default_branch,
+            source_url.as_deref(),
+        )
+        .await?,
+    ))
 }
 
 pub async fn update_repo(
@@ -375,16 +348,9 @@ pub async fn update_repo(
     if name.is_empty() {
         return Err(AppError::Validation("project name is required".into()));
     }
-    let result = sqlx::query("UPDATE build_repos SET name = ?1, updated_at = ?2 WHERE id = ?3")
-        .bind(name)
-        .bind(now_iso())
-        .bind(&id)
-        .execute(state.pool().as_ref())
-        .await?;
-    if result.rows_affected() == 0 {
-        return Err(AppError::NotFound(format!("unknown build repo: {id}")));
-    }
-    Ok(Json(load_repo_by_id(state.pool().as_ref(), &id).await?))
+    Ok(Json(
+        update_repo_row(state.pool().as_ref(), &id, name).await?,
+    ))
 }
 
 /// Pins or unpins a project for the sidebar; `updated_at`, and so list order, stays as it is.
@@ -394,7 +360,7 @@ pub async fn pin_repo(
     Json(payload): Json<PinRequest>,
 ) -> Result<Json<BuildRepo>> {
     require_build_enabled(&state)?;
-    set_pin(&state, "build_repos", &id, payload.pinned).await?;
+    set_pin_row(state.pool().as_ref(), "build_repos", &id, payload.pinned).await?;
     Ok(Json(load_repo_by_id(state.pool().as_ref(), &id).await?))
 }
 
@@ -405,35 +371,8 @@ pub async fn pin_session(
     Json(payload): Json<PinRequest>,
 ) -> Result<Json<BuildSession>> {
     require_build_enabled(&state)?;
-    set_pin(&state, "build_sessions", &id, payload.pinned).await?;
+    set_pin_row(state.pool().as_ref(), "build_sessions", &id, payload.pinned).await?;
     Ok(Json(load_session_row(&state, &id).await?))
-}
-
-/// Keeps an existing pin's time, so re-pinning does not reorder the Pinned list.
-async fn set_pin(state: &AppState, table: &'static str, id: &str, pinned: bool) -> Result<()> {
-    let result = if pinned {
-        let sql = format!("UPDATE {table} SET pinned_at = COALESCE(pinned_at, ?1) WHERE id = ?2");
-        sqlx::query(&sql)
-            .bind(now_iso())
-            .bind(id)
-            .execute(state.pool().as_ref())
-            .await?
-    } else {
-        let sql = format!("UPDATE {table} SET pinned_at = NULL WHERE id = ?1");
-        sqlx::query(&sql)
-            .bind(id)
-            .execute(state.pool().as_ref())
-            .await?
-    };
-    if result.rows_affected() == 0 {
-        let kind = if table == "build_repos" {
-            "repo"
-        } else {
-            "session"
-        };
-        return Err(AppError::NotFound(format!("unknown build {kind}: {id}")));
-    }
-    Ok(())
 }
 
 pub async fn delete_repo(
@@ -441,26 +380,12 @@ pub async fn delete_repo(
     State(state): State<AppState>,
 ) -> Result<Json<Value>> {
     require_build_enabled(&state)?;
-    let missions: Vec<String> =
-        sqlx::query_scalar("SELECT mission_id FROM build_sessions WHERE repo_id = ?1")
-            .bind(&id)
-            .fetch_all(state.pool().as_ref())
-            .await?;
-    for mission in missions {
-        rushdino_agent::mission_folders::retire_and_stop(
-            state.pool().as_ref(),
-            state.runtime.background_processes(),
-            &mission,
-        )
-        .await?;
-    }
-    let res = sqlx::query("DELETE FROM build_repos WHERE id = ?1")
-        .bind(&id)
-        .execute(state.pool().as_ref())
-        .await?;
-    if res.rows_affected() == 0 {
-        return Err(AppError::NotFound(format!("unknown build repo: {id}")));
-    }
+    delete_repo_row(
+        state.pool().as_ref(),
+        state.runtime.background_processes(),
+        &id,
+    )
+    .await?;
     Ok(Json(json!({ "deleted": true, "id": id })))
 }
 
@@ -502,25 +427,19 @@ pub async fn create_session(
         let repo = load_repo_by_id(state.pool().as_ref(), repo_id).await?;
         (
             repo.id,
-            crate::build_project_source::validate_folder(
-                &repo.path,
-                runtime_home,
-                user_home.as_deref(),
-            )?,
+            project_source::validate_folder(&repo.path, runtime_home, user_home.as_deref())?,
         )
     } else if let Some(path) = payload.repo_path.as_deref() {
-        let folder = crate::build_project_source::validate_folder(
-            path.trim(),
-            runtime_home,
-            user_home.as_deref(),
-        )?;
-        let repo_id: String = sqlx::query_scalar("SELECT id FROM build_repos WHERE path = ?1")
-            .bind(folder.to_string_lossy().as_ref())
-            .fetch_optional(state.pool().as_ref())
-            .await?
-            .ok_or_else(|| {
-                AppError::Validation("register the project folder before creating a session".into())
-            })?;
+        let folder =
+            project_source::validate_folder(path.trim(), runtime_home, user_home.as_deref())?;
+        let repo_id = find_repo_id_by_path(
+            state.pool().as_ref(),
+            folder.to_string_lossy().as_ref(),
+        )
+        .await?
+        .ok_or_else(|| {
+            AppError::Validation("register the project folder before creating a session".into())
+        })?;
         (repo_id, folder)
     } else {
         return Err(AppError::Validation(
@@ -542,7 +461,7 @@ pub async fn create_session(
     // refusal applies, since a folder without its own `.git` works in place anyway.
     use rushdino_agent::mission_folders::{untrusted, Untrusted};
     let trust = untrusted(state.pool().as_ref(), Path::new(&repo_path)).await?;
-    if trust.is_some() && crate::build_worktrees::own_git_dir(Path::new(&repo_path)).is_some() {
+    if trust.is_some() && worktrees::own_git_dir(Path::new(&repo_path)).is_some() {
         match trust {
             Some(Untrusted::PinnedInPlace) => return Err(AppError::Refused {
                 kind: RefusalKind::Conflict,
@@ -572,24 +491,19 @@ pub async fn create_session(
     } else {
         BuildSessionStatus::Intake
     };
-    let now = now_iso();
-    sqlx::query(
-        "INSERT INTO build_sessions (id, title, repo_id, repo_path, base_branch, branch_name, \
-         conversation_id, mission_id, status, summary, created_at, updated_at, worktree_path) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, '', ?10, ?10, ?11)",
+    insert_session_row(
+        state.pool().as_ref(),
+        &id,
+        title,
+        &repo_id,
+        &repo_path,
+        &base_branch,
+        branch_name.as_deref(),
+        &conversation.id,
+        &mission_id,
+        initial_status,
+        worktree_path.as_deref(),
     )
-    .bind(&id)
-    .bind(title)
-    .bind(&repo_id)
-    .bind(&repo_path)
-    .bind(&base_branch)
-    .bind(&branch_name)
-    .bind(&conversation.id)
-    .bind(&mission_id)
-    .bind(initial_status.as_str())
-    .bind(&now)
-    .bind(&worktree_path)
-    .execute(state.pool().as_ref())
     .await?;
 
     let session = load_session_row(&state, &id).await?;
@@ -614,11 +528,11 @@ pub async fn get_session(
 pub async fn get_session_git(
     AxumPath(id): AxumPath<String>,
     State(state): State<AppState>,
-) -> Result<Json<crate::build_git_status::GitStatus>> {
+) -> Result<Json<git_status::GitStatus>> {
     require_build_enabled(&state)?;
     let session = load_session_row(&state, &id).await?;
     sync_session_branch(&state, &session).await?;
-    let status = crate::build_git_status::read(
+    let status = git_status::read(
         session_folder(&session),
         &session.base_branch,
         session.branch_name.as_deref(),
@@ -634,10 +548,8 @@ async fn sync_session_branch(state: &AppState, session: &BuildSession) -> Result
     else {
         return Ok(());
     };
-    let _ = tokio::task::spawn_blocking(move || {
-        crate::build_worktrees::sync_branch(&project, &worktree, &branch)
-    })
-    .await;
+    let _ = tokio::task::spawn_blocking(move || worktrees::sync_branch(&project, &worktree, &branch))
+        .await;
     Ok(())
 }
 
@@ -656,11 +568,11 @@ fn session_folder(session: &BuildSession) -> &Path {
 pub async fn get_session_tree(
     AxumPath(id): AxumPath<String>,
     State(state): State<AppState>,
-) -> Result<Json<crate::build_project_files::FileTree>> {
+) -> Result<Json<project_files::FileTree>> {
     require_build_enabled(&state)?;
     let session = load_session_row(&state, &id).await?;
     Ok(Json(
-        crate::build_project_files::list_files(session_folder(&session)).await?,
+        project_files::list_files(session_folder(&session)).await?,
     ))
 }
 
@@ -669,11 +581,11 @@ pub async fn get_session_file(
     AxumPath(id): AxumPath<String>,
     Query(query): Query<ProjectPathQuery>,
     State(state): State<AppState>,
-) -> Result<Json<crate::build_project_files::FileContent>> {
+) -> Result<Json<project_files::FileContent>> {
     require_build_enabled(&state)?;
     let session = load_session_row(&state, &id).await?;
     Ok(Json(
-        crate::build_project_files::read_file(session_folder(&session), &query.path).await?,
+        project_files::read_file(session_folder(&session), &query.path).await?,
     ))
 }
 
@@ -685,8 +597,7 @@ pub async fn get_session_raw(
 ) -> Result<impl IntoResponse> {
     require_build_enabled(&state)?;
     let session = load_session_row(&state, &id).await?;
-    let image =
-        crate::build_project_files::read_image(session_folder(&session), &query.path).await?;
+    let image = project_files::read_image(session_folder(&session), &query.path).await?;
     Ok((
         [
             (header::CONTENT_TYPE, image.content_type),
@@ -718,7 +629,7 @@ pub async fn get_session_diff(
     AxumPath(id): AxumPath<String>,
     Query(query): Query<ProjectPathQuery>,
     State(state): State<AppState>,
-) -> Result<Json<crate::build_project_files::FileDiff>> {
+) -> Result<Json<project_files::FileDiff>> {
     require_build_enabled(&state)?;
     let session = load_session_row(&state, &id).await?;
     let branch = session
@@ -727,7 +638,7 @@ pub async fn get_session_diff(
         .ok_or_else(|| AppError::Validation("this session has no branch to compare".into()))?;
     sync_session_branch(&state, &session).await?;
     Ok(Json(
-        crate::build_project_files::file_diff(
+        project_files::file_diff(
             session_folder(&session),
             &session.base_branch,
             branch,
@@ -770,12 +681,7 @@ pub async fn send_session_message(
             .engine()?
             .steer_run(&steering.run_id, &steering.request_id, msg)
             .await?;
-        let now = now_iso();
-        sqlx::query("UPDATE build_sessions SET updated_at = ?1 WHERE id = ?2")
-            .bind(&now)
-            .bind(&id)
-            .execute(state.pool().as_ref())
-            .await?;
+        touch_session_row(state.pool().as_ref(), &id).await?;
         let refreshed = load_session_row(&state, &id).await?;
         return Ok(Json(json!({
             "session": refreshed,
@@ -792,13 +698,7 @@ pub async fn send_session_message(
     } else {
         session.status
     };
-    let now = now_iso();
-    sqlx::query("UPDATE build_sessions SET status = ?1, updated_at = ?2 WHERE id = ?3")
-        .bind(next_status.as_str())
-        .bind(&now)
-        .bind(&id)
-        .execute(state.pool().as_ref())
-        .await?;
+    advance_session_status_row(state.pool().as_ref(), &id, next_status).await?;
     let refreshed = load_session_row(&state, &id).await?;
     Ok(Json(json!({
         "session": refreshed,
@@ -819,7 +719,7 @@ async fn session_worktree(
 ) -> Result<
     Option<(
         std::path::PathBuf,
-        crate::build_worktrees::SessionWorktree,
+        worktrees::SessionWorktree,
         Option<String>,
     )>,
 > {
@@ -832,12 +732,7 @@ pub async fn delete_session(
     State(state): State<AppState>,
 ) -> Result<Json<Value>> {
     require_build_enabled(&state)?;
-    let mission: Option<String> =
-        sqlx::query_scalar("SELECT mission_id FROM build_sessions WHERE id = ?1")
-            .bind(&id)
-            .fetch_optional(state.pool().as_ref())
-            .await?;
-    let Some(mission) = mission else {
+    let Some(mission) = session_mission_id(state.pool().as_ref(), &id).await? else {
         return Err(AppError::NotFound(format!("unknown build session: {id}")));
     };
     let worktree = session_worktree(&state, &id).await?;
@@ -848,7 +743,7 @@ pub async fn delete_session(
             branch.clone().unwrap_or_default(),
         );
         let dirty = tokio::task::spawn_blocking(move || {
-            crate::build_worktrees::has_uncommitted_changes(&project, &worktree, &branch)
+            worktrees::has_uncommitted_changes(&project, &worktree, &branch)
         })
         .await
         .map_err(|error| AppError::Agent(format!("worktree check failed: {error}")))??;
@@ -870,17 +765,14 @@ pub async fn delete_session(
         tokio::task::spawn_blocking(move || {
             // Best effort: the branch reaches the project before its working copy goes.
             if let Some(branch) = branch.as_deref() {
-                let _ = crate::build_worktrees::sync_branch(&project, &worktree, branch);
+                let _ = worktrees::sync_branch(&project, &worktree, branch);
             }
-            crate::build_worktrees::remove(&worktree)
+            worktrees::remove(&worktree)
         })
         .await
         .map_err(|error| AppError::Agent(format!("worktree removal failed: {error}")))??;
     }
-    sqlx::query("DELETE FROM build_sessions WHERE id = ?1")
-        .bind(&id)
-        .execute(state.pool().as_ref())
-        .await?;
+    delete_session_row(state.pool().as_ref(), &id).await?;
     Ok(Json(json!({ "deleted": true, "id": id })))
 }
 

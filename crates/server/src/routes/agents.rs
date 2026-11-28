@@ -1,28 +1,19 @@
-use std::fs;
-
 use axum::{extract::Path, extract::State, Json};
-use chrono::{DateTime, Utc};
 use serde::Serialize;
 
-use rushdino_agent::{safety::ItemKind, AgentManager};
+use rushdino_agent::safety::ItemKind;
 use rushdino_common::{AppError, Result};
 
-use super::{
-    agent_runtime_view::{self, AgentSkillRecord, AgentToolSection},
-    agent_view::{agent_to_list_item, agent_workspace},
+use super::agent_runtime_view::{self, AgentSkillRecord, AgentToolSection};
+use crate::{
+    agent_workspace_service::{
+        agent_to_list_item, agent_workspace, format_bytes, is_agent_definition_file,
+        is_valid_agent_id, offline_agent_manager, read_agent_memory, read_workspace_file_record,
+        write_agent_memory, write_workspace_file_record, AgentFileRecord, AgentListItem,
+        AgentMemoryResponse,
+    },
+    state::AppState,
 };
-use crate::state::AppState;
-
-pub use super::agent_view::AgentListItem;
-
-pub(crate) async fn offline_agent_manager(state: &AppState) -> Result<AgentManager> {
-    let manager = AgentManager::with_pool(state.pool(), state.config().data_dir.join("agents"));
-    manager.hydrate().await?;
-    if let Some(spaces) = state.runtime.spaces() {
-        manager.set_space_teammates(spaces.active_teammates());
-    }
-    Ok(manager)
-}
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -31,17 +22,6 @@ pub struct AgentRuntimeResponse {
     pub tools_profile: String,
     pub tool_sections: Vec<AgentToolSection>,
     pub skills: Vec<AgentSkillRecord>,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AgentFileRecord {
-    pub name: String,
-    pub path: String,
-    pub size: String,
-    pub updated_at: String,
-    pub missing: bool,
-    pub content: String,
 }
 
 pub async fn list_agents(State(state): State<AppState>) -> Result<Json<serde_json::Value>> {
@@ -344,19 +324,12 @@ pub async fn update_agent_file(
         }));
     }
 
-    let workspace_dir = agents_dir.join(&agent_id);
-    fs::create_dir_all(&workspace_dir)
-        .map_err(|e| AppError::Agent(format!("failed to create workspace dir: {e}")))?;
-    let path = workspace_dir.join(&file_name);
-
-    fs::write(&path, &payload.content)
-        .map_err(|e| AppError::Agent(format!("failed to write file: {e}")))?;
-
-    Ok(Json(read_workspace_file_record(
+    Ok(Json(write_workspace_file_record(
         &agents_dir,
         &agent_id,
         &file_name,
-    )))
+        &payload.content,
+    )?))
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -364,45 +337,11 @@ pub struct AgentMemoryPayload {
     pub content: String,
 }
 
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AgentMemoryResponse {
-    pub agent_id: String,
-    pub path: String,
-    pub content: String,
-}
-
-async fn ensure_peer_bot_exists(state: &AppState, agent_id: &str) -> Result<()> {
-    if !is_valid_agent_id(agent_id) || agent_id == rushdino_agent::agent_manager::MAIN_BOT_ID {
-        return Err(AppError::Validation(
-            "per-bot scoped memory only applies to peer bots".to_owned(),
-        ));
-    }
-    let exists = match state.engine_opt() {
-        Some(engine) => engine.agent_manager().get(agent_id).is_some(),
-        None => offline_agent_manager(state).await?.get(agent_id).is_some(),
-    };
-    if !exists {
-        return Err(AppError::NotFound(format!("unknown agent: {agent_id}")));
-    }
-    Ok(())
-}
-
 pub async fn get_agent_memory(
     Path(agent_id): Path<String>,
     State(state): State<AppState>,
 ) -> Result<Json<AgentMemoryResponse>> {
-    ensure_peer_bot_exists(&state, &agent_id).await?;
-    let store = rushdino_agent::agent_task_memory::AgentTaskMemory::new(
-        state.config().data_dir.clone(),
-    );
-    let path = store.bot_memory_path(&agent_id);
-    let content = fs::read_to_string(&path).unwrap_or_default();
-    Ok(Json(AgentMemoryResponse {
-        agent_id,
-        path: path.display().to_string(),
-        content,
-    }))
+    Ok(Json(read_agent_memory(&state, &agent_id).await?))
 }
 
 pub async fn put_agent_memory(
@@ -410,17 +349,9 @@ pub async fn put_agent_memory(
     State(state): State<AppState>,
     Json(payload): Json<AgentMemoryPayload>,
 ) -> Result<Json<AgentMemoryResponse>> {
-    ensure_peer_bot_exists(&state, &agent_id).await?;
-    let store = rushdino_agent::agent_task_memory::AgentTaskMemory::new(
-        state.config().data_dir.clone(),
-    );
-    store.save_bot_memory(&agent_id, &payload.content)?;
-    let path = store.bot_memory_path(&agent_id);
-    Ok(Json(AgentMemoryResponse {
-        agent_id,
-        path: path.display().to_string(),
-        content: payload.content,
-    }))
+    Ok(Json(
+        write_agent_memory(&state, &agent_id, &payload.content).await?,
+    ))
 }
 
 pub async fn delete_main_agent(State(state): State<AppState>) -> Result<Json<serde_json::Value>> {
@@ -443,64 +374,4 @@ pub async fn delete_agent(
         tracing::warn!(agent_id = %agent_id, %error, "failed to clean up deleted bot Telegram token");
     }
     Ok(Json(serde_json::json!({ "deleted": true, "id": agent_id })))
-}
-
-fn is_valid_agent_id(id: &str) -> bool {
-    !id.is_empty() && !id.starts_with('.') && !id.contains('/') && !id.contains('\\')
-}
-
-fn is_agent_definition_file(file_name: &str, agent_id: &str) -> bool {
-    file_name == "instructions.md"
-        || file_name == format!("{agent_id}.md")
-        || file_name == format!("{agent_id}.toml")
-}
-
-fn read_workspace_file_record(
-    agents_dir: &std::path::Path,
-    agent_id: &str,
-    file_name: &str,
-) -> AgentFileRecord {
-    let workspace_dir = agents_dir.join(agent_id);
-    let path = workspace_dir.join(file_name);
-    let path_display = path.display().to_string();
-    match fs::read_to_string(&path) {
-        Ok(content) => {
-            let size = fs::metadata(&path)
-                .map(|m| format_bytes(m.len()))
-                .unwrap_or_else(|_| "-".to_owned());
-            let updated_at = fs::metadata(&path)
-                .ok()
-                .and_then(|m| m.modified().ok())
-                .map(|modified| DateTime::<Utc>::from(modified).to_rfc3339())
-                .unwrap_or_else(|| "-".to_owned());
-            AgentFileRecord {
-                name: file_name.to_owned(),
-                path: path_display,
-                size,
-                updated_at,
-                missing: false,
-                content,
-            }
-        }
-        Err(_) => AgentFileRecord {
-            name: file_name.to_owned(),
-            path: path_display,
-            size: "0 B".to_owned(),
-            updated_at: "missing".to_owned(),
-            missing: true,
-            content: String::new(),
-        },
-    }
-}
-
-fn format_bytes(bytes: u64) -> String {
-    const KB: u64 = 1024;
-    const MB: u64 = 1024 * KB;
-    if bytes >= MB {
-        format!("{:.1} MB", bytes as f64 / MB as f64)
-    } else if bytes >= KB {
-        format!("{:.1} KB", bytes as f64 / KB as f64)
-    } else {
-        format!("{bytes} B")
-    }
 }

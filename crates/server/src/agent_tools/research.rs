@@ -10,7 +10,7 @@ use rushdino_agent::{tool_registry::Tool, AgentRuntime};
 use rushdino_common::{AppError, Result};
 
 use super::{opt_str, required_str, to_pretty_json};
-use crate::research_space_domain::{
+use crate::spaces::research::{
     create_paper_row, create_run_row, get_experiment_detail, get_project_detail,
     list_experiment_rows_from, load_projects, update_experiment_row, update_run_row,
     CreatePaperRequest, RunInput, UpdateExperimentRequest,

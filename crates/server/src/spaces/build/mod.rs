@@ -1,5 +1,10 @@
 //! Domain queries, status transitions, and disk measurement for Space Build (`builtin:build`).
 
+pub mod git_status;
+pub mod project_files;
+pub mod project_source;
+pub mod worktrees;
+
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
@@ -8,6 +13,7 @@ use chrono::{SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sqlx::Row;
+use uuid::Uuid;
 
 use rushdino_agent::{AgentMessage, AgentMessageStore, BotTask, BotTaskStore, RunListFilter};
 use rushdino_common::{AppError, Result};
@@ -389,7 +395,7 @@ pub(crate) async fn session_worktree_in(
 ) -> Result<
     Option<(
         std::path::PathBuf,
-        crate::build_worktrees::SessionWorktree,
+        worktrees::SessionWorktree,
         Option<String>,
     )>,
 > {
@@ -415,10 +421,215 @@ pub(crate) async fn session_worktree_in(
     {
         return Ok(None);
     }
-    match crate::build_worktrees::locate(&project, Path::new(&recorded)) {
+    match worktrees::locate(&project, Path::new(&recorded)) {
         Ok(worktree) => Ok(Some((project, worktree, branch))),
         Err(_) => Ok(None),
     }
+}
+
+pub(crate) fn detect_default_branch(repo: &Path) -> String {
+    let Ok(output) = worktrees::git(repo)
+        .args(["rev-parse", "--abbrev-ref", "HEAD"])
+        .output()
+    else {
+        return "main".to_owned();
+    };
+    if !output.status.success() {
+        return "main".to_owned();
+    }
+    let text = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    if text.is_empty() || text == "HEAD" {
+        "main".to_owned()
+    } else {
+        text
+    }
+}
+
+pub(crate) async fn register_repo_row(
+    pool: &sqlx::SqlitePool,
+    name: &str,
+    path: &str,
+    default_branch: &str,
+    source_url: Option<&str>,
+) -> Result<BuildRepo> {
+    let id: String = sqlx::query_scalar(
+        "INSERT INTO build_repos (id, name, path, default_branch, source_url, created_at, updated_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6) \
+         ON CONFLICT(path) DO UPDATE SET name = excluded.name, \
+         default_branch = excluded.default_branch, \
+         source_url = COALESCE(excluded.source_url, build_repos.source_url), \
+         updated_at = excluded.updated_at RETURNING id",
+    )
+    .bind(Uuid::new_v4().to_string())
+    .bind(name)
+    .bind(path)
+    .bind(default_branch)
+    .bind(source_url)
+    .bind(now_iso())
+    .fetch_one(pool)
+    .await?;
+    load_repo_by_id(pool, &id).await
+}
+
+pub(crate) async fn update_repo_row(
+    pool: &sqlx::SqlitePool,
+    id: &str,
+    name: &str,
+) -> Result<BuildRepo> {
+    let result = sqlx::query("UPDATE build_repos SET name = ?1, updated_at = ?2 WHERE id = ?3")
+        .bind(name)
+        .bind(now_iso())
+        .bind(id)
+        .execute(pool)
+        .await?;
+    if result.rows_affected() == 0 {
+        return Err(AppError::NotFound(format!("unknown build repo: {id}")));
+    }
+    load_repo_by_id(pool, id).await
+}
+
+/// Keeps an existing pin's time, so re-pinning does not reorder the Pinned list.
+pub(crate) async fn set_pin_row(
+    pool: &sqlx::SqlitePool,
+    table: &'static str,
+    id: &str,
+    pinned: bool,
+) -> Result<()> {
+    let result = if pinned {
+        let sql = format!("UPDATE {table} SET pinned_at = COALESCE(pinned_at, ?1) WHERE id = ?2");
+        sqlx::query(&sql)
+            .bind(now_iso())
+            .bind(id)
+            .execute(pool)
+            .await?
+    } else {
+        let sql = format!("UPDATE {table} SET pinned_at = NULL WHERE id = ?1");
+        sqlx::query(&sql).bind(id).execute(pool).await?
+    };
+    if result.rows_affected() == 0 {
+        let kind = if table == "build_repos" {
+            "repo"
+        } else {
+            "session"
+        };
+        return Err(AppError::NotFound(format!("unknown build {kind}: {id}")));
+    }
+    Ok(())
+}
+
+pub(crate) async fn delete_repo_row(
+    pool: &sqlx::SqlitePool,
+    background_processes: &rushdino_agent::background_processes::BackgroundProcesses,
+    id: &str,
+) -> Result<()> {
+    let missions: Vec<String> =
+        sqlx::query_scalar("SELECT mission_id FROM build_sessions WHERE repo_id = ?1")
+            .bind(id)
+            .fetch_all(pool)
+            .await?;
+    for mission in missions {
+        rushdino_agent::mission_folders::retire_and_stop(pool, background_processes, &mission)
+            .await?;
+    }
+    let res = sqlx::query("DELETE FROM build_repos WHERE id = ?1")
+        .bind(id)
+        .execute(pool)
+        .await?;
+    if res.rows_affected() == 0 {
+        return Err(AppError::NotFound(format!("unknown build repo: {id}")));
+    }
+    Ok(())
+}
+
+pub(crate) async fn find_repo_id_by_path(
+    pool: &sqlx::SqlitePool,
+    path: &str,
+) -> Result<Option<String>> {
+    Ok(
+        sqlx::query_scalar("SELECT id FROM build_repos WHERE path = ?1")
+            .bind(path)
+            .fetch_optional(pool)
+            .await?,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn insert_session_row(
+    pool: &sqlx::SqlitePool,
+    id: &str,
+    title: &str,
+    repo_id: &str,
+    repo_path: &str,
+    base_branch: &str,
+    branch_name: Option<&str>,
+    conversation_id: &str,
+    mission_id: &str,
+    initial_status: BuildSessionStatus,
+    worktree_path: Option<&str>,
+) -> Result<()> {
+    let now = now_iso();
+    sqlx::query(
+        "INSERT INTO build_sessions (id, title, repo_id, repo_path, base_branch, branch_name, \
+         conversation_id, mission_id, status, summary, created_at, updated_at, worktree_path) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, '', ?10, ?10, ?11)",
+    )
+    .bind(id)
+    .bind(title)
+    .bind(repo_id)
+    .bind(repo_path)
+    .bind(base_branch)
+    .bind(branch_name)
+    .bind(conversation_id)
+    .bind(mission_id)
+    .bind(initial_status.as_str())
+    .bind(&now)
+    .bind(worktree_path)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub(crate) async fn touch_session_row(pool: &sqlx::SqlitePool, id: &str) -> Result<()> {
+    sqlx::query("UPDATE build_sessions SET updated_at = ?1 WHERE id = ?2")
+        .bind(now_iso())
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+pub(crate) async fn advance_session_status_row(
+    pool: &sqlx::SqlitePool,
+    id: &str,
+    status: BuildSessionStatus,
+) -> Result<()> {
+    sqlx::query("UPDATE build_sessions SET status = ?1, updated_at = ?2 WHERE id = ?3")
+        .bind(status.as_str())
+        .bind(now_iso())
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+pub(crate) async fn session_mission_id(
+    pool: &sqlx::SqlitePool,
+    id: &str,
+) -> Result<Option<String>> {
+    Ok(
+        sqlx::query_scalar("SELECT mission_id FROM build_sessions WHERE id = ?1")
+            .bind(id)
+            .fetch_optional(pool)
+            .await?,
+    )
+}
+
+pub(crate) async fn delete_session_row(pool: &sqlx::SqlitePool, id: &str) -> Result<()> {
+    sqlx::query("DELETE FROM build_sessions WHERE id = ?1")
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(())
 }
 
 pub async fn measure_session_disk(
@@ -461,12 +672,7 @@ pub async fn measure_repo_disk(pool: &sqlx::SqlitePool, id: &str) -> Result<Valu
 }
 
 async fn measure(paths: Vec<std::path::PathBuf>) -> Result<u64> {
-    tokio::task::spawn_blocking(move || {
-        paths
-            .iter()
-            .map(|path| crate::build_worktrees::disk_usage(path))
-            .sum()
-    })
-    .await
-    .map_err(|error| AppError::Agent(format!("disk measure failed: {error}")))
+    tokio::task::spawn_blocking(move || paths.iter().map(|path| worktrees::disk_usage(path)).sum())
+        .await
+        .map_err(|error| AppError::Agent(format!("disk measure failed: {error}")))
 }

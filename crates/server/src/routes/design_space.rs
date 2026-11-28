@@ -1,6 +1,6 @@
 //! Routes for the Design Space (`builtin:design`): design files and Main's chat on each file
 //! fenced to its folder (docs/features/space-design.md).
-//! Shared domain logic lives in `crate::design_space_domain`.
+//! Shared domain logic lives in `crate::spaces::design`.
 
 use std::path::{Path, PathBuf};
 
@@ -12,14 +12,12 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use rushdino_agent::conversation::ConversationManager;
-use rushdino_common::{
-    commands::CommandStatus, error::RefusalKind, models::LOCAL_CONVERSATION_OWNER_ID, AppError,
-    Result,
-};
+use rushdino_common::{commands::CommandStatus, error::RefusalKind, AppError, Result};
 
-use crate::design_space_domain::{
-    get_file_detail, get_frame_detail, list_files_rows, load_file, now_iso, DesignFile,
+use crate::spaces::build::project_source;
+use crate::spaces::design::{
+    delete_file_row, get_file_detail, get_frame_detail, list_files_rows, load_file,
+    register_file_row, touch_file, update_file_row, DesignFile,
 };
 use crate::state::AppState;
 
@@ -77,7 +75,7 @@ fn require_design_enabled(state: &AppState) -> Result<()> {
 
 /// The design file's folder, re-checked against the folder rules every time it is used.
 fn checked_folder(state: &AppState, file: &DesignFile) -> Result<PathBuf> {
-    crate::build_project_source::validate_folder(
+    project_source::validate_folder(
         &file.path,
         &state.config().data_dir,
         dirs::home_dir().as_deref(),
@@ -95,7 +93,7 @@ pub async fn register_file(
     Json(payload): Json<RegisterFileRequest>,
 ) -> Result<Json<DesignFile>> {
     require_design_enabled(&state)?;
-    let folder = crate::build_project_source::validate_folder(
+    let folder = project_source::validate_folder(
         payload.path.trim(),
         &state.config().data_dir,
         dirs::home_dir().as_deref(),
@@ -110,44 +108,9 @@ pub async fn register_file(
         .or_else(|| folder.file_name().and_then(|name| name.to_str()))
         .unwrap_or("Design file")
         .to_owned();
-    let existing: Option<String> =
-        sqlx::query_scalar("SELECT id FROM design_files WHERE path = ?1")
-            .bind(&path)
-            .fetch_optional(state.pool().as_ref())
-            .await?;
-    if let Some(id) = existing {
-        // Registering a folder again renames it only when a name is given.
-        sqlx::query(
-            "UPDATE design_files SET name = COALESCE(?1, name), updated_at = ?2 WHERE id = ?3",
-        )
-        .bind(given)
-        .bind(now_iso())
-        .bind(&id)
-        .execute(state.pool().as_ref())
-        .await?;
-        return Ok(Json(load_file(state.pool().as_ref(), &id).await?));
-    }
-    let id = Uuid::new_v4().to_string();
-    let conversation = ConversationManager::new(state.pool())
-        .create_owned_conversation(
-            LOCAL_CONVERSATION_OWNER_ID,
-            "session",
-            &format!("Design: {name}"),
-        )
-        .await?;
-    sqlx::query(
-        "INSERT INTO design_files (id, name, path, conversation_id, mission_id, created_at, updated_at) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",
-    )
-    .bind(&id)
-    .bind(&name)
-    .bind(&path)
-    .bind(&conversation.id)
-    .bind(format!("design-{id}"))
-    .bind(now_iso())
-    .execute(state.pool().as_ref())
-    .await?;
-    Ok(Json(load_file(state.pool().as_ref(), &id).await?))
+    Ok(Json(
+        register_file_row(&state.pool(), &name, given, &path).await?,
+    ))
 }
 
 pub async fn update_file(
@@ -160,16 +123,9 @@ pub async fn update_file(
     if name.is_empty() {
         return Err(AppError::Validation("design file name is required".into()));
     }
-    let result = sqlx::query("UPDATE design_files SET name = ?1, updated_at = ?2 WHERE id = ?3")
-        .bind(name)
-        .bind(now_iso())
-        .bind(&id)
-        .execute(state.pool().as_ref())
-        .await?;
-    if result.rows_affected() == 0 {
-        return Err(AppError::NotFound(format!("unknown design file: {id}")));
-    }
-    Ok(Json(load_file(state.pool().as_ref(), &id).await?))
+    Ok(Json(
+        update_file_row(state.pool().as_ref(), &id, name).await?,
+    ))
 }
 
 pub async fn delete_file(
@@ -177,12 +133,7 @@ pub async fn delete_file(
     State(state): State<AppState>,
 ) -> Result<Json<Value>> {
     require_design_enabled(&state)?;
-    let file = load_file(state.pool().as_ref(), &id).await?;
-    rushdino_agent::mission_folders::retire(state.pool().as_ref(), &file.mission_id).await?;
-    sqlx::query("DELETE FROM design_files WHERE id = ?1")
-        .bind(&id)
-        .execute(state.pool().as_ref())
-        .await?;
+    delete_file_row(state.pool().as_ref(), &id).await?;
     Ok(Json(json!({ "deleted": true, "id": id })))
 }
 
@@ -305,11 +256,7 @@ pub async fn send_message(
         }
     };
     let run = state.runtime.agent_runtime().get_run(&data.run.id).await?;
-    sqlx::query("UPDATE design_files SET updated_at = ?1 WHERE id = ?2")
-        .bind(now_iso())
-        .bind(&id)
-        .execute(state.pool().as_ref())
-        .await?;
+    touch_file(state.pool().as_ref(), &id).await?;
     Ok(Json(json!({
         "file": load_file(state.pool().as_ref(), &id).await?,
         "run": serde_json::to_value(run).unwrap_or(json!({ "id": data.run.id })),
@@ -317,34 +264,5 @@ pub async fn send_message(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn prompt_names_selection_without_breaking_the_header() {
-        let file = DesignFile {
-            id: "f1".into(),
-            name: "Landing | x]".into(),
-            path: "/d".into(),
-            conversation_id: "c".into(),
-            mission_id: "design-f1".into(),
-            created_at: String::new(),
-            updated_at: String::new(),
-        };
-        let prompt = design_prompt(
-            &file,
-            Path::new("/d"),
-            Some("Landing"),
-            Some("Hero ]B\n"),
-            "Make it darker",
-        );
-        let header = prompt.lines().next().unwrap();
-        assert_eq!(
-            header,
-            "[Design file: Landing   x  | Folder: /d | Page: Landing | Frame: Hero  B | Mission: design-f1]"
-        );
-        assert!(prompt.ends_with("\n\nMake it darker"));
-        let none = design_prompt(&file, Path::new("/d"), None, Some("  "), "hi");
-        assert!(none.contains("Page: (none) | Frame: (none)"));
-    }
-}
+#[path = "design_space_tests.rs"]
+mod tests;

@@ -9,13 +9,13 @@ use axum::{
 use rushdino_agent::tracing::bottlenecks::{self, Bottlenecks};
 use rushdino_common::Result;
 
-use crate::state::AppState;
+use crate::{metrics_service::compare::filter_of, state::AppState};
 
 pub async fn bottlenecks(
     State(state): State<AppState>,
     Query(params): Query<HashMap<String, String>>,
 ) -> Result<Json<Bottlenecks>> {
-    let filter = super::metrics_compare::filter_of(&params, "")?;
+    let filter = filter_of(&params, "")?;
     Ok(Json(
         bottlenecks::rank(state.pool().as_ref(), &filter).await?,
     ))
