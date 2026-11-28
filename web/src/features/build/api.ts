@@ -79,6 +79,21 @@ export interface CreateBuildRepoInput {
   name?: string;
 }
 
+export interface FolderEntry {
+  name: string;
+  path: string;
+  isGitRepo: boolean;
+  selectable: boolean;
+}
+
+export interface FolderBrowseResult {
+  currentPath: string;
+  parentPath?: string | null;
+  homePath?: string | null;
+  canSelectCurrent: boolean;
+  entries: FolderEntry[];
+}
+
 /** Whether `source` names a GitHub repository rather than a local folder. */
 export function isGithubUrl(source: string): boolean {
   const trimmed = source.trim();
@@ -125,6 +140,7 @@ export interface BootstrapBuildTeamResponse {
 export const buildKeys = {
   all: ["spaces", "build"] as const,
   repos: () => ["spaces", "build", "repos"] as const,
+  folders: (path?: string) => ["spaces", "build", "folders", path ?? ""] as const,
   sessions: (filters?: { status?: string; repoId?: string }) =>
     ["spaces", "build", "sessions", filters ?? {}] as const,
   session: (id: string) => ["spaces", "build", "session", id] as const,
@@ -135,6 +151,14 @@ export const buildKeys = {
 export const buildApi = {
   listRepos(): Promise<{ items: BuildRepo[] }> {
     return request("/api/spaces/build/repos");
+  },
+
+  browseFolders(
+    path?: string,
+    signal?: AbortSignal,
+  ): Promise<FolderBrowseResult> {
+    const query = path ? `?path=${encodeURIComponent(path)}` : "";
+    return request(`/api/spaces/build/folders${query}`, { signal });
   },
 
   createRepo(input: CreateBuildRepoInput): Promise<BuildRepo> {

@@ -106,6 +106,22 @@ test("BuildSpacePage enables Build Space and starts a session in the new project
       project = { id: "repo-new", name, path };
       return Response.json(project);
     }
+    if (url.startsWith("/api/spaces/build/folders") && method === "GET") {
+      return Response.json({
+        currentPath: "/Users/operator",
+        parentPath: "/Users",
+        homePath: "/Users/operator",
+        canSelectCurrent: false,
+        entries: [
+          {
+            name: "project",
+            path: "/tmp/project",
+            isGitRepo: true,
+            selectable: true,
+          },
+        ],
+      });
+    }
     if (url === "/api/spaces/build/repos") {
       return Response.json({ items: project ? [project] : [] });
     }
@@ -160,19 +176,29 @@ test("BuildSpacePage enables Build Space and starts a session in the new project
     expect(host.textContent).toContain("Build Sessions");
     expect(host.textContent).toContain("Start a Build Session");
 
-    const newProject = host.querySelector<HTMLButtonElement>(
-      'button[aria-controls="build-new-project"]',
+    const newProject = Array.from(host.querySelectorAll("button")).find((btn) =>
+      btn.textContent?.includes("New project"),
     )!;
     await act(async () => newProject.click());
-    const form = host.querySelector<HTMLFormElement>("#build-new-project")!;
+    await flushUi();
+    const dialog = document.querySelector('[role="dialog"]')!;
+    expect(dialog).toBeDefined();
+    expect(dialog.textContent).toContain("New project");
+
+    const nameInput = dialog.querySelector<HTMLInputElement>(
+      'input[name="projectName"]',
+    )!;
     await act(async () => {
-      setFormValue(
-        form.querySelector<HTMLInputElement>("#new-project-path")!,
-        "/tmp/project",
-      );
+      setFormValue(nameInput, "My Local Project");
     });
+    const selectFolderBtn = dialog.querySelector<HTMLButtonElement>(
+      'button[aria-label="Select project"]',
+    )!;
+    await act(async () => selectFolderBtn.click());
     await act(async () =>
-      form.querySelector<HTMLButtonElement>('button[type="submit"]')!.click(),
+      dialog
+        .querySelector<HTMLButtonElement>('button[type="submit"]')!
+        .click(),
     );
     await flushUi();
     expect(
@@ -182,7 +208,7 @@ test("BuildSpacePage enables Build Space and starts a session in the new project
             call.url === "/api/spaces/build/repos" && call.method === "POST",
         )?.body ?? "{}",
       ),
-    ).toEqual({ path: "/tmp/project" });
+    ).toEqual({ path: "/tmp/project", name: "My Local Project" });
 
     // With no session yet, the first prompt creates one in the selected project.
     const textarea = host.querySelector<HTMLTextAreaElement>(

@@ -130,7 +130,7 @@ Controls set their own type: 13 px medium at the default size, 12 px at `sm`, 14
 | Foundation | Values |
 | --- | --- |
 | Spacing | 4-pt grid: 4, 8, 12, 16, 24, 32, 48, 64. Cards and grouped lists pad 16 (6 around rows); pages pad 24 (16 on phones) |
-| Radius | `xs 4` inline marks, keycaps, tick boxes · `sm 6` labelled and icon buttons, segmented controls, menu items (5 at the `sm` size and for badges and segments; 7 for the segmented track) · `md 10` fields, selects, rows, alerts · `lg 14` cards, grouped lists, menus, the palette, the composer, bubbles · `pill` pill tabs, chips, switches |
+| Radius | `xs 4` inline marks, keycaps, tick boxes · `sm 6` labelled and icon buttons, segmented controls, menu items (5 at the `sm` size and for badges and segments; 7 for the segmented track) · `md 10` fields, selects, rows, alerts · `lg 14` cards, grouped lists, menus, the palette, the composer, bubbles · `pill` pill tabs, chips, switches, the composer send button |
 | Reading column | 768 pt; bubbles at most 80% of it |
 | Heights | Buttons, inputs, selects and segmented controls: `sm` 24, default 28, `lg` 32; pill tabs 32; list rows 40; menu items 32; palette items 40. Icons 16 (14 at `sm`) |
 | Lists over tables | Settings, libraries and history are grouped lists (label outside, rows inside one card, no dividers). Tables are for numbers |
@@ -150,7 +150,7 @@ Component source owns appearance and supported variants; screens compose those v
 - **Overlays:** dialogs, sheets, popovers, tooltips and menus are `surfaceRaised` with `shadowFloat` over a `chrome` scrim where modal.
 - **Status:** dots and badges are neutral unless the colour means something. A status dot is `accent` for running, `attentionFill` for waiting, `successFill` for done, `danger` for failed and `icon` for idle, with a label beside it; chips name branches, PRs and counts. Approval gates sit on `attentionSurface`, name the agent and the exact command, "Allow" first.
 - **Chat:** bubbles on both sides: the user's bubble at the end on an `accent` face with `onAccent` text (in dark, `accent` mixed 22% into `surface`, so it does not glare), RushDino's bubble and the ask box at the start on `item`, with no border or shadow. Consecutive bubbles from one sender sit 4 px apart; a change of sender adds 16 px. Agent work traces live in Traces.
-- **Composer:** a `surface` box with a `hairStrong` ring (deepening on focus) and no shadow; the text on top, a quiet toolbar below with the send button at the end. Every chat surface uses the same composer.
+- **Composer:** a `surface` box with a `hairStrong` ring (deepening on focus) and no shadow; single-row by default (leading tools, text field, trailing tools ending in a circular send button) that expands to place the text above the toolbar when multiline or showing status or chips. Every chat surface uses the same composer.
 - **Scrollbars:** a 10 px clear track and a 6 px `border` pill thumb, shown while the pointer or focus is inside the scroller; long content uses the shared ScrollArea.
 - **Icons:** Lucide on the web (1.75 stroke), 16 px in buttons and rows, 14 px in small controls; 20/24/32 only for standalone or empty-state art. No Unicode glyphs as icons.
 

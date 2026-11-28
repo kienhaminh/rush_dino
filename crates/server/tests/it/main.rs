@@ -84,6 +84,7 @@ mod spaces;
 mod streamed_reply;
 mod subscription_metrics;
 mod system_smoke;
+mod telegram;
 mod temp_write_scope;
 mod tool_activity;
 mod tool_call_ids;

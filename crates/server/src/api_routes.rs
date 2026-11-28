@@ -265,6 +265,14 @@ api_routes! {
         GET routes::agents::get_agent_memory => Main "Read a peer bot's seat-scoped memory file",
         PUT routes::agents::put_agent_memory => "Update a peer bot's seat-scoped memory file",
     }
+    "/api/agents/:id/telegram" {
+        GET routes::telegram::get_connection => "Read a bot's Telegram connection status",
+        PUT routes::telegram::connect => "Connect a bot to Telegram with a BotFather token",
+        DELETE routes::telegram::disconnect => "Disconnect a bot from Telegram and remove its token",
+    }
+    "/api/agents/:id/telegram/pair" {
+        POST routes::telegram::regenerate_pairing => "Generate a fresh one-time Telegram pairing code for a bot",
+    }
     "/api/background-processes" {
         GET routes::background_processes::list => Agent "List the background processes the caller sees",
         POST routes::background_processes::start => Agent "Start a background process as the caller",
@@ -402,6 +410,9 @@ api_routes! {
     "/api/spaces/build/repos" {
         GET routes::build_space::list_repos => Agent "List repositories tracked by Space Build",
         POST routes::build_space::register_repo => "Track a local folder in Space Build",
+    }
+    "/api/spaces/build/folders" {
+        GET routes::build_space::browse_folders => "Browse directories on the machine when adding a Build project",
     }
     "/api/spaces/build/repos/:id" {
         PATCH routes::build_space::update_repo => "Rename a Build project",

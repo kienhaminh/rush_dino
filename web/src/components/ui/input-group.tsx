@@ -13,7 +13,7 @@ const inputGroupVariants = cva(
       variant: {
         default: "",
         composer:
-          "h-auto flex-col items-stretch gap-0 rounded-xl border-0 bg-card px-2.5 py-2 shadow-none ring-1 ring-hair-strong focus-within:ring-input has-[[data-slot=input-group-control]:focus-visible]:ring-1 has-[[data-slot=input-group-control]:focus-visible]:ring-input",
+          "h-auto gap-0 rounded-xl border-0 bg-card px-2 py-2 shadow-none ring-1 ring-hair-strong focus-within:ring-input has-[[data-slot=input-group-control]:focus-visible]:ring-1 has-[[data-slot=input-group-control]:focus-visible]:ring-input",
       },
     },
     defaultVariants: {
@@ -166,7 +166,7 @@ function InputGroupTextarea({
     <Textarea
       data-slot="input-group-control"
       className={cn(
-        "flex-1 resize-none rounded-none border-0 bg-transparent py-2 shadow-none ring-0 inset-ring-0 focus-visible:ring-0 focus-visible:inset-ring-0 disabled:opacity-100 aria-invalid:ring-0 aria-invalid:inset-ring-0 group-data-[variant=composer]/input-group:mr-2 group-data-[variant=composer]/input-group:ml-px group-data-[variant=composer]/input-group:mt-1.5 group-data-[variant=composer]/input-group:mb-0 group-data-[variant=composer]/input-group:w-[calc(100%-9px)] group-data-[variant=composer]/input-group:min-h-[27px] group-data-[variant=composer]/input-group:max-h-[150px] group-data-[variant=composer]/input-group:flex-none group-data-[variant=composer]/input-group:px-1 group-data-[variant=composer]/input-group:pt-0.5 group-data-[variant=composer]/input-group:pb-1 group-data-[variant=composer]/input-group:text-sm group-data-[variant=composer]/input-group:leading-snug group-data-[variant=composer]/input-group:[scrollbar-width:none]",
+        "flex-1 resize-none rounded-none border-0 bg-transparent py-2 shadow-none ring-0 inset-ring-0 focus-visible:ring-0 focus-visible:inset-ring-0 disabled:opacity-100 aria-invalid:ring-0 aria-invalid:inset-ring-0 group-data-[variant=composer]/input-group:h-auto group-data-[variant=composer]/input-group:min-h-7 group-data-[variant=composer]/input-group:max-h-40 group-data-[variant=composer]/input-group:w-full group-data-[variant=composer]/input-group:min-w-0 group-data-[variant=composer]/input-group:px-1.5 group-data-[variant=composer]/input-group:py-1.5 group-data-[variant=composer]/input-group:text-sm group-data-[variant=composer]/input-group:leading-snug group-data-[variant=composer]/input-group:[scrollbar-width:none]",
         className,
       )}
       {...props}

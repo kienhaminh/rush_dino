@@ -100,12 +100,3 @@
   font-size: var(--type-secondary);
   line-height: 18px;
 }
-/* The handoff form above a direct thread's composer. */
-.direct-handoff-form {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 12px;
-  border-radius: var(--corner-lg);
-  background: var(--item);
-}
