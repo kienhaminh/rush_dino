@@ -175,7 +175,9 @@ test("BuildSpacePage enables Build Space and starts a session in the new project
     await flushUi();
 
     expect(host.textContent).toContain("Projects");
-    expect(host.textContent).toContain("New thread");
+    expect(
+      host.querySelector('button[aria-label="New thread"]'),
+    ).not.toBeNull();
     expect(host.textContent).toContain("Start a Build Session");
 
     const newProject = host.querySelector<HTMLButtonElement>(
@@ -1288,9 +1290,13 @@ test("BuildSpacePage sidebar: tree, pins, search and a new thread in the open pr
       host.querySelector('button[aria-current="page"]')?.textContent,
     ).toContain("Old work, Building");
 
+    // The top row counts the sessions waiting on the operator and those running.
+    expect(
+      host.querySelector('[aria-label="Session counts"]')?.textContent,
+    ).toBe("0 Need You1 Running");
     // Search reaches collapsed projects.
-    const searchBtn = Array.from(host.querySelectorAll("button")).find(
-      (btn) => btn.textContent === "Search",
+    const searchBtn = host.querySelector<HTMLButtonElement>(
+      'button[aria-label="Search"]',
     )!;
     await act(async () => searchBtn.click());
     const search = host.querySelector<HTMLInputElement>(
@@ -1312,8 +1318,8 @@ test("BuildSpacePage sidebar: tree, pins, search and a new thread in the open pr
     expect(JSON.parse(pin?.body ?? "{}")).toEqual({ pinned: true });
 
     // New thread stays empty in the open project, not on its first session.
-    const newThread = Array.from(host.querySelectorAll("button")).find(
-      (btn) => btn.textContent === "New thread",
+    const newThread = host.querySelector<HTMLButtonElement>(
+      'button[aria-label="New thread"]',
     )!;
     await act(async () => newThread.click());
     await flushUi();
@@ -1439,10 +1445,20 @@ test("BuildSpacePage sidebar: Latest lists every session newest first, with Pinn
   });
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
-  const modeButton = (name: string) =>
-    Array.from(host.querySelectorAll<HTMLButtonElement>("button")).find(
-      (btn) => btn.textContent?.trim() === name,
+  // The View menu (filter icon) picks Projects or Latest.
+  const chooseView = async (name: string) => {
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>('button[aria-label="View"]')!
+        .click(),
     );
+    await flushUi();
+    const item = Array.from(
+      document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+    ).find((el) => el.textContent?.trim() === name)!;
+    await act(async () => item.click());
+    await flushUi();
+  };
   const latestRows = () =>
     Array.from(host.querySelectorAll('ul[aria-label="Latest sessions"] li'));
   try {
@@ -1466,8 +1482,7 @@ test("BuildSpacePage sidebar: Latest lists every session newest first, with Pinn
     expect(host.querySelector('section[aria-label="Projects"]')).not.toBeNull();
     expect(latestRows()).toHaveLength(0);
 
-    await act(async () => modeButton("Latest")!.click());
-    await flushUi();
+    await chooseView("Latest");
     expect(host.querySelector('section[aria-label="Projects"]')).toBeNull();
     expect(host.textContent).toContain("Latest Sessions");
     // Newest first across projects, each with its project name.
@@ -1483,8 +1498,8 @@ test("BuildSpacePage sidebar: Latest lists every session newest first, with Pinn
     ).toContain("One");
 
     // Search in Latest keeps sessions whose title or project name matches.
-    const searchBtn = Array.from(host.querySelectorAll("button")).find(
-      (btn) => btn.textContent === "Search",
+    const searchBtn = host.querySelector<HTMLButtonElement>(
+      'button[aria-label="Search"]',
     )!;
     await act(async () => searchBtn.click());
     const search = host.querySelector<HTMLInputElement>(
@@ -1500,8 +1515,7 @@ test("BuildSpacePage sidebar: Latest lists every session newest first, with Pinn
     ]);
     await act(async () => setFormValue(search, ""));
 
-    await act(async () => modeButton("Projects")!.click());
-    await flushUi();
+    await chooseView("Projects");
     expect(host.querySelector('section[aria-label="Projects"]')).not.toBeNull();
     expect(latestRows()).toHaveLength(0);
   } finally {
