@@ -148,7 +148,7 @@ async fn subscriptions_report_remote_quota_cache_failures_and_account_changes() 
     let (app, state) =
         support::build_test_app_with_state(home.path(), config, credentials.clone()).await;
     let base = support::signed::serve(app).await;
-    rushdino_server::routes::metrics_subscriptions::spawn_refresh(
+    rushdino_server::metrics_service::subscriptions::spawn_refresh(
         state.clone(),
         std::time::Duration::from_millis(250),
     );

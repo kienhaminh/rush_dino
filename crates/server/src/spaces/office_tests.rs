@@ -8,8 +8,8 @@ async fn pool() -> (tempfile::TempDir, SqlitePool) {
         .await
         .unwrap();
     for migration in [
-        include_str!("../../../spaces/office/migrations/001_office_pages.sql"),
-        include_str!("../../../spaces/office/migrations/002_office_page_authors.sql"),
+        include_str!("../../../../spaces/office/migrations/001_office_pages.sql"),
+        include_str!("../../../../spaces/office/migrations/002_office_page_authors.sql"),
     ] {
         sqlx::raw_sql(migration).execute(&pool).await.unwrap();
     }

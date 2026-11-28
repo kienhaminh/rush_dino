@@ -2,6 +2,7 @@
 //! (`builtin:research`, docs/features/research.md).
 
 use std::collections::{BTreeMap, HashMap};
+use std::path::Path;
 use std::sync::Arc;
 
 use chrono::{SecondsFormat, Utc};
@@ -10,8 +11,10 @@ use serde_json::{json, Value};
 use sqlx::Row;
 use uuid::Uuid;
 
-use rushdino_agent::{AgentMessage, AgentMessageStore, RunListFilter};
-use rushdino_common::{AppError, Result};
+use rushdino_agent::{AgentEngine, AgentMessage, AgentMessageStore, AgentRuntime, RunListFilter};
+use rushdino_common::{error::RefusalKind, AppError, Result};
+
+use crate::spaces::build::worktrees;
 
 pub(crate) const EXPERIMENT_STATUSES: &[&str] = &["planned", "running", "done", "failed", "frozen"];
 const RUN_STATUSES: &[&str] = &["queued", "running", "done", "failed", "oom", "cancelled"];
@@ -729,6 +732,312 @@ pub async fn create_paper_row(
         .ok_or_else(|| AppError::NotFound(format!("unknown research paper: {id}")))
 }
 
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn create_project_row(
+    pool: &sqlx::SqlitePool,
+    name: &str,
+    path: &str,
+    branch: &str,
+    primary_metric: &str,
+) -> Result<ResearchProject> {
+    let now = now_iso();
+    let id: String = sqlx::query_scalar(
+        "INSERT INTO research_projects (id, name, path, default_branch, primary_metric, created_at, updated_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6) \
+         ON CONFLICT(path) DO UPDATE SET name = excluded.name, updated_at = excluded.updated_at \
+         RETURNING id",
+    )
+    .bind(Uuid::new_v4().to_string())
+    .bind(name)
+    .bind(path)
+    .bind(branch)
+    .bind(primary_metric)
+    .bind(now)
+    .fetch_one(pool)
+    .await?;
+    load_project(pool, &id).await
+}
+
+pub(crate) async fn update_project_row(
+    pool: &sqlx::SqlitePool,
+    id: &str,
+    name: &str,
+    metric: &str,
+) -> Result<ResearchProject> {
+    sqlx::query(
+        "UPDATE research_projects SET name = ?1, primary_metric = ?2, updated_at = ?3 WHERE id = ?4",
+    )
+    .bind(name)
+    .bind(metric)
+    .bind(now_iso())
+    .bind(id)
+    .execute(pool)
+    .await?;
+    load_project(pool, id).await
+}
+
+pub(crate) async fn delete_project_row(pool: &sqlx::SqlitePool, id: &str) -> Result<()> {
+    let missions: Vec<String> =
+        sqlx::query_scalar("SELECT mission_id FROM research_experiments WHERE project_id = ?1")
+            .bind(id)
+            .fetch_all(pool)
+            .await?;
+    for mission in missions {
+        rushdino_agent::mission_folders::retire(pool, &mission).await?;
+    }
+    let res = sqlx::query("DELETE FROM research_projects WHERE id = ?1")
+        .bind(id)
+        .execute(pool)
+        .await?;
+    if res.rows_affected() == 0 {
+        return Err(AppError::NotFound(format!(
+            "unknown research project: {id}"
+        )));
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn create_experiment_row(
+    pool: &sqlx::SqlitePool,
+    id: &str,
+    project_id: &str,
+    parent_id: Option<&str>,
+    title: &str,
+    hypothesis: &str,
+    command: &str,
+    base_branch: &str,
+    branch_name: Option<&str>,
+    conversation_id: &str,
+) -> Result<()> {
+    let now = now_iso();
+    sqlx::query(
+        "INSERT INTO research_experiments (id, project_id, parent_id, title, hypothesis, command, \
+         base_branch, branch_name, conversation_id, mission_id, status, summary, created_at, updated_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'planned', '', ?11, ?11)",
+    )
+    .bind(id)
+    .bind(project_id)
+    .bind(parent_id)
+    .bind(title)
+    .bind(hypothesis)
+    .bind(command)
+    .bind(base_branch)
+    .bind(branch_name)
+    .bind(conversation_id)
+    .bind(format!("research-{id}"))
+    .bind(&now)
+    .execute(pool)
+    .await?;
+    touch_project(pool, project_id).await
+}
+
+pub(crate) async fn delete_experiment_row(pool: &sqlx::SqlitePool, id: &str) -> Result<()> {
+    let mission: Option<String> =
+        sqlx::query_scalar("SELECT mission_id FROM research_experiments WHERE id = ?1")
+            .bind(id)
+            .fetch_optional(pool)
+            .await?;
+    let Some(mission) = mission else {
+        return Err(AppError::NotFound(format!(
+            "unknown research experiment: {id}"
+        )));
+    };
+    rushdino_agent::mission_folders::retire(pool, &mission).await?;
+    sqlx::query("DELETE FROM research_experiments WHERE id = ?1")
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Refuses with `experiment_busy` while another experiment in the project is working.
+pub(crate) async fn ensure_project_free(
+    pool: &sqlx::SqlitePool,
+    runtime: &AgentRuntime,
+    engine: Option<&AgentEngine>,
+    project_id: &str,
+    except: Option<&str>,
+) -> Result<()> {
+    let rows = sqlx::query(
+        "SELECT id, title, conversation_id, mission_id FROM research_experiments WHERE project_id = ?1",
+    )
+    .bind(project_id)
+    .fetch_all(pool)
+    .await?;
+    let takes_tasks = |agent: &str| {
+        agent == rushdino_agent::agent_manager::MAIN_BOT_ID
+            || engine.is_some_and(|engine| {
+                engine
+                    .agent_manager()
+                    .get(agent)
+                    .is_some_and(|teammate| teammate.inbox_enabled)
+            })
+    };
+    for row in rows {
+        let id: String = row.get("id");
+        if except == Some(id.as_str()) {
+            continue;
+        }
+        let open: Vec<(String, String)> = sqlx::query_as(
+            "SELECT to_agent, state FROM agent_messages \
+             WHERE mission_id = ?1 AND state IN ('pending', 'processing')",
+        )
+        .bind(row.get::<String, _>("mission_id"))
+        .fetch_all(pool)
+        .await?;
+        let mut busy = open
+            .iter()
+            .any(|(to, st)| st == "processing" || takes_tasks(to));
+        if !busy {
+            let runs = runtime
+                .list_runs(RunListFilter {
+                    conversation_id: Some(row.get("conversation_id")),
+                    limit: 20,
+                    ..Default::default()
+                })
+                .await?;
+            busy = runs.iter().any(|run| is_active_run(run.state));
+        }
+        if busy {
+            let title: String = row.get("title");
+            return Err(AppError::Refused {
+                kind: RefusalKind::Conflict,
+                code: "experiment_busy",
+                message: format!(
+                    "experiment `{title}` is still running in this project; wait for it or stop it first"
+                ),
+            });
+        }
+    }
+    Ok(())
+}
+
+pub(crate) async fn mark_experiment_running_if_planned(
+    pool: &sqlx::SqlitePool,
+    id: &str,
+    current_status: &str,
+) -> Result<()> {
+    if current_status == "planned" {
+        sqlx::query(
+            "UPDATE research_experiments SET status = 'running', updated_at = ?1 WHERE id = ?2",
+        )
+        .bind(now_iso())
+        .bind(id)
+        .execute(pool)
+        .await?;
+    }
+    Ok(())
+}
+
+pub(crate) async fn touch_experiment(pool: &sqlx::SqlitePool, id: &str) -> Result<()> {
+    sqlx::query("UPDATE research_experiments SET updated_at = ?1 WHERE id = ?2")
+        .bind(now_iso())
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+pub(crate) async fn delete_paper_row(pool: &sqlx::SqlitePool, id: &str) -> Result<()> {
+    let res = sqlx::query("DELETE FROM research_papers WHERE id = ?1")
+        .bind(id)
+        .execute(pool)
+        .await?;
+    if res.rows_affected() == 0 {
+        return Err(AppError::NotFound(format!("unknown research paper: {id}")));
+    }
+    Ok(())
+}
+
+fn slugify(raw: &str) -> String {
+    let mut out = String::new();
+    let mut prev_dash = false;
+    for ch in raw.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+            prev_dash = false;
+        } else if !prev_dash && !out.is_empty() {
+            out.push('-');
+            prev_dash = true;
+        }
+        if out.len() >= 32 {
+            break;
+        }
+    }
+    let trimmed = out.trim_matches('-').to_owned();
+    if trimmed.is_empty() {
+        "experiment".to_owned()
+    } else {
+        trimmed
+    }
+}
+
+fn git_stdout(folder: &Path, args: &[&str]) -> Option<String> {
+    let output = worktrees::git(folder).args(args).output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    (!text.is_empty()).then_some(text)
+}
+
+fn is_repo_top_level(folder: &Path) -> bool {
+    let top = git_stdout(folder, &["rev-parse", "--show-toplevel"])
+        .and_then(|top| Path::new(&top).canonicalize().ok());
+    top.is_some() && top == folder.canonicalize().ok()
+}
+
+/// The branch the folder has checked out, for display only.
+pub(crate) fn current_branch(folder: &Path) -> String {
+    git_stdout(folder, &["rev-parse", "--abbrev-ref", "HEAD"])
+        .filter(|branch| branch != "HEAD")
+        .unwrap_or_else(|| "main".to_owned())
+}
+
+/// A branch name the server created, safe to name a ref: `orx/` plus a slug.
+fn is_experiment_branch(name: &str) -> bool {
+    name.strip_prefix("orx/").is_some_and(|slug| {
+        !slug.is_empty()
+            && !slug.starts_with('-')
+            && slug
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+    })
+}
+
+/// Creates `orx/<slug>` with `git branch` (never a checkout, so no file in the folder changes).
+pub(crate) fn create_experiment_branch(
+    folder: &Path,
+    title: &str,
+    id: &str,
+    parent_branch: Option<&str>,
+) -> Option<String> {
+    if !is_repo_top_level(folder) {
+        return None;
+    }
+    let start = match parent_branch {
+        Some(branch) if is_experiment_branch(branch) => format!("refs/heads/{branch}"),
+        Some(_) => return None,
+        None => "HEAD".to_owned(),
+    };
+    let slug = slugify(title);
+    let short_id = &id[..id.len().min(6)];
+    for name in [format!("orx/{slug}"), format!("orx/{slug}-{short_id}")] {
+        if !is_experiment_branch(&name) {
+            continue;
+        }
+        let created = worktrees::git(folder)
+            .args(["branch", "--end-of-options", &name, &start])
+            .output();
+        if created.is_ok_and(|out| out.status.success()) {
+            return Some(name);
+        }
+    }
+    tracing::warn!(folder = %folder.display(), start, "could not create research experiment branch");
+    None
+}
+
 #[cfg(test)]
-#[path = "research_space_domain_tests.rs"]
+#[path = "research_tests.rs"]
 mod tests;

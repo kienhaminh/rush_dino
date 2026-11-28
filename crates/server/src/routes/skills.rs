@@ -4,26 +4,16 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 
-use rushdino_agent::{Skill, SkillManager};
+use rushdino_agent::Skill;
 use rushdino_common::{AppError, Result};
 
 use crate::{
-    routes::{
-        agent_view::{humanize_agent_name, parse_configured_ids},
-        agents::offline_agent_manager,
+    agent_workspace_service::{
+        humanize_agent_name, is_built_in_skill_name, offline_agent_manager, offline_skill_manager,
+        parse_configured_ids,
     },
     state::AppState,
 };
-
-fn offline_skill_manager(state: &AppState) -> SkillManager {
-    let config = state.config();
-    let manager = SkillManager::new(config.data_dir.join("skills"))
-        .with_disabled(config.capabilities.disabled_skills.clone());
-    if let Some(spaces) = state.runtime.spaces() {
-        manager.set_space_skills(spaces.active_skills());
-    }
-    manager
-}
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -184,11 +174,6 @@ pub async fn delete_skill(
     }
 
     Ok(Json(serde_json::json!({ "deleted": true, "name": name })))
-}
-
-/// Skills RushDino ships; not editable or deletable via the API.
-pub fn is_built_in_skill_name(name: &str) -> bool {
-    rushdino_common::skills::is_bundled(name)
 }
 
 fn map_skill(

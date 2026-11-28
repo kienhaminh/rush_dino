@@ -12,7 +12,7 @@ use rushdino_agent::{
 };
 use rushdino_common::{AppError, Result};
 
-use super::agents::offline_agent_manager;
+use crate::agent_workspace_service::offline_agent_manager;
 use crate::state::AppState;
 
 #[derive(Debug, Default, Deserialize)]

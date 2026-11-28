@@ -60,6 +60,20 @@ pub struct SkipVersionRequest {
     pub version: String,
 }
 
+pub async fn prepare_handler(
+    State(state): State<AppState>,
+) -> Result<Json<serde_json::Value>> {
+    let readiness = crate::update_maintenance::prepare_update(&state).await?;
+    Ok(Json(json!(readiness)))
+}
+
+pub async fn cancel_handler(
+    State(state): State<AppState>,
+) -> Result<Json<serde_json::Value>> {
+    crate::update_maintenance::cancel_update(&state).await?;
+    Ok(Json(json!({ "status": "cancelled" })))
+}
+
 /// Mark a version as skipped so it no longer surfaces in update notifications.
 ///
 /// Persists the skipped version to `~/.rushdino/skipped_versions.json`.

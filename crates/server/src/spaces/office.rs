@@ -565,5 +565,5 @@ pub async fn set_conversation(
 }
 
 #[cfg(test)]
-#[path = "office_pages_tests.rs"]
+#[path = "office_tests.rs"]
 mod tests;

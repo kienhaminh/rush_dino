@@ -141,7 +141,7 @@ pub async fn connect_complete(
     drop(config_guard);
 
     let _ = crate::refresh_engine_provider(&state).await;
-    super::providers::sync_openrouter_profile(&state, &profile);
+    crate::provider_profiles::sync_openrouter_profile(&state, &profile);
 
     Ok(Json(serde_json::json!({
         "status": "connected",

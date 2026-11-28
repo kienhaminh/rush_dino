@@ -2,9 +2,7 @@
 
 use std::time::Duration;
 
-use axum::Json;
 use serde::Serialize;
-use serde_json::json;
 
 use crate::state::AppState;
 
@@ -147,20 +145,6 @@ pub async fn request_managed_action(marker: &str) -> rushdino_common::Result<()>
 
 pub fn maintenance(state: &AppState) -> bool {
     state.runtime.safety().maintenance.maintenance()
-}
-
-pub async fn prepare_handler(
-    axum::extract::State(state): axum::extract::State<AppState>,
-) -> rushdino_common::Result<Json<serde_json::Value>> {
-    let readiness = prepare_update(&state).await?;
-    Ok(Json(json!(readiness)))
-}
-
-pub async fn cancel_handler(
-    axum::extract::State(state): axum::extract::State<AppState>,
-) -> rushdino_common::Result<Json<serde_json::Value>> {
-    cancel_update(&state).await?;
-    Ok(Json(json!({"status":"cancelled"})))
 }
 
 #[cfg(test)]
