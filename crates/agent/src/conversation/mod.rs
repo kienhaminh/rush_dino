@@ -1,0 +1,55 @@
+use std::sync::Arc;
+
+use chrono::Utc;
+use sqlx::SqlitePool;
+
+use rushdino_common::models::Conversation;
+
+mod context;
+mod lifecycle;
+mod messages;
+
+#[cfg(test)]
+#[allow(unused_imports)]
+use context::legacy_model_alias;
+#[cfg(test)]
+#[allow(unused_imports)]
+use rushdino_common::models::Message;
+#[cfg(test)]
+#[allow(unused_imports)]
+use uuid::Uuid;
+
+/// User turns a newly selected model receives from the prior conversation.
+pub const SWITCH_CONTEXT_EXCHANGES: usize = 8;
+
+#[derive(Debug, Clone)]
+pub struct ConversationRecord {
+    pub conversation: Conversation,
+    pub archived_at: Option<chrono::DateTime<Utc>>,
+}
+
+pub struct ConversationManager {
+    pub(super) pool: Arc<SqlitePool>,
+}
+
+impl ConversationManager {
+    pub(crate) fn pool(&self) -> Arc<SqlitePool> {
+        self.pool.clone()
+    }
+
+    pub fn new(pool: Arc<SqlitePool>) -> Self {
+        Self { pool }
+    }
+}
+
+#[cfg(test)]
+#[path = "conversation_tests.rs"]
+mod tests;
+
+#[cfg(test)]
+#[path = "conversation_model_tests.rs"]
+mod model_tests;
+
+#[cfg(test)]
+#[path = "conversation_anthropic_tests.rs"]
+mod anthropic_tests;

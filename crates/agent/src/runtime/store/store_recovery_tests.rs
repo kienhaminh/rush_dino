@@ -2,7 +2,7 @@ use serde_json::json;
 
 #[tokio::test]
 async fn only_saved_delegate_frames_preserve_child_runs_during_reconciliation() {
-    let (runtime, pool) = super::super::service::AgentRuntime::in_memory().await;
+    let (runtime, pool) = crate::runtime::service::AgentRuntime::in_memory().await;
     for (id, source) in [
         ("root", None),
         ("child", Some("tool:delegate")),
