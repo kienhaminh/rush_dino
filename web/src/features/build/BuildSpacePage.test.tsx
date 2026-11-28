@@ -466,6 +466,19 @@ test("BuildSpacePage renames the project and guards IME Enter when sending to Ma
                 position: "0",
               },
             },
+            {
+              message: {
+                id: "chat-2",
+                role: "assistant",
+                content: "Auth checks are tightened and reviewed.",
+                created_at: "2026-11-26T00:05:00Z",
+              },
+              order: {
+                createdAtText: "2026-11-26T00:05:00Z",
+                stream: 0,
+                position: "1",
+              },
+            },
           ],
           olderCursor: null,
           state: {
@@ -559,9 +572,25 @@ test("BuildSpacePage renames the project and guards IME Enter when sending to Ma
       "Implement token check in routes/auth.rs",
     );
     expect(host.textContent).toContain("Please tighten auth checks");
-    expect(host.textContent).toContain(
-      "Scope: crates/server/src/routes/auth.rs",
+    // The thread shows outcomes: work items, numbered posts without scope or proof, and the result.
+    const thread = host.querySelector('[aria-label="Build conversation"]')!;
+    expect(
+      thread.querySelector('[aria-label="Work items"]')?.textContent,
+    ).toContain("Inspect middleware routes");
+    expect(thread.textContent).toContain("0 of 1 done");
+    const post = thread.querySelector<HTMLElement>('article[aria-label*="#1"]');
+    expect(post?.textContent).toContain(
+      "Implement token check in routes/auth.rs",
     );
+    expect(thread.textContent).not.toContain("Scope:");
+    expect(thread.textContent).not.toContain("Proof:");
+    await waitForText(host, "PR #491 · build/refactor-auth-sess1 → main");
+    const result = thread.querySelector('[aria-label="Result"]');
+    expect(result?.textContent).toContain(
+      "Auth checks are tightened and reviewed.",
+    );
+    expect(result?.textContent).toContain("1/2 checks passed");
+    expect(result?.textContent).toContain("Approved");
     expect(
       host.querySelector('button[aria-current="page"]')?.textContent,
     ).toContain("Refactor auth middleware");
