@@ -6,6 +6,7 @@ mod attention_service;
 mod background_choice;
 mod background_workers;
 pub mod capabilities_service;
+pub mod channels;
 #[cfg(target_os = "macos")]
 mod codex_app_server;
 mod codex_dictation;

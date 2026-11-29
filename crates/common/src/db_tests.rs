@@ -230,7 +230,8 @@ async fn fresh_database_migrates_and_reopens() {
             .fetch_all(&pool)
             .await
             .expect("list applied migrations");
-    assert_eq!(applied_versions, [EXPECTED_BASELINE_VERSION]);
+    assert_eq!(applied_versions[0], EXPECTED_BASELINE_VERSION);
+    assert_eq!(applied_versions.len(), MIGRATOR.iter().count());
 
     pool.close().await;
 
@@ -466,7 +467,7 @@ async fn historical_session_migration_reopens_without_rewriting_checksums() {
         if compatible {
             assert_eq!(
                 after.len(),
-                1,
+                MIGRATOR.iter().count(),
                 "the legacy history is replaced by the baseline"
             );
             assert_eq!(after[0].0, BASELINE_VERSION);
@@ -579,7 +580,10 @@ async fn retired_peer_migration_history_requires_known_checksums_and_preserves_d
             let versions: Vec<i64> = after.iter().map(|(version, _)| *version).collect();
             assert_eq!(
                 versions,
-                [BASELINE_VERSION],
+                MIGRATOR
+                    .iter()
+                    .map(|migration| migration.version)
+                    .collect::<Vec<_>>(),
                 "the legacy history is replaced by the baseline"
             );
         } else {
@@ -1146,7 +1150,8 @@ async fn a_v0_1_3_database_upgrades_to_the_baseline_and_keeps_its_data() {
             .fetch_all(&upgraded)
             .await
             .unwrap();
-    assert_eq!(versions, [BASELINE_VERSION]);
+    let expected: Vec<i64> = MIGRATOR.iter().map(|migration| migration.version).collect();
+    assert_eq!(versions, expected, "only the baseline and what follows it");
 
     let fresh_home = tempfile::tempdir().unwrap();
     let fresh = open_and_migrate(&fresh_home.path().join("data.db"))
@@ -1164,6 +1169,64 @@ async fn a_v0_1_3_database_upgrades_to_the_baseline_and_keeps_its_data() {
         prebaseline_backups(home.path()).is_empty(),
         "an upgrade is never a reset"
     );
+}
+
+// A development database that recorded `bot_seat_notes_self_source` under the baseline's version
+// forgets that row, upgrades to the baseline, and keeps its seat notes.
+#[tokio::test]
+async fn seat_notes_recorded_at_the_baseline_version_still_upgrade() {
+    let home = tempfile::tempdir().unwrap();
+    let db_path = home.path().join("data.db");
+    let pool = init_pool(&db_path).await.unwrap();
+    LEGACY.run(&pool).await.unwrap();
+    let seat_notes = MIGRATOR
+        .iter()
+        .find(|migration| migration.description.contains("bot seat notes self source"))
+        .expect("the seat-notes migration follows the baseline");
+    sqlx::raw_sql(seat_notes.sql.as_ref())
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO _sqlx_migrations (version, description, installed_on, success, checksum, execution_time) \
+         VALUES (?, ?, CURRENT_TIMESTAMP, 1, ?, 0)",
+    )
+    .bind(BASELINE_VERSION)
+    .bind(seat_notes.description.as_ref())
+    .bind(seat_notes.checksum.as_ref())
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO bot_seat_notes (bot_id, version, text, source, created_at) \
+         VALUES ('main', 1, 'kept note', 'self', 'now')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
+
+    let upgraded = open_and_migrate(&db_path)
+        .await
+        .expect("the database upgrades");
+    let text: String = sqlx::query_scalar("SELECT text FROM bot_seat_notes WHERE bot_id = 'main'")
+        .fetch_one(&upgraded)
+        .await
+        .unwrap();
+    assert_eq!(text, "kept note");
+    let versions: Vec<i64> =
+        sqlx::query_scalar("SELECT version FROM _sqlx_migrations ORDER BY version")
+            .fetch_all(&upgraded)
+            .await
+            .unwrap();
+    let expected: Vec<i64> = MIGRATOR.iter().map(|migration| migration.version).collect();
+    assert_eq!(versions, expected);
+    let fresh_home = tempfile::tempdir().unwrap();
+    let fresh = open_and_migrate(&fresh_home.path().join("data.db"))
+        .await
+        .unwrap();
+    assert_eq!(schema_of(&upgraded).await, schema_of(&fresh).await);
+    assert!(prebaseline_backups(home.path()).is_empty());
 }
 
 // v0.1.3 had one Telegram bot for Main. Its private chats and its pairing outlive the legacy drop

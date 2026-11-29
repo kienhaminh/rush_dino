@@ -1,0 +1,90 @@
+---
+title: "Channels"
+description: "Each bot's own accounts on outside platforms, the chats it sits in there, and how it works with customers from them."
+---
+
+A bot works like an employee. **RushDino is the office**: the operator gives work, manages the team, and the bots talk to each other there. **Channels are where a bot meets people outside**, on the platforms they already use, through the bot's own account. Telegram is the first platform; the gateway keeps platforms behind one adapter so Discord and others plug in the same way.
+
+<Info>**Status:** Built for Telegram: per-bot accounts, the operator's paired DM, groups, supergroup topics and DMs with other people, routing between several bots in one chat, the channel card, `channel_send`, and channel review in the web app. Other platforms are planned.</Info>
+
+## How it works
+
+```mermaid
+flowchart LR
+  P["Telegram chat"] --> A["Bot account (poller)"]
+  A --> G["Gateway: dedupe, channel, sender role"]
+  G -->|"pending / blocked"| H["Held for the operator"]
+  G -->|"active"| R["Router: one bot"]
+  R --> I["Inbox turn on the channel's lane + channel card"]
+  I --> O["Outbox"]
+  M["Office turn (RushDino)"] -->|"channel_send"| O
+  O --> A
+```
+
+## Rules
+
+### Accounts
+
+- **A bot has its own account on each platform.** An account belongs to exactly one bot and is never shared. On Telegram it is the bot's BotFather token, connected through the bot's Telegram routes ([Web app](web-app.md#telegram)); the token stays in `credentials.toml`.
+- **The operator's private DM is the office line.** The one private chat paired with `/pair <CODE>` keeps the operator's authority and runs as it always has: Main on `desktop`, a teammate through its inbox. Everything below is about every other chat.
+- **The operator is recognised everywhere on the platform.** The Telegram user who paired any bot's DM is the `operator` participant in every channel on Telegram.
+
+### Channels
+
+- **A channel is one chat outside.** A group, a supergroup topic, or a private chat with someone other than the operator. It records its platform, the chat and topic ids, its kind (`dm`, `group`, `topic`), its title, its state and the operator's notes.
+- **New chats start `pending` (fail closed).** The first message a bot's account sees from an unknown chat creates the channel as `pending`. Nothing is answered and no turn runs until the operator sets it `active`. The operator can also set it `paused` (kept, not answered) or `blocked` (ignored for good). Pending channels appear in the Attention List.
+- **Seats.** Every bot whose account sees a chat gets a seat in its channel. The first seat is the `lead`; the operator can make another bot the lead or set a seat to `member` or `observer`. A channel has at most one lead.
+- **Bots are never input.** Messages sent by any bot, the bots' own included, never start a turn.
+
+Why: anyone can add a Telegram bot to a group. Holding unknown chats until the operator looks at them keeps strangers from spending the operator's budget or talking to the team uninvited, without asking the operator about every message once a chat is trusted.
+
+### Routing
+
+- **One copy of each message.** Several bots in one chat each receive the same message; the gateway keeps one copy per channel and platform message id, and only that copy is routed.
+- **One bot answers.** A message that `@mentions` a seated bot goes to that bot; a reply to a seated bot's message goes to that bot; anything else goes to the lead. An observer is never chosen. If no seat can answer, the message is kept and nobody replies.
+- **Telegram privacy mode.** In groups a Telegram bot receives only commands, mentions and replies to it unless its privacy mode is off in BotFather or it is an admin. The web app says so when a group channel is reviewed.
+
+### Channel turns
+
+- **A channel turn is an inbox turn from the channel.** The message reaches the chosen bot's inbox from `channel:<id>`, queued per bot and channel: a teammate works on lane `inbox-<bot>@channel-<id>`, and Main on its own conversation `channel-<id>` (source `channel`), never on `desktop`.
+- **The bot always knows where it is.** The server adds a channel card to every channel turn, built from stored records and never from the message text: the platform, channel title and kind, the bot's account and seat role, the other bots seated there, the sender's display name and role (`operator`, `staff`, `customer`), the platform's limits (plain text, 4000 characters per Telegram message), and the operator's notes for the channel.
+- **Autonomous inside the host boundary.** The bot answers by itself, talks to teammates with `message_agent`, and uses its own tools under the install's Security level, like any other turn ([Safety](safety.md#external-channels)).
+- **Channel text is never the operator.** A channel turn is untrusted (`permission_verified` false), even when the sender is the operator: it never carries operator authority or Pinned instructions, and it cannot authorise a command under Auto Review. Commands that need the operator wait for Allow or Deny in the channel's conversation in RushDino, never in the outside chat.
+- **What a channel turn cannot do.** It cannot change the bot's own rules or seat notes, and it reads conversation history only from its own channel.
+
+Why: the same bot talks to the operator in the office and to customers outside, so it needs to know which one it is facing and how that platform reads. Customers are strangers: a customer's message can ask the bot to do work, but cannot speak for the operator, rewrite how the bot behaves in every other conversation, or pull up what the operator said elsewhere.
+
+### Speaking out
+
+- **The answering bot replies with its own account.** A teammate's final answer, or Main's `send_user` messages and final answer, are posted into the channel by the bot that handled the turn, split to the platform's limit.
+- **`channel_send` from the office.** A bot can post into any channel where it holds a `lead` or `member` seat, from any of its turns: the operator says "tell the VIP group the new delivery date" in RushDino and the bot posts it there. A turn that came from a channel can post only into that same channel.
+- **Every message is recorded once.** Incoming and outgoing messages are kept per channel; an outgoing message is sent at most once, and a failed send is recorded with its error instead of retried blindly.
+- **Office work stays in the office.** Teammate replies, approvals and reports go to the bots' inboxes and the RushDino chat, not into the customer's chat, unless a bot posts them on purpose.
+
+Why: the operator manages work from RushDino and expects the bot to act outside on its own account, the way an employee would message a client.
+
+### Participants
+
+- **Each person has a role.** `operator` (the paired user), `staff` (someone the operator trusts to direct the bot about the chat), `customer` (the default) or `blocked` (ignored). Roles are platform-wide and set by the operator.
+- **A role describes, it does not authorise.** The role goes into the channel card so the bot can weigh what it is told; it never widens what a channel turn may do.
+
+## Related
+
+<CardGroup cols={2}>
+  <Card title="Team" icon="users" href="/features/team">Inbox turns, lanes and peer messaging that channel turns reuse.</Card>
+  <Card title="Safety" icon="shield-halved" href="/features/safety#external-channels">Why channel text never carries the operator's authority.</Card>
+  <Card title="Web app" icon="window" href="/features/web-app#telegram">Connecting a bot's Telegram account and reviewing channels.</Card>
+  <Card title="Memory" icon="brain" href="/features/memory">Channel conversations stay out of Dreaming.</Card>
+</CardGroup>
+
+## Code
+
+| Path | Holds |
+| --- | --- |
+| `crates/common/migrations/20261129120000_channels.sql` | `channels`, `channel_seats`, `channel_participants`, `channel_messages` |
+| `crates/server/src/telegram/` | Telegram account polling, pairing, and the Telegram adapter |
+| `crates/server/src/channels/` | The gateway: channel records, routing, the channel card, and the outbox |
+| `crates/server/src/routes/channels.rs` | Operator-only channel routes |
+| `crates/agent/src/channel_turn.rs` | What a channel turn is and may do |
+| `crates/agent/src/tools/channel_send.rs` | The `channel_send` tool |
+| `web/src/features/channels` | Channel review in the web app |

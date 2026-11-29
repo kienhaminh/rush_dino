@@ -301,6 +301,30 @@ impl TelegramManager {
         Ok(())
     }
 
+    /// Sends `text` into a chat with `bot_id`'s own account; returns the first message id.
+    pub(crate) async fn deliver(
+        &self,
+        state: &AppState,
+        bot_id: &str,
+        chat_id: &str,
+        thread_id: &str,
+        reply_to: Option<&str>,
+        text: &str,
+    ) -> Result<Option<i64>> {
+        let token = load_bot_token(&state.credentials_path, bot_id)?.ok_or_else(|| {
+            AppError::Validation(format!("bot '{bot_id}' has no Telegram account"))
+        })?;
+        let chat_id = chat_id
+            .parse::<i64>()
+            .map_err(|_| AppError::Validation("invalid Telegram chat id".into()))?;
+        let target = client::TelegramTarget {
+            chat_id,
+            thread_id: thread_id.parse::<i64>().ok(),
+            reply_to: reply_to.and_then(|id| id.parse::<i64>().ok()),
+        };
+        self.send_to(&token, target, text).await
+    }
+
     pub async fn shutdown(&self) {
         let handles: Vec<JoinHandle<()>> = self
             .workers

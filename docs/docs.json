@@ -36,6 +36,7 @@
         "pages": [
           "features/chat",
           "features/team",
+          "features/channels",
           "features/safety",
           "features/tools-and-commands",
           "features/context",

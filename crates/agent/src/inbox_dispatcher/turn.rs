@@ -170,13 +170,22 @@ impl InboxDispatcher {
                 .to_owned(),
             );
         }
-        let mut system_msg =
-            Message::new(Uuid::new_v4().to_string(), Role::System, build_system_prompt(params));
+        let mut system_msg = Message::new(
+            Uuid::new_v4().to_string(),
+            Role::System,
+            build_system_prompt(params),
+        );
         system_msg.cache_breakpoint = Some(true);
 
         let is_operator_direct = matches!(message.from_agent.as_str(), "operator" | "user");
+        let from_channel = crate::channel_turn::channel_of_sender(&message.from_agent).is_some();
         let user_content = if is_operator_direct {
             message.content.clone()
+        } else if from_channel {
+            crate::channel_turn::channel_turn_input(
+                message.channel_card.as_deref(),
+                &message.content,
+            )
         } else {
             let reply_hint = if message.reply_to_message_id.is_some() {
                 format!(
@@ -548,6 +557,26 @@ impl InboxDispatcher {
         } else {
             String::new()
         };
+        // Main's answer to an outside chat goes back to it, like a teammate's (channels.md).
+        if crate::channel_turn::channel_of_sender(&message.from_agent).is_some() {
+            self.store
+                .send_structured(SendMessageOptions {
+                    from: crate::agent_manager::MAIN_BOT_ID.to_owned(),
+                    to: message.from_agent.clone(),
+                    content: reply.clone(),
+                    state: AgentMessageState::Processed,
+                    reply_to_message_id: Some(message.id.clone()),
+                    mission_id: message.mission_id.clone(),
+                    root_chat_conversation_id: message.root_chat_conversation_id.clone(),
+                    root_run_id: message.root_run_id.clone(),
+                    kind: Some("deliverable".to_owned()),
+                    hop_count: Some(message.hop_count.saturating_add(1)),
+                    permission_policy: Some(message.permission_policy),
+                    permission_verified: Some(false),
+                    ..Default::default()
+                })
+                .await?;
+        }
         if let Some(loop_id) = message.loop_id.as_deref() {
             let store =
                 crate::agent_loops::AgentLoopStore::new(self.turn.conversation.pool().clone());

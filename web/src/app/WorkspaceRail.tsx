@@ -50,13 +50,15 @@ function RailButton({
 }
 
 /**
- * The always-visible icon rail on desktop: Home, Brain, Board, Spaces, the
+ * The always-visible icon rail on desktop: Home, Brain, Board, Channels,
+ * Spaces, the
  * enabled Space screens, then quota and Settings at the bottom.
  */
 export function WorkspaceRail({
   homeActive,
   brainActive = false,
   boardActive = false,
+  channelsActive = false,
   spacesActive = false,
   items,
   settingsActive,
@@ -65,6 +67,7 @@ export function WorkspaceRail({
   homeActive: boolean;
   brainActive?: boolean;
   boardActive?: boolean;
+  channelsActive?: boolean;
   spacesActive?: boolean;
   items: RailItem[];
   settingsActive: boolean;
@@ -107,6 +110,18 @@ export function WorkspaceRail({
         }
       >
         <QuietIcon name="kanban" />
+      </RailButton>
+      <RailButton
+        label="Channels"
+        render={
+          <Link
+            to="/channels"
+            aria-label="Channels"
+            aria-current={channelsActive ? "page" : undefined}
+          />
+        }
+      >
+        <QuietIcon name="channels" />
       </RailButton>
       <RailButton
         label="Spaces"

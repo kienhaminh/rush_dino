@@ -41,6 +41,11 @@ export function QuickNavigation({ onClose }: { onClose: () => void }) {
     },
     { label: "Brain", detail: "Memory, pins, dreams, skills", to: "/brain" },
     { label: "Board", detail: "Kanban tasks for bots", to: "/board" },
+    {
+      label: "Channels",
+      detail: "Outside chats on Telegram",
+      to: "/channels",
+    },
     { label: "Spaces", detail: "Domain modules", to: "/spaces" },
     { label: "General", detail: "Settings", to: "/settings" },
     {
@@ -82,9 +87,7 @@ export function QuickNavigation({ onClose }: { onClose: () => void }) {
               onSelect={() => select("/chat")}
             >
               <span>Dino</span>
-              <span className="ml-auto text-muted-foreground">
-                Primary bot
-              </span>
+              <span className="ml-auto text-muted-foreground">Primary bot</span>
             </CommandItem>
             {peerBots.map((bot) => (
               <CommandItem

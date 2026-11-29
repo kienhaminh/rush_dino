@@ -23,6 +23,9 @@ static LEGACY: sqlx::migrate::Migrator = sqlx::migrate!("./migrations_legacy");
 /// `migrations/20261129000000_initial.sql`: the schema the whole legacy history produces.
 const BASELINE_VERSION: i64 = 20261129000000;
 
+/// `migrations/20261129060000_bot_seat_notes_self_source.sql`, once recorded under the baseline version.
+const SEAT_NOTES_SELF_SOURCE_VERSION: i64 = 20261129060000;
+
 /// Opens a SQLite connection pool with the application's connection settings.
 pub async fn init_pool(db_path: &Path) -> Result<SqlitePool> {
     if let Some(parent) = db_path.parent() {
@@ -72,6 +75,7 @@ async fn upgrade_legacy_history(pool: &SqlitePool) -> Result<()> {
     if !migrations_tracked(pool).await? {
         return Ok(());
     }
+    forget_seat_notes_at_baseline_version(pool).await?;
     let on_legacy: bool =
         sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM _sqlx_migrations WHERE version < ?)")
             .bind(BASELINE_VERSION)
@@ -106,6 +110,25 @@ async fn upgrade_legacy_history(pool: &SqlitePool) -> Result<()> {
     .await?;
     tx.commit().await?;
     tracing::info!("database upgraded from the legacy migration history to the schema baseline");
+    Ok(())
+}
+
+/// Development builds briefly shipped `bot_seat_notes_self_source` under the baseline's own
+/// version; it now follows the baseline as `20261129060000`. A database that recorded it under
+/// the baseline version forgets that row, so the legacy upgrade can record the baseline, and the
+/// migration runs again under its new version (it only rebuilds `bot_seat_notes` with its rows).
+async fn forget_seat_notes_at_baseline_version(pool: &SqlitePool) -> Result<()> {
+    let Some(seat_notes) = MIGRATOR
+        .iter()
+        .find(|migration| migration.version == SEAT_NOTES_SELF_SOURCE_VERSION)
+    else {
+        return Ok(());
+    };
+    sqlx::query("DELETE FROM _sqlx_migrations WHERE version = ? AND checksum = ?")
+        .bind(BASELINE_VERSION)
+        .bind(seat_notes.checksum.as_ref())
+        .execute(pool)
+        .await?;
     Ok(())
 }
 

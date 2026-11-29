@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import {
   AlertTriangle,
   CheckCircle2,
+  MessagesSquare,
   PauseCircle,
   ShieldAlert,
   Wallet,
@@ -19,6 +20,8 @@ function iconFor(kind: string) {
     case "approval":
     case "question":
       return <ShieldAlert className="size-4 text-attention" />;
+    case "pending_channel":
+      return <MessagesSquare className="size-4 text-attention" />;
     case "paused_bot":
       return <PauseCircle className="size-4 text-destructive" />;
     case "budget_alert":
@@ -76,6 +79,11 @@ export function AttentionDialog({
             <Badge variant="secondary">
               {summary.budgetAlerts} budget alerts
             </Badge>
+            {summary.pendingChannels ? (
+              <Badge variant="secondary">
+                {summary.pendingChannels} new chats
+              </Badge>
+            ) : null}
           </div>
         ) : null}
 
@@ -184,6 +192,17 @@ export function AttentionDialog({
                       }}
                     >
                       Open {item.agentId}
+                    </Link>
+                  ) : item.kind === "pending_channel" ? (
+                    <Link
+                      to="/channels"
+                      className="text-muted-foreground underline underline-offset-2 hover:text-foreground"
+                      onClick={() => {
+                        onNavigate();
+                        onClose();
+                      }}
+                    >
+                      Review in Channels
                     </Link>
                   ) : item.kind === "budget_alert" ? (
                     <Link

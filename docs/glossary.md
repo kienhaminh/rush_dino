@@ -14,6 +14,24 @@ ownership and lifecycle contracts.
 A module for one kind of work that connects to the core through one contract; see [Spaces](features/spaces.md). An agent's working folder is a "workspace" in code, a different thing.
 _Avoid_: Workspace (an agent's working folder in code), mode, profile, plugin
 
+**Channel**:
+One chat outside RushDino that a bot sits in, such as a Telegram group, topic or a DM with someone other than the operator; `pending`, `active`, `paused` or `blocked`. See [Channels](features/channels.md).
+_Avoid_: Room, conversation (a RushDino transcript)
+
+**Channel account**:
+A bot's own identity on one outside platform, such as its Telegram BotFather token. Belongs to exactly one bot.
+_Avoid_: Integration, connector
+
+**Seat**:
+A bot's place in a channel: `lead` (answers by default), `member` (answers when addressed) or `observer` (reads only).
+
+**Channel card**:
+The server-built description of where a channel turn is happening (platform, channel, seat, sender and role, limits, operator notes), added to every channel turn.
+
+**Participant**:
+A person on an outside platform, with an operator-set role: `operator`, `staff`, `customer` or `blocked`.
+_Avoid_: User (the operator), member (a seat role)
+
 **Shared record** (planned):
 Data a Space publishes through the Space contract for other Spaces to read by kind. The only way one Space uses another's data.
 _Avoid_: Export, shared table

@@ -77,6 +77,15 @@ Why: an operator may come back after the server has restarted. Saving the suspen
 
 Why: optional daily and weekly USD spend caps (`limits.daily_budget_usd`, `limits.weekly_budget_usd`, with `limits.allow_over_budget` as an explicit override) give the operator predictable cost bounds without hard-coded pre-call reservations that trip on worst-case estimates or an install-wide kill switch, while per-run cancellation, auto-pause, wall-time deadlines, and output limits bound individual runs.
 
+### External channels
+
+- **Channel text is untrusted.** A message from an outside chat ([Channels](channels.md)) reaches a bot as an inbox turn with `permission_verified` false, whoever sent it, the operator included. Only the operator's paired private DM and RushDino itself carry the operator's authority.
+- **Same boundary, no operator grant.** A channel turn runs the bot's own tools under the install's Security level and Sandbox. Under Auto Review its commands that need review are refused, because no trusted operator request stands behind them; under Standard a command that asks waits for Allow or Deny in the channel's conversation in RushDino, never in the outside chat.
+- **No lasting change from outside.** A channel turn cannot update the bot's rules or seat notes, and history tools read only that channel's own conversation.
+- **Strangers are held.** A chat no one has reviewed is `pending` and starts no turn; a `blocked` participant or channel is ignored.
+
+Why: a bot in a customer group reads text written by people the operator does not control. They can ask for work, but must not be able to speak as the operator, approve the bot's commands, change how the bot behaves in the office, or read what the operator said elsewhere.
+
 ### Operator-only HTTP
 
 - **In-process tools only; no HTTP credentials in agent shells.** Agent `bash` commands and background processes receive no backend auth tokens or server addresses. All agent interactions with RushDino backend state use typed in-process tools backed by Rust task-local `ToolExecutionContext`.

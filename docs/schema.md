@@ -10,7 +10,9 @@ new database starts with; later changes follow it as new migrations.
 `crates/common/migrations_legacy/` is the incremental history the baseline replaced, kept
 frozen. A database still on it (every release up to v0.1.3, and development databases) runs
 the rest of that history in place, with its data, then has its legacy rows in
-`_sqlx_migrations` replaced by the baseline row; it ends on exactly the baseline schema.
+`_sqlx_migrations` replaced by the baseline row; it ends on exactly the baseline schema. A development database that
+recorded `bot_seat_notes_self_source` under the baseline's version forgets that row first; that
+migration now follows the baseline as `20261129060000` and runs again, keeping the notes.
 
 The legacy history once removed Telegram (`20261113150000_drop_telegram.sql`) before Telegram
 returned per bot. An upgrade carries the v0.1.3 Telegram setup across that removal instead of
@@ -60,6 +62,8 @@ A row stored without native blocks is null; signatures cannot be reconstructed f
 `bots` stores every bot definition in SQLite (`id`, `display_name`, `description`, `system_prompt`, self-declared `rules`, `owns`, `anti_jobs`, `oversight`, `proof_requirements`, tools, skills, `avatar_json`, `profile_id`, `model`, `model_tier`, `effort`, `inbox_enabled`), including the primary `main` (`Dino`) bot row alongside peer bots. Recurring loops (`agent_loops` with `timezone` and `quiet_if_empty`), loop execution history (`agent_loop_runs`), loop-linked inbox messages (`agent_messages.loop_id`), and Kanban board tasks (`bot_tasks`) live in SQLite alongside `bots`. A bot's seat notes are `bot_seat_notes` rows, one per save (`bot_id`, `version`, `text`, `source`), the newest being the live text; its task log is `bot_task_log` rows (`bot_id`, `mission_id`, `build_project_id`, `task`, `outcome`). `derived_records.memory_scope` (`general`, `project:<id>`, `bot:<id>`) is the scope a record is recalled in, apart from `scope`, the dream partition. `mission_folders.build_project_id` is the Build project a pinned mission works on.
 
 `bot_telegram_connections` stores per-bot Telegram connection metadata, one-time pairing codes and expiry, the paired operator `allowed_chat_id`, and the long-polling cursor `last_update_id`, foreign-keyed `ON DELETE CASCADE` to `bots(id)`. Telegram BotFather tokens stay exclusively in owner-only `credentials.toml`, never in SQLite.
+
+`channels` stores each outside chat a bot account sees (`platform`, `external_chat_id`, `external_thread_id`, `kind`, `title`, `state`, `notes`, and the Main conversation `channel-<id>`), unique per platform, chat and topic. `channel_seats` holds one row per bot seated in a channel (`role` `lead`, `member` or `observer`, at most one lead), `channel_participants` the operator-set role of a platform user (`operator`, `staff`, `customer`, `blocked`), and `channel_messages` every incoming and outgoing channel message (`direction`, `platform_message_id`, sender, `bot_id`, `text`, delivery `state` and `error`, and the inbox message or notification it came from), unique per channel, direction and platform message id. `agent_messages.channel_card` carries the server-built channel card of a channel turn. Seats and messages cascade with their channel and bot.
 
 `space_migrations` records each migration a Space applied, with its checksum, and
 `space_objects` every table, index, trigger or view it created. Uninstalling a Space drops

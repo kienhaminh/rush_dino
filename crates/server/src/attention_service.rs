@@ -18,6 +18,7 @@ pub struct AttentionSummary {
     pub blockers: usize,
     pub failed_routines: usize,
     pub budget_alerts: usize,
+    pub pending_channels: usize,
 }
 
 #[derive(Debug, Serialize)]
@@ -54,6 +55,7 @@ pub(crate) async fn collect_attention(state: &AppState) -> Result<AttentionRespo
     let mut blockers = 0usize;
     let mut failed_routines = 0usize;
     let mut budget_alerts = 0usize;
+    let mut pending_channels = 0usize;
 
     // 1. Pending approval / question input requests.
     for req in state.input_gate.list_pending().await {
@@ -194,7 +196,40 @@ pub(crate) async fn collect_attention(state: &AppState) -> Result<AttentionRespo
         });
     }
 
-    // 5. Spend budget alerts (>= 80% warning or >= 100% exceeded).
+    // 5. Outside chats waiting for review (docs/features/channels.md#channels).
+    let pending = sqlx::query(
+        "SELECT id, platform, kind, title, created_at FROM channels WHERE state = 'pending' \
+         ORDER BY created_at DESC LIMIT 50",
+    )
+    .fetch_all(pool.as_ref())
+    .await?;
+    for row in pending {
+        pending_channels += 1;
+        let id: String = row.get("id");
+        let title: String = row.get("title");
+        let kind: String = row.get("kind");
+        let platform: String = row.get("platform");
+        items.push(AttentionItem {
+            id: format!("channel:{id}"),
+            kind: "pending_channel".to_owned(),
+            severity: "medium".to_owned(),
+            title: if title.trim().is_empty() {
+                "A new outside chat is waiting".to_owned()
+            } else {
+                format!("New chat: {title}")
+            },
+            detail: format!(
+                "A {platform} {kind} reached a bot. Nobody answers there until you review it in Channels."
+            ),
+            agent_id: None,
+            conversation_id: None,
+            loop_id: None,
+            request_id: None,
+            timestamp: row.get("created_at"),
+        });
+    }
+
+    // 6. Spend budget alerts (>= 80% warning or >= 100% exceeded).
     let budget = state.runtime.safety().budget_status().await?;
     if budget.warning {
         budget_alerts += 1;
@@ -238,6 +273,7 @@ pub(crate) async fn collect_attention(state: &AppState) -> Result<AttentionRespo
         blockers,
         failed_routines,
         budget_alerts,
+        pending_channels,
     };
 
     Ok(AttentionResponse {

@@ -64,6 +64,8 @@ pub struct AgentMessage {
     pub oversight_override: Option<String>,
     pub artifact_refs: Vec<String>,
     pub hop_count: u8,
+    /// The server-built channel card of a channel turn (docs/features/channels.md).
+    pub channel_card: Option<String>,
     #[serde(skip)]
     pub(crate) permission_policy: crate::caller::PermissionPolicy,
     #[serde(skip)]
@@ -92,6 +94,7 @@ pub struct SendMessageOptions {
     pub oversight_override: Option<String>,
     pub artifact_refs: Vec<String>,
     pub hop_count: Option<u8>,
+    pub channel_card: Option<String>,
     pub permission_policy: Option<crate::caller::PermissionPolicy>,
     pub permission_task: Option<String>,
     pub permission_verified: Option<bool>,
@@ -153,12 +156,13 @@ pub(crate) fn inbox_conversation_id(agent_name: &str, queue_key: &str) -> String
     }
 }
 
-pub(super) const SELECT_COLUMNS: &str = "id, from_agent, to_agent, content, read, created_at, state, \
+pub(super) const SELECT_COLUMNS: &str =
+    "id, from_agent, to_agent, content, read, created_at, state, \
     reply_to_message_id, failure_reason, permission_policy, permission_task, \
     assignment_tier, assignment_profile_id, assignment_model, \
     mission_id, root_chat_conversation_id, root_run_id, loop_id, kind, \
     expected_proof, boundaries, oversight_override, artifact_refs_json, \
-    hop_count, permission_verified";
+    hop_count, permission_verified, channel_card";
 
 pub struct AgentMessageStore {
     pub(super) pool: Arc<SqlitePool>,
@@ -218,6 +222,7 @@ impl AgentMessageStore {
             oversight_override: row.try_get("oversight_override")?,
             artifact_refs,
             hop_count,
+            channel_card: row.try_get("channel_card")?,
             permission_policy: policy_from_db(&row.try_get::<String, _>("permission_policy")?)?,
             // Unverified legacy/forged rows cannot supply operator authorization for Auto Review.
             permission_task: if permission_verified {

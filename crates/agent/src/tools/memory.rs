@@ -151,6 +151,17 @@ impl Tool for MemoryTool {
                             .to_owned(),
                     ));
                 }
+                if action != "read_self"
+                    && ctx
+                        .as_ref()
+                        .and_then(crate::channel_turn::channel_of_context)
+                        .is_some()
+                {
+                    return Err(AppError::Validation(
+                        "a turn from an outside channel cannot change the bot's rules or seat notes"
+                            .to_owned(),
+                    ));
+                }
                 let actor_id = ctx
                     .map(|c| c.actor_id)
                     .filter(|id| !id.trim().is_empty())

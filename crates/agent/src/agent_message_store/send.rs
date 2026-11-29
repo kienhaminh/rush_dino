@@ -152,8 +152,8 @@ impl AgentMessageStore {
               failure_reason, queue_key, permission_policy, permission_task, assignment_tier, \
               assignment_profile_id, assignment_model, mission_id, root_chat_conversation_id, \
               root_run_id, loop_id, kind, expected_proof, boundaries, oversight_override, artifact_refs_json, \
-              hop_count, permission_verified) \
-             VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6, ?7, NULL, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)",
+              hop_count, permission_verified, channel_card) \
+             VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6, ?7, NULL, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)",
         )
         .bind(&id)
         .bind(&opts.from)
@@ -179,6 +179,7 @@ impl AgentMessageStore {
         .bind(&artifact_refs_json)
         .bind(i64::from(hop_count))
         .bind(i64::from(permission_verified))
+        .bind(&opts.channel_card)
         .execute(self.pool.as_ref())
         .await?;
 
@@ -209,6 +210,7 @@ impl AgentMessageStore {
             oversight_override: opts.oversight_override,
             artifact_refs: opts.artifact_refs,
             hop_count,
+            channel_card: opts.channel_card,
             permission_policy,
             permission_task: if permission_verified {
                 permission_task
