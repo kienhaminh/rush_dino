@@ -8,6 +8,7 @@ import { statusBadgeVariant, statusLabel } from "./buildMeta";
 export function BuildWorkspaceHeader({
   compact,
   panelOpen,
+  canShowPanel,
   activeSession,
   activeProject,
   onOpenSessions,
@@ -15,6 +16,8 @@ export function BuildWorkspaceHeader({
 }: {
   compact: boolean;
   panelOpen: boolean;
+  /** False on the new session screen, which has no session panel. */
+  canShowPanel: boolean;
   activeSession?: BuildSession;
   activeProject?: BuildRepo;
   onOpenSessions: () => void;
@@ -79,7 +82,7 @@ export function BuildWorkspaceHeader({
           ) : null}
         </p>
       </div>
-      {compact || !panelOpen ? (
+      {canShowPanel && (compact || !panelOpen) ? (
         <Button
           type="button"
           variant="ghost"

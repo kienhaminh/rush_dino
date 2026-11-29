@@ -48,6 +48,8 @@ export function BuildWorkspace({
   });
 
   const openProjectForm = () => ws.setProjectFormOpen(true);
+  // The session panel belongs to an open session; the new session screen has none.
+  const panelShown = Boolean(ws.activeSession) && ws.sidePanel.open;
 
   const sessionList = (
     <ProjectSidebar
@@ -107,7 +109,7 @@ export function BuildWorkspace({
     <div
       className={cn(
         "grid h-full min-h-0 grid-cols-1",
-        ws.sidePanel.open
+        panelShown
           ? "lg:grid-cols-[17rem_minmax(0,1fr)_min(var(--side-panel-width),max(320px,calc(100%-41rem)))]"
           : "lg:grid-cols-[17rem_minmax(0,1fr)]",
       )}
@@ -131,7 +133,10 @@ export function BuildWorkspace({
               </nav>
             </SheetContent>
           </Sheet>
-          <Sheet open={ws.inspectorOpen} onOpenChange={ws.setInspectorOpen}>
+          <Sheet
+            open={Boolean(ws.activeSession) && ws.inspectorOpen}
+            onOpenChange={ws.setInspectorOpen}
+          >
             <SheetContent side="right" showCloseButton={false} size="sm">
               <SheetTitle className="sr-only">Session panel</SheetTitle>
               <aside
@@ -156,6 +161,7 @@ export function BuildWorkspace({
         <BuildWorkspaceHeader
           compact={compact}
           panelOpen={ws.sidePanel.open}
+          canShowPanel={Boolean(ws.activeSession)}
           activeSession={ws.activeSession}
           activeProject={ws.activeProject}
           onOpenSessions={() => ws.setSessionsOpen(true)}
@@ -283,7 +289,7 @@ export function BuildWorkspace({
         </div>
       </section>
 
-      {compact || !ws.sidePanel.open ? null : (
+      {compact || !panelShown ? null : (
         <aside
           aria-label="Session panel"
           className="flex min-h-0 flex-col border-l border-hair"
