@@ -45,6 +45,8 @@ A row stored without native blocks is null; signatures cannot be reconstructed f
 
 `bot_telegram_connections` stores per-bot Telegram connection metadata, one-time pairing codes and expiry, the paired operator `allowed_chat_id`, and the long-polling cursor `last_update_id`, foreign-keyed `ON DELETE CASCADE` to `bots(id)`. Telegram BotFather tokens stay exclusively in owner-only `credentials.toml`, never in SQLite.
 
+`channels` stores each outside chat a bot account sees (`platform`, `external_chat_id`, `external_thread_id`, `kind`, `title`, `state`, `notes`, and the Main conversation `channel-<id>`), unique per platform, chat and topic. `channel_seats` holds one row per bot seated in a channel (`role` `lead`, `member` or `observer`, at most one lead), `channel_participants` the operator-set role of a platform user (`operator`, `staff`, `customer`, `blocked`), and `channel_messages` every incoming and outgoing channel message (`direction`, `platform_message_id`, sender, `bot_id`, `text`, delivery `state` and `error`, and the inbox message or notification it came from), unique per channel, direction and platform message id. `agent_messages.channel_card` carries the server-built channel card of a channel turn. Seats and messages cascade with their channel and bot.
+
 `space_migrations` records each migration a Space applied, with its checksum, and
 `space_objects` every table, index, trigger or view it created. Uninstalling a Space drops
 exactly those objects and its rows, so the schema returns to what it was before install.

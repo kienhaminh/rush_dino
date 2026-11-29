@@ -76,12 +76,21 @@ Why: an operator can dictate into the same draft they review and send, without e
 
 ### Telegram
 
-- **Per-bot Telegram Bot API connection.** Each bot (`Dino` or a peer bot) connects to its own Telegram BotFather token through operator-only routes (`GET`/`PUT`/`DELETE /api/agents/:id/telegram`, `POST /api/agents/:id/telegram/pair`).
+- **Per-bot Telegram Bot API connection.** Each bot (`Dino` or a peer bot) connects its own Telegram account, a BotFather token, through operator-only routes (`GET`/`PUT`/`DELETE /api/agents/:id/telegram`, `POST /api/agents/:id/telegram/pair`).
 - **Secrets stay in `credentials.toml`.** Bot tokens live under `[telegram_bot_tokens]` in owner-only `credentials.toml`, never in `config.toml` or SQLite, are masked as `***` on `/api/credentials`, and are registered for trace/log redaction. Deleting a peer bot stops its poller and removes its token.
-- **Paired private DM only (fail-closed).** Connecting validates the token with Telegram's `getMe` API and issues a one-time 6-character pairing code valid for 10 minutes. Only a private DM (`chat.type == "private"`, non-bot sender) sending `/pair <CODE>` or `/start <CODE>` binds `allowed_chat_id`; unpaired chats, groups, bots, and other chat IDs are ignored.
-- **Two-way routing.** Messages from the paired private chat run through the bot's normal execution path (Main on `desktop`, peer bots through inbox assignment) with safety filtering and return replies to Telegram chunked at 4000 characters.
+- **The operator's DM is paired once.** Connecting validates the token with Telegram's `getMe` API and issues a one-time 6-character pairing code valid for 10 minutes. Only a private DM (`chat.type == "private"`, non-bot sender) sending `/pair <CODE>` or `/start <CODE>` binds `allowed_chat_id`.
+- **Two-way routing in the DM.** Messages from the paired private chat run through the bot's normal execution path (Main on `desktop`, peer bots through inbox assignment) with safety filtering and return replies to Telegram chunked at 4000 characters.
+- **Every other chat is a channel.** Groups, topics and other people's DMs become [Channels](channels.md), held as `pending` until reviewed.
 
 Why: per-bot tokens and one-time DM pairing let the operator talk to Dino or any teammate from Telegram without exposing local authority to strangers or leaking tokens into SQLite or logs.
+
+### Channels
+
+- **Review outside chats.** The Channels page (`/channels`, in the outer rail) lists every channel with its platform, kind, state, seats and recent messages. The operator sets a channel `active`, `paused` or `blocked`, picks its lead and seat roles, writes notes the bots see in the channel card, and sets a participant's role, through operator-only routes (`GET /api/channels`, `GET`/`PATCH /api/channels/:id`, `PUT /api/channels/:id/seats/:bot`, `GET /api/channels/:id/messages`, `PUT /api/channel-participants/:platform/:user`).
+- **Pending chats ask for attention.** A `pending` channel is an Attention List item until it is reviewed.
+- **Privacy mode hint.** A group channel reminds the operator that a Telegram bot sees every message only with privacy mode off or as an admin.
+
+Why: the operator decides which outside chats the team works in, and sees what the bots said there, from the office.
 
 ### Avatars
 
@@ -122,6 +131,8 @@ Related: [Display feed](chat.md#display-feed).
 | `crates/server/src/routes/dictation.rs` | The dictation WebSocket |
 | `crates/server/src/telegram/` | Per-bot Telegram polling, pairing, and message routing |
 | `crates/server/src/routes/telegram.rs` | Per-bot Telegram connection routes |
+| `crates/server/src/routes/channels.rs` | Channel review routes |
+| `web/src/features/channels` | The Channels page |
 | `macos` | The macOS app |
 | `macos/Sources/RushDinoMac/Views/MenuBarContent.swift` | The macOS menu-bar menu |
 

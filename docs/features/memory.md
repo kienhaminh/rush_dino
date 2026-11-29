@@ -50,7 +50,7 @@ Partly built. [docs/tech-debt.md](../tech-debt.md) lists the gaps that touch eve
 - **Foreground work writes no derived records.** Agent tools cannot write, overwrite, summarize or merge derived Memory, and prompts do not ask agents to curate it.
 - **One background Dreamer owns every derived Memory record and Guidance item.**
 - **Hand-authored files and bot prompts stay with the user and Main.** The Dreamer never directly edits `SKILL.md` or bot prompts without operator approval.
-- **One store, scoped records.** Dreaming reads both operator `desktop`/`session` conversations and peer-bot `kind='agent'` turns and writes General, project or bot-scoped records into the one SQLite store; bot seat notes stay isolated per [Shared by the team](#shared-by-the-team).
+- **One store, scoped records.** Dreaming reads both operator `desktop`/`session` conversations and peer-bot `kind='agent'` turns, except [channel](channels.md) conversations and lanes, which come from people outside, and writes General, project or bot-scoped records into the one SQLite store; bot seat notes stay isolated per [Shared by the team](#shared-by-the-team).
 - **Dreams run on one periodic schedule,** overnight or while idle, never continuously and never on a manual trigger. One dream runs at a time; with no new activity it is skipped, and an interrupted dream resumes without duplicate effects.
 - **Edits are bounded.** The Dreamer adds, merges, splits, rephrases, retires, reclassifies, deletes or flags a conflict on a derived record. It never rewrites a whole file.
 - **New text is written from the original sources,** not from earlier derived text. It keeps every qualifier and adds nothing the sources do not say. A claim already recorded gains evidence instead of new text, and claims merge only when polarity, conditions and scope are equal.
@@ -94,7 +94,7 @@ Why: unmeasured guidance accumulates, and the comprehension test catches items t
 - **What Memory does not answer goes back to the requester** as a blocking question in the agent's result. The agent does not ask the user itself.
 - **Recall across conversations belongs to the desktop Main conversation,** which finds all of the operator's history. Any other conversation, a background session included, recalls only itself.
 - **Sharing covers recall, not sessions and runs.** In-process history recall is scoped by `ToolExecutionContext`, while HTTP session and run management endpoints remain [Operator-only HTTP](safety.md#operator-only-http).
-- **Every run serves the operator;** there is no group audience.
+- **Every run serves the operator.** A [channel](channels.md) turn also faces people outside: it recalls only its own channel conversation and cannot change the bot's seat notes or rules.
 
 Why: members of one team work for the same user, so splitting what they may remember would only make teammates re-ask what Main already knows. Routing every question through Main would cost a model turn per question and keep a second path to one store. Accepted costs: interpretation is not centralized in Main, and recurring needs show up only through the conversations themselves.
 
