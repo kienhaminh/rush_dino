@@ -25,7 +25,7 @@ Before finishing, sync the docs with what you changed, in the same commit:
 
 ## Schema
 
-- Put each semantic change in a new `crates/common/migrations/<UTC YYYYMMDDHHMMSS>_description.sql`. Never edit a merged migration; follow [docs/schema.md](schema.md).
+- Put each semantic change in a new `crates/common/migrations/<UTC YYYYMMDDHHMMSS>_description.sql`. Never edit a merged migration, and never touch `crates/common/migrations_legacy/`; follow [docs/schema.md](schema.md).
 
 ## Testing
 

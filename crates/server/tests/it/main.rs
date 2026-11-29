@@ -28,6 +28,7 @@ mod dangerous_commands;
 #[cfg(target_os = "macos")]
 mod dictation;
 mod dreaming_comprehension;
+mod dreaming_upgrade;
 mod dreaming_gather;
 mod dreaming_guidance;
 mod dreaming_journal;

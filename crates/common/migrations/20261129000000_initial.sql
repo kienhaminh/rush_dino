@@ -2,8 +2,9 @@
 -- rows a new database starts with (the Desktop conversation, the Main bot, the dream checkpoint,
 -- the claim attribute vocabulary and the conversation feed heads).
 --
--- It replaces the incremental history that led here. A database whose history predates this
--- baseline is backed up and rebuilt by `crates/common/src/db.rs`; see docs/schema.md.
+-- It replaces the incremental history that led here, now frozen in `migrations_legacy/`. A
+-- database still on that history finishes it in place, keeping its data, and then records this
+-- baseline instead (`crates/common/src/db.rs`); see docs/schema.md.
 -- Durable work starts are gated while an update checks for idle (update_gate_* triggers); see
 -- docs/features/operations.md.
 
