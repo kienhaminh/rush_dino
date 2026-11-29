@@ -53,7 +53,10 @@ pub(super) async fn apply_staged(home: &Path, child: &mut Child, explicit: bool)
     }
     updates::verify_staged(&staged)?;
     let backup_db = snapshot_database(home).await?;
-    if !probe_candidate(&staged, &backup_db).await? {
+    let probed = probe_candidate(&staged, &backup_db).await;
+    // The preflight copy holds the whole database; it is needed only while the probe runs.
+    remove_database_files(&backup_db);
+    if !probed? {
         record_failure(
             home,
             &staged.version,
@@ -77,7 +80,24 @@ pub(super) async fn apply_staged(home: &Path, child: &mut Child, explicit: bool)
         let _ = client.post("/api/version/cancel", json!({})).await;
         return Err(error);
     }
-    install_and_restart(home, &staged, child).await
+    let result = install_and_restart(home, &staged, child).await;
+    // A failure before the journal exists leaves nothing to repair: bring the old server back
+    // instead of leaving the service without a backend.
+    if result.is_err()
+        && !home.join("updates/installing.json").exists()
+        && !matches!(child.try_wait(), Ok(None))
+    {
+        *child = spawn_server_at(&binary_path()?, home)?;
+    }
+    result
+}
+
+fn remove_database_files(path: &Path) {
+    for suffix in ["", "-wal", "-shm"] {
+        let mut file = path.as_os_str().to_os_string();
+        file.push(suffix);
+        let _ = std::fs::remove_file(PathBuf::from(file));
+    }
 }
 
 async fn snapshot_database(home: &Path) -> Result<PathBuf> {
@@ -214,6 +234,8 @@ pub(super) async fn install_and_restart_at(
     ] {
         let _ = std::fs::remove_file(home.join("updates").join(name));
     }
+    // The installed copy is the executable now; the rollback backups stay until the next update.
+    let _ = std::fs::remove_file(&staged.path);
     write_json_atomic(
         &home.join("updates/last-update.json"),
         &json!({"version":staged.version,"status":"active","at":chrono::Utc::now().to_rfc3339()}),

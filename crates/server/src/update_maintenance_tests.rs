@@ -1,4 +1,4 @@
-use super::active_work;
+use super::{active_work, refuse_after_failed_update};
 
 #[tokio::test]
 async fn readiness_counts_running_dreams_and_ignores_completed_runs() {
@@ -42,4 +42,20 @@ async fn durable_lease_refuses_new_work_but_expires_after_updater_disappears() {
         .unwrap();
     sqlx::query(start).execute(&pool).await.unwrap();
     assert_eq!(super::active_work(&pool).await.unwrap(), ["dream_run"]);
+}
+
+#[test]
+fn an_apply_request_is_refused_while_a_failed_update_is_recorded() {
+    let updates = tempfile::tempdir().unwrap();
+    assert!(refuse_after_failed_update(updates.path()).is_ok());
+    std::fs::write(
+        updates.path().join("failure.json"),
+        r#"{"version":"9.0.0","message":"candidate failed validation health check"}"#,
+    )
+    .unwrap();
+    let error = refuse_after_failed_update(updates.path()).unwrap_err().to_string();
+    assert!(error.contains("9.0.0") && error.contains("updates retry"), "{error}");
+    std::fs::write(updates.path().join("installing.json"), "{}").unwrap();
+    let error = refuse_after_failed_update(updates.path()).unwrap_err().to_string();
+    assert!(error.contains("repair"), "{error}");
 }

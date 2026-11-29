@@ -153,7 +153,7 @@ async fn legacy_question_episodes_survive_upgrade_without_guessing_from_excerpts
     let home = tempfile::tempdir().expect("home");
     let pool = db::init_pool(&home.path().join("data.db")).await.unwrap();
     let previous = tempfile::tempdir().unwrap();
-    let migrations = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../common/migrations");
+    let migrations = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../common/migrations_legacy");
     for entry in std::fs::read_dir(migrations).unwrap() {
         let path = entry.unwrap().path();
         let name = path.file_name().unwrap().to_str().unwrap();

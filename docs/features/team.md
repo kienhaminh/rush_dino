@@ -80,7 +80,7 @@ Why: forwarded reports read as several voices and bury the answer. Work that wen
 
 | Path | Holds |
 | --- | --- |
-| `crates/common/migrations/20261125020000_bots_table.sql` | SQLite `bots` table schema |
+| `crates/common/migrations/` | SQLite `bots` table schema and the seeded `main` row |
 | `crates/agent/src/agent_manager/` | DB-backed bot definitions and workspace isolation |
 | `crates/agent/src/agent_progress/` | Live working mood derivation and progress lanes |
 | `crates/agent/src/agent_loops/` | Recurring agent loop store, schedule parser, and dispatcher |

@@ -26,7 +26,7 @@ const LEGACY: &str = "LEGACY_HISTORY";
 /// second conversation, each with a follow-up, and a failed tool call.
 async fn seed_history(home: &Path) {
     rushdino_common::init::ensure_rushdino_dir_at(home).expect("create test home");
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../common/migrations");
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../common/migrations_legacy");
     let legacy = tempfile::tempdir().expect("legacy migration directory");
     for entry in std::fs::read_dir(source).expect("migration source") {
         let path = entry.expect("migration").path();

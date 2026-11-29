@@ -2,13 +2,16 @@ use std::path::Path;
 
 use rushdino_common::{AppError, Result};
 
-const PROTECTED_READ_STATE: [&str; 6] = [
+const PROTECTED_READ_STATE: [&str; 7] = [
     "credentials.toml",
     "data.db",
     "data.db-wal",
     "data.db-shm",
     "data.db-journal",
     ".locks",
+    // The managed launcher's update state: staged binaries, receipts, markers and full
+    // database copies. Only the operator and the launcher touch it.
+    "updates",
 ];
 
 /// Files holding private credentials: `read` refuses them, so `edit` and
@@ -48,11 +51,16 @@ pub fn is_read_denied(path: &Path, runtime_home: &Path) -> bool {
     false
 }
 
-/// Runtime configuration is operator-owned, even when a workspace contains it.
+/// Runtime configuration and update state are operator-owned, even when a workspace contains them.
 pub(crate) fn protect_runtime_config(path: &Path, runtime_home: &Path) -> Result<()> {
     let home = runtime_home
         .canonicalize()
         .unwrap_or_else(|_| runtime_home.to_path_buf());
+    if is_update_state(path, &home) {
+        return Err(AppError::Validation(
+            "the managed launcher's update state is operator-owned".to_owned(),
+        ));
+    }
     for name in ["config.toml", "config.tmp", "config.lock", "credentials.toml"] {
         let protected = home.join(name);
         if path == protected
@@ -67,6 +75,33 @@ pub(crate) fn protect_runtime_config(path: &Path, runtime_home: &Path) -> Result
         }
     }
     Ok(())
+}
+
+/// Whether `path` is inside the runtime home's `updates/` directory, by any spelling.
+fn is_update_state(path: &Path, home: &Path) -> bool {
+    let updates = home.join("updates");
+    if path.starts_with(&updates) {
+        return true;
+    }
+    // A file that does not exist yet cannot be canonicalized; resolve its nearest existing
+    // ancestor so a symlinked folder cannot disguise the target.
+    let mut existing = path;
+    let mut rest = Vec::new();
+    while !existing.exists() {
+        let (Some(parent), Some(name)) = (existing.parent(), existing.file_name()) else {
+            return false;
+        };
+        rest.push(name);
+        existing = parent;
+    }
+    let Ok(mut resolved) = existing.canonicalize() else {
+        return false;
+    };
+    for name in rest.into_iter().rev() {
+        resolved.push(name);
+    }
+    let updates = updates.canonicalize().unwrap_or(updates);
+    resolved.starts_with(updates)
 }
 
 #[cfg(unix)]

@@ -3,7 +3,23 @@ title: "Schema"
 ---
 
 The migrations in `crates/common/migrations/` are the schema; SQLx applies them in
-timestamp order through `crates/common/src/db.rs`.
+timestamp order through `crates/common/src/db.rs`. The history starts at one baseline,
+`20261129000000_initial.sql`, which holds every table, index, view and trigger and the rows a
+new database starts with; later changes follow it as new migrations.
+
+`crates/common/migrations_legacy/` is the incremental history the baseline replaced, kept
+frozen. A database still on it (every release up to v0.1.3, and development databases) runs
+the rest of that history in place, with its data, then has its legacy rows in
+`_sqlx_migrations` replaced by the baseline row; it ends on exactly the baseline schema.
+
+The legacy history once removed Telegram (`20261113150000_drop_telegram.sql`) before Telegram
+returned per bot. An upgrade carries the v0.1.3 Telegram setup across that removal instead of
+losing it: the old private Telegram chats stay, with their messages, as archived conversations
+with source `telegram`; Main gets a `bot_telegram_connections` row paired to the operator's newest
+private chat on the last connected token, with its polling cursor; and the old single
+`telegram_bot_token` in `credentials.toml` becomes Main's entry under `[telegram_bot_tokens]`
+(an entry already set for Main wins). Group chats, with their conversations and messages, the
+outbox and update logs are removed with the old tables.
 
 Automatic shell-review evidence and outcomes live in `shell_reviews`, independently
 of lossy trace projections. Records are action-specific audit evidence, never reusable
@@ -66,6 +82,8 @@ A Space's own migrations run through this ledger, never through `_sqlx_migration
 - A transaction that may write after it reads opens with `BEGIN IMMEDIATE`, in
   tests too. A deferred one fails with "database is locked" when another
   connection writes first; `busy_timeout` does not cover a lock upgrade.
-- A database older than the baseline is backed up and rebuilt; an unknown newer
-  version is refused, never reset. `crates/cli/tests/it/schema_baseline.rs`
-  guards this.
+- Never add to or edit `migrations_legacy/`; a schema change is a new file in `migrations/`.
+- A user's database is upgraded, never reset. Only one older than the legacy history itself
+  (before `20261005151800`) or without migration tracking is backed up to
+  `data.db.pre-baseline-<timestamp>` and rebuilt; an unknown newer version is refused, never
+  reset. `crates/common/src/db_tests.rs` guards this, including a v0.1.3 database.

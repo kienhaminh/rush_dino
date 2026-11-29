@@ -56,7 +56,7 @@ fn staged_metadata_is_read_from_its_record_and_ignores_missing_bytes() {
     std::fs::create_dir_all(tmp.path().join("updates")).unwrap();
     let staged = StagedUpdate {
         version: "9.9.9".into(),
-        path: tmp.path().join("updates/candidate"),
+        path: updates::staged_binary_path(tmp.path(), "9.9.9"),
         sha256: "00".repeat(32),
     };
     std::fs::write(
@@ -67,6 +67,36 @@ fn staged_metadata_is_read_from_its_record_and_ignores_missing_bytes() {
     assert!(staged_update(tmp.path()).is_none());
     std::fs::write(&staged.path, b"candidate").unwrap();
     assert_eq!(staged_update(tmp.path()).unwrap(), staged);
+}
+
+#[test]
+fn a_staged_record_naming_any_other_file_is_ignored() {
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(tmp.path().join("updates")).unwrap();
+    let elsewhere = tmp.path().join("payload.sh");
+    std::fs::write(&elsewhere, b"#!/bin/sh\n").unwrap();
+    let canonical = updates::staged_binary_path(tmp.path(), "9.9.9");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&elsewhere, &canonical).unwrap();
+    for (version, path) in [
+        ("9.9.9", elsewhere.clone()),
+        ("9.9.9", tmp.path().join("updates/candidate")),
+        ("not-a-version", canonical.clone()),
+        #[cfg(unix)]
+        ("9.9.9", canonical.clone()),
+    ] {
+        let staged = StagedUpdate {
+            version: version.into(),
+            path,
+            sha256: "00".repeat(32),
+        };
+        std::fs::write(
+            tmp.path().join("updates/staged.json"),
+            serde_json::to_vec(&staged).unwrap(),
+        )
+        .unwrap();
+        assert!(staged_update(tmp.path()).is_none(), "{staged:?}");
+    }
 }
 
 #[test]

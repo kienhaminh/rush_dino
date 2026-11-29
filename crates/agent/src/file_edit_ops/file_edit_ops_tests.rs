@@ -343,3 +343,34 @@ fn protect_runtime_config_blocks_credentials_toml() {
     assert!(err.to_string().contains("operator-owned"), "{err}");
     assert!(super::protect_runtime_config(&home.join("notes.md"), home).is_ok());
 }
+
+#[test]
+fn update_state_is_closed_to_file_tools() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    std::fs::create_dir(home.join("updates")).unwrap();
+    std::fs::write(home.join("updates/staged.json"), "{}").unwrap();
+    for target in [
+        home.join("updates/staged.json"),
+        home.join("updates/restart-request"),
+        home.join("updates/nested/new.json"),
+        home.join("./updates/settings.json"),
+    ] {
+        let err = super::protect_runtime_config(&target, home).unwrap_err();
+        assert!(err.to_string().contains("operator-owned"), "{err}");
+    }
+    assert!(super::is_read_denied(&home.join("updates/staged.json"), home));
+    assert!(super::is_read_denied(&home.join("updates/rollback.db"), home));
+    assert!(super::protect_runtime_config(&home.join("updates-notes.md"), home).is_ok());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlinked_folder_does_not_disguise_update_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    std::fs::create_dir(home.join("updates")).unwrap();
+    std::os::unix::fs::symlink(home.join("updates"), home.join("alias")).unwrap();
+    let err = super::protect_runtime_config(&home.join("alias/apply-request"), home).unwrap_err();
+    assert!(err.to_string().contains("operator-owned"), "{err}");
+}
