@@ -120,7 +120,8 @@ const LEGACY_TELEGRAM_DROP: i64 = 20261113150000;
 const TELEGRAM_CARRY: &str = "legacy_telegram_carry";
 
 /// Before the drop runs: finish the history up to it, then set aside the old pairing and mark the
-/// Telegram conversations so the drop does not delete them. Their runs stop, as the drop did.
+/// private Telegram conversations so the drop does not delete them. Their runs stop, as the drop
+/// did. Group chats have no place in per-bot Telegram, so the drop removes them as before.
 async fn carry_telegram_across_its_removal(
     pool: &SqlitePool,
     legacy: &sqlx::migrate::Migrator,
@@ -188,7 +189,9 @@ async fn carry_telegram_across_its_removal(
     .await?;
     sqlx::query(
         "INSERT OR IGNORE INTO legacy_telegram_conversations (id)
-         SELECT id FROM conversations WHERE source = 'telegram'",
+         SELECT id FROM conversations
+         WHERE source = 'telegram'
+           AND id NOT IN (SELECT conversation_id FROM telegram_group_bindings)",
     )
     .execute(&mut *tx)
     .await?;

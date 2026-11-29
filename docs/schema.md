@@ -14,11 +14,12 @@ the rest of that history in place, with its data, then has its legacy rows in
 
 The legacy history once removed Telegram (`20261113150000_drop_telegram.sql`) before Telegram
 returned per bot. An upgrade carries the v0.1.3 Telegram setup across that removal instead of
-losing it: the old Telegram chats stay, with their messages, as archived conversations with
-source `telegram`; Main gets a `bot_telegram_connections` row paired to the operator's newest
+losing it: the old private Telegram chats stay, with their messages, as archived conversations
+with source `telegram`; Main gets a `bot_telegram_connections` row paired to the operator's newest
 private chat on the last connected token, with its polling cursor; and the old single
 `telegram_bot_token` in `credentials.toml` becomes Main's entry under `[telegram_bot_tokens]`
-(an entry already set for Main wins). Group bindings, the outbox and update logs are not kept.
+(an entry already set for Main wins). Group chats, with their conversations and messages, the
+outbox and update logs are removed with the old tables.
 
 Automatic shell-review evidence and outcomes live in `shell_reviews`, independently
 of lossy trace projections. Records are action-specific audit evidence, never reusable

@@ -1166,9 +1166,9 @@ async fn a_v0_1_3_database_upgrades_to_the_baseline_and_keeps_its_data() {
     );
 }
 
-// v0.1.3 had one Telegram bot for Main. Its chats and its pairing outlive the legacy drop of the
-// Telegram tables: the chats as archived Telegram conversations, the pairing as Main's per-bot
-// connection.
+// v0.1.3 had one Telegram bot for Main. Its private chats and its pairing outlive the legacy drop
+// of the Telegram tables: the chats as archived Telegram conversations, the pairing as Main's
+// per-bot connection. Its group chats are removed with the old tables.
 #[tokio::test]
 async fn a_v0_1_3_telegram_setup_survives_the_upgrade() {
     const V0_1_3_LAST: i64 = 20261103042605;
@@ -1198,6 +1198,12 @@ async fn a_v0_1_3_telegram_setup_survives_the_upgrade() {
         "INSERT INTO messages (id, conversation_id, role, content, created_at) \
          VALUES ('tg-message', 'tg-chat', 'user', 'sent from Telegram', '2026-11-03T00:00:00Z')",
         "INSERT INTO telegram_chat_bindings VALUES (42, 8, 8, 'tg-chat', 'created')",
+        "INSERT INTO conversations (id, title, source, created_at, updated_at) \
+         VALUES ('tg-group', 'Telegram group', 'telegram', 'created', 'updated')",
+        "INSERT INTO messages (id, conversation_id, role, content, created_at) \
+         VALUES ('tg-group-message', 'tg-group', 'user', 'said in a group', '2026-11-03T00:00:00Z')",
+        "INSERT INTO telegram_group_bindings (bot_id, chat_id, conversation_id, title, created_at) \
+         VALUES (42, -100, 'tg-group', 'Team group', 'created')",
     ] {
         sqlx::query(statement).execute(&pool).await.unwrap();
     }
@@ -1222,6 +1228,14 @@ async fn a_v0_1_3_telegram_setup_survives_the_upgrade() {
             .await
             .unwrap();
     assert_eq!(content, "sent from Telegram");
+    let group_left: i64 = sqlx::query_scalar(
+        "SELECT (SELECT COUNT(*) FROM conversations WHERE id = 'tg-group') \
+              + (SELECT COUNT(*) FROM messages WHERE conversation_id = 'tg-group')",
+    )
+    .fetch_one(&upgraded)
+    .await
+    .unwrap();
+    assert_eq!(group_left, 0, "old Telegram group chats are removed");
 
     let connection: (
         i64,
