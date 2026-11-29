@@ -10,7 +10,9 @@ new database starts with; later changes follow it as new migrations.
 `crates/common/migrations_legacy/` is the incremental history the baseline replaced, kept
 frozen. A database still on it (every release up to v0.1.3, and development databases) runs
 the rest of that history in place, with its data, then has its legacy rows in
-`_sqlx_migrations` replaced by the baseline row; it ends on exactly the baseline schema.
+`_sqlx_migrations` replaced by the baseline row; it ends on exactly the baseline schema. A development database that
+recorded `bot_seat_notes_self_source` under the baseline's version forgets that row first; that
+migration now follows the baseline as `20261129060000` and runs again, keeping the notes.
 
 The legacy history once removed Telegram (`20261113150000_drop_telegram.sql`) before Telegram
 returned per bot. An upgrade carries the v0.1.3 Telegram setup across that removal instead of
