@@ -132,22 +132,7 @@ impl AgentEngine {
                                         next_attempt: job.recovery_attempt.saturating_add(1),
                                     });
                                 }
-                                crate::run_recovery::RecoveryDecision::Skip => {
-                                    if job.recovery_attempt > 0
-                                        && !aborted
-                                        && !is_background
-                                        && matches!(
-                                            conv_source.as_deref(),
-                                            Some("desktop" | "session")
-                                        )
-                                    {
-                                        let notice = crate::run_recovery::fallback_recovery_notice(
-                                            &crate::run_recovery::humanize_error_summary(&err),
-                                        );
-                                        self.publish_recovery_notice(&conversation_id, &run_id, &notice)
-                                            .await;
-                                    }
-                                }
+                                crate::run_recovery::RecoveryDecision::Skip => {}
                             }
                             if let Some(tx) = completion_tx {
                                 let message = if snapshot.state == crate::runtime::RunState::Aborted {

@@ -151,7 +151,7 @@ fn classify_main_failure_respects_bounds_and_non_recoverable_guards() {
 }
 
 #[test]
-fn prompt_and_notice_truncate_utf8_safely() {
+fn prompt_and_blocker_truncate_utf8_safely() {
     let vietnamese = "Kiểm tra lại hệ thống và báo cáo chi tiết tiếng Việt có dấu. ".repeat(40);
     let prompt = build_main_recovery_prompt(
         RecoveryKind::IterationLimit,
@@ -170,8 +170,4 @@ fn prompt_and_notice_truncate_utf8_safely() {
     );
     assert!(blocker.contains("tech-researcher"));
     assert!(blocker.contains("provider timeout error"));
-
-    let notice = fallback_recovery_notice(&vietnamese);
-    assert!(notice.starts_with("Automatic recovery could not complete this request"));
-    assert!(notice.contains("..."));
 }

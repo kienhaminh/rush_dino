@@ -216,7 +216,7 @@ fn build_teammate_template(
         _ => existing
             .as_ref()
             .and_then(|teammate| teammate.oversight)
-            .or_else(|| existing.is_none().then_some(OversightLevel::Review)),
+            .or_else(|| existing.is_none().then_some(OversightLevel::HandOver)),
     };
     let clearable = |incoming: &Option<String>, fallback: Option<String>| -> Option<String> {
         match incoming.as_deref() {

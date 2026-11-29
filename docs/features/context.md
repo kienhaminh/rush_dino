@@ -53,7 +53,7 @@ Why: one fixed budget would compact large-window models far too early and let sm
 ### Unified minimalist flat prompt
 
 - **Same DB-backed model for Main and peer bots.** Dino (`main`) and every peer bot live solely as rows in the SQLite `bots` table (`id = 'main'` for Dino); no legacy OpenClaw core markdown templates (`AGENTS.md`, `SOUL.md`, `IDENTITY.md`, `BOOTSTRAP.md`, `USER.md`, `TOOLS.md`, `HEARTBEAT.md`, `BOOT.md`) are seeded or read.
-- **One deterministic Markdown prompt.** Rules, sorted tooling/CLI index, active bot contract (`system_prompt`, temperament, `## Rules & Permissions`, ownership, anti-jobs, oversight, required proof), skill discovery/index, sorted `## Peer Bots`, workspace path, and optional `## Learned guidance` / `## Pinned instructions` render into one deterministic `system` message.
+- **One deterministic Markdown prompt.** Both Main and peer bots assemble through `system_prompt.rs`: Core rules, sorted tooling/CLI index, active bot identity (`system_prompt`, temperament, `## Rules`, `## Self Notes`, assigned skills), skill discovery/index, sorted `## Peer Bots`, workspace path, recent task log, optional `## Learned guidance` / `## Pinned instructions`, and `Host security mode` render into one deterministic `system` message—with no ephemeral user-context suffix or `## Oversight Level` / contract boilerplate.
 - **Operational guidance is loaded on demand.** Delegation and peer bot management live in a skill; the prompt keeps a one-line pointer to it.
 
 Why: storing every bot in SQLite `bots` with one flat deterministic prompt eliminates disk template drift, cuts prompt tokens, reduces latency, and makes edits apply predictably on the next turn.

@@ -129,12 +129,12 @@ async fn assignments_run_on_the_teammates_configured_tier() {
 }
 
 #[test]
-fn bot_contract_defaults_to_review_and_persists_through_updates() {
+fn bot_contract_defaults_to_hand_over_and_persists_through_updates() {
     let dir = temp_dir();
     let manager = AgentManager::new(dir.clone());
 
     let created = persist_teammate(&manager, persist_input("reviewer", "Reviews diffs")).unwrap();
-    assert_eq!(created.oversight, Some(OversightLevel::Review));
+    assert_eq!(created.oversight, Some(OversightLevel::HandOver));
 
     let mut invalid = persist_input("reviewer", "Reviews diffs");
     invalid.oversight = Some("unsupervised".to_owned());
@@ -335,7 +335,7 @@ async fn agent_caller_assign_propagates_mission_and_context() {
     assert_eq!(msg.mission_id.as_deref(), Some("mission-1"));
     assert_eq!(msg.hop_count, 2);
     assert!(!msg.permission_verified);
-    assert_eq!(msg.oversight_override.as_deref(), Some("approve"));
+    assert_eq!(msg.oversight_override, None);
 
     let _ = std::fs::remove_dir_all(&dir);
 }

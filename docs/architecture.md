@@ -3,10 +3,11 @@ title: "Architecture"
 ---
 
 RushDino is a local place to chat with a team of bots: the operator talks
-to Main (Dino), and the team carries out the work on the operator's own machine.
+to Main (Dino) or directly to any teammate, and the team carries out the work on the operator's own machine.
+RushDino provides the local environment, tools, and safety boundary so Main and peer bots operate and self-manage autonomously without risking host integrity.
 Nothing outside chat with a team is in the core; Spaces extend it with
 modules of their own ([Spaces](features/spaces.md) says which parts are built).
-Planned, not built: the operator can talk to a teammate directly. [the glossary](glossary.md) defines the vocabulary; the
+[The glossary](glossary.md) defines the vocabulary; the
 feature pages record each rule and why it exists. The code is the
 implementation reference, so this file keeps only the shape and the rules.
 
@@ -114,7 +115,7 @@ The shell execution owner serializes shared temp writes within one runtime home,
 server and detached-worker processes. Workspace-only fences outside temp remain independent.
 Agent backend operations execute directly in-process via `ToolExecutionContext` without
 holding shell temp locks, while the HTTP API and `rushdino` CLI remain strictly Operator-only.
-Mutations retain approval/oversight enforcement and run cancellation, and pending approval
+Mutations retain host Security approval enforcement and run cancellation, and pending approval
 checkpoints remain durable execution state rebuilt per model request rather than prompt text
 or compaction summaries.
 Rules: [Approvals](features/safety.md#approvals), [Team messaging](features/team.md#peer-messaging).

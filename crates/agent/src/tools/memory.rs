@@ -9,6 +9,7 @@ use rushdino_common::{AppError, Result};
 use crate::{
     agent_manager::AgentManager,
     agent_message_store::AgentMessageStore,
+    agent_task_memory::AgentTaskMemory,
     caller::Turn,
     observations::ObservationStore,
     recall::{history::HistoryRecall, memory::MemoryRecall},
@@ -17,8 +18,10 @@ use crate::{
     runtime_context::current_tool_execution_context,
 };
 
-/// Unified in-process recall and inbox tool (`search_memory`, `search_history`, `read_history`,
-/// `get_history`, and `inbox`).
+const SELF_NOTES_WRITE_MAX_CHARS: usize = 8000;
+const SELF_RULES_WRITE_MAX_CHARS: usize = 4000;
+
+/// Unified in-process recall, inbox, and self-management tool.
 pub struct MemoryTool {
     pool: Arc<SqlitePool>,
     message_store: Arc<AgentMessageStore>,
@@ -46,12 +49,13 @@ impl Tool for MemoryTool {
     }
 
     fn concurrency_safe(&self) -> bool {
-        true
+        false
     }
 
     fn description(&self) -> &str {
         "Search long-term Memory/Observations (`search_memory`), search/read conversation history \
-         (`search_history`, `read_history`, `get_history`), or check your unread inbox (`inbox`)."
+         (`search_history`, `read_history`, `get_history`), check your unread inbox (`inbox`), or \
+         read and update your own working rules and seat notes (`read_self`, `update_self_notes`, `update_self_rules`)."
     }
 
     fn parameters(&self) -> Value {
@@ -60,8 +64,17 @@ impl Tool for MemoryTool {
             "properties": {
                 "action": {
                     "type": "string",
-                    "enum": ["search_memory", "search_history", "read_history", "get_history", "inbox"],
-                    "description": "Recall or inbox action to execute"
+                    "enum": [
+                        "search_memory",
+                        "search_history",
+                        "read_history",
+                        "get_history",
+                        "inbox",
+                        "read_self",
+                        "update_self_notes",
+                        "update_self_rules"
+                    ],
+                    "description": "Recall, inbox, or self-management action to execute"
                 },
                 "query": { "type": "string", "description": "Search terms (search_memory, search_history)" },
                 "limit": { "type": "integer", "description": "Maximum results to return" },
@@ -69,7 +82,8 @@ impl Tool for MemoryTool {
                 "message_id": { "type": "string", "description": "Specific message id (get_history)" },
                 "offset": { "type": "integer", "description": "Turn offset (read_history)" },
                 "source": { "type": "string", "description": "Optional source filter (search_history)" },
-                "before": { "type": "object", "description": "Cursor {createdAt, messageId, rank} for pagination" }
+                "before": { "type": "object", "description": "Cursor {createdAt, messageId, rank} for pagination" },
+                "content": { "type": "string", "description": "Markdown text for update_self_notes (max 8000 chars) or update_self_rules (max 4000 chars)" }
             },
             "required": ["action"]
         })
@@ -128,6 +142,81 @@ impl Tool for MemoryTool {
                 TeamInbox::new(self.message_store.clone(), self.agent_manager.clone())
                     .run(json!({ "action": "check" }))
                     .await
+            }
+            "read_self" | "update_self_notes" | "update_self_rules" => {
+                let ctx = current_tool_execution_context();
+                if ctx.as_ref().is_some_and(|c| c.turn == Turn::Background) {
+                    return Err(AppError::Validation(
+                        "a background session cannot read or update bot self-management state"
+                            .to_owned(),
+                    ));
+                }
+                let actor_id = ctx
+                    .map(|c| c.actor_id)
+                    .filter(|id| !id.trim().is_empty())
+                    .unwrap_or_else(|| crate::agent_manager::MAIN_BOT_ID.to_owned());
+                match action {
+                    "read_self" => {
+                        let rules = self
+                            .agent_manager
+                            .get(&actor_id)
+                            .and_then(|bot| bot.rules)
+                            .unwrap_or_default();
+                        let self_notes = AgentTaskMemory::new(self.pool.clone())
+                            .load_bot_memory(&actor_id)
+                            .await
+                            .unwrap_or_default();
+                        Ok(json!({
+                            "botId": actor_id,
+                            "rules": rules,
+                            "selfNotes": self_notes,
+                        })
+                        .to_string())
+                    }
+                    "update_self_notes" => {
+                        let content = args
+                            .get("content")
+                            .and_then(Value::as_str)
+                            .ok_or_else(|| {
+                                AppError::Validation("content is required for update_self_notes".to_owned())
+                            })?;
+                        let trimmed = content.trim();
+                        if trimmed.chars().count() > SELF_NOTES_WRITE_MAX_CHARS {
+                            return Err(AppError::Validation(format!(
+                                "self notes must be {SELF_NOTES_WRITE_MAX_CHARS} characters or fewer"
+                            )));
+                        }
+                        let saved = AgentTaskMemory::new(self.pool.clone())
+                            .save_bot_memory(&actor_id, trimmed, "self")
+                            .await?;
+                        Ok(json!({
+                            "botId": actor_id,
+                            "version": saved.version,
+                            "saved": true,
+                        })
+                        .to_string())
+                    }
+                    _ => {
+                        let content = args
+                            .get("content")
+                            .and_then(Value::as_str)
+                            .ok_or_else(|| {
+                                AppError::Validation("content is required for update_self_rules".to_owned())
+                            })?;
+                        let trimmed = content.trim();
+                        if trimmed.chars().count() > SELF_RULES_WRITE_MAX_CHARS {
+                            return Err(AppError::Validation(format!(
+                                "self rules must be {SELF_RULES_WRITE_MAX_CHARS} characters or fewer"
+                            )));
+                        }
+                        self.agent_manager.update_self_rules(&actor_id, trimmed).await?;
+                        Ok(json!({
+                            "botId": actor_id,
+                            "saved": true,
+                        })
+                        .to_string())
+                    }
+                }
             }
             other => Err(AppError::Validation(format!("unknown action: {other}"))),
         }

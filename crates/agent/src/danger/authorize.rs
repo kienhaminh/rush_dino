@@ -81,38 +81,6 @@ impl Guard {
             .await
     }
 
-    /// Enforce `approve` bot oversight for mutating file writes/edits and external MCP calls
-    /// under `Standard` and `AutoReview` policies.
-    pub async fn authorize_tool_action(
-        &self,
-        chat: Option<&Chat>,
-        agent: &str,
-        oversight: Option<crate::agent_manager::OversightLevel>,
-        action_summary: &str,
-        reason: &str,
-    ) -> Result<()> {
-        if self.policy() == crate::caller::PermissionPolicy::FullAccess {
-            return Ok(());
-        }
-        if oversight != Some(crate::agent_manager::OversightLevel::Approve) {
-            return Ok(());
-        }
-        self.prompt_operator_approval(
-            chat,
-            agent,
-            ApprovalPrompt {
-                approval: None,
-                summary: action_summary.to_owned(),
-                reason,
-                explanation: format!("Needs your OK because it {reason}."),
-                title_suffix: "needs your approval",
-                noun: "action",
-                grant_key: "approve_oversight",
-            },
-        )
-        .await
-    }
-
     #[allow(clippy::too_many_arguments)]
     pub async fn authorize_launch(
         &self,

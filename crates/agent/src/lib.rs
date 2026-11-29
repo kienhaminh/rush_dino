@@ -2,7 +2,6 @@ mod agent_loops;
 pub mod agent_manager;
 pub mod agent_message_store;
 mod agent_progress;
-mod agent_run_prompt;
 pub mod agent_task_memory;
 pub mod approval_checkpoint;
 pub mod durable_shell;

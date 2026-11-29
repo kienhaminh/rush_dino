@@ -2,7 +2,7 @@ use rushdino_common::{models::Role, AppError, Result};
 use uuid::Uuid;
 
 use crate::{
-    agent_manager::{AgentManager, OversightLevel},
+    agent_manager::AgentManager,
     agent_message_store::{AgentMessageState, AgentMessageStore, SendMessageOptions},
     conversation::ConversationManager,
     engine::bootstrap::title_from,
@@ -121,7 +121,7 @@ pub async fn assign_work(
             Some(ctx.permission_policy),
             ctx.permission_task.clone(),
             Some(ctx.permission_verified),
-            (ctx.oversight == Some(OversightLevel::Approve)).then(|| "approve".to_owned()),
+            None,
         )
     } else {
         (

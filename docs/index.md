@@ -5,6 +5,10 @@ description: "A local place to chat with a team of bots that work on your own ma
 
 RushDino runs on the operator's machine. The operator talks to one bot, Main, and Main does the work itself or hands focused work to teammates the operator has added. The runtime, the data and the team stay local.
 
+## Guiding principle
+
+RushDino provides the local environment, tools, and safety boundary—not micromanaged workflows. Inside that boundary, Main and peer bots operate with full autonomy to plan, coordinate, use tools, and manage their own working rules and seat notes. The host control boundary (install-wide Security level, OS write fence, protected credentials/runtime state, path restrictions, and spend/run limits) is enforced by the runtime so bots cannot make destructive or unintended changes to the operator's machine or system.
+
 <CardGroup cols={2}>
   <Card title="Architecture" icon="sitemap" href="/architecture">
     See the boundaries between the crates and the rules that hold across them.

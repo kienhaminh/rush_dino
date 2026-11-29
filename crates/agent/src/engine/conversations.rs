@@ -340,9 +340,7 @@ impl super::AgentEngine {
             .processes
             .stop_conversation(id, crate::background_processes::reason::RESET)
             .await;
-        if let Some(guard) = self.tool_registry.guard() {
-            guard.clear_session_grants(id);
-        }
+        self.process_launcher.guard.clear_session_grants(id);
         let cleared = self.runtime.delete_session_runs(id).await?;
         self.pending_assistant_runs.clear(&cleared).await;
         Ok(())

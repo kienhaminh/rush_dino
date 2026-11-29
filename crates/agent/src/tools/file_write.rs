@@ -19,21 +19,11 @@ pub struct FileWriteTool {
     /// The workspace root. All writes are restricted to this directory.
     workspace: PathBuf,
     states: Arc<FileStateStore>,
-    guard: Option<Arc<crate::danger::Guard>>,
 }
 
 impl FileWriteTool {
     pub fn new(workspace: PathBuf, states: Arc<FileStateStore>) -> Self {
-        Self {
-            workspace,
-            states,
-            guard: None,
-        }
-    }
-
-    pub fn with_guard(mut self, guard: Arc<crate::danger::Guard>) -> Self {
-        self.guard = Some(guard);
-        self
+        Self { workspace, states }
     }
 }
 
@@ -159,20 +149,6 @@ impl Tool for FileWriteTool {
 
         let target = resolve_write_target(&effective_workspace, path_str)?;
         file_edit_ops::protect_runtime_config(&target, &self.workspace)?;
-        if let Some(guard) = &self.guard {
-            let chat = context.as_ref().and_then(crate::danger::Chat::of);
-            let agent = context.as_ref().map_or("main", |ctx| ctx.actor_id.as_str());
-            let oversight = context.as_ref().and_then(|ctx| ctx.oversight);
-            guard
-                .authorize_tool_action(
-                    chat.as_ref(),
-                    agent,
-                    oversight,
-                    &format!("write {}", target.display()),
-                    "writes a file while this bot has approve oversight",
-                )
-                .await?;
-        }
 
         // Checked last, after any approval wait, so the target is judged as it is when written.
         if context.as_ref().is_some_and(|ctx| ctx.workspace_fenced) {

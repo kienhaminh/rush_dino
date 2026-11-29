@@ -187,6 +187,7 @@ impl AgentEngine {
             forward_runtime_events(runtime, run_id_for_events, internal_rx).await;
         });
 
+        let _ = oversight_override;
         let tool_context = ToolExecutionContext {
             actor_id: "main".to_owned(),
             session_id: Some(session_id.to_owned()),
@@ -204,10 +205,7 @@ impl AgentEngine {
             mission_id: mission_id.or_else(|| Some(run_id.clone())),
             hop_count: 0,
             permission_verified,
-            oversight: crate::agent_manager::OversightLevel::effective(
-                self.agent_manager.get_main().oversight,
-                oversight_override,
-            ),
+            oversight: None,
         };
 
         let effective_config = AgentConfig {

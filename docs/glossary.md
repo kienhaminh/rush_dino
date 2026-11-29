@@ -56,14 +56,11 @@ A separate, read-only conversation for a UI action. It uses the Operator prompt 
 _Avoid_: Hidden chat, side chat
 
 **Agent**:
-A persistent Bot definition stored in SQLite `bots` (display name, prompt, self-declared `rules`, Bot contract, model tier, tools, claim tags), reused through isolated sessions.
+A persistent Bot definition stored in SQLite `bots` (display name, prompt, self-managed `rules` and seat notes, model/effort, tools, skills, claim tags), reused through isolated sessions.
 _Avoid_: Employee, worker, subordinate teammate
 
-**Bot contract**:
-A bot's operating scope and self-declared governance: custom `rules` (free-form operating & permission rules), what it `owns`, its `anti_jobs`, its `oversight` level, and its `proof` requirements.
-
-**Oversight level**:
-A bot's behavioral autonomy tier — `hand_over` (runs alone within scope), `review` (drafts/checks for review before external effect; default for new bots), or `approve` (stops for explicit confirmation before mutations or sends) — bounded by and never widening the install-wide Security level.
+**Bot self-management**:
+A bot's own working `rules` and versioned seat notes (`bot_seat_notes`), maintained autonomously by the bot via `memory` (`read_self`, `update_self_notes`, `update_self_rules`) inside the host safety boundary.
 
 **Write scope**:
 An area a teammate may change: its workspace, or the temporary directories shared by agent shells in one runtime home. See [Team messaging](features/team.md#peer-messaging).

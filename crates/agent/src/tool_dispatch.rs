@@ -221,35 +221,10 @@ pub(crate) async fn dispatch_tool_calls(
 
                 if let Some(tool) = registry.get(&call.name) {
                     let start = Instant::now();
-                    let mcp_guard = if registry.is_mcp_tool(&call.name) {
-                        registry.guard()
-                    } else {
-                        None
-                    };
                     let execution = std::panic::AssertUnwindSafe(
                         crate::model_choice::with_provider(
                             provider,
                             crate::approval_review::within_call(call.id.clone(), async {
-                                if let Some(guard) = mcp_guard {
-                                    let context =
-                                        crate::runtime_context::current_tool_execution_context();
-                                    let agent = context
-                                        .as_ref()
-                                        .map_or("main", |ctx| ctx.actor_id.as_str());
-                                    let oversight =
-                                        context.as_ref().and_then(|ctx| ctx.oversight);
-                                    let chat =
-                                        context.as_ref().and_then(crate::danger::Chat::of);
-                                    guard
-                                        .authorize_tool_action(
-                                            chat.as_ref(),
-                                            agent,
-                                            oversight,
-                                            &format!("mcp {}", call.name),
-                                            "calls an external MCP tool while this bot has approve oversight",
-                                        )
-                                        .await?;
-                                }
                                 tool.execute(call.arguments.clone()).await
                             }),
                         ),

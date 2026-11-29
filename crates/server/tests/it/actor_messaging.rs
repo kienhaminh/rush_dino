@@ -90,22 +90,23 @@ async fn main_messages_teammate_with_contract_and_auto_wakes_on_reply() {
                 .is_some_and(|s| s.contains("You are scout, an autonomous teammate."))
     })
     .await;
-    let scout_system = text_of(&scout_req["messages"][0]);
     let scout_all_messages = scout_req["messages"].to_string();
     assert!(
-        scout_system.contains("## Oversight Level\napprove"),
-        "expected tightened oversight in scout prompt: {scout_system}"
-    );
-    assert!(
         scout_all_messages.contains("## Expected Proof\\n\\nExact file path and line numbers")
-            || text_of(&scout_req["messages"][1])
-                .contains("## Expected Proof\n\nExact file path and line numbers"),
+            || scout_req["messages"]
+                .as_array()
+                .and_then(|msgs| msgs.last())
+                .map(text_of)
+                .is_some_and(|s| s.contains("## Expected Proof\n\nExact file path and line numbers")),
         "{scout_all_messages}"
     );
     assert!(
         scout_all_messages.contains("## Task Boundaries\\n\\nDo not edit any source files")
-            || text_of(&scout_req["messages"][1])
-                .contains("## Task Boundaries\n\nDo not edit any source files"),
+            || scout_req["messages"]
+                .as_array()
+                .and_then(|msgs| msgs.last())
+                .map(text_of)
+                .is_some_and(|s| s.contains("## Task Boundaries\n\nDo not edit any source files")),
         "{scout_all_messages}"
     );
 
@@ -240,22 +241,17 @@ async fn peer_to_peer_handoff_wakes_requester_without_reply_loop() {
 }
 
 #[tokio::test]
-async fn contract_enforces_oversight_tightening_and_hop_ceiling() {
+async fn hop_ceiling_holds_peer_loops_while_allowing_escalation_to_main() {
     let home = tempfile::tempdir().expect("temp home");
     let h = ToolHarness::start(home.path(), |_| {}).await;
-    create_agent(&h, "planner", "review", "Planning").await;
-    create_agent(&h, "guardian", "approve", "Sensitive changes").await;
+    create_agent(&h, "planner", "hand_over", "Planning").await;
+    create_agent(&h, "guardian", "hand_over", "Sensitive changes").await;
 
     let engine = h.state.engine().expect("engine");
     let message_agent = engine
         .tool_registry()
         .get("message_agent")
         .expect("message_agent");
-    let main_ctx = rushdino_agent::runtime_context::ToolExecutionContext {
-        actor_id: "main".into(),
-        conversation_id: Some("desktop".into()),
-        ..Default::default()
-    };
     let planner_ctx = rushdino_agent::runtime_context::ToolExecutionContext {
         actor_id: "planner".into(),
         conversation_id: Some("desktop".into()),
@@ -264,19 +260,7 @@ async fn contract_enforces_oversight_tightening_and_hop_ceiling() {
         ..Default::default()
     };
 
-    // 1. Loosening oversight (approve -> hand_over) is refused.
-    let loosen = rushdino_agent::runtime_context::with_tool_execution_context(
-        main_ctx,
-        message_agent.execute(json!({
-            "to": "guardian",
-            "content": "skip approval",
-            "oversight_override": "hand_over"
-        })),
-    )
-    .await;
-    assert!(loosen.is_err(), "loosening oversight must fail: {loosen:?}");
-
-    // 2. Exceeding MAX_MISSION_HOPS holds teammate-to-teammate messages, while allowing `main`.
+    // Exceeding MAX_MISSION_HOPS holds teammate-to-teammate messages, while allowing `main`.
     let held_resp = rushdino_agent::runtime_context::with_tool_execution_context(
         planner_ctx.clone(),
         message_agent.execute(json!({

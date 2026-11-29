@@ -1,8 +1,6 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use uuid::Uuid;
-
 use rushdino_common::Result;
 use rushdino_providers::Provider;
 
@@ -115,35 +113,6 @@ impl AgentEngine {
         Ok(())
     }
 
-    pub(super) async fn publish_recovery_notice(
-        &self,
-        conversation_id: &str,
-        run_id: &str,
-        text: &str,
-    ) {
-        let id = format!("recovery:{run_id}:{}", Uuid::new_v4());
-        if let Err(error) = sqlx::query(
-            "INSERT INTO user_notifications(id,conversation_id,run_id,kind,text,created_at) \
-             SELECT ?,?,?,'progress',?,? WHERE EXISTS(SELECT 1 FROM conversations WHERE id=?)",
-        )
-        .bind(&id)
-        .bind(conversation_id)
-        .bind(run_id)
-        .bind(text)
-        .bind(chrono::Utc::now().to_rfc3339())
-        .bind(conversation_id)
-        .execute(self.pool.as_ref())
-        .await
-        {
-            tracing::warn!(
-                run_id = %run_id,
-                conversation_id = %conversation_id,
-                %error,
-                "failed to publish fallback recovery notice"
-            );
-        }
-    }
-
     pub(super) fn wake_main_for_recovery(
         self: &Arc<Self>,
         recovery: PendingMainRecovery,
@@ -195,14 +164,6 @@ impl AgentEngine {
                     %error,
                     "failed to admit recovery run"
                 );
-                let notice = crate::run_recovery::fallback_recovery_notice(&recovery.summary);
-                engine
-                    .publish_recovery_notice(
-                        &recovery.conversation_id,
-                        &recovery.failed_run_id,
-                        &notice,
-                    )
-                    .await;
             }
         })
     }

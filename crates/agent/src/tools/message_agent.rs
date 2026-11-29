@@ -63,12 +63,7 @@ impl Tool for MessageAgentTool {
                 },
                 "boundaries": {
                     "type": "string",
-                    "description": "Additional task-specific anti-jobs or scope limits"
-                },
-                "oversight_override": {
-                    "type": "string",
-                    "enum": ["hand_over", "review", "approve"],
-                    "description": "Optional stricter oversight level for this task; may only tighten, never loosen"
+                    "description": "Additional task-specific boundaries or scope limits"
                 },
                 "artifact_refs": {
                     "type": "array",
@@ -122,10 +117,7 @@ impl Tool for MessageAgentTool {
                     .get("boundaries")
                     .and_then(Value::as_str)
                     .map(str::to_owned),
-                oversight_override: args
-                    .get("oversight_override")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned),
+                oversight_override: None,
                 artifact_refs,
             })
             .await?;

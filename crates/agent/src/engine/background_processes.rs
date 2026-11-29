@@ -143,7 +143,7 @@ impl ProcessLauncher {
                     Some(&launch.workspace),
                     Some(&launch.cwd),
                     launch.fence.as_ref(),
-                    caller.oversight == Some(crate::agent_manager::OversightLevel::Approve),
+                    false,
                 ),
             ),
         )

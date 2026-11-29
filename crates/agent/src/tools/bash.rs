@@ -153,9 +153,6 @@ impl Tool for ShellExecTool {
                 );
                 let chat = context.as_ref().and_then(crate::danger::Chat::of);
                 let agent = context.as_ref().map_or("main", |ctx| ctx.actor_id.as_str());
-                let strict_approve = context.as_ref().is_some_and(|ctx| {
-                    ctx.oversight == Some(crate::agent_manager::OversightLevel::Approve)
-                });
                 guard
                     .authorize_prepared_launch(
                         policy,
@@ -165,7 +162,7 @@ impl Tool for ShellExecTool {
                         Some(&launch.workspace),
                         Some(&launch.cwd),
                         launch.fence.as_ref(),
-                        strict_approve,
+                        false,
                     )
                     .await?;
                 let shell_id = crate::shell_inflight::new_id();

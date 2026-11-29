@@ -186,11 +186,10 @@ pub fn build_engine_deps(
         let web_search = WebSearchTool::new(brave_search_endpoint.clone(), brave_c)
             .with_allowed_hosts(allowed_external_hosts.clone())
             .with_usage_store(usage_c.clone());
-        r.set_guard(guard.clone());
         r.register(web_search);
         r.register(FileReadTool::new(home_c.clone(), file_states.clone()));
-        r.register(FileWriteTool::new(home_c.clone(), file_states.clone()).with_guard(guard.clone()));
-        r.register(FileEditTool::new(home_c.clone(), file_states.clone()).with_guard(guard.clone()));
+        r.register(FileWriteTool::new(home_c.clone(), file_states.clone()));
+        r.register(FileEditTool::new(home_c.clone(), file_states.clone()));
         r.register(GlobSearchTool::new(home_c.clone()));
         r.register(GrepSearchTool::new(home_c.clone()));
         r.register(shell_exec);

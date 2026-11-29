@@ -247,6 +247,23 @@ impl AgentManager {
         Ok(())
     }
 
+    /// Updates a bot's own self-managed `rules` in SQLite and live cache.
+    pub async fn update_self_rules(&self, bot_id: &str, rules: &str) -> Result<()> {
+        Self::validate_name(bot_id)?;
+        self.ensure_not_space_owned(bot_id, None)?;
+        let trimmed = rules.trim();
+        if trimmed.chars().count() > 4000 {
+            return Err(AppError::Validation(
+                "self rules must be 4000 characters or fewer".to_owned(),
+            ));
+        }
+        let mut template = self
+            .get(bot_id)
+            .ok_or_else(|| AppError::NotFound(format!("bot `{bot_id}` not found")))?;
+        template.rules = (!trimmed.is_empty()).then(|| trimmed.to_owned());
+        self.save_bot(&template).await
+    }
+
     /// Saves a bot into the live in-memory map (used by synchronous unit tests without a DB pool).
     pub fn save(&self, template: &AgentTemplate) -> Result<PathBuf> {
         Self::validate_name(&template.name)?;

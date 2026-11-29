@@ -54,27 +54,23 @@ fn includes_agents_section_when_agents_present() {
             description: "Research specialist".to_owned(),
             icon: Some("📚".to_owned()),
             claim_tags: Some("Research".to_owned()),
-            owns: Some("Source-backed research briefs".to_owned()),
-            oversight: Some("hand_over".to_owned()),
         },
         AgentEntry {
             name: "software-engineer".to_owned(),
             description: "Software engineer".to_owned(),
             icon: None,
             claim_tags: None,
-            owns: None,
-            oversight: None,
         },
     ];
     let prompt = build_system_prompt(params);
     assert!(prompt.contains("## Peer Bots"));
     assert!(prompt.contains("researcher"));
     assert!(prompt.contains("Research specialist"));
-    assert!(prompt.contains("[hand_over]"));
-    assert!(prompt.contains("owns: Source-backed research briefs"));
+    assert!(prompt.contains("(Research)"));
     assert!(prompt.contains("📚"));
     assert!(prompt.contains("software-engineer"));
     assert!(prompt.contains("🤖"));
+    assert!(!prompt.contains("## Oversight Level"));
 }
 
 #[test]

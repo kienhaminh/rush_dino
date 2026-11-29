@@ -452,65 +452,6 @@ async fn approve_oversight_requires_confirmation_for_mutations_under_standard_an
 }
 
 #[tokio::test]
-async fn approve_oversight_gates_mutating_file_and_mcp_actions() {
-    let guard = Guard::new_with_reviewer_and_policy(
-        Arc::new(NoChat),
-        None,
-        Vec::new(),
-        PathBuf::from("/tmp"),
-        true,
-        None,
-        Arc::new(AtomicU8::new(0)),
-    );
-    // Review / HandOver oversight allow file edits & MCP calls without prompt.
-    assert!(guard
-        .authorize_tool_action(
-            None,
-            "worker",
-            Some(crate::agent_manager::OversightLevel::Review),
-            "write notes.md",
-            "writes a file",
-        )
-        .await
-        .is_ok());
-    // Approve oversight requires operator confirmation (without a chat it refuses).
-    let err = guard
-        .authorize_tool_action(
-            None,
-            "worker",
-            Some(crate::agent_manager::OversightLevel::Approve),
-            "mcp github__create_issue",
-            "calls an external MCP tool",
-        )
-        .await
-        .unwrap_err();
-    assert!(
-        matches!(err, AppError::Agent(ref msg) if msg.contains("no chat")),
-        "{err:?}"
-    );
-    // FullAccess removes per-bot tool gating.
-    let full_access = Guard::new_with_reviewer_and_policy(
-        Arc::new(NoChat),
-        None,
-        Vec::new(),
-        PathBuf::from("/tmp"),
-        true,
-        None,
-        Arc::new(AtomicU8::new(2)),
-    );
-    assert!(full_access
-        .authorize_tool_action(
-            None,
-            "worker",
-            Some(crate::agent_manager::OversightLevel::Approve),
-            "edit lib.rs",
-            "edits a file",
-        )
-        .await
-        .is_ok());
-}
-
-#[tokio::test]
 async fn operator_sandbox_off_keeps_danger_judgment_while_host_unfenced_asks_on_routine_commands() {
     let switch = Arc::new(std::sync::atomic::AtomicBool::new(true));
     let guard = Guard::new_with_switches(

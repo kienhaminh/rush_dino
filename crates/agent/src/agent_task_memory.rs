@@ -22,7 +22,7 @@ pub const TASK_ENTRY_MAX_CHARS: usize = 200;
 pub struct SeatNoteVersion {
     pub version: i64,
     pub text: String,
-    /// Who saved it: `operator`, `dreamer`, `import` or `undo`.
+    /// Who saved it: `operator`, `dreamer`, `import`, `undo` or `self`.
     pub source: String,
     pub created_at: String,
 }

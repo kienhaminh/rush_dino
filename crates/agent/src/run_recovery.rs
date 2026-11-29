@@ -234,13 +234,6 @@ pub fn build_teammate_blocker_message(
     )
 }
 
-pub fn fallback_recovery_notice(error_summary: &str) -> String {
-    let summary = truncate_chars(error_summary.trim(), 200);
-    format!(
-        "Automatic recovery could not complete this request ({summary}). Please review the latest state or retry with a narrower request."
-    )
-}
-
 #[cfg(test)]
 #[path = "run_recovery_tests.rs"]
 mod tests;
