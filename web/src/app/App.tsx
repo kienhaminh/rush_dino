@@ -22,6 +22,11 @@ const BoardPage = lazy(() =>
     default: module.BoardPage,
   })),
 );
+const ChannelsPage = lazy(() =>
+  import("../features/channels/ChannelsPage").then((module) => ({
+    default: module.ChannelsPage,
+  })),
+);
 const SpacesPage = lazy(() =>
   import("../features/spaces/SpacesPage").then((module) => ({
     default: module.SpacesPage,
@@ -73,6 +78,7 @@ export function App() {
         <Route path="brain" element={<Navigate to="/brain/memory" replace />} />
         <Route path="brain/:tab" element={<BrainPage />} />
         <Route path="board" element={<BoardPage />} />
+        <Route path="channels" element={<ChannelsPage />} />
         <Route path="spaces" element={<SpacesPage />} />
         <Route path="spaces/build" element={<BuildSpacePage />} />
         <Route path="spaces/build/:sessionId" element={<BuildSpacePage />} />

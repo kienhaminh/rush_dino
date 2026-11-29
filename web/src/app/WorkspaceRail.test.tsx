@@ -72,7 +72,13 @@ test("every destination is an icon link named for screen readers and ordered aro
   const links = [...host.querySelectorAll("nav a")].map((el) =>
     el.getAttribute("aria-label"),
   );
-  expect(links.slice(0, 4)).toEqual(["Home", "Brain", "Board", "Spaces"]);
+  expect(links.slice(0, 5)).toEqual([
+    "Home",
+    "Brain",
+    "Board",
+    "Channels",
+    "Spaces",
+  ]);
 
   const elements = [
     ...host.querySelectorAll('nav a, nav [data-slot="separator"]'),
@@ -97,5 +103,12 @@ test("hides the divider when no extra installed spaces are present", async () =>
   const links = [...host.querySelectorAll("nav a")].map((el) =>
     el.getAttribute("aria-label"),
   );
-  expect(links).toEqual(["Home", "Brain", "Board", "Spaces", "Settings"]);
+  expect(links).toEqual([
+    "Home",
+    "Brain",
+    "Board",
+    "Channels",
+    "Spaces",
+    "Settings",
+  ]);
 });

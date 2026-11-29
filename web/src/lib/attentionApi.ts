@@ -19,6 +19,7 @@ export type AttentionSummary = {
   blockers: number;
   failedRoutines: number;
   budgetAlerts: number;
+  pendingChannels: number;
 };
 
 export type AttentionItem = {

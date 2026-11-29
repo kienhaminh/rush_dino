@@ -107,6 +107,7 @@ const pageTitle: Record<string, string> = {
   "team-activity": "Team Activity",
   brain: "Brain",
   board: "Board",
+  channels: "Channels",
   spaces: "Spaces",
   settings: "Settings",
 };
@@ -270,6 +271,7 @@ function WorkspaceShell() {
         homeActive={isChat}
         brainActive={page === "brain"}
         boardActive={isBoard}
+        channelsActive={page === "channels"}
         spacesActive={isSpaces && !hasActiveSpaceItem}
         items={installedSpaceItems}
         settingsActive={isSettings}
@@ -373,6 +375,12 @@ function WorkspaceShell() {
                       "Board",
                       <QuietIcon name="kanban" />,
                       location.pathname === "/board",
+                    )}
+                    {nav(
+                      "/channels",
+                      "Channels",
+                      <QuietIcon name="channels" />,
+                      page === "channels",
                     )}
                     {nav(
                       "/spaces",
