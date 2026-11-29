@@ -131,7 +131,8 @@ cd docs && MINTLIFY_TELEMETRY_DISABLED=1 bunx mint@4.3.11 dev --port 3333
 - [Overview and features](docs/index.md)
 - [Architecture](docs/architecture.md): boundaries and rules
 - [Glossary](docs/glossary.md)
-- [Design system](docs/design.md)
+- [Design system](DESIGN.md)
+- [Design rules](DESIGN_RULES.md)
 - [Known gaps](docs/tech-debt.md)
 
 ## License

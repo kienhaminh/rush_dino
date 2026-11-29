@@ -130,7 +130,7 @@ signed cursors; web and macOS merge delta identities and pages without replacing
 live cursor. This feed is a
 display synchronization boundary, not a second event runtime or an execution
 replay log.
-Rules: [Display feed](features/chat.md#display-feed); web components: [the design system](design.md).
+Rules: [Display feed](features/chat.md#display-feed); web components: `DESIGN.md`.
 
 Windows: [Windows](features/operations.md#windows).
 

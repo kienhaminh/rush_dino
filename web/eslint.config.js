@@ -43,7 +43,7 @@ export default defineConfig([
     plugins: { shadcn },
     settings: {
       shadcn: {
-        note: "Use docs/design.md, the tokens in src/styles/tokens.css and the variants in src/components/ui.",
+        note: "Use DESIGN.md, the tokens in src/styles/tokens.css and the variants in src/components/ui.",
       },
     },
     rules: {

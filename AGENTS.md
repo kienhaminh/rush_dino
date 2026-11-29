@@ -17,6 +17,7 @@ These instructions are for you, a coding agent building RushDino. RushDino is a 
 ## Working rules
 
 - Web app and local server first; touch `macos/` only when the task names it.
+- Read [DESIGN_RULES.md](DESIGN_RULES.md) before creating, editing or reviewing any UI.
 - Keep the change to what was asked. Report unrelated findings instead of fixing them.
 - Routine restarts of local dev services are allowed; anything touching the operator's `~/.rushdino` data, credentials or Keychain is not.
 - Before building a new Rust version or binary, check `du -sh target/`; if it is `≥ 10G` or `Cargo.lock` changed, run `scripts/prune-target.sh` first (clears old workspace builds and `incremental/` while keeping third-party crates). Prefer `scripts/dev-build.sh` for normal builds (auto-prunes 3+-day-old orphans via `scripts/prune-target.sh stale`), avoid routine `cargo clean`, and never run `scripts/prune-target.sh install` without approval. Details: [development](docs/engineering/development.md#dependencies-and-build-output).

@@ -140,4 +140,4 @@ Related: [Display feed](chat.md#display-feed).
 | `macos` | The macOS app |
 | `macos/Sources/RushDinoMac/Views/MenuBarContent.swift` | The macOS menu-bar menu |
 
-Colour, type, components and motion are specified in [Design](../design.md).
+Colour, type, components and motion are specified in `DESIGN.md`.
