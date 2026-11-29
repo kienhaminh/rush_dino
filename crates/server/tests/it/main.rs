@@ -20,6 +20,7 @@ mod build_session_worktree;
 mod build_space;
 mod bundled_skills;
 mod capabilities;
+#[cfg(target_os = "macos")]
 mod codex_images;
 mod config_concurrency;
 mod conversation_updates;

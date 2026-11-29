@@ -15,6 +15,7 @@ pub mod background_processes;
 mod background_scope;
 mod bot_tasks;
 pub mod caller;
+pub mod channel_turn;
 mod command_output;
 mod compaction;
 mod context;
@@ -93,7 +94,7 @@ pub use bot_tasks::{
 };
 pub use engine::assistant_runs::RunStart;
 pub use engine::background::list_background_actions_in;
-pub use engine::{AgentConfig, AgentEngine, AssistantRunOutput};
+pub use engine::{AgentConfig, AgentEngine, AssistantRunOutput, ChannelTurnInput};
 pub use runtime::{
     AbortRunOutcome, AgentRuntime, RunCounts, RunDetail, RunEventRecord, RunKind, RunListFilter,
     RunOriginMetadata, RunPolicySnapshot, RunSnapshot, RunState,

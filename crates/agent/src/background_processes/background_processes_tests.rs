@@ -519,11 +519,7 @@ async fn a_fenced_process_keeps_the_runtime_state_closed() {
         ),
         &workspace,
     );
-    start.fence = Some(crate::seatbelt::Fence::for_workspace(
-        &workspace,
-        &home,
-        &[],
-    ));
+    start.fence = Some(crate::seatbelt::Fence::for_workspace(&workspace, &home));
     let started = registry.start(start).unwrap();
     assert!(started.fenced);
     registry

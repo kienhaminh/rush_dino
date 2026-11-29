@@ -21,8 +21,8 @@ use crate::{
     tool_registry::{SessionToolContext, Tool, ToolRegistry},
     tools::{
         agent_turn::AgentTurnCtx, background_process::BackgroundProcessTool, bash::ShellExecTool,
-        file_edit::FileEditTool, file_read::FileReadTool, file_write::FileWriteTool,
-        generate_image::GenerateImageTool, glob_search::GlobSearchTool,
+        channel_send::ChannelSendTool, file_edit::FileEditTool, file_read::FileReadTool,
+        file_write::FileWriteTool, generate_image::GenerateImageTool, glob_search::GlobSearchTool,
         grep_search::GrepSearchTool, memory::MemoryTool, message_agent::MessageAgentTool,
         present_message::PresentMessageTool, request_user_input::RequestUserInputTool,
         send_message::SendUserTool, skill_load::SkillLoadTool, skill_search::SkillSearchTool,
@@ -196,6 +196,7 @@ pub fn build_engine_deps(
         r.register(PresentMessageTool::new());
         r.register(RequestUserInputTool::new(system_broker_c.clone()));
         r.register(SendUserTool::new(pool_c.clone()));
+        r.register(ChannelSendTool::new(pool_c.clone()));
         r.register(MessageAgentTool::new(
             message_store_c.clone(),
             agent_manager_c.clone(),

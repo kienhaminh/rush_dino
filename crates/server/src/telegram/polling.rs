@@ -17,8 +17,10 @@ use rushdino_security::{
 
 use crate::state::AppState;
 
+use crate::channels::{ingest, mentioned_usernames, ChannelKind, InboundMessage};
+
 use super::{
-    client::TelegramUpdate,
+    client::{TelegramMessage, TelegramUpdate},
     fetch_connection_row, load_bot_token,
     pairing::{constant_time_eq_ci, is_bare_start_command, is_unexpired, parse_pairing_code},
     TelegramManager,
@@ -139,10 +141,12 @@ impl TelegramManager {
         let Some(message) = update.message else {
             return Ok(());
         };
-        if message.chat.chat_type != "private" {
+        // Bots, ours included, are never input (docs/features/channels.md#channels).
+        if message.from.as_ref().is_some_and(|user| user.is_bot) {
             return Ok(());
         }
-        if message.from.as_ref().is_some_and(|user| user.is_bot) {
+        let chat_type = message.chat.chat_type.as_str();
+        if !matches!(chat_type, "private" | "group" | "supergroup") {
             return Ok(());
         }
         let Some(text) = message
@@ -163,6 +167,13 @@ impl TelegramManager {
         let Some(row) = fetch_connection_row(state.pool().as_ref(), agent_id).await? else {
             return Ok(());
         };
+
+        // Every chat but the operator's paired DM is a channel.
+        if chat_type != "private" {
+            return self
+                .ingest_channel_message(state, agent_id, &message, text)
+                .await;
+        }
 
         if let Some(code) = parse_pairing_code(text) {
             let valid_code = row
@@ -227,9 +238,11 @@ impl TelegramManager {
             return Ok(());
         }
 
-        // Fail closed: ignore any chat other than the paired private DM.
+        // Any other private chat is a channel, held until the operator reviews it.
         if row.allowed_chat_id != Some(chat_id) {
-            return Ok(());
+            return self
+                .ingest_channel_message(state, agent_id, &message, text)
+                .await;
         }
 
         if check_body_size(text.len()).is_err()
@@ -277,6 +290,71 @@ impl TelegramManager {
             tracing::warn!(agent_id = %agent_id, error = %error, "failed to deliver Telegram reply");
         }
         Ok(())
+    }
+}
+
+impl TelegramManager {
+    /// Hands a message from a channel to the gateway in its platform-neutral shape.
+    async fn ingest_channel_message(
+        &self,
+        state: &AppState,
+        agent_id: &str,
+        message: &TelegramMessage,
+        text: &str,
+    ) -> Result<()> {
+        let Some(sender) = message.from.as_ref() else {
+            return Ok(());
+        };
+        let topic = (message.chat.chat_type == "supergroup" && message.is_topic_message)
+            .then_some(message.message_thread_id)
+            .flatten();
+        let kind = match (message.chat.chat_type.as_str(), topic) {
+            ("private", _) => ChannelKind::Dm,
+            (_, Some(_)) => ChannelKind::Topic,
+            _ => ChannelKind::Group,
+        };
+        let title = match kind {
+            ChannelKind::Dm => sender.display_name(),
+            _ => message.chat.title.clone().unwrap_or_default(),
+        };
+        let sender_is_operator: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM bot_telegram_connections WHERE allowed_chat_id = ?1)",
+        )
+        .bind(sender.id)
+        .fetch_one(state.pool().as_ref())
+        .await?;
+        let reply_to = message.reply_to_message.as_deref();
+        let inbound = InboundMessage {
+            platform: "telegram",
+            bot_id: agent_id.to_owned(),
+            chat_id: message.chat.id.to_string(),
+            thread_id: topic.map(|id| id.to_string()).unwrap_or_default(),
+            kind,
+            title,
+            message_id: message.message_id.to_string(),
+            sender_user_id: sender.id.to_string(),
+            sender_name: sender.display_name(),
+            sender_username: sender.username.clone(),
+            sender_is_operator,
+            text: text.to_owned(),
+            mentions: mentioned_usernames(text),
+            reply_to_username: reply_to
+                .and_then(|reply| reply.from.as_ref())
+                .filter(|from| from.is_bot)
+                .and_then(|from| from.username.as_deref())
+                .map(str::to_ascii_lowercase),
+            reply_to_message_id: reply_to.map(|reply| reply.message_id.to_string()),
+        };
+        match ingest(state, inbound).await {
+            Ok(outcome) => {
+                tracing::debug!(agent_id, ?outcome, "telegram channel message");
+                Ok(())
+            }
+            Err(error) => {
+                tracing::warn!(agent_id, %error, "telegram channel message not routed");
+                Ok(())
+            }
+        }
     }
 }
 

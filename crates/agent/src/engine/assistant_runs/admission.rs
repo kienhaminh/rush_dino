@@ -13,7 +13,10 @@ use rushdino_common::{
 use super::{accepts_new_work, AdmissionOrigin, RunStart};
 use crate::{
     caller::{self, Caller, Turn},
-    engine::{bootstrap::title_from, AgentEngine, AssistantRunJob, AssistantRunOutput, AssistantRunOverrides},
+    engine::{
+        bootstrap::title_from, AgentEngine, AssistantRunJob, AssistantRunOutput,
+        AssistantRunOverrides,
+    },
     runtime::{
         AgentRuntime, AssistantRunParams, RunCounts, RunDetail, RunListFilter, RunOriginMetadata,
         RunSnapshot,
@@ -172,7 +175,12 @@ impl AgentEngine {
         if !message.artifact_refs.is_empty() {
             details.push(format!("Artifacts: {}", message.artifact_refs.join(", ")));
         }
-        let body = if message.from_agent == "loop" {
+        let body = if crate::channel_turn::channel_of_sender(&message.from_agent).is_some() {
+            crate::channel_turn::channel_turn_input(
+                message.channel_card.as_deref(),
+                &message.content,
+            )
+        } else if message.from_agent == "loop" {
             format!("Scheduled routine for Dino.\n\n{}", message.content)
         } else {
             format!(

@@ -29,6 +29,7 @@ impl AppState {
                 if let Err(error) = self.telegram.start_all_workers(self).await {
                     tracing::warn!(%error, "failed to start Telegram pollers");
                 }
+                crate::channels::spawn_outbox_worker(self.clone());
                 crate::dream_schedule::spawn_dream_scheduler(self.clone());
                 Ok::<(), AppError>(())
             })

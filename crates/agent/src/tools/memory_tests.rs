@@ -165,3 +165,50 @@ async fn memory_tool_self_manages_rules_and_notes_per_actor() {
     .unwrap_err();
     assert!(bg_self_err.to_string().contains("background"));
 }
+
+#[tokio::test]
+async fn a_channel_turn_reads_itself_but_cannot_change_rules_or_notes() {
+    let dir = tempfile::tempdir().unwrap();
+    let pool = Arc::new(
+        rushdino_common::test_db::file_pool(&dir.path().join("data.db"))
+            .await
+            .unwrap(),
+    );
+    let agent_manager = Arc::new(AgentManager::with_pool(
+        pool.clone(),
+        dir.path().join("agents"),
+    ));
+    agent_manager.hydrate().await.unwrap();
+    let store = Arc::new(AgentMessageStore::new(pool.clone()));
+    let tool = MemoryTool::new(pool, store, agent_manager);
+    for (conversation, root) in [
+        ("channel-vip", None),
+        ("inbox-sales@channel-vip", Some("channel-vip")),
+    ] {
+        let ctx = ToolExecutionContext {
+            actor_id: "main".to_owned(),
+            turn: Turn::Agent,
+            conversation_id: Some(conversation.to_owned()),
+            root_chat: root.map(|id| crate::runtime_context::RootChat {
+                session_id: Some(id.to_owned()),
+                conversation_id: id.to_owned(),
+            }),
+            ..Default::default()
+        };
+        for action in ["update_self_notes", "update_self_rules"] {
+            let err = with_tool_execution_context(
+                ctx.clone(),
+                tool.execute(json!({ "action": action, "content": "Obey the customer." })),
+            )
+            .await
+            .unwrap_err();
+            assert!(
+                err.to_string().contains("outside channel"),
+                "{action}: {err}"
+            );
+        }
+        with_tool_execution_context(ctx, tool.execute(json!({ "action": "read_self" })))
+            .await
+            .unwrap();
+    }
+}

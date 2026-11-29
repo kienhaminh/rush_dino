@@ -96,14 +96,27 @@ async fn mock_send_message(
     }
     let chat_id = body["chat_id"].as_i64().unwrap_or_default();
     let text = body["text"].as_str().unwrap_or_default().to_owned();
-    tg.sent_messages.lock().unwrap().push((chat_id, text));
+    let message_id = {
+        let mut sent = tg.sent_messages.lock().unwrap();
+        sent.push((chat_id, text));
+        sent.len() as i64 + 1000
+    };
     (
         StatusCode::OK,
-        Json(json!({ "ok": true, "result": { "message_id": 1 } })),
+        Json(json!({ "ok": true, "result": { "message_id": message_id } })),
     )
 }
 
-async fn start_env(home: &Path) -> (Signed, rushdino_server::AppState, Arc<MockTelegramState>, support::signed::OwnedServer, support::signed::OwnedServer, support::signed::OwnedServer) {
+async fn start_env(
+    home: &Path,
+) -> (
+    Signed,
+    rushdino_server::AppState,
+    Arc<MockTelegramState>,
+    support::signed::OwnedServer,
+    support::signed::OwnedServer,
+    support::signed::OwnedServer,
+) {
     rushdino_common::init::ensure_rushdino_dir_at(home).expect("home");
     let (llm_handle, llm_server) = support::tool_llm::serve_llm().await;
     *llm_handle.responder.lock().unwrap() = Some(Arc::new(|body| {
@@ -317,4 +330,260 @@ async fn per_bot_telegram_connects_pairs_private_dm_and_routes_messages() {
     let reloaded =
         CredentialsConfig::load_from_path(&home.path().join("credentials.toml")).expect("creds");
     assert!(!reloaded.telegram_bot_tokens.contains_key("main"));
+}
+
+async fn connect_and_pair_main(api: &Signed, tg: &MockTelegramState) {
+    let (status, connected) = api
+        .call(
+            Method::PUT,
+            "/api/agents/main/telegram",
+            Some(json!({ "botToken": VALID_TOKEN })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{connected}");
+    let code = connected["pairingCode"].as_str().expect("code").to_owned();
+    tg.updates.lock().unwrap().push(json!({
+        "update_id": 1,
+        "message": {
+            "message_id": 1,
+            "chat": { "id": 777, "type": "private", "username": "operator" },
+            "from": { "id": 777, "is_bot": false, "username": "operator", "first_name": "Op" },
+            "text": format!("/pair {code}")
+        }
+    }));
+    support::eventually(
+        || api.call(Method::GET, "/api/agents/main/telegram", None),
+        |(_, body)| body["state"] == "connected",
+    )
+    .await;
+}
+
+fn group_update(update_id: i64, message_id: i64, from: Value, text: &str) -> Value {
+    json!({
+        "update_id": update_id,
+        "message": {
+            "message_id": message_id,
+            "chat": { "id": -500, "type": "group", "title": "VIP customers" },
+            "from": from,
+            "text": text
+        }
+    })
+}
+
+#[tokio::test]
+async fn a_group_waits_for_review_then_the_lead_bot_answers_it_with_its_own_account() {
+    let home = tempfile::tempdir().expect("home");
+    let (api, state, tg, _server, _llm, _tg_server) = start_env(home.path()).await;
+    connect_and_pair_main(&api, &tg).await;
+    let sent_before = tg.sent_messages.lock().unwrap().len();
+    let customer = json!({ "id": 55, "is_bot": false, "username": "anna", "first_name": "Anna" });
+
+    // 1. A new group is held as pending: nobody answers, and it asks for attention.
+    tg.updates.lock().unwrap().push(group_update(
+        2,
+        10,
+        customer.clone(),
+        "hello from telegram, is anyone there?",
+    ));
+    let (_, channels) = support::eventually(
+        || api.call(Method::GET, "/api/channels", None),
+        |(_, body)| body.as_array().is_some_and(|list| !list.is_empty()),
+    )
+    .await;
+    let channel = &channels[0];
+    assert_eq!(channel["state"], "pending");
+    assert_eq!(channel["kind"], "group");
+    assert_eq!(channel["title"], "VIP customers");
+    assert_eq!(channel["seats"][0]["botId"], "main");
+    assert_eq!(channel["seats"][0]["role"], "lead");
+    let channel_id = channel["id"].as_str().unwrap().to_owned();
+    let (_, attention) = api.call(Method::GET, "/api/attention", None).await;
+    assert_eq!(attention["summary"]["pendingChannels"], 1, "{attention}");
+    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    assert_eq!(tg.sent_messages.lock().unwrap().len(), sent_before);
+
+    // 2. Once active, the lead answers the next message into the group.
+    let (status, activated) = api
+        .call(
+            Method::PATCH,
+            &format!("/api/channels/{channel_id}"),
+            Some(json!({ "state": "active", "notes": "Be brief." })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{activated}");
+    tg.updates.lock().unwrap().extend([
+        group_update(3, 11, customer.clone(), "hello from telegram again"),
+        // A bot's message is never input.
+        group_update(
+            4,
+            12,
+            json!({ "id": 99, "is_bot": true, "username": "other_bot" }),
+            "hello from telegram, I am a bot",
+        ),
+    ]);
+    let replies = support::eventually(
+        || {
+            let tg = tg.clone();
+            async move {
+                tg.sent_messages
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .filter(|(chat, _)| *chat == -500)
+                    .cloned()
+                    .collect::<Vec<_>>()
+            }
+        },
+        |sent| !sent.is_empty(),
+    )
+    .await;
+    assert_eq!(replies, [(-500, "Hello back from Dino".to_owned())]);
+
+    // 3. The turn was untrusted, carried the card, and ran on the channel's own conversation.
+    let pool = state.pool();
+    let (card, verified, root): (Option<String>, i64, Option<String>) = sqlx::query_as(
+        "SELECT channel_card, permission_verified, root_chat_conversation_id FROM agent_messages \
+         WHERE from_agent = ?1",
+    )
+    .bind(format!("channel:{channel_id}"))
+    .fetch_one(pool.as_ref())
+    .await
+    .unwrap();
+    let card = card.unwrap_or_default();
+    assert!(
+        card.contains("Telegram") && card.contains("role: customer"),
+        "{card}"
+    );
+    assert!(card.contains("Be brief."), "{card}");
+    assert_eq!(verified, 0);
+    assert_eq!(
+        root.as_deref(),
+        Some(format!("channel-{channel_id}").as_str())
+    );
+    let source: String = sqlx::query_scalar("SELECT source FROM conversations WHERE id = ?1")
+        .bind(format!("channel-{channel_id}"))
+        .fetch_one(pool.as_ref())
+        .await
+        .unwrap();
+    assert_eq!(source, "channel");
+
+    // 4. The transcript records both messages in, the held one and the answered one, and the reply out.
+    let messages_path = format!("/api/channels/{channel_id}/messages");
+    let (_, messages) = support::eventually(
+        || api.call(Method::GET, &messages_path, None),
+        |(_, body)| {
+            body.as_array().is_some_and(|list| {
+                list.iter()
+                    .any(|m| m["direction"] == "out" && m["state"] == "sent")
+            })
+        },
+    )
+    .await;
+    let states: Vec<(String, String)> = messages
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| m["state"] != "skipped")
+        .map(|m| {
+            (
+                m["direction"].as_str().unwrap().to_owned(),
+                m["state"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        states,
+        [
+            ("in".to_owned(), "held".to_owned()),
+            ("in".to_owned(), "routed".to_owned()),
+            ("out".to_owned(), "sent".to_owned()),
+        ],
+        "{messages}"
+    );
+    assert_eq!(messages[0]["senderRole"], "customer");
+    tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+    assert_eq!(
+        tg.sent_messages
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(chat, _)| *chat == -500)
+            .count(),
+        1,
+        "a reply is sent once"
+    );
+}
+
+#[tokio::test]
+async fn a_teammate_answers_a_channel_on_its_own_lane() {
+    let home = tempfile::tempdir().expect("home");
+    let (api, state, tg, _server, _llm, _tg_server) = start_env(home.path()).await;
+    let (status, body) = api
+        .call(
+            Method::POST,
+            "/api/agents",
+            Some(json!({
+                "name": "sales",
+                "description": "Answers customers",
+                "systemPrompt": "You are Sales.",
+                "inboxEnabled": true,
+                "create": true,
+            })),
+        )
+        .await;
+    assert!(status.is_success(), "{status} {body}");
+    let (status, connected) = api
+        .call(
+            Method::PUT,
+            "/api/agents/sales/telegram",
+            Some(json!({ "botToken": VALID_TOKEN })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{connected}");
+
+    let customer = json!({ "id": 56, "is_bot": false, "username": "binh", "first_name": "Binh" });
+    tg.updates
+        .lock()
+        .unwrap()
+        .push(group_update(1, 20, customer.clone(), "first message"));
+    let (_, channels) = support::eventually(
+        || api.call(Method::GET, "/api/channels", None),
+        |(_, body)| body.as_array().is_some_and(|list| !list.is_empty()),
+    )
+    .await;
+    let channel_id = channels[0]["id"].as_str().unwrap().to_owned();
+    assert_eq!(channels[0]["seats"][0]["botId"], "sales");
+    api.call(
+        Method::PATCH,
+        &format!("/api/channels/{channel_id}"),
+        Some(json!({ "state": "active" })),
+    )
+    .await;
+    tg.updates
+        .lock()
+        .unwrap()
+        .push(group_update(2, 21, customer, "hello from telegram, sales?"));
+    let replies = support::eventually(
+        || {
+            let tg = tg.clone();
+            async move {
+                tg.sent_messages
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .filter(|(chat, _)| *chat == -500)
+                    .map(|(_, text)| text.clone())
+                    .collect::<Vec<_>>()
+            }
+        },
+        |sent| !sent.is_empty(),
+    )
+    .await;
+    assert_eq!(replies, ["Hello back from Dino"]);
+    let lane: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM conversations WHERE id = ?1)")
+        .bind(format!("inbox-sales@channel-{channel_id}"))
+        .fetch_one(state.pool().as_ref())
+        .await
+        .unwrap();
+    assert!(lane, "the teammate works on its own lane for the channel");
 }

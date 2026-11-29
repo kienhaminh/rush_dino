@@ -1,6 +1,7 @@
 pub mod agent_turn;
 pub mod background_process;
 pub mod bash;
+pub mod channel_send;
 pub mod file_edit;
 pub mod file_read;
 pub mod file_write;

@@ -28,9 +28,17 @@ pub struct TelegramUpdate {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct TelegramMessage {
+    #[serde(default)]
+    pub message_id: i64,
+    #[serde(default)]
+    pub message_thread_id: Option<i64>,
+    #[serde(default)]
+    pub is_topic_message: bool,
     pub chat: TelegramChat,
     pub from: Option<TelegramUser>,
     pub text: Option<String>,
+    #[serde(default)]
+    pub reply_to_message: Option<Box<TelegramMessage>>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -39,13 +47,56 @@ pub struct TelegramChat {
     #[serde(rename = "type")]
     pub chat_type: String,
     pub username: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub first_name: Option<String>,
+    #[serde(default)]
+    pub last_name: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct TelegramUser {
     #[serde(default)]
+    pub id: i64,
+    #[serde(default)]
     pub is_bot: bool,
     pub username: Option<String>,
+    #[serde(default)]
+    pub first_name: Option<String>,
+    #[serde(default)]
+    pub last_name: Option<String>,
+}
+
+impl TelegramUser {
+    /// The name people see: first and last name, else the username.
+    pub fn display_name(&self) -> String {
+        let name = [self.first_name.as_deref(), self.last_name.as_deref()]
+            .into_iter()
+            .flatten()
+            .map(str::trim)
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
+        if name.is_empty() {
+            self.username.clone().unwrap_or_else(|| self.id.to_string())
+        } else {
+            name
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct SentMessage {
+    message_id: i64,
+}
+
+/// Where an outgoing Telegram message goes.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct TelegramTarget {
+    pub chat_id: i64,
+    pub thread_id: Option<i64>,
+    pub reply_to: Option<i64>,
 }
 
 impl TelegramManager {
@@ -95,22 +146,61 @@ impl TelegramManager {
         chat_id: i64,
         text: &str,
     ) -> Result<()> {
-        for chunk in chunk_telegram_text(text, TELEGRAM_MAX_MESSAGE_CHARS) {
-            self.send_message(token, chat_id, &chunk).await?;
-        }
-        Ok(())
+        self.send_to(
+            token,
+            TelegramTarget {
+                chat_id,
+                ..Default::default()
+            },
+            text,
+        )
+        .await
+        .map(|_| ())
     }
 
-    async fn send_message(&self, token: &str, chat_id: i64, text: &str) -> Result<()> {
+    /// Sends `text` in chunks to `target` and returns the first chunk's message id.
+    pub(crate) async fn send_to(
+        &self,
+        token: &str,
+        target: TelegramTarget,
+        text: &str,
+    ) -> Result<Option<i64>> {
+        let mut first = None;
+        for (index, chunk) in chunk_telegram_text(text, TELEGRAM_MAX_MESSAGE_CHARS)
+            .into_iter()
+            .enumerate()
+        {
+            let reply_to = if index == 0 { target.reply_to } else { None };
+            let id = self.send_message(token, target, reply_to, &chunk).await?;
+            first.get_or_insert(id);
+        }
+        Ok(first)
+    }
+
+    async fn send_message(
+        &self,
+        token: &str,
+        target: TelegramTarget,
+        reply_to: Option<i64>,
+        text: &str,
+    ) -> Result<i64> {
         let base = self.api_base.read().await.clone();
         let url = format!("{base}/bot{token}/sendMessage");
+        let mut body = serde_json::json!({
+            "chat_id": target.chat_id,
+            "text": text,
+        });
+        if let Some(thread_id) = target.thread_id {
+            body["message_thread_id"] = serde_json::json!(thread_id);
+        }
+        if let Some(reply_to) = reply_to {
+            body["reply_parameters"] =
+                serde_json::json!({ "message_id": reply_to, "allow_sending_without_reply": true });
+        }
         let response = self
             .client
             .post(url)
-            .json(&serde_json::json!({
-                "chat_id": chat_id,
-                "text": text,
-            }))
+            .json(&body)
             .send()
             .await
             .map_err(|_| {
@@ -118,8 +208,10 @@ impl TelegramManager {
                     "Telegram API request failed. Check network access and try again.".into(),
                 )
             })?;
-        let _: serde_json::Value = parse_telegram_response(response).await?;
-        Ok(())
+        let sent: serde_json::Value = parse_telegram_response(response).await?;
+        Ok(serde_json::from_value::<SentMessage>(sent)
+            .map(|sent| sent.message_id)
+            .unwrap_or_default())
     }
 }
 

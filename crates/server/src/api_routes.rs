@@ -231,6 +231,22 @@ api_routes! {
     "/api/agents/:id/telegram/pair" {
         POST routes::telegram::regenerate_pairing => "Generate a fresh one-time Telegram pairing code for a bot",
     }
+    "/api/channels" {
+        GET routes::channels::list => "List outside chats the bots sit in, pending ones first",
+    }
+    "/api/channels/:id" {
+        GET routes::channels::get => "Read one outside chat with its seats",
+        PATCH routes::channels::update => "Set an outside chat's state or notes",
+    }
+    "/api/channels/:id/seats/:bot" {
+        PUT routes::channels::put_seat => "Set a seated bot's role in an outside chat",
+    }
+    "/api/channels/:id/messages" {
+        GET routes::channels::messages => "Read an outside chat's recent messages in and out",
+    }
+    "/api/channel-participants/:platform/:user" {
+        PUT routes::channels::put_participant => "Set a person's role on an outside platform",
+    }
     "/api/background-processes" {
         GET routes::background_processes::list => "List the background processes the caller sees",
         POST routes::background_processes::start => "Start a background process as the caller",

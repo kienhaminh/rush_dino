@@ -17,6 +17,8 @@ use crate::{
 
 mod agent_tools;
 mod agents;
+mod channels;
+pub use channels::ChannelTurnInput;
 pub(crate) mod assistant_runs;
 pub(crate) mod background;
 pub mod background_processes;
