@@ -1,0 +1,336 @@
+use std::io::Read as _;
+use std::net::TcpListener;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use anyhow::{Context, Result, bail};
+
+use crate::client::signer::Signer;
+use crate::models::HealthResponse;
+
+const MAX_STDERR_BYTES: usize = 4096;
+
+/// Supervises the `rushdino` server process (`rushdino start --foreground`) or connects to
+/// an externally managed server when `RUSHDINO_URL` is set.
+#[derive(Debug)]
+pub struct BackendProcess {
+    pub base_url: String,
+    pub web_base_url: Option<String>,
+    pub secret_hex: String,
+    child: Option<Child>,
+}
+
+impl BackendProcess {
+    /// Connects to `RUSHDINO_URL` + `RUSH_DINO_API_SECRET` if configured, otherwise spawns
+    /// `rushdino start --foreground` on a free `127.0.0.1:0` port and polls `/healthz`.
+    pub async fn connect_or_start() -> Result<(Self, HealthResponse)> {
+        if let Ok(url) = std::env::var("RUSHDINO_URL")
+            && !url.trim().is_empty()
+        {
+            let base_url = url.trim().trim_end_matches('/').to_owned();
+            let web_base_url = std::env::var("RUSHDINO_WEB_URL")
+                .ok()
+                .map(|v| v.trim().trim_end_matches('/').to_owned())
+                .filter(|v| !v.is_empty())
+                .or_else(|| Some(base_url.clone()));
+            let secret_hex = std::env::var("RUSH_DINO_API_SECRET").unwrap_or_default();
+            let health = Self::wait_until_healthy(&base_url, None, None).await?;
+            return Ok((
+                Self {
+                    base_url,
+                    web_base_url,
+                    secret_hex,
+                    child: None,
+                },
+                health,
+            ));
+        }
+
+        Self::start().await
+    }
+
+    /// Spawns a managed `rushdino start --foreground` child process on free API and web ports.
+    pub async fn start() -> Result<(Self, HealthResponse)> {
+        let bin = Self::resolve_server_binary()?;
+        let (port, web_port) = Self::free_port_pair()?;
+        let base_url = format!("http://127.0.0.1:{port}");
+        let web_base_url = format!("http://127.0.0.1:{web_port}");
+        let secret_hex = Signer::random_secret_hex();
+
+        let mut cmd = Command::new(&bin);
+        cmd.args(["start", "--foreground"]);
+        if let Some(home) = dirs::home_dir() {
+            cmd.current_dir(home);
+        }
+        cmd.env("RUSHDINO_HOST", "127.0.0.1");
+        cmd.env("RUSHDINO_PORT", port.to_string());
+        cmd.env("RUSHDINO_WEB__HOST", "127.0.0.1");
+        cmd.env("RUSHDINO_WEB__PORT", web_port.to_string());
+        cmd.env("RUSH_DINO_API_SECRET", &secret_hex);
+        if std::env::var_os("RUST_LOG").is_none() {
+            cmd.env("RUST_LOG", "info");
+        }
+        cmd.stdin(Stdio::null());
+        cmd.stdout(Stdio::null());
+        cmd.stderr(Stdio::piped());
+
+        let mut child = cmd
+            .spawn()
+            .with_context(|| format!("failed to spawn rushdino binary at {}", bin.display()))?;
+        let stderr_tail = Arc::new(Mutex::new(String::new()));
+        if let Some(stderr) = child.stderr.take() {
+            spawn_stderr_collector(stderr, Arc::clone(&stderr_tail));
+        }
+
+        let mut process = Self {
+            base_url: base_url.clone(),
+            web_base_url: Some(web_base_url),
+            secret_hex,
+            child: Some(child),
+        };
+
+        match Self::wait_until_healthy(&base_url, process.child.as_mut(), Some(&stderr_tail)).await
+        {
+            Ok(health) => Ok((process, health)),
+            Err(err) => {
+                process.stop();
+                Err(err)
+            }
+        }
+    }
+
+    /// Gracefully terminates any spawned child process.
+    pub fn stop(&mut self) {
+        let Some(mut child) = self.child.take() else {
+            return;
+        };
+        if let Ok(Some(_)) = child.try_wait() {
+            return;
+        }
+        #[cfg(unix)]
+        {
+            let pid = child.id().to_string();
+            let _ = Command::new("kill")
+                .args(["-TERM", &pid])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+            for _ in 0..20 {
+                match child.try_wait() {
+                    Ok(Some(_)) => return,
+                    Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+                    Err(_) => break,
+                }
+            }
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    pub fn is_managed(&self) -> bool {
+        self.child.is_some()
+    }
+
+    async fn wait_until_healthy(
+        base_url: &str,
+        mut child: Option<&mut Child>,
+        stderr_tail: Option<&Arc<Mutex<String>>>,
+    ) -> Result<HealthResponse> {
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_millis(500))
+            .build()
+            .context("failed to build healthcheck HTTP client")?;
+        let health_url = format!("{base_url}/healthz");
+
+        for _ in 0..80 {
+            if let Ok(resp) = client.get(&health_url).send().await
+                && resp.status().is_success()
+                && let Ok(health) = resp.json::<HealthResponse>().await
+            {
+                return Ok(health);
+            }
+            if let Some(ref mut proc) = child
+                && let Ok(Some(status)) = proc.try_wait()
+            {
+                let tail = read_stderr_tail(stderr_tail);
+                if tail.is_empty() {
+                    bail!("rushdino exited early with status {status}");
+                }
+                bail!("rushdino exited early with status {status}: {tail}");
+            }
+            tokio::time::sleep(Duration::from_millis(125)).await;
+        }
+
+        let tail = read_stderr_tail(stderr_tail);
+        if tail.is_empty() {
+            bail!("rushdino did not become healthy in time at {health_url}");
+        }
+        bail!("rushdino did not become healthy in time at {health_url}: {tail}")
+    }
+
+    pub fn free_port() -> Result<u16> {
+        let listener =
+            TcpListener::bind("127.0.0.1:0").context("could not bind ephemeral loopback port")?;
+        let port = listener
+            .local_addr()
+            .context("could not inspect bound ephemeral port")?
+            .port();
+        Ok(port)
+    }
+
+    /// Reserves two distinct ephemeral loopback ports for the API and web listeners.
+    pub fn free_port_pair() -> Result<(u16, u16)> {
+        let first =
+            TcpListener::bind("127.0.0.1:0").context("could not bind ephemeral API port")?;
+        let second =
+            TcpListener::bind("127.0.0.1:0").context("could not bind ephemeral web port")?;
+        let first_port = first
+            .local_addr()
+            .context("could not inspect bound ephemeral API port")?
+            .port();
+        let second_port = second
+            .local_addr()
+            .context("could not inspect bound ephemeral web port")?
+            .port();
+        Ok((first_port, second_port))
+    }
+
+    /// Locates the `rushdino` server binary:
+    /// 1. `RUSHDINO_SERVER_BIN` env override
+    /// 2. `.app/Contents/Resources/rushdino` relative to current executable
+    /// 3. Sibling `rushdino` binary next to current executable (excluding self on APFS)
+    /// 4. `rushdino` on `PATH` (excluding self on APFS)
+    pub fn resolve_server_binary() -> Result<PathBuf> {
+        let own_exe = std::env::current_exe().ok();
+        let env_override = std::env::var_os("RUSHDINO_SERVER_BIN")
+            .map(PathBuf::from)
+            .filter(|p| !p.as_os_str().is_empty());
+        let path_env = std::env::var_os("PATH");
+        Self::resolve_server_binary_from(env_override, own_exe.as_deref(), path_env.as_deref())
+    }
+
+    pub fn resolve_server_binary_from(
+        env_override: Option<PathBuf>,
+        own_exe: Option<&Path>,
+        path_env: Option<&std::ffi::OsStr>,
+    ) -> Result<PathBuf> {
+        if let Some(override_path) = env_override {
+            if is_executable_file(&override_path) {
+                return Ok(override_path);
+            }
+            bail!(
+                "RUSHDINO_SERVER_BIN does not point to an executable file: {}",
+                override_path.display()
+            );
+        }
+
+        let mut candidates = Vec::new();
+        if let Some(exe) = own_exe
+            && let Some(parent) = exe.parent()
+        {
+            if let Some(contents_dir) = parent.parent() {
+                candidates.push(contents_dir.join("Resources").join("rushdino"));
+            }
+            candidates.push(parent.join("rushdino"));
+        }
+        if let Some(paths) = path_env {
+            for dir in std::env::split_paths(paths) {
+                candidates.push(dir.join("rushdino"));
+            }
+        }
+
+        for candidate in candidates {
+            if is_executable_file(&candidate) && !is_same_executable(&candidate, own_exe) {
+                return Ok(candidate);
+            }
+        }
+
+        bail!("rushdino binary not found (set RUSHDINO_SERVER_BIN)")
+    }
+}
+
+impl Drop for BackendProcess {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+fn is_executable_file(path: &Path) -> bool {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        meta.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
+/// Guards against matching the desktop app's own executable on case-insensitive APFS
+/// (e.g., `RushDino` vs `rushdino`).
+pub(crate) fn is_same_executable(candidate: &Path, own_exe: Option<&Path>) -> bool {
+    let Some(own) = own_exe else {
+        return false;
+    };
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if let (Ok(a), Ok(b)) = (std::fs::metadata(candidate), std::fs::metadata(own))
+            && a.dev() == b.dev()
+            && a.ino() == b.ino()
+        {
+            return true;
+        }
+    }
+
+    let cand_canon = std::fs::canonicalize(candidate).unwrap_or_else(|_| candidate.to_path_buf());
+    let own_canon = std::fs::canonicalize(own).unwrap_or_else(|_| own.to_path_buf());
+
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    {
+        cand_canon.to_string_lossy().to_lowercase() == own_canon.to_string_lossy().to_lowercase()
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        cand_canon == own_canon
+    }
+}
+
+fn spawn_stderr_collector(mut stderr: std::process::ChildStderr, buf: Arc<Mutex<String>>) {
+    std::thread::Builder::new()
+        .name("rushdino-stderr".to_owned())
+        .spawn(move || {
+            let mut chunk = [0u8; 1024];
+            let mut raw = Vec::new();
+            while let Ok(n) = stderr.read(&mut chunk) {
+                if n == 0 {
+                    break;
+                }
+                raw.extend_from_slice(&chunk[..n]);
+                if raw.len() > MAX_STDERR_BYTES {
+                    let drop_n = raw.len() - MAX_STDERR_BYTES;
+                    raw.drain(..drop_n);
+                }
+                if let Ok(mut guard) = buf.lock() {
+                    *guard = String::from_utf8_lossy(&raw).trim().to_owned();
+                }
+            }
+        })
+        .ok();
+}
+
+fn read_stderr_tail(buf: Option<&Arc<Mutex<String>>>) -> String {
+    buf.and_then(|b| b.lock().ok())
+        .map(|g| g.clone())
+        .unwrap_or_default()
+}

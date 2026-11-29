@@ -10,6 +10,7 @@ members = [
   "crates/space",
   "crates/workspace-hack",
 ]
+exclude = ["crates/desktop"]
 resolver = "2"
 
 [workspace.package]

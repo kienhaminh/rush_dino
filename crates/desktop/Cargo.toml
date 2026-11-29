@@ -1,0 +1,47 @@
+[workspace]
+
+[package]
+name = "rushdino-desktop"
+version = "0.1.3"
+edition = "2024"
+license = "MIT"
+authors = ["RushDino Contributors"]
+
+[dependencies]
+gpui = { package = "gpui-pre", version = "=0.3.14" }
+gpui-platform = { package = "gpui-pre-platform", version = "=0.3.14", features = ["font-kit", "wayland", "x11"] }
+gpui-component = "0.11.0"
+gpui-kit-assets = "0.11.0"
+tokio = { version = "1", features = ["full"] }
+futures = "0.3"
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+hmac = "0.12"
+base64 = "0.22"
+hex = "0.4"
+rand = "0.9"
+uuid = { version = "1", features = ["v4", "serde"] }
+anyhow = "1"
+thiserror = "1"
+chrono = { version = "0.4", features = ["serde"] }
+log = "0.4"
+open = "5"
+dirs = "5"
+image = { version = "0.25", optional = true }
+
+[features]
+visual-snapshot = [
+    "gpui/test-support",
+    "gpui-platform/test-support",
+    "dep:image",
+]
+
+[[example]]
+name = "capture_ui"
+path = "examples/capture_ui.rs"
+required-features = ["visual-snapshot"]
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+gpui-apple = { package = "gpui-pre-apple", version = "=0.3.14", features = ["font-kit"] }

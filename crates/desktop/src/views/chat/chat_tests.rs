@@ -1,0 +1,422 @@
+use std::collections::{HashMap, HashSet};
+
+use serde_json::json;
+
+use crate::models::{
+    AgentSummary, ChatMessage, ChatRole, ConversationSummary, InputFieldCondition, InputFieldOption,
+    InputFieldSpec, InputFieldType, InputRequest, InputRequestPayload, InputRequestSpec,
+    RichContent, RichContentBlock, ShellApprovalDetails, TeamMessage, TextFormat, ToolCall,
+};
+
+use super::helpers::*;
+
+fn make_msg(id: &str, role: ChatRole, content: &str) -> ChatMessage {
+    ChatMessage {
+        id: id.to_owned(),
+        role,
+        content: content.to_owned(),
+        tool_calls: None,
+        rich_content: None,
+        thinking: None,
+        created_at: Some("2026-11-29T10:15:00Z".to_owned()),
+        trace_id: None,
+    }
+}
+
+fn make_conv(id: &str, title: Option<&str>, source: &str) -> ConversationSummary {
+    ConversationSummary {
+        id: id.to_owned(),
+        title: title.map(str::to_owned),
+        owner_id: None,
+        source: source.to_owned(),
+        kind: "chat".to_owned(),
+        created_at: None,
+        updated_at: Some("2026-11-29T10:15:00Z".to_owned()),
+        parent_id: None,
+    }
+}
+
+fn make_agent(id: &str, name: &str, space_id: Option<&str>, space_lead: bool) -> AgentSummary {
+    AgentSummary {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        emoji: String::new(),
+        workspace: String::new(),
+        description: format!("{name} description"),
+        system_prompt: String::new(),
+        rules: None,
+        tools: None,
+        inbox_enabled: false,
+        data_capable: false,
+        claim_tags: None,
+        temperament: None,
+        owns: None,
+        anti_jobs: None,
+        oversight: None,
+        proof_requirements: None,
+        color: None,
+        avatar: None,
+        space_owner: None,
+        space_id: space_id.map(str::to_owned),
+        space_lead,
+        team_role: None,
+        model_tier: None,
+        profile_id: None,
+        model: None,
+        effort: None,
+        resolved_model: None,
+        model_source: None,
+        mood: Default::default(),
+        active_task: None,
+        activity: None,
+        pending_inbox_count: 0,
+        pending_approval_count: 0,
+        last_completed_at: None,
+        last_outcome: None,
+        last_outcome_at: None,
+        health: Default::default(),
+    }
+}
+
+#[test]
+fn groups_consecutive_assistant_and_tool_messages_between_user_turns() {
+    let mut assistant_call = make_msg("a1", ChatRole::Assistant, "");
+    assistant_call.tool_calls = Some(vec![ToolCall {
+        id: "tc1".to_owned(),
+        name: "shell".to_owned(),
+        arguments: json!({"command": "ls"}),
+    }]);
+    let tool_res = make_msg("t1", ChatRole::Tool, "Cargo.toml");
+    let mut assistant_reply = make_msg("a2", ChatRole::Assistant, "Found `Cargo.toml`.");
+    assistant_reply.thinking = Some("Checking workspace files".to_owned());
+    assistant_reply.trace_id = Some("trace-42".to_owned());
+
+    let turns = group_messages_into_turns(&[
+        make_msg("u1", ChatRole::User, "List files"),
+        assistant_call,
+        tool_res,
+        assistant_reply,
+        make_msg("u2", ChatRole::User, "Thanks"),
+    ]);
+
+    assert_eq!(turns.len(), 3);
+    assert!(matches!(turns[0], TranscriptTurn::User(_)));
+    let TranscriptTurn::Agent(agent) = &turns[1] else {
+        panic!("expected agent turn");
+    };
+    assert_eq!(agent.step_count, 1);
+    assert_eq!(agent.replies.len(), 1);
+    assert_eq!(agent.thinking, vec!["Checking workspace files"]);
+    assert_eq!(agent.tool_activities.len(), 2);
+    assert_eq!(agent.trace_id.as_deref(), Some("trace-42"));
+    assert_eq!(agent.combined_text(), "Found `Cargo.toml`.");
+    assert!(matches!(turns[2], TranscriptTurn::User(_)));
+}
+
+#[test]
+fn filters_conversations_case_insensitively_across_title_id_and_source() {
+    let list = vec![
+        make_conv("desktop", Some("Daily Standup"), "desktop"),
+        make_conv("session-abc", None, "telegram"),
+        make_conv("inbox-reviewer", Some("Code Review"), "agent"),
+    ];
+
+    assert_eq!(filter_conversations(&list, "").len(), 3);
+    let standup = filter_conversations(&list, "STANDUP");
+    assert_eq!(standup.len(), 1);
+    assert_eq!(standup[0].id, "desktop");
+
+    let tg = filter_conversations(&list, "tele");
+    assert_eq!(tg.len(), 1);
+    assert_eq!(tg[0].id, "session-abc");
+
+    let by_id = filter_conversations(&list, "inbox-rev");
+    assert_eq!(by_id.len(), 1);
+    assert_eq!(by_id[0].id, "inbox-reviewer");
+}
+
+#[test]
+fn builds_bot_options_with_main_first_and_space_tags() {
+    let agents = vec![
+        make_agent("researcher", "Zeta Researcher", Some("science"), false),
+        make_agent("lead", "Alpha Lead", Some("coding"), true),
+        make_agent("helper", "Beta Helper", None, false),
+        make_agent("main", "RushDino", None, false),
+    ];
+
+    let opts = build_bot_options(&agents);
+    assert_eq!(opts.len(), 4);
+    assert_eq!(opts[0].id, "main");
+    assert!(opts[0].is_main);
+    assert_eq!(opts[1].id, "lead");
+    assert_eq!(opts[1].space_tag, Some("Space Lead"));
+    assert_eq!(opts[2].id, "helper");
+    assert_eq!(opts[2].space_tag, None);
+    assert_eq!(opts[3].id, "researcher");
+    assert_eq!(opts[3].space_tag, Some("Space"));
+}
+
+#[test]
+fn markdown_fallback_uses_rich_content_then_fallback_text_then_content() {
+    let mut msg = make_msg("m1", ChatRole::Assistant, "plain content");
+    msg.rich_content = Some(RichContent {
+        fallback_text: "fallback text".to_owned(),
+        blocks: vec![RichContentBlock::FormattedText {
+            text: "**formatted**".to_owned(),
+            format: TextFormat::Markdown,
+        }],
+    });
+    assert_eq!(renderable_message_markdown(&msg), "**formatted**");
+
+    msg.rich_content = Some(RichContent {
+        fallback_text: "only fallback".to_owned(),
+        blocks: Vec::new(),
+    });
+    assert_eq!(renderable_message_markdown(&msg), "only fallback");
+
+    msg.rich_content = None;
+    assert_eq!(renderable_message_markdown(&msg), "plain content");
+}
+
+#[test]
+fn input_request_classification_and_approval_values() {
+    let approval_req = InputRequest {
+        request_id: "req-1".to_owned(),
+        session_id: None,
+        conversation_id: None,
+        run_id: None,
+        created_at: None,
+        payload: InputRequestPayload {
+            approval: Some(ShellApprovalDetails {
+                command: "cargo test".to_owned(),
+                cwd: Some("/tmp/repo".to_owned()),
+                summary: Some("Run workspace tests".to_owned()),
+            }),
+            spec: InputRequestSpec {
+                kind: "approval".to_owned(),
+                version: 1,
+                columns: 1,
+                sections: Vec::new(),
+                title: "Approve command".to_owned(),
+                description: None,
+                submit_label: Some("Allow".to_owned()),
+                cancel_label: Some("Deny".to_owned()),
+                fields: vec![InputFieldSpec {
+                    name: "decision".to_owned(),
+                    label: "Decision".to_owned(),
+                    description: None,
+                    field_type: InputFieldType::Radio,
+                    required: true,
+                    placeholder: None,
+                    default_value: None,
+                    options: vec![
+                        InputFieldOption {
+                            label: "Allow".to_owned(),
+                            value: "allow".to_owned(),
+                        },
+                        InputFieldOption {
+                            label: "Allow for session".to_owned(),
+                            value: "allow_session".to_owned(),
+                        },
+                    ],
+                    section: None,
+                    visible_when: None,
+                    min: None,
+                    max: None,
+                    min_length: None,
+                    max_length: None,
+                }],
+            },
+        },
+    };
+
+    assert!(matches!(
+        classify_input_request(&approval_req),
+        InputRequestCategory::Approval(_)
+    ));
+    assert!(has_session_allow_option(&approval_req));
+    assert_eq!(
+        approval_decision_values(&approval_req, "allow"),
+        json!({ "decision": "allow" })
+    );
+}
+
+#[test]
+fn question_answer_value_supports_single_multi_and_other() {
+    let single = InputFieldSpec {
+        name: "choice".to_owned(),
+        label: "Choice".to_owned(),
+        description: None,
+        field_type: InputFieldType::Select,
+        required: true,
+        placeholder: None,
+        default_value: None,
+        options: vec![
+            InputFieldOption {
+                label: "A".to_owned(),
+                value: "a".to_owned(),
+            },
+            InputFieldOption {
+                label: "B".to_owned(),
+                value: "b".to_owned(),
+            },
+        ],
+        section: None,
+        visible_when: None,
+        min: None,
+        max: None,
+        min_length: None,
+        max_length: None,
+    };
+    let mut picked = HashSet::new();
+    picked.insert("b".to_owned());
+    assert_eq!(question_answer_value(&single, &picked, None), json!("b"));
+    assert_eq!(
+        question_answer_value(&single, &HashSet::new(), Some("custom")),
+        json!("custom")
+    );
+
+    let mut multi = single;
+    multi.field_type = InputFieldType::Multiselect;
+    assert_eq!(
+        question_answer_value(&multi, &picked, Some("custom")),
+        json!(["b", "custom"])
+    );
+}
+
+#[test]
+fn form_validation_respects_visible_when_and_required_fields() {
+    let spec = InputRequestSpec {
+        kind: "form".to_owned(),
+        version: 1,
+        columns: 1,
+        sections: Vec::new(),
+        title: "Setup".to_owned(),
+        description: None,
+        submit_label: None,
+        cancel_label: None,
+        fields: vec![
+            InputFieldSpec {
+                name: "mode".to_owned(),
+                label: "Mode".to_owned(),
+                description: None,
+                field_type: InputFieldType::Select,
+                required: true,
+                placeholder: None,
+                default_value: None,
+                options: vec![
+                    InputFieldOption {
+                        label: "Basic".to_owned(),
+                        value: "basic".to_owned(),
+                    },
+                    InputFieldOption {
+                        label: "Custom".to_owned(),
+                        value: "custom".to_owned(),
+                    },
+                ],
+                section: None,
+                visible_when: None,
+                min: None,
+                max: None,
+                min_length: None,
+                max_length: None,
+            },
+            InputFieldSpec {
+                name: "endpoint".to_owned(),
+                label: "Endpoint".to_owned(),
+                description: None,
+                field_type: InputFieldType::Text,
+                required: true,
+                placeholder: None,
+                default_value: None,
+                options: Vec::new(),
+                section: None,
+                visible_when: Some(InputFieldCondition {
+                    field: "mode".to_owned(),
+                    equals: json!("custom"),
+                }),
+                min: None,
+                max: None,
+                min_length: Some(3),
+                max_length: None,
+            },
+        ],
+    };
+
+    let mut values = HashMap::new();
+    values.insert("mode".to_owned(), json!("basic"));
+    assert!(validate_form_values(&spec, &values));
+
+    values.insert("mode".to_owned(), json!("custom"));
+    assert!(!validate_form_values(&spec, &values));
+
+    values.insert("endpoint".to_owned(), json!("https://example.com"));
+    assert!(validate_form_values(&spec, &values));
+}
+
+#[test]
+fn paginate_turns_keeps_tail_and_reports_hidden_count() {
+    let turns: Vec<TranscriptTurn> = (0..5)
+        .map(|i| TranscriptTurn::User(make_msg(&format!("u{i}"), ChatRole::User, "hi")))
+        .collect();
+    let (hidden, visible) = paginate_turns(&turns, 3);
+    assert_eq!(hidden, 2);
+    assert_eq!(visible.len(), 3);
+    assert_eq!(visible[0].id(), "u2");
+}
+
+fn make_team_msg(id: &str, from: &str, to: &str, created_at: &str) -> TeamMessage {
+    TeamMessage {
+        id: id.to_owned(),
+        from_agent: from.to_owned(),
+        to_agent: to.to_owned(),
+        content: format!("msg {id}"),
+        read: false,
+        created_at: created_at.to_owned(),
+        state: "processed".to_owned(),
+        reply_to_message_id: None,
+        failure_reason: None,
+        kind: None,
+        mission_id: None,
+        loop_id: None,
+    }
+}
+
+#[test]
+fn filters_and_groups_agent_dispatches_by_turn_index() {
+    let mut u1 = make_msg("u1", ChatRole::User, "Ask team");
+    u1.created_at = Some("2026-11-29T10:00:00Z".to_owned());
+    let mut a1 = make_msg("a1", ChatRole::Assistant, "Working on it");
+    a1.created_at = Some("2026-11-29T10:00:05Z".to_owned());
+    let mut u2 = make_msg("u2", ChatRole::User, "Follow up");
+    u2.created_at = Some("2026-11-29T10:01:00Z".to_owned());
+
+    let turns = group_messages_into_turns(&[u1, a1, u2]);
+
+    let team_msgs = vec![
+        make_team_msg("m-old", "main", "architect", "2026-11-29T09:59:00Z"),
+        make_team_msg("m-op", "operator", "architect", "2026-11-29T10:00:10Z"),
+        make_team_msg("m-loop", "loop", "architect", "2026-11-29T10:00:11Z"),
+        make_team_msg("m-back", "architect", "main", "2026-11-29T10:00:12Z"),
+        make_team_msg("m-b", "main", "builder", "2026-11-29T10:00:20Z"),
+        make_team_msg("m-a", "main", "architect", "2026-11-29T10:00:10Z"),
+        make_team_msg("m-a2", "builder", "architect", "2026-11-29T10:00:30Z"),
+        make_team_msg("m-r", "main", "reviewer", "2026-11-29T10:02:00Z"),
+    ];
+
+    assert!(!is_agent_to_agent_dispatch(&team_msgs[1]));
+    assert!(!is_agent_to_agent_dispatch(&team_msgs[2]));
+    assert!(!is_agent_to_agent_dispatch(&team_msgs[3]));
+    assert!(is_agent_to_agent_dispatch(&team_msgs[4]));
+
+    let grouped = group_agent_notes_by_turn_index(&turns, &team_msgs);
+    assert_eq!(grouped.len(), 2);
+
+    let turn1_notes = grouped.get(&1).expect("expected notes after turn 1");
+    assert_eq!(turn1_notes.len(), 1);
+    assert_eq!(turn1_notes[0].target_agent_ids, vec!["architect", "builder"]);
+
+    let turn2_notes = grouped.get(&2).expect("expected notes after turn 2");
+    assert_eq!(turn2_notes.len(), 1);
+    assert_eq!(turn2_notes[0].target_agent_ids, vec!["reviewer"]);
+}

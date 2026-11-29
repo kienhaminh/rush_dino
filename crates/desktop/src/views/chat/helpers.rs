@@ -1,0 +1,580 @@
+use std::collections::{HashMap, HashSet};
+
+use chrono::{DateTime, Local, NaiveDate};
+use serde_json::{Value, json};
+
+use crate::models::{
+    AgentSummary, ChatMessage, ChatRole, ConversationSummary, InputFieldSpec, InputFieldType,
+    InputRequest, InputRequestSpec, ShellApprovalDetails, TeamMessage,
+};
+
+pub const THINKING_LEVELS: [(&str, &str); 4] = [
+    ("off", "Off"),
+    ("low", "Low"),
+    ("medium", "Medium"),
+    ("high", "High"),
+];
+
+pub const INITIAL_VISIBLE_TURNS: usize = 60;
+pub const OLDER_TURNS_PAGE_SIZE: usize = 40;
+
+pub fn normalize_thinking_level(level: &str) -> &'static str {
+    match level.trim().to_ascii_lowercase().as_str() {
+        "off" | "none" => "off",
+        "low" => "low",
+        "high" => "high",
+        _ => "medium",
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolActivityItem {
+    pub name: String,
+    pub detail: String,
+    pub is_result: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AgentTurn {
+    pub id: String,
+    pub created_at: Option<String>,
+    pub replied_at: Option<String>,
+    pub message_ids: Vec<String>,
+    pub replies: Vec<ChatMessage>,
+    pub thinking: Vec<String>,
+    pub tool_activities: Vec<ToolActivityItem>,
+    pub step_count: usize,
+    pub trace_id: Option<String>,
+}
+
+impl AgentTurn {
+    pub fn combined_text(&self) -> String {
+        self.replies
+            .iter()
+            .map(renderable_message_markdown)
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum TranscriptTurn {
+    User(ChatMessage),
+    Agent(AgentTurn),
+}
+
+impl TranscriptTurn {
+    pub fn id(&self) -> &str {
+        match self {
+            Self::User(msg) => &msg.id,
+            Self::Agent(turn) => &turn.id,
+        }
+    }
+
+    pub fn created_at(&self) -> Option<&str> {
+        match self {
+            Self::User(msg) => msg.created_at.as_deref(),
+            Self::Agent(turn) => turn.created_at.as_deref(),
+        }
+    }
+}
+
+/// Groups consecutive non-user messages between operator messages into one `AgentTurn`.
+pub fn group_messages_into_turns(messages: &[ChatMessage]) -> Vec<TranscriptTurn> {
+    let mut result = Vec::new();
+    let mut current_agent: Option<AgentTurn> = None;
+
+    for (index, message) in messages.iter().enumerate() {
+        if message.role == ChatRole::User {
+            if let Some(turn) = current_agent.take() {
+                result.push(TranscriptTurn::Agent(turn));
+            }
+            result.push(TranscriptTurn::User(message.clone()));
+            continue;
+        }
+
+        let fallback_id = if message.id.is_empty() {
+            format!("turn-{index}")
+        } else {
+            message.id.clone()
+        };
+
+        let turn = current_agent.get_or_insert_with(|| AgentTurn {
+            id: fallback_id,
+            created_at: message.created_at.clone(),
+            replied_at: None,
+            message_ids: Vec::new(),
+            replies: Vec::new(),
+            thinking: Vec::new(),
+            tool_activities: Vec::new(),
+            step_count: 0,
+            trace_id: None,
+        });
+
+        if !message.id.is_empty() {
+            turn.message_ids.push(message.id.clone());
+        }
+        if message.created_at.is_some() {
+            turn.replied_at = message.created_at.clone();
+        }
+        if turn.trace_id.is_none() {
+            turn.trace_id = message.trace_id.clone();
+        }
+
+        if let Some(thinking) = message.thinking.as_deref() {
+            let trimmed = thinking.trim();
+            if !trimmed.is_empty() {
+                turn.thinking.push(trimmed.to_owned());
+            }
+        }
+
+        if let Some(calls) = &message.tool_calls {
+            for call in calls {
+                let args = if call.arguments.is_null() {
+                    String::new()
+                } else {
+                    serde_json::to_string(&call.arguments).unwrap_or_default()
+                };
+                turn.tool_activities.push(ToolActivityItem {
+                    name: call.name.clone(),
+                    detail: truncate_chars(&args, 180),
+                    is_result: false,
+                });
+            }
+        }
+
+        if message.role == ChatRole::Tool {
+            turn.step_count += 1;
+            let detail = renderable_message_markdown(message);
+            if !detail.is_empty() {
+                turn.tool_activities.push(ToolActivityItem {
+                    name: "Tool output".to_owned(),
+                    detail: truncate_chars(&detail, 220),
+                    is_result: true,
+                });
+            }
+        } else if !renderable_message_markdown(message).is_empty() {
+            turn.replies.push(message.clone());
+        }
+    }
+
+    if let Some(turn) = current_agent {
+        result.push(TranscriptTurn::Agent(turn));
+    }
+
+    result
+}
+
+/// Returns `(hidden_count, visible_slice)` for transcript windowing.
+pub fn paginate_turns(turns: &[TranscriptTurn], visible_limit: usize) -> (usize, &[TranscriptTurn]) {
+    if turns.len() <= visible_limit {
+        (0, turns)
+    } else {
+        let start = turns.len() - visible_limit;
+        (start, &turns[start..])
+    }
+}
+
+/// Resolves Markdown/text content for a chat message, falling back cleanly when rich content or
+/// plain content is empty.
+pub fn renderable_message_markdown(message: &ChatMessage) -> String {
+    let raw = message.display_content();
+    let trimmed = raw.trim();
+    if !trimmed.is_empty() {
+        return trimmed.to_owned();
+    }
+    if let Some(rich) = &message.rich_content {
+        let fallback = rich.fallback_text.trim();
+        if !fallback.is_empty() {
+            return fallback.to_owned();
+        }
+    }
+    message.content.trim().to_owned()
+}
+
+pub fn filter_conversations<'a>(
+    conversations: &'a [ConversationSummary],
+    query: &str,
+) -> Vec<&'a ConversationSummary> {
+    let needle = query.trim().to_ascii_lowercase();
+    if needle.is_empty() {
+        return conversations.iter().collect();
+    }
+    conversations
+        .iter()
+        .filter(|conv| {
+            conv.display_title().to_ascii_lowercase().contains(&needle)
+                || conv.id.to_ascii_lowercase().contains(&needle)
+                || conv.source.to_ascii_lowercase().contains(&needle)
+        })
+        .collect()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BotOption {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub space_tag: Option<&'static str>,
+    pub is_main: bool,
+}
+
+pub fn bot_space_tag(agent: &AgentSummary) -> Option<&'static str> {
+    let has_space = agent
+        .space_id
+        .as_deref()
+        .is_some_and(|s| !s.trim().is_empty());
+    if !has_space {
+        return None;
+    }
+    if agent.space_lead {
+        Some("Space Lead")
+    } else {
+        Some("Space")
+    }
+}
+
+pub fn build_bot_options(agents: &[AgentSummary]) -> Vec<BotOption> {
+    let main_agent = agents.iter().find(|a| a.id == "main");
+    let mut options = vec![BotOption {
+        id: "main".to_owned(),
+        name: main_agent
+            .map(|a| a.name.trim())
+            .filter(|n| !n.is_empty())
+            .unwrap_or("Main")
+            .to_owned(),
+        description: main_agent
+            .map(|a| a.description.trim())
+            .filter(|d| !d.is_empty())
+            .unwrap_or("Primary RushDino assistant")
+            .to_owned(),
+        space_tag: main_agent.and_then(bot_space_tag),
+        is_main: true,
+    }];
+
+    let mut peers: Vec<&AgentSummary> = agents.iter().filter(|a| a.id != "main").collect();
+    peers.sort_by(|a, b| {
+        a.name
+            .to_ascii_lowercase()
+            .cmp(&b.name.to_ascii_lowercase())
+            .then_with(|| a.id.cmp(&b.id))
+    });
+
+    for agent in peers {
+        let name = if agent.name.trim().is_empty() {
+            agent.id.clone()
+        } else {
+            agent.name.clone()
+        };
+        options.push(BotOption {
+            id: agent.id.clone(),
+            name,
+            description: agent.description.clone(),
+            space_tag: bot_space_tag(agent),
+            is_main: false,
+        });
+    }
+
+    options
+}
+
+pub fn active_bot_option<'a>(
+    options: &'a [BotOption],
+    active_bot_id: Option<&str>,
+) -> &'a BotOption {
+    if let Some(id) = active_bot_id
+        && let Some(found) = options.iter().find(|opt| opt.id == id)
+    {
+        return found;
+    }
+    &options[0]
+}
+
+pub fn format_day_label_with_today(timestamp: Option<&str>, today: NaiveDate) -> Option<String> {
+    let ts = timestamp?.trim();
+    if ts.is_empty() {
+        return None;
+    }
+    let dt = DateTime::parse_from_rfc3339(ts).ok()?;
+    let local_date = dt.with_timezone(&Local).date_naive();
+    if local_date == today {
+        Some("Today".to_owned())
+    } else if local_date.succ_opt() == Some(today) {
+        Some("Yesterday".to_owned())
+    } else {
+        Some(local_date.format("%-d %b").to_string())
+    }
+}
+
+pub fn format_day_label(timestamp: Option<&str>) -> Option<String> {
+    format_day_label_with_today(timestamp, Local::now().date_naive())
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum InputRequestCategory<'a> {
+    Approval(&'a ShellApprovalDetails),
+    Question(&'a InputFieldSpec),
+    Form,
+}
+
+pub fn choice_field_for_request(spec: &InputRequestSpec) -> Option<&InputFieldSpec> {
+    if spec.kind != "question" || spec.version != 1 || !spec.sections.is_empty() {
+        return None;
+    }
+    if spec.fields.len() != 1 {
+        return None;
+    }
+    let field = &spec.fields[0];
+    if field.visible_when.is_some()
+        || !matches!(
+            field.field_type,
+            InputFieldType::Select | InputFieldType::Multiselect
+        )
+        || field.options.len() < 2
+    {
+        return None;
+    }
+    Some(field)
+}
+
+pub fn classify_input_request(request: &InputRequest) -> InputRequestCategory<'_> {
+    if let Some(approval) = &request.payload.approval {
+        InputRequestCategory::Approval(approval)
+    } else if let Some(field) = choice_field_for_request(&request.payload.spec) {
+        InputRequestCategory::Question(field)
+    } else {
+        InputRequestCategory::Form
+    }
+}
+
+pub fn approval_decision_values(request: &InputRequest, decision: &str) -> Value {
+    let field_name = request
+        .payload
+        .spec
+        .fields
+        .first()
+        .map(|f| f.name.as_str())
+        .filter(|name| !name.is_empty())
+        .unwrap_or("decision");
+    json!({ field_name: decision })
+}
+
+pub fn has_session_allow_option(request: &InputRequest) -> bool {
+    request.payload.spec.fields.iter().any(|field| {
+        field
+            .options
+            .iter()
+            .any(|opt| opt.value == "allow_session")
+    })
+}
+
+pub fn question_answer_value(
+    field: &InputFieldSpec,
+    selected: &HashSet<String>,
+    other_text: Option<&str>,
+) -> Value {
+    let chosen: Vec<Value> = field
+        .options
+        .iter()
+        .filter(|opt| selected.contains(&opt.value))
+        .map(|opt| Value::String(opt.value.clone()))
+        .collect();
+    if field.field_type == InputFieldType::Multiselect {
+        let mut all = chosen;
+        if let Some(other) = other_text.map(str::trim).filter(|s| !s.is_empty()) {
+            all.push(Value::String(other.to_owned()));
+        }
+        Value::Array(all)
+    } else if let Some(other) = other_text.map(str::trim).filter(|s| !s.is_empty()) {
+        Value::String(other.to_owned())
+    } else {
+        chosen
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| Value::String(String::new()))
+    }
+}
+
+pub fn visible_form_fields<'a>(
+    spec: &'a InputRequestSpec,
+    raw_values: &HashMap<String, Value>,
+) -> Vec<&'a InputFieldSpec> {
+    let mut active: HashMap<&str, &Value> = HashMap::new();
+    let mut visible = Vec::new();
+    for field in &spec.fields {
+        if let Some(cond) = &field.visible_when
+            && active.get(cond.field.as_str()).copied() != Some(&cond.equals)
+        {
+            continue;
+        }
+        visible.push(field);
+        if let Some(val) = raw_values.get(&field.name) {
+            active.insert(&field.name, val);
+        }
+    }
+    visible
+}
+
+pub fn validate_form_values(spec: &InputRequestSpec, raw_values: &HashMap<String, Value>) -> bool {
+    if spec.version != 1 {
+        return false;
+    }
+    visible_form_fields(spec, raw_values)
+        .into_iter()
+        .all(|field| {
+            let val = raw_values.get(&field.name);
+            let missing = match val {
+                None => true,
+                Some(Value::Null) => true,
+                Some(Value::String(s)) => s.trim().is_empty(),
+                Some(Value::Array(arr)) => arr.is_empty(),
+                Some(Value::Bool(false)) if field.field_type == InputFieldType::Checkbox => true,
+                _ => false,
+            };
+            if field.required && missing {
+                return false;
+            }
+            let Some(val) = val else {
+                return true;
+            };
+            match field.field_type {
+                InputFieldType::Number => {
+                    let Some(num) = val.as_f64() else {
+                        return false;
+                    };
+                    if !num.is_finite() {
+                        return false;
+                    }
+                    field.min.is_none_or(|m| num >= m as f64)
+                        && field.max.is_none_or(|m| num <= m as f64)
+                }
+                InputFieldType::Date => val
+                    .as_str()
+                    .is_some_and(|s| NaiveDate::parse_from_str(s.trim(), "%Y-%m-%d").is_ok()),
+                InputFieldType::Text | InputFieldType::Textarea => {
+                    let len = val.as_str().map_or(0, |s| s.chars().count());
+                    field.min_length.is_none_or(|min| len >= min)
+                        && field.max_length.is_none_or(|max| len <= max)
+                }
+                _ => true,
+            }
+        })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentNoteGroup {
+    pub id: String,
+    pub created_at: String,
+    pub target_agent_ids: Vec<String>,
+}
+
+pub fn is_human_or_main(actor: &str) -> bool {
+    matches!(actor, "operator" | "user" | "main")
+}
+
+pub fn is_agent_to_agent_dispatch(item: &TeamMessage) -> bool {
+    !matches!(item.from_agent.as_str(), "operator" | "user" | "loop")
+        && !matches!(item.to_agent.as_str(), "operator" | "user" | "main")
+}
+
+fn parse_timestamp_ms(timestamp: Option<&str>) -> Option<i64> {
+    let ts = timestamp?.trim();
+    if ts.is_empty() {
+        return None;
+    }
+    DateTime::parse_from_rfc3339(ts)
+        .ok()
+        .map(|dt| dt.timestamp_millis())
+}
+
+/// Groups bot-to-bot dispatches after the latest visible transcript turn whose timestamp precedes
+/// the dispatch, matching `groupAgentNotesByMessageIndex` in Web.
+pub fn group_agent_notes_by_turn_index(
+    turns: &[TranscriptTurn],
+    team_messages: &[TeamMessage],
+) -> HashMap<usize, Vec<AgentNoteGroup>> {
+    let mut result = HashMap::new();
+    if turns.is_empty() || team_messages.is_empty() {
+        return result;
+    }
+
+    let parsed_turns: Vec<(usize, Option<i64>)> = turns
+        .iter()
+        .enumerate()
+        .map(|(index, turn)| {
+            let ts = match turn {
+                TranscriptTurn::User(msg) => msg.created_at.as_deref(),
+                TranscriptTurn::Agent(agent_turn) => agent_turn
+                    .replied_at
+                    .as_deref()
+                    .or(agent_turn.created_at.as_deref()),
+            };
+            (index, parse_timestamp_ms(ts))
+        })
+        .collect();
+
+    let Some(earliest_ms) = parsed_turns.iter().find_map(|(_, ts)| *ts) else {
+        return result;
+    };
+
+    let mut dispatches: Vec<(&TeamMessage, i64)> = team_messages
+        .iter()
+        .filter(|item| is_agent_to_agent_dispatch(item))
+        .filter_map(|item| {
+            let ms = parse_timestamp_ms(Some(item.created_at.as_str()))?;
+            (ms >= earliest_ms).then_some((item, ms))
+        })
+        .collect();
+
+    if dispatches.is_empty() {
+        return result;
+    }
+    dispatches.sort_by_key(|(_, ms)| *ms);
+
+    let mut buckets: HashMap<usize, Vec<&TeamMessage>> = HashMap::new();
+    for (item, time_ms) in dispatches {
+        let mut target_index = 0usize;
+        for &(index, turn_ms) in &parsed_turns {
+            if let Some(t_ms) = turn_ms
+                && t_ms <= time_ms
+            {
+                target_index = index;
+            }
+        }
+        buckets.entry(target_index).or_default().push(item);
+    }
+
+    for (index, items) in buckets {
+        let Some(first) = items.first() else {
+            continue;
+        };
+        let mut seen = HashSet::new();
+        let mut target_agent_ids = Vec::new();
+        for item in &items {
+            if seen.insert(item.to_agent.clone()) {
+                target_agent_ids.push(item.to_agent.clone());
+            }
+        }
+        result.insert(
+            index,
+            vec![AgentNoteGroup {
+                id: format!("agent-note-{index}-{}", first.id),
+                created_at: first.created_at.clone(),
+                target_agent_ids,
+            }],
+        );
+    }
+
+    result
+}
+
+fn truncate_chars(text: &str, max_chars: usize) -> String {
+    let mut chars = text.chars();
+    let collected: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("{collected}…")
+    } else {
+        collected
+    }
+}

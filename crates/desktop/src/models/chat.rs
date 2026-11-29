@@ -1,0 +1,678 @@
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ChatRole {
+    System,
+    User,
+    Assistant,
+    Tool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ToolCall {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub arguments: Value,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TextFormat {
+    PlainText,
+    Markdown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkTarget {
+    pub label: String,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum RichContentBlock {
+    FormattedText {
+        text: String,
+        format: TextFormat,
+    },
+    CodeBlock {
+        code: String,
+        #[serde(default)]
+        language: Option<String>,
+    },
+    LinkList {
+        items: Vec<LinkTarget>,
+    },
+    Image {
+        url: String,
+        #[serde(default)]
+        alt: Option<String>,
+    },
+    LinkButtons {
+        items: Vec<LinkTarget>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RichContent {
+    #[serde(default)]
+    pub fallback_text: String,
+    #[serde(default)]
+    pub blocks: Vec<RichContentBlock>,
+}
+
+impl RichContent {
+    pub fn markdown(&self) -> Option<String> {
+        if self.blocks.is_empty() {
+            return (!self.fallback_text.is_empty()).then(|| self.fallback_text.clone());
+        }
+        let mut out = Vec::new();
+        for block in &self.blocks {
+            match block {
+                RichContentBlock::FormattedText { text, .. } => {
+                    if !text.is_empty() {
+                        out.push(text.clone());
+                    }
+                }
+                RichContentBlock::CodeBlock { code, language } => {
+                    let lang = language.as_deref().unwrap_or("");
+                    out.push(format!("```{lang}\n{code}\n```"));
+                }
+                RichContentBlock::LinkList { items } | RichContentBlock::LinkButtons { items } => {
+                    for item in items {
+                        out.push(format!("[{}]({})", item.label, item.url));
+                    }
+                }
+                RichContentBlock::Image { url, alt } => {
+                    let alt = alt.as_deref().unwrap_or("image");
+                    out.push(format!("![{alt}]({url})"));
+                }
+            }
+        }
+        if out.is_empty() {
+            (!self.fallback_text.is_empty()).then(|| self.fallback_text.clone())
+        } else {
+            Some(out.join("\n\n"))
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChatMessage {
+    #[serde(default)]
+    pub id: String,
+    pub role: ChatRole,
+    #[serde(default)]
+    pub content: String,
+    #[serde(default)]
+    pub tool_calls: Option<Vec<ToolCall>>,
+    #[serde(default)]
+    pub rich_content: Option<RichContent>,
+    #[serde(default)]
+    pub thinking: Option<String>,
+    #[serde(default)]
+    pub created_at: Option<String>,
+    #[serde(default, rename = "traceId", alias = "trace_id")]
+    pub trace_id: Option<String>,
+}
+
+impl ChatMessage {
+    pub fn display_content(&self) -> String {
+        if let Some(rich) = &self.rich_content
+            && let Some(markdown) = rich.markdown()
+        {
+            return markdown;
+        }
+        self.content.clone()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConversationSummary {
+    pub id: String,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default, alias = "owner_id")]
+    pub owner_id: Option<String>,
+    pub source: String,
+    pub kind: String,
+    #[serde(default, alias = "created_at")]
+    pub created_at: Option<String>,
+    #[serde(default, alias = "updated_at")]
+    pub updated_at: Option<String>,
+    #[serde(default, alias = "parent_id")]
+    pub parent_id: Option<String>,
+}
+
+impl ConversationSummary {
+    pub fn display_title(&self) -> String {
+        if let Some(title) = &self.title
+            && !title.trim().is_empty()
+        {
+            return title.clone();
+        }
+        let mut chars = self.source.chars();
+        match chars.next() {
+            Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
+            None => self.id.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ConversationListResponse {
+    pub items: Vec<ConversationSummary>,
+}
+
+pub struct ConversationSelection;
+
+impl ConversationSelection {
+    pub const DESKTOP_DEFAULT_ID: &'static str = "desktop";
+
+    pub fn resolve(persisted_id: Option<&str>, available: &[ConversationSummary]) -> String {
+        if let Some(id) = persisted_id
+            && available.iter().any(|c| c.id == id)
+        {
+            return id.to_owned();
+        }
+        if let Some(desktop) = available.iter().find(|c| c.id == Self::DESKTOP_DEFAULT_ID) {
+            return desktop.id.clone();
+        }
+        if let Some(first) = available.first() {
+            return first.id.clone();
+        }
+        Self::DESKTOP_DEFAULT_ID.to_owned()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HealthResponse {
+    pub status: String,
+    #[serde(default)]
+    pub version: Option<String>,
+    #[serde(default)]
+    pub provider: Option<String>,
+    #[serde(default, alias = "chat_ready")]
+    pub chat_ready: Option<bool>,
+    #[serde(default, alias = "connection_required")]
+    pub connection_required: Option<bool>,
+    #[serde(default, alias = "shell_sandbox")]
+    pub shell_sandbox: Option<bool>,
+    #[serde(default, alias = "shell_fence")]
+    pub shell_fence: Option<String>,
+    #[serde(default, alias = "uptime_secs")]
+    pub uptime_secs: Option<u64>,
+    #[serde(default, alias = "effective_profile_id")]
+    pub effective_profile_id: Option<String>,
+    #[serde(default, alias = "runtime_unavailable_error")]
+    pub runtime_unavailable_error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConversationMetrics {
+    #[serde(default)]
+    pub compacted_at: Option<String>,
+    #[serde(default)]
+    pub provider: Option<String>,
+    pub model: String,
+    pub prompt_tokens: i64,
+    pub completion_tokens: i64,
+    #[serde(default)]
+    pub total_tokens: Option<i64>,
+    #[serde(default)]
+    pub cache_read_tokens: Option<i64>,
+    #[serde(default)]
+    pub cache_write_tokens: Option<i64>,
+    #[serde(default)]
+    pub context_tokens: Option<i64>,
+    #[serde(default)]
+    pub limit_tokens: Option<i64>,
+    #[serde(default)]
+    pub input_cost: Option<f64>,
+    #[serde(default)]
+    pub output_cost: Option<f64>,
+    #[serde(default)]
+    pub total_cost: Option<f64>,
+    #[serde(default)]
+    pub response_time_ms: Option<i64>,
+    #[serde(default)]
+    pub measured_at: Option<String>,
+}
+
+impl ConversationMetrics {
+    pub fn cache_hit_ratio(&self) -> Option<f64> {
+        let cache_read = self.cache_read_tokens?;
+        if self.prompt_tokens <= 0 {
+            return None;
+        }
+        Some(cache_read as f64 / self.prompt_tokens as f64)
+    }
+
+    pub fn context_fraction(&self) -> Option<f64> {
+        let context = self.context_tokens?;
+        let limit = self.limit_tokens?;
+        if limit <= 0 {
+            return None;
+        }
+        Some((context as f64 / limit as f64).min(1.0))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConversationRun {
+    pub id: String,
+    pub state: String,
+    #[serde(default)]
+    pub error: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub active_tool: Option<String>,
+    #[serde(default)]
+    pub provider: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub conversation_id: Option<String>,
+    #[serde(default)]
+    pub abort_requested: Option<bool>,
+}
+
+impl ConversationRun {
+    pub fn is_terminal(&self) -> bool {
+        matches!(self.state.as_str(), "completed" | "failed" | "aborted")
+    }
+
+    pub fn is_failed(&self) -> bool {
+        self.state == "failed"
+    }
+
+    pub fn is_active(&self) -> bool {
+        matches!(
+            self.state.as_str(),
+            "queued" | "running" | "awaiting_approval" | "awaiting_input"
+        )
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum InputFieldType {
+    Text,
+    Textarea,
+    Select,
+    Multiselect,
+    Boolean,
+    Number,
+    Radio,
+    Checkbox,
+    Date,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InputFieldOption {
+    pub label: String,
+    pub value: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InputFieldCondition {
+    pub field: String,
+    pub equals: Value,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InputFormSection {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InputFieldSpec {
+    pub name: String,
+    pub label: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(rename = "type")]
+    pub field_type: InputFieldType,
+    #[serde(default)]
+    pub required: bool,
+    #[serde(default)]
+    pub placeholder: Option<String>,
+    #[serde(default)]
+    pub default_value: Option<Value>,
+    #[serde(default)]
+    pub options: Vec<InputFieldOption>,
+    #[serde(default)]
+    pub section: Option<String>,
+    #[serde(default)]
+    pub visible_when: Option<InputFieldCondition>,
+    #[serde(default)]
+    pub min: Option<i64>,
+    #[serde(default)]
+    pub max: Option<i64>,
+    #[serde(default)]
+    pub min_length: Option<usize>,
+    #[serde(default)]
+    pub max_length: Option<usize>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InputRequestSpec {
+    #[serde(default = "default_spec_kind")]
+    pub kind: String,
+    #[serde(default = "default_spec_version")]
+    pub version: u32,
+    #[serde(default = "default_spec_columns")]
+    pub columns: u8,
+    #[serde(default)]
+    pub sections: Vec<InputFormSection>,
+    pub title: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub submit_label: Option<String>,
+    #[serde(default)]
+    pub cancel_label: Option<String>,
+    pub fields: Vec<InputFieldSpec>,
+}
+
+fn default_spec_kind() -> String {
+    "form".to_owned()
+}
+
+fn default_spec_version() -> u32 {
+    1
+}
+
+fn default_spec_columns() -> u8 {
+    1
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShellApprovalDetails {
+    pub command: String,
+    #[serde(default)]
+    pub cwd: Option<String>,
+    #[serde(default)]
+    pub summary: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InputRequestPayload {
+    pub spec: InputRequestSpec,
+    #[serde(default)]
+    pub approval: Option<ShellApprovalDetails>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InputRequest {
+    pub request_id: String,
+    #[serde(default)]
+    pub session_id: Option<String>,
+    #[serde(default)]
+    pub conversation_id: Option<String>,
+    #[serde(default)]
+    pub run_id: Option<String>,
+    pub payload: InputRequestPayload,
+    #[serde(default)]
+    pub created_at: Option<String>,
+}
+
+impl InputRequest {
+    pub fn approval_command(&self) -> Option<&str> {
+        self.payload.approval.as_ref().map(|a| a.command.as_str())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct InputRequestListResponse {
+    pub items: Vec<InputRequest>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InputRequestStatus {
+    Submitted,
+    Cancelled,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InputRequestDecision {
+    pub status: InputRequestStatus,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub values: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub displayed_command: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InputRequestResponse {
+    pub request_id: String,
+    pub status: InputRequestStatus,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConversationState {
+    #[serde(default)]
+    pub active_run: Option<ConversationRun>,
+    #[serde(default)]
+    pub pending_input_requests: Vec<InputRequest>,
+    #[serde(default)]
+    pub latest_metrics: Option<ConversationMetrics>,
+    #[serde(default)]
+    pub epoch_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConversationDetail {
+    pub id: String,
+    pub messages: Vec<ChatMessage>,
+    #[serde(default)]
+    pub pending_input_requests: Vec<InputRequest>,
+    #[serde(default)]
+    pub latest_metrics: Option<ConversationMetrics>,
+    #[serde(default)]
+    pub active_run: Option<ConversationRun>,
+    #[serde(default)]
+    pub epoch_id: Option<String>,
+    #[serde(default)]
+    pub pending_changes: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DisplayOrder {
+    pub created_at_text: String,
+    pub stream: i32,
+    pub position: String,
+}
+
+impl DisplayOrder {
+    pub fn row_id(&self) -> i64 {
+        self.position.parse::<i64>().unwrap_or(0)
+    }
+
+    pub fn cmp_order(&self, other: &Self) -> std::cmp::Ordering {
+        self.created_at_text
+            .cmp(&other.created_at_text)
+            .then_with(|| self.stream.cmp(&other.stream))
+            .then_with(|| self.row_id().cmp(&other.row_id()))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DisplayMessage {
+    pub message: ChatMessage,
+    pub order: DisplayOrder,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ConversationUpdates {
+    #[serde(rename_all = "camelCase")]
+    Snapshot {
+        #[serde(default)]
+        id: Option<String>,
+        cursor: String,
+        messages: Vec<DisplayMessage>,
+        #[serde(default)]
+        older_cursor: Option<String>,
+        #[serde(default)]
+        state: Option<ConversationState>,
+    },
+    #[serde(rename_all = "camelCase")]
+    Delta {
+        #[serde(default)]
+        id: Option<String>,
+        cursor: String,
+        #[serde(default)]
+        upserts: Vec<DisplayMessage>,
+        #[serde(default)]
+        removed_message_ids: Vec<String>,
+        #[serde(default)]
+        run_upserts: Vec<ConversationRun>,
+        #[serde(default)]
+        removed_run_ids: Vec<String>,
+        #[serde(default)]
+        state: Option<ConversationState>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConversationHistory {
+    #[serde(default)]
+    pub id: Option<String>,
+    pub messages: Vec<DisplayMessage>,
+    #[serde(default)]
+    pub older_cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatSteering {
+    pub run_id: String,
+    pub request_id: String,
+}
+
+impl ChatSteering {
+    pub fn new(run_id: impl Into<String>) -> Self {
+        Self {
+            run_id: run_id.into(),
+            request_id: uuid::Uuid::new_v4().to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ChatRequest {
+    pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub conversation_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thinking_mode: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ChatResponse {
+    pub run_id: String,
+    pub conversation_id: String,
+    pub content: String,
+    #[serde(default)]
+    pub rich_content: Option<RichContent>,
+    pub finish_reason: String,
+    #[serde(default)]
+    pub tool_calls: Vec<ToolCall>,
+    pub status: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateConversationRequest {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompactConversationResponse {
+    pub status: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct RunListResponse {
+    pub items: Vec<ConversationRun>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunDetailResponse {
+    pub snapshot: ConversationRun,
+    #[serde(default)]
+    pub events: Vec<Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ThinkingLevelResponse {
+    pub level: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamMessage {
+    pub id: String,
+    pub from_agent: String,
+    pub to_agent: String,
+    #[serde(default)]
+    pub content: String,
+    #[serde(default)]
+    pub read: bool,
+    #[serde(default)]
+    pub created_at: String,
+    #[serde(default)]
+    pub state: String,
+    #[serde(default)]
+    pub reply_to_message_id: Option<String>,
+    #[serde(default)]
+    pub failure_reason: Option<String>,
+    #[serde(default)]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub mission_id: Option<String>,
+    #[serde(default)]
+    pub loop_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TeamActivityPage {
+    #[serde(default)]
+    pub items: Vec<TeamMessage>,
+    #[serde(default)]
+    pub next_cursor: Option<String>,
+}
