@@ -8,12 +8,14 @@ pub(crate) use lanes::humanize_agent_name;
 #[allow(unused_imports)]
 pub(crate) use live_status::derive_agent_live_status;
 pub use live_status::derive_agent_statuses;
+#[cfg(test)]
+use live_status::latest_outcome;
 #[allow(unused_imports)]
 pub(crate) use types::{ActiveMessageSignal, ActiveRunSignal};
 pub use types::{
-    AgentLiveStatus, AgentMood, AgentProgressAgentIdentity, AgentProgressCard,
-    AgentProgressCardStatus, AgentProgressColumns, AgentProgressEvent, AgentProgressLane,
-    AgentProgressSummary, AgentProgressWindow,
+    AgentActivity, AgentLiveStatus, AgentMood, AgentOutcome, AgentProgressAgentIdentity,
+    AgentProgressCard, AgentProgressCardStatus, AgentProgressColumns, AgentProgressEvent,
+    AgentProgressLane, AgentProgressSummary, AgentProgressWindow,
 };
 
 #[cfg(test)]

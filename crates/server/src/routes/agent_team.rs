@@ -163,9 +163,12 @@ pub async fn persist_agent(
     item.health = status.health;
     item.resolved_model = resolved_model;
     item.model_source = model_source;
+    item.activity = status.activity;
     Ok(Json(item))
 }
 
+    item.last_outcome = status.last_outcome;
+    item.last_outcome_at = status.last_outcome_at;
 /// POST /api/agents/:id/assign — persist work targeted at a named teammate.
 pub async fn assign_agent_work(
     Path(id): Path<String>,

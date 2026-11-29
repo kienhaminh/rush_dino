@@ -1,9 +1,10 @@
-import { type CSSProperties, useId } from "react";
+import { type CSSProperties, useEffect, useId, useState } from "react";
 import { cn } from "@/lib/utils";
-import type { AgentMood } from "./api";
+import type { AgentActivity, AgentMood, AgentOutcome } from "./api";
 import {
   SHAPE_GEOMETRY,
   deriveBotVisualState,
+  outcomeShownUntil,
   hashSeed,
   resolveBotAvatar,
   type BotAvatarExpression,
@@ -353,15 +354,49 @@ function Eyes({
 
 /** At or below this size the body is a flat fill. */
 const FLAT_MAX = 20;
-/** Below this size nothing moves; only the status mark shows. */
-const STILL_BELOW = 36;
+/** Below this size the orbit ring is thinner and sits closer. */
+const SMALL_BELOW = 36;
+
+/** The result a face is showing: each new `outcomeAt` plays for a few
+ * seconds from when this face first sees it, then the face rests. */
+function useShownOutcome(
+  outcome: AgentOutcome | null | undefined,
+  outcomeAt: string | null | undefined,
+): AgentOutcome | null {
+  // Until when the current result stays on the face; 0 once it has rested.
+  const [until, setUntil] = useState(() =>
+    outcomeShownUntil(outcomeAt, Date.now()),
+  );
+  const [seenAt, setSeenAt] = useState(outcomeAt);
+  if (seenAt !== outcomeAt) {
+    setSeenAt(outcomeAt);
+    setUntil(-1);
+  }
+  useEffect(() => {
+    // A new result arrived: start its few seconds from now.
+    if (until !== -1) return;
+    const timer = setTimeout(
+      () => setUntil(outcomeShownUntil(outcomeAt, Date.now())),
+      0,
+    );
+    return () => clearTimeout(timer);
+  }, [until, outcomeAt]);
+  useEffect(() => {
+    if (until <= 0) return;
+    const timer = setTimeout(() => setUntil(0), until - Date.now());
+    return () => clearTimeout(timer);
+  }, [until]);
+  return outcome && until > 0 ? outcome : null;
+}
 
 export function BotAvatar({
   id,
   avatar,
   mood = "idle",
+  activity,
   pendingApprovalCount = 0,
-  lastCompletedAt,
+  lastOutcome,
+  lastOutcomeAt,
   visualStateOverride,
   size = 36,
   className,
@@ -369,17 +404,20 @@ export function BotAvatar({
   id: string;
   avatar?: BotAvatarSpec | null;
   mood?: AgentMood;
+  activity?: AgentActivity | null;
   pendingApprovalCount?: number;
-  lastCompletedAt?: string | null;
+  lastOutcome?: AgentOutcome | null;
+  lastOutcomeAt?: string | null;
   visualStateOverride?: BotVisualState;
   size?: number;
   className?: string;
 }) {
   const gradientId = useId();
   const resolved = resolveBotAvatar(id, avatar);
+  const outcome = useShownOutcome(lastOutcome, lastOutcomeAt);
   const visualState =
     visualStateOverride ??
-    deriveBotVisualState({ mood, pendingApprovalCount, lastCompletedAt });
+    deriveBotVisualState({ mood, activity, pendingApprovalCount, outcome });
   const geometry = SHAPE_GEOMETRY[resolved.shape];
   const lit = size > FLAT_MAX;
   // Loops start at a phase from the id, so a list never blinks in sync.
@@ -392,7 +430,7 @@ export function BotAvatar({
       data-shape={resolved.shape}
       data-expression={resolved.expression}
       data-color={resolved.color.id}
-      data-still={size < STILL_BELOW ? "" : undefined}
+      data-small={size < SMALL_BELOW ? "" : undefined}
       style={
         {
           width: size,
@@ -462,6 +500,14 @@ export function BotAvatar({
       ) : visualState === "done" ? (
         <span className="bot-avatar-badge" data-kind="done">
           ✓
+        </span>
+      ) : visualState === "failed" ? (
+        <span className="bot-avatar-badge" data-kind="failed">
+          ✕
+        </span>
+      ) : visualState === "running" ? (
+        <span className="bot-avatar-badge" data-kind="running">
+          ⚙
         </span>
       ) : null}
     </span>

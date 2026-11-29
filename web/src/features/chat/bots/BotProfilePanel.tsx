@@ -41,7 +41,6 @@ export function BotProfilePanel({
         avatar={agent?.avatar}
         mood={agent?.mood}
         pendingApprovalCount={agent?.pendingApprovalCount}
-        lastCompletedAt={agent?.lastCompletedAt}
         size={56}
       />
       <h2 className="text-lg font-medium break-words">{name}</h2>

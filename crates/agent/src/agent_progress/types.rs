@@ -28,16 +28,58 @@ impl AgentMood {
     }
 }
 
+/// What a working run is doing right now, from the tool it is using.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentActivity {
+    Reading,
+    Writing,
+    Running,
+    Talking,
+    Thinking,
+}
+
+impl AgentActivity {
+    pub fn from_tool(tool: Option<&str>) -> Self {
+        match tool {
+            Some(
+                "read" | "glob" | "grep" | "web_search" | "web_fetch" | "skill_search"
+                | "skill_load",
+            ) => Self::Reading,
+            Some("write" | "edit") => Self::Writing,
+            Some("bash" | "background_process") => Self::Running,
+            Some("message_agent" | "agent_inbox" | "message" | "send_user" | "channel_send") => {
+                Self::Talking
+            }
+            _ => Self::Thinking,
+        }
+    }
+}
+
+/// How a bot's latest finished work ended.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentOutcome {
+    Success,
+    Failed,
+}
+
 #[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentLiveStatus {
     pub mood: AgentMood,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub active_task: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub activity: Option<AgentActivity>,
     pub pending_inbox_count: usize,
     pub pending_approval_count: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_completed_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_outcome: Option<AgentOutcome>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_outcome_at: Option<String>,
     pub health: ItemHealth,
 }
 

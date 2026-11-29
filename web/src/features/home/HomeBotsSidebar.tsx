@@ -193,7 +193,6 @@ export function HomeBotsSidebar({
                     avatar={agent.avatar}
                     mood={agent.mood}
                     pendingApprovalCount={agent.pendingApprovalCount}
-                    lastCompletedAt={agent.lastCompletedAt}
                     size={36}
                   />
                 </span>

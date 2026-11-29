@@ -21,6 +21,15 @@ export type AgentMood =
   | "waiting_approval"
   | "blocked";
 
+export type AgentActivity =
+  | "reading"
+  | "writing"
+  | "running"
+  | "talking"
+  | "thinking";
+
+export type AgentOutcome = "success" | "failed";
+
 export type Agent = {
   id: string;
   name: string;
@@ -49,9 +58,12 @@ export type Agent = {
   activeTask?: string | null;
   pendingInboxCount?: number;
   pendingApprovalCount?: number;
+  activity?: AgentActivity | null;
   lastCompletedAt?: string | null;
   pausedReason?: string | null;
 };
+  lastOutcome?: AgentOutcome | null;
+  lastOutcomeAt?: string | null;
 
 export function agentRoleTags(agent: Agent) {
   const tags = agent.claimTags

@@ -1,11 +1,15 @@
 import { expect, test } from "bun:test";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { type AgentActivity, agentKeys } from "./api";
 import { AgentAvatar } from "./AgentAvatar";
 import {
   BOT_AVATAR_COLORS,
   BOT_AVATAR_EXPRESSIONS,
   BOT_AVATAR_SHAPES,
   deriveBotVisualState,
+  outcomeShownUntil,
   resolveBotAvatar,
 } from "./botAvatarData";
 
@@ -52,12 +56,12 @@ test("explicit avatar choices and live mood overlays render deterministically", 
 
   expect(deriveBotVisualState({ mood: "collaborating" })).toBe("orbit");
   expect(deriveBotVisualState({ mood: "researching" })).toBe("thinking");
-  expect(
-    deriveBotVisualState({
-      mood: "idle",
-      lastCompletedAt: new Date().toISOString(),
-    }),
-  ).toBe("done");
+  expect(deriveBotVisualState({ mood: "idle", outcome: "success" })).toBe(
+    "done",
+  );
+  expect(deriveBotVisualState({ mood: "idle", outcome: "failed" })).toBe(
+    "failed",
+  );
 });
 
 test("all 16 expressions and all 8 shapes render distinct SVG geometry", () => {
@@ -122,13 +126,14 @@ test("a face from the id keeps its shape and colour and rests on a calm expressi
   ).toBe("angry");
 });
 
-test("small avatars are flat and still; larger ones are lit and move", () => {
+test("small avatars are flat, larger ones are lit, and every size moves", () => {
   const at = (size: number) =>
     renderToStaticMarkup(<AgentAvatar id="scout" mood="blocked" size={size} />);
   expect(at(20)).not.toContain("<linearGradient");
   expect(at(21)).toContain("<linearGradient");
-  expect(at(35)).toContain("data-still");
-  expect(at(36)).not.toContain("data-still");
+  expect(at(16)).not.toContain("data-still");
+  expect(at(35)).toContain("data-small");
+  expect(at(36)).not.toContain("data-small");
   // The status mark stays at every size.
   expect(at(16)).toContain('data-kind="blocked"');
 
@@ -166,4 +171,105 @@ test("Main is a bot like the rest, with a fixed happy blue circle", () => {
   expect(html).toContain('data-expression="happy"');
   expect(html).toContain('data-color="blue"');
   expect(html).toContain('data-kind="blocked"');
+});
+
+test("an avatar with no mood passed shows its bot's live state from the agents list", () => {
+  const client = new QueryClient();
+  client.setQueryData(agentKeys.all, {
+    items: [
+      { id: "scout", name: "Scout", mood: "blocked" },
+      { id: "main", name: "Main", mood: "collaborating" },
+    ],
+  });
+  const html = (node: ReactNode) =>
+    renderToStaticMarkup(
+      <QueryClientProvider client={client}>{node}</QueryClientProvider>,
+    );
+  expect(html(<AgentAvatar id="scout" size={18} />)).toContain(
+    'data-state="blocked"',
+  );
+  expect(html(<AgentAvatar id="main" size={20} />)).toContain(
+    'data-state="orbit"',
+  );
+  // A mood the caller passes wins over the list.
+  expect(html(<AgentAvatar id="scout" mood="idle" size={18} />)).toContain(
+    'data-state="idle"',
+  );
+  // An unknown bot stays idle.
+  expect(html(<AgentAvatar id="ghost" size={18} />)).toContain(
+    'data-state="idle"',
+  );
+});
+
+test("the face acts out what a working bot is doing", () => {
+  const state = (activity: AgentActivity) =>
+    deriveBotVisualState({ mood: "focused", activity });
+  expect(state("reading")).toBe("reading");
+  expect(state("writing")).toBe("writing");
+  expect(state("running")).toBe("running");
+  expect(state("talking")).toBe("orbit");
+  expect(state("thinking")).toBe("thinking");
+  // Blocked and waiting for approval win over any activity.
+  expect(deriveBotVisualState({ mood: "blocked", activity: "running" })).toBe(
+    "blocked",
+  );
+  expect(
+    deriveBotVisualState({ activity: "writing", pendingApprovalCount: 1 }),
+  ).toBe("notification");
+  // A new activity wins over a result still on show.
+  expect(
+    deriveBotVisualState({ activity: "reading", outcome: "success" }),
+  ).toBe("reading");
+
+  const running = renderToStaticMarkup(
+    <AgentAvatar id="scout" mood="focused" activity="running" size={36} />,
+  );
+  expect(running).toContain('data-state="running"');
+  expect(running).toContain('data-kind="running"');
+});
+
+test("a result shows for 5 seconds after the screen first sees it, then the face rests", () => {
+  const now = Date.parse("2026-11-29T10:00:00Z");
+  const at = (secondsAgo: number) =>
+    new Date(now - secondsAgo * 1000).toISOString();
+  // Fresh: on show until 5 s after it is first seen.
+  expect(outcomeShownUntil(at(2), now)).toBe(now + 5000);
+  // Seen late, within a minute, still plays for 5 s from now.
+  expect(outcomeShownUntil(at(40), now)).toBe(now + 5000);
+  // Older than a minute when first seen: not replayed.
+  expect(outcomeShownUntil(at(61), now)).toBe(0);
+  expect(outcomeShownUntil(undefined, now)).toBe(0);
+
+  const fresh = new Date().toISOString();
+  const done = renderToStaticMarkup(
+    <AgentAvatar
+      id="scout"
+      mood="idle"
+      lastOutcome="success"
+      lastOutcomeAt={fresh}
+      size={36}
+    />,
+  );
+  expect(done).toContain('data-state="done"');
+  const failed = renderToStaticMarkup(
+    <AgentAvatar
+      id="scout"
+      mood="idle"
+      lastOutcome="failed"
+      lastOutcomeAt={fresh}
+      size={36}
+    />,
+  );
+  expect(failed).toContain('data-state="failed"');
+  expect(failed).toContain('data-kind="failed"');
+  const stale = renderToStaticMarkup(
+    <AgentAvatar
+      id="scout"
+      mood="idle"
+      lastOutcome="failed"
+      lastOutcomeAt="2026-01-01T00:00:00Z"
+      size={36}
+    />,
+  );
+  expect(stale).toContain('data-state="idle"');
 });

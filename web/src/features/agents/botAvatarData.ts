@@ -285,30 +285,56 @@ export function randomBotAvatar(): {
 }
 
 export type BotVisualState =
-  "idle" | "thinking" | "orbit" | "notification" | "blocked" | "done";
+  | "idle"
+  | "thinking"
+  | "reading"
+  | "writing"
+  | "running"
+  | "orbit"
+  | "notification"
+  | "blocked"
+  | "done"
+  | "failed";
+
+/** How long a result stays on the face once the screen first sees it. */
+export const OUTCOME_SHOW_MS = 5000;
+/** A result older than this when first seen is not replayed. */
+const OUTCOME_FRESH_MS = 60_000;
+
+/** Until when a result first seen at `seenAt` stays on the face; 0 for never. */
+export function outcomeShownUntil(
+  outcomeAt: string | null | undefined,
+  seenAt: number,
+): number {
+  if (!outcomeAt) return 0;
+  const at = Date.parse(outcomeAt);
+  if (Number.isNaN(at) || seenAt - at > OUTCOME_FRESH_MS) return 0;
+  return seenAt + OUTCOME_SHOW_MS;
+}
 
 export function deriveBotVisualState({
   mood = "idle",
+  activity,
   pendingApprovalCount = 0,
-  lastCompletedAt,
+  outcome,
 }: {
   mood?: string;
+  activity?: string | null;
   pendingApprovalCount?: number;
-  lastCompletedAt?: string | null;
+  /** A result still on show, if any. */
+  outcome?: string | null;
 }): BotVisualState {
   if (mood === "blocked") return "blocked";
   if (mood === "waiting_approval" || pendingApprovalCount > 0)
     return "notification";
+  if (activity === "reading") return "reading";
+  if (activity === "writing") return "writing";
+  if (activity === "running") return "running";
+  if (activity === "talking") return "orbit";
+  if (activity === "thinking") return "thinking";
   if (mood === "collaborating") return "orbit";
   if (mood === "focused" || mood === "researching") return "thinking";
-  if (lastCompletedAt) {
-    const completedMs = Date.parse(lastCompletedAt);
-    if (
-      !Number.isNaN(completedMs) &&
-      Date.now() - completedMs <= 10 * 60 * 1000
-    ) {
-      return "done";
-    }
-  }
+  if (outcome === "failed") return "failed";
+  if (outcome === "success") return "done";
   return "idle";
 }

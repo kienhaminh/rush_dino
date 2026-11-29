@@ -69,10 +69,16 @@ pub struct AgentListItem {
     pub pending_approval_count: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_completed_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub activity: Option<rushdino_agent::AgentActivity>,
     #[serde(flatten)]
     pub health: rushdino_agent::safety::ItemHealth,
 }
 
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_outcome: Option<rushdino_agent::AgentOutcome>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_outcome_at: Option<String>,
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentFileRecord {
@@ -166,9 +172,12 @@ pub(crate) fn agent_to_list_item(
         health: Default::default(),
     }
 }
+        activity: None,
 
 pub(crate) fn humanize_agent_name(raw: &str) -> String {
     raw.split('-')
+        last_outcome: None,
+        last_outcome_at: None,
         .filter(|part| !part.is_empty())
         .map(|part| {
             let mut chars = part.chars();

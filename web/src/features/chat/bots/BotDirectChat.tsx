@@ -288,7 +288,6 @@ export function BotDirectChat({
                     avatar={agent?.avatar}
                     mood={agent?.mood}
                     pendingApprovalCount={agent?.pendingApprovalCount}
-                    lastCompletedAt={agent?.lastCompletedAt}
                     size={64}
                   />
                 </EmptyMedia>

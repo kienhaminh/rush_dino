@@ -208,3 +208,61 @@ fn sender_is_not_stuck_collaborating_when_recipient_is_paused() {
     assert_eq!(scribe.mood, AgentMood::Blocked);
     assert_eq!(scribe.pending_inbox_count, 1);
 }
+
+#[test]
+fn a_working_run_reports_what_the_bot_is_doing() {
+    let empty_paused = HashSet::new();
+    let activity = |tool: Option<&str>| {
+        derive_agent_live_status(
+            "scout",
+            ItemHealth::default(),
+            &[run_signal(RunState::Running, tool)],
+            &[],
+            &[],
+            &empty_paused,
+        )
+        .activity
+    };
+    assert_eq!(activity(Some("grep")), Some(AgentActivity::Reading));
+    assert_eq!(activity(Some("web_fetch")), Some(AgentActivity::Reading));
+    assert_eq!(activity(Some("edit")), Some(AgentActivity::Writing));
+    assert_eq!(activity(Some("write")), Some(AgentActivity::Writing));
+    assert_eq!(activity(Some("bash")), Some(AgentActivity::Running));
+    assert_eq!(
+        activity(Some("background_process")),
+        Some(AgentActivity::Running)
+    );
+    assert_eq!(
+        activity(Some("message_agent")),
+        Some(AgentActivity::Talking)
+    );
+    assert_eq!(activity(None), Some(AgentActivity::Thinking));
+
+    // Nothing working, nothing to act out.
+    let idle =
+        derive_agent_live_status("scout", ItemHealth::default(), &[], &[], &[], &empty_paused);
+    assert_eq!(idle.activity, None);
+    let queued = derive_agent_live_status(
+        "scout",
+        ItemHealth::default(),
+        &[run_signal(RunState::Queued, None)],
+        &[],
+        &[],
+        &empty_paused,
+    );
+    assert_eq!(queued.activity, None);
+}
+
+#[test]
+fn the_latest_finished_work_gives_the_outcome() {
+    assert_eq!(latest_outcome(Vec::new()), None);
+    let picked = latest_outcome(vec![
+        (AgentOutcome::Success, "2026-11-29T10:00:00Z".to_owned()),
+        (AgentOutcome::Failed, "2026-11-29T10:05:00Z".to_owned()),
+        (AgentOutcome::Success, "2026-11-29T09:00:00Z".to_owned()),
+    ]);
+    assert_eq!(
+        picked,
+        Some((AgentOutcome::Failed, "2026-11-29T10:05:00Z".to_owned()))
+    );
+}

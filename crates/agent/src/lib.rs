@@ -84,9 +84,9 @@ pub use agent_manager::{
 };
 pub use agent_message_store::{AgentMessage, AgentMessageState, AgentMessageStore};
 pub use agent_progress::{
-    derive_agent_statuses, AgentLiveStatus, AgentMood, AgentProgressAgentIdentity,
-    AgentProgressCard, AgentProgressCardStatus, AgentProgressColumns, AgentProgressEvent,
-    AgentProgressLane, AgentProgressSummary,
+    derive_agent_statuses, AgentActivity, AgentLiveStatus, AgentMood, AgentOutcome,
+    AgentProgressAgentIdentity, AgentProgressCard, AgentProgressCardStatus, AgentProgressColumns,
+    AgentProgressEvent, AgentProgressLane, AgentProgressSummary,
 };
 pub use background_scope::BackgroundKind;
 pub use bot_tasks::{

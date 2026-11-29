@@ -13,7 +13,10 @@ use crate::{
 
 use super::{
     lanes::humanize_agent_name,
-    types::{ActiveMessageSignal, ActiveRunSignal, AgentLiveStatus, AgentMood},
+    types::{
+        ActiveMessageSignal, ActiveRunSignal, AgentActivity, AgentLiveStatus, AgentMood,
+        AgentOutcome,
+    },
 };
 
 /// Derives live working mood, active task, pending inbox count, and auto-pause health
@@ -82,23 +85,34 @@ pub async fn derive_agent_statuses(
 
     let mut last_completed_map = HashMap::<String, String>::new();
     let completed_run_rows = sqlx::query(
-        "SELECT conversation_id, session_id, source, COALESCE(completed_at, updated_at) AS done_at \
+        "SELECT state, conversation_id, session_id, source, COALESCE(completed_at, updated_at) AS done_at \
          FROM runtime_runs \
-         WHERE state = 'completed' \
+         WHERE state IN ('completed', 'failed') \
          ORDER BY done_at DESC LIMIT 200",
     )
     .fetch_all(pool)
     .await?;
+    let mut outcomes = HashMap::<String, Vec<(AgentOutcome, String)>>::new();
     for row in completed_run_rows {
+        let state: String = row.try_get("state")?;
         let conv: Option<String> = row.try_get("conversation_id")?;
         let sess: Option<String> = row.try_get("session_id")?;
         let src: Option<String> = row.try_get("source")?;
         let done_at: String = row.try_get("done_at")?;
+        let outcome = if state == "failed" {
+            AgentOutcome::Failed
+        } else {
+            AgentOutcome::Success
+        };
         for agent_id in agent_ids {
-            if last_completed_map.contains_key(agent_id) {
+            if !run_matches_agent(conv.as_deref(), sess.as_deref(), src.as_deref(), agent_id) {
                 continue;
             }
-            if run_matches_agent(conv.as_deref(), sess.as_deref(), src.as_deref(), agent_id) {
+            outcomes
+                .entry(agent_id.clone())
+                .or_default()
+                .push((outcome, done_at.clone()));
+            if outcome == AgentOutcome::Success && !last_completed_map.contains_key(agent_id) {
                 last_completed_map.insert(agent_id.clone(), done_at.clone());
             }
         }
@@ -144,12 +158,54 @@ pub async fn derive_agent_statuses(
             &paused_agents,
         );
         status.last_completed_at = last_completed_map.remove(agent_id);
+        if let Some((outcome, at)) = latest_outcome(outcomes.remove(agent_id).unwrap_or_default()) {
+            status.last_outcome = Some(outcome);
+            status.last_outcome_at = Some(at);
+        }
         statuses.insert(agent_id.clone(), status);
     }
     Ok(statuses)
 }
 
+/// The newest of a bot's finished runs and messages, by finish time.
+pub(crate) fn latest_outcome(
+    finished: Vec<(AgentOutcome, String)>,
+) -> Option<(AgentOutcome, String)> {
+    finished.into_iter().max_by(|a, b| a.1.cmp(&b.1))
+}
+
 pub(crate) fn derive_agent_live_status(
+    agent_id: &str,
+    health: ItemHealth,
+    runs: &[ActiveRunSignal],
+    messages: &[ActiveMessageSignal],
+    pending_input_requests: &[InputRequest],
+    paused_agents: &HashSet<&str>,
+) -> AgentLiveStatus {
+    let mut status = derive_mood(
+        agent_id,
+        health,
+        runs,
+        messages,
+        pending_input_requests,
+        paused_agents,
+    );
+    status.activity = runs
+        .iter()
+        .find(|run| {
+            run.state == RunState::Running
+                && run_matches_agent(
+                    run.conversation_id.as_deref(),
+                    run.session_id.as_deref(),
+                    run.source.as_deref(),
+                    agent_id,
+                )
+        })
+        .map(|run| AgentActivity::from_tool(run.active_tool.as_deref()));
+    status
+}
+
+fn derive_mood(
     agent_id: &str,
     health: ItemHealth,
     runs: &[ActiveRunSignal],
@@ -192,6 +248,7 @@ pub(crate) fn derive_agent_live_status(
             pending_approval_count,
             last_completed_at: None,
             health,
+            ..Default::default()
         };
     }
     if let Some(blocked_run) = agent_runs.iter().find(|run| run.state == RunState::Blocked) {
@@ -202,6 +259,7 @@ pub(crate) fn derive_agent_live_status(
             pending_approval_count,
             last_completed_at: None,
             health,
+            ..Default::default()
         };
     }
 
@@ -214,6 +272,7 @@ pub(crate) fn derive_agent_live_status(
             pending_approval_count,
             last_completed_at: None,
             health,
+            ..Default::default()
         };
     }
     if let Some(awaiting_run) = agent_runs.iter().find(|run| {
@@ -229,6 +288,7 @@ pub(crate) fn derive_agent_live_status(
             pending_approval_count: pending_approval_count.max(1),
             last_completed_at: None,
             health,
+            ..Default::default()
         };
     }
 
@@ -243,6 +303,7 @@ pub(crate) fn derive_agent_live_status(
             pending_approval_count,
             last_completed_at: None,
             health,
+            ..Default::default()
         };
     }
 
@@ -261,6 +322,7 @@ pub(crate) fn derive_agent_live_status(
             pending_approval_count,
             last_completed_at: None,
             health,
+            ..Default::default()
         };
     }
     if let Some(collab_msg) = messages
@@ -274,6 +336,7 @@ pub(crate) fn derive_agent_live_status(
             pending_approval_count,
             last_completed_at: None,
             health,
+            ..Default::default()
         };
     }
 
@@ -289,6 +352,7 @@ pub(crate) fn derive_agent_live_status(
             pending_approval_count,
             last_completed_at: None,
             health,
+            ..Default::default()
         };
     }
     if let Some(processing_msg) = messages
@@ -302,6 +366,7 @@ pub(crate) fn derive_agent_live_status(
             pending_approval_count,
             last_completed_at: None,
             health,
+            ..Default::default()
         };
     }
 
@@ -313,6 +378,7 @@ pub(crate) fn derive_agent_live_status(
         pending_approval_count,
         last_completed_at: None,
         health,
+        ..Default::default()
     }
 }
 

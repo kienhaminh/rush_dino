@@ -3,6 +3,11 @@
   --bot-avatar-breathe: 4.2s;
   --bot-avatar-blink: 6.4s;
   --bot-avatar-glance: 5.6s;
+  /* Activity loops are quicker: they show work in progress. */
+  --bot-avatar-scan: 1.6s;
+  --bot-avatar-type: 0.42s;
+  --bot-avatar-run: 0.7s;
+  --bot-avatar-gear: 1.4s;
   --bot-avatar-orbit: 8s;
   /* One-off entry motions, and when the check lands within the hop. */
   --bot-avatar-entry: 1s;
@@ -51,6 +56,23 @@
   animation-delay: var(--bot-avatar-phase, 0s);
 }
 
+/* Activities loop while the run works. */
+.bot-avatar[data-state="reading"] .bot-avatar-look {
+  animation: bot-avatar-scan var(--bot-avatar-scan) ease-in-out infinite;
+}
+
+.bot-avatar[data-state="writing"] .bot-avatar-pose {
+  animation: bot-avatar-type var(--bot-avatar-type) ease-in-out infinite;
+}
+
+.bot-avatar[data-state="writing"] .bot-avatar-look {
+  transform: translateY(1.5px);
+}
+
+.bot-avatar[data-state="running"] .bot-avatar-pose {
+  animation: bot-avatar-run var(--bot-avatar-run) ease-in-out infinite;
+}
+
 /* Entry motions play once when the state starts, then hold. */
 .bot-avatar[data-state="notification"] .bot-avatar-pose {
   animation: bot-avatar-tilt var(--bot-avatar-entry)
@@ -59,6 +81,10 @@
 
 .bot-avatar[data-state="blocked"] .bot-avatar-pose {
   animation: bot-avatar-shiver var(--bot-avatar-entry) both;
+}
+
+.bot-avatar[data-state="failed"] .bot-avatar-pose {
+  animation: bot-avatar-droop var(--bot-avatar-entry) both;
 }
 
 .bot-avatar[data-state="done"] .bot-avatar-pose {
@@ -114,6 +140,20 @@
   color: var(--signal-foreground);
   animation: bot-avatar-pop var(--bot-avatar-pop)
     cubic-bezier(0.2, 0.9, 0.3, 1.4) both;
+}
+
+.bot-avatar-badge[data-kind="failed"] {
+  background: var(--destructive);
+  color: var(--signal-foreground);
+  animation: bot-avatar-pop var(--bot-avatar-pop)
+    cubic-bezier(0.2, 0.9, 0.3, 1.4) var(--bot-avatar-land) both;
+}
+
+.bot-avatar-badge[data-kind="running"] {
+  padding: 0;
+  background: var(--foreground);
+  color: var(--background);
+  animation: bot-avatar-orbit var(--bot-avatar-gear) linear infinite;
 }
 
 /* The check appears as the hop lands. */
@@ -262,6 +302,55 @@
   }
 }
 
+@keyframes bot-avatar-scan {
+  0%,
+  100% {
+    transform: translate(-2.6px, 0);
+  }
+  50% {
+    transform: translate(2.6px, 0);
+  }
+}
+
+@keyframes bot-avatar-type {
+  0%,
+  100% {
+    transform: translateY(0) scale(1, 1);
+  }
+  50% {
+    transform: translateY(3%) scale(1.02, 0.97);
+  }
+}
+
+@keyframes bot-avatar-run {
+  0%,
+  100% {
+    transform: translateY(0) scale(1, 1);
+  }
+  40% {
+    transform: translateY(-9%) scale(0.97, 1.04);
+  }
+  80% {
+    transform: translateY(0) scale(1.04, 0.95);
+  }
+}
+
+/* A failed result sags, tips a little and settles there. */
+@keyframes bot-avatar-droop {
+  0% {
+    transform: translateY(0) rotate(0) scale(1, 1);
+  }
+  35% {
+    transform: translateY(4%) rotate(-5deg) scale(1.04, 0.93);
+  }
+  70% {
+    transform: translateY(3%) rotate(3deg) scale(1.02, 0.96);
+  }
+  100% {
+    transform: translateY(3%) rotate(-2deg) scale(1.02, 0.96);
+  }
+}
+
 @keyframes bot-avatar-pop {
   0% {
     transform: scale(0);
@@ -295,10 +384,10 @@
   }
 }
 
-/* Below 36 px, and under Reduce Motion, nothing moves; the marks stay. */
-.bot-avatar[data-still] *,
-.bot-avatar[data-still]::before {
-  animation: none;
+/* Small faces keep every motion; the orbit ring is thinner and closer. */
+.bot-avatar[data-small]::before {
+  inset: -2px;
+  border-width: 1px;
 }
 
 @media (prefers-reduced-motion: reduce) {
