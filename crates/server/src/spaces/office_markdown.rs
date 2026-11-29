@@ -29,13 +29,11 @@ fn todo(line: &str) -> Option<(bool, &str)> {
         .or_else(|| line.strip_prefix("* "))?;
     let (checked, text) = if let Some(text) = rest.strip_prefix("[ ]") {
         (false, text)
-    } else if let Some(text) = rest
-        .strip_prefix("[x]")
-        .or_else(|| rest.strip_prefix("[X]"))
-    {
-        (true, text)
     } else {
-        return None;
+        let text = rest
+            .strip_prefix("[x]")
+            .or_else(|| rest.strip_prefix("[X]"))?;
+        (true, text)
     };
     Some((checked, text.trim()))
 }

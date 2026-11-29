@@ -59,6 +59,7 @@ fn closed(home: &Path) -> Vec<PathBuf> {
         "data.db-wal",
         "data.db-shm",
         ".locks",
+        "updates",
     ]
     .iter()
     .map(|name| home.join(name))

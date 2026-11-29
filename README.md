@@ -107,6 +107,8 @@ database if it fails. A failure after normal work is enabled retains backups and
 reports an error rather than overwriting new work. If the process or machine dies
 during installation, the retained install journal pauses startup for repair;
 inspect `rushdino updates status` and the `updates/` backups before restarting.
+`rushdino upgrade` and `rushdino downgrade` download through the same verified
+staging; the beta, pinned and downgrade forms refuse while the managed service runs.
 Downloads trust the project's GitHub release and TLS plus SHA-256 integrity;
 publisher signing and notarization are not configured by this mechanism.
 

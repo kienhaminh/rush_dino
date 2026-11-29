@@ -151,3 +151,41 @@ async fn interrupted_download_is_rejected() {
     );
     assert!(!path.exists(), "failed download left a staging file");
 }
+
+#[test]
+fn operator_selection_picks_beta_or_exact_published_releases_only() {
+    let releases = vec![
+        release("2.0.0-beta.3", true, true, vec![]),
+        release("2.0.0-beta.2", true, false, vec![]),
+        release("2.0.0-rc.1", true, false, vec![]),
+        release("1.5.0", false, false, vec![]),
+        release("1.4.0", false, true, vec![]),
+    ];
+    let pick = |selector| select_release(&releases, &selector).map(|r| r.tag_name.clone());
+    assert_eq!(pick(ReleaseSelector::Beta).unwrap(), "v2.0.0-beta.2");
+    assert_eq!(pick(ReleaseSelector::Stable).unwrap(), "v1.5.0");
+    assert_eq!(pick(ReleaseSelector::Exact("1.5.0".into())).unwrap(), "v1.5.0");
+    assert_eq!(pick(ReleaseSelector::Exact("v2.0.0-rc.1".into())).unwrap(), "v2.0.0-rc.1");
+    assert!(pick(ReleaseSelector::Exact("1.4.0".into())).is_err(), "drafts are not installable");
+    assert!(pick(ReleaseSelector::Exact("9.9.9".into())).is_err());
+}
+
+#[test]
+fn staging_a_release_removes_superseded_staged_binaries_only() {
+    let home = tempfile::tempdir().unwrap();
+    let updates = directory(home.path()).unwrap();
+    let old = staged_binary_path(home.path(), "1.0.0");
+    let keep = staged_binary_path(home.path(), "1.1.0");
+    for path in [&old, &keep] {
+        std::fs::write(path, b"bin").unwrap();
+    }
+    for name in ["rushdino-previous", "rollback.db", "staged.json"] {
+        std::fs::write(updates.join(name), b"x").unwrap();
+    }
+    remove_other_staged_binaries(&updates, &keep);
+    assert!(!old.exists());
+    assert!(keep.exists());
+    for name in ["rushdino-previous", "rollback.db", "staged.json"] {
+        assert!(updates.join(name).exists(), "{name} must be kept");
+    }
+}

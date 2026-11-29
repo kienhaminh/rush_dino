@@ -62,10 +62,7 @@ pub async fn stage_latest(home: &Path) -> Result<Option<StagedUpdate>> {
 
 /// A managed launcher can outlive the executable version running in its child.
 pub async fn stage_latest_for(home: &Path, active_version: &str) -> Result<Option<StagedUpdate>> {
-    let client = reqwest::Client::builder()
-        .user_agent(concat!("rushdino/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .map_err(|e| AppError::Agent(format!("failed to create update client: {e}")))?;
+    let client = update_client()?;
     stage_latest_from(&client, home, RELEASES_URL, active_version).await
 }
 
@@ -86,7 +83,86 @@ async fn stage_latest_from(
     if version <= current {
         return Ok(None);
     }
+    stage_release(client, home, release).await.map(Some)
+}
 
+/// Which published release an operator asked for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReleaseSelector {
+    Stable,
+    Beta,
+    Exact(String),
+}
+
+/// Fetches the selected release and stages its exact platform executable, verified against its
+/// published SHA-256, whatever its version relative to the running one.
+pub async fn stage_selected(home: &Path, selector: &ReleaseSelector) -> Result<StagedUpdate> {
+    let client = update_client()?;
+    stage_selected_from(&client, home, RELEASES_URL, selector).await
+}
+
+async fn stage_selected_from(
+    client: &reqwest::Client,
+    home: &Path,
+    releases_url: &str,
+    selector: &ReleaseSelector,
+) -> Result<StagedUpdate> {
+    let releases: Vec<ReleaseMetadata> =
+        get_json_bounded(client, releases_url, MAX_METADATA_BYTES).await?;
+    let release = select_release(&releases, selector)?;
+    stage_release(client, home, release).await
+}
+
+fn select_release<'a>(
+    releases: &'a [ReleaseMetadata],
+    selector: &ReleaseSelector,
+) -> Result<&'a ReleaseMetadata> {
+    let published = releases
+        .iter()
+        .filter(|r| !r.draft && select_binary(&r.assets).is_ok());
+    let found = match selector {
+        ReleaseSelector::Stable => select_latest_stable(releases),
+        ReleaseSelector::Beta => published
+            .filter_map(|r| parse_tag(&r.tag_name).ok().map(|v| (r, v)))
+            .filter(|(_, v)| v.pre.as_str().starts_with("beta."))
+            .max_by(|(_, a), (_, b)| a.cmp(b))
+            .map(|(r, _)| r),
+        ReleaseSelector::Exact(version) => {
+            let tag = format!("v{}", version.trim_start_matches('v'));
+            published.into_iter().find(|r| r.tag_name == tag)
+        }
+    };
+    found.ok_or_else(|| {
+        AppError::NotFound(format!(
+            "no published {selector:?} release has the exact binary {}",
+            platform_asset_name()
+        ))
+    })
+}
+
+/// Where a release of `version` is staged; the launcher accepts a staged update only here.
+pub fn staged_binary_path(home: &Path, version: &str) -> PathBuf {
+    home.join("updates").join(format!(
+        "rushdino-{}-{}{}",
+        version,
+        platform_target(),
+        std::env::consts::EXE_SUFFIX
+    ))
+}
+
+fn update_client() -> Result<reqwest::Client> {
+    reqwest::Client::builder()
+        .user_agent(concat!("rushdino/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .map_err(|e| AppError::Agent(format!("failed to create update client: {e}")))
+}
+
+async fn stage_release(
+    client: &reqwest::Client,
+    home: &Path,
+    release: &ReleaseMetadata,
+) -> Result<StagedUpdate> {
+    let version = parse_tag(&release.tag_name)?;
     let binary = select_binary(&release.assets)?;
     let binary_url = github_release_url(
         &binary.browser_download_url,
@@ -109,18 +185,36 @@ async fn stage_latest_from(
         let _ = tokio::fs::remove_file(&staging_path).await;
         return Err(error);
     }
-    let final_path = updates_dir.join(format!(
-        "rushdino-{}-{}{}",
-        version,
-        platform_target(),
-        std::env::consts::EXE_SUFFIX
-    ));
+    let final_path = staged_binary_path(home, &version.to_string());
     tokio::fs::rename(&staging_path, &final_path).await?;
-    Ok(Some(StagedUpdate {
+    remove_other_staged_binaries(&updates_dir, &final_path);
+    Ok(StagedUpdate {
         version: version.to_string(),
         path: final_path,
         sha256: expected_hash,
-    }))
+    })
+}
+
+/// Older staged releases are superseded by the one just staged; nothing refers to them.
+fn remove_other_staged_binaries(updates_dir: &Path, keep: &Path) {
+    let suffix = format!("-{}{}", platform_target(), std::env::consts::EXE_SUFFIX);
+    let Ok(entries) = std::fs::read_dir(updates_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        if path != keep
+            && name.starts_with("rushdino-")
+            && name.ends_with(&suffix)
+            && entry.file_type().is_ok_and(|kind| kind.is_file())
+        {
+            let _ = std::fs::remove_file(path);
+        }
+    }
 }
 
 async fn expected_asset_hash(
@@ -178,10 +272,14 @@ fn select_latest_stable(releases: &[ReleaseMetadata]) -> Option<&ReleaseMetadata
         .map(|(r, _)| r)
 }
 
-fn parse_stable_tag(tag: &str) -> Result<semver::Version> {
+fn parse_tag(tag: &str) -> Result<semver::Version> {
     let value = tag.strip_prefix('v').unwrap_or(tag);
-    let version = semver::Version::parse(value)
-        .map_err(|e| AppError::Validation(format!("invalid release tag {tag}: {e}")))?;
+    semver::Version::parse(value)
+        .map_err(|e| AppError::Validation(format!("invalid release tag {tag}: {e}")))
+}
+
+fn parse_stable_tag(tag: &str) -> Result<semver::Version> {
+    let version = parse_tag(tag)?;
     if !version.pre.is_empty() {
         return Err(AppError::Validation(format!(
             "release tag {tag} is a prerelease"

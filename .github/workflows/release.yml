@@ -68,7 +68,8 @@ jobs:
           bun-version-file: web/package.json
       - name: Check release tag matches binary version
         run: |
-          cargo metadata --no-deps --format-version 1 | python3 -c 'import json,os,sys; p=next(p for p in json.load(sys.stdin)["packages"] if p["name"]=="rushdino-cli"); assert "v"+p["version"]==os.environ["GITHUB_REF_NAME"], "release tag must match Cargo version"'
+          # A stable tag is v<version>; a beta tag from scripts/release.sh is v<version>-beta.<n>.
+          cargo metadata --no-deps --format-version 1 | python3 -c 'import json,os,re,sys; p=next(p for p in json.load(sys.stdin)["packages"] if p["name"]=="rushdino-cli"); tag=os.environ["GITHUB_REF_NAME"]; assert re.fullmatch(re.escape("v"+p["version"])+r"(-beta\.[0-9]+)?", tag), "release tag must match Cargo version"'
       - name: Build browser workspace
         working-directory: web
         run: |

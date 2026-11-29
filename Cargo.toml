@@ -37,6 +37,7 @@ ipnet = "2"
 pulldown-cmark = "0.13.0"
 rand = "0.9"
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls", "blocking"] }
+self-replace = "1.5"
 self_update = { version = "0.41", default-features = false, features = ["archive-zip", "compression-zip-deflate", "rustls"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

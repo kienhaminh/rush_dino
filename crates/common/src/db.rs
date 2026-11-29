@@ -13,7 +13,15 @@ use crate::error::Result;
 #[path = "db_cleanup.rs"]
 mod cleanup;
 
+/// The schema: one baseline and the migrations that follow it.
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
+
+/// The incremental history the baseline replaced, frozen. It runs only to bring a database
+/// created before the baseline up to it, keeping its data; nothing is added here.
+static LEGACY: sqlx::migrate::Migrator = sqlx::migrate!("./migrations_legacy");
+
+/// `migrations/20261129000000_initial.sql`: the schema the whole legacy history produces.
+const BASELINE_VERSION: i64 = 20261129000000;
 
 /// Opens a SQLite connection pool with the application's connection settings.
 pub async fn init_pool(db_path: &Path) -> Result<SqlitePool> {
@@ -53,9 +61,213 @@ pub async fn init_pool(db_path: &Path) -> Result<SqlitePool> {
 }
 
 pub async fn run_migrations(pool: &SqlitePool) -> Result<()> {
-    let compatible = historical_migrator(pool).await?;
-    compatible.as_ref().unwrap_or(&MIGRATOR).run(pool).await?;
+    upgrade_legacy_history(pool).await?;
+    MIGRATOR.run(pool).await?;
     Ok(())
+}
+
+/// A database still on the legacy history finishes that history, which yields exactly the
+/// baseline schema with its data kept, and then records the baseline in its place.
+async fn upgrade_legacy_history(pool: &SqlitePool) -> Result<()> {
+    if !migrations_tracked(pool).await? {
+        return Ok(());
+    }
+    let on_legacy: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM _sqlx_migrations WHERE version < ?)")
+            .bind(BASELINE_VERSION)
+            .fetch_one(pool)
+            .await?;
+    if !on_legacy {
+        return Ok(());
+    }
+    let compatible = historical_migrator(pool).await?;
+    let legacy = compatible.as_ref().unwrap_or(&LEGACY);
+    carry_telegram_across_its_removal(pool, legacy).await?;
+    legacy.run(pool).await?;
+    restore_carried_telegram(pool).await?;
+
+    let baseline = MIGRATOR
+        .iter()
+        .find(|migration| migration.version == BASELINE_VERSION)
+        .expect("the baseline migration is embedded");
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    sqlx::query("DELETE FROM _sqlx_migrations WHERE version < ?")
+        .bind(BASELINE_VERSION)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "INSERT INTO _sqlx_migrations (version, description, installed_on, success, checksum, execution_time) \
+         VALUES (?, ?, CURRENT_TIMESTAMP, 1, ?, 0)",
+    )
+    .bind(baseline.version)
+    .bind(baseline.description.as_ref())
+    .bind(baseline.checksum.as_ref())
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    tracing::info!("database upgraded from the legacy migration history to the schema baseline");
+    Ok(())
+}
+
+/// `migrations_legacy/20261113150000_drop_telegram.sql` deletes the Telegram conversations and
+/// drops every Telegram table; Telegram returned per bot in
+/// `20261127153000_bot_telegram_connections.sql`.
+const LEGACY_TELEGRAM_DROP: i64 = 20261113150000;
+
+/// Holds what the old Telegram module knew while the legacy history drops its tables, so a
+/// database carried across that drop keeps its Telegram chats and its pairing. The table lives
+/// only during the upgrade; an interrupted upgrade finds it again and finishes.
+const TELEGRAM_CARRY: &str = "legacy_telegram_carry";
+
+/// Before the drop runs: finish the history up to it, then set aside the old pairing and mark the
+/// private Telegram conversations so the drop does not delete them. Their runs stop, as the drop
+/// did. Group chats have no place in per-bot Telegram, so the drop removes them as before.
+async fn carry_telegram_across_its_removal(
+    pool: &SqlitePool,
+    legacy: &sqlx::migrate::Migrator,
+) -> Result<()> {
+    let dropped: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM _sqlx_migrations WHERE version = ?)")
+            .bind(LEGACY_TELEGRAM_DROP)
+            .fetch_one(pool)
+            .await?;
+    if dropped {
+        return Ok(());
+    }
+    let before_drop = sqlx::migrate::Migrator {
+        migrations: legacy
+            .migrations
+            .iter()
+            .filter(|migration| migration.version < LEGACY_TELEGRAM_DROP)
+            .cloned()
+            .collect::<Vec<_>>()
+            .into(),
+        ignore_missing: legacy.ignore_missing,
+        locking: legacy.locking,
+        no_tx: legacy.no_tx,
+    };
+    before_drop.run(pool).await?;
+
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS legacy_telegram_carry (
+           id INTEGER PRIMARY KEY CHECK (id = 1),
+           bot_username TEXT,
+           allowed_chat_id INTEGER,
+           allowed_username TEXT,
+           last_update_id INTEGER NOT NULL DEFAULT 0,
+           paired_at TEXT
+         )",
+    )
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("CREATE TABLE IF NOT EXISTS legacy_telegram_conversations (id TEXT PRIMARY KEY)")
+        .execute(&mut *tx)
+        .await?;
+    // The pairing that counts is the newest operator paired with the bot token last connected.
+    // A private chat's id is its user's id.
+    sqlx::query(
+        "INSERT OR REPLACE INTO legacy_telegram_carry
+           (id, bot_username, allowed_chat_id, allowed_username, last_update_id, paired_at)
+         SELECT 1,
+                COALESCE(status.bot_username, state.username),
+                paired.user_id, paired.username,
+                MAX(COALESCE(state.next_update_offset, 0) - 1, 0),
+                paired.paired_at
+         FROM telegram_runtime_status status
+         LEFT JOIN telegram_bot_state state
+           ON state.bot_id = status.bot_id
+         LEFT JOIN telegram_paired_users paired
+           ON paired.connection_fingerprint = status.token_fingerprint
+          AND paired.bot_id = status.bot_id
+          AND paired.paired_at = (
+            SELECT MAX(p.paired_at) FROM telegram_paired_users p
+            WHERE p.connection_fingerprint = status.token_fingerprint AND p.bot_id = status.bot_id)
+         WHERE status.id = 1 AND status.bot_id IS NOT NULL",
+    )
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT OR IGNORE INTO legacy_telegram_conversations (id)
+         SELECT id FROM conversations
+         WHERE source = 'telegram'
+           AND id NOT IN (SELECT conversation_id FROM telegram_group_bindings)",
+    )
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "UPDATE runtime_runs
+         SET state = 'aborted', abort_requested = 1, active_tool = NULL, queue_position = NULL,
+             error = 'Telegram moved to per-bot connections',
+             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+             completed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+         WHERE state NOT IN ('completed', 'failed', 'aborted')
+           AND conversation_id IN (SELECT id FROM legacy_telegram_conversations)",
+    )
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "UPDATE conversations SET source = 'telegram-carried'
+         WHERE id IN (SELECT id FROM legacy_telegram_conversations)",
+    )
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// After the history: the old chats come back as archived Telegram conversations, and Main's
+/// per-bot connection starts paired to the operator's old private chat. The token moves over in
+/// `credentials.toml` (see `CredentialsConfig::load_from_path`).
+async fn restore_carried_telegram(pool: &SqlitePool) -> Result<()> {
+    let carried: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?)",
+    )
+    .bind(TELEGRAM_CARRY)
+    .fetch_one(pool)
+    .await?;
+    if !carried {
+        return Ok(());
+    }
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    sqlx::query(
+        "UPDATE conversations
+         SET source = 'telegram',
+             archived_at = COALESCE(archived_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+         WHERE id IN (SELECT id FROM legacy_telegram_conversations)",
+    )
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT OR IGNORE INTO bot_telegram_connections
+           (agent_id, enabled, bot_username, allowed_chat_id, allowed_username,
+            last_update_id, state, last_connected_at)
+         SELECT 'main', 1, carry.bot_username, carry.allowed_chat_id,
+                carry.allowed_username,
+                carry.last_update_id,
+                CASE WHEN carry.allowed_chat_id IS NULL THEN 'disconnected' ELSE 'connected' END,
+                carry.paired_at
+         FROM legacy_telegram_carry carry
+         WHERE EXISTS (SELECT 1 FROM bots WHERE id = 'main')",
+    )
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("DROP TABLE legacy_telegram_conversations")
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DROP TABLE legacy_telegram_carry")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+async fn migrations_tracked(pool: &SqlitePool) -> Result<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_sqlx_migrations')",
+    )
+    .fetch_one(pool)
+    .await?)
 }
 
 async fn historical_migrator(pool: &SqlitePool) -> Result<Option<sqlx::migrate::Migrator>> {
@@ -67,7 +279,7 @@ async fn historical_migrator(pool: &SqlitePool) -> Result<Option<sqlx::migrate::
     if !tracked {
         return Ok(None);
     }
-    let mut migrations = MIGRATOR.migrations.to_vec();
+    let mut migrations = LEGACY.migrations.to_vec();
     let mut changed = false;
     for (version, checksum) in [
         (20261103023608_i64, "779af79ba9d211a1c9d50a95662c7d16ecc1cb09808515ab54aa7db26d9ecb9b0e495c5305d5db17814df51c02bdaf78"),
@@ -125,16 +337,17 @@ async fn historical_migrator(pool: &SqlitePool) -> Result<Option<sqlx::migrate::
     migrations.sort_unstable_by_key(|migration| migration.version);
     Ok(Some(sqlx::migrate::Migrator {
         migrations: migrations.into(),
-        ignore_missing: MIGRATOR.ignore_missing,
-        locking: MIGRATOR.locking,
-        no_tx: MIGRATOR.no_tx,
+        ignore_missing: LEGACY.ignore_missing,
+        locking: LEGACY.locking,
+        no_tx: LEGACY.no_tx,
     }))
 }
 
 /// Open the application database and bring it to the current schema.
 ///
-/// A database created before the schema baseline is copied to
-/// `<db>.pre-baseline-<timestamp>` and replaced by a fresh one.
+/// A database on the legacy history is upgraded in place with its data. Only one older than the
+/// legacy history itself (or untracked) is copied to `<db>.pre-baseline-<timestamp>` and replaced
+/// by a fresh one.
 pub async fn open_and_migrate(db_path: &Path) -> Result<SqlitePool> {
     let mut pool = init_pool(db_path).await?;
     if predates_baseline(&pool).await? {
@@ -174,7 +387,8 @@ async fn predates_baseline(pool: &SqlitePool) -> Result<bool> {
         .await?;
         return Ok(has_tables);
     }
-    let Some(baseline_version) = MIGRATOR.iter().map(|migration| migration.version).min() else {
+    // The oldest history that can still be upgraded is the start of the legacy history.
+    let Some(baseline_version) = LEGACY.iter().map(|migration| migration.version).min() else {
         return Ok(false);
     };
     let newest_applied: Option<i64> =

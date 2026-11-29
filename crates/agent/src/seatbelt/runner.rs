@@ -12,8 +12,10 @@ use tokio::process::Command;
 use rushdino_common::{AppError, Result};
 use rushdino_security::confinement::sandbox_command;
 
+#[cfg(not(target_os = "linux"))]
+use super::profile::fence_profile;
 use super::{
-    profile::{fence_profile, profile, validate_protected_links},
+    profile::{profile, validate_protected_links},
     writes_temp, Confinement, Fence, Output,
 };
 

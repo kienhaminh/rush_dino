@@ -20,6 +20,7 @@ mod build_session_worktree;
 mod build_space;
 mod bundled_skills;
 mod capabilities;
+#[cfg(target_os = "macos")]
 mod codex_images;
 mod config_concurrency;
 mod conversation_updates;
@@ -27,6 +28,7 @@ mod dangerous_commands;
 #[cfg(target_os = "macos")]
 mod dictation;
 mod dreaming_comprehension;
+mod dreaming_upgrade;
 mod dreaming_gather;
 mod dreaming_guidance;
 mod dreaming_journal;
@@ -34,7 +36,6 @@ mod dreaming_maintenance;
 mod dreaming_measurement;
 mod dreaming_runs;
 mod dreaming_skill_proposals;
-mod dreaming_upgrade;
 mod fresh_home;
 mod host_metrics;
 mod jev_memory;

@@ -9,6 +9,11 @@ use serde::{Deserialize, Serialize};
 use super::{AuthMethod, ProfileSecrets, Provider, ProviderProfile};
 use crate::{error::Result, init};
 
+/// The single-bot Telegram token key used up to v0.1.3.
+const LEGACY_TELEGRAM_TOKEN_KEY: &str = "telegram_bot_token";
+/// Main's bot id, which owned the single-bot Telegram connection.
+const MAIN_TELEGRAM_BOT: &str = "main";
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct CredentialsConfig {
     #[serde(default)]
@@ -76,7 +81,28 @@ impl CredentialsConfig {
             return Ok(Self::default());
         }
         let figment = Figment::from(Serialized::defaults(Self::default())).merge(Toml::file(path));
-        Ok(figment.extract()?)
+        let mut credentials: Self = figment.extract()?;
+        credentials.adopt_legacy_telegram_token(
+            figment
+                .extract_inner::<String>(LEGACY_TELEGRAM_TOKEN_KEY)
+                .ok(),
+        );
+        Ok(credentials)
+    }
+
+    /// Up to v0.1.3 one Telegram bot served Main, its token under `telegram_bot_token`. That
+    /// token now belongs to Main's per-bot entry; the next save writes it there and drops the old
+    /// key. An entry already set for Main wins.
+    fn adopt_legacy_telegram_token(&mut self, legacy: Option<String>) {
+        let Some(token) = legacy.map(|token| token.trim().to_owned()) else {
+            return;
+        };
+        if token.is_empty() {
+            return;
+        }
+        self.telegram_bot_tokens
+            .entry(MAIN_TELEGRAM_BOT.to_owned())
+            .or_insert(token);
     }
 
     /// Whether Jev can run: a non-blank TypeSafe key.

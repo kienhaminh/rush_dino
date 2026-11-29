@@ -1,6 +1,6 @@
 use super::*;
 
-const EXPECTED_BASELINE_VERSION: i64 = 20261005151800;
+const EXPECTED_BASELINE_VERSION: i64 = BASELINE_VERSION;
 
 #[tokio::test]
 async fn cancelled_custom_begin_does_not_swallow_later_writes() {
@@ -73,7 +73,7 @@ async fn history_index_upgrade_and_writes_preserve_searchable_evidence() {
     let home = tempfile::tempdir().expect("temporary home");
     let pool = init_pool(&home.path().join("data.db")).await.unwrap();
     let previous = tempfile::tempdir().unwrap();
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations_legacy");
     for entry in std::fs::read_dir(source).unwrap() {
         let path = entry.unwrap().path();
         let name = path.file_name().unwrap().to_str().unwrap();
@@ -160,7 +160,7 @@ async fn upgrade_renames_the_legacy_general_session_source() {
     let db_path = home.path().join("data.db");
     let pool = init_pool(&db_path).await.unwrap();
     let previous = sqlx::migrate::Migrator {
-        migrations: MIGRATOR
+        migrations: LEGACY
             .iter()
             .take_while(|migration| migration.version < 20261121180000)
             .cloned()
@@ -230,7 +230,7 @@ async fn fresh_database_migrates_and_reopens() {
             .fetch_all(&pool)
             .await
             .expect("list applied migrations");
-    assert_eq!(applied_versions.first(), Some(&EXPECTED_BASELINE_VERSION));
+    assert_eq!(applied_versions, [EXPECTED_BASELINE_VERSION]);
 
     pool.close().await;
 
@@ -412,7 +412,8 @@ async fn historical_session_migration_reopens_without_rewriting_checksums() {
         let home = tempfile::tempdir().unwrap();
         let previous = tempfile::tempdir().unwrap();
         for entry in
-            std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations")).unwrap()
+            std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations_legacy"))
+                .unwrap()
         {
             let source = entry.unwrap().path();
             let name = source.file_name().unwrap();
@@ -457,13 +458,28 @@ async fn historical_session_migration_reopens_without_rewriting_checksums() {
                 .await
                 .unwrap();
         assert_eq!(title, "Preserve existing data");
-        let after: Vec<u8> =
-            sqlx::query_scalar("SELECT checksum FROM _sqlx_migrations WHERE version = ?")
-                .bind(VERSION)
-                .fetch_one(&pool)
+        let after: Vec<(i64, Vec<u8>)> =
+            sqlx::query_as("SELECT version, checksum FROM _sqlx_migrations ORDER BY version")
+                .fetch_all(&pool)
                 .await
                 .unwrap();
-        assert_eq!(after, before, "opening must not rewrite migration history");
+        if compatible {
+            assert_eq!(
+                after.len(),
+                1,
+                "the legacy history is replaced by the baseline"
+            );
+            assert_eq!(after[0].0, BASELINE_VERSION);
+        } else {
+            let recorded = after
+                .iter()
+                .find(|(applied, _)| *applied == VERSION)
+                .unwrap();
+            assert_eq!(
+                recorded.1, before,
+                "a refused upgrade must not rewrite migration history"
+            );
+        }
         pool.close().await;
     }
 }
@@ -494,7 +510,8 @@ async fn retired_peer_migration_history_requires_known_checksums_and_preserves_d
     ] {
         let home = tempfile::tempdir().unwrap();
         let path = home.path().join("data.db");
-        let pool = open_and_migrate(&path).await.unwrap();
+        let pool = init_pool(&path).await.unwrap();
+        LEGACY.run(&pool).await.unwrap();
         sqlx::query("INSERT INTO conversations (id, title, source, created_at, updated_at) VALUES ('retained', 'Preserved', 'desktop', 'created', 'updated')")
             .execute(&pool).await.unwrap();
         sqlx::raw_sql("CREATE TABLE peer_messages (content TEXT NOT NULL); INSERT INTO peer_messages (content) VALUES ('peer history');")
@@ -558,7 +575,19 @@ async fn retired_peer_migration_history_requires_known_checksums_and_preserves_d
                 .fetch_all(&pool)
                 .await
                 .unwrap();
-        assert_eq!(after, before, "migration history must remain unchanged");
+        if tampered.is_none() {
+            let versions: Vec<i64> = after.iter().map(|(version, _)| *version).collect();
+            assert_eq!(
+                versions,
+                [BASELINE_VERSION],
+                "the legacy history is replaced by the baseline"
+            );
+        } else {
+            assert_eq!(
+                after, before,
+                "a refused upgrade must leave migration history unchanged"
+            );
+        }
         pool.close().await;
         assert!(prebaseline_backups(home.path()).is_empty());
     }
@@ -572,7 +601,7 @@ async fn an_upgrade_with_old_trials_drops_the_experiment_tables() {
     let pool = init_pool(&home.path().join("data.db")).await.unwrap();
     let previous = tempfile::tempdir().unwrap();
     for entry in
-        std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations")).unwrap()
+        std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations_legacy")).unwrap()
     {
         let path = entry.unwrap().path();
         let name = path.file_name().unwrap().to_str().unwrap();
@@ -674,7 +703,7 @@ async fn permission_policy_upgrade_preserves_queued_messages() {
     let home = tempfile::tempdir().unwrap();
     let pool = init_pool(&home.path().join("data.db")).await.unwrap();
     let previous = tempfile::tempdir().unwrap();
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations_legacy");
     for entry in std::fs::read_dir(source).unwrap() {
         let path = entry.unwrap().path();
         let name = path.file_name().unwrap().to_str().unwrap();
@@ -719,7 +748,7 @@ async fn an_upgrade_with_projects_keeps_install_wide_data_and_drops_the_rest() {
     let pool = init_pool(&home.path().join("data.db")).await.unwrap();
     let previous = tempfile::tempdir().unwrap();
     for entry in
-        std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations")).unwrap()
+        std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations_legacy")).unwrap()
     {
         let path = entry.unwrap().path();
         let name = path.file_name().unwrap().to_str().unwrap();
@@ -834,7 +863,7 @@ async fn learning_removal_migration_drops_tables_and_unbinds_legacy_epochs() {
     let pool = init_pool(&home.path().join("data.db")).await.unwrap();
     let previous = tempfile::tempdir().unwrap();
     for entry in
-        std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations")).unwrap()
+        std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations_legacy")).unwrap()
     {
         let path = entry.unwrap().path();
         let name = path.file_name().unwrap().to_str().unwrap();
@@ -895,7 +924,7 @@ async fn bot_managed_brain_upgrade_keeps_dreaming_rows_and_their_references() {
     let db_path = home.path().join("data.db");
     let pool = init_pool(&db_path).await.unwrap();
     let previous = sqlx::migrate::Migrator {
-        migrations: MIGRATOR
+        migrations: LEGACY
             .iter()
             .take_while(|migration| migration.version < 20261127090000)
             .cloned()
@@ -1041,4 +1070,208 @@ async fn bot_managed_brain_upgrade_keeps_dreaming_rows_and_their_references() {
     .execute(&upgraded)
     .await
     .unwrap();
+}
+
+/// Every object in `pool`'s schema with whitespace-normalized SQL, apart from SQLx's own table.
+async fn schema_of(pool: &SqlitePool) -> Vec<(String, String, String)> {
+    let rows: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT type, name, sql FROM sqlite_master \
+         WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' AND name <> '_sqlx_migrations' \
+         ORDER BY type, name",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    rows.into_iter()
+        .map(|(kind, name, sql)| {
+            (
+                kind,
+                name,
+                sql.split_whitespace().collect::<Vec<_>>().join(" "),
+            )
+        })
+        .collect()
+}
+
+// A v0.1.3 install (last migration 20261103042605_update_maintenance) keeps its data and ends
+// on exactly the baseline schema, with no backup and no reset.
+#[tokio::test]
+async fn a_v0_1_3_database_upgrades_to_the_baseline_and_keeps_its_data() {
+    const V0_1_3_LAST: i64 = 20261103042605;
+    let home = tempfile::tempdir().unwrap();
+    let db_path = home.path().join("data.db");
+    let pool = init_pool(&db_path).await.unwrap();
+    let released = sqlx::migrate::Migrator {
+        migrations: LEGACY
+            .iter()
+            .take_while(|migration| migration.version <= V0_1_3_LAST)
+            .cloned()
+            .collect::<Vec<_>>()
+            .into(),
+        ..sqlx::migrate::Migrator::DEFAULT
+    };
+    released.run(&pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO conversations (id, title, source, created_at, updated_at) \
+         VALUES ('kept', 'A conversation from v0.1.3', 'desktop', 'created', 'updated')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO messages (id, conversation_id, role, content, created_at) \
+         VALUES ('kept-message', 'kept', 'user', 'remember this', '2026-11-03T00:00:00Z')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
+
+    let upgraded = open_and_migrate(&db_path)
+        .await
+        .expect("v0.1.3 database upgrades");
+    let content: String =
+        sqlx::query_scalar("SELECT content FROM messages WHERE id = 'kept-message'")
+            .fetch_one(&upgraded)
+            .await
+            .unwrap();
+    assert_eq!(content, "remember this");
+    let title: String = sqlx::query_scalar("SELECT title FROM conversations WHERE id = 'kept'")
+        .fetch_one(&upgraded)
+        .await
+        .unwrap();
+    assert_eq!(title, "A conversation from v0.1.3");
+    let versions: Vec<i64> =
+        sqlx::query_scalar("SELECT version FROM _sqlx_migrations ORDER BY version")
+            .fetch_all(&upgraded)
+            .await
+            .unwrap();
+    assert_eq!(versions, [BASELINE_VERSION]);
+
+    let fresh_home = tempfile::tempdir().unwrap();
+    let fresh = open_and_migrate(&fresh_home.path().join("data.db"))
+        .await
+        .unwrap();
+    assert_eq!(schema_of(&upgraded).await, schema_of(&fresh).await);
+    upgraded.close().await;
+    fresh.close().await;
+
+    let reopened = open_and_migrate(&db_path)
+        .await
+        .expect("upgraded database reopens");
+    reopened.close().await;
+    assert!(
+        prebaseline_backups(home.path()).is_empty(),
+        "an upgrade is never a reset"
+    );
+}
+
+// v0.1.3 had one Telegram bot for Main. Its private chats and its pairing outlive the legacy drop
+// of the Telegram tables: the chats as archived Telegram conversations, the pairing as Main's
+// per-bot connection. Its group chats are removed with the old tables.
+#[tokio::test]
+async fn a_v0_1_3_telegram_setup_survives_the_upgrade() {
+    const V0_1_3_LAST: i64 = 20261103042605;
+    let home = tempfile::tempdir().unwrap();
+    let db_path = home.path().join("data.db");
+    let pool = init_pool(&db_path).await.unwrap();
+    let released = sqlx::migrate::Migrator {
+        migrations: LEGACY
+            .iter()
+            .take_while(|migration| migration.version <= V0_1_3_LAST)
+            .cloned()
+            .collect::<Vec<_>>()
+            .into(),
+        ..sqlx::migrate::Migrator::DEFAULT
+    };
+    released.run(&pool).await.unwrap();
+    for statement in [
+        "UPDATE telegram_runtime_status SET state = 'connected', bot_id = 42, \
+         bot_username = 'dino_bot', token_fingerprint = 'current' WHERE id = 1",
+        "INSERT INTO telegram_bot_state (bot_id, username, next_update_offset, updated_at) \
+         VALUES (42, 'dino_bot', 901, 'now')",
+        "INSERT INTO telegram_paired_users VALUES ('current', 42, 7, 'Older', 'older', '2026-11-01')",
+        "INSERT INTO telegram_paired_users VALUES ('current', 42, 8, 'Operator', 'operator', '2026-11-02')",
+        "INSERT INTO telegram_paired_users VALUES ('old-token', 42, 9, 'Stale', 'stale', '2026-11-03')",
+        "INSERT INTO conversations (id, title, source, created_at, updated_at) \
+         VALUES ('tg-chat', 'Telegram chat', 'telegram', 'created', 'updated')",
+        "INSERT INTO messages (id, conversation_id, role, content, created_at) \
+         VALUES ('tg-message', 'tg-chat', 'user', 'sent from Telegram', '2026-11-03T00:00:00Z')",
+        "INSERT INTO telegram_chat_bindings VALUES (42, 8, 8, 'tg-chat', 'created')",
+        "INSERT INTO conversations (id, title, source, created_at, updated_at) \
+         VALUES ('tg-group', 'Telegram group', 'telegram', 'created', 'updated')",
+        "INSERT INTO messages (id, conversation_id, role, content, created_at) \
+         VALUES ('tg-group-message', 'tg-group', 'user', 'said in a group', '2026-11-03T00:00:00Z')",
+        "INSERT INTO telegram_group_bindings (bot_id, chat_id, conversation_id, title, created_at) \
+         VALUES (42, -100, 'tg-group', 'Team group', 'created')",
+    ] {
+        sqlx::query(statement).execute(&pool).await.unwrap();
+    }
+    pool.close().await;
+
+    let upgraded = open_and_migrate(&db_path)
+        .await
+        .expect("v0.1.3 database upgrades");
+    let (source, archived): (String, Option<String>) =
+        sqlx::query_as("SELECT source, archived_at FROM conversations WHERE id = 'tg-chat'")
+            .fetch_one(&upgraded)
+            .await
+            .unwrap();
+    assert_eq!(source, "telegram");
+    assert!(
+        archived.is_some(),
+        "an old Telegram chat is kept as history"
+    );
+    let content: String =
+        sqlx::query_scalar("SELECT content FROM messages WHERE id = 'tg-message'")
+            .fetch_one(&upgraded)
+            .await
+            .unwrap();
+    assert_eq!(content, "sent from Telegram");
+    let group_left: i64 = sqlx::query_scalar(
+        "SELECT (SELECT COUNT(*) FROM conversations WHERE id = 'tg-group') \
+              + (SELECT COUNT(*) FROM messages WHERE conversation_id = 'tg-group')",
+    )
+    .fetch_one(&upgraded)
+    .await
+    .unwrap();
+    assert_eq!(group_left, 0, "old Telegram group chats are removed");
+
+    let connection: (
+        i64,
+        Option<String>,
+        Option<i64>,
+        Option<String>,
+        i64,
+        String,
+    ) = sqlx::query_as(
+        "SELECT enabled, bot_username, allowed_chat_id, allowed_username, last_update_id, state \
+         FROM bot_telegram_connections WHERE agent_id = 'main'",
+    )
+    .fetch_one(&upgraded)
+    .await
+    .unwrap();
+    assert_eq!(
+        connection,
+        (
+            1,
+            Some("dino_bot".to_owned()),
+            Some(8),
+            Some("operator".to_owned()),
+            900,
+            "connected".to_owned()
+        )
+    );
+
+    let fresh_home = tempfile::tempdir().unwrap();
+    let fresh = open_and_migrate(&fresh_home.path().join("data.db"))
+        .await
+        .unwrap();
+    assert_eq!(schema_of(&upgraded).await, schema_of(&fresh).await);
+    upgraded.close().await;
+    fresh.close().await;
+    assert!(
+        prebaseline_backups(home.path()).is_empty(),
+        "an upgrade is never a reset"
+    );
 }
