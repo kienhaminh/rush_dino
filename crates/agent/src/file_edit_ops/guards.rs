@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use rushdino_common::{AppError, Result};
 
@@ -21,15 +21,38 @@ pub fn is_credentials_file(path: &Path) -> bool {
     name == "credentials.toml" || name == ".env" || name.starts_with(".env.")
 }
 
+/// Resolves `path` through symlinks using its nearest existing ancestor when the leaf does not exist yet.
+fn resolve_with_existing_ancestor(path: &Path) -> PathBuf {
+    if let Ok(canon) = path.canonicalize() {
+        return canon;
+    }
+    let mut existing = path;
+    let mut rest = Vec::new();
+    while !existing.exists() {
+        let (Some(parent), Some(name)) = (existing.parent(), existing.file_name()) else {
+            return path.to_path_buf();
+        };
+        rest.push(name.to_os_string());
+        existing = parent;
+    }
+    let Ok(mut resolved) = existing.canonicalize() else {
+        return path.to_path_buf();
+    };
+    for name in rest.into_iter().rev() {
+        resolved.push(name);
+    }
+    resolved
+}
+
 /// Whether `path` points at protected runtime secrets, SQLite state, or lockfiles under `runtime_home`.
 pub fn is_protected_runtime_read(path: &Path, runtime_home: &Path) -> bool {
     let home = runtime_home
         .canonicalize()
         .unwrap_or_else(|_| runtime_home.to_path_buf());
-    let candidate = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let candidate = resolve_with_existing_ancestor(path);
     PROTECTED_READ_STATE.iter().any(|name| {
         let protected = home.join(name);
-        let protected_canon = protected.canonicalize().unwrap_or(protected);
+        let protected_canon = resolve_with_existing_ancestor(&protected);
         candidate == protected_canon
             || candidate.starts_with(&protected_canon)
             || path == home.join(name)
@@ -83,24 +106,8 @@ fn is_update_state(path: &Path, home: &Path) -> bool {
     if path.starts_with(&updates) {
         return true;
     }
-    // A file that does not exist yet cannot be canonicalized; resolve its nearest existing
-    // ancestor so a symlinked folder cannot disguise the target.
-    let mut existing = path;
-    let mut rest = Vec::new();
-    while !existing.exists() {
-        let (Some(parent), Some(name)) = (existing.parent(), existing.file_name()) else {
-            return false;
-        };
-        rest.push(name);
-        existing = parent;
-    }
-    let Ok(mut resolved) = existing.canonicalize() else {
-        return false;
-    };
-    for name in rest.into_iter().rev() {
-        resolved.push(name);
-    }
-    let updates = updates.canonicalize().unwrap_or(updates);
+    let resolved = resolve_with_existing_ancestor(path);
+    let updates = resolve_with_existing_ancestor(&updates);
     resolved.starts_with(updates)
 }
 
