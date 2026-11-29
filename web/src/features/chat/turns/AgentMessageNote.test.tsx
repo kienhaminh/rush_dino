@@ -33,9 +33,7 @@ async function render(targetAgentIds: string[]) {
       <MemoryRouter>
         <AgentMessageNote
           targetAgentIds={targetAgentIds}
-          items={[]}
           agents={agents}
-          createdAt={new Date(2026, 10, 28, 9, 41).toISOString()}
         />
       </MemoryRouter>,
     ),
@@ -43,7 +41,7 @@ async function render(targetAgentIds: string[]) {
   return { host, unmount: () => act(async () => root.unmount()) };
 }
 
-test("each messaged bot is a chip that opens its conversation, with its role and the time", async () => {
+test("each messaged bot is a chip that opens its conversation, with its role and without inline time", async () => {
   const { host, unmount } = await render(["tri", "ank"]);
   const links = [...host.querySelectorAll("a")];
   expect(links.map((a) => a.textContent)).toEqual([
@@ -55,13 +53,46 @@ test("each messaged bot is a chip that opens its conversation, with its role and
     "/chat/ank",
   ]);
   expect(host.textContent).toContain("Messaged");
-  expect(host.textContent).toContain("9:41");
+  expect(host.textContent).not.toContain("9:41");
   await unmount();
 });
 
-test("past three bots the rest fold into +N", async () => {
+test("three bots compact into an avatar-only stack", async () => {
+  const { host, unmount } = await render(["tri", "ank", "par"]);
+  const links = [...host.querySelectorAll("a")];
+  expect(links).toHaveLength(3);
+  expect(links.every((a) => a.textContent === "")).toBe(true);
+  expect(links.map((a) => a.getAttribute("aria-label"))).toEqual([
+    "Triceratops · Review",
+    "Ankylo · Dev",
+    "Parasaur",
+  ]);
+  expect(links.map((a) => a.getAttribute("href"))).toEqual([
+    "/chat/tri",
+    "/chat/ank",
+    "/chat/par",
+  ]);
+  expect(host.textContent).not.toContain("Triceratops");
+  expect(host.textContent).not.toContain(",");
+  expect(host.textContent).not.toContain("and");
+  await unmount();
+});
+
+test("past three bots stay avatar-only and fold the rest into +N", async () => {
   const { host, unmount } = await render(["tri", "ank", "par", "ste", "bro"]);
-  expect(host.querySelectorAll("a").length).toBe(3);
+  const links = [...host.querySelectorAll("a")];
+  expect(links).toHaveLength(3);
+  expect(links.every((a) => a.textContent === "")).toBe(true);
   expect(host.textContent).toContain("+2");
+  expect(host.textContent).not.toContain("Triceratops");
+  await unmount();
+});
+
+test("renders no message detail toggle button or expandable panel", async () => {
+  const { host, unmount } = await render(["tri", "ank", "par", "ste"]);
+  expect(host.querySelector('button[aria-label="Show messages"]')).toBeNull();
+  expect(host.querySelector('button[aria-label="Hide messages"]')).toBeNull();
+  expect(host.querySelector("button")).toBeNull();
+  expect(host.textContent).toContain("+1");
   await unmount();
 });

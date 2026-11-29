@@ -12,11 +12,9 @@ import { ErrorNotice } from "@/components/AsyncContent";
 import {
   agentKeys,
   agentsApi,
-  oversightLabel,
   type Agent,
   type AgentInput,
   type BotEffort,
-  type OversightLevel,
 } from "@/features/agents/api";
 import { settingsApi, settingsKeys } from "@/features/settings/api";
 import { ModelPicker, type ChatModelChoice } from "../composer/ModelPicker";
@@ -41,10 +39,6 @@ const FALLBACK_EFFORTS: BotEffort[] = [
   "xhigh",
   "max",
 ];
-
-const oversightOptions = (
-  ["hand_over", "review", "approve"] satisfies OversightLevel[]
-).map((value) => ({ value, label: oversightLabel(value) }));
 
 function findModelEfforts(
   models:
@@ -115,7 +109,7 @@ export function BotModelSettings({
 
   const mutation = useMutation({
     mutationFn: (
-      patch: Pick<AgentInput, "profileId" | "model" | "effort" | "oversight">,
+      patch: Pick<AgentInput, "profileId" | "model" | "effort">,
     ) =>
       agentsApi.create({
         name: bot.id,
@@ -175,9 +169,6 @@ export function BotModelSettings({
   };
 
   const currentEffort = bot.effort || "default";
-  const currentOversight =
-    oversightOptions.find(({ value }) => value === bot.oversight)?.value ??
-    (bot.id === "main" ? "hand_over" : "review");
 
   return (
     <>
@@ -214,6 +205,7 @@ export function BotModelSettings({
         >
           <SelectTrigger
             size="sm"
+            variant="ghost"
             aria-label={`Reasoning effort for ${bot.name}`}
             className="max-w-44 min-w-0"
           >
@@ -226,30 +218,6 @@ export function BotModelSettings({
                   {effortUnsupported && value === "default"
                     ? "Not supported"
                     : EFFORT_LABELS[value]}
-                </SelectItem>
-              ))}
-            </SelectGroup>
-          </SelectContent>
-        </Select>
-      </div>
-      <div className="flex min-h-9 items-center justify-between gap-2 pr-1 pl-2 text-base">
-        <span>Oversight</span>
-        <Select
-          items={oversightOptions}
-          value={currentOversight}
-          disabled={locked}
-          onValueChange={(value) => {
-            if (value) mutation.mutate({ oversight: value });
-          }}
-        >
-          <SelectTrigger size="sm" aria-label={`Oversight for ${bot.name}`}>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent side="left" align="start">
-            <SelectGroup>
-              {oversightOptions.map(({ value, label }) => (
-                <SelectItem key={value} value={value}>
-                  {label}
                 </SelectItem>
               ))}
             </SelectGroup>

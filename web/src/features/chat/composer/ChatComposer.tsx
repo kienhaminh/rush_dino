@@ -98,7 +98,6 @@ export function ChatComposer({
   onReconnect,
   awaitingMessage,
   unresolvedSend = false,
-  runError,
   onSend,
 }: {
   ref?: Ref<ChatComposerHandle>;
@@ -109,7 +108,6 @@ export function ChatComposer({
   onReconnect: () => void;
   awaitingMessage: boolean;
   unresolvedSend?: boolean;
-  runError: Error | null;
   /** Called as a message goes out, before the server answers. */
   onSend: (
     body: OutgoingMessage["body"],
@@ -312,7 +310,7 @@ export function ChatComposer({
   const showDictationError =
     !dictationErrorDismissed && Boolean(dictationError || dictation.error);
   const hasFooterExtras = Boolean(
-    runError || showDictationError || selectedSkills.length > 0 || dictating,
+    showDictationError || selectedSkills.length > 0 || dictating,
   );
   return (
     <div className="chat-composer mx-auto flex w-full shrink-0 flex-col">
@@ -464,17 +462,6 @@ export function ChatComposer({
         tools={
           hasFooterExtras ? (
             <>
-              {runError && (
-                <div className="order-first flex min-w-0 basis-full items-start gap-2 text-xs whitespace-normal text-destructive">
-                  <CircleAlert
-                    className="mt-1 size-3 shrink-0"
-                    aria-hidden="true"
-                  />
-                  <p role="alert" className="min-w-0 flex-1 py-1">
-                    {messageOf(runError)}
-                  </p>
-                </div>
-              )}
               {showDictationError && (
                 <div className="order-first flex min-w-0 basis-full items-start gap-2 text-xs whitespace-normal text-muted-foreground">
                   <CircleAlert

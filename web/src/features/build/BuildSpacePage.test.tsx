@@ -178,14 +178,16 @@ test("BuildSpacePage enables Build Space and starts a session in the new project
     expect(
       host.querySelector('button[aria-label="New thread"]'),
     ).not.toBeNull();
-    expect(host.textContent).toContain("Start a Build Session");
-
-    const newProject = host.querySelector<HTMLButtonElement>(
-      'button[aria-label="New project"]',
-    )!;
-    expect(newProject).not.toBeNull();
-    expect(newProject.textContent?.trim()).toBe("");
-    await act(async () => newProject.click());
+    // The sidebar keeps one +; with no project the center is the new session screen.
+    expect(host.querySelector('button[aria-label="New project"]')).toBeNull();
+    const picker = host.querySelector('section[aria-label="New session"]')!;
+    expect(picker).not.toBeNull();
+    expect(picker.textContent).toContain("No projects yet");
+    const chooseFolder = Array.from(
+      picker.querySelectorAll<HTMLButtonElement>("button"),
+    ).find((btn) => btn.textContent?.includes("Choose a folder to work in"))!;
+    expect(chooseFolder).toBeDefined();
+    await act(async () => chooseFolder.click());
     await flushUi();
     const dialog = document.querySelector('[role="dialog"]')!;
     expect(dialog).toBeDefined();
@@ -995,8 +997,26 @@ test("BuildSpacePage starts the next prompt in a selected project that has no se
     await act(async () => two!.click());
     await flushUi();
 
-    // The old project's session is not shown, so the prompt cannot land in it.
+    // Clicking a project folder only expands it without leaving the active session.
+    expect(two?.getAttribute("aria-expanded")).toBe("true");
+    expect(host.querySelector("h1")?.textContent).toBe("Old work");
+
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>('button[aria-label="New thread"]')!
+        .click(),
+    );
+    await flushUi();
+
+    // Now the old project's session is not shown, and picking Two targets repo-2.
     expect(host.querySelector("h1")?.textContent).toBe("Build Workspace");
+    const twoChoice = Array.from(
+      host.querySelectorAll<HTMLButtonElement>(
+        'ul[aria-label="Recent projects"] button',
+      ),
+    ).find((btn) => btn.textContent?.includes("Two"));
+    await act(async () => twoChoice!.click());
+    await flushUi();
     const textarea = host.querySelector<HTMLTextAreaElement>(
       'textarea[aria-label="Build prompt"]',
     )!;
@@ -1136,8 +1156,26 @@ test("BuildSpacePage asks for a review of a project a removed session could writ
     await act(async () => two!.click());
     await flushUi();
 
-    // The old project's session is not shown, so the prompt cannot land in it.
+    // Clicking a project folder only expands it without leaving the active session.
+    expect(two?.getAttribute("aria-expanded")).toBe("true");
+    expect(host.querySelector("h1")?.textContent).toBe("Old work");
+
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>('button[aria-label="New thread"]')!
+        .click(),
+    );
+    await flushUi();
+
+    // Now the old project's session is not shown, and picking Two targets repo-2.
     expect(host.querySelector("h1")?.textContent).toBe("Build Workspace");
+    const twoChoice = Array.from(
+      host.querySelectorAll<HTMLButtonElement>(
+        'ul[aria-label="Recent projects"] button',
+      ),
+    ).find((btn) => btn.textContent?.includes("Two"));
+    await act(async () => twoChoice!.click());
+    await flushUi();
     const textarea = host.querySelector<HTMLTextAreaElement>(
       'textarea[aria-label="Build prompt"]',
     )!;
@@ -1312,6 +1350,18 @@ test("BuildSpacePage sidebar: tree, pins, search and a new thread in the open pr
     expect(folder("No project")?.getAttribute("aria-expanded")).toBe("false");
     expect(treeText()).toContain("Old work");
     expect(treeText()).not.toContain("Docs pass");
+
+    // Clicking a collapsed project expands it in place without changing the open session or URL.
+    await act(async () => folder("Two")!.click());
+    expect(folder("Two")?.getAttribute("aria-expanded")).toBe("true");
+    expect(folder("One")?.getAttribute("aria-expanded")).toBe("true");
+    expect(treeText()).toContain("Docs pass");
+    expect(host.querySelector('[data-testid="location"]')?.textContent).toBe(
+      "/spaces/build/sess-1",
+    );
+    await act(async () => folder("Two")!.click());
+    expect(folder("Two")?.getAttribute("aria-expanded")).toBe("false");
+    expect(treeText()).not.toContain("Docs pass");
     expect(
       host.querySelector('section[aria-label="Pinned"]')?.textContent,
     ).toContain("One");
@@ -1346,7 +1396,13 @@ test("BuildSpacePage sidebar: tree, pins, search and a new thread in the open pr
     expect(pin?.url).toBe("/api/spaces/build/sessions/sess-1/pin");
     expect(JSON.parse(pin?.body ?? "{}")).toEqual({ pinned: true });
 
-    // New thread stays empty in the open project, not on its first session.
+    // The sidebar has one +: New thread, which opens the new session screen.
+    const pluses = Array.from(
+      host.querySelectorAll('nav[aria-label="Threads"] button'),
+    ).filter((btn) => btn.querySelector("svg.lucide-plus"));
+    expect(pluses.map((btn) => btn.getAttribute("aria-label"))).toEqual([
+      "New thread",
+    ]);
     const newThread = host.querySelector<HTMLButtonElement>(
       'button[aria-label="New thread"]',
     )!;
@@ -1357,6 +1413,26 @@ test("BuildSpacePage sidebar: tree, pins, search and a new thread in the open pr
     );
     expect(host.querySelector("h1")?.textContent).toBe("Build Workspace");
     expect(folder("One")?.getAttribute("aria-expanded")).toBe("true");
+    const picker = host.querySelector('section[aria-label="New session"]')!;
+    const rows = () =>
+      Array.from(
+        picker.querySelectorAll<HTMLButtonElement>(
+          'ul[aria-label="Recent projects"] button',
+        ),
+      );
+    // Most recently updated first; the open project is the picked one.
+    expect(rows().map((row) => row.textContent)).toEqual(["One", "Two"]);
+    expect(rows()[0].getAttribute("aria-pressed")).toBe("true");
+    // Picking a project keeps the new session screen instead of opening its sessions.
+    await act(async () => rows()[1].click());
+    await flushUi();
+    expect(host.querySelector('[data-testid="location"]')?.textContent).toBe(
+      "/spaces/build",
+    );
+    expect(rows()[1].getAttribute("aria-pressed")).toBe("true");
+    expect(
+      host.querySelector('button[aria-label="Project: Two"]'),
+    ).not.toBeNull();
     const textarea = host.querySelector<HTMLTextAreaElement>(
       'textarea[aria-label="Build prompt"]',
     )!;
@@ -1372,7 +1448,7 @@ test("BuildSpacePage sidebar: tree, pins, search and a new thread in the open pr
         call.url === "/api/spaces/build/sessions" && call.method === "POST",
     );
     expect(JSON.parse(created?.body ?? "{}")).toMatchObject({
-      repoId: "repo-1",
+      repoId: "repo-2",
       initialMessage: "Add a changelog",
     });
   } finally {

@@ -41,6 +41,7 @@ export function useBuildWorkspace({
     null,
   );
   const [composerText, setComposerText] = useState("");
+  const [projectFormOpen, setProjectFormOpen] = useState(false);
 
   const reposQuery = useQuery({
     queryKey: buildKeys.repos(),
@@ -143,6 +144,7 @@ export function useBuildWorkspace({
   const addRepoMutation = useMutation({
     mutationFn: (input: CreateBuildRepoInput) => buildApi.createRepo(input),
     onSuccess: async (created) => {
+      setProjectFormOpen(false);
       setBlankThread({ projectId: created.id });
       onClearSession();
       await client.invalidateQueries({ queryKey: buildKeys.repos() });
@@ -286,21 +288,15 @@ export function useBuildWorkspace({
   const sending =
     sendMessageMutation.isPending || createSessionMutation.isPending;
 
-  const handleSelectProject = (projectId: string) => {
+  const handleNewThread = (projectId?: string) => {
     setSessionsOpen(false);
-    const first = allSessions.find((item) => item.repoId === projectId);
-    if (first) {
-      onSelectSession(first.id);
-    } else {
-      setBlankThread({ projectId });
-      onClearSession();
-    }
+    setBlankThread({ projectId: projectId ?? activeProject?.id });
+    onClearSession();
   };
 
-  const handleNewThread = () => {
-    setSessionsOpen(false);
-    setBlankThread({ projectId: activeProject?.id });
-    onClearSession();
+  // The new session screen picks a project without opening any of its sessions.
+  const handlePickProject = (projectId: string) => {
+    setBlankThread({ projectId });
   };
 
   const handleSend = () => {
@@ -399,8 +395,10 @@ export function useBuildWorkspace({
     reviewProject,
     reviewMutation,
     combinedError,
-    handleSelectProject,
     handleNewThread,
+    handlePickProject,
+    projectFormOpen,
+    setProjectFormOpen,
     handleSend,
     handleComposerKeyDown,
   };

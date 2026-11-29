@@ -66,13 +66,20 @@ function TabsList({
   );
 }
 
-function TabsTrigger({ className, ...props }: TabsPrimitive.Tab.Props) {
+/** `iconOnly` makes a square 32px tab for a lone icon; give it an aria-label. */
+function TabsTrigger({
+  className,
+  iconOnly = false,
+  ...props
+}: TabsPrimitive.Tab.Props & { iconOnly?: boolean }) {
   return (
     <TabsPrimitive.Tab
       data-slot="tabs-trigger"
       className={cn(
-        "relative inline-flex h-full flex-1 items-center justify-center gap-2 rounded-full px-3.5 text-base [line-height:normal] font-medium whitespace-nowrap text-muted-foreground transition-[color,background-color] duration-(--motion-press) ease-out outline-none group-data-vertical/tabs:h-[32px] group-data-vertical/tabs:w-full group-data-vertical/tabs:justify-start hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring focus-visible:outline-solid disabled:pointer-events-none disabled:opacity-45 has-data-[icon=inline-end]:pr-3 has-data-[icon=inline-start]:pl-3 aria-disabled:pointer-events-none aria-disabled:opacity-45 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-[16px]",
+        "relative inline-flex h-full flex-1 items-center justify-center gap-2 rounded-full px-3.5 text-base [line-height:normal] font-medium whitespace-nowrap text-muted-foreground transition-[color,background-color] duration-(--motion-press) ease-out outline-none group-data-vertical/tabs:h-[32px] group-data-vertical/tabs:flex-none group-data-vertical/tabs:w-full group-data-vertical/tabs:justify-start hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring focus-visible:outline-solid disabled:pointer-events-none disabled:opacity-45 has-data-[icon=inline-end]:pr-3 has-data-[icon=inline-start]:pl-3 aria-disabled:pointer-events-none aria-disabled:opacity-45 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-[16px]",
         "data-active:bg-sidebar-accent data-active:text-foreground",
+        iconOnly &&
+          "size-[32px] px-0 group-data-vertical/tabs:w-[32px] group-data-vertical/tabs:justify-center",
         "group-data-[variant=line]/tabs-list:rounded-none group-data-[variant=line]/tabs-list:bg-transparent group-data-[variant=line]/tabs-list:data-active:bg-transparent",
         "after:absolute after:rounded-sm after:bg-foreground after:opacity-0 after:transition-opacity after:duration-(--motion-press) group-data-horizontal/tabs:after:inset-x-3.5 group-data-horizontal/tabs:after:bottom-0 group-data-horizontal/tabs:after:h-0.5 group-data-vertical/tabs:after:inset-y-1.5 group-data-vertical/tabs:after:right-0 group-data-vertical/tabs:after:w-0.5 group-data-[variant=line]/tabs-list:data-active:after:opacity-100",
         className,

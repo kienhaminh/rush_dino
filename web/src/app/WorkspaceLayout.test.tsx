@@ -105,6 +105,7 @@ test("the shell renders installed spaces in the rail, HomeBotsSidebar on /chat, 
           expect(
             dino?.getAttribute("href"),
           ).toBe("/chat");
+          expect(dino?.textContent?.trim()).toBe("Dino");
           expect(dino?.querySelector('[data-status="waiting"]')).not.toBeNull();
           expect(
             host.querySelector('[aria-label="Peer bots"]')?.textContent,

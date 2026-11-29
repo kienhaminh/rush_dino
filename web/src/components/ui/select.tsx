@@ -58,8 +58,8 @@ function SelectTrigger({
             )
           : variant === "ghost"
             ? cn(
-                buttonVariants({ variant: "ghost", size: "default" }),
-                "flex items-center gap-2 text-sm shadow-none",
+                buttonVariants({ variant: "ghost", size }),
+                "w-fit justify-between shadow-none data-popup-open:bg-muted data-popup-open:text-foreground *:data-[slot=select-value]:line-clamp-1 *:data-[slot=select-value]:flex *:data-[slot=select-value]:items-center *:data-[slot=select-value]:gap-1.5",
               )
             : "flex w-fit items-center justify-between gap-1.5 rounded-lg border border-hair-strong bg-background pr-2 pl-2.5 text-sm font-medium whitespace-nowrap text-foreground transition-[border-color,box-shadow] outline-none select-none hover:border-input focus-visible:border-signal focus-visible:ring-3 focus-visible:ring-signal/25 data-popup-open:border-signal data-popup-open:ring-3 data-popup-open:ring-signal/25 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/18 data-placeholder:text-subtle-foreground data-[size=default]:h-7 data-[size=sm]:h-6 data-[size=sm]:rounded-md data-[size=sm]:pr-1.5 data-[size=sm]:pl-2 data-[size=sm]:text-xs max-[640px]:data-[size=sm]:min-h-[32px] *:data-[slot=select-value]:line-clamp-1 *:data-[slot=select-value]:flex *:data-[slot=select-value]:items-center *:data-[slot=select-value]:gap-1.5 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-[16px]",
         variant === "secondary" && "shadow-none hover:bg-sidebar-accent",

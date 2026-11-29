@@ -21,8 +21,6 @@ export type AgentMood =
   | "waiting_approval"
   | "blocked";
 
-export type OversightLevel = "hand_over" | "review" | "approve";
-
 export type Agent = {
   id: string;
   name: string;
@@ -39,10 +37,7 @@ export type Agent = {
   dataCapable?: boolean;
   claimTags?: string | null;
   temperament?: string | null;
-  owns?: string | null;
-  antiJobs?: string | null;
-  oversight?: OversightLevel | string | null;
-  proofRequirements?: string | null;
+  oversight?: string | null;
   profileId?: string | null;
   model?: string | null;
   resolvedModel?: string;
@@ -66,19 +61,6 @@ export function agentRoleTags(agent: Agent) {
   return tags ?? [];
 }
 
-const OVERSIGHT_LABELS: Record<OversightLevel, string> = {
-  hand_over: "Hand over",
-  review: "Review",
-  approve: "Approve",
-};
-
-export function oversightLabel(
-  oversight: OversightLevel | string | null | undefined,
-): string {
-  if (!oversight) return "Review";
-  return OVERSIGHT_LABELS[oversight as OversightLevel] ?? oversight;
-}
-
 export type AgentInput = {
   name: string;
   displayName?: string;
@@ -93,10 +75,6 @@ export type AgentInput = {
   modelTier?: string;
   effort?: string;
   temperament?: string;
-  owns?: string;
-  antiJobs?: string;
-  oversight?: OversightLevel;
-  proofRequirements?: string;
   create: boolean;
 };
 

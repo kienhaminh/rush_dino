@@ -14,6 +14,8 @@ import { PanelSection } from "../inspector/PanelSection";
 import { workItems } from "./workItems";
 
 const pageSize = 5;
+const workRowClass =
+  "flex w-full min-w-0 cursor-pointer items-center gap-2.5 px-3 py-2.5 text-left text-sm font-normal leading-5 text-foreground no-underline transition-colors duration-150 ease-out hover:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring";
 
 function WorkRowContent({
   title,
@@ -51,7 +53,10 @@ function WorkRowContent({
           {status && <span className="sr-only">, {status}</span>}
         </span>
       </span>
-      <ChevronRight aria-hidden="true" />
+      <ChevronRight
+        className="size-4 flex-none text-icon"
+        aria-hidden="true"
+      />
     </>
   );
 }
@@ -90,15 +95,15 @@ export function BotPanelWork({
 
   return (
     <PanelSection title="Work">
-      <div className="flex flex-col rounded-xl border border-border bg-card p-1">
+      <div className="flex flex-col overflow-hidden rounded-xl border border-border bg-card">
         {items.length > 0 && (
-          <ul>
+          <ul className="divide-y divide-border/50">
             {items.slice(0, visibleCount).map((item) => (
               <li key={`${item.kind}-${item.id}`}>
                 {item.kind === "attention" ? (
                   <button
                     type="button"
-                    className="panel-row"
+                    className={workRowClass}
                     aria-haspopup="dialog"
                     onClick={() => setAttentionOpen(true)}
                   >
@@ -109,7 +114,7 @@ export function BotPanelWork({
                     />
                   </button>
                 ) : (
-                  <Link to="/board" className="panel-row">
+                  <Link to="/board" className={workRowClass}>
                     <WorkRowContent
                       title={item.title}
                       meta={
@@ -131,10 +136,12 @@ export function BotPanelWork({
           </ul>
         )}
         {error ? (
-          <ErrorNotice error={error} />
+          <div className="px-3 py-2.5">
+            <ErrorNotice error={error} />
+          </div>
         ) : (
           items.length === 0 && (
-            <p className="p-2 text-sm text-muted-foreground">
+            <p className="px-3 py-2.5 text-sm text-muted-foreground">
               {pending ? "Loading work…" : "No work to show."}
             </p>
           )
@@ -142,7 +149,7 @@ export function BotPanelWork({
         {items.length > visibleCount && (
           <button
             type="button"
-            className="h-8 cursor-pointer rounded-lg text-sm font-normal text-muted-foreground hover:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+            className="w-full cursor-pointer border-t border-border/50 px-3 py-2 text-center text-sm font-normal text-muted-foreground transition-colors duration-150 ease-out hover:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
             onClick={() => setVisibleCount((count) => count + pageSize)}
           >
             Show more

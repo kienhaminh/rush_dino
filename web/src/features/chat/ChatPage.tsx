@@ -32,7 +32,7 @@ import {
   groupAgentNotesByMessageIndex,
   type AgentNoteGroup,
 } from "./turns/agentMessageNotes";
-import { ActiveTurn, AgentTurn, FailureBubble, UserTurn } from "./turns/TurnView";
+import { ActiveTurn, AgentTurn, UserTurn } from "./turns/TurnView";
 import { turnLayout } from "./turns/turnLayout";
 import { timeLabel } from "./turns/timeLabels";
 import { isOutgoingRecorded, type OutgoingMessage } from "./state/outgoingMessage";
@@ -181,15 +181,6 @@ export function ChatPage() {
     (text: string) => composerRef.current?.pickDraft(text),
     [],
   );
-  const handleSendAgain = () => {
-    const last = [...messages].reverse().find((m) => m.role === "user");
-    if (last) {
-      composerRef.current?.send(
-        last.content,
-        latest?.selectedSkills?.map((skill) => skill.name) ?? [],
-      );
-    }
-  };
   const browserOffline = !chat.online && !isLoopbackHost();
   const conversationOffline = useSustainedOffline({
     isError: conversation.isError,
@@ -380,19 +371,6 @@ export function ChatPage() {
                                 <ActiveTurn traceId={activeRun.traceId} />
                               </MessageScrollerItem>
                             )}
-                            {!activeRun &&
-                              latest?.state === "failed" &&
-                              !(outgoing && runFailed) && (
-                                <MessageScrollerItem
-                                  messageId="failure"
-                                  className="mt-1"
-                                >
-                                  <FailureBubble
-                                    error={latest.error ?? undefined}
-                                    onSendAgain={handleSendAgain}
-                                  />
-                                </MessageScrollerItem>
-                              )}
                             {data.pendingInputRequests.map((r) => (
                               <MessageScrollerItem
                                 key={r.requestId}
@@ -426,14 +404,6 @@ export function ChatPage() {
                     void chat.profiles.refetch();
                     void chat.config.refetch();
                   }}
-                  runError={
-                    latest?.state === "failed" &&
-                    latest.error &&
-                    !messages.length &&
-                    !outgoing
-                      ? new Error(latest.error)
-                      : null
-                  }
                   onSend={onSend}
                 />
               </>
@@ -512,9 +482,7 @@ function MessageList({
           <MessageScrollerItem key={group.id} messageId={group.id}>
             <AgentMessageNote
               targetAgentIds={group.targetAgentIds}
-              items={group.items}
               agents={agents}
-              createdAt={group.createdAt}
             />
           </MessageScrollerItem>
         ))}

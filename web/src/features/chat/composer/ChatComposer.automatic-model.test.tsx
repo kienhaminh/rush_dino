@@ -120,7 +120,7 @@ test("chat sends without an inline model picker and leaves model routing to the 
   }
 });
 
-test("BotModelSettings persists model, profileId, effort and oversight updates via /api/agents", async () => {
+test("BotModelSettings persists model, profileId, and effort updates without Oversight", async () => {
   const saves: Record<string, unknown>[] = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
@@ -240,16 +240,9 @@ test("BotModelSettings persists model, profileId, effort and oversight updates v
       create: false,
     });
 
-    const oversightTrigger = host.querySelector<HTMLButtonElement>(
-      '[aria-label="Oversight for Tech Researcher"]',
-    )!;
-    await act(async () => oversightTrigger.click());
-    const approveOption = () => [...document.querySelectorAll<HTMLElement>('[role="option"]')]
-      .find((el) => el.textContent === "Approve");
-    await waitFor(() => Boolean(approveOption()));
-    await act(async () => approveOption()!.click());
-    await waitFor(() => saves.length === 3);
-    expect(saves[2]).toEqual({ name: "tech-researcher", oversight: "approve", create: false });
+    expect(
+      host.querySelector('[aria-label="Oversight for Tech Researcher"]'),
+    ).toBeNull();
   } finally {
     await act(async () => root.unmount());
     client.clear();

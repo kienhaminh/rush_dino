@@ -194,15 +194,9 @@ test("narrow direct chat opens bot details and routines, then assigns work", asy
     await act(async () => pill.click());
     const sheet = document.querySelector('[role="dialog"]#chat-runtime-status')!;
     expect(sheet.textContent).toContain("Space: coding");
-
-    await act(async () => button(sheet, "Edit contract").click());
-    const contract = document.querySelector('[role="dialog"]:not(#chat-runtime-status)')!;
-    expect(contract.textContent).toContain("Always cite exact file paths.");
-    expect(contract.textContent).toContain("Architecture specs and root-cause traces");
-    expect(contract.textContent).toContain("Never edits files directly");
-    expect(contract.textContent).toContain("Exact file paths and line citations");
-    expect(button(contract, "Delete bot")).toBeUndefined();
-    await act(async () => contract.querySelector<HTMLButtonElement>('[aria-label="Close dialog"]')!.click());
+    expect(sheet.textContent).toContain("Managed by the coding Space.");
+    expect(button(sheet, "Edit bot")).toBeUndefined();
+    expect(button(sheet, "Edit contract")).toBeUndefined();
 
     await act(async () => button(sheet, "Create a routine").click());
     const routines = () => document.querySelector('[role="dialog"]:not(#chat-runtime-status)');
@@ -388,8 +382,7 @@ test("Dino Work starts with Attention and the bot pill reopens a closed panel", 
   }
 });
 
-test("peer bot contract opens its editor and requires confirmation before deleting", async () => {
-  const requests: { method: string; path: string; body?: Record<string, unknown> }[] = [];
+test("peer bot setup shows Model and Effort controls without Edit bot or Edit contract", async () => {
   const agents = [
     {
       id: "researcher",
@@ -399,35 +392,14 @@ test("peer bot contract opens its editor and requires confirmation before deleti
       emoji: "🔍",
       workspace: "/tmp/researcher.md",
       rules: "Verify before answering.",
-      owns: "Fact verification",
-      antiJobs: "Never edit files",
-      oversight: "review",
       mood: "idle",
     },
   ];
 
-  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
     const path = String(input);
-    const method = init?.method ?? "GET";
-    if (path === "/api/agents" && method === "GET") {
+    if (path === "/api/agents") {
       return Response.json({ items: agents });
-    }
-    if (path === "/api/agents" && method === "POST") {
-      const body = init?.body ? JSON.parse(String(init.body)) : {};
-      requests.push({ method, path, body });
-      agents[0] = {
-        ...agents[0],
-        description: String(body.description ?? agents[0].description),
-      };
-      return Response.json(agents[0]);
-    }
-    if (path === "/api/agents/researcher" && method === "DELETE") {
-      requests.push({ method, path });
-      agents.length = 0;
-      return Response.json({ deleted: true, id: "researcher" });
-    }
-    if (path === "/api/agents/researcher/memory") {
-      return Response.json({ agentId: "researcher", content: "Check the original source first.", versions: [{ version: 1, text: "Check the original source first.", source: "operator", createdAt: "2026-11-28T00:00:00Z" }] });
     }
     if (path.startsWith("/api/team-activity")) {
       return Response.json({ items: [], nextCursor: null });
@@ -475,42 +447,103 @@ test("peer bot contract opens its editor and requires confirmation before deleti
         </QueryClientProvider>,
       ),
     );
-    await waitFor(() => Boolean(button(host, "Edit contract") && !button(host, "Edit contract").disabled));
-
-    await act(async () => button(host, "Edit contract").click());
-    await waitFor(() => document.querySelector<HTMLTextAreaElement>('[aria-label="Researcher scoped memory"]')?.value === "Check the original source first.");
-    await act(async () => button(document, "Edit bot").click());
     await waitFor(() =>
-      Boolean(document.querySelector('[role="dialog"] input[name="description"]')),
+      Boolean(host.querySelector('section[aria-label="Setup"]')?.textContent?.includes("Model")),
     );
-    const descInput = document.querySelector<HTMLInputElement>(
-      '[role="dialog"] input[name="description"]',
-    )!;
-    const setter = Object.getOwnPropertyDescriptor(
-      HTMLInputElement.prototype,
-      "value",
-    )!.set!;
-    await act(async () => {
-      setter.call(descInput, "Updated researcher role.");
-      descInput.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    const saveBtn = [...document.querySelectorAll('[role="dialog"] button')].find(
-      (btn) => btn.textContent?.trim() === "Save changes",
-    )!;
-    await act(async () => saveBtn.click());
-    await waitFor(() =>
-      requests.some((req) => req.method === "POST" && req.path === "/api/agents"),
-    );
+    const setup = host.querySelector('section[aria-label="Setup"]')!;
+    expect(setup.textContent).toContain("Model");
+    expect(setup.textContent).toContain("Effort");
+    expect(button(host, "Edit bot")).toBeUndefined();
+    expect(button(host, "Edit contract")).toBeUndefined();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    client.clear();
+  }
+});
 
-    await waitFor(() => !document.querySelector('[role="dialog"] input[name="description"]'));
-    await act(async () => button(document, "Delete bot").click());
-    expect(requests.some((req) => req.method === "DELETE")).toBe(false);
-    await act(async () => button(document, "Confirm delete").click());
-    await waitFor(() =>
-      requests.some(
-        (req) => req.method === "DELETE" && req.path === "/api/agents/researcher",
+test("bot direct chat hides command/failure banners and uses compact typing dots while working", async () => {
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const path = String(input);
+    if (path === "/api/agents") {
+      return Response.json({
+        items: [
+          {
+            id: "coding-builder",
+            name: "Builder",
+            description: "Implements changes.",
+            emoji: "🛠️",
+            workspace: "/tmp/coding-builder.md",
+            mood: "focused",
+            activeTask: "Rust lane blocked. STATUS: ERROR: Codex exited 1",
+          },
+        ],
+      });
+    }
+    if (path.startsWith("/api/team-activity")) {
+      return Response.json({
+        items: [
+          {
+            id: "m-fail",
+            from_agent: "operator",
+            to_agent: "coding-builder",
+            content: "Implement the parser change",
+            state: "failed",
+            created_at: "2026-11-28T11:02:00Z",
+            failure_reason: "scripts/delegate.py exited 1 with STATUS: ERROR",
+          },
+        ],
+        nextCursor: null,
+      });
+    }
+    if (path === "/api/profiles") return Response.json([{ id: "p1", name: "Default" }]);
+    if (path === "/api/config") return Response.json({ agent: {} });
+    if (path === "/api/mcp/status") return Response.json([]);
+    if (path.startsWith("/api/runs") || path.startsWith("/api/background-runs")) {
+      return Response.json({ items: [] });
+    }
+    if (path.startsWith("/api/conversations/desktop/updates")) {
+      return Response.json({
+        kind: "snapshot",
+        cursor: "c1",
+        olderCursor: null,
+        messages: [],
+        state: {
+          pendingInputRequests: [],
+          latestMetrics: null,
+          activeRun: null,
+        },
+      });
+    }
+    return Response.json({});
+  }) as typeof fetch;
+
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: 0 } },
+  });
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={client}>
+          <MemoryRouter initialEntries={["/chat/coding-builder"]}>
+            <Routes>
+              <Route path="/chat/:agentId" element={<ChatPage />} />
+            </Routes>
+          </MemoryRouter>
+        </QueryClientProvider>,
       ),
     );
+    await waitFor(() =>
+      Boolean(host.textContent?.includes("Implement the parser change")),
+    );
+    expect(host.textContent).not.toContain("STATUS: ERROR");
+    expect(host.textContent).not.toContain("scripts/delegate.py");
+    expect(host.textContent).not.toContain("Failed:");
+    expect(
+      host.querySelector('[role="status"][aria-label="Builder is working"]'),
+    ).not.toBeNull();
   } finally {
     await act(async () => root.unmount());
     host.remove();

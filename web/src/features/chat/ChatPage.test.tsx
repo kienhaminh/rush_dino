@@ -921,3 +921,72 @@ test("background config and profiles refresh failures keep chat online when cach
     host.remove();
   }
 });
+
+test("failed main run does not render Reply stopped or composer error alert", async () => {
+  sessionStorage.clear();
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const path = String(input).replace(/\?cursor=.*$/, "");
+    if (path === "/api/conversations/desktop/updates") {
+      return jsonResponse(path, {
+        messages: [
+          {
+            id: "u1",
+            role: "user",
+            content: "Run the check",
+            created_at: "2026-11-28T11:00:00Z",
+          },
+        ],
+        pendingInputRequests: [],
+        latestMetrics: null,
+        activeRun: null,
+      });
+    }
+    if (path.startsWith("/api/runs")) {
+      return jsonResponse(path, {
+        items: [
+          {
+            id: "run-failed-1",
+            state: "failed",
+            traceId: "tr-1",
+            title: "Run the check",
+            model: "gpt-6.2-sol",
+            error: "Command exited with code 1",
+          },
+        ],
+      });
+    }
+    const body =
+      path === "/api/profiles"
+        ? [{ id: "p1", name: "Primary", model: "gpt-6.2-sol" }]
+        : path === "/api/config"
+          ? { agent: {} }
+          : path === "/api/mcp/status"
+            ? []
+            : { items: [] };
+    return jsonResponse(path, body);
+  }) as typeof fetch;
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        <MemoryRouter>
+          <QueryClientProvider client={client}>
+            <ChatPage />
+          </QueryClientProvider>
+        </MemoryRouter>,
+      ),
+    );
+    await waitFor(() => Boolean(host.textContent?.includes("Run the check")));
+    expect(host.textContent).not.toContain("Reply stopped");
+    expect(host.textContent).not.toContain("Command exited with code 1");
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    client.clear();
+    host.remove();
+  }
+});

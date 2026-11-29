@@ -40,17 +40,10 @@ export function agentName(
   return agents.get(id)?.name ?? id;
 }
 
-/** Assignee choices: Unassigned, Dino, then every peer bot. */
-export function assigneeOptions(agents: readonly Agent[], current?: string) {
-  const options = [
-    { value: "", label: "Unassigned" },
-    { value: "main", label: "Dino" },
-    ...agents
-      .filter((agent) => agent.id !== "main")
-      .map((agent) => ({ value: agent.id, label: agent.name })),
-  ];
-  if (current && !options.some((opt) => opt.value === current)) {
-    options.push({ value: current, label: current });
-  }
-  return options;
+const internalLabelPattern =
+  /^(build|research|office|design|mission|session|space|run|loop):/i;
+
+/** Filters out internal system linkage labels (e.g. `build:<session_id>`) from UI display. */
+export function visibleTaskLabels(labels: readonly string[]): string[] {
+  return labels.filter((label) => !internalLabelPattern.test(label.trim()));
 }

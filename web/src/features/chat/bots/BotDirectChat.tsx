@@ -40,7 +40,7 @@ import type { InputRequest } from "../api";
 import { MarkdownContent } from "@/components/conversation/MarkdownContent";
 import { QuestionForm } from "@/components/conversation/QuestionForm";
 import { ConversationTitle } from "../turns/ConversationTitle";
-import { MessageActionMenu } from "../turns/TurnView";
+import { ActiveTurn, MessageActionMenu } from "../turns/TurnView";
 import { timeLabel } from "../turns/timeLabels";
 import "../chat-layout.css";
 
@@ -276,7 +276,9 @@ export function BotDirectChat({
           pendingTitle={`Loading ${displayName}…`}
           errorTitle={`Unable to load ${displayName}`}
         >
-          {messages.length === 0 && pendingRequests.length === 0 ? (
+          {messages.length === 0 &&
+          pendingRequests.length === 0 &&
+          !isWorking ? (
             <Empty className="min-h-full" variant="plain" size="lg">
               <EmptyHeader>
                 <EmptyMedia>
@@ -294,9 +296,7 @@ export function BotDirectChat({
                   <h2>{displayName}</h2>
                 </EmptyTitle>
                 <EmptyDescription>
-                  {agent?.owns ||
-                    agent?.description ||
-                    "Ready for a direct task."}
+                  {agent?.description || "Ready for a direct task."}
                 </EmptyDescription>
               </EmptyHeader>
             </Empty>
@@ -374,7 +374,6 @@ export function BotDirectChat({
                             >
                               <AgentMessageNote
                                 targetAgentIds={[target]}
-                                items={[item]}
                                 agents={agentLookup}
                                 prefix={fromThisBot ? "Messaged" : "Message from"}
                               />
@@ -386,8 +385,7 @@ export function BotDirectChat({
                       if (isOperatorSide) {
                         const showStatus =
                           item.state === "pending" ||
-                          item.state === "processing" ||
-                          item.state === "failed";
+                          item.state === "processing";
                         return (
                           <Fragment key={item.id}>
                             {dayDivider}
@@ -417,9 +415,7 @@ export function BotDirectChat({
                                         : ""}
                                       {item.state === "pending"
                                         ? "Queued"
-                                        : item.state === "processing"
-                                          ? "Working"
-                                          : `Failed${item.failure_reason ? `: ${item.failure_reason}` : ""}`}
+                                        : "Working"}
                                     </MessageFooter>
                                   ) : null}
                                 </MessageContent>
@@ -458,6 +454,12 @@ export function BotDirectChat({
                       );
                     })}
 
+                    {isWorking && pendingRequests.length === 0 ? (
+                      <MessageScrollerItem messageId="working" className="mt-1">
+                        <ActiveTurn label={`${displayName} is working`} />
+                      </MessageScrollerItem>
+                    ) : null}
+
                     {pendingRequests.map((req) => (
                       <MessageScrollerItem
                         key={req.requestId}
@@ -480,17 +482,6 @@ export function BotDirectChat({
       </div>
 
       <div className="chat-composer mx-auto flex w-full flex-col gap-2">
-        {isWorking ? (
-          <p role="status" className="px-1 text-sm text-muted-foreground">
-            {displayName}{" "}
-            {agent?.mood === "waiting_approval"
-              ? "is waiting for your approval"
-              : agent?.activeTask
-                ? `· ${agent.activeTask}`
-                : "is working…"}
-          </p>
-        ) : null}
-
         {noProviders ? (
           <p className="px-1 text-sm text-muted-foreground">
             Connect a provider in{" "}

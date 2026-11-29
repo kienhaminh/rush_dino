@@ -112,13 +112,18 @@ test("Communication holds Telegram, out of Suggested, and Connect opens the conn
 
     const section = (name: string) =>
       host.querySelector(`section[aria-label="${name}"]`)!;
-    await waitFor(() => Boolean(button(section("Communication"), "Connect")));
+    const telegramCard = (label: string) =>
+      section("Communication").querySelector<HTMLButtonElement>(
+        `button[aria-label="${label}"]`,
+      );
+    await waitFor(() => Boolean(telegramCard("Connect Telegram")));
+    expect(button(section("Communication"), "Connect")).toBeUndefined();
     expect(section("Suggested").textContent).not.toContain("Telegram");
     expect(section("Communication").textContent).toContain(
       "Chat with Dino outside the app",
     );
 
-    await act(async () => button(section("Communication"), "Connect")!.click());
+    await act(async () => telegramCard("Connect Telegram")!.click());
     const dialog = () => document.querySelector('[role="dialog"]')!;
     await waitFor(() =>
       Boolean(dialog()?.textContent?.includes("Telegram · Dino")),
@@ -154,7 +159,7 @@ test("Communication holds Telegram, out of Suggested, and Connect opens the conn
 
     // Disconnect returns to disconnected state.
     await act(async () => button(dialog(), "Disconnect")!.click());
-    await waitFor(() => Boolean(button(dialog(), "Connect")));
+    await waitFor(() => Boolean(telegramCard("Connect Telegram")));
     expect(requests[1]).toEqual({
       method: "DELETE",
       path: "/api/agents/main/telegram",

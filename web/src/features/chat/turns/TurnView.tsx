@@ -290,12 +290,18 @@ export function AgentTurn({
 }
 
 /** Run status is independent of the messages it has already delivered. */
-export function ActiveTurn({ traceId }: { traceId?: string | null }) {
+export function ActiveTurn({
+  traceId,
+  label = "RushDino is working",
+}: {
+  traceId?: string | null;
+  label?: string;
+}) {
   return (
     <Message>
       <MessageContent>
         <Bubble variant="muted">
-          <BubbleContent role="status" aria-label="RushDino is working">
+          <BubbleContent role="status" aria-label={label}>
             <span className="typing-dots" aria-hidden="true">
               <span />
               <span />
@@ -308,67 +314,6 @@ export function ActiveTurn({ traceId }: { traceId?: string | null }) {
             <MessageTraceButton traceId={traceId} />
           </MessageFooter>
         )}
-      </MessageContent>
-    </Message>
-  );
-}
-
-export function FailureBubble({
-  error,
-  onSendAgain,
-}: {
-  error?: string;
-  onSendAgain?: () => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const reason = error
-    ? shortRunError(error)
-    : "Nothing came back for this message.";
-  const details = !!error && reason !== error;
-  return (
-    <Message>
-      <MessageContent>
-        <div
-          role="alert"
-          className="flex max-w-full min-w-0 flex-col gap-1 text-sm"
-        >
-          <div className="flex min-w-0 items-center gap-2">
-            <AlertCircle
-              className="size-[13px] shrink-0 text-destructive"
-              aria-hidden="true"
-            />
-            <p className="min-w-0 flex-1 truncate" title={reason}>
-              <span className="font-medium">Reply stopped</span>
-              <span className="text-muted-foreground"> · {reason}</span>
-            </p>
-            {details && (
-              <Button
-                variant="ghost"
-                size="xs"
-                aria-expanded={open}
-                onClick={() => setOpen((value) => !value)}
-              >
-                {open ? "Hide" : "Details"}
-              </Button>
-            )}
-            {onSendAgain && (
-              <Button
-                variant="ghost"
-                size="xs"
-                onClick={onSendAgain}
-                title="Send again (adds a new turn)"
-              >
-                <RotateCw data-icon="inline-start" />
-                Send again
-              </Button>
-            )}
-          </div>
-          {open && (
-            <p className="max-h-40 overflow-auto font-mono text-xs break-all whitespace-pre-wrap text-muted-foreground">
-              {error}
-            </p>
-          )}
-        </div>
       </MessageContent>
     </Message>
   );

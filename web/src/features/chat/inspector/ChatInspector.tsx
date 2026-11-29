@@ -2,7 +2,6 @@ import { useState, type RefObject } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronRight, Clock } from "lucide-react";
 import { ErrorNotice } from "@/components/AsyncContent";
-import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/Modal";
 import { QuietIcon } from "@/components/QuietIcon";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -10,7 +9,6 @@ import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { AgentLoopsPanel } from "@/features/agents/AgentLoopsPanel";
 import { agentKeys, agentsApi, type Agent } from "@/features/agents/api";
 import { useDeveloperMode } from "@/lib/developerMode";
-import { BotContractDialog } from "../bots/BotContractDialog";
 import { BotModelSettings } from "../bots/BotModelSettings";
 import { BotPanelDeveloper } from "../bots/BotPanelDeveloper";
 import { BotPanelWork } from "../bots/BotPanelWork";
@@ -64,18 +62,21 @@ function BotPanelSuggested({
       }
     >
       {!hidden && (
-        <div className="flex flex-col rounded-xl border border-border bg-card p-1">
-          <button
-            type="button"
-            className="panel-action"
-            aria-haspopup="dialog"
-            onClick={() => setRoutinesOpen(true)}
-          >
-            <Clock aria-hidden="true" />
+        <button
+          type="button"
+          className="flex w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-xl border border-border bg-card px-3 py-2.5 text-left text-foreground transition-colors duration-150 ease-out hover:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+          aria-haspopup="dialog"
+          onClick={() => setRoutinesOpen(true)}
+        >
+          <Clock className="size-4 flex-none text-icon" aria-hidden="true" />
+          <span className="min-w-0 flex-1 truncate text-sm font-normal leading-5">
             Create a routine
-            <ChevronRight aria-hidden="true" />
-          </button>
-        </div>
+          </span>
+          <ChevronRight
+            className="size-4 flex-none text-icon"
+            aria-hidden="true"
+          />
+        </button>
       )}
       {routinesOpen && (
         <Modal
@@ -119,26 +120,24 @@ function BotPanelCommunication({
 
   return (
     <PanelSection title="Communication">
-      <div className="flex flex-col rounded-xl border border-border bg-card p-1">
-        <div className="panel-row cursor-default hover:bg-transparent">
-          <QuietIcon name="send" />
-          <span className="flex min-w-0 flex-1 flex-col">
-            <span className="truncate">Telegram</span>
-            <span className="truncate text-xs text-subtle-foreground">
-              {status}
-            </span>
+      <button
+        type="button"
+        className="flex w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-xl border border-border bg-card px-3 py-2.5 text-left text-foreground transition-colors duration-150 ease-out hover:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+        aria-haspopup="dialog"
+        aria-label={`${action} Telegram`}
+        onClick={() => setTelegramOpen(true)}
+      >
+        <QuietIcon name="send" className="size-4 flex-none text-icon" />
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="truncate text-sm font-normal leading-5">
+            Telegram
           </span>
-          <Button
-            variant="secondary"
-            size="xs"
-            aria-haspopup="dialog"
-            aria-label={`${action} Telegram`}
-            onClick={() => setTelegramOpen(true)}
-          >
-            {action}
-          </Button>
-        </div>
-      </div>
+          <span className="truncate text-xs text-subtle-foreground">
+            {status}
+          </span>
+        </span>
+        <ChevronRight className="size-4 flex-none text-icon" aria-hidden="true" />
+      </button>
       {telegramOpen && (
         <BotTelegramDialog
           agentId={agentId}
@@ -167,7 +166,6 @@ function BotPanel({
 }) {
   const isDino = agentId === "main";
   const developerMode = useDeveloperMode();
-  const [contractOpen, setContractOpen] = useState(false);
   const mainBot = useQuery({
     queryKey: agentKeys.main,
     queryFn: ({ signal }) => agentsApi.getMain(signal),
@@ -212,17 +210,11 @@ function BotPanel({
                     : "Loading bot setup…"}
                 </p>
               )}
-              <button
-                type="button"
-                className="panel-action"
-                aria-haspopup="dialog"
-                disabled={!agent?.id}
-                onClick={() => setContractOpen(true)}
-              >
-                <QuietIcon name="pen" />
-                Edit contract
-                <ChevronRight aria-hidden="true" />
-              </button>
+              {agent?.spaceOwner ? (
+                <p className="p-2 text-xs text-muted-foreground">
+                  Managed by the {agent.spaceOwner} Space.
+                </p>
+              ) : null}
             </div>
             <ErrorNotice error={mainBot.error} />
           </PanelSection>
@@ -231,12 +223,6 @@ function BotPanel({
           )}
         </div>
       </ScrollArea>
-      {contractOpen && agent && (
-        <BotContractDialog
-          agent={agent}
-          onClose={() => setContractOpen(false)}
-        />
-      )}
     </>
   );
 }

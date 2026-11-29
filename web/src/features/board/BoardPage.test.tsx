@@ -22,16 +22,6 @@ async function settle() {
   });
 }
 
-/** Opens a kit Select and picks the option with this label. */
-async function choose(trigger: HTMLElement, label: string) {
-  await act(async () => trigger.click());
-  const option = [
-    ...document.querySelectorAll<HTMLElement>('[role="option"]'),
-  ].find((item) => item.textContent === label);
-  expect(option).toBeDefined();
-  await act(async () => option!.click());
-}
-
 function buttonByText(root: ParentNode, text: string) {
   return Array.from(root.querySelectorAll<HTMLButtonElement>("button")).find(
     (btn) => btn.textContent?.trim() === text,
@@ -46,7 +36,7 @@ type Call = { url: string; method: string; body?: string };
 /** Mounts the Board on a fake /api/tasks server holding one task. */
 async function mountBoard(overrides: Partial<BotTask> = {}) {
   const originalFetch = globalThis.fetch;
-  let tasks: BotTask[] = [
+  const tasks: BotTask[] = [
     {
       id: "task-1",
       title: "Review PRs",
@@ -56,7 +46,7 @@ async function mountBoard(overrides: Partial<BotTask> = {}) {
       assignedAgent: "scout",
       position: 0,
       expectedProof: "https://example.test/pr/1",
-      labels: ["security"],
+      labels: ["security", "build:session-123"],
       createdBy: "main",
       createdAt: "2026-11-26T09:00:00Z",
       updatedAt: "2026-11-26T10:30:00Z",
@@ -86,28 +76,6 @@ async function mountBoard(overrides: Partial<BotTask> = {}) {
     }
     if (url === "/api/tasks" && method === "GET") {
       return Response.json({ items: tasks });
-    }
-    if (url === "/api/tasks/task-1" && method === "PATCH") {
-      const parsed = JSON.parse(body ?? "{}");
-      tasks = tasks.map((item) =>
-        item.id === "task-1" ? { ...item, ...parsed } : item,
-      );
-      return Response.json(tasks.find((item) => item.id === "task-1"));
-    }
-    if (url === "/api/tasks/task-1" && method === "DELETE") {
-      tasks = [];
-      return Response.json({ deleted: true, id: "task-1" });
-    }
-    if (url === "/api/tasks/task-1/dispatch" && method === "POST") {
-      tasks = tasks.map((item) =>
-        item.id === "task-1"
-          ? { ...item, status: "in_progress", lastMessageId: "msg-99" }
-          : item,
-      );
-      return Response.json({
-        task: tasks.find((item) => item.id === "task-1"),
-        messageId: "msg-99",
-      });
     }
     return Response.json({});
   }) as typeof fetch;
@@ -140,7 +108,7 @@ async function mountBoard(overrides: Partial<BotTask> = {}) {
   };
 }
 
-test("BoardPage renders Kanban columns, moves, dispatches, and filters tasks", async () => {
+test("BoardPage renders read-only Kanban columns, hides internal codes and manual controls, and filters tasks", async () => {
   const { host, calls, unmount } = await mountBoard();
   try {
     for (const label of [
@@ -156,80 +124,75 @@ test("BoardPage renders Kanban columns, moves, dispatches, and filters tasks", a
     }
     expect(host.querySelector('button[aria-label^="Add task to"]')).toBeNull();
     expect(
+      host.querySelector('button[aria-label="Dispatch Review PRs"]'),
+    ).toBeNull();
+    expect(
+      host.querySelector('[aria-label="Status for Review PRs"]'),
+    ).toBeNull();
+    expect(
       Array.from(host.querySelectorAll("button")).some((btn) =>
         btn.textContent?.includes("New task"),
       ),
     ).toBe(false);
-    expect(host.textContent).toContain("Review PRs");
 
-    // Dispatch button moves task to In Progress via POST /api/tasks/task-1/dispatch.
-    const dispatchBtn = host.querySelector<HTMLButtonElement>(
-      'button[aria-label="Dispatch Review PRs"]',
-    )!;
-    expect(dispatchBtn).not.toBeNull();
-    await act(async () => dispatchBtn.click());
-    await settle();
-    expect(
-      calls.some(
-        (call) =>
-          call.url === "/api/tasks/task-1/dispatch" && call.method === "POST",
-      ),
-    ).toBe(true);
-    // Changing a card's controls does not open the drawer.
-    expect(drawer()).toBeNull();
-
-    // Quick status select moves task via PATCH /api/tasks/task-1.
-    await choose(
-      host.querySelector<HTMLElement>('[aria-label="Status for Review PRs"]')!,
-      "Done",
-    );
-    await settle();
-    expect(drawer()).toBeNull();
-    expect(
-      calls.some(
-        (call) =>
-          call.url === "/api/tasks/task-1" &&
-          call.method === "PATCH" &&
-          call.body === JSON.stringify({ status: "done" }),
-      ),
-    ).toBe(true);
-
-    // Dragging the card onto Blocked moves it there.
     const card = host.querySelector<HTMLElement>("article")!;
-    const blocked = host.querySelector<HTMLElement>(
-      'section[aria-label="Blocked column"]',
+    expect(card.getAttribute("draggable")).toBeNull();
+    expect(host.textContent).toContain("Review PRs");
+    expect(host.textContent).toContain("security");
+    expect(host.textContent).not.toContain("build:session-123");
+    expect(host.textContent).not.toContain("task-1");
+
+    // Compact filter bar uses multi-select triggers instead of an inline bot pill row.
+    expect(host.querySelector('[role="group"][aria-label="Filter by bot"]')).toBeNull();
+    const botFilterTrigger = host.querySelector<HTMLButtonElement>(
+      'button[aria-label="Filter by bot"]',
     )!;
-    await act(async () => {
-      card.dispatchEvent(new Event("dragstart", { bubbles: true }));
-    });
-    await act(async () => {
-      blocked.dispatchEvent(new Event("dragover", { bubbles: true }));
-    });
-    await act(async () => {
-      blocked.dispatchEvent(new Event("drop", { bubbles: true }));
-    });
+    const priorityFilterTrigger = host.querySelector<HTMLButtonElement>(
+      'button[aria-label="Filter by priority"]',
+    )!;
+    expect(botFilterTrigger.textContent?.trim()).toBe("All bots");
+    expect(priorityFilterTrigger.textContent?.trim()).toBe("All priorities");
+
+    // Multi-select bots: Unassigned hides Scout's task, then adding Scout brings it back.
+    await act(async () => botFilterTrigger.click());
     await settle();
+    const botListbox = () =>
+      document.querySelector<HTMLElement>('[role="listbox"][aria-label="Filter by bot"]')!;
+    await act(async () => buttonByText(botListbox(), "Unassigned")!.click());
+    expect(host.textContent).not.toContain("Review PRs");
+    expect(botFilterTrigger.textContent?.trim()).toBe("Unassigned");
+
+    await act(async () => buttonByText(botListbox(), "Scout")!.click());
+    expect(host.textContent).toContain("Review PRs");
+    expect(botFilterTrigger.textContent?.trim()).toBe("2 bots");
+
+    await act(async () => buttonByText(host, "Reset")!.click());
+    expect(botFilterTrigger.textContent?.trim()).toBe("All bots");
+
+    // Multi-select priorities: Low hides High task, then adding High brings it back.
+    await act(async () => priorityFilterTrigger.click());
+    await settle();
+    const priorityListbox = () =>
+      document.querySelector<HTMLElement>(
+        '[role="listbox"][aria-label="Filter by priority"]',
+      )!;
+    await act(async () => buttonByText(priorityListbox(), "Low")!.click());
+    expect(host.textContent).not.toContain("Review PRs");
+    await act(async () => buttonByText(priorityListbox(), "High")!.click());
+    expect(host.textContent).toContain("Review PRs");
+    expect(priorityFilterTrigger.textContent?.trim()).toBe("2 priorities");
+
     expect(
       calls.some(
-        (call) =>
-          call.url === "/api/tasks/task-1" &&
-          call.method === "PATCH" &&
-          call.body === JSON.stringify({ status: "blocked" }),
+        (call) => call.method === "POST" || call.method === "PATCH" || call.method === "DELETE",
       ),
-    ).toBe(true);
-    expect(blocked.querySelector("article")?.textContent).toContain(
-      "Review PRs",
-    );
-
-    // Filter to Unassigned hides the assigned task.
-    await act(async () => buttonByText(host, "Unassigned")!.click());
-    expect(host.textContent).not.toContain("Review PRs");
+    ).toBe(false);
   } finally {
     await unmount();
   }
 });
 
-test("a card opens the task drawer with its fields; Esc and Close close it", async () => {
+test("a card opens the read-only task drawer without task ID or mutation actions; Esc and Close close it", async () => {
   const { host, unmount } = await mountBoard();
   try {
     const title = buttonByText(host, "Review PRs")!;
@@ -241,7 +204,6 @@ test("a card opens the task drawer with its fields; Esc and Close close it", asy
     expect(panel.getAttribute("role")).toBe("dialog");
     const text = panel.textContent ?? "";
     for (const expected of [
-      "task-1",
       "Backlog",
       "Review PRs",
       "Assignee",
@@ -255,8 +217,12 @@ test("a card opens the task drawer with its fields; Esc and Close close it", asy
     ]) {
       expect(text).toContain(expected);
     }
+    expect(text).not.toContain("task-1");
+    expect(text).not.toContain("build:session-123");
     expect(panel.querySelectorAll("time").length).toBe(2);
-    expect(buttonByText(panel, "Dispatch to Scout")).toBeDefined();
+    expect(buttonByText(panel, "Dispatch to Scout")).toBeUndefined();
+    expect(buttonByText(panel, "Edit")).toBeUndefined();
+    expect(buttonByText(panel, "Delete")).toBeUndefined();
 
     await act(async () => {
       document.dispatchEvent(
@@ -275,86 +241,6 @@ test("a card opens the task drawer with its fields; Esc and Close close it", asy
     );
     await settle();
     expect(drawer()).toBeNull();
-  } finally {
-    await unmount();
-  }
-});
-
-test("the drawer edits, dispatches and deletes the task", async () => {
-  const { host, calls, unmount } = await mountBoard();
-  try {
-    await act(async () => buttonByText(host, "Review PRs")!.click());
-    await settle();
-
-    // Dispatch from the drawer sends the assignee.
-    await act(async () =>
-      buttonByText(drawer()!, "Dispatch to Scout")!.click(),
-    );
-    await settle();
-    expect(
-      calls.some(
-        (call) =>
-          call.url === "/api/tasks/task-1/dispatch" &&
-          call.body === JSON.stringify({ agentId: "scout" }),
-      ),
-    ).toBe(true);
-    // The read view follows the live task.
-    expect(drawer()!.textContent).toContain("In Progress");
-
-    // Edit: Save is disabled without a title, then PATCHes every field.
-    await act(async () => buttonByText(drawer()!, "Edit")!.click());
-    const titleInput =
-      drawer()!.querySelector<HTMLInputElement>("#board-task-title")!;
-    const setValue = Object.getOwnPropertyDescriptor(
-      HTMLInputElement.prototype,
-      "value",
-    )!.set!;
-    const type = async (input: HTMLInputElement, value: string) =>
-      act(async () => {
-        setValue.call(input, value);
-        input.dispatchEvent(new Event("input", { bubbles: true }));
-      });
-    await type(titleInput, "  ");
-    expect(buttonByText(drawer()!, "Save task")!.disabled).toBe(true);
-    await type(titleInput, "Review open PRs");
-    await type(
-      drawer()!.querySelector<HTMLInputElement>("#board-task-labels")!,
-      "security, triage",
-    );
-    await choose(
-      drawer()!.querySelector<HTMLElement>('[aria-label="Task priority"]')!,
-      "Urgent",
-    );
-    await act(async () => buttonByText(drawer()!, "Save task")!.click());
-    await settle();
-    const save = calls.find(
-      (call) => call.method === "PATCH" && call.body?.includes("Review open"),
-    );
-    expect(save).toBeDefined();
-    expect(JSON.parse(save!.body!)).toEqual({
-      title: "Review open PRs",
-      description: "Check recent security diffs",
-      status: "in_progress",
-      priority: "urgent",
-      assignedAgent: "scout",
-      expectedProof: "https://example.test/pr/1",
-      labels: ["security", "triage"],
-    });
-    expect(drawer()!.textContent).toContain("Review open PRs");
-    expect(drawer()!.querySelector("#board-task-title")).toBeNull();
-
-    // Delete asks first, then DELETEs and closes the drawer.
-    await act(async () => buttonByText(drawer()!, "Delete")!.click());
-    expect(calls.some((call) => call.method === "DELETE")).toBe(false);
-    await act(async () => buttonByText(drawer()!, "Confirm delete")!.click());
-    await settle();
-    expect(
-      calls.some(
-        (call) => call.url === "/api/tasks/task-1" && call.method === "DELETE",
-      ),
-    ).toBe(true);
-    expect(drawer()).toBeNull();
-    expect(host.textContent).not.toContain("Review open PRs");
   } finally {
     await unmount();
   }

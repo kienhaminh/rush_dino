@@ -137,15 +137,15 @@ export function HomeBotsSidebar({
 
       <Link
         to="/chat"
-        className="group mb-2 flex flex-col items-center gap-1 rounded-lg p-2 text-center text-foreground no-underline transition-colors duration-150 ease-out hover:bg-muted"
+        className="group mb-2 flex flex-col items-center gap-2 rounded-lg px-2 py-3 text-center text-foreground no-underline transition-colors duration-150 ease-out hover:bg-muted"
         aria-label={
           waiting ? "Dino · Main bot · Waiting on you" : "Dino · Main bot"
         }
         aria-current={mainActive ? "page" : undefined}
         onClick={onNavigate}
       >
-        <span className="relative grid size-14 place-items-center">
-          <AgentAvatar id="main" size={56} />
+        <span className="relative grid size-20 place-items-center">
+          <AgentAvatar id="main" size={80} />
           {waiting || mainStatus.tone !== "idle" ? (
             <span className="absolute right-0 bottom-0 flex rounded-full bg-background p-0.5 group-hover:bg-muted">
               <StatusDot
@@ -159,9 +159,8 @@ export function HomeBotsSidebar({
             </span>
           ) : null}
         </span>
-        <span className="text-base font-medium leading-5">Dino</span>
-        <span className="text-sm text-subtle-foreground">
-          Main · {mainStatus.label}
+        <span className="text-xl font-semibold leading-6 tracking-tight">
+          Dino
         </span>
       </Link>
 
@@ -173,7 +172,6 @@ export function HomeBotsSidebar({
             const preview =
               agent.activeTask ||
               latestByAgent.get(agent.id) ||
-              agent.owns ||
               agent.description;
             return (
               <Link

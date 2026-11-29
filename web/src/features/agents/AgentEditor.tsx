@@ -15,8 +15,8 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Modal } from "@/components/Modal";
 import { ErrorNotice } from "@/components/AsyncContent";
-import { agentsApi, agentKeys, oversightLabel } from "./api";
-import type { Agent, BotAvatarSpec, OversightLevel } from "./api";
+import { agentsApi, agentKeys } from "./api";
+import type { Agent, BotAvatarSpec } from "./api";
 import { AvatarStudioPicker } from "./AvatarStudioPicker";
 import { resolveBotAvatar } from "./botAvatarData";
 import {
@@ -37,15 +37,6 @@ const effortOptions = [
   { value: "max", label: "Max" },
   { value: "adaptive", label: "Adaptive" },
 ];
-
-const OVERSIGHT_HINTS: Record<OversightLevel, string> = {
-  hand_over:
-    "Can run repeatable, easily reversible jobs alone and summarize outcomes.",
-  review:
-    "Drafts work and prepares outputs, pausing for you before external sends or edits.",
-  approve:
-    "Asks your confirmation before non-plain shell commands or irreversible actions.",
-};
 
 const CADENCE_LABELS: Record<BlueprintCadence, string> = {
   one_off: "One-off",
@@ -70,21 +61,15 @@ export function AgentEditor({
   const [blueprintCategory, setBlueprintCategory] = useState<string>("All");
   const [blueprintQuery, setBlueprintQuery] = useState("");
   const [formRevision, setFormRevision] = useState(0);
-  const [oversightHint, setOversightHint] = useState<OversightLevel>(
-    (agent?.oversight as OversightLevel) ?? "review",
-  );
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [draftDefaults, setDraftDefaults] = useState<{
     name: string;
     description: string;
     rules: string;
     systemPrompt: string;
-    owns: string;
-    antiJobs: string;
-    oversight: OversightLevel;
     modelTier: string;
     model: string;
     effort: string;
-    proofRequirements: string;
     temperament: string;
     skills: string;
   }>(() => ({
@@ -92,13 +77,9 @@ export function AgentEditor({
     description: agent?.description ?? "",
     rules: agent?.rules ?? "",
     systemPrompt: agent?.systemPrompt ?? "",
-    owns: agent?.owns ?? "",
-    antiJobs: agent?.antiJobs ?? "",
-    oversight: (agent?.oversight as OversightLevel) ?? "review",
     modelTier: agent?.modelTier ?? "",
     model: agent?.model ?? "",
     effort: agent?.effort ?? "",
-    proofRequirements: agent?.proofRequirements ?? "",
     temperament: agent?.temperament ?? "",
     skills: agent?.skills ?? "",
   }));
@@ -137,17 +118,12 @@ export function AgentEditor({
       description: bp.description,
       rules: bp.rules,
       systemPrompt: bp.systemPrompt,
-      owns: bp.owns,
-      antiJobs: bp.antiJobs,
-      oversight: bp.oversight,
       modelTier: bp.modelTier ?? "",
       model: "",
       effort: bp.effort ?? "",
-      proofRequirements: bp.proofRequirements,
       temperament: bp.temperament,
       skills: "",
     });
-    setOversightHint(bp.oversight);
     setAvatar(bp.avatar);
     setNameError(null);
     setShowBlueprints(false);
@@ -156,7 +132,6 @@ export function AgentEditor({
 
   const mutation = useMutation({
     mutationFn: (form: FormData) => {
-      const oversightRaw = String(form.get("oversight") ?? "review").trim();
       const modelRaw = form.get("model");
       const modelValue =
         typeof modelRaw === "string" ? modelRaw.trim() : undefined;
@@ -166,9 +141,6 @@ export function AgentEditor({
         typeof effortRaw === "string" ? effortRaw.trim() : undefined;
       const displayNameRaw = String(form.get("displayName") ?? "").trim();
       const rulesRaw = String(form.get("rules") ?? "").trim();
-      const ownsRaw = String(form.get("owns") ?? "").trim();
-      const antiJobsRaw = String(form.get("antiJobs") ?? "").trim();
-      const proofRaw = String(form.get("proofRequirements") ?? "").trim();
       const temperamentRaw = String(form.get("temperament") ?? "").trim();
       const skillsRaw = String(form.get("skills") ?? "").trim();
       const rawName = String(form.get("name") ?? "").trim();
@@ -180,12 +152,6 @@ export function AgentEditor({
         rules: rulesRaw,
         skills: skillsRaw || undefined,
         avatar: isMain ? undefined : avatar,
-        owns: isEditing ? ownsRaw : ownsRaw || undefined,
-        antiJobs: isEditing ? antiJobsRaw : antiJobsRaw || undefined,
-        oversight: isMain
-          ? undefined
-          : ((oversightRaw || "review") as OversightLevel),
-        proofRequirements: isEditing ? proofRaw : proofRaw || undefined,
         model: isMain
           ? undefined
           : isEditing
@@ -208,30 +174,77 @@ export function AgentEditor({
       }
     },
   });
+  const deleteMutation = useMutation({
+    mutationFn: () => agentsApi.delete(agent!.id),
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: agentKeys.all });
+      onClose();
+      navigate("/chat");
+    },
+  });
+  const busy = mutation.isPending || deleteMutation.isPending;
   return (
     <Modal
       title={isEditing ? `Edit ${agent?.name}` : "New bot"}
-      busy={mutation.isPending}
+      busy={busy}
       onClose={onClose}
       footer={
-        <div className="flex flex-wrap justify-end gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            disabled={mutation.isPending}
-            onClick={onClose}
-          >
-            Cancel
-          </Button>
-          <Button type="submit" form={formId} disabled={mutation.isPending}>
-            {mutation.isPending
-              ? isEditing
-                ? "Saving…"
-                : "Creating…"
-              : isEditing
-                ? "Save changes"
-                : "Create bot"}
-          </Button>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            {isEditing && !isMain && !agent?.spaceOwner ? (
+              confirmDelete ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => deleteMutation.mutate()}
+                  >
+                    {deleteMutation.isPending ? "Deleting…" : "Confirm delete"}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => setConfirmDelete(false)}
+                  >
+                    Keep
+                  </Button>
+                </div>
+              ) : (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => setConfirmDelete(true)}
+                >
+                  Delete bot
+                </Button>
+              )
+            ) : null}
+          </div>
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy}
+              onClick={onClose}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" form={formId} disabled={busy}>
+              {mutation.isPending
+                ? isEditing
+                  ? "Saving…"
+                  : "Creating…"
+                : isEditing
+                  ? "Save changes"
+                  : "Create bot"}
+            </Button>
+          </div>
         </div>
       }
     >
@@ -321,9 +334,6 @@ export function AgentEditor({
                         <Badge variant="outline">
                           {CADENCE_LABELS[bp.bestAs]}
                         </Badge>
-                        <Badge variant="secondary">
-                          {oversightLabel(bp.oversight)}
-                        </Badge>
                       </span>
                     </button>
                   ))}
@@ -404,13 +414,13 @@ export function AgentEditor({
           </Field>
           <Field>
             <FieldLabel htmlFor="agent-rules">
-              Rules &amp; permissions (optional)
+              Rules (optional)
             </FieldLabel>
             <Textarea
               id="agent-rules"
               name="rules"
               rows={3}
-              placeholder="Declare rules, delegation agreements, and boundaries for this bot"
+              placeholder="Working principles and conventions (the bot can also update these itself)"
               defaultValue={draftDefaults.rules}
             />
           </Field>
@@ -427,63 +437,19 @@ export function AgentEditor({
             />
           </Field>
           <Field>
-            <FieldLabel htmlFor="agent-owns">Owns</FieldLabel>
-            <Input
-              id="agent-owns"
-              name="owns"
-              placeholder="Scoped deliverables and definition of done"
-              defaultValue={draftDefaults.owns}
+            <FieldLabel htmlFor="agent-model-tier">Model tier</FieldLabel>
+            <FormSelect
+              id="agent-model-tier"
+              name="modelTier"
+              options={[
+                { value: "", label: "Default (gpt-6.2-sol)" },
+                { value: "fast", label: "Fast" },
+                { value: "balanced", label: "Balanced" },
+                { value: "deep", label: "Deep" },
+              ]}
+              defaultValue={draftDefaults.modelTier}
             />
           </Field>
-          <Field>
-            <FieldLabel htmlFor="agent-anti-jobs">Anti-jobs</FieldLabel>
-            <Input
-              id="agent-anti-jobs"
-              name="antiJobs"
-              placeholder="Actions prohibited without explicit approval"
-              defaultValue={draftDefaults.antiJobs}
-            />
-          </Field>
-          <div className={isMain ? "grid gap-3" : "grid gap-3 sm:grid-cols-2"}>
-            {!isMain ? (
-              <Field>
-                <FieldLabel htmlFor="agent-oversight">Oversight</FieldLabel>
-                <FormSelect
-                  id="agent-oversight"
-                  name="oversight"
-                  options={[
-                    { value: "hand_over", label: "Hand over (autonomous)" },
-                    { value: "review", label: "Review (default)" },
-                    {
-                      value: "approve",
-                      label: "Approve (strict confirmation)",
-                    },
-                  ]}
-                  defaultValue={draftDefaults.oversight}
-                  onValueChange={(value) =>
-                    setOversightHint(value as OversightLevel)
-                  }
-                />
-                <FieldDescription>
-                  {OVERSIGHT_HINTS[oversightHint]}
-                </FieldDescription>
-              </Field>
-            ) : null}
-            <Field>
-              <FieldLabel htmlFor="agent-model-tier">Model tier</FieldLabel>
-              <FormSelect
-                id="agent-model-tier"
-                name="modelTier"
-                options={[
-                  { value: "", label: "Default (gpt-6.2-sol)" },
-                  { value: "fast", label: "Fast" },
-                  { value: "balanced", label: "Balanced" },
-                  { value: "deep", label: "Deep" },
-                ]}
-                defaultValue={draftDefaults.modelTier}
-              />
-            </Field>
-          </div>
           {!isMain ? (
             <div className="grid gap-3 sm:grid-cols-2">
               <Field>
@@ -516,15 +482,6 @@ export function AgentEditor({
               />
             </Field>
           )}
-          <Field>
-            <FieldLabel htmlFor="agent-proof">Proof requirements</FieldLabel>
-            <Input
-              id="agent-proof"
-              name="proofRequirements"
-              placeholder="Required verification before reporting done"
-              defaultValue={draftDefaults.proofRequirements}
-            />
-          </Field>
           {!isMain ? (
             <Field>
               <FieldLabel htmlFor="agent-skills">
@@ -553,12 +510,12 @@ export function AgentEditor({
           ) : null}
           {!isMain ? (
             <p className="text-xs text-muted-foreground">
-              Peer bots share this local workspace and credentials. Separate
-              bots organize roles, not security isolation.
+              Peer bots share this local workspace and environment boundary, and
+              manage their own working rules and notes autonomously.
             </p>
           ) : null}
         </FieldGroup>
-        <ErrorNotice error={mutation.error} />
+        <ErrorNotice error={mutation.error ?? deleteMutation.error} />
       </form>
     </Modal>
   );

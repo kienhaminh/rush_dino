@@ -108,7 +108,6 @@ async function setup(available: boolean, reason: string | null = null) {
             reconnecting={false}
             onReconnect={() => {}}
             awaitingMessage={false}
-            runError={null}
             onSend={() => {}}
           />
         </QueryClientProvider>

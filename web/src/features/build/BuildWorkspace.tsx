@@ -19,6 +19,8 @@ import { buildKeys } from "./api";
 import { SheetHeading } from "./BuildGate";
 import { BuildInspector } from "./BuildInspector";
 import { BuildWorkspaceHeader } from "./BuildWorkspaceHeader";
+import { NewProjectDialog } from "./project/NewProjectDialog";
+import { NewSessionStart, ProjectChip } from "./project/NewSessionStart";
 import { ProjectReviewNotice } from "./project/ProjectReviewNotice";
 import { ProjectSettingsPanel } from "./project/ProjectSettingsPanel";
 import { ProjectSidebar } from "./project/ProjectSidebar";
@@ -45,21 +47,20 @@ export function BuildWorkspace({
     onClearSession,
   });
 
+  const openProjectForm = () => ws.setProjectFormOpen(true);
+
   const sessionList = (
     <ProjectSidebar
       repos={ws.repos}
       sessions={ws.allSessions}
       openProjectId={ws.activeProject?.id}
       activeSessionId={ws.activeSession?.id}
-      onSelectProject={ws.handleSelectProject}
       onSelectSession={(id) => {
         ws.setSessionsOpen(false);
         onSelectSession(id);
       }}
       onNewThread={ws.handleNewThread}
       onPin={(target, pinned) => ws.pinMutation.mutate({ target, pinned })}
-      onCreateProject={(input) => ws.addRepoMutation.mutateAsync(input)}
-      creatingProject={ws.addRepoMutation.isPending}
     />
   );
 
@@ -192,14 +193,12 @@ export function BuildWorkspace({
                   </MessageScrollerItem>
                 ) : null}
                 {!ws.activeSession ? (
-                  <MessageScrollerItem messageId="empty-no-session">
-                    <EmptyState
-                      title="Start a Build Session"
-                      description={
-                        ws.activeProject
-                          ? "Describe the work you want to start in this project."
-                          : "Add a project folder to start a session."
-                      }
+                  <MessageScrollerItem messageId="new-session">
+                    <NewSessionStart
+                      repos={ws.repos}
+                      selectedId={ws.activeProject?.id}
+                      onPick={ws.handlePickProject}
+                      onChooseFolder={openProjectForm}
                     />
                   </MessageScrollerItem>
                 ) : ws.timeline.length === 0 &&
@@ -249,7 +248,9 @@ export function BuildWorkspace({
               placeholder={
                 ws.isRunActive
                   ? "Steer the active build run…"
-                  : "Describe what to build, fix, or refactor…"
+                  : ws.activeSession
+                    ? "Describe what to build, fix, or refactor…"
+                    : "Describe a task or ask a question"
               }
               value={ws.composerText}
               onValueChange={ws.setComposerText}
@@ -268,6 +269,13 @@ export function BuildWorkspace({
                   <span className="px-1 text-xs text-subtle-foreground">
                     Steers the team at the next safe step
                   </span>
+                ) : !ws.activeSession ? (
+                  <ProjectChip
+                    repos={ws.repos}
+                    selected={ws.activeProject}
+                    onPick={ws.handlePickProject}
+                    onChooseFolder={openProjectForm}
+                  />
                 ) : null
               }
             />
@@ -283,6 +291,14 @@ export function BuildWorkspace({
           {panel(true)}
         </aside>
       )}
+
+      {ws.projectFormOpen ? (
+        <NewProjectDialog
+          creating={ws.addRepoMutation.isPending}
+          onClose={() => ws.setProjectFormOpen(false)}
+          onCreate={(input) => ws.addRepoMutation.mutateAsync(input)}
+        />
+      ) : null}
     </div>
   );
 }

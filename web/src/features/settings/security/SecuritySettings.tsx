@@ -75,9 +75,9 @@ export function SecuritySettings({ config }: { config: Config }) {
             {selected?.description}
           </p>
           <p className="mt-1 max-w-[470px] text-xs text-subtle-foreground">
-            All bots share this local workspace and saved connections; use each
-            bot&apos;s Oversight level (Hand over, Review, Approve) to gate
-            risky or irreversible actions.
+            All bots share this local workspace and saved connections; host
+            security enforces the environment boundary while each bot runs
+            autonomously inside it.
           </p>
         </div>
         <Select

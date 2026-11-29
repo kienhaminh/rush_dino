@@ -1,5 +1,4 @@
-import { Folder, FolderOpen, Plus } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { Folder, FolderOpen } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { BuildRepo, BuildSession } from "../api";
 import { PinButton, SessionRow } from "./SidebarRows";
@@ -19,24 +18,20 @@ export function ProjectTreeList({
   tree,
   needle,
   openKey,
-  folded,
+  expandedByProject,
   activeSessionId,
-  onToggleFold,
-  onSelectProject,
+  onToggleProject,
   onSelectSession,
   onPin,
-  onOpenNewProject,
 }: {
   tree: ProjectTreeNode[];
   needle: string;
   openKey?: string;
-  folded: string | null;
+  expandedByProject: Record<string, boolean>;
   activeSessionId?: string;
-  onToggleFold: (id: string | null) => void;
-  onSelectProject: (projectId: string) => void;
+  onToggleProject: (projectId: string, currentlyExpanded: boolean) => void;
   onSelectSession: (sessionId: string) => void;
   onPin: (target: { kind: "project" | "session"; id: string }, pinned: boolean) => void;
-  onOpenNewProject: () => void;
 }) {
   return (
     <section aria-label="Projects" className="flex flex-col">
@@ -44,30 +39,19 @@ export function ProjectTreeList({
         <h2 className="min-w-0 flex-1 truncate text-sm text-subtle-foreground">
           Projects
         </h2>
-        <Button
-          type="button"
-          size="icon-xs"
-          variant="ghost"
-          aria-label="New project"
-          title="New project"
-          aria-haspopup="dialog"
-          onClick={onOpenNewProject}
-        >
-          <Plus />
-        </Button>
       </div>
       {tree.length === 0 ? (
         <p className="px-2 py-1.5 text-sm text-muted-foreground">
           {needle
             ? "No project or thread matches."
-            : "Add a project folder with New project."}
+            : "Add a project folder with New thread."}
         </p>
       ) : (
         <ul className="flex flex-col">
           {tree.map((project) => {
             const expanded = needle
               ? true
-              : project.id === openKey && folded !== project.id;
+              : (expandedByProject[project.id] ?? project.id === openKey);
             const FolderIcon = expanded ? FolderOpen : Folder;
             return (
               <li key={project.id} className="flex flex-col">
@@ -76,18 +60,7 @@ export function ProjectTreeList({
                     type="button"
                     aria-expanded={expanded}
                     className={cn(rowClass, project.repo && "pr-8")}
-                    onClick={() => {
-                      if (project.id === openKey) {
-                        onToggleFold(expanded ? project.id : null);
-                        return;
-                      }
-                      onToggleFold(null);
-                      if (project.repo) {
-                        onSelectProject(project.id);
-                      } else if (project.sessions[0]) {
-                        onSelectSession(project.sessions[0].id);
-                      }
-                    }}
+                    onClick={() => onToggleProject(project.id, expanded)}
                   >
                     <FolderIcon
                       className={iconClass}

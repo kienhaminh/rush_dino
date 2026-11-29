@@ -8,9 +8,8 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import type { BuildRepo, BuildSession, CreateBuildRepoInput } from "../api";
+import type { BuildRepo, BuildSession } from "../api";
 import { statusTone } from "../buildMeta";
-import { NewProjectDialog } from "./NewProjectDialog";
 import { LatestSessionList } from "./LatestSessionList";
 import { ProjectTreeList } from "./ProjectTreeList";
 import { compareLatestSessions, type PinnedItem } from "./sidebarMeta";
@@ -36,12 +35,9 @@ export function ProjectSidebar({
   sessions,
   openProjectId,
   activeSessionId,
-  onSelectProject,
   onSelectSession,
   onNewThread,
   onPin,
-  onCreateProject,
-  creatingProject,
 }: {
   repos: BuildRepo[];
   /** Every session; the tree shows those of the open project. */
@@ -49,20 +45,22 @@ export function ProjectSidebar({
   /** The project of the thread shown, expanded in the tree. */
   openProjectId?: string;
   activeSessionId?: string;
-  onSelectProject: (projectId: string) => void;
   onSelectSession: (sessionId: string) => void;
-  onNewThread: () => void;
+  onNewThread: (projectId?: string) => void;
   onPin: (target: PinTarget, pinned: boolean) => void;
-  onCreateProject: (input: CreateBuildRepoInput) => Promise<unknown>;
-  creatingProject: boolean;
 }) {
   const [mode, setMode] = useState<SidebarMode>("projects");
-  const [projectFormOpen, setProjectFormOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState("");
-  // The open project starts expanded; the operator may fold it.
-  const [folded, setFolded] = useState<string | null>(null);
+  // Each project folder tracks its own expand/collapse state; the active project starts expanded.
+  const [expandedByProject, setExpandedByProject] = useState<
+    Record<string, boolean>
+  >({});
   const searchRef = useRef<HTMLInputElement>(null);
+
+  const toggleProject = (id: string, currentlyExpanded: boolean) => {
+    setExpandedByProject((prev) => ({ ...prev, [id]: !currentlyExpanded }));
+  };
 
   const projects = useMemo(() => {
     const known = new Set(repos.map((repo) => repo.id));
@@ -183,7 +181,7 @@ export function ProjectSidebar({
             variant="ghost"
             aria-label="New thread"
             title="New thread"
-            onClick={onNewThread}
+            onClick={() => onNewThread()}
           >
             <Plus />
           </Button>
@@ -269,17 +267,6 @@ export function ProjectSidebar({
         ) : null}
       </div>
 
-      {projectFormOpen ? (
-        <NewProjectDialog
-          creating={creatingProject}
-          onClose={() => setProjectFormOpen(false)}
-          onCreate={async (input) => {
-            await onCreateProject(input);
-            setProjectFormOpen(false);
-          }}
-        />
-      ) : null}
-
       <ScrollArea className="min-h-0 flex-1">
         <div className="flex flex-col px-2 pb-3">
           {pinned.length > 0 && !needle ? (
@@ -292,9 +279,11 @@ export function ProjectSidebar({
                       key={`repo-${item.repo.id}`}
                       repo={item.repo}
                       onSelect={() => {
-                        if (item.repo!.id !== openKey) {
-                          onSelectProject(item.repo!.id);
-                        }
+                        setMode("projects");
+                        setExpandedByProject((prev) => ({
+                          ...prev,
+                          [item.repo!.id]: true,
+                        }));
                       }}
                       onUnpin={() =>
                         onPin({ kind: "project", id: item.repo!.id }, false)
@@ -338,13 +327,11 @@ export function ProjectSidebar({
               tree={tree}
               needle={needle}
               openKey={openKey}
-              folded={folded}
+              expandedByProject={expandedByProject}
               activeSessionId={activeSessionId}
-              onToggleFold={setFolded}
-              onSelectProject={onSelectProject}
+              onToggleProject={toggleProject}
               onSelectSession={onSelectSession}
               onPin={onPin}
-              onOpenNewProject={() => setProjectFormOpen(true)}
             />
           )}
         </div>

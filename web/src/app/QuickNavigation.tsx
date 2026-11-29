@@ -89,12 +89,12 @@ export function QuickNavigation({ onClose }: { onClose: () => void }) {
             {peerBots.map((bot) => (
               <CommandItem
                 key={bot.id}
-                value={`${bot.name} ${bot.id} ${bot.description} ${bot.owns ?? ""}`}
+                value={`${bot.name} ${bot.id} ${bot.description}`}
                 onSelect={() => select(`/chat/${encodeURIComponent(bot.id)}`)}
               >
                 <span>{bot.name}</span>
                 <span className="ml-auto max-w-[180px] truncate text-muted-foreground">
-                  {bot.owns || bot.description || "Bot"}
+                  {bot.description || "Bot"}
                 </span>
               </CommandItem>
             ))}

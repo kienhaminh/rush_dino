@@ -1,21 +1,18 @@
-import { useMemo, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRightLeft, Play } from "lucide-react";
-import { AsyncContent, ErrorNotice } from "@/components/AsyncContent";
+import { useMemo, useState, type ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { Check, ChevronDownIcon } from "lucide-react";
+import { AsyncContent } from "@/components/AsyncContent";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { StatusDot } from "@/components/ui/status-dot";
-import { Toggle } from "@/components/ui/toggle";
+import { AgentAvatar } from "@/features/agents/AgentAvatar";
 import { agentKeys, agentsApi, type Agent } from "@/features/agents/api";
 import {
   BOARD_COLUMNS,
@@ -23,31 +20,36 @@ import {
   boardApi,
   boardKeys,
   type BotTask,
+  type BotTaskPriority,
   type BotTaskStatus,
 } from "./api";
-import { AgentLabel, PriorityBadge } from "./TaskLabels";
+import { AgentLabel, PriorityBadge, PriorityBars } from "./TaskLabels";
 import { TaskDrawer } from "./TaskDrawer";
-import { statusTone } from "./taskMeta";
+import {
+  agentName,
+  priorityLabel,
+  statusTone,
+  visibleTaskLabels,
+} from "./taskMeta";
 
-const priorityFilterOptions = [
-  { value: "all", label: "All priorities" },
-  ...PRIORITY_OPTIONS,
-];
-const statusOptions = BOARD_COLUMNS.map((col) => ({
-  value: col.id,
-  label: col.label,
-}));
+type FilterOption<T extends string> = {
+  value: T;
+  label: ReactNode;
+};
+
+function toggleSelection<T extends string>(prev: readonly T[], value: T): T[] {
+  return prev.includes(value)
+    ? prev.filter((item) => item !== value)
+    : [...prev, value];
+}
 
 export function BoardPage() {
-  const client = useQueryClient();
   const [search, setSearch] = useState("");
-  const [agentFilter, setAgentFilter] = useState<string>("all");
-  const [priorityFilter, setPriorityFilter] = useState<string>("all");
+  const [selectedBots, setSelectedBots] = useState<string[]>([]);
+  const [selectedPriorities, setSelectedPriorities] = useState<
+    BotTaskPriority[]
+  >([]);
   const [openTaskId, setOpenTaskId] = useState<string | null>(null);
-  const [draggingId, setDraggingId] = useState<string | null>(null);
-  const [dragOverColumn, setDragOverColumn] = useState<BotTaskStatus | null>(
-    null,
-  );
 
   const tasksQuery = useQuery({
     queryKey: boardKeys.all,
@@ -60,21 +62,6 @@ export function BoardPage() {
     queryFn: ({ signal }) => agentsApi.list(signal),
     refetchInterval: 10000,
     retry: 1,
-  });
-
-  const moveMutation = useMutation({
-    mutationFn: ({ id, status }: { id: string; status: BotTaskStatus }) =>
-      boardApi.update(id, { status }),
-    onSuccess: async () => {
-      await client.invalidateQueries({ queryKey: boardKeys.all });
-    },
-  });
-
-  const dispatchMutation = useMutation({
-    mutationFn: (id: string) => boardApi.dispatch(id),
-    onSuccess: async () => {
-      await client.invalidateQueries({ queryKey: boardKeys.all });
-    },
   });
 
   const agents = useMemo(
@@ -105,25 +92,28 @@ export function BoardPage() {
   const filteredTasks = useMemo(() => {
     const term = search.trim().toLowerCase();
     return allTasks.filter((task) => {
-      if (agentFilter === "unassigned" && task.assignedAgent) return false;
-      if (
-        agentFilter !== "all" &&
-        agentFilter !== "unassigned" &&
-        task.assignedAgent !== agentFilter
-      ) {
-        return false;
+      if (selectedBots.length > 0) {
+        const matchesBot = task.assignedAgent
+          ? selectedBots.includes(task.assignedAgent)
+          : selectedBots.includes("unassigned");
+        if (!matchesBot) return false;
       }
-      if (priorityFilter !== "all" && task.priority !== priorityFilter) {
+      if (
+        selectedPriorities.length > 0 &&
+        !selectedPriorities.includes(task.priority)
+      ) {
         return false;
       }
       if (!term) return true;
       return (
         task.title.toLowerCase().includes(term) ||
         task.description.toLowerCase().includes(term) ||
-        task.labels.some((label) => label.toLowerCase().includes(term))
+        visibleTaskLabels(task.labels).some((label) =>
+          label.toLowerCase().includes(term),
+        )
       );
     });
-  }, [allTasks, search, agentFilter, priorityFilter]);
+  }, [allTasks, search, selectedBots, selectedPriorities]);
 
   const tasksByColumn = useMemo(() => {
     const grouped: Record<BotTaskStatus, BotTask[]> = {
@@ -139,21 +129,39 @@ export function BoardPage() {
     return grouped;
   }, [filteredTasks]);
 
-  const handleDropOnColumn = (column: BotTaskStatus) => {
-    setDragOverColumn(null);
-    if (!draggingId) return;
-    const task = allTasks.find((t) => t.id === draggingId);
-    setDraggingId(null);
-    if (!task || task.status === column) return;
-    moveMutation.mutate({ id: task.id, status: column });
-  };
+  const botOptions = useMemo<FilterOption<string>[]>(
+    () => [
+      { value: "unassigned", label: <AgentLabel agents={agentMap} size={16} /> },
+      {
+        value: "main",
+        label: <AgentLabel id="main" agents={agentMap} size={16} />,
+      },
+      ...peerAgents.map((agent) => ({
+        value: agent.id,
+        label: <AgentLabel id={agent.id} agents={agentMap} size={16} />,
+      })),
+    ],
+    [agentMap, peerAgents],
+  );
 
-  const botFilters = [
-    { id: "all", label: "All bots" },
-    { id: "unassigned", label: "Unassigned" },
-    { id: "main", label: "Dino" },
-    ...peerAgents.map((agent) => ({ id: agent.id, label: agent.name })),
-  ];
+  const priorityOptions = useMemo<FilterOption<BotTaskPriority>[]>(
+    () =>
+      PRIORITY_OPTIONS.map((option) => ({
+        value: option.value,
+        label: (
+          <span className="flex items-center gap-2">
+            <PriorityBars priority={option.value} />
+            <span>{option.label}</span>
+          </span>
+        ),
+      })),
+    [],
+  );
+
+  const hasFilters =
+    Boolean(search.trim()) ||
+    selectedBots.length > 0 ||
+    selectedPriorities.length > 0;
 
   return (
     <div
@@ -173,49 +181,74 @@ export function BoardPage() {
             onChange={(event) => setSearch(event.target.value)}
           />
         </div>
-        <Select
-          items={priorityFilterOptions}
-          value={priorityFilter}
-          onValueChange={(value) => setPriorityFilter(value ?? "all")}
-        >
-          <SelectTrigger aria-label="Filter by priority" className="w-36">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent alignItemWithTrigger={false}>
-            <SelectGroup>
-              {priorityFilterOptions.map((option) => (
-                <SelectItem key={option.value} value={option.value}>
-                  {option.label}
-                </SelectItem>
-              ))}
-            </SelectGroup>
-          </SelectContent>
-        </Select>
-        <div
-          className="flex min-w-0 flex-wrap gap-1 max-md:w-full max-md:flex-nowrap max-md:overflow-x-auto"
-          role="group"
-          aria-label="Filter by bot"
-        >
-          {botFilters.map((filter) => (
-            <Toggle
-              key={filter.id}
-              className="max-md:shrink-0"
-              variant="outline"
-              pressed={agentFilter === filter.id}
-              onPressedChange={() => setAgentFilter(filter.id)}
-            >
-              {filter.id === "all" || filter.id === "unassigned" ? (
-                filter.label
+        <MultiFilterDropdown
+          ariaLabel="Filter by bot"
+          options={botOptions}
+          selected={selectedBots}
+          onToggle={(id) => setSelectedBots((prev) => toggleSelection(prev, id))}
+          onClear={() => setSelectedBots([])}
+          renderTriggerLabel={(selected) => {
+            const [first] = selected;
+            if (!first) return "All bots";
+            if (selected.length === 1) {
+              return first === "unassigned" ? (
+                "Unassigned"
               ) : (
-                <AgentLabel id={filter.id} agents={agentMap} size={16} />
-              )}
-            </Toggle>
-          ))}
-        </div>
-      </div>
-
-      <div className="px-5 pt-2 empty:hidden max-md:px-4">
-        <ErrorNotice error={moveMutation.error ?? dispatchMutation.error} />
+                <AgentLabel id={first} agents={agentMap} size={16} />
+              );
+            }
+            const avatarIds = selected
+              .filter((id) => id !== "unassigned")
+              .slice(0, 3);
+            return (
+              <span className="flex items-center gap-1.5">
+                {avatarIds.length > 0 ? (
+                  <span className="flex items-center -space-x-1">
+                    {avatarIds.map((id) => (
+                      <AgentAvatar
+                        key={id}
+                        id={id}
+                        name={agentName(id, agentMap)}
+                        avatar={agentMap.get(id)?.avatar}
+                        size={16}
+                      />
+                    ))}
+                  </span>
+                ) : null}
+                <span>{selected.length} bots</span>
+              </span>
+            );
+          }}
+        />
+        <MultiFilterDropdown
+          ariaLabel="Filter by priority"
+          options={priorityOptions}
+          selected={selectedPriorities}
+          onToggle={(priority) =>
+            setSelectedPriorities((prev) => toggleSelection(prev, priority))
+          }
+          onClear={() => setSelectedPriorities([])}
+          renderTriggerLabel={(selected) => {
+            const [first] = selected;
+            if (!first) return "All priorities";
+            if (selected.length === 1) return priorityLabel(first);
+            return `${selected.length} priorities`;
+          }}
+        />
+        {hasFilters ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              setSearch("");
+              setSelectedBots([]);
+              setSelectedPriorities([]);
+            }}
+          >
+            Reset
+          </Button>
+        ) : null}
       </div>
 
       <AsyncContent
@@ -231,27 +264,7 @@ export function BoardPage() {
                 <section
                   key={col.id}
                   aria-label={`${col.label} column`}
-                  className="flex min-h-0 flex-col rounded-xl bg-item p-2 transition-colors duration-150 ease-out data-[drag-over=true]:bg-sidebar-accent data-[drag-over=true]:ring-1 data-[drag-over=true]:ring-hair-strong data-[drag-over=true]:ring-inset"
-                  data-drag-over={
-                    dragOverColumn === col.id ? "true" : undefined
-                  }
-                  onDragOver={(event) => {
-                    event.preventDefault();
-                    if (dragOverColumn !== col.id) setDragOverColumn(col.id);
-                  }}
-                  onDragLeave={(event) => {
-                    if (
-                      event.relatedTarget instanceof Node &&
-                      event.currentTarget.contains(event.relatedTarget)
-                    ) {
-                      return;
-                    }
-                    if (dragOverColumn === col.id) setDragOverColumn(null);
-                  }}
-                  onDrop={(event) => {
-                    event.preventDefault();
-                    handleDropOnColumn(col.id);
-                  }}
+                  className="flex min-h-0 flex-col rounded-xl bg-item p-2"
                 >
                   <div className="mb-2 flex h-7 items-center gap-2 px-1">
                     <StatusDot status={statusTone[col.id]} />
@@ -276,18 +289,7 @@ export function BoardPage() {
                             task={task}
                             agents={agentMap}
                             selected={task.id === openTaskId}
-                            dragging={task.id === draggingId}
-                            dispatching={dispatchMutation.isPending}
                             onOpen={() => setOpenTaskId(task.id)}
-                            onDragStart={() => setDraggingId(task.id)}
-                            onDragEnd={() => {
-                              setDraggingId(null);
-                              setDragOverColumn(null);
-                            }}
-                            onMove={(status) =>
-                              moveMutation.mutate({ id: task.id, status })
-                            }
-                            onDispatch={() => dispatchMutation.mutate(task.id)}
                           />
                         ))
                       )}
@@ -316,40 +318,18 @@ function TaskCard({
   task,
   agents,
   selected,
-  dragging,
-  dispatching,
   onOpen,
-  onDragStart,
-  onDragEnd,
-  onMove,
-  onDispatch,
 }: {
   task: BotTask;
   agents: ReadonlyMap<string, Agent>;
   selected: boolean;
-  dragging: boolean;
-  dispatching: boolean;
   onOpen: () => void;
-  onDragStart: () => void;
-  onDragEnd: () => void;
-  onMove: (status: BotTaskStatus) => void;
-  onDispatch: () => void;
 }) {
-  const canDispatch =
-    !!task.assignedAgent &&
-    task.status !== "in_progress" &&
-    task.status !== "done";
+  const labels = visibleTaskLabels(task.labels);
   return (
     <article
-      draggable
-      className="flex cursor-pointer flex-col gap-2 rounded-lg bg-item-raised p-3 text-foreground transition-[background-color,box-shadow] duration-150 ease-out hover:bg-muted data-[dragging=true]:bg-sidebar-accent data-[dragging=true]:shadow-float data-[selected=true]:ring data-[selected=true]:ring-signal data-[selected=true]:ring-inset"
+      className="flex cursor-pointer flex-col gap-2 rounded-lg bg-item-raised p-3 text-foreground transition-[background-color,box-shadow] duration-150 ease-out hover:bg-muted data-[selected=true]:ring data-[selected=true]:ring-signal data-[selected=true]:ring-inset"
       data-selected={selected ? "true" : undefined}
-      data-dragging={dragging ? "true" : undefined}
-      onDragStart={(event) => {
-        event.dataTransfer?.setData("text/plain", task.id);
-        onDragStart();
-      }}
-      onDragEnd={onDragEnd}
       onClick={onOpen}
     >
       <h3 className="min-w-0">
@@ -374,61 +354,95 @@ function TaskCard({
 
       <div className="flex flex-wrap gap-1">
         <PriorityBadge priority={task.priority} />
-        {task.labels.map((label) => (
+        {labels.map((label) => (
           <Badge key={label} variant="outline">
             {label}
           </Badge>
         ))}
       </div>
 
-      {/* Controls here act on the card without opening it. */}
-      <div
-        className="flex min-w-0 cursor-default items-center gap-2 text-sm text-muted-foreground"
-        onClick={(event) => event.stopPropagation()}
-      >
+      <div className="flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
         <AgentLabel id={task.assignedAgent} agents={agents} />
-        <span className="ml-auto flex shrink-0 items-center gap-1">
-          <Select
-            items={statusOptions}
-            value={task.status}
-            onValueChange={(value) => {
-              if (value && value !== task.status) {
-                onMove(value as BotTaskStatus);
-              }
-            }}
-          >
-            <SelectTrigger
-              variant="icon"
-              aria-label={`Status for ${task.title}`}
-              title="Move to…"
-            >
-              <ArrowRightLeft />
-            </SelectTrigger>
-            <SelectContent align="end" alignItemWithTrigger={false}>
-              <SelectGroup>
-                {statusOptions.map((option) => (
-                  <SelectItem key={option.value} value={option.value}>
-                    {option.label}
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-          {canDispatch ? (
-            <Button
-              type="button"
-              size="icon-sm"
-              variant="ghost"
-              aria-label={`Dispatch ${task.title}`}
-              title="Dispatch to assigned bot"
-              disabled={dispatching}
-              onClick={onDispatch}
-            >
-              <Play />
-            </Button>
-          ) : null}
-        </span>
       </div>
     </article>
+  );
+}
+
+function MultiFilterDropdown<T extends string>({
+  ariaLabel,
+  options,
+  selected,
+  onToggle,
+  onClear,
+  renderTriggerLabel,
+}: {
+  ariaLabel: string;
+  options: readonly FilterOption<T>[];
+  selected: readonly T[];
+  onToggle: (value: T) => void;
+  onClear: () => void;
+  renderTriggerLabel: (selected: readonly T[]) => ReactNode;
+}) {
+  const active = selected.length > 0;
+  return (
+    <Popover>
+      <PopoverTrigger
+        render={
+          <Button
+            type="button"
+            variant="outline"
+            aria-label={ariaLabel}
+            aria-pressed={active || undefined}
+          />
+        }
+      >
+        <span className="flex min-w-0 items-center gap-1.5 truncate">
+          {renderTriggerLabel(selected)}
+        </span>
+        <ChevronDownIcon data-icon="inline-end" />
+      </PopoverTrigger>
+      <PopoverContent density="compact" align="start" className="w-56">
+        <div
+          role="listbox"
+          aria-label={ariaLabel}
+          aria-multiselectable="true"
+          className="flex max-h-64 flex-col gap-0.5 overflow-y-auto"
+        >
+          {options.map((option) => {
+            const checked = selected.includes(option.value);
+            return (
+              <button
+                key={option.value}
+                type="button"
+                role="option"
+                aria-selected={checked}
+                className="flex min-h-8 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left text-sm text-foreground transition-colors duration-100 hover:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+                onClick={() => onToggle(option.value)}
+              >
+                <span
+                  aria-hidden="true"
+                  data-checked={checked ? "true" : undefined}
+                  className="flex size-4 shrink-0 items-center justify-center rounded-sm bg-transparent text-signal-foreground ring-1 ring-input ring-inset transition-colors data-[checked=true]:bg-signal data-[checked=true]:ring-0"
+                >
+                  {checked ? <Check className="size-3" /> : null}
+                </span>
+                <span className="min-w-0 flex-1 truncate">{option.label}</span>
+              </button>
+            );
+          })}
+        </div>
+        {active ? (
+          <div className="border-t border-hair pt-1">
+            <button
+              type="button"
+              className="flex h-7 w-full cursor-pointer items-center justify-center rounded-md text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+              onClick={onClear}
+            >
+              Clear
+            </button>
+          </div>
+        ) : null}
+      </PopoverContent>
+    </Popover>
   );
 }
