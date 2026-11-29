@@ -67,3 +67,35 @@ fn a_home_without_a_credentials_file_gets_one() {
         Some(secret.as_str())
     );
 }
+
+#[test]
+fn the_v0_1_3_telegram_token_becomes_mains_and_survives_a_save() {
+    let home = tempfile::tempdir().expect("home");
+    let path = home.path().join("credentials.toml");
+    fs::write(&path, "telegram_bot_token = \" 123:abc \"\n").expect("write");
+
+    let loaded = CredentialsConfig::load_from_path(&path).unwrap();
+    assert_eq!(
+        loaded.telegram_bot_tokens.get("main").map(String::as_str),
+        Some("123:abc")
+    );
+    loaded.save_to_path(&path).unwrap();
+    let saved = fs::read_to_string(&path).unwrap();
+    assert!(!saved.contains("telegram_bot_token ="), "{saved}");
+    let reloaded = CredentialsConfig::load_from_path(&path).unwrap();
+    assert_eq!(
+        reloaded.telegram_bot_tokens.get("main").map(String::as_str),
+        Some("123:abc")
+    );
+
+    fs::write(
+        &path,
+        "telegram_bot_token = \"old\"\n[telegram_bot_tokens]\nmain = \"new\"\n",
+    )
+    .expect("write");
+    let current = CredentialsConfig::load_from_path(&path).unwrap();
+    assert_eq!(
+        current.telegram_bot_tokens.get("main").map(String::as_str),
+        Some("new")
+    );
+}

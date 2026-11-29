@@ -412,7 +412,8 @@ async fn historical_session_migration_reopens_without_rewriting_checksums() {
         let home = tempfile::tempdir().unwrap();
         let previous = tempfile::tempdir().unwrap();
         for entry in
-            std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations_legacy")).unwrap()
+            std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations_legacy"))
+                .unwrap()
         {
             let source = entry.unwrap().path();
             let name = source.file_name().unwrap();
@@ -463,11 +464,21 @@ async fn historical_session_migration_reopens_without_rewriting_checksums() {
                 .await
                 .unwrap();
         if compatible {
-            assert_eq!(after.len(), 1, "the legacy history is replaced by the baseline");
+            assert_eq!(
+                after.len(),
+                1,
+                "the legacy history is replaced by the baseline"
+            );
             assert_eq!(after[0].0, BASELINE_VERSION);
         } else {
-            let recorded = after.iter().find(|(applied, _)| *applied == VERSION).unwrap();
-            assert_eq!(recorded.1, before, "a refused upgrade must not rewrite migration history");
+            let recorded = after
+                .iter()
+                .find(|(applied, _)| *applied == VERSION)
+                .unwrap();
+            assert_eq!(
+                recorded.1, before,
+                "a refused upgrade must not rewrite migration history"
+            );
         }
         pool.close().await;
     }
@@ -566,9 +577,16 @@ async fn retired_peer_migration_history_requires_known_checksums_and_preserves_d
                 .unwrap();
         if tampered.is_none() {
             let versions: Vec<i64> = after.iter().map(|(version, _)| *version).collect();
-            assert_eq!(versions, [BASELINE_VERSION], "the legacy history is replaced by the baseline");
+            assert_eq!(
+                versions,
+                [BASELINE_VERSION],
+                "the legacy history is replaced by the baseline"
+            );
         } else {
-            assert_eq!(after, before, "a refused upgrade must leave migration history unchanged");
+            assert_eq!(
+                after, before,
+                "a refused upgrade must leave migration history unchanged"
+            );
         }
         pool.close().await;
         assert!(prebaseline_backups(home.path()).is_empty());
@@ -1065,7 +1083,13 @@ async fn schema_of(pool: &SqlitePool) -> Vec<(String, String, String)> {
     .await
     .unwrap();
     rows.into_iter()
-        .map(|(kind, name, sql)| (kind, name, sql.split_whitespace().collect::<Vec<_>>().join(" ")))
+        .map(|(kind, name, sql)| {
+            (
+                kind,
+                name,
+                sql.split_whitespace().collect::<Vec<_>>().join(" "),
+            )
+        })
         .collect()
 }
 
@@ -1103,7 +1127,9 @@ async fn a_v0_1_3_database_upgrades_to_the_baseline_and_keeps_its_data() {
     .unwrap();
     pool.close().await;
 
-    let upgraded = open_and_migrate(&db_path).await.expect("v0.1.3 database upgrades");
+    let upgraded = open_and_migrate(&db_path)
+        .await
+        .expect("v0.1.3 database upgrades");
     let content: String =
         sqlx::query_scalar("SELECT content FROM messages WHERE id = 'kept-message'")
             .fetch_one(&upgraded)
@@ -1123,12 +1149,115 @@ async fn a_v0_1_3_database_upgrades_to_the_baseline_and_keeps_its_data() {
     assert_eq!(versions, [BASELINE_VERSION]);
 
     let fresh_home = tempfile::tempdir().unwrap();
-    let fresh = open_and_migrate(&fresh_home.path().join("data.db")).await.unwrap();
+    let fresh = open_and_migrate(&fresh_home.path().join("data.db"))
+        .await
+        .unwrap();
     assert_eq!(schema_of(&upgraded).await, schema_of(&fresh).await);
     upgraded.close().await;
     fresh.close().await;
 
-    let reopened = open_and_migrate(&db_path).await.expect("upgraded database reopens");
+    let reopened = open_and_migrate(&db_path)
+        .await
+        .expect("upgraded database reopens");
     reopened.close().await;
-    assert!(prebaseline_backups(home.path()).is_empty(), "an upgrade is never a reset");
+    assert!(
+        prebaseline_backups(home.path()).is_empty(),
+        "an upgrade is never a reset"
+    );
+}
+
+// v0.1.3 had one Telegram bot for Main. Its chats and its pairing outlive the legacy drop of the
+// Telegram tables: the chats as archived Telegram conversations, the pairing as Main's per-bot
+// connection.
+#[tokio::test]
+async fn a_v0_1_3_telegram_setup_survives_the_upgrade() {
+    const V0_1_3_LAST: i64 = 20261103042605;
+    let home = tempfile::tempdir().unwrap();
+    let db_path = home.path().join("data.db");
+    let pool = init_pool(&db_path).await.unwrap();
+    let released = sqlx::migrate::Migrator {
+        migrations: LEGACY
+            .iter()
+            .take_while(|migration| migration.version <= V0_1_3_LAST)
+            .cloned()
+            .collect::<Vec<_>>()
+            .into(),
+        ..sqlx::migrate::Migrator::DEFAULT
+    };
+    released.run(&pool).await.unwrap();
+    for statement in [
+        "UPDATE telegram_runtime_status SET state = 'connected', bot_id = 42, \
+         bot_username = 'dino_bot', token_fingerprint = 'current' WHERE id = 1",
+        "INSERT INTO telegram_bot_state (bot_id, username, next_update_offset, updated_at) \
+         VALUES (42, 'dino_bot', 901, 'now')",
+        "INSERT INTO telegram_paired_users VALUES ('current', 42, 7, 'Older', 'older', '2026-11-01')",
+        "INSERT INTO telegram_paired_users VALUES ('current', 42, 8, 'Operator', 'operator', '2026-11-02')",
+        "INSERT INTO telegram_paired_users VALUES ('old-token', 42, 9, 'Stale', 'stale', '2026-11-03')",
+        "INSERT INTO conversations (id, title, source, created_at, updated_at) \
+         VALUES ('tg-chat', 'Telegram chat', 'telegram', 'created', 'updated')",
+        "INSERT INTO messages (id, conversation_id, role, content, created_at) \
+         VALUES ('tg-message', 'tg-chat', 'user', 'sent from Telegram', '2026-11-03T00:00:00Z')",
+        "INSERT INTO telegram_chat_bindings VALUES (42, 8, 8, 'tg-chat', 'created')",
+    ] {
+        sqlx::query(statement).execute(&pool).await.unwrap();
+    }
+    pool.close().await;
+
+    let upgraded = open_and_migrate(&db_path)
+        .await
+        .expect("v0.1.3 database upgrades");
+    let (source, archived): (String, Option<String>) =
+        sqlx::query_as("SELECT source, archived_at FROM conversations WHERE id = 'tg-chat'")
+            .fetch_one(&upgraded)
+            .await
+            .unwrap();
+    assert_eq!(source, "telegram");
+    assert!(
+        archived.is_some(),
+        "an old Telegram chat is kept as history"
+    );
+    let content: String =
+        sqlx::query_scalar("SELECT content FROM messages WHERE id = 'tg-message'")
+            .fetch_one(&upgraded)
+            .await
+            .unwrap();
+    assert_eq!(content, "sent from Telegram");
+
+    let connection: (
+        i64,
+        Option<String>,
+        Option<i64>,
+        Option<String>,
+        i64,
+        String,
+    ) = sqlx::query_as(
+        "SELECT enabled, bot_username, allowed_chat_id, allowed_username, last_update_id, state \
+         FROM bot_telegram_connections WHERE agent_id = 'main'",
+    )
+    .fetch_one(&upgraded)
+    .await
+    .unwrap();
+    assert_eq!(
+        connection,
+        (
+            1,
+            Some("dino_bot".to_owned()),
+            Some(8),
+            Some("operator".to_owned()),
+            900,
+            "connected".to_owned()
+        )
+    );
+
+    let fresh_home = tempfile::tempdir().unwrap();
+    let fresh = open_and_migrate(&fresh_home.path().join("data.db"))
+        .await
+        .unwrap();
+    assert_eq!(schema_of(&upgraded).await, schema_of(&fresh).await);
+    upgraded.close().await;
+    fresh.close().await;
+    assert!(
+        prebaseline_backups(home.path()).is_empty(),
+        "an upgrade is never a reset"
+    );
 }

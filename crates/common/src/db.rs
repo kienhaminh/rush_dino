@@ -72,17 +72,19 @@ async fn upgrade_legacy_history(pool: &SqlitePool) -> Result<()> {
     if !migrations_tracked(pool).await? {
         return Ok(());
     }
-    let on_legacy: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM _sqlx_migrations WHERE version < ?)",
-    )
-    .bind(BASELINE_VERSION)
-    .fetch_one(pool)
-    .await?;
+    let on_legacy: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM _sqlx_migrations WHERE version < ?)")
+            .bind(BASELINE_VERSION)
+            .fetch_one(pool)
+            .await?;
     if !on_legacy {
         return Ok(());
     }
     let compatible = historical_migrator(pool).await?;
-    compatible.as_ref().unwrap_or(&LEGACY).run(pool).await?;
+    let legacy = compatible.as_ref().unwrap_or(&LEGACY);
+    carry_telegram_across_its_removal(pool, legacy).await?;
+    legacy.run(pool).await?;
+    restore_carried_telegram(pool).await?;
 
     let baseline = MIGRATOR
         .iter()
@@ -104,6 +106,156 @@ async fn upgrade_legacy_history(pool: &SqlitePool) -> Result<()> {
     .await?;
     tx.commit().await?;
     tracing::info!("database upgraded from the legacy migration history to the schema baseline");
+    Ok(())
+}
+
+/// `migrations_legacy/20261113150000_drop_telegram.sql` deletes the Telegram conversations and
+/// drops every Telegram table; Telegram returned per bot in
+/// `20261127153000_bot_telegram_connections.sql`.
+const LEGACY_TELEGRAM_DROP: i64 = 20261113150000;
+
+/// Holds what the old Telegram module knew while the legacy history drops its tables, so a
+/// database carried across that drop keeps its Telegram chats and its pairing. The table lives
+/// only during the upgrade; an interrupted upgrade finds it again and finishes.
+const TELEGRAM_CARRY: &str = "legacy_telegram_carry";
+
+/// Before the drop runs: finish the history up to it, then set aside the old pairing and mark the
+/// Telegram conversations so the drop does not delete them. Their runs stop, as the drop did.
+async fn carry_telegram_across_its_removal(
+    pool: &SqlitePool,
+    legacy: &sqlx::migrate::Migrator,
+) -> Result<()> {
+    let dropped: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM _sqlx_migrations WHERE version = ?)")
+            .bind(LEGACY_TELEGRAM_DROP)
+            .fetch_one(pool)
+            .await?;
+    if dropped {
+        return Ok(());
+    }
+    let before_drop = sqlx::migrate::Migrator {
+        migrations: legacy
+            .migrations
+            .iter()
+            .filter(|migration| migration.version < LEGACY_TELEGRAM_DROP)
+            .cloned()
+            .collect::<Vec<_>>()
+            .into(),
+        ignore_missing: legacy.ignore_missing,
+        locking: legacy.locking,
+        no_tx: legacy.no_tx,
+    };
+    before_drop.run(pool).await?;
+
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS legacy_telegram_carry (
+           id INTEGER PRIMARY KEY CHECK (id = 1),
+           bot_username TEXT,
+           allowed_chat_id INTEGER,
+           allowed_username TEXT,
+           last_update_id INTEGER NOT NULL DEFAULT 0,
+           paired_at TEXT
+         )",
+    )
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("CREATE TABLE IF NOT EXISTS legacy_telegram_conversations (id TEXT PRIMARY KEY)")
+        .execute(&mut *tx)
+        .await?;
+    // The pairing that counts is the newest operator paired with the bot token last connected.
+    // A private chat's id is its user's id.
+    sqlx::query(
+        "INSERT OR REPLACE INTO legacy_telegram_carry
+           (id, bot_username, allowed_chat_id, allowed_username, last_update_id, paired_at)
+         SELECT 1,
+                COALESCE(status.bot_username, state.username),
+                paired.user_id, paired.username,
+                MAX(COALESCE(state.next_update_offset, 0) - 1, 0),
+                paired.paired_at
+         FROM telegram_runtime_status status
+         LEFT JOIN telegram_bot_state state
+           ON state.bot_id = status.bot_id
+         LEFT JOIN telegram_paired_users paired
+           ON paired.connection_fingerprint = status.token_fingerprint
+          AND paired.bot_id = status.bot_id
+          AND paired.paired_at = (
+            SELECT MAX(p.paired_at) FROM telegram_paired_users p
+            WHERE p.connection_fingerprint = status.token_fingerprint AND p.bot_id = status.bot_id)
+         WHERE status.id = 1 AND status.bot_id IS NOT NULL",
+    )
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT OR IGNORE INTO legacy_telegram_conversations (id)
+         SELECT id FROM conversations WHERE source = 'telegram'",
+    )
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "UPDATE runtime_runs
+         SET state = 'aborted', abort_requested = 1, active_tool = NULL, queue_position = NULL,
+             error = 'Telegram moved to per-bot connections',
+             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+             completed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+         WHERE state NOT IN ('completed', 'failed', 'aborted')
+           AND conversation_id IN (SELECT id FROM legacy_telegram_conversations)",
+    )
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "UPDATE conversations SET source = 'telegram-carried'
+         WHERE id IN (SELECT id FROM legacy_telegram_conversations)",
+    )
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// After the history: the old chats come back as archived Telegram conversations, and Main's
+/// per-bot connection starts paired to the operator's old private chat. The token moves over in
+/// `credentials.toml` (see `CredentialsConfig::load_from_path`).
+async fn restore_carried_telegram(pool: &SqlitePool) -> Result<()> {
+    let carried: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?)",
+    )
+    .bind(TELEGRAM_CARRY)
+    .fetch_one(pool)
+    .await?;
+    if !carried {
+        return Ok(());
+    }
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    sqlx::query(
+        "UPDATE conversations
+         SET source = 'telegram',
+             archived_at = COALESCE(archived_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+         WHERE id IN (SELECT id FROM legacy_telegram_conversations)",
+    )
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT OR IGNORE INTO bot_telegram_connections
+           (agent_id, enabled, bot_username, allowed_chat_id, allowed_username,
+            last_update_id, state, last_connected_at)
+         SELECT 'main', 1, carry.bot_username, carry.allowed_chat_id,
+                carry.allowed_username,
+                carry.last_update_id,
+                CASE WHEN carry.allowed_chat_id IS NULL THEN 'disconnected' ELSE 'connected' END,
+                carry.paired_at
+         FROM legacy_telegram_carry carry
+         WHERE EXISTS (SELECT 1 FROM bots WHERE id = 'main')",
+    )
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("DROP TABLE legacy_telegram_conversations")
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DROP TABLE legacy_telegram_carry")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
     Ok(())
 }
 
