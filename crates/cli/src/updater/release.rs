@@ -130,10 +130,19 @@ pub(super) fn persist_staged(home: &Path, staged: &StagedUpdate) -> Result<()> {
     Ok(())
 }
 
+/// The recorded staged update, accepted only when it names the launcher's own staged file for
+/// its version. A record pointing anywhere else is ignored rather than executed.
 pub(super) fn staged_update(home: &Path) -> Option<StagedUpdate> {
     let bytes = std::fs::read(home.join("updates/staged.json")).ok()?;
     let staged: StagedUpdate = serde_json::from_slice(&bytes).ok()?;
-    staged.path.is_file().then_some(staged)
+    let version = semver::Version::parse(&staged.version).ok()?;
+    if staged.path != updates::staged_binary_path(home, &version.to_string()) {
+        tracing::warn!(path = %staged.path.display(), "ignoring a staged update outside the launcher's staging location");
+        return None;
+    }
+    std::fs::symlink_metadata(&staged.path)
+        .is_ok_and(|metadata| metadata.file_type().is_file())
+        .then_some(staged)
 }
 
 pub(super) fn automatic_candidate_allowed(home: &Path) -> bool {

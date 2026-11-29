@@ -124,7 +124,15 @@ Rules on the feature pages that the code does not yet follow.
 
 - **An update does not wait for Background processes**: the idle check reads agent runs and dreams only, so replacing the backend stops a running process.
 - **Inline update staging/application suspends managed watchdog probes.** The health-recovery time bounds exclude these serialized operations; independent probing needs to preserve update ownership and rollback safety.
-- **Private releases need authenticated Unix installation and updater support.** The Windows installer uses GitHub authentication, but the managed CLI updater and Unix installer still use anonymous release requests. Private repository releases require manual authenticated downloads there.
+- **Releases must stay public.** The managed CLI updater and the Unix installer read GitHub releases anonymously; a private repository makes every check fail with 404. The Windows installer alone authenticates.
+- **No repair command for a paused install.** `updates retry` refuses while `installing.json` exists, so the operator removes the journal and restores backups by hand, even in the `validating` phase where restoring automatically would be safe.
+- **Activation allows 45 seconds.** A new backend slower than that to report healthy is recorded as failed and pauses the service at its next start.
+- **Idle retries do the heavy preflight first.** While work is active, each automatic attempt (about every minute) hashes the candidate, copies the database and runs the candidate's migrations before asking the server whether it is idle.
+- **The launcher does not update itself.** It keeps running the updater and watchdog code it started with until the service restarts; the CLI contract it calls (`updates probe`, `updates validate-server`, `/api/version/prepare`) must stay compatible.
+- **A crashing backend is not budgeted.** A non-zero exit ends the launcher, and systemd or launchd restart it with a fresh restart budget.
+- **No update surface in the web or macOS app.** Available versions, a recorded failure and a paused install show only in `rushdino updates status` and the logs; skip and `[CRITICAL]` exist only in the API.
+- **A pinned version is not held.** After a manual pin or downgrade, the managed service's automatic mode installs the newest stable again.
+- **A release is public before its install check.** `verify-windows-install` runs after publication, and automatic updates reach every managed install within about six hours.
 
 - **Release downloads have no independent publisher signature.** HTTPS GitHub metadata/checksum files and SHA-256 provide integrity under the GitHub publishing trust boundary; pinned-key signing and key rotation remain to be provisioned.
 - **Interrupted installation journals require operator repair.** The managed launcher pauses rather than restoring an ambiguously activated database. After activation, automatic rollback is deliberately refused to preserve new work and external effects.

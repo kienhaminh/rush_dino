@@ -104,7 +104,7 @@ const HOME_CACHES: [&str; 11] = [
 ];
 
 /// Parts of the runtime home that hold secrets and state.
-const RUNTIME_STATE: [&str; 9] = [
+const RUNTIME_STATE: [&str; 10] = [
     "config.lock",
     "config.toml",
     "config.tmp",
@@ -114,6 +114,7 @@ const RUNTIME_STATE: [&str; 9] = [
     "data.db-shm",
     "data.db-journal",
     ".locks",
+    "updates",
 ];
 
 /// The temp directories every shell may write, canonicalized; together they are one write scope.

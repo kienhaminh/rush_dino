@@ -29,7 +29,7 @@ pub async fn run(beta: bool, version: Option<String>) -> Result<()> {
         ReleaseChannel::Stable
     };
 
-    let status = release_updater::upgrade(channel, version)?;
+    let status = release_updater::upgrade(channel, version).await?;
     println!("{}", status.green());
 
     // Pristine skill files take the new binary's version; edited ones are kept.
@@ -40,7 +40,26 @@ pub async fn run(beta: bool, version: Option<String>) -> Result<()> {
 }
 
 pub async fn run_downgrade(version: String) -> Result<()> {
-    let status = release_updater::downgrade(version)?;
+    if managed_service_running().await {
+        return Err(rushdino_common::AppError::Validation(
+            "stop the managed service before downgrading; it would otherwise restart on the older binary".into(),
+        ));
+    }
+    let status = release_updater::downgrade(version).await?;
     println!("{}", status.green());
+    println!(
+        "{} An older release cannot open a database migrated by a newer one; restore a matching backup before starting it.",
+        "!".yellow()
+    );
     Ok(())
+}
+
+async fn managed_service_running() -> bool {
+    let Ok(client) = crate::api_client::ApiClient::try_new() else {
+        return false;
+    };
+    client
+        .get("/healthz")
+        .await
+        .is_ok_and(|health| health["managed_service"] == true)
 }

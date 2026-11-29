@@ -3,7 +3,9 @@ title: "Schema"
 ---
 
 The migrations in `crates/common/migrations/` are the schema; SQLx applies them in
-timestamp order through `crates/common/src/db.rs`.
+timestamp order through `crates/common/src/db.rs`. The history starts at one baseline,
+`20261129000000_initial.sql`, which holds every table, index, view and trigger and the rows a
+new database starts with; later changes follow it as new migrations.
 
 Automatic shell-review evidence and outcomes live in `shell_reviews`, independently
 of lossy trace projections. Records are action-specific audit evidence, never reusable
@@ -64,6 +66,8 @@ A Space's own migrations run through this ledger, never through `_sqlx_migration
 - A transaction that may write after it reads opens with `BEGIN IMMEDIATE`, in
   tests too. A deferred one fails with "database is locked" when another
   connection writes first; `busy_timeout` does not cover a lock upgrade.
-- A database older than the baseline is backed up and rebuilt; an unknown newer
-  version is refused, never reset. `crates/cli/tests/it/schema_baseline.rs`
+- A database older than the baseline is backed up to `data.db.pre-baseline-<timestamp>`
+  and rebuilt; an unknown newer version is refused, never reset. `crates/common/src/db_tests.rs`
   guards this.
+- Squashing the history into a new baseline is an explicit release decision: every
+  existing database is then rebuilt, keeping only its backup.

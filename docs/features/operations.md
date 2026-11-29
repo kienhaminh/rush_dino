@@ -13,10 +13,14 @@ description: "How RushDino is installed, kept running and updated."
 
 - **Only a managed install updates itself.** The installed service runs a launcher that owns the backend and can replace it. Foreground, development, app-bundle and package-manager binaries never self-install.
 - **Modes.** A managed install defaults to automatic stable updates; the operator can choose download-only or off. Pinned and beta versions are manual. Update control is operator-only.
-- **Trust is the release host plus SHA-256.** A download is checked against the published checksum and staged before the installation is touched. There is no independent publisher signature.
+- **Trust is the release host plus SHA-256.** A download is checked against the published checksum and staged before the installation is touched, by the automatic updater and by `rushdino upgrade` and `downgrade` alike. There is no independent publisher signature.
+- **Update state is the operator's.** The runtime home's `updates/` folder (settings, markers, staged binaries, receipts and database backups) is closed to agents: their file tools and fenced shells can neither read nor write it. The launcher installs only a binary staged at its own path for that version, never a file a record points to elsewhere.
+- **Manual installs stay manual.** `rushdino upgrade --beta`, `--version` and `downgrade` refuse while the managed service runs; they never replace a Homebrew or app-bundle executable. A downgrade does not migrate the database back.
 - **An update waits for idle.** It does not proceed while an agent run or a dream is active, and new work cannot be admitted through another adapter while it checks. It never cancels an agent run or a dream. Background processes do not hold an update back: replacing the backend stops them, a gap listed in [tech-debt.md](../tech-debt.md). Forced termination cancels an update rather than authorizing installation.
 - **The database and binaries roll back together until activation, and never after.** A candidate is validated before it serves; a failure restores both. Once the new version is active, automatic database rollback is forbidden because admitted work may already have external effects.
-- **No guessing.** A failed version is not retried continuously, and an interrupted install pauses the service for repair.
+- **No guessing.** A failed version is not retried continuously, and an interrupted install pauses the service for repair. Asking to apply while a failure is recorded is refused with the failure, not queued.
+- **A failure before installation starts restores service.** When the old backend has stopped but the install journal was never written, the launcher starts the old backend again.
+- **Only what can still be used is kept.** Superseded staged binaries and the preflight database copy are removed; the previous binary and the rollback database stay until the next update.
 - **An unresponsive backend is replaced, within a budget.** When the budget is exhausted the launcher stays paused for the operator. Health recovery never replays a request or a tool.
 
 Why: a background download must not stop an agent turn, and rolling back an executable alone does not undo a database migration. The service must survive its backend's termination on both supported operating systems.
