@@ -1414,6 +1414,11 @@ test("BuildSpacePage sidebar: tree, pins, search and a new thread in the open pr
     expect(host.querySelector("h1")?.textContent).toBe("Build Workspace");
     expect(folder("One")?.getAttribute("aria-expanded")).toBe("true");
     const picker = host.querySelector('section[aria-label="New session"]')!;
+    // The session panel belongs to an open session; the new session screen has none.
+    expect(host.querySelector('aside[aria-label="Session panel"]')).toBeNull();
+    expect(
+      host.querySelector('button[aria-label="Show session panel"]'),
+    ).toBeNull();
     const rows = () =>
       Array.from(
         picker.querySelectorAll<HTMLButtonElement>(
