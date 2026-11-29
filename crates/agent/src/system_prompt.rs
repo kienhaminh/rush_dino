@@ -6,12 +6,15 @@ pub struct SkillEntry {
     pub description: String,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct AgentEntry {
+    pub id: Option<String>,
     pub name: String,
     pub description: String,
     pub icon: Option<String>,
     pub claim_tags: Option<String>,
+    pub space_owner: Option<String>,
+    pub space_lead: bool,
 }
 
 #[derive(Clone, Default)]
@@ -103,6 +106,9 @@ fn build_tooling_section(tools: &[ToolDefinition]) -> Vec<String> {
     if tools.iter().any(|tool| tool.name == "memory") {
         lines.push("Use `memory` to search distilled memory, past conversations, or inbox messages, and to self-manage your working rules and seat notes (`read_self`, `update_self_notes`, `update_self_rules`).".to_owned());
     }
+    if tools.iter().any(|tool| tool.name == "routines") {
+        lines.push("Manage recurring scheduled routines and run history via `routines` (`list`, `get`, `list_runs`, `create`, `update`, `delete`).".to_owned());
+    }
     if tools.iter().any(|tool| tool.name == "generate_image") {
         lines.push("Generate or edit images directly with `generate_image`.".to_owned());
     }
@@ -127,6 +133,18 @@ fn build_agents_section(agents: &[AgentEntry]) -> Vec<String> {
     let mut lines = vec!["## Peer Bots".to_owned()];
     for agent in agents {
         let icon = agent.icon.as_deref().unwrap_or("🤖");
+        let id_hint = agent
+            .id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty() && *id != agent.name)
+            .map(|id| format!(" (`{id}`)"))
+            .unwrap_or_default();
+        let space_badge = match agent.space_owner.as_deref() {
+            Some(space) if agent.space_lead => format!(" [Space Lead: {space}]"),
+            Some(space) => format!(" [Space: {space}]"),
+            None => String::new(),
+        };
         let tags = agent
             .claim_tags
             .as_deref()
@@ -138,7 +156,10 @@ fn build_agents_section(agents: &[AgentEntry]) -> Vec<String> {
         } else {
             format!(" — {}", agent.description.trim())
         };
-        lines.push(format!("- **{}** {}{}{}", agent.name, icon, desc, tags));
+        lines.push(format!(
+            "- **{}**{} {}{}{}{}",
+            agent.name, id_hint, icon, space_badge, desc, tags
+        ));
     }
     lines.push(String::new());
     lines

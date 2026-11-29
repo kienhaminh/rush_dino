@@ -112,6 +112,8 @@ pub fn default_main_template() -> AgentTemplate {
         oversight: Some(OversightLevel::HandOver),
         proof_requirements: None,
         space_owner: None,
+        space_id: None,
+        space_lead: false,
         sandbox_policy: None,
     }
 }
@@ -230,6 +232,12 @@ pub struct AgentTemplate {
     /// Space id that owns this bot while that Space is enabled; `None` for DB-managed bots.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub space_owner: Option<String>,
+    /// Optional Space id this bot belongs to in SQLite `bots`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space_id: Option<String>,
+    /// True when this bot is the designated Lead for its Space.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub space_lead: bool,
     /// Optional sandbox policy loaded from `{agents_dir}/{name}/sandbox.yaml`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sandbox_policy: Option<rushdino_security::policy::types::SandboxPolicy>,

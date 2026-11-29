@@ -37,6 +37,7 @@ function CircularProgress({
   return (
     <span
       data-slot="circular-progress"
+      data-tone={progressTone}
       className={cn(
         "relative inline-flex size-[32px] shrink-0 items-center justify-center",
         className,

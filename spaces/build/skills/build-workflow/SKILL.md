@@ -8,6 +8,8 @@ allowed-tools: message_agent team_tasks build_space read write edit glob grep ba
 
 Read the operator's request and the Build Session header for the project folder, branch, mission, and `build:<id>` Board label. Follow the project's own conventions in files such as `AGENTS.md` and `README`. Every turn in the session, including teammate turns, can write only inside the project folder, temp directories, and known package caches.
 
+Default Build team (auto-registered while `build` is enabled): `build-lead` (**Build Lead**, Space Lead), `build-eng-lead` (**Engineer Lead**), `build-engineer` (**Builder**), `build-qa` (**QA Tester**), and `build-reviewer` (**Reviewer**). For multi-file or multi-step work, route planning and execution through `build-lead`, escalation/environment setup/conflict resolution to `build-eng-lead` (or coordinate `build-engineer`, `build-qa`, and `build-reviewer` directly for small targeted tasks).
+
 Work habits that keep the session moving without the operator:
 
 - Every change goes docs, then tests, then code: update the feature doc, write the tests and run them to see them fail, then implement until they pass. Put this order in each teammate's brief.

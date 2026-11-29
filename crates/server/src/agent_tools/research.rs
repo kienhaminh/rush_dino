@@ -11,9 +11,9 @@ use rushdino_common::{AppError, Result};
 
 use super::{opt_str, required_str, to_pretty_json};
 use crate::spaces::research::{
-    create_paper_row, create_run_row, get_experiment_detail, get_project_detail,
-    list_experiment_rows_from, load_projects, update_experiment_row, update_run_row,
-    CreatePaperRequest, RunInput, UpdateExperimentRequest,
+    create_paper_row, create_run_row, delete_experiment_row, delete_paper_row,
+    get_experiment_detail, get_project_detail, list_experiment_rows_from, load_projects,
+    update_experiment_row, update_run_row, CreatePaperRequest, RunInput, UpdateExperimentRequest,
 };
 
 pub struct ResearchSpaceTool {
@@ -34,7 +34,7 @@ impl Tool for ResearchSpaceTool {
     }
 
     fn description(&self) -> &str {
-        "Inspect and update Research Space projects, experiments, runs, and papers."
+        "Inspect, update, and clean up Research Space projects, experiments, runs, and papers."
     }
 
     fn parameters(&self) -> Value {
@@ -49,9 +49,11 @@ impl Tool for ResearchSpaceTool {
                         "list_experiments",
                         "get_experiment",
                         "update_experiment",
+                        "delete_experiment",
                         "create_run",
                         "update_run",
-                        "create_paper"
+                        "create_paper",
+                        "delete_paper"
                     ],
                     "description": "Research Space operation to run"
                 },
@@ -154,6 +156,16 @@ impl Tool for ResearchSpaceTool {
                 )
                 .await?;
                 json!(paper)
+            }
+            "delete_experiment" => {
+                let id = required_str(&args, "id")?;
+                delete_experiment_row(self.pool.as_ref(), &id).await?;
+                json!({ "deleted": true, "id": id })
+            }
+            "delete_paper" => {
+                let id = required_str(&args, "id")?;
+                delete_paper_row(self.pool.as_ref(), &id).await?;
+                json!({ "deleted": true, "id": id })
             }
             other => {
                 return Err(AppError::Validation(format!(

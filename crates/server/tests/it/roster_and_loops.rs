@@ -498,6 +498,8 @@ async fn disconnected_provider_allows_read_routes() {
             oversight: None,
             proof_requirements: None,
             space_owner: None,
+            space_id: None,
+            space_lead: false,
             sandbox_policy: None,
             avatar: None,
             profile_id: None,

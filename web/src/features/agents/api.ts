@@ -54,16 +54,18 @@ export type Agent = {
   effort?: BotEffort | string | null;
   teamRole?: string | null;
   spaceOwner?: string | null;
+  spaceId?: string | null;
+  spaceLead?: boolean;
   mood?: AgentMood;
   activeTask?: string | null;
+  activity?: AgentActivity | null;
   pendingInboxCount?: number;
   pendingApprovalCount?: number;
-  activity?: AgentActivity | null;
   lastCompletedAt?: string | null;
-  pausedReason?: string | null;
-};
   lastOutcome?: AgentOutcome | null;
   lastOutcomeAt?: string | null;
+  pausedReason?: string | null;
+};
 
 export function agentRoleTags(agent: Agent) {
   const tags = agent.claimTags
@@ -87,6 +89,8 @@ export type AgentInput = {
   modelTier?: string;
   effort?: string;
   temperament?: string;
+  spaceId?: string;
+  spaceLead?: boolean;
   create: boolean;
 };
 

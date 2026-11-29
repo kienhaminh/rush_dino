@@ -3,7 +3,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use rushdino_agent::{Tool, ToolRegistry};
 use rushdino_common::{db, AppError};
-use rushdino_space::{Space, SpaceMigration, SpaceReader};
+use rushdino_space::{Space, SpaceMigration, SpaceReader, SpaceTeammateSpec};
 use serde_json::{json, Value};
 
 use super::SpaceHost;
@@ -41,6 +41,7 @@ static MIGRATIONS: [SpaceMigration; 1] = [SpaceMigration::static_new(
 struct Notes {
     id: &'static str,
     tools: &'static [&'static str],
+    teammates: Vec<SpaceTeammateSpec>,
 }
 
 impl Space for Notes {
@@ -52,6 +53,9 @@ impl Space for Notes {
     }
     fn migrations(&self) -> &[SpaceMigration] {
         &MIGRATIONS
+    }
+    fn teammates(&self) -> Vec<SpaceTeammateSpec> {
+        self.teammates.clone()
     }
     fn main_tools(&self, reader: SpaceReader) -> Vec<Arc<dyn Tool>> {
         self.tools
@@ -92,6 +96,7 @@ async fn switching_a_space_on_and_off_adds_and_removes_mains_functions() {
     let (_dir, host) = host(Notes {
         id: "notes",
         tools: &["notes_count"],
+        teammates: Vec::new(),
     })
     .await;
     let registry = ToolRegistry::new();
@@ -141,7 +146,12 @@ async fn a_space_whose_functions_break_the_rules_stays_off_and_says_why() {
         ("unprefixed name", &["count"][..], false),
         ("more than eight", &NINE[..], false),
     ] {
-        let (_dir, host) = host(Notes { id: "notes", tools }).await;
+        let (_dir, host) = host(Notes {
+            id: "notes",
+            tools,
+            teammates: Vec::new(),
+        })
+        .await;
         let registry = ToolRegistry::new();
         host.switch(&["notes".to_owned()], Some(&registry)).await;
         assert_eq!(names(&registry).len(), if on { 8 } else { 0 }, "{label}");
@@ -156,10 +166,49 @@ async fn a_space_this_build_does_not_list_is_reported_not_fatal() {
     let (_dir, host) = host(Notes {
         id: "notes",
         tools: &["notes_count"],
+        teammates: Vec::new(),
     })
     .await;
     let registry = ToolRegistry::new();
     host.switch(&["ghost".to_owned(), "notes".to_owned()], Some(&registry))
         .await;
     assert_eq!(names(&registry), ["notes_count"]);
+}
+
+#[tokio::test]
+async fn space_host_exposes_lead_bot_and_bot_summaries() {
+    let (_dir, host) = host(Notes {
+        id: "notes",
+        tools: &["notes_count"],
+        teammates: vec![
+            SpaceTeammateSpec {
+                name: "notes-scribe".to_owned(),
+                display_name: Some("Scribe".to_owned()),
+                description: "Takes notes.".to_owned(),
+                system_prompt: "Take notes.".to_owned(),
+                ..Default::default()
+            },
+            SpaceTeammateSpec {
+                name: "notes-lead".to_owned(),
+                display_name: Some("Notes Lead".to_owned()),
+                lead: true,
+                description: "Leads notes.".to_owned(),
+                system_prompt: "Lead notes.".to_owned(),
+                ..Default::default()
+            },
+        ],
+    })
+    .await;
+    let registry = ToolRegistry::new();
+    assert_eq!(host.lead_bot_id("notes"), None);
+    host.switch(&["notes".to_owned()], Some(&registry)).await;
+    assert_eq!(host.lead_bot_id("notes").as_deref(), Some("notes-lead"));
+
+    let view = &host.status().await.unwrap()[0];
+    assert_eq!(view.lead_bot.as_deref(), Some("notes-lead"));
+    assert_eq!(view.bots.len(), 2);
+    assert!(view.bots[0].lead, "lead bot is sorted first");
+    assert_eq!(view.bots[0].id, "notes-lead");
+    assert_eq!(view.bots[0].name, "Notes Lead");
+    assert_eq!(view.bots[1].id, "notes-scribe");
 }

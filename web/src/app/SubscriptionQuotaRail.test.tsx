@@ -121,9 +121,135 @@ test("only connected subscriptions appear and connection changes update the rail
       "Claude Code: Current session 89% remaining · Weekly 30% remaining",
     ]);
     await act(async () => {
+      client.setQueryData(settingsKeys.usage, [
+        {
+          profileId: "codex",
+          status: "available",
+          windows: [
+            {
+              id: "codex.primary",
+              label: "Codex 5-hour",
+              usedPercent: 10,
+              windowDurationMins: 300,
+              resetsAt: null,
+            },
+            {
+              id: "codex.secondary",
+              label: "Codex 7-day",
+              usedPercent: 25,
+              windowDurationMins: 10080,
+              resetsAt: null,
+            },
+          ],
+          credits: {
+            hasCredits: true,
+            unlimited: false,
+            balance: 420.5,
+            unit: "credits",
+          },
+        },
+        ...(client.getQueryData<unknown[]>(settingsKeys.usage) ?? []),
+      ]);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    expect(names()).toEqual([
+      "OpenAI Codex: Current session 90% remaining · Weekly 75% remaining · Credits: 420.5 credits",
+      "Claude Code: Current session 89% remaining · Weekly 30% remaining",
+    ]);
+    await act(async () => {
+      client.setQueryData(settingsKeys.usage, [
+        {
+          profileId: "codex",
+          status: "available",
+          windows: [
+            {
+              id: "codex.primary",
+              label: "Codex 5-hour",
+              usedPercent: 100,
+              windowDurationMins: 300,
+              resetsAt: null,
+            },
+            {
+              id: "codex.secondary",
+              label: "Codex 7-day",
+              usedPercent: 100,
+              windowDurationMins: 10080,
+              resetsAt: null,
+            },
+          ],
+          credits: {
+            hasCredits: true,
+            unlimited: false,
+            balance: 420.5,
+            unit: "credits",
+          },
+        },
+        ...(
+          client.getQueryData<{ profileId: string }[]>(settingsKeys.usage) ?? []
+        ).filter((item) => item.profileId !== "codex"),
+      ]);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    expect(names()).toEqual([
+      "OpenAI Codex: Using credits · Credits: 420.5 credits · Weekly 0% remaining",
+      "Claude Code: Current session 89% remaining · Weekly 30% remaining",
+    ]);
+    const creditRing = host.querySelector(
+      '[data-slot="circular-progress"][data-tone="attention"]',
+    );
+    expect(creditRing?.getAttribute("aria-label")).toBe(
+      "OpenAI Codex using credits",
+    );
+    expect(creditRing?.getAttribute("aria-valuenow")).toBe("100");
+    await act(async () => {
+      client.setQueryData(settingsKeys.usage, [
+        {
+          profileId: "codex",
+          status: "available",
+          windows: [
+            {
+              id: "codex.primary",
+              label: "Codex 5-hour",
+              usedPercent: 100,
+              windowDurationMins: 300,
+              resetsAt: null,
+            },
+            {
+              id: "codex.secondary",
+              label: "Codex 7-day",
+              usedPercent: 100,
+              windowDurationMins: 10080,
+              resetsAt: null,
+            },
+          ],
+          credits: {
+            hasCredits: false,
+            unlimited: false,
+            balance: 0,
+            unit: "credits",
+          },
+        },
+        ...(
+          client.getQueryData<{ profileId: string }[]>(settingsKeys.usage) ?? []
+        ).filter((item) => item.profileId !== "codex"),
+      ]);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    expect(
+      host.querySelector(
+        '[data-slot="circular-progress"][data-tone="attention"]',
+      ),
+    ).toBeNull();
+    await act(async () => {
       client.setQueryData(settingsKeys.connection("codex"), {
         connected: false,
       });
+      client.setQueryData(
+        settingsKeys.usage,
+        (
+          client.getQueryData<{ profileId: string }[]>(settingsKeys.usage) ?? []
+        ).filter((item) => item.profileId !== "codex"),
+      );
       await new Promise((resolve) => setTimeout(resolve, 10));
     });
     expect(names()).toEqual([

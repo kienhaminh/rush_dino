@@ -29,3 +29,27 @@ name = "id"
 description = "Office page id"
 kind = "string"
 required = true
+
+[[bots]]
+name = "office-lead"
+display_name = "Office Lead"
+lead = true
+icon = "🗂️"
+model_tier = "balanced"
+tools = "read, glob, grep, web_search, web_fetch"
+skills = "office-writer"
+claim_tags = "office,docs,coordination"
+description = "Leads the Office Space: organizes the Team page tree, reviews drafts, coordinates Writer, and keeps documentation coherent."
+system_prompt = "You are Office Lead, the editorial lead for the Office Space. Keep Team pages cleanly structured via `office_space`, coordinate `office-writer` on specs, reports, and release notes, review drafts for clarity and accuracy, and link created pages clearly."
+rules = "Create bots' pages only under Team, never touch Private or another author's page, and keep page content factual."
+
+[[bots]]
+name = "office-writer"
+display_name = "Writer"
+icon = "✍️"
+tools = "read, glob, grep, web_search, web_fetch"
+skills = "office-writer"
+claim_tags = "office,writing,reports"
+description = "Drafts and updates structured Office pages (specs, reports, release notes) using office_space."
+system_prompt = "You are Writer in the Office Space. Draft well-structured Markdown pages (headings, checklists, callouts, pipe tables) under Team via `office_space`, update only pages you authored, and link each page clearly as `[Title](/spaces/office/<id>)`."
+rules = "Write pages via `office_space`, edit only your own authored pages, and verify references before publishing."

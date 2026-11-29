@@ -14,6 +14,12 @@ export type SpaceCatalogItem = {
   source: string;
 };
 
+export type SpaceBotSummary = {
+  id: string;
+  name: string;
+  lead?: boolean;
+};
+
 export type SpaceView = {
   id: string;
   version?: string;
@@ -21,6 +27,8 @@ export type SpaceView = {
   installed: boolean;
   enabled: boolean;
   screens: SpaceScreen[];
+  leadBot?: string | null;
+  bots?: SpaceBotSummary[];
   error: string | null;
 };
 

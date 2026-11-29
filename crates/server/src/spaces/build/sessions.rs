@@ -7,10 +7,10 @@ use serde_json::{json, Value};
 use sqlx::Row;
 
 use rushdino_agent::{AgentMessage, AgentMessageStore, BotTask, BotTaskStore, RunListFilter};
-use rushdino_common::{AppError, Result};
+use rushdino_common::{error::RefusalKind, AppError, Result};
 
 use super::{
-    measure, now_iso,
+    git_status, measure, now_iso,
     repos::{load_repos_with_meta, project_name_map},
     worktrees,
 };
@@ -435,6 +435,80 @@ pub(crate) async fn delete_session_row(pool: &sqlx::SqlitePool, id: &str) -> Res
         .execute(pool)
         .await?;
     Ok(())
+}
+
+/// Syncs a session's branch back into its project best-effort, removes its worktree (refusing with
+/// `worktree_has_changes` unless `force` is true), retires its mission, and deletes the session.
+pub async fn delete_session_and_worktree(
+    pool: &sqlx::SqlitePool,
+    background_processes: &rushdino_agent::background_processes::BackgroundProcesses,
+    id: &str,
+    force: bool,
+) -> Result<()> {
+    let Some(mission) = session_mission_id(pool, id).await? else {
+        return Err(AppError::NotFound(format!("unknown build session: {id}")));
+    };
+    let worktree = session_worktree_in(pool, id).await?;
+    if let (Some((project, worktree, branch)), false) = (worktree.as_ref(), force) {
+        let (project, worktree, branch) = (
+            project.clone(),
+            worktree.clone(),
+            branch.clone().unwrap_or_default(),
+        );
+        let dirty = tokio::task::spawn_blocking(move || {
+            worktrees::has_uncommitted_changes(&project, &worktree, &branch)
+        })
+        .await
+        .map_err(|error| AppError::Agent(format!("worktree check failed: {error}")))??;
+        if dirty {
+            return Err(AppError::Refused {
+                kind: RefusalKind::Conflict,
+                code: "worktree_has_changes",
+                message: "this session's worktree has uncommitted changes; commit them or delete with force".into(),
+            });
+        }
+    }
+    rushdino_agent::mission_folders::retire_and_stop(pool, background_processes, &mission).await?;
+    if let Some((project, worktree, branch)) = worktree {
+        tokio::task::spawn_blocking(move || {
+            // Best effort: the branch reaches the project before its working copy goes.
+            if let Some(branch) = branch.as_deref() {
+                let _ = worktrees::sync_branch(&project, &worktree, branch);
+            }
+            worktrees::remove(&worktree)
+        })
+        .await
+        .map_err(|error| AppError::Agent(format!("worktree removal failed: {error}")))??;
+    }
+    delete_session_row(pool, id).await?;
+    Ok(())
+}
+
+/// Brings a worktree session's branch into the project best-effort.
+pub(crate) async fn sync_session_branch(pool: &sqlx::SqlitePool, id: &str) -> Result<()> {
+    if let Some((project, worktree, Some(branch))) = session_worktree_in(pool, id).await? {
+        let _ = tokio::task::spawn_blocking(move || {
+            worktrees::sync_branch(&project, &worktree, &branch)
+        })
+        .await;
+    }
+    Ok(())
+}
+
+/// Syncs the session's branch best-effort and reads changed files and PR/check/review status.
+pub async fn read_session_git_status(
+    pool: &Arc<sqlx::SqlitePool>,
+    runtime: &rushdino_agent::AgentRuntime,
+    id: &str,
+) -> Result<git_status::GitStatus> {
+    let session = load_session_by_id(pool, runtime, id).await?;
+    sync_session_branch(pool.as_ref(), &session.id).await?;
+    Ok(git_status::read(
+        Path::new(&session.repo_path),
+        &session.base_branch,
+        session.branch_name.as_deref(),
+    )
+    .await)
 }
 
 pub async fn measure_session_disk(

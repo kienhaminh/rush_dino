@@ -406,3 +406,101 @@ async fn syncs_and_upgrades_existing_build_space_package() {
     .unwrap();
     assert_eq!(runs["rows"][0]["id"], "run");
 }
+
+#[tokio::test]
+async fn loads_bots_with_single_lead_and_rejects_multiple_leads() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join("migrations")).unwrap();
+    fs::write(
+        dir.path().join("migrations/001_init.sql"),
+        "CREATE TABLE triage_items (id INTEGER PRIMARY KEY);",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("space.toml"),
+        r#"
+id = "triage"
+description = "Triage Space"
+
+[[bots]]
+name = "triage-lead"
+display_name = "Triage Lead"
+lead = true
+description = "Leads triage."
+system_prompt = "You lead triage."
+rules = "Keep queue clean."
+
+[[bots]]
+name = "triage-worker"
+description = "Works triage items."
+system_prompt = "You process items."
+"#,
+    )
+    .unwrap();
+
+    let pkg = load_package(dir.path()).unwrap();
+    assert!(
+        pkg.teammates().is_empty(),
+        "package starter bots must not auto-inject into active space teammates"
+    );
+    let starters = pkg.starter_bots();
+    assert_eq!(starters.len(), 2);
+    assert!(starters[0].lead);
+    assert_eq!(starters[0].display_name.as_deref(), Some("Triage Lead"));
+    assert_eq!(starters[0].rules.as_deref(), Some("Keep queue clean."));
+    assert!(!starters[1].lead);
+    assert!(starters[1].inbox_enabled);
+
+    fs::write(
+        dir.path().join("space.toml"),
+        r#"
+id = "triage"
+description = "Triage Space"
+
+[[bots]]
+name = "lead-a"
+lead = true
+description = "First lead"
+system_prompt = "First."
+
+[[bots]]
+name = "lead-b"
+lead = true
+description = "Second lead"
+system_prompt = "Second."
+"#,
+    )
+    .unwrap();
+    let err = load_package(dir.path()).err().unwrap();
+    assert!(matches!(err, AppError::Validation(_)));
+    assert!(err.to_string().contains("more than one lead"));
+}
+
+#[tokio::test]
+async fn every_bundled_space_declares_default_bots_and_one_lead() {
+    let spaces_dir = tempfile::tempdir().unwrap();
+    let cases: [(&str, &str, usize, &[&str]); 4] = [
+        ("build", "build-lead", 5, &["build-eng-lead", "build-qa"]),
+        ("research", "research-lead", 4, &["research-writer"]),
+        ("office", "office-lead", 2, &[]),
+        ("design", "design-lead", 4, &["design-ux", "design-trends"]),
+    ];
+    for (id, expected_lead, expected_count, required_members) in cases {
+        let source = format!("builtin:{id}");
+        let (pkg, _dir) = install_package_from_source(&source, spaces_dir.path())
+            .await
+            .unwrap();
+        assert!(pkg.teammates().is_empty(), "space {id} teammates empty");
+        let starters = pkg.starter_bots();
+        assert_eq!(starters.len(), expected_count, "space {id}");
+        for member in required_members {
+            assert!(
+                starters.iter().any(|bot| bot.name == *member),
+                "space {id} missing member {member}"
+            );
+        }
+        let leads: Vec<_> = starters.iter().filter(|bot| bot.lead).collect();
+        assert_eq!(leads.len(), 1, "space {id} leads");
+        assert_eq!(leads[0].name, expected_lead, "space {id} lead name");
+    }
+}

@@ -1,3 +1,12 @@
+export type SubscriptionCredits = {
+  hasCredits: boolean;
+  unlimited: boolean;
+  balance?: number | null;
+  used?: number | null;
+  limit?: number | null;
+  unit?: string | null;
+};
+
 export type Subscription = {
   profileId: string;
   profileName: string;
@@ -13,4 +22,5 @@ export type Subscription = {
     windowDurationMins: number | null;
     resetsAt: string | null;
   }[];
+  credits?: SubscriptionCredits | null;
 };

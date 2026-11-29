@@ -56,8 +56,11 @@ impl SpaceMigration {
 #[serde(rename_all = "camelCase")]
 pub struct SpaceTeammateSpec {
     pub name: String,
+    pub display_name: Option<String>,
     pub description: String,
     pub system_prompt: String,
+    pub rules: Option<String>,
+    pub lead: bool,
     pub icon: Option<String>,
     pub tools: Option<String>,
     pub skills: Option<String>,
@@ -76,8 +79,11 @@ impl Default for SpaceTeammateSpec {
     fn default() -> Self {
         Self {
             name: String::new(),
+            display_name: None,
             description: String::new(),
             system_prompt: String::new(),
+            rules: None,
+            lead: false,
             icon: None,
             tools: None,
             skills: None,
@@ -88,20 +94,20 @@ impl Default for SpaceTeammateSpec {
             temperament: None,
             owns: None,
             anti_jobs: None,
-            oversight: Some(OversightLevel::Review),
+            oversight: None,
             proof_requirements: None,
         }
     }
 }
 
 impl SpaceTeammateSpec {
-    pub fn to_agent_template(&self, space_id: &str) -> AgentTemplate {
+    fn build_agent_template(&self, space_id: &str, space_owner: Option<String>) -> AgentTemplate {
         AgentTemplate {
             name: self.name.clone(),
-            display_name: None,
+            display_name: self.display_name.clone(),
             description: self.description.clone(),
             system_prompt: self.system_prompt.clone(),
-            rules: None,
+            rules: self.rules.clone(),
             icon: self.icon.clone(),
             tools: self.tools.clone(),
             skills: self.skills.clone(),
@@ -118,9 +124,20 @@ impl SpaceTeammateSpec {
             anti_jobs: self.anti_jobs.clone(),
             oversight: self.oversight,
             proof_requirements: self.proof_requirements.clone(),
-            space_owner: Some(space_id.to_owned()),
+            space_owner,
+            space_id: Some(space_id.to_owned()),
+            space_lead: self.lead,
             sandbox_policy: None,
         }
+    }
+
+    pub fn to_agent_template(&self, space_id: &str) -> AgentTemplate {
+        self.build_agent_template(space_id, Some(space_id.to_owned()))
+    }
+
+    /// Converts this spec into an ordinary editable DB bot attached to `space_id` (`space_owner: None`).
+    pub fn to_starter_agent_template(&self, space_id: &str) -> AgentTemplate {
+        self.build_agent_template(space_id, None)
     }
 }
 
@@ -172,6 +189,10 @@ pub trait Space: Send + Sync {
     fn main_tools(&self, reader: SpaceReader) -> Vec<Arc<dyn Tool>>;
     /// Space-owned teammates active while the Space is on.
     fn teammates(&self) -> Vec<SpaceTeammateSpec> {
+        Vec::new()
+    }
+    /// Starter bots seeded once into SQLite `bots` when the Space package is installed.
+    fn starter_bots(&self) -> Vec<SpaceTeammateSpec> {
         Vec::new()
     }
     /// Space-bundled skills active while the Space is on.
@@ -240,12 +261,10 @@ pub fn checked_main_tools(space: &dyn Space, reader: SpaceReader) -> Result<Vec<
     Ok(tools)
 }
 
-/// The teammates `space` declares, validated and tagged with `space_owner`.
-pub fn checked_teammates(space: &dyn Space) -> Result<Vec<AgentTemplate>> {
-    let id = space.id();
+fn validate_bot_specs(id: &str, specs: Vec<SpaceTeammateSpec>) -> Result<Vec<SpaceTeammateSpec>> {
     let mut seen = HashSet::new();
-    let mut out = Vec::new();
-    for spec in space.teammates() {
+    let mut seen_lead = false;
+    for spec in &specs {
         let name = spec.name.as_str();
         if name.is_empty() || name.contains('/') || name.contains('\\') || name.starts_with('.') {
             return Err(AppError::Validation(format!(
@@ -263,14 +282,44 @@ pub fn checked_teammates(space: &dyn Space) -> Result<Vec<AgentTemplate>> {
                 "space `{id}` teammate `{name}` must have a non-empty description"
             )));
         }
+        if spec.system_prompt.trim().is_empty() {
+            return Err(AppError::Validation(format!(
+                "space `{id}` teammate `{name}` must have a non-empty system_prompt"
+            )));
+        }
         if !seen.insert(spec.name.clone()) {
             return Err(AppError::Validation(format!(
                 "space `{id}` declares teammate `{name}` twice"
             )));
         }
-        out.push(spec.to_agent_template(id));
+        if spec.lead {
+            if seen_lead {
+                return Err(AppError::Validation(format!(
+                    "space `{id}` declares more than one lead bot"
+                )));
+            }
+            seen_lead = true;
+        }
     }
-    Ok(out)
+    Ok(specs)
+}
+
+/// The teammates `space` declares, validated and tagged with `space_owner`.
+pub fn checked_teammates(space: &dyn Space) -> Result<Vec<AgentTemplate>> {
+    let id = space.id();
+    Ok(validate_bot_specs(id, space.teammates())?
+        .into_iter()
+        .map(|spec| spec.to_agent_template(id))
+        .collect())
+}
+
+/// Starter bots `space` declares, validated and converted to ordinary DB bot templates (`space_owner: None`).
+pub fn checked_starter_bots(space: &dyn Space) -> Result<Vec<AgentTemplate>> {
+    let id = space.id();
+    Ok(validate_bot_specs(id, space.starter_bots())?
+        .into_iter()
+        .map(|spec| spec.to_starter_agent_template(id))
+        .collect())
 }
 
 /// The skills `space` bundles, validated against the Agent Skills naming/description rules.

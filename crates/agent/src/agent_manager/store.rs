@@ -23,7 +23,7 @@ impl AgentManager {
         let rows = sqlx::query(
             "SELECT id, display_name, description, system_prompt, rules, icon, tools, skills, \
              color, avatar_json, profile_id, model, model_tier, effort, inbox_enabled, claim_tags, temperament, \
-             owns, anti_jobs, oversight, proof_requirements \
+             owns, anti_jobs, oversight, proof_requirements, space_id, is_space_lead \
              FROM bots ORDER BY id",
         )
         .fetch_all(pool.as_ref())
@@ -33,6 +33,9 @@ impl AgentManager {
         for row in rows {
             let name: String = row.get("id");
             let display_raw: String = row.get("display_name");
+            let space_id_raw: Option<String> = row.get("space_id");
+            let space_id = space_id_raw.and_then(non_empty_opt);
+            let is_space_lead = row.get::<i64, _>("is_space_lead") != 0 && space_id.is_some();
             let oversight_raw: Option<String> = row.get("oversight");
             let effort_raw: Option<String> = row.get("effort");
             let avatar_raw: Option<String> = row.get("avatar_json");
@@ -64,6 +67,8 @@ impl AgentManager {
                 oversight: oversight_raw.as_deref().and_then(OversightLevel::parse),
                 proof_requirements: row.get("proof_requirements"),
                 space_owner: None,
+                space_id,
+                space_lead: is_space_lead,
                 sandbox_policy: None,
             };
             template.sandbox_policy = rushdino_security::policy::types::SandboxPolicy::load_for_agent(
@@ -176,6 +181,14 @@ impl AgentManager {
         Self::validate_name(&template.name)?;
         self.ensure_not_space_owned(&template.name, template.space_owner.as_deref())?;
 
+        let space_id = template
+            .space_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let space_lead = template.space_lead && space_id.is_some();
+
         if let Some(pool) = &self.pool {
             let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
             let avatar_json = template
@@ -186,8 +199,9 @@ impl AgentManager {
                 "INSERT INTO bots (
                     id, display_name, description, system_prompt, rules, icon, tools, skills,
                     color, avatar_json, profile_id, model, model_tier, effort, inbox_enabled, claim_tags,
-                    temperament, owns, anti_jobs, oversight, proof_requirements, created_at, updated_at
-                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    temperament, owns, anti_jobs, oversight, proof_requirements, space_id, is_space_lead,
+                    created_at, updated_at
+                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                  ON CONFLICT(id) DO UPDATE SET
                     display_name = excluded.display_name,
                     description = excluded.description,
@@ -209,6 +223,8 @@ impl AgentManager {
                     anti_jobs = excluded.anti_jobs,
                     oversight = excluded.oversight,
                     proof_requirements = excluded.proof_requirements,
+                    space_id = excluded.space_id,
+                    is_space_lead = excluded.is_space_lead,
                     updated_at = excluded.updated_at",
             )
             .bind(&template.name)
@@ -232,6 +248,8 @@ impl AgentManager {
             .bind(template.anti_jobs.as_deref())
             .bind(template.oversight.map(|level| level.as_str()))
             .bind(template.proof_requirements.as_deref())
+            .bind(space_id.as_deref())
+            .bind(i64::from(space_lead))
             .bind(&now)
             .bind(&now)
             .execute(pool.as_ref())
@@ -240,6 +258,8 @@ impl AgentManager {
 
         let mut stored = template.clone();
         stored.space_owner = None;
+        stored.space_id = space_id;
+        stored.space_lead = space_lead;
         self.bots
             .write()
             .expect("bots lock poisoned")
@@ -270,6 +290,13 @@ impl AgentManager {
         self.ensure_not_space_owned(&template.name, template.space_owner.as_deref())?;
         let mut stored = template.clone();
         stored.space_owner = None;
+        stored.space_id = template
+            .space_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        stored.space_lead = template.space_lead && stored.space_id.is_some();
         self.bots
             .write()
             .expect("bots lock poisoned")

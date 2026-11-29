@@ -10,7 +10,9 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use sqlx::{Column, Row, TypeInfo, ValueRef};
 
-use crate::{Space, SpaceMigration, SpaceReader, SpaceScreenSpec, SpaceSkillSpec};
+use crate::{
+    Space, SpaceMigration, SpaceReader, SpaceScreenSpec, SpaceSkillSpec, SpaceTeammateSpec,
+};
 
 pub(super) const MANIFEST_FILE: &str = "space.toml";
 
@@ -25,6 +27,79 @@ pub struct SpaceManifest {
     pub queries: Vec<SpaceQuerySpec>,
     #[serde(default)]
     pub screens: Vec<SpaceScreenSpec>,
+    #[serde(default)]
+    pub bots: Vec<SpaceBotManifest>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SpaceBotManifest {
+    pub name: String,
+    #[serde(default)]
+    pub display_name: Option<String>,
+    pub description: String,
+    pub system_prompt: String,
+    #[serde(default)]
+    pub rules: Option<String>,
+    #[serde(default)]
+    pub lead: bool,
+    #[serde(default)]
+    pub icon: Option<String>,
+    #[serde(default)]
+    pub tools: Option<String>,
+    #[serde(default)]
+    pub skills: Option<String>,
+    #[serde(default)]
+    pub color: Option<String>,
+    #[serde(default)]
+    pub model_tier: Option<String>,
+    #[serde(default = "default_bot_inbox_enabled")]
+    pub inbox_enabled: bool,
+    #[serde(default)]
+    pub claim_tags: Option<String>,
+    #[serde(default)]
+    pub temperament: Option<String>,
+    #[serde(default)]
+    pub owns: Option<String>,
+    #[serde(default)]
+    pub anti_jobs: Option<String>,
+    #[serde(default)]
+    pub proof_requirements: Option<String>,
+}
+
+fn default_bot_inbox_enabled() -> bool {
+    true
+}
+
+fn clean_opt(value: Option<String>) -> Option<String> {
+    value
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+}
+
+impl SpaceBotManifest {
+    pub(super) fn into_spec(self) -> SpaceTeammateSpec {
+        SpaceTeammateSpec {
+            name: self.name.trim().to_owned(),
+            display_name: clean_opt(self.display_name),
+            description: self.description.trim().to_owned(),
+            system_prompt: self.system_prompt.trim().to_owned(),
+            rules: clean_opt(self.rules),
+            lead: self.lead,
+            icon: clean_opt(self.icon),
+            tools: clean_opt(self.tools),
+            skills: clean_opt(self.skills),
+            color: clean_opt(self.color),
+            model_tier: clean_opt(self.model_tier),
+            inbox_enabled: self.inbox_enabled,
+            claim_tags: clean_opt(self.claim_tags),
+            temperament: clean_opt(self.temperament),
+            owns: clean_opt(self.owns),
+            anti_jobs: clean_opt(self.anti_jobs),
+            oversight: None,
+            proof_requirements: clean_opt(self.proof_requirements),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -59,6 +134,7 @@ pub struct FolderSpace {
     pub(super) description: String,
     pub(super) migrations: Vec<SpaceMigration>,
     pub(super) queries: Vec<SpaceQuerySpec>,
+    pub(super) bots: Vec<SpaceTeammateSpec>,
     pub(super) skills: Vec<SpaceSkillSpec>,
     pub(super) screens: Vec<SpaceScreenSpec>,
     pub(super) root: PathBuf,
@@ -98,6 +174,10 @@ impl Space for FolderSpace {
                 }) as Arc<dyn Tool>
             })
             .collect()
+    }
+
+    fn starter_bots(&self) -> Vec<SpaceTeammateSpec> {
+        self.bots.clone()
     }
 
     fn skills(&self) -> Vec<SpaceSkillSpec> {

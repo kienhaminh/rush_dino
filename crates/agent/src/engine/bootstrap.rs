@@ -72,10 +72,13 @@ pub fn bot_system_prompt_params(
         .iter()
         .filter(|a| Some(a.name.as_str()) != active_id)
         .map(|a| AgentEntry {
+            id: Some(a.name.clone()),
             name: a.display_name.clone().unwrap_or_else(|| a.name.clone()),
             description: a.description.clone(),
             icon: a.icon.clone(),
             claim_tags: a.claim_tags.clone(),
+            space_owner: a.space_id.clone().or_else(|| a.space_owner.clone()),
+            space_lead: a.space_lead,
         })
         .collect();
 

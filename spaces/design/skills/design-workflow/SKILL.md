@@ -8,6 +8,8 @@ allowed-tools: read write edit glob grep bash message_agent send_user
 
 The message header names the design file, its folder, and the page and frame the operator has selected. Every turn on this design file, including teammate turns, can write only inside that folder, temp directories, and known package caches.
 
+Default Design team (auto-registered while `design` is enabled): `design-lead` (**Design Lead**, Space Lead), `design-ux` (**UX Researcher**), `design-trends` (**Market & UI Scout**), and `design-maker` (**Designer**). Coordinate `design-lead` for visual direction/critique, `design-ux` for user behavior & flows, `design-trends` for market & UI benchmarks, and `design-maker` for multi-frame execution when helpful.
+
 1. Read `DESIGN.md` in the folder first when it exists: it holds this file's rules and tokens. Look at the existing frames on the page before drawing a new one, and keep to their type, colour and spacing.
 2. A page is a direct subfolder of the design file's folder; frames directly in the folder are on the page `Frames`. A frame is one `.svg` or `.html` file in a page folder, named for what it shows (for example `Hero B.svg`). "This frame" means the selected one; a new option is a new file next to it, never an overwrite, unless the operator asks for an edit.
 3. Make every frame self-contained: no scripts, no external stylesheets, fonts or images. Use inline styles, inline SVG and `data:` images. The app draws frames without running scripts.

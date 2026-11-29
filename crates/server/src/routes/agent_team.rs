@@ -44,6 +44,10 @@ pub struct PersistTeammateRequest {
     pub oversight: Option<String>,
     /// Required proof of work before reporting completion.
     pub proof_requirements: Option<String>,
+    /// Optional Space id this bot belongs to. Empty string clears it.
+    pub space_id: Option<String>,
+    /// Optional Space Lead flag when `space_id` is set.
+    pub space_lead: Option<bool>,
     /// True when creating: an existing agent with the same id is a conflict.
     #[serde(default)]
     pub create: bool,
@@ -112,6 +116,8 @@ pub async fn persist_agent(
         anti_jobs: payload.anti_jobs,
         oversight: payload.oversight,
         proof_requirements: payload.proof_requirements,
+        space_id: payload.space_id,
+        space_lead: payload.space_lead,
         create: payload.create,
     };
     let template = match engine.as_ref() {
@@ -157,18 +163,18 @@ pub async fn persist_agent(
     let mut item = agent_to_list_item(template, workspace);
     item.mood = status.mood;
     item.active_task = status.active_task;
+    item.activity = status.activity;
     item.pending_inbox_count = status.pending_inbox_count;
     item.pending_approval_count = status.pending_approval_count;
     item.last_completed_at = status.last_completed_at;
+    item.last_outcome = status.last_outcome;
+    item.last_outcome_at = status.last_outcome_at;
     item.health = status.health;
     item.resolved_model = resolved_model;
     item.model_source = model_source;
-    item.activity = status.activity;
     Ok(Json(item))
 }
 
-    item.last_outcome = status.last_outcome;
-    item.last_outcome_at = status.last_outcome_at;
 /// POST /api/agents/:id/assign — persist work targeted at a named teammate.
 pub async fn assign_agent_work(
     Path(id): Path<String>,

@@ -168,6 +168,8 @@ pub fn bot_template(name: &str, description: &str, system_prompt: &str) -> rushd
         oversight: None,
         proof_requirements: None,
         space_owner: None,
+        space_id: None,
+        space_lead: false,
         sandbox_policy: None,
     }
 }

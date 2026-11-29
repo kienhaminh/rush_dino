@@ -41,7 +41,8 @@ async fn codex(State(mock): State<Mock>, headers: HeaderMap) -> (StatusCode, Jso
         Json(json!({"plan_type":"plus", "rate_limit":{
             "primary_window":{"used_percent":25.5,"limit_window_seconds":18000,"reset_at":4102444800_i64},
             "secondary_window":{"used_percent":100,"limit_window_seconds":604800,"reset_at":4102444800_i64}
-        }, "additional_rate_limits":[{"limit_name":"Fast", "metered_feature":"fast", "rate_limit":{
+        }, "credits":{"has_credits":true, "unlimited":false, "balance":"125.5"},
+        "additional_rate_limits":[{"limit_name":"Fast", "metered_feature":"fast", "rate_limit":{
             "primary_window":{"used_percent":10,"limit_window_seconds":18000,"reset_at":4102444800_i64}
         }}]})),
     )
@@ -64,7 +65,8 @@ async fn claude(State(mock): State<Mock>, headers: HeaderMap) -> (StatusCode, Js
             "seven_day":{"utilization":0,"resets_at":"2100-01-01T00:00:00Z"},
             "seven_day_opus":{"utilization":80,"resets_at":"2100-01-01T00:00:00Z"},
             "seven_day_sonnet":null,
-            "seven_day_bad":{"utilization":150,"resets_at":null}
+            "seven_day_bad":{"utilization":150,"resets_at":null},
+            "extra_usage":{"is_enabled":true,"used_credits":1500,"monthly_limit":5000}
         })),
     )
 }
@@ -173,6 +175,8 @@ async fn subscriptions_report_remote_quota_cache_failures_and_account_changes() 
     assert_eq!(openai["windows"][0]["usedPercent"], 25.5);
     assert_eq!(openai["windows"][1]["usedPercent"], 100.0);
     assert!(openai["windows"].as_array().unwrap().len() >= 3);
+    assert_eq!(openai["credits"]["balance"], 125.5);
+    assert_eq!(openai["credits"]["unit"], "credits");
     let anthropic = plans
         .iter()
         .find(|p| p["profileId"] == "claude-plan")
@@ -182,6 +186,9 @@ async fn subscriptions_report_remote_quota_cache_failures_and_account_changes() 
         3,
         "{anthropic}"
     );
+    assert_eq!(anthropic["credits"]["used"], 15.0);
+    assert_eq!(anthropic["credits"]["limit"], 50.0);
+    assert_eq!(anthropic["credits"]["unit"], "usd");
     assert!(plans
         .iter()
         .any(|p| p["profileId"] == "not-connected" && p["status"] == "disconnected"));

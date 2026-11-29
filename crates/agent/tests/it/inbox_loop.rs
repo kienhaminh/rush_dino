@@ -64,6 +64,8 @@ async fn a_pair_trading_messages_alone_is_held_after_the_streak() {
                 oversight: None,
                 proof_requirements: None,
                 space_owner: None,
+                space_id: None,
+                space_lead: false,
                 sandbox_policy: None,
             })
             .await
@@ -166,6 +168,8 @@ async fn the_sender_is_the_running_agent_and_reads_only_its_own_inbox() {
                 oversight: None,
                 proof_requirements: None,
                 space_owner: None,
+                space_id: None,
+                space_lead: false,
                 sandbox_policy: None,
             })
             .await

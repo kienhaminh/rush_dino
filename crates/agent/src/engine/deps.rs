@@ -25,7 +25,8 @@ use crate::{
         file_write::FileWriteTool, generate_image::GenerateImageTool, glob_search::GlobSearchTool,
         grep_search::GrepSearchTool, memory::MemoryTool, message_agent::MessageAgentTool,
         present_message::PresentMessageTool, request_user_input::RequestUserInputTool,
-        send_message::SendUserTool, skill_load::SkillLoadTool, skill_search::SkillSearchTool,
+        routines::RoutinesTool, send_message::SendUserTool, skill_load::SkillLoadTool,
+        skill_search::SkillSearchTool,
         team_tasks::TeamTasksTool, web_fetch::WebFetchTool, web_search::WebSearchTool,
     },
     tracing::{ModelIdentity, SpanOpener, TraceStore},
@@ -207,10 +208,11 @@ pub fn build_engine_deps(
             agent_manager_c,
         ));
         r.register(MemoryTool::new(
-            pool_c,
+            pool_c.clone(),
             message_store.clone(),
             agent_manager.clone(),
         ));
+        r.register(RoutinesTool::new(pool_c, agent_manager.clone()));
         r.register(BackgroundProcessTool::new(launcher_c));
         r.register(GenerateImageTool::new(images_c));
         r.register(SkillSearchTool::new(skills.clone()));

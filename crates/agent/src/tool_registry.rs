@@ -209,7 +209,7 @@ impl Default for ToolRegistry {
 }
 
 /// The built-in tools Main runs with.
-pub const MAIN_TOOLS: [&str; 21] = [
+pub const MAIN_TOOLS: [&str; 22] = [
     "bash",
     "read",
     "write",
@@ -227,6 +227,7 @@ pub const MAIN_TOOLS: [&str; 21] = [
     "channel_send",
     "team_tasks",
     "memory",
+    "routines",
     "background_process",
     "generate_image",
     "capabilities",
@@ -243,6 +244,7 @@ pub const AGENT_BASE_TOOLS: &[&str] = &[
     "channel_send",
     "team_tasks",
     "memory",
+    "routines",
     "background_process",
     "generate_image",
     "capabilities",
@@ -262,7 +264,7 @@ pub fn parse_tool_list(tools: &Option<String>) -> Vec<String> {
 }
 
 /// The built-in tools a teammate or specialist may hold.
-pub const TEAM_TOOLS: [&str; 18] = [
+pub const TEAM_TOOLS: [&str; 19] = [
     "bash",
     "read",
     "write",
@@ -277,6 +279,7 @@ pub const TEAM_TOOLS: [&str; 18] = [
     "channel_send",
     "team_tasks",
     "memory",
+    "routines",
     "background_process",
     "generate_image",
     "capabilities",

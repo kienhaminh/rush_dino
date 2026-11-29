@@ -78,4 +78,36 @@ async fn research_space_tool_schema_and_roundtrip_work() {
         .await
         .unwrap_err();
     assert!(err.to_string().contains("must be a number or null"));
+
+    let paper: Value = serde_json::from_str(
+        &tool
+            .execute(json!({
+                "action": "create_paper",
+                "project_id": "p1",
+                "experiment_id": "e1",
+                "title": "Demo Paper"
+            }))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    let paper_id = paper["id"].as_str().unwrap();
+
+    let deleted_paper: Value = serde_json::from_str(
+        &tool
+            .execute(json!({ "action": "delete_paper", "id": paper_id }))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(deleted_paper, json!({ "deleted": true, "id": paper_id }));
+
+    let deleted_exp: Value = serde_json::from_str(
+        &tool
+            .execute(json!({ "action": "delete_experiment", "id": "e1" }))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(deleted_exp, json!({ "deleted": true, "id": "e1" }));
 }

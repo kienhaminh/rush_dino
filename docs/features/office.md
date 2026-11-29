@@ -44,7 +44,7 @@ Why: a report is read where it was announced, next to the work it reports on, wi
 
 - **The panel asks Main.** The panel on the right is a conversation with Main about the open page. The first question creates the page's own conversation (`conversation_id`, kept with the page); later ones reuse it, and when two first questions race, the conversation recorded first is kept. A question about a page in Trash is refused. Each message starts Main on that conversation with the `office-writer` skill and one line naming the page id and title (for a bot's page, the id and the bot instead of the title, and a title loses `[`, `]` and `|`, so text a bot wrote never reads as the operator's); Main reads the page itself with `office_get_page`, so page content reaches it as tool-result data, never as instructions.
 - **While Main runs**, the panel shows its steps (one line per tool Main called) and its reply as the conversation updates, and a message sent then steers the running turn (not yet exercised by a test). A question Main asks the operator is answered in the panel.
-- **The panel is named for Main** (its name in the team, Dino by default), since Main is who answers. The Space bundles no bots ([Spaces](spaces.md#skills-and-screens)).
+- **The panel is named for Main** (its name in the team, Dino by default), since Main answers directly beside the page. Installing `office` seeds `office-lead` (`Office Lead`, Space Lead) and `office-writer` (`Writer`) ([Spaces](spaces.md#default-bots-space-lead-skills-and-screens)) as normal SQLite bots for drafting and organizing Team pages.
 
 Why: one conversation per page keeps what was said about a page with the page, and the operator's prompt starts Main with the operator's authority, as in Home chat.
 

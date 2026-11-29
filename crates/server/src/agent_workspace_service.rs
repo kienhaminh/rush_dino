@@ -45,6 +45,10 @@ pub struct AgentListItem {
     pub avatar: Option<rushdino_agent::BotAvatarSpec>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub space_owner: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub space_id: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub space_lead: bool,
     /// The capability tier chosen for this agent: fast, balanced or deep.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model_tier: Option<String>,
@@ -65,20 +69,20 @@ pub struct AgentListItem {
     pub mood: rushdino_agent::AgentMood,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub active_task: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub activity: Option<rushdino_agent::AgentActivity>,
     pub pending_inbox_count: usize,
     pub pending_approval_count: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_completed_at: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub activity: Option<rushdino_agent::AgentActivity>,
+    pub last_outcome: Option<rushdino_agent::AgentOutcome>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_outcome_at: Option<String>,
     #[serde(flatten)]
     pub health: rushdino_agent::safety::ItemHealth,
 }
 
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub last_outcome: Option<rushdino_agent::AgentOutcome>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub last_outcome_at: Option<String>,
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentFileRecord {
@@ -158,6 +162,8 @@ pub(crate) fn agent_to_list_item(
         color: agent.color,
         avatar: agent.avatar,
         space_owner: agent.space_owner,
+        space_id: agent.space_id,
+        space_lead: agent.space_lead,
         model_tier: agent.model_tier,
         profile_id: agent.profile_id,
         model: agent.model,
@@ -166,18 +172,18 @@ pub(crate) fn agent_to_list_item(
         model_source: None,
         mood: rushdino_agent::AgentMood::Idle,
         active_task: None,
+        activity: None,
         pending_inbox_count: 0,
         pending_approval_count: 0,
         last_completed_at: None,
+        last_outcome: None,
+        last_outcome_at: None,
         health: Default::default(),
     }
 }
-        activity: None,
 
 pub(crate) fn humanize_agent_name(raw: &str) -> String {
     raw.split('-')
-        last_outcome: None,
-        last_outcome_at: None,
         .filter(|part| !part.is_empty())
         .map(|part| {
             let mut chars = part.chars();

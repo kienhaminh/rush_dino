@@ -1,10 +1,11 @@
 import { useId, useMemo, useState } from "react";
 import { FormSelect } from "./FormSelect";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { Sparkles } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Field,
   FieldDescription,
@@ -19,6 +20,7 @@ import { agentsApi, agentKeys } from "./api";
 import type { Agent, BotAvatarSpec } from "./api";
 import { AvatarStudioPicker } from "./AvatarStudioPicker";
 import { resolveBotAvatar } from "./botAvatarData";
+import { spaceKeys, spacesApi } from "@/features/spaces/api";
 import {
   BLUEPRINT_CATEGORIES,
   JOB_BLUEPRINTS,
@@ -91,6 +93,31 @@ export function AgentEditor({
       color: resolved.color.id,
     };
   });
+  const [spaceId, setSpaceId] = useState(agent?.spaceId ?? "");
+  const [spaceLead, setSpaceLead] = useState(Boolean(agent?.spaceLead));
+
+  const spacesQuery = useQuery({
+    queryKey: spaceKeys.all,
+    queryFn: ({ signal }) => spacesApi.list(signal),
+    enabled: !isMain,
+    retry: false,
+  });
+  const installedSpaces = useMemo(
+    () => (Array.isArray(spacesQuery.data) ? spacesQuery.data : []),
+    [spacesQuery.data],
+  );
+  const spaceOptions = useMemo(() => {
+    const options = [{ value: "", label: "None" }];
+    for (const space of installedSpaces) {
+      const label = space.id.charAt(0).toUpperCase() + space.id.slice(1);
+      options.push({ value: space.id, label });
+    }
+    if (spaceId && !installedSpaces.some((space) => space.id === spaceId)) {
+      const label = spaceId.charAt(0).toUpperCase() + spaceId.slice(1);
+      options.push({ value: spaceId, label });
+    }
+    return options;
+  }, [installedSpaces, spaceId]);
 
   const filteredBlueprints = useMemo(() => {
     const q = blueprintQuery.trim().toLowerCase();
@@ -160,6 +187,8 @@ export function AgentEditor({
         modelTier: isEditing ? modelTierRaw : modelTierRaw || undefined,
         effort: effortValue,
         temperament: !isEditing && temperamentRaw ? temperamentRaw : undefined,
+        spaceId: isMain ? undefined : isEditing ? spaceId : spaceId || undefined,
+        spaceLead: isMain ? undefined : Boolean(spaceId) && spaceLead,
         create: !isEditing,
       });
     },
@@ -482,6 +511,34 @@ export function AgentEditor({
               />
             </Field>
           )}
+          {!isMain && spaceOptions.length > 1 ? (
+            <div className="flex flex-col gap-2">
+              <Field>
+                <FieldLabel htmlFor="agent-space">Space (optional)</FieldLabel>
+                <FormSelect
+                  id="agent-space"
+                  options={spaceOptions}
+                  value={spaceId}
+                  onValueChange={(next) => {
+                    setSpaceId(next);
+                    if (!next) setSpaceLead(false);
+                  }}
+                />
+              </Field>
+              {spaceId ? (
+                <label className="flex cursor-pointer items-center gap-2 text-sm text-foreground">
+                  <Checkbox
+                    id="agent-space-lead"
+                    checked={spaceLead}
+                    onCheckedChange={(checked) =>
+                      setSpaceLead(Boolean(checked))
+                    }
+                  />
+                  <span>Space Lead</span>
+                </label>
+              ) : null}
+            </div>
+          ) : null}
           {!isMain ? (
             <Field>
               <FieldLabel htmlFor="agent-skills">

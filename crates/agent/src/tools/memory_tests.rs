@@ -82,6 +82,8 @@ async fn memory_tool_self_manages_rules_and_notes_per_actor() {
             oversight: None,
             proof_requirements: None,
             space_owner: None,
+            space_id: None,
+            space_lead: false,
             sandbox_policy: None,
         })
         .await

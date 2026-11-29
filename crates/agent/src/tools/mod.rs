@@ -12,6 +12,7 @@ pub mod memory;
 pub mod message_agent;
 pub mod present_message;
 pub mod request_user_input;
+pub mod routines;
 pub mod send_message;
 pub mod skill_load;
 pub mod skill_search;

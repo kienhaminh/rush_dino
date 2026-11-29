@@ -331,6 +331,9 @@ function InstalledTile({
   onUninstall: () => void;
 }) {
   const screens = space.enabled ? space.screens : [];
+  const bots = space.bots ?? [];
+  const leadBot = bots.find((b) => b.lead) ?? (space.leadBot ? { id: space.leadBot, name: space.leadBot, lead: true } : undefined);
+  const peerCount = leadBot ? bots.filter((b) => b.id !== leadBot.id).length : bots.length;
   return (
     <SpaceTile
       id={space.id}
@@ -340,6 +343,13 @@ function InstalledTile({
       selected={selected}
       footer={
         <>
+          {bots.length ? (
+            <p className="w-full text-xs text-subtle-foreground">
+              {leadBot
+                ? `Lead: ${leadBot.name}${peerCount > 0 ? ` · +${peerCount} ${peerCount === 1 ? "bot" : "bots"}` : ""}`
+                : `${bots.length} ${bots.length === 1 ? "bot" : "bots"}`}
+            </p>
+          ) : null}
           {space.version ? (
             <span className="font-mono text-xs text-subtle-foreground">
               v{space.version}

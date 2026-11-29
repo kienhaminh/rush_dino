@@ -36,6 +36,7 @@ fn build_teammate_template(
         ("model_tier", &input.model_tier),
         ("effort", &input.effort),
         ("oversight", &input.oversight),
+        ("space_id", &input.space_id),
     ] {
         if value
             .as_ref()
@@ -240,6 +241,17 @@ fn build_teammate_template(
             .and_then(|t| t.proof_requirements.clone()),
     );
     let color = clearable(&input.color, existing.as_ref().and_then(|t| t.color.clone()));
+    let space_id = clearable(
+        &input.space_id,
+        existing.as_ref().and_then(|t| t.space_id.clone()),
+    );
+    let space_lead = if space_id.is_some() {
+        input
+            .space_lead
+            .unwrap_or_else(|| existing.as_ref().map(|t| t.space_lead).unwrap_or(false))
+    } else {
+        false
+    };
     let avatar = match input.avatar.as_ref() {
         Some(spec) => Some(validate_avatar(spec)?),
         None => existing.as_ref().and_then(|t| t.avatar.clone()),
@@ -276,6 +288,8 @@ fn build_teammate_template(
         oversight,
         proof_requirements,
         space_owner: None,
+        space_id,
+        space_lead,
         sandbox_policy: existing.as_ref().and_then(|t| t.sandbox_policy.clone()),
     })
 }

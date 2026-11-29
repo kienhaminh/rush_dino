@@ -24,6 +24,7 @@ pub mod spaces;
 pub struct SpaceOpToolContext {
     pub pool: Arc<SqlitePool>,
     pub runtime: Arc<AgentRuntime>,
+    pub background_processes: Arc<rushdino_agent::background_processes::BackgroundProcesses>,
     pub data_dir: PathBuf,
 }
 
@@ -52,6 +53,7 @@ pub fn build_space_op_tools_for(space_id: &str, ctx: &SpaceOpToolContext) -> Vec
         "build" => vec![Arc::new(build::BuildSpaceTool::new(
             ctx.pool.clone(),
             ctx.runtime.clone(),
+            ctx.background_processes.clone(),
         ))],
         "research" => vec![Arc::new(research::ResearchSpaceTool::new(
             ctx.pool.clone(),

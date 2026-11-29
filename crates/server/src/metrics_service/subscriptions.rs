@@ -5,7 +5,7 @@ use rushdino_common::{
     AppError, Result,
 };
 use rushdino_providers::{
-    subscription_quota::{self, QuotaWindow, SubscriptionQuotaSnapshot},
+    subscription_quota::{self, QuotaCredits, QuotaWindow, SubscriptionQuotaSnapshot},
     types::{AnthropicAuth, OpenAIAuth, ProviderConfig},
 };
 use serde::Serialize;
@@ -25,6 +25,8 @@ pub struct SubscriptionMetrics {
     observed_at: Option<String>,
     error: Option<String>,
     windows: Vec<QuotaWindow>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    credits: Option<QuotaCredits>,
 }
 
 /// How often the server refreshes subscription quota with no Metrics screen open.
@@ -64,6 +66,7 @@ pub async fn collect(state: &AppState) -> Result<Vec<SubscriptionMetrics>> {
             observed_at: None,
             error: None,
             windows: Vec::new(),
+            credits: None,
         };
         let connected = credentials
             .profiles
@@ -170,6 +173,7 @@ async fn refresh(
         {
             entry.plan_type = snapshot.plan_type;
             entry.windows = snapshot.windows;
+            entry.credits = snapshot.credits;
             entry.status = if entry.error.is_some() {
                 "stale"
             } else {

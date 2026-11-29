@@ -411,6 +411,57 @@ async fn builtin_build_space_installs_enforces_skill_screens_and_rejects_routes_
     assert_eq!(status, StatusCode::OK, "{session}");
     assert_eq!(session["status"], "intake");
 
+    let spaces_after = api.get("/api/spaces").await;
+    let build_view = spaces_after
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|space| space["id"] == "build")
+        .expect("build space view");
+    assert_eq!(build_view["leadBot"], "build-lead");
+    assert_eq!(build_view["bots"].as_array().unwrap().len(), 5);
+
+    let agents_on = api.get("/api/agents").await;
+    let build_agents: Vec<&Value> = agents_on["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|agent| agent["spaceId"] == "build")
+        .collect();
+    assert_eq!(build_agents.len(), 5, "{build_agents:?}");
+    for expected in ["build-eng-lead", "build-qa"] {
+        assert!(
+            build_agents.iter().any(|agent| agent["id"] == expected),
+            "missing {expected} in build_agents"
+        );
+    }
+    assert!(
+        build_agents
+            .iter()
+            .all(|agent| agent.get("spaceOwner").is_none_or(Value::is_null)),
+        "seeded bots must be normal SQLite user bots without spaceOwner"
+    );
+    let lead = build_agents
+        .iter()
+        .find(|agent| agent["id"] == "build-lead")
+        .expect("build-lead seeded");
+    assert_eq!(lead["spaceLead"], true);
+
+    let (status, custom_build_bot) = api
+        .call(
+            Method::POST,
+            "/api/agents",
+            Some(json!({
+                "name": "build-docs",
+                "description": "Custom build docs helper",
+                "spaceId": "build",
+                "create": true
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{custom_build_bot}");
+    assert_eq!(custom_build_bot["spaceId"], "build");
+
     let (status, team) = api
         .call(
             Method::POST,
@@ -419,7 +470,11 @@ async fn builtin_build_space_installs_enforces_skill_screens_and_rejects_routes_
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{team}");
-    assert_eq!(team["created"].as_array().unwrap().len(), 3);
+    assert_eq!(team["created"], json!(["build-architect"]));
+    assert_eq!(
+        team["existing"],
+        json!(["build-engineer", "build-reviewer"])
+    );
 
     let (status, off) = api
         .call(
@@ -436,6 +491,22 @@ async fn builtin_build_space_installs_enforces_skill_screens_and_rejects_routes_
         "disabling build removes build_space: {:?}",
         main_functions(&state)
     );
+
+    let agents_off = api.get("/api/agents").await;
+    assert_eq!(
+        agents_off["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|agent| agent["id"] == "build-lead" || agent["id"] == "build-qa")
+            .count(),
+        2,
+        "disabling build keeps seeded starter bots as normal user bots"
+    );
+    let (del_status, del_body) = api
+        .call(Method::DELETE, "/api/agents/build-qa", None)
+        .await;
+    assert_eq!(del_status, StatusCode::OK, "seeded bot must be deletable: {del_body}");
 
     let (status, body) = api
         .call(

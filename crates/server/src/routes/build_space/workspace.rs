@@ -11,10 +11,12 @@ use serde_json::{json, Value};
 
 use rushdino_common::{AppError, Result};
 
-use crate::spaces::build::{git_status, project_files, worktrees, BuildSession};
+use crate::spaces::build::{
+    git_status, project_files, read_session_git_status, sync_session_branch, BuildSession,
+};
 use crate::state::AppState;
 
-use super::{load_session_row, require_build_enabled, session_worktree};
+use super::{load_session_row, require_build_enabled};
 
 #[derive(Debug, Deserialize)]
 pub struct ProjectPathQuery {
@@ -27,33 +29,18 @@ fn session_folder(session: &BuildSession) -> &Path {
     Path::new(&session.repo_path)
 }
 
-/// Brings a worktree session's branch into the project so git reads there see its commits; best
-/// effort, since the inspector shows whatever the project then holds.
-async fn sync_session_branch(state: &AppState, session: &BuildSession) -> Result<()> {
-    let Some((project, worktree, Some(branch))) = session_worktree(state, &session.id).await?
-    else {
-        return Ok(());
-    };
-    let _ =
-        tokio::task::spawn_blocking(move || worktrees::sync_branch(&project, &worktree, &branch))
-            .await;
-    Ok(())
-}
-
 /// The session branch's changes, pull request, checks and reviews, read from git and `gh`.
 pub async fn get_session_git(
     AxumPath(id): AxumPath<String>,
     State(state): State<AppState>,
 ) -> Result<Json<git_status::GitStatus>> {
     require_build_enabled(&state)?;
-    let session = load_session_row(&state, &id).await?;
-    sync_session_branch(&state, &session).await?;
-    let status = git_status::read(
-        session_folder(&session),
-        &session.base_branch,
-        session.branch_name.as_deref(),
+    let status = read_session_git_status(
+        &state.pool(),
+        state.runtime.agent_runtime().as_ref(),
+        &id,
     )
-    .await;
+    .await?;
     Ok(Json(status))
 }
 
@@ -129,7 +116,7 @@ pub async fn get_session_diff(
         .branch_name
         .as_deref()
         .ok_or_else(|| AppError::Validation("this session has no branch to compare".into()))?;
-    sync_session_branch(&state, &session).await?;
+    sync_session_branch(state.pool().as_ref(), &session.id).await?;
     Ok(Json(
         project_files::file_diff(
             session_folder(&session),

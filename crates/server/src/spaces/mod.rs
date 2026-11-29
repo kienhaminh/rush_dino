@@ -23,6 +23,16 @@ use serde_json::Value;
 use sqlx::SqlitePool;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpaceBotSummary {
+    pub id: String,
+    pub name: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub lead: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SpaceView {
     pub id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -31,6 +41,10 @@ pub struct SpaceView {
     pub installed: bool,
     pub enabled: bool,
     pub screens: Vec<SpaceScreenSpec>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lead_bot: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bots: Vec<SpaceBotSummary>,
     /// Why the Space stayed off when `[spaces]` last enabled it.
     pub error: Option<String>,
 }
@@ -120,6 +134,20 @@ impl SpaceHost {
             .values()
             .flat_map(|items| items.iter().cloned())
             .collect()
+    }
+
+    /// Returns the designated Lead bot id for an enabled Space, if it declares one.
+    pub fn lead_bot_id(&self, space_id: &str) -> Option<String> {
+        self.teammates
+            .read()
+            .expect("space teammates lock poisoned")
+            .get(space_id)
+            .and_then(|items| {
+                items
+                    .iter()
+                    .find(|bot| bot.space_lead)
+                    .map(|bot| bot.name.clone())
+            })
     }
 
     /// Clones every Space-bundled skill currently on, paired with its Space id.
@@ -350,14 +378,46 @@ impl SpaceHost {
             .status()
             .await?
             .into_iter()
-            .map(|status| SpaceView {
-                enabled: on.contains_key(&status.id),
-                screens: screens.get(&status.id).cloned().unwrap_or_default(),
-                error: errors.get(&status.id).cloned(),
-                id: status.id,
-                version: status.version,
-                description: status.description,
-                installed: status.installed,
+            .map(|status| {
+                let mut bots: Vec<SpaceBotSummary> = self
+                    .ledger
+                    .space(&status.id)
+                    .map(|space| {
+                        let starters = space.starter_bots();
+                        let specs = if starters.is_empty() {
+                            space.teammates()
+                        } else {
+                            starters
+                        };
+                        specs
+                            .into_iter()
+                            .map(|spec| SpaceBotSummary {
+                                name: spec
+                                    .display_name
+                                    .as_deref()
+                                    .map(str::trim)
+                                    .filter(|n| !n.is_empty())
+                                    .unwrap_or(&spec.name)
+                                    .to_owned(),
+                                id: spec.name,
+                                lead: spec.lead,
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                bots.sort_by(|a, b| b.lead.cmp(&a.lead).then_with(|| a.name.cmp(&b.name)));
+                let lead_bot = bots.iter().find(|b| b.lead).map(|b| b.id.clone());
+                SpaceView {
+                    enabled: on.contains_key(&status.id),
+                    screens: screens.get(&status.id).cloned().unwrap_or_default(),
+                    lead_bot,
+                    bots,
+                    error: errors.get(&status.id).cloned(),
+                    id: status.id,
+                    version: status.version,
+                    description: status.description,
+                    installed: status.installed,
+                }
             })
             .collect())
     }

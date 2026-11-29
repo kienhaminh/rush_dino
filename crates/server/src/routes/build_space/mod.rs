@@ -9,7 +9,7 @@ use serde::Deserialize;
 
 use rushdino_common::{error::RefusalKind, AppError, Result};
 
-use crate::spaces::build::{load_session_by_id, session_worktree_in, worktrees, BuildSession};
+use crate::spaces::build::{load_session_by_id, BuildSession};
 use crate::state::AppState;
 
 pub use repos::{
@@ -50,17 +50,4 @@ fn require_build_enabled(state: &AppState) -> Result<()> {
 
 async fn load_session_row(state: &AppState, id: &str) -> Result<BuildSession> {
     load_session_by_id(&state.pool(), state.runtime.agent_runtime().as_ref(), id).await
-}
-
-async fn session_worktree(
-    state: &AppState,
-    session_id: &str,
-) -> Result<
-    Option<(
-        std::path::PathBuf,
-        worktrees::SessionWorktree,
-        Option<String>,
-    )>,
-> {
-    session_worktree_in(state.pool().as_ref(), session_id).await
 }

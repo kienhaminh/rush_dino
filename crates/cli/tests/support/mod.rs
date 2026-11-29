@@ -211,6 +211,8 @@ async fn build_server(
         oversight: None,
         proof_requirements: None,
         space_owner: None,
+        space_id: None,
+        space_lead: false,
         sandbox_policy: None,
     })
     .await

@@ -12,6 +12,9 @@ import {
 import { settingsApi, settingsKeys } from "@/features/settings/api";
 import { canSignIn } from "@/features/settings/providers/subscriptionSignIn";
 import {
+  creditRemainingPercent,
+  formatSubscriptionCredits,
+  isUsingCredits,
   subscriptionQuota,
   quotaWindowLabel,
 } from "@/features/settings/providers/subscriptionQuota";
@@ -156,14 +159,28 @@ export function SubscriptionQuotaRail() {
     );
     const remaining = subscriptionQuota(subscription);
     const split = splitQuota(subscription);
+    const creditSummary = formatSubscriptionCredits(subscription?.credits);
+    const usingCredits = isUsingCredits(subscription);
+    const creditPct = creditRemainingPercent(subscription?.credits);
     const stale = usage.isError || subscription?.status === "stale";
-    const summary = split
-      ? `Current session ${split[0].toFixed(0)}% remaining · Weekly ${split[1].toFixed(0)}% remaining${stale ? " · Out of date" : ""}`
-      : remaining === null
-        ? usage.isPending
-          ? "Loading quota…"
-          : "Quota unavailable"
-        : `${remaining.toFixed(0)}% remaining${stale ? " · Out of date" : ""}`;
+    const baseSummary = usingCredits
+      ? `Using credits${creditSummary ? ` · ${creditSummary.label}: ${creditSummary.value}` : ""} · Weekly 0% remaining`
+      : split
+        ? `Current session ${split[0].toFixed(0)}% remaining · Weekly ${split[1].toFixed(0)}% remaining`
+        : remaining === null
+          ? creditSummary
+            ? `${creditSummary.label}: ${creditSummary.value}`
+            : usage.isPending
+              ? "Loading quota…"
+              : "Quota unavailable"
+          : `${remaining.toFixed(0)}% remaining`;
+    const summary = usingCredits
+      ? `${baseSummary}${stale ? " · Out of date" : ""}`
+      : remaining !== null && creditSummary
+        ? `${baseSummary} · ${creditSummary.label}: ${creditSummary.value}${stale ? " · Out of date" : ""}`
+        : remaining !== null || creditSummary
+          ? `${baseSummary}${stale ? " · Out of date" : ""}`
+          : baseSummary;
     return (
       <Tooltip key={profile.id}>
         <TooltipTrigger
@@ -177,7 +194,15 @@ export function SubscriptionQuotaRail() {
             />
           }
         >
-          {split ? (
+          {usingCredits ? (
+            <CircularProgress
+              value={creditPct ?? 100}
+              tone="attention"
+              aria-label={`${profile.name} using credits`}
+            >
+              <ProviderLogo kind={profile.provider_kind} />
+            </CircularProgress>
+          ) : split ? (
             <SplitQuotaRing name={profile.name} values={split}>
               <ProviderLogo kind={profile.provider_kind} />
             </SplitQuotaRing>
@@ -199,14 +224,20 @@ export function SubscriptionQuotaRail() {
         >
           <div className="flex w-64 max-w-full flex-col gap-3">
             <span className="text-sm font-medium">{profile.name}</span>
-            {remaining === null ? (
+            {remaining === null && !creditSummary ? (
               <span className="text-muted-foreground">{summary}</span>
             ) : (
               <div className="flex flex-col gap-3">
-                {split && (
-                  <span className="text-muted-foreground">
-                    Left: Current session · Right: Weekly
+                {usingCredits ? (
+                  <span className="font-medium text-attention">
+                    Using credits
                   </span>
+                ) : (
+                  split && (
+                    <span className="text-muted-foreground">
+                      Left: Current session · Right: Weekly
+                    </span>
+                  )
                 )}
                 {stale && (
                   <span className="text-muted-foreground">Out of date</span>
@@ -232,6 +263,32 @@ export function SubscriptionQuotaRail() {
                     )}
                   </div>
                 ))}
+                {creditSummary && (
+                  <div
+                    className={
+                      subscription?.windows.length
+                        ? "flex items-baseline justify-between gap-4 border-t border-hair pt-2.5"
+                        : "flex items-baseline justify-between gap-4"
+                    }
+                  >
+                    <span
+                      className={
+                        usingCredits ? "font-medium text-attention" : undefined
+                      }
+                    >
+                      {creditSummary.label}
+                    </span>
+                    <span
+                      className={
+                        usingCredits
+                          ? "shrink-0 font-medium text-attention tabular-nums"
+                          : "shrink-0 tabular-nums"
+                      }
+                    >
+                      {creditSummary.value}
+                    </span>
+                  </div>
+                )}
               </div>
             )}
           </div>

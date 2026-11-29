@@ -15,7 +15,7 @@ implementation reference, so this file keeps only the shape and the rules.
 
 ```mermaid
 flowchart TD
-  Clients["Web app · macOS app · rushdino CLI"] -->|"HTTP + SSE (dictation: WebSocket)"| Server["Local server"]
+  Clients["Web app · Desktop (GPUI) · macOS app · rushdino CLI"] -->|"HTTP + SSE (dictation: WebSocket)"| Server["Local server"]
   Server --> Runtime["Agent runtime"]
   Runtime --> Providers["Providers"]
   Providers --> Team["Main and its team"]
@@ -26,7 +26,8 @@ flowchart TD
 | Boundary | Owns |
 | --- | --- |
 | Web app (`web/`) | Primary operator surface; origin-scoped browser storage holds a session started by a one-time launch link. The web listener or dev gateway admits explicit session credentials as the operator; API signing and provider secrets stay server-side |
-| macOS app (`macos/`) | Optional native client; launches its own local server |
+| Desktop app (`crates/desktop/`) | Cross-platform GPUI desktop client; connects to `RUSHDINO_URL` or launches its own `rushdino start --foreground` server |
+| macOS app (`macos/`) | Optional SwiftUI native client; launches its own local server |
 | Server | HTTP/SSE/WebSocket adapters, provider resolution, the web host and background timers (idle compaction, Dreaming schedule, retention) |
 | Agent runtime | Turns, team messaging, conversation completion, queues, cancellation, tools, Background processes, Memory, Dreaming |
 | Providers | LLM transports, first-content/semantic-idle deadlines, model catalog/tiers and subscription quotas; Claude OAuth asks Auth for the pinned connection's current token before each request |

@@ -195,6 +195,7 @@ impl ServerServices {
         space_host.set_op_tool_context(crate::agent_tools::SpaceOpToolContext {
             pool: runtime_state.pool(),
             runtime: runtime_state.agent_runtime(),
+            background_processes: runtime_state.background_processes().clone(),
             data_dir: config.data_dir.clone(),
         });
         space_host.switch(&config.spaces.enabled, None).await;

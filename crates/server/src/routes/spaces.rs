@@ -8,7 +8,11 @@ use rushdino_common::{AppConfig, AppError, Result};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::{spaces::SpaceView, state::AppState};
+use crate::{
+    agent_workspace_service::offline_agent_manager,
+    spaces::SpaceView,
+    state::AppState,
+};
 
 #[derive(Debug, Default, Deserialize)]
 pub struct ToggleSpaceRequest {
@@ -60,6 +64,7 @@ pub async fn install_space(
     }
     updated.save_to_path(&state.config_path)?;
     state.runtime.switch_spaces(&updated.spaces).await;
+    seed_space_starter_bots(&state, &id).await?;
 
     let view = spaces
         .status()
@@ -68,6 +73,34 @@ pub async fn install_space(
         .find(|space| space.id == id)
         .ok_or_else(|| AppError::NotFound(format!("space `{id}` is not installed")))?;
     Ok(Json(view))
+}
+
+async fn seed_space_starter_bots(state: &AppState, space_id: &str) -> Result<()> {
+    let Some(spaces) = state.runtime.spaces() else {
+        return Ok(());
+    };
+    let space = spaces.ledger().space(space_id)?.clone();
+    let starters = rushdino_space::checked_starter_bots(space.as_ref())?;
+    if starters.is_empty() {
+        return Ok(());
+    }
+    let offline = if state.engine_opt().is_none() {
+        Some(offline_agent_manager(state).await?)
+    } else {
+        None
+    };
+    let engine = state.engine_opt();
+    let manager = engine
+        .as_ref()
+        .map(|eng| eng.agent_manager())
+        .or(offline.as_ref())
+        .expect("agent manager");
+    for template in starters {
+        if manager.get(&template.name).is_none() {
+            manager.save_bot(&template).await?;
+        }
+    }
+    Ok(())
 }
 
 pub async fn toggle_space(

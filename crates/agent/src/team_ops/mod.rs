@@ -68,6 +68,10 @@ pub struct PersistTeammateInput {
     pub oversight: Option<String>,
     /// Required proof of work before reporting completion.
     pub proof_requirements: Option<String>,
+    /// Optional Space id this bot is attached to. Empty string clears it.
+    pub space_id: Option<String>,
+    /// Optional Space Lead flag when `space_id` is set.
+    pub space_lead: Option<bool>,
     /// Create only: fail instead of overwriting a bot with the same id.
     pub create: bool,
 }

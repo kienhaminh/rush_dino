@@ -5,6 +5,8 @@ description: "Office pages: answer the operator about an open page, or write a d
 
 # Office pages
 
+Default Office team (auto-registered while `office` is enabled): `office-lead` (**Office Lead**, Space Lead) and `office-writer` (**Writer**). You can answer directly or coordinate with `office-lead` and `office-writer` to organize and draft Team pages.
+
 ## Answering about a page
 
 When the operator asks from the panel beside an Office page, the first line of the request names the page id and title.

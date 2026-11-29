@@ -9,8 +9,8 @@ use rushdino_common::{skill_format, AppError, Result};
 use tokio::process::Command;
 
 use crate::{
-    checked_main_tools, checked_screens, checked_skills, validate_id, Space, SpaceMigration,
-    SpaceReader, SpaceSkillSpec, MAX_MAIN_TOOLS,
+    checked_main_tools, checked_screens, checked_skills, checked_starter_bots, validate_id, Space,
+    SpaceMigration, SpaceReader, SpaceSkillSpec, MAX_MAIN_TOOLS,
 };
 
 use super::{
@@ -85,6 +85,12 @@ pub fn load_package(dir: &Path) -> Result<FolderSpace> {
     let migrations = load_migrations(&dir.join("migrations"), &manifest.id)?;
     let skills = load_skills(&dir.join("skills"))?;
 
+    let bots = manifest
+        .bots
+        .into_iter()
+        .map(super::manifest::SpaceBotManifest::into_spec)
+        .collect();
+
     let space = FolderSpace {
         id: manifest.id,
         version: manifest
@@ -94,18 +100,20 @@ pub fn load_package(dir: &Path) -> Result<FolderSpace> {
         description: manifest.description.trim().to_owned(),
         migrations,
         queries: manifest.queries,
+        bots,
         skills,
         screens: manifest.screens,
         root: dir.to_path_buf(),
     };
 
-    // Validate full Space contract invariants up front (skills, screens, tool prefix/limits)
+    // Validate full Space contract invariants up front (teammates, skills, screens, tool prefix/limits)
     // using a dummy lazy SqlitePool that never touches disk.
     let lazy_pool = sqlx::sqlite::SqlitePoolOptions::new()
         .connect_lazy("sqlite::memory:")
         .map_err(|err| AppError::Validation(err.to_string()))?;
     let reader = SpaceReader::new(lazy_pool);
     checked_main_tools(&space, reader)?;
+    checked_starter_bots(&space)?;
     checked_skills(&space)?;
     checked_screens(&space)?;
 

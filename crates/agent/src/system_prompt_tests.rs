@@ -50,16 +50,31 @@ fn includes_agents_section_when_agents_present() {
     let mut params = make_params();
     params.agents = vec![
         AgentEntry {
+            id: None,
             name: "researcher".to_owned(),
             description: "Research specialist".to_owned(),
             icon: Some("📚".to_owned()),
             claim_tags: Some("Research".to_owned()),
+            space_owner: None,
+            space_lead: false,
         },
         AgentEntry {
+            id: None,
             name: "software-engineer".to_owned(),
             description: "Software engineer".to_owned(),
             icon: None,
             claim_tags: None,
+            space_owner: None,
+            space_lead: false,
+        },
+        AgentEntry {
+            id: Some("build-lead".to_owned()),
+            name: "Build Lead".to_owned(),
+            description: "Leads build planning".to_owned(),
+            icon: Some("🧭".to_owned()),
+            claim_tags: Some("build,planning".to_owned()),
+            space_owner: Some("build".to_owned()),
+            space_lead: true,
         },
     ];
     let prompt = build_system_prompt(params);
@@ -70,6 +85,7 @@ fn includes_agents_section_when_agents_present() {
     assert!(prompt.contains("📚"));
     assert!(prompt.contains("software-engineer"));
     assert!(prompt.contains("🤖"));
+    assert!(prompt.contains("**Build Lead** (`build-lead`) 🧭 [Space Lead: build]"));
     assert!(!prompt.contains("## Oversight Level"));
 }
 

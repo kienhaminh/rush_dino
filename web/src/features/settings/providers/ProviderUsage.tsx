@@ -3,7 +3,12 @@ import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { Subscription } from "../api";
-import { quotaWindowLabel } from "./subscriptionQuota";
+import {
+  creditRemainingPercent,
+  formatSubscriptionCredits,
+  isUsingCredits,
+  quotaWindowLabel,
+} from "./subscriptionQuota";
 import { QuotaResetTime } from "./QuotaResetTime";
 
 const percent = (value: number) =>
@@ -32,6 +37,9 @@ export function ProviderUsage({
   if (!pending && !known) return null;
   const status = subscription?.status === "stale" ? "Out of date" : null;
   const windows = subscription?.windows ?? [];
+  const creditSummary = formatSubscriptionCredits(subscription?.credits);
+  const usingCredits = isUsingCredits(subscription);
+  const creditPct = creditRemainingPercent(subscription?.credits);
   const single = windows.length === 1;
   return (
     <section
@@ -47,6 +55,9 @@ export function ProviderUsage({
             <span className="text-muted-foreground">
               Plan: {subscription.planType}
             </span>
+          )}
+          {!pending && usingCredits && (
+            <span className="text-attention">Using credits</span>
           )}
         </div>
         <div className="flex items-center gap-2">
@@ -104,6 +115,35 @@ export function ProviderUsage({
               </div>
             );
           })}
+          {creditSummary && (
+            <div className="flex flex-col gap-2 border-t border-hair pt-2.5">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <span
+                  className={
+                    usingCredits ? "font-medium text-attention" : undefined
+                  }
+                >
+                  {creditSummary.label}
+                </span>
+                <span
+                  className={
+                    usingCredits
+                      ? "font-medium text-attention tabular-nums"
+                      : "font-medium tabular-nums"
+                  }
+                >
+                  {creditSummary.value}
+                </span>
+              </div>
+              {usingCredits && creditPct !== null && (
+                <Progress
+                  value={creditPct}
+                  tone="attention"
+                  aria-label={`${profileName} ${creditSummary.label} remaining`}
+                />
+              )}
+            </div>
+          )}
         </div>
       )}
     </section>

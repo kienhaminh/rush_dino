@@ -15,14 +15,14 @@ use rushdino_common::{
 };
 
 use crate::spaces::build::{
-    advance_session_status_row, delete_session_row, detect_default_branch, find_repo_id_by_path,
-    get_session_detail, insert_session_row, list_sessions_rows, load_repo_by_id,
-    measure_session_disk, project_source, session_mission_id, set_pin_row, touch_session_row,
+    advance_session_status_row, delete_session_and_worktree, detect_default_branch,
+    find_repo_id_by_path, get_session_detail, insert_session_row, list_sessions_rows,
+    load_repo_by_id, measure_session_disk, project_source, set_pin_row, touch_session_row,
     update_session_row, worktrees, BuildSession, BuildSessionStatus, UpdateSessionRequest,
 };
 use crate::state::AppState;
 
-use super::{load_session_row, require_build_enabled, session_worktree, PinRequest};
+use super::{load_session_row, require_build_enabled, PinRequest};
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -409,47 +409,13 @@ pub async fn delete_session(
     State(state): State<AppState>,
 ) -> Result<Json<Value>> {
     require_build_enabled(&state)?;
-    let Some(mission) = session_mission_id(state.pool().as_ref(), &id).await? else {
-        return Err(AppError::NotFound(format!("unknown build session: {id}")));
-    };
-    let worktree = session_worktree(&state, &id).await?;
-    if let (Some((project, worktree, branch)), false) = (worktree.as_ref(), query.force) {
-        let (project, worktree, branch) = (
-            project.clone(),
-            worktree.clone(),
-            branch.clone().unwrap_or_default(),
-        );
-        let dirty = tokio::task::spawn_blocking(move || {
-            worktrees::has_uncommitted_changes(&project, &worktree, &branch)
-        })
-        .await
-        .map_err(|error| AppError::Agent(format!("worktree check failed: {error}")))??;
-        if dirty {
-            return Err(AppError::Refused {
-                kind: RefusalKind::Conflict,
-                code: "worktree_has_changes",
-                message: "this session's worktree has uncommitted changes; commit them or delete with force".into(),
-            });
-        }
-    }
-    rushdino_agent::mission_folders::retire_and_stop(
+    delete_session_and_worktree(
         state.pool().as_ref(),
         state.runtime.background_processes(),
-        &mission,
+        &id,
+        query.force,
     )
     .await?;
-    if let Some((project, worktree, branch)) = worktree {
-        tokio::task::spawn_blocking(move || {
-            // Best effort: the branch reaches the project before its working copy goes.
-            if let Some(branch) = branch.as_deref() {
-                let _ = worktrees::sync_branch(&project, &worktree, branch);
-            }
-            worktrees::remove(&worktree)
-        })
-        .await
-        .map_err(|error| AppError::Agent(format!("worktree removal failed: {error}")))??;
-    }
-    delete_session_row(state.pool().as_ref(), &id).await?;
     Ok(Json(json!({ "deleted": true, "id": id })))
 }
 

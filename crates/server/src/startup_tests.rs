@@ -115,6 +115,8 @@ async fn core_startup_and_provider_refresh_leave_background_work_pending() {
             oversight: None,
             proof_requirements: None,
             space_owner: None,
+            space_id: None,
+            space_lead: false,
             sandbox_policy: None,
         })
         .await

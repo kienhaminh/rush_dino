@@ -236,6 +236,8 @@ pub async fn bootstrap_team(State(state): State<AppState>) -> Result<Json<Value>
             anti_jobs: Some("Do not edit production files during read-only triage; do not assign overlapping files.".into()),
             oversight: Some("hand_over".into()),
             proof_requirements: Some("Cited file paths, dependency order, and verification criteria.".into()),
+            space_id: Some("build".into()),
+            space_lead: None,
             create: false,
         },
         PersistTeammateInput {
@@ -265,6 +267,8 @@ pub async fn bootstrap_team(State(state): State<AppState>) -> Result<Json<Value>
             anti_jobs: Some("Do not edit files outside your task scope or skip post-edit checks.".into()),
             oversight: Some("review".into()),
             proof_requirements: Some("Modified file paths and exact test/lint command pass output.".into()),
+            space_id: Some("build".into()),
+            space_lead: None,
             create: false,
         },
         PersistTeammateInput {
@@ -294,6 +298,8 @@ pub async fn bootstrap_team(State(state): State<AppState>) -> Result<Json<Value>
             anti_jobs: Some("Do not approve without verified check output; do not silently rewrite another bot's branch without noting it.".into()),
             oversight: Some("hand_over".into()),
             proof_requirements: Some("Verified diff review findings and passing check outputs.".into()),
+            space_id: Some("build".into()),
+            space_lead: None,
             create: false,
         },
     ];

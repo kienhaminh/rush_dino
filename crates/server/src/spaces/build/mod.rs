@@ -17,12 +17,12 @@ pub(crate) use repos::{
 };
 pub use repos::{load_repos_with_meta, measure_repo_disk, BuildRepo};
 pub(crate) use sessions::{
-    advance_session_status_row, delete_session_row, insert_session_row, session_mission_id,
-    session_worktree_in, touch_session_row,
+    advance_session_status_row, insert_session_row, sync_session_branch, touch_session_row,
 };
 pub use sessions::{
-    get_session_detail, list_sessions_rows, load_session_by_id, measure_session_disk,
-    update_session_row, BuildSession, BuildSessionStatus, BuildTaskCounts, UpdateSessionRequest,
+    delete_session_and_worktree, get_session_detail, list_sessions_rows, load_session_by_id,
+    measure_session_disk, read_session_git_status, update_session_row, BuildSession,
+    BuildSessionStatus, BuildTaskCounts, UpdateSessionRequest,
 };
 
 pub(crate) fn now_iso() -> String {

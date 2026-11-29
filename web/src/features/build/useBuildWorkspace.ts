@@ -281,7 +281,7 @@ export function useBuildWorkspace({
   ]);
 
   const hasStarterRoles =
-    agentsById.has("build-architect") &&
+    (agentsById.has("build-lead") || agentsById.has("build-architect")) &&
     agentsById.has("build-engineer") &&
     agentsById.has("build-reviewer");
 
