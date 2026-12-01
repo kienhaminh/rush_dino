@@ -7,16 +7,17 @@ use serde_json::{json, Value};
 use sqlx::SqlitePool;
 
 use rushdino_agent::{
-    background_processes::BackgroundProcesses, tool_registry::Tool, AgentRuntime,
+    background_processes::BackgroundProcesses, current_tool_execution_context, tool_registry::Tool,
+    AgentRuntime,
 };
 use rushdino_common::{AppError, Result};
 
 use super::{opt_str, required_str, to_pretty_json};
 use crate::spaces::build::{
-    delete_session_and_worktree, get_session_detail, list_sessions_rows, load_repo_by_id,
-    load_repos_with_meta, load_session_by_id, measure_repo_disk, measure_session_disk,
-    read_session_git_status, set_pin_row, update_repo_row, update_session_row,
-    UpdateSessionRequest,
+    create_thread, delete_session_and_worktree, delete_thread, get_session_detail,
+    list_sessions_rows, load_overview, load_repo_by_id, load_repos_with_meta, load_session_by_id,
+    measure_repo_disk, measure_session_disk, read_session_git_status, set_pin_row, update_repo_row,
+    update_session_row, update_thread, ThreadAuthor, ThreadChange, UpdateSessionRequest,
 };
 
 pub struct BuildSpaceTool {
@@ -46,7 +47,7 @@ impl Tool for BuildSpaceTool {
     }
 
     fn description(&self) -> &str {
-        "Inspect, update, pin, and delete Build Space sessions and manage Build repos."
+        "Inspect, update, pin, and delete Build Space sessions, manage Build repos, and (Dino only) name a session's threads."
     }
 
     fn parameters(&self) -> Value {
@@ -66,7 +67,11 @@ impl Tool for BuildSpaceTool {
                         "repo_disk",
                         "pin_session",
                         "pin_repo",
-                        "rename_repo"
+                        "rename_repo",
+                        "overview",
+                        "create_thread",
+                        "update_thread",
+                        "delete_thread"
                     ],
                     "description": "Build Space operation to run"
                 },
@@ -77,7 +82,10 @@ impl Tool for BuildSpaceTool {
                 "summary": { "type": "string", "description": "Updated session summary (update_session)" },
                 "force": { "type": "boolean", "description": "Discard uncommitted worktree changes when deleting a session (delete_session, default false)" },
                 "pinned": { "type": "boolean", "description": "Whether to pin or unpin (pin_session, pin_repo)" },
-                "name": { "type": "string", "description": "New project display name (rename_repo)" }
+                "name": { "type": "string", "description": "New project display name (rename_repo) or thread name, 1-40 characters (create_thread, update_thread)" },
+                "thread_id": { "type": "string", "description": "Thread identifier (update_thread, delete_thread); file a task under it with the board label `build-thread:<thread_id>`" },
+                "description": { "type": "string", "description": "One-line thread description, up to 280 characters (create_thread, update_thread)" },
+                "position": { "type": "integer", "description": "New place of the thread in the session's order, from 0 (update_thread)" }
             },
             "required": ["action"]
         })
@@ -161,6 +169,48 @@ impl Tool for BuildSpaceTool {
                 let id = required_str(&args, "id")?;
                 let name = required_str(&args, "name")?;
                 json!(update_repo_row(self.pool.as_ref(), &id, &name).await?)
+            }
+            "overview" => {
+                let id = required_str(&args, "id")?;
+                json!(load_overview(&self.pool, self.runtime.as_ref(), &id).await?)
+            }
+            "create_thread" | "update_thread" | "delete_thread" => {
+                let id = required_str(&args, "id")?;
+                let session = load_session_by_id(&self.pool, self.runtime.as_ref(), &id).await?;
+                let context = current_tool_execution_context();
+                let author = ThreadAuthor {
+                    actor_id: context.as_ref().map_or("", |ctx| ctx.actor_id.as_str()),
+                    mission_id: context.as_ref().and_then(|ctx| ctx.mission_id.as_deref()),
+                };
+                match action.as_str() {
+                    "create_thread" => json!(
+                        create_thread(
+                            self.pool.as_ref(),
+                            &session,
+                            author,
+                            &required_str(&args, "name")?,
+                            &opt_str(&args, "description").unwrap_or_default(),
+                        )
+                        .await?
+                    ),
+                    "update_thread" => {
+                        let thread_id = required_str(&args, "thread_id")?;
+                        let change = ThreadChange {
+                            name: opt_str(&args, "name"),
+                            description: opt_str(&args, "description"),
+                            position: args.get("position").and_then(Value::as_i64),
+                        };
+                        json!(
+                            update_thread(self.pool.as_ref(), &session, author, &thread_id, change)
+                                .await?
+                        )
+                    }
+                    _ => {
+                        let thread_id = required_str(&args, "thread_id")?;
+                        delete_thread(self.pool.as_ref(), &session, author, &thread_id).await?;
+                        json!({ "deleted": true, "threadId": thread_id })
+                    }
+                }
             }
             other => {
                 return Err(AppError::Validation(format!(

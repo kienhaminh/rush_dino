@@ -22,8 +22,8 @@ pub use sessions::{
     SendSessionMessageRequest, SteeringInput,
 };
 pub use workspace::{
-    get_session_diff, get_session_file, get_session_git, get_session_processes, get_session_raw,
-    get_session_tree, ProjectPathQuery,
+    get_session_diff, get_session_file, get_session_git, get_session_overview,
+    get_session_processes, get_session_raw, get_session_tree, ProjectPathQuery,
 };
 
 const BUILD_SPACE_ID: &str = "build";

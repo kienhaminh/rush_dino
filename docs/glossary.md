@@ -45,7 +45,7 @@ In the `design` Space, one self-contained SVG or HTML file drawn on the canvas, 
 _Avoid_: Artboard, screen
 
 **Workspace tab**:
-In the `build` Space, one view in the session panel beside a session's thread: Overview, Changes, Files or Processes (always there, in that order), or an Office page opened from the feed. Kept per browser; closing a page tab stops nothing. See [Workspace tabs](features/spaces.md#workspace-tabs).
+In the `build` Space, one view in the session panel beside a session's feed: Overview, Changes, Files or Processes (always there, in that order), or an Office page opened from the feed. Kept per browser; closing a page tab stops nothing. See [Workspace tabs](features/spaces.md#workspace-tabs).
 _Avoid_: Pane
 
 **Song** (planned):
@@ -56,6 +56,10 @@ A mark the `music` checker puts on a syllable whose tone or stress fights its no
 
 **Arrangement** (planned):
 In the `music` Space, what plays under the sung voice: chords, a style, the accompaniment, bass and drum parts code generates from them, and a mix per track. The operator can edit it on the song screen; the melody and lyrics change only through chat. See [Arrangement](features/music.md#arrangement).
+
+**Thread**:
+In a Build Session, a strand of the work that Dino names when it splits a request, holding the session tasks labelled with it; its progress is read from those tasks. See [Threads and progress](features/spaces.md#threads-and-progress).
+_Avoid_: Workstream, epic; the session's chat feed or the session itself
 
 **Page**:
 In the `office` Space, one document: a title, properties and blocks, in the Team or Private section of the page tree, optionally under a parent page, written by the operator or by a bot; see [Office](features/office.md).

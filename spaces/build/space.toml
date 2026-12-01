@@ -1,5 +1,5 @@
 id = "build"
-version = "0.4.0"
+version = "0.5.0"
 description = "Project folders, per-session branches and a Main-led build team."
 
 [[screens]]

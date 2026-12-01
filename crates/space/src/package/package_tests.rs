@@ -143,15 +143,15 @@ async fn installs_bundled_build_space_from_catalog_source() {
     let catalog = crate::bundled_space_catalog();
     let build = catalog.iter().find(|spec| spec.id == "build").unwrap();
     assert_eq!(build.source, "builtin:build");
-    assert_eq!(build.version, "0.4.0");
+    assert_eq!(build.version, "0.5.0");
 
     let spaces_dir = tempfile::tempdir().unwrap();
     let (pkg, pkg_dir) = install_package_from_source("builtin:build", spaces_dir.path())
         .await
         .expect("install builtin:build");
     assert_eq!(pkg.id(), "build");
-    assert_eq!(pkg.version(), Some("0.4.0"));
-    assert_eq!(pkg.migrations().len(), 5);
+    assert_eq!(pkg.version(), Some("0.5.0"));
+    assert_eq!(pkg.migrations().len(), 6);
     assert_eq!(pkg.skills().len(), 1);
     assert_eq!(pkg.skills()[0].name, "build-workflow");
     assert_eq!(pkg.screens().len(), 1);
@@ -377,8 +377,10 @@ async fn syncs_and_upgrades_existing_build_space_package() {
 
     crate::sync_bundled_space_packages(spaces_dir.path()).unwrap();
     let packages = load_packages_from_dir(spaces_dir.path()).unwrap();
-    assert_eq!(packages[0].version(), Some("0.4.0"));
-    let ledger = SpaceLedger::new(pool, &db_path, packages).await.unwrap();
+    assert_eq!(packages[0].version(), Some("0.5.0"));
+    let ledger = SpaceLedger::new(pool.clone(), &db_path, packages)
+        .await
+        .unwrap();
     ledger.install("build").await.unwrap();
 
     let space = load_package(&build_dir).unwrap();
@@ -405,6 +407,23 @@ async fn syncs_and_upgrades_existing_build_space_package() {
     )
     .unwrap();
     assert_eq!(runs["rows"][0]["id"], "run");
+
+    // The upgrade adds threads to the existing session, and they go with it.
+    sqlx::query(
+        "INSERT INTO build_threads (id, session_id, name) VALUES ('t', 'session', 'Upload state')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("DELETE FROM build_sessions WHERE id = 'session'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM build_threads")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(left, 0);
 }
 
 #[tokio::test]

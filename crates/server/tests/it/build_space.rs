@@ -341,3 +341,169 @@ async fn the_inspector_reads_the_session_branch_changes_from_git() {
         assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{refused}");
     }
 }
+
+#[tokio::test]
+async fn the_overview_route_counts_the_session_tasks_by_thread() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let mock = mock_provider::Mock::new("ok".to_owned());
+    let (api, state) = mock_provider::setup_with_state(home.path(), mock).await;
+    let (status, _) = api
+        .call(
+            Method::POST,
+            "/api/spaces/install",
+            Some(json!({ "source": "builtin:build" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, project) = api
+        .call(
+            Method::POST,
+            "/api/spaces/build/repos",
+            Some(json!({ "path": folder.path() })),
+        )
+        .await;
+    let (status, session) = api
+        .call(
+            Method::POST,
+            "/api/spaces/build/sessions",
+            Some(json!({ "title": "Fix composer", "repoId": project["id"] })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{session}");
+    let id = session["id"].as_str().unwrap();
+
+    let empty = api
+        .get(&format!("/api/spaces/build/sessions/{id}/overview"))
+        .await;
+    assert_eq!(
+        empty,
+        json!({
+            "running": [],
+            "progress": { "done": 0, "total": 0, "review": 0, "blocked": 0, "threadsOpen": 0 },
+            "threads": [],
+            "other": null
+        })
+    );
+
+    let pool = state.pool();
+    sqlx::query("INSERT INTO build_threads (id, session_id, name, description) VALUES ('ime', ?1, 'IME composition', 'Ignore ⌘↵ while composing.')")
+        .bind(id)
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+    for (task, status, labels, position) in [
+        (
+            "i1",
+            "done",
+            json!([format!("build:{id}"), "build-thread:ime"]),
+            0,
+        ),
+        (
+            "i2",
+            "review",
+            json!([format!("build:{id}"), "build-thread:ime"]),
+            1,
+        ),
+        ("o1", "backlog", json!([format!("build:{id}")]), 2),
+        ("x1", "in_progress", json!(["build:another"]), 3),
+    ] {
+        sqlx::query(
+            "INSERT INTO bot_tasks (id, title, status, assigned_agent, position, labels_json, created_at, updated_at) \
+             VALUES (?1, ?1, ?2, 'build-reviewer', ?3, ?4, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+        )
+        .bind(task)
+        .bind(status)
+        .bind(position)
+        .bind(labels.to_string())
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+    }
+
+    let overview = api
+        .get(&format!("/api/spaces/build/sessions/{id}/overview"))
+        .await;
+    assert_eq!(
+        overview["progress"],
+        json!({ "done": 1, "total": 3, "review": 1, "blocked": 0, "threadsOpen": 1 })
+    );
+    assert_eq!(
+        overview["running"],
+        json!([{ "id": "i2", "title": "i2", "status": "review", "assignedAgent": "build-reviewer", "threadId": "ime" }])
+    );
+    assert_eq!(overview["threads"][0]["state"], "moving");
+    assert_eq!(overview["threads"][0]["done"], 1);
+    assert_eq!(overview["threads"][0]["total"], 2);
+    assert_eq!(overview["other"]["state"], "not_started");
+    assert_eq!(overview["other"]["tasks"][0]["id"], "o1");
+
+    let (status, _) = api
+        .call(
+            Method::GET,
+            "/api/spaces/build/sessions/nope/overview",
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+/// Dino's real turn in a Build Session carries `main` and the session's mission, so its
+/// `create_thread` passes the writer rule (docs/features/spaces.md#threads-and-progress).
+#[tokio::test]
+async fn dino_names_a_thread_from_its_own_build_session_turn() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let harness = crate::support::tool_llm::ToolHarness::start(home.path(), |_| {}).await;
+    let api = &harness.api;
+    let (status, _) = api
+        .call(
+            Method::POST,
+            "/api/spaces/install",
+            Some(json!({ "source": "builtin:build" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, project) = api
+        .call(
+            Method::POST,
+            "/api/spaces/build/repos",
+            Some(json!({ "path": folder.path() })),
+        )
+        .await;
+    let (status, session) = api
+        .call(
+            Method::POST,
+            "/api/spaces/build/sessions",
+            Some(json!({ "title": "Fix composer", "repoId": project["id"] })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{session}");
+    let id = session["id"].as_str().unwrap();
+
+    let call = json!({
+        "tool": "build_space",
+        "args": { "action": "create_thread", "id": id, "name": "Upload state" }
+    });
+    let (status, run) = api
+        .call(
+            Method::POST,
+            &format!("/api/spaces/build/sessions/{id}/messages"),
+            Some(json!({ "message": call.to_string() })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{run}");
+    let waited = api
+        .get(&format!(
+            "/api/runs/{}/wait?timeoutMs=30000&requireTerminal=true",
+            run["run"]["id"].as_str().unwrap_or_else(|| panic!("{run}"))
+        ))
+        .await;
+    assert_eq!(waited["state"], "completed", "{waited}");
+
+    let overview = api
+        .get(&format!("/api/spaces/build/sessions/{id}/overview"))
+        .await;
+    assert_eq!(overview["threads"][0]["name"], "Upload state", "{overview}");
+    harness.stop().await;
+}

@@ -12,7 +12,8 @@ use serde_json::{json, Value};
 use rushdino_common::{AppError, Result};
 
 use crate::spaces::build::{
-    git_status, project_files, read_session_git_status, sync_session_branch, BuildSession,
+    git_status, load_overview, project_files, read_session_git_status, sync_session_branch,
+    BuildOverview, BuildSession,
 };
 use crate::state::AppState;
 
@@ -42,6 +43,17 @@ pub async fn get_session_git(
     )
     .await?;
     Ok(Json(status))
+}
+
+/// The Overview block: running tasks, progress and the threads Dino named.
+pub async fn get_session_overview(
+    AxumPath(id): AxumPath<String>,
+    State(state): State<AppState>,
+) -> Result<Json<BuildOverview>> {
+    require_build_enabled(&state)?;
+    let overview =
+        load_overview(&state.pool(), state.runtime.agent_runtime().as_ref(), &id).await?;
+    Ok(Json(overview))
 }
 
 /// The project's files for the side panel's Files and Docs views.

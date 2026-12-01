@@ -416,6 +416,9 @@ api_routes! {
     "/api/spaces/build/sessions/:id/git" {
         GET routes::build_space::get_session_git => "Read a Build Session branch's changes, pull request, checks and reviews",
     }
+    "/api/spaces/build/sessions/:id/overview" {
+        GET routes::build_space::get_session_overview => "Read a Build Session's running tasks, progress and threads",
+    }
     "/api/spaces/build/sessions/:id/tree" {
         GET routes::build_space::get_session_tree => "List a Build Session project's files",
     }

@@ -200,3 +200,128 @@ async fn build_space_tool_schema_and_roundtrip_work() {
         .unwrap_err();
     assert!(err.to_string().contains("unknown build action"));
 }
+
+#[tokio::test]
+async fn dino_names_threads_and_the_overview_counts_their_tasks() {
+    use rushdino_agent::runtime_context::{with_tool_execution_context, ToolExecutionContext};
+
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("data.db");
+    let pool = Arc::new(rushdino_common::test_db::file_pool(&db_path).await.unwrap());
+    let (pkg, _) =
+        rushdino_space::install_package_from_source("builtin:build", &dir.path().join("spaces"))
+            .await
+            .unwrap();
+    let ledger = SpaceLedger::new((*pool).clone(), &db_path, vec![Arc::new(pkg)])
+        .await
+        .unwrap();
+    ledger.install("build").await.unwrap();
+    sqlx::query(
+        "INSERT INTO build_sessions (id, title, repo_path, conversation_id, mission_id) \
+         VALUES ('s1', 'Fix', '/tmp', 'c1', 'm1')",
+    )
+    .execute(pool.as_ref())
+    .await
+    .unwrap();
+    let runtime = Arc::new(AgentRuntime::new(pool.clone()));
+    let tool = BuildSpaceTool::new(
+        pool.clone(),
+        runtime,
+        BackgroundProcesses::new(dir.path().to_path_buf()),
+    );
+    let as_bot = |actor: &str, mission: Option<&str>, args: Value| {
+        with_tool_execution_context(
+            ToolExecutionContext {
+                actor_id: actor.to_owned(),
+                mission_id: mission.map(str::to_owned),
+                ..Default::default()
+            },
+            tool.execute(args),
+        )
+    };
+
+    let refused = as_bot(
+        "build-lead",
+        Some("m1"),
+        json!({ "action": "create_thread", "id": "s1", "name": "Upload state" }),
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        matches!(
+            refused,
+            AppError::Refused {
+                kind: RefusalKind::Forbidden,
+                code: "thread_writer_not_dino",
+                ..
+            }
+        ),
+        "{refused:?}"
+    );
+    // No execution context at all is not Dino either.
+    assert!(tool
+        .execute(json!({ "action": "create_thread", "id": "s1", "name": "Upload state" }))
+        .await
+        .is_err());
+
+    let created: Value = serde_json::from_str(
+        &as_bot(
+            "main",
+            Some("m1"),
+            json!({ "action": "create_thread", "id": "s1", "name": "Upload state", "description": "Keep send disabled." }),
+        )
+        .await
+        .unwrap(),
+    )
+    .unwrap();
+    let thread_id = created["id"].as_str().unwrap().to_owned();
+    assert_eq!(created["description"], "Keep send disabled.");
+
+    sqlx::query(
+        "INSERT INTO bot_tasks (id, title, status, labels_json, created_at, updated_at) \
+         VALUES ('t1', 'Disable send', 'in_progress', ?1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+    )
+    .bind(json!(["build:s1", format!("build-thread:{thread_id}")]).to_string())
+    .execute(pool.as_ref())
+    .await
+    .unwrap();
+
+    let renamed: Value = serde_json::from_str(
+        &as_bot(
+            "main",
+            Some("m1"),
+            json!({ "action": "update_thread", "id": "s1", "thread_id": thread_id, "name": "Uploads" }),
+        )
+        .await
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(renamed["name"], "Uploads");
+
+    // Any bot reads the overview.
+    let overview: Value = serde_json::from_str(
+        &as_bot(
+            "build-engineer",
+            Some("m1"),
+            json!({ "action": "overview", "id": "s1" }),
+        )
+        .await
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(overview["threads"][0]["name"], "Uploads");
+    assert_eq!(overview["threads"][0]["total"], 1);
+    assert_eq!(overview["running"][0]["threadId"], thread_id.as_str());
+
+    let deleted: Value = serde_json::from_str(
+        &as_bot(
+            "main",
+            Some("m1"),
+            json!({ "action": "delete_thread", "id": "s1", "thread_id": thread_id }),
+        )
+        .await
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(deleted["deleted"], true);
+}

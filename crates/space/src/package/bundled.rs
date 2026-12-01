@@ -15,6 +15,8 @@ const BUILD_MIGRATION_003: &str =
 const BUILD_MIGRATION_004: &str =
     include_str!("../../../../spaces/build/migrations/004_session_worktrees.sql");
 const BUILD_MIGRATION_005: &str = include_str!("../../../../spaces/build/migrations/005_pins.sql");
+const BUILD_MIGRATION_006: &str =
+    include_str!("../../../../spaces/build/migrations/006_threads.sql");
 const BUILD_WORKFLOW_SKILL: &str =
     include_str!("../../../../spaces/build/skills/build-workflow/SKILL.md");
 
@@ -51,7 +53,7 @@ pub struct BundledSpaceSpec {
 const BUNDLED_SPACE_CATALOG: &[BundledSpaceSpec] = &[
     BundledSpaceSpec {
         id: "build",
-        version: "0.4.0",
+        version: "0.5.0",
         description: "Project folders, per-session branches and a Main-led build team.",
         source: "builtin:build",
     },
@@ -106,6 +108,10 @@ pub(super) fn write_bundled_package(source: &str, dir: &Path) -> Result<bool> {
                 BUILD_MIGRATION_004,
             )?;
             fs::write(dir.join("migrations").join("005_pins.sql"), BUILD_MIGRATION_005)?;
+            fs::write(
+                dir.join("migrations").join("006_threads.sql"),
+                BUILD_MIGRATION_006,
+            )?;
             fs::write(
                 dir.join("skills").join("build-workflow").join("SKILL.md"),
                 BUILD_WORKFLOW_SKILL,
@@ -276,6 +282,11 @@ fn sync_build_package(spaces_dir: &Path) -> Result<()> {
     let mig_005 = migrations_dir.join("005_pins.sql");
     if !mig_005.exists() {
         fs::write(&mig_005, BUILD_MIGRATION_005)?;
+    }
+
+    let mig_006 = migrations_dir.join("006_threads.sql");
+    if !mig_006.exists() {
+        fs::write(&mig_006, BUILD_MIGRATION_006)?;
     }
 
     let skill_dir = build_dir.join("skills").join("build-workflow");

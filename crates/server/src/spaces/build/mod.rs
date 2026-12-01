@@ -5,6 +5,7 @@ pub mod project_files;
 pub mod project_source;
 mod repos;
 mod sessions;
+mod threads;
 pub mod worktrees;
 
 use chrono::{SecondsFormat, Utc};
@@ -23,6 +24,10 @@ pub use sessions::{
     delete_session_and_worktree, get_session_detail, list_sessions_rows, load_session_by_id,
     measure_session_disk, read_session_git_status, update_session_row, BuildSession,
     BuildSessionStatus, BuildTaskCounts, UpdateSessionRequest,
+};
+pub use threads::{
+    create_thread, delete_thread, list_threads, load_overview, update_thread, BuildOverview,
+    BuildThread, ThreadAuthor, ThreadChange,
 };
 
 pub(crate) fn now_iso() -> String {
