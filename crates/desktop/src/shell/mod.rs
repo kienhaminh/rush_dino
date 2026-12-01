@@ -74,12 +74,10 @@ pub fn clear_lights_beside_rail(pad: gpui::Pixels, window: &gpui::Window) -> gpu
     clear_lights(pad, rail::RAIL_WIDTH, window)
 }
 
-/// Marks a press on the element as taken, so the window's top strip and header rows under
-/// it do not drag (or zoom) the window. Every clickable that can sit in the top
-/// `PAGE_HEADER_HEIGHT` band and does not take its own press (plain `on_click` elements,
-/// cards and lists holding library controls) wears it; `Button` already takes its press, and
-/// so does any element that tracks focus, which is why pages with a focus-tracking root drag
-/// from their header rows rather than the shared strip.
+/// Marks a press on the element as taken, so no `window_drag` zone under it drags (or zooms)
+/// the window. The shell wears it on the whole work area, so page content never drags; inside
+/// a drag row (a header row), every plain `on_click` element wears it too. `Button` and
+/// focus-tracking elements already take their press.
 pub fn stops_window_drag<E: InteractiveElement>(element: E) -> E {
     element.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
 }

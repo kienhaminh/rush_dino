@@ -243,7 +243,7 @@ pub(super) fn inspector(
             }
         })
         .child(
-            h_flex()
+            window_drag(h_flex().id("brain-inspector-header"))
                 .h(PAGE_HEADER_HEIGHT)
                 .flex_shrink_0()
                 .pl_5()

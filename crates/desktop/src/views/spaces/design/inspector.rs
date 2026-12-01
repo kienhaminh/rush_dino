@@ -75,7 +75,7 @@ impl DesignSpaceView {
                 }))
         });
 
-        let people = h_flex()
+        let people = crate::shell::window_drag(h_flex().id("design-people-row"))
             .h(px(52.0))
             .flex_shrink_0()
             .px_3()

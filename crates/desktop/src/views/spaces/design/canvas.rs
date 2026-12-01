@@ -139,7 +139,8 @@ impl DesignSpaceView {
                     children.extend(selection(left, top, (x as f32, y as f32, bw as f32, bh as f32), zoom, rush));
                 }
             }
-            crate::shell::stops_window_drag(div().id("design-canvas-scroll"))
+            div()
+                .id("design-canvas-scroll")
                 .size_full()
                 .overflow_scroll()
                 .on_click(cx.listener(|this, _, _, cx| this.select_frame(None, cx)))

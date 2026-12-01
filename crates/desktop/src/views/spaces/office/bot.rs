@@ -119,7 +119,7 @@ impl OfficeSpaceView {
             .border_color(rush.hair)
             .bg(rush.canvas)
             .child(
-                h_flex()
+                crate::shell::window_drag(h_flex().id("office-bot-header"))
                     .h(px(44.0))
                     .flex_shrink_0()
                     .px(px(14.0))

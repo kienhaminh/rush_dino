@@ -57,30 +57,41 @@ fn window_point(click: ClickAt, width: f32, height: f32) -> gpui::Point<gpui::Pi
     point(px(x), px(y))
 }
 
-/// Window-drag checks: a press at a window point in a scene's light capture, and whether it
-/// should grab the window. The window's top strip and header rows drag; controls and
-/// clickables in the top band must not (DESIGN.md › Shell).
-const DRAG_CHECKS: &[(&str, ClickAt, bool)] = &[
-    ("home", |_, _| (24.0, 40.0), true),           // rail above its items
-    ("home", |_, _| (450.0, 20.0), true),          // blank transcript header
-    ("home", |_, _| (313.0, 22.0), false),         // New bot button
-    ("spaces", |_, _| (600.0, 12.0), true),        // catalog top, no header row
-    ("spaces", |_, _| (300.0, 160.0), false),      // a Space card
-    ("settings_general", |_, _| (700.0, 12.0), true), // content top, no header row
-    ("space_build_gate_off", |_, _| (600.0, 20.0), true),
-    ("server_connect", |_, _| (200.0, 20.0), true),
-    ("space_build", |w, _| (w - 80.0, 22.0), true),   // blank panel tab row
-    ("space_build", |w, _| (w - 350.0, 22.0), false), // session panel tab
-    ("space_office", |_, _| (387.0, 22.0), false),    // breadcrumb
-    ("space_office", |_, _| (650.0, 22.0), true),     // blank page header
-    ("space_design", |_, _| (118.0, 14.0), false),    // file menu trigger
-    ("space_design", |_, _| (600.0, 20.0), false),    // canvas top
-    ("space_design", |_, _| (84.0, 40.0), true),      // blank panel header, beside the lights
+/// Window-drag checks: in a scene's light capture, scroll the page under the point up by
+/// `scroll` px (0: none), press there, and check whether the press grabs the window. Only
+/// `window_drag` zones drag (the rail top, header rows, blank page tops); page content and
+/// controls never do (DESIGN.md › Shell).
+const DRAG_CHECKS: &[(&str, ClickAt, bool, f32)] = &[
+    ("home", |_, _| (24.0, 40.0), true, 0.0),             // rail above its items
+    ("home", |_, _| (450.0, 20.0), true, 0.0),            // blank transcript header
+    ("home", |_, _| (313.0, 22.0), false, 0.0),           // New bot button
+    ("home", |w, _| (w - 240.0, 15.0), true, 0.0),        // blank inspector top
+    ("home", |w, _| (w - 150.0, 40.0), false, 150.0),     // inspector work row scrolled up
+    ("spaces", |_, _| (600.0, 12.0), true, 0.0),          // catalog's blank top
+    ("spaces", |_, _| (600.0, 40.0), true, 0.0),          // catalog title row
+    ("spaces", |_, _| (300.0, 160.0), false, 0.0),        // a Space card
+    ("settings_general", |_, _| (700.0, 12.0), true, 0.0), // page's blank top
+    ("settings_general", |_, _| (700.0, 36.0), true, 0.0), // section title
+    ("settings_general", |_, _| (700.0, 30.0), false, 200.0), // a group scrolled up
+    ("space_build_gate_off", |_, _| (600.0, 20.0), true, 0.0),
+    ("server_connect", |_, _| (200.0, 20.0), true, 0.0),
+    ("space_build", |w, _| (w - 80.0, 22.0), true, 0.0),   // blank panel tab row
+    ("space_build", |w, _| (w - 350.0, 22.0), false, 0.0), // session panel tab
+    ("space_office", |_, _| (387.0, 22.0), false, 0.0),    // breadcrumb
+    ("space_office", |_, _| (650.0, 22.0), true, 0.0),     // blank page header
+    ("space_office", |w, _| (w - 180.0, 22.0), true, 0.0), // blank bot pane header
+    ("space_design", |_, _| (118.0, 14.0), false, 0.0),    // file menu trigger
+    ("space_design", |_, _| (600.0, 20.0), false, 0.0),    // canvas top
+    ("space_design", |_, _| (84.0, 40.0), true, 0.0),      // blank panel header, by the lights
+    ("space_design", |w, _| (w - 180.0, 26.0), true, 0.0), // blank inspector people row
+    ("brain_inspector", |w, _| (w - 140.0, 22.0), true, 0.0), // blank inspector header
+    ("board_task", |w, _| (w - 240.0, 24.0), true, 0.0),   // blank task drawer header
 ];
 
 /// Scenes whose last step must change nothing (a blocked key), so no "no visible effect"
 /// warning for them.
-const EXPECTED_NO_EFFECT: &[&str] = &["telegram_dialog_busy_escape"];
+/// `settings_security_disabled` clicks a disabled control, which must do nothing.
+const EXPECTED_NO_EFFECT: &[&str] = &["telegram_dialog_busy_escape", "settings_security_disabled"];
 
 struct Scene {
     name: &'static str,
@@ -541,11 +552,30 @@ fn capture_scene(
 
     // After the capture: the presses below click what they land on.
     if let Some(failures) = drag_failures {
-        for (name, at, grabs) in DRAG_CHECKS {
+        for (name, at, grabs, scroll) in DRAG_CHECKS {
             if *name != scene.name {
                 continue;
             }
             let at = window_point(*at, width, height);
+            if *scroll > 0.0 {
+                let before = cx.capture_screenshot(window).expect("Metal offscreen capture_screenshot");
+                let under = point(at.x, at.y + px(*scroll));
+                cx.simulate_mouse_move(window, under, None, Modifiers::default());
+                cx.simulate_event(
+                    window,
+                    gpui::ScrollEvent {
+                        position: under,
+                        delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-*scroll))),
+                        ..Default::default()
+                    },
+                );
+                settle(cx);
+                let after = cx.capture_screenshot(window).expect("Metal offscreen capture_screenshot");
+                if before.as_raw() == after.as_raw() {
+                    failures.push(format!("{name}: the scroll before the press at ({}, {}) moved nothing", at.x, at.y));
+                }
+            }
+            cx.simulate_mouse_move(window, at, None, Modifiers::default());
             cx.update(|app| app.default_global::<rushdino_desktop::shell::WindowDrag>().release());
             cx.simulate_mouse_down(window, at, gpui::MouseButton::Left, Modifiers::default());
             let grabbed = cx.update(|app| {

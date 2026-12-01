@@ -10,8 +10,8 @@ use crate::dev_state::{self, SavedWindowBounds};
 
 use crate::fonts::UI_FONT_FAMILY;
 use crate::shell::{
-    PAGE_HEADER_HEIGHT, TRAFFIC_LIGHTS_ORIGIN, TRAFFIC_LIGHTS_REACH, TrafficLightsGuide,
-    window_drag, window_drag_tracker,
+    TRAFFIC_LIGHTS_ORIGIN, TRAFFIC_LIGHTS_REACH, TrafficLightsGuide, rail_top_padding,
+    stops_window_drag, window_drag, window_drag_tracker,
 };
 use crate::shell::{rail, status};
 use crate::state::{AppState, NavSection, ServerStatus};
@@ -166,17 +166,16 @@ impl Render for RootShell {
             .font_family(UI_FONT_FAMILY)
             .text_size(TYPE_BODY)
             .relative()
-            // The window's top strip drags it, on every page: painted first, so page content
-            // sits over it and a page's own header row or controls take a press before it.
-            // Full screen has no window to move.
-            .when(!fullscreen, |this| {
+            // The rail's empty top, beside and under the lights, drags the window. Full screen
+            // has no window to move.
+            .when(rail_el.is_some() && !fullscreen, |this| {
                 this.child(
-                    window_drag(div().id("window-top-strip"))
+                    window_drag(div().id("rail-drag"))
                         .absolute()
                         .top_0()
                         .left_0()
-                        .w_full()
-                        .h(PAGE_HEADER_HEIGHT),
+                        .w(rail::RAIL_WIDTH)
+                        .h(rail_top_padding(false)),
                 )
             })
             .child(
@@ -189,8 +188,10 @@ impl Render for RootShell {
                     })
                     .child(
                         // Flush work area. A page with a sidebar leaves it unpainted so the
-                        // sidebar shows the frame, and paints `canvas` on its own content.
-                        v_flex()
+                        // sidebar shows the frame, and paints `canvas` on its own content. Page
+                        // content never drags the window: only its `window_drag` zones (header
+                        // rows, blank page tops) do, as they take a press before this.
+                        stops_window_drag(v_flex())
                             .flex_1()
                             .min_w_0()
                             .h_full()

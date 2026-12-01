@@ -1211,7 +1211,15 @@ impl Render for SettingsView {
                     .w_full()
                     .max_w(px(688.0))
                     .mx_auto()
-                    .p_6()
+                    .px_6()
+                    .pb_6()
+                    // The page's blank top drags the window; it scrolls away with the page.
+                    .child(
+                        crate::shell::window_drag(div().id("settings-page-top"))
+                            .w_full()
+                            .h(px(24.0))
+                            .flex_shrink_0(),
+                    )
                     .child(page_content)
                     .when(self.loading_data && self.config.is_none(), |this| {
                         this.child(

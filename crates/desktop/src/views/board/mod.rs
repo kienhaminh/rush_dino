@@ -493,7 +493,7 @@ impl BoardView {
             .shadow(rush.shadow_float())
             .overflow_hidden()
             .child(
-                h_flex()
+                window_drag(h_flex().id("board-drawer-header"))
                     .flex_shrink_0()
                     .h(px(48.0))
                     .pl_5()

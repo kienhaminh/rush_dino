@@ -502,7 +502,8 @@ impl SpacesView {
     /// Page heading block at the top of the content column: title and lead line on the left,
     /// the ghost "Install from package" action bottom-aligned on the right.
     fn render_header(&self, rush: &RushTheme, cx: &mut Context<Self>) -> AnyElement {
-        h_flex()
+        // The title row drags the window, as the catalog has no header row.
+        crate::shell::window_drag(h_flex().id("spaces-catalog-header"))
             .w_full()
             .items_end()
             .gap_3()
@@ -548,7 +549,7 @@ impl SpacesView {
         let busy = self.is_busy();
         let installing = self.installing_source.is_some();
 
-        crate::shell::stops_window_drag(v_flex())
+        v_flex()
             .w_full()
             .p_4()
             .rounded(RADIUS_LG)
@@ -752,7 +753,7 @@ impl SpacesView {
             primary_button("space-run-query")
         };
 
-        crate::shell::stops_window_drag(v_flex())
+        v_flex()
             .w_full()
             .p_4()
             .rounded(RADIUS_LG)
@@ -974,8 +975,13 @@ impl SpacesView {
                     // Only at narrow widths, where the column starts at the rail, would the
                     // title sit against the traffic lights.
                     .pl(crate::shell::clear_lights(px(32.0), column_left, window))
-                    .pt_6()
                     .pb_6()
+                    // The catalog's blank top drags the window; it scrolls away with the page.
+                    .child(
+                        crate::shell::window_drag(div().id("spaces-catalog-top"))
+                            .w_full()
+                            .h(px(24.0)),
+                    )
                     .child(
                         v_flex()
                             .gap_6()
@@ -1081,8 +1087,8 @@ fn render_space_card(
         _ => LucideIcon::Boxes,
     };
 
-    // Cards scroll into the window's top strip: a press on one never drags the window.
-    crate::shell::stops_window_drag(v_flex().id(id))
+    v_flex()
+        .id(id)
         .min_w_0()
         .p_4()
         .gap_3()
