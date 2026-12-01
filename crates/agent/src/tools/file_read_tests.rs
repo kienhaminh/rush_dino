@@ -15,7 +15,7 @@ async fn sensitive_files_are_denied_for_absolute_and_relative_paths() {
     let home_dir = tempfile::tempdir().unwrap();
     // Create the file so the path exists (denial should happen before open).
     let creds_path = home_dir.path().join("credentials.toml");
-    fs::write(&creds_path, "anthropic_api_key = \"sk-secret\"").unwrap();
+    fs::write(&creds_path, "brave_api_key = \"sk-secret\"").unwrap();
 
     let tool = make_tool(home_dir.path().to_path_buf());
     let result = tool

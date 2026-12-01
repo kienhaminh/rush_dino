@@ -20,6 +20,8 @@ use support::signed::{serve, Signed};
 const SECRET: &str = "model-tiers-secret";
 const INBOX_INTRO: &str = "You received an inter-agent inbox message.";
 const DEFAULT_MODEL: &str = "gpt-6.2-sol";
+/// Operator-assigned work reaches the bot as the plain message, without the inbox intro.
+const ASSIGNED_WORK: &str = "assigned work: hello";
 
 #[derive(Clone, Default)]
 struct Mock {
@@ -70,7 +72,7 @@ async fn completions(State(mock): State<Mock>, Json(body): Json<Value>) -> Strin
     let last_text = support::tool_llm::strip_sent_header(&last_text);
     let (label, reply_body) = if last["role"] == "tool" {
         ("operator", reply("Done.", None))
-    } else if last_text.starts_with(INBOX_INTRO) {
+    } else if last_text.starts_with(INBOX_INTRO) || last_text == ASSIGNED_WORK {
         ("inbox", reply("ack", None))
     } else if last_text.starts_with("call ") {
         let (tool, args) =
@@ -114,7 +116,7 @@ async fn an_agents_tier_decides_the_model_of_its_turns() {
     seed_tier_agent(home, "thinker", Some("deep"), None, true).await;
     seed_tier_agent(home, "plain", None, None, true).await;
     seed_tier_agent(home, "pinned", Some("fast"), Some("gpt-4.1"), true).await;
-    seed_tier_agent(home, "greedy", None, Some("gpt-6-astra"), true).await;
+    seed_tier_agent(home, "greedy", None, Some("gpt-6.2-astra"), true).await;
     seed_tier_agent(home, "typo", Some("medium"), None, true).await;
     seed_tier_agent(home, "mailer", Some("fast"), None, true).await;
 
@@ -123,7 +125,7 @@ async fn an_agents_tier_decides_the_model_of_its_turns() {
         id: "tiers-mock".to_owned(),
         name: "tiers-mock".to_owned(),
         provider_kind: Provider::OpenAI,
-        auth_method: AuthMethod::ApiKey,
+        auth_method: AuthMethod::OAuth,
         base_url: Some(format!("{mock_base}/v1")),
     }];
     config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
@@ -137,7 +139,7 @@ async fn an_agents_tier_decides_the_model_of_its_turns() {
     credentials.profiles.insert(
         "tiers-mock".to_owned(),
         ProfileSecrets {
-            api_key: Some("test-key".to_owned()),
+            access_token: Some("test-key".to_owned()),
             ..Default::default()
         },
     );
@@ -170,7 +172,7 @@ async fn an_agents_tier_decides_the_model_of_its_turns() {
     let before = mock.bodies("inbox").len();
     api.post(
         "/api/agents/mailer/assign",
-        json!({"message": "hello"}),
+        json!({"message": ASSIGNED_WORK}),
     )
     .await;
     let inbox = mock.wait_for("inbox", before + 1).await[before].clone();
@@ -193,7 +195,7 @@ async fn an_agents_tier_decides_the_model_of_its_turns() {
     for (agent, tier, resolved, source) in [
         ("scout", json!("fast"), DEFAULT_MODEL, "tier"),
         ("thinker", json!("deep"), DEFAULT_MODEL, "tier"),
-        ("greedy", Value::Null, "gpt-6-astra", "pinned"),
+        ("greedy", Value::Null, "gpt-6.2-astra", "pinned"),
         ("plain", Value::Null, DEFAULT_MODEL, "default"),
         ("pinned", json!("fast"), "gpt-4.1", "pinned"),
     ] {
@@ -233,7 +235,7 @@ async fn queued_assignment_uses_the_originating_main_profile() {
             id: id.into(),
             name: id.into(),
             provider_kind: Provider::OpenAI,
-            auth_method: AuthMethod::ApiKey,
+            auth_method: AuthMethod::OAuth,
             base_url: Some(format!("{base}/v1")),
         })
         .collect();
@@ -257,7 +259,7 @@ async fn queued_assignment_uses_the_originating_main_profile() {
         credentials.profiles.insert(
             id.into(),
             ProfileSecrets {
-                api_key: Some("test-key".into()),
+                access_token: Some("test-key".into()),
                 ..Default::default()
             },
         );
@@ -265,7 +267,7 @@ async fn queued_assignment_uses_the_originating_main_profile() {
     let (app, state) = support::build_test_app_with_state(home.path(), config, credentials).await;
     let api = Signed::new(serve(app).await, SECRET);
     let (status, run) = api.call(reqwest::Method::POST, "/api/runs", Some(json!({
-        "message": "originating Main turn", "conversationId": "desktop", "profileId": "origin", "model": "gpt-6-astra"
+        "message": "originating Main turn", "conversationId": "desktop", "profileId": "origin", "model": "gpt-6.2-astra"
     }))).await;
     assert!(status.is_success(), "{run}");
     let run_id = run["id"].as_str().expect("Main run id").to_owned();
@@ -307,7 +309,7 @@ async fn queued_assignment_uses_the_originating_main_profile() {
     )
     .await
     .expect("origin provider receives assignment");
-    assert_eq!(inbox["model"], "gpt-6-astra");
+    assert_eq!(inbox["model"], "gpt-6.2-astra");
     assert!(
         default.bodies("inbox").is_empty(),
         "assignment used default profile"
@@ -316,7 +318,7 @@ async fn queued_assignment_uses_the_originating_main_profile() {
         sqlx::query_as::<_, (Option<String>, Option<String>)>("SELECT provider, model FROM trace_spans WHERE name='inbox: profile-worker' AND input_excerpt=? AND status='ok'")
             .bind(marker).fetch_optional(state.pool().as_ref()).await.unwrap()
     }, Option::is_some).await.expect("completed assignment trace");
-    assert_eq!(trace.1.as_deref(), Some("gpt-6-astra"));
+    assert_eq!(trace.1.as_deref(), Some("gpt-6.2-astra"));
     let profile: Option<String> =
         sqlx::query_scalar("SELECT assignment_profile_id FROM agent_messages WHERE id=?")
             .bind(&assigned.assignment_id)

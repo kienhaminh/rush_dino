@@ -32,8 +32,34 @@ async fn openai(State(captured): State<Captured>, Json(body): Json<Value>) -> Re
     Json(json!({"choices": [{"message": {"role": "assistant", "content": "openai reply"}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 10, "completion_tokens": 2}})).into_response()
 }
 
-async fn anthropic(State(captured): State<Captured>, Json(body): Json<Value>) -> Json<Value> {
+/// Anthropic sign-in always streams, so a streamed request gets `message` as stream events.
+fn anthropic_reply(stream: bool, message: Value) -> Response {
+    if !stream {
+        return Json(message).into_response();
+    }
+    let mut events = vec![json!({"type": "message_start", "message": {"usage": message["usage"]}})];
+    for (index, block) in message["content"].as_array().unwrap().iter().enumerate() {
+        if block["type"] == "text" {
+            events.push(json!({"type": "content_block_start", "index": index, "content_block": {"type": "text", "text": ""}}));
+            events.push(json!({"type": "content_block_delta", "index": index, "delta": {"type": "text_delta", "text": block["text"]}}));
+        } else {
+            events.push(json!({"type": "content_block_start", "index": index, "content_block": {"type": "tool_use", "id": block["id"], "name": block["name"], "input": {}}}));
+            events.push(json!({"type": "content_block_delta", "index": index, "delta": {"type": "input_json_delta", "partial_json": block["input"].to_string()}}));
+        }
+        events.push(json!({"type": "content_block_stop", "index": index}));
+    }
+    events.push(json!({"type": "message_delta", "delta": {"stop_reason": message["stop_reason"]}, "usage": {"output_tokens": 2}}));
+    events.push(json!({"type": "message_stop"}));
+    let body: String = events
+        .iter()
+        .map(|event| format!("data: {event}\n\n"))
+        .collect();
+    ([("content-type", "text/event-stream")], body).into_response()
+}
+
+async fn anthropic(State(captured): State<Captured>, Json(body): Json<Value>) -> Response {
     captured.lock().unwrap().push(body.clone());
+    let stream = body["stream"] == true;
     if body["messages"]
         .as_array()
         .and_then(|messages| messages.last())
@@ -49,11 +75,13 @@ async fn anthropic(State(captured): State<Captured>, Json(body): Json<Value>) ->
                     .is_some_and(|blocks| blocks.iter().any(|block| asked(&block["text"])))
         })
     {
-        return Json(
+        return anthropic_reply(
+            stream,
             json!({"content": [{"type": "tool_use", "id": "message-selected", "name": "message_agent", "input": {"to": "software-engineer", "content": "reply from the selected provider"}}], "stop_reason": "tool_use", "usage": {"input_tokens": 10, "output_tokens": 2}}),
         );
     }
-    Json(
+    anthropic_reply(
+        stream,
         json!({"content": [{"type": "text", "text": "anthropic reply"}], "stop_reason": "end_turn", "usage": {"input_tokens": 10, "output_tokens": 2}}),
     )
 }
@@ -62,8 +90,13 @@ fn profile(id: &str, kind: Provider, base: String) -> ProviderProfile {
     ProviderProfile {
         id: id.into(),
         name: id.into(),
+        // OpenAI and Anthropic stand-ins are loopback sign-in profiles; the rest use keys.
+        auth_method: if kind.signs_in_only() {
+            AuthMethod::OAuth
+        } else {
+            AuthMethod::ApiKey
+        },
         provider_kind: kind,
-        auth_method: AuthMethod::ApiKey,
         base_url: Some(base),
     }
 }
@@ -145,6 +178,7 @@ async fn selected_models_route_each_run_without_global_or_background_mutation() 
             id.into(),
             ProfileSecrets {
                 api_key: Some("fixture-only-key".into()),
+                access_token: Some("fixture-only-key".into()),
                 ..Default::default()
             },
         );
@@ -273,6 +307,7 @@ async fn chat_model_choice_is_durable_shared_and_always_names_a_model() {
         "local".into(),
         ProfileSecrets {
             api_key: Some("fixture-key".into()),
+            access_token: Some("fixture-key".into()),
             ..Default::default()
         },
     );
@@ -400,6 +435,7 @@ async fn runs_without_a_model_use_harness_default_without_a_typesafe_key() {
         "openai-chat".into(),
         ProfileSecrets {
             api_key: Some("fixture-only-key".into()),
+            access_token: Some("fixture-only-key".into()),
             ..Default::default()
         },
     );
@@ -492,6 +528,7 @@ async fn unpicked_profiles_use_only_their_provider_default_or_an_explicit_model(
             id.into(),
             ProfileSecrets {
                 api_key: Some("fixture-only-key".into()),
+                access_token: Some("fixture-only-key".into()),
                 ..Default::default()
             },
         );

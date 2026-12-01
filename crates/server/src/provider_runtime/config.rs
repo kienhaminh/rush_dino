@@ -21,6 +21,8 @@ pub(crate) async fn provider_config_from_profile(
         )));
     }
     let model = model.to_owned();
+    // A saved OpenAI or Anthropic API-key profile still loads but never runs.
+    profile.require_usable()?;
 
     match profile.provider_kind {
         Provider::OpenRouter => {
@@ -60,40 +62,26 @@ pub(crate) async fn provider_config_from_profile(
                 base_url: Some(crate::vercel_catalog::base_url(profile)?),
             })
         }
+        // `require_usable` has passed, so these are subscription sign-in profiles.
         Provider::OpenAI => {
-            if profile.auth_method == AuthMethod::OAuth {
-                let access_token =
-                    rushdino_auth::valid_access_token(profile, credentials, credentials_path)
-                        .await?;
-                Ok(ProviderConfig::OpenAI {
-                    auth: OpenAIAuth::Codex { access_token },
-                    model: model.clone(),
-                    base_url: None,
-                })
-            } else {
-                let api_key = require_api_key(credentials.profiles.get(&profile.id), &profile.id)?;
-                Ok(ProviderConfig::OpenAI {
-                    auth: OpenAIAuth::ApiKey { api_key },
-                    model: model.clone(),
-                    base_url: profile.base_url.clone(),
-                })
-            }
+            let access_token =
+                rushdino_auth::valid_access_token(profile, credentials, credentials_path).await?;
+            Ok(ProviderConfig::OpenAI {
+                auth: OpenAIAuth::Codex { access_token },
+                model: model.clone(),
+                // The official endpoint, or a test build's loopback mock.
+                base_url: profile.sign_in_endpoint().map_err(AppError::Provider)?,
+            })
         }
         Provider::Anthropic => {
-            let auth = if profile.auth_method == AuthMethod::OAuth {
-                rushdino_auth::valid_access_token(profile, credentials, credentials_path).await?;
-                AnthropicAuth::OAuthProfile {
+            rushdino_auth::valid_access_token(profile, credentials, credentials_path).await?;
+            Ok(ProviderConfig::Anthropic {
+                auth: AnthropicAuth::OAuthProfile {
                     profile: profile.clone(),
                     credentials_path: credentials_path.to_owned(),
-                }
-            } else {
-                let api_key = require_api_key(credentials.profiles.get(&profile.id), &profile.id)?;
-                AnthropicAuth::ApiKey { api_key }
-            };
-            Ok(ProviderConfig::Anthropic {
-                auth,
+                },
                 model: model.clone(),
-                base_url: profile.base_url.clone(),
+                base_url: profile.sign_in_endpoint().map_err(AppError::Provider)?,
             })
         }
     }

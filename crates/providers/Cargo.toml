@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+# Lets a loopback sign-in profile reach an OpenAI-compatible mock; never on in shipped builds.
+test-support = ["rushdino-common/test-support"]
+
 [dependencies]
 base64.workspace = true
 chrono.workspace = true
@@ -19,4 +23,5 @@ rushdino-auth = { path = "../auth" }
 rushdino-workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [dev-dependencies]
+rushdino-providers = { path = ".", features = ["test-support"] }
 tokio = { workspace = true, features = ["test-util"] }

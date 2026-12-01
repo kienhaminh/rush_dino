@@ -8,8 +8,8 @@ fn provider() -> Provider {
     Provider::OpenAI(OpenAIHybridProvider::new(
         "https://api.openai.com/v1".into(),
         "gpt-6.2-sol".into(),
-        OpenAIAuth::ApiKey {
-            api_key: "test".into(),
+        OpenAIAuth::Codex {
+            access_token: "test".into(),
         },
     ))
 }
@@ -34,7 +34,7 @@ fn delegation_tiers_and_pinned_agents_resolve_on_the_provider() {
     }
     let template: AgentTemplate = serde_json::from_value(serde_json::json!({
         "name": "specialist", "description": "", "system_prompt": "",
-        "model": "gpt-6-astra", "model_tier": "deep"
+        "model": "gpt-6.2-astra", "model_tier": "deep"
     }))
     .unwrap();
     assert_eq!(resolve_agent_model(&template, &provider()).source, "pinned");
@@ -47,8 +47,8 @@ fn delegation_tiers_and_pinned_agents_resolve_on_the_provider() {
     let older_openai = Provider::OpenAI(OpenAIHybridProvider::new(
         "https://api.openai.com/v1".into(),
         "gpt-6.1-terra".into(),
-        OpenAIAuth::ApiKey {
-            api_key: "test".into(),
+        OpenAIAuth::Codex {
+            access_token: "test".into(),
         },
     ));
     let openai_choice = resolve_agent_model(&default_bot, &older_openai);

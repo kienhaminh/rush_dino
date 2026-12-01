@@ -89,7 +89,7 @@ async fn start_with_spaces(
         id: "mock".to_owned(),
         name: "mock".to_owned(),
         provider_kind: Provider::OpenAI,
-        auth_method: AuthMethod::ApiKey,
+        auth_method: AuthMethod::OAuth,
         base_url: Some("http://127.0.0.1:9/v1".to_owned()),
     }];
     config.chat_model_choice = Some(ChatModelChoice {
@@ -103,8 +103,8 @@ async fn start_with_spaces(
     credentials.profiles.insert(
         "mock".to_owned(),
         ProfileSecrets {
-            api_key: Some("test-key".to_owned()),
-            access_token: None,
+            api_key: None,
+            access_token: Some("test-key".to_owned()),
             refresh_token: None,
             token_expires_at: None,
         },

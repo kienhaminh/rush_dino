@@ -45,7 +45,7 @@ async fn brain_memory_management_e2e() {
         id: "recorded".to_owned(),
         name: "Recorded OpenAI".to_owned(),
         provider_kind: Provider::OpenAI,
-        auth_method: AuthMethod::ApiKey,
+        auth_method: AuthMethod::OAuth,
         base_url: Some(format!("{mock}/v1")),
     };
     rushdino_common::init::ensure_rushdino_dir_at(home.path()).expect("home");
@@ -57,7 +57,7 @@ async fn brain_memory_management_e2e() {
     credentials.profiles.insert(
         "recorded".into(),
         ProfileSecrets {
-            api_key: Some("test-key".into()),
+            access_token: Some("test-key".into()),
             ..Default::default()
         },
     );

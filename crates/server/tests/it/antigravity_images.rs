@@ -267,7 +267,7 @@ async fn live_image_generation_uses_antigravity_google_sign_in() {
         id: "offline".into(),
         name: "Offline".into(),
         provider_kind: Provider::OpenAI,
-        auth_method: AuthMethod::ApiKey,
+        auth_method: AuthMethod::OAuth,
         base_url: Some("http://127.0.0.1:1/v1".into()),
     }];
     config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
@@ -279,7 +279,7 @@ async fn live_image_generation_uses_antigravity_google_sign_in() {
     credentials.profiles.insert(
         "offline".into(),
         rushdino_common::config::ProfileSecrets {
-            api_key: Some("fixture-key".into()),
+            access_token: Some("fixture-key".into()),
             ..Default::default()
         },
     );

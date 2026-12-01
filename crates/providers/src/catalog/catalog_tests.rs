@@ -2,14 +2,19 @@ use super::*;
 
 #[test]
 fn a_smaller_model_window_is_the_budget() {
-    assert_eq!(context_budget("gpt-4o", DEFAULT_CONTEXT_CAP), 128_000);
+    assert_eq!(context_budget("claude-opus-5-5", 2_000_000), 1_000_000);
+    // OpenCode's bundled catalog still sizes its own models.
+    assert_eq!(
+        context_budget("gpt-5.3-codex-spark", DEFAULT_CONTEXT_CAP),
+        128_000
+    );
 }
 
 #[test]
 fn a_larger_model_window_is_capped() {
-    assert_eq!(context_window_for_model("gpt-6-astra"), Some(1_050_000));
+    assert_eq!(context_window_for_model("gpt-6.2-astra"), Some(1_050_000));
     assert_eq!(
-        context_budget("gpt-6-astra", DEFAULT_CONTEXT_CAP),
+        context_budget("gpt-6.2-astra", DEFAULT_CONTEXT_CAP),
         DEFAULT_CONTEXT_CAP
     );
 }
@@ -26,68 +31,38 @@ fn an_unknown_model_uses_the_cap() {
 #[test]
 fn reasoning_efforts_are_model_specific() {
     use crate::types::ThinkingLevel;
-    assert!(reasoning_efforts(&Provider::OpenAI, "gpt-4.1").is_empty());
+    let all = vec![
+        ThinkingLevel::Low,
+        ThinkingLevel::Medium,
+        ThinkingLevel::High,
+        ThinkingLevel::Xhigh,
+        ThinkingLevel::Max,
+    ];
+    assert_eq!(reasoning_efforts(&Provider::OpenAI, "gpt-6.2-sol"), all);
+    assert_eq!(reasoning_efforts(&Provider::OpenAI, "gpt-6.2-astra"), all);
+    assert_eq!(
+        reasoning_efforts(&Provider::Anthropic, "claude-opus-5-5"),
+        all
+    );
     assert!(reasoning_efforts(&Provider::OpenAI, "unknown").is_empty());
-    assert_eq!(
-        reasoning_efforts(&Provider::OpenAI, "gpt-5-pro"),
-        vec![ThinkingLevel::High]
-    );
-    assert!(reasoning_efforts(&Provider::OpenAI, "gpt-6.2-sol").contains(&ThinkingLevel::Max));
-    assert!(reasoning_efforts(&Provider::OpenAI, "gpt-6.1-sol").contains(&ThinkingLevel::Max));
-    assert!(
-        !reasoning_efforts(&Provider::Anthropic, "claude-opus-4-6").contains(&ThinkingLevel::Xhigh)
-    );
-    assert!(
-        reasoning_efforts(&Provider::Anthropic, "claude-opus-4-6").contains(&ThinkingLevel::Max)
-    );
-    assert!(reasoning_efforts(&Provider::Anthropic, "claude-sonnet-5-5")
-        .contains(&ThinkingLevel::Xhigh));
-    assert_eq!(
-        reasoning_efforts(&Provider::Anthropic, "claude-fable-5-2"),
-        vec![
-            ThinkingLevel::Low,
-            ThinkingLevel::Medium,
-            ThinkingLevel::High,
-            ThinkingLevel::Xhigh,
-            ThinkingLevel::Max,
-        ]
-    );
-    assert!(reasoning_efforts(&Provider::Anthropic, "claude-3-5-sonnet-20241022").is_empty());
+    assert!(reasoning_efforts(&Provider::OpenRouter, "gpt-6.2-sol").is_empty());
 }
 
+// Failure cases: a retired model still listed or choosable for OpenAI or Anthropic, or the
+// curation narrowing a provider whose catalog is live.
 #[test]
-fn catalog_includes_current_models_without_duplicates() {
-    for (provider, ids) in [
-        (
-            Provider::OpenAI,
-            vec![
-                "gpt-6.2-sol",
-                "gpt-6.1-sol",
-                "gpt-6.1-terra",
-                "gpt-6-luna",
-                "gpt-6-astra",
-            ],
-        ),
-        (
-            Provider::Anthropic,
-            vec![
-                "claude-fable-5-2",
-                "claude-opus-5-5",
-                "claude-sonnet-5-5",
-                "claude-haiku-5-5",
-                "claude-fable-5-1",
-            ],
-        ),
-    ] {
-        for auth in [AuthMethod::ApiKey, AuthMethod::OAuth] {
-            let models = get_static_models_for_auth(provider.clone(), &auth);
-            for id in &ids {
-                assert_eq!(models.iter().filter(|m| m.id == *id).count(), 1, "{id}");
-            }
-        }
-    }
-    assert_eq!(
-        context_window_for_model("claude-fable-5-2"),
-        Some(1_000_000)
-    );
+fn openai_and_anthropic_catalogs_are_curated() {
+    let ids = |kind| -> Vec<String> {
+        get_static_models(kind)
+            .into_iter()
+            .map(|model| model.id)
+            .collect()
+    };
+    assert_eq!(ids(Provider::OpenAI), ["gpt-6.2-sol", "gpt-6.2-astra"]);
+    assert_eq!(ids(Provider::Anthropic), ["claude-opus-5-5"]);
+    assert!(is_choosable(&Provider::OpenAI, "gpt-6.2-astra"));
+    assert!(!is_choosable(&Provider::OpenAI, "gpt-6.1-sol"));
+    assert!(!is_choosable(&Provider::Anthropic, "claude-sonnet-5-5"));
+    assert!(is_choosable(&Provider::OpenRouter, "openrouter/auto"));
+    assert!(is_choosable(&Provider::OpenCode, "unlisted-live-model"));
 }

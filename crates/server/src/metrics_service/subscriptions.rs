@@ -96,10 +96,8 @@ pub async fn collect(state: &AppState) -> Result<Vec<SubscriptionMetrics>> {
         )
         .await
         {
-            Ok(mut resolved) => {
-                if let ProviderConfig::OpenAI { base_url, .. } = &mut resolved {
-                    *base_url = profile.base_url.clone();
-                }
+            // The resolved endpoint is already the official one (or a test mock).
+            Ok(resolved) => {
                 pending.push((entry, resolved));
             }
             Err(_) => {

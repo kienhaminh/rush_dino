@@ -134,7 +134,7 @@ async fn start_env(
         id: "offline".to_owned(),
         name: "offline".to_owned(),
         provider_kind: Provider::OpenAI,
-        auth_method: AuthMethod::ApiKey,
+        auth_method: AuthMethod::OAuth,
         base_url: Some(format!("{}/v1", llm_server.base)),
     }];
     config.chat_model_choice = Some(support::chat_on("offline", "gpt-6.1-terra"));
@@ -143,7 +143,7 @@ async fn start_env(
         profiles: [(
             "offline".to_owned(),
             ProfileSecrets {
-                api_key: Some("test-provider-key".to_owned()),
+                access_token: Some("test-provider-key".to_owned()),
                 ..Default::default()
             },
         )]

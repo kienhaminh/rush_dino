@@ -7,7 +7,6 @@ use serde::Serialize;
 
 use crate::{
     local_cli::{LocalCliCapability, LocalCliProbe},
-    provider_profiles::available_profiles,
     provider_runtime::provider_kind_label,
 };
 
@@ -76,9 +75,10 @@ pub fn build_capabilities_response(
     let credentials = CredentialsConfig::load_from_path(credentials_path)?;
     let probe = LocalCliProbe::from_config(&config.local_clis);
 
-    let providers = available_profiles(&config, &credentials)
-        .into_iter()
-        .map(|profile| summarize_provider(&config, &credentials, &profile, effective_profile_id))
+    let providers = config
+        .profiles
+        .iter()
+        .map(|profile| summarize_provider(&credentials, profile, effective_profile_id))
         .collect();
 
     let local_clis = probe
@@ -119,13 +119,20 @@ pub fn build_capabilities_response(
 }
 
 fn summarize_provider(
-    config: &AppConfig,
     credentials: &CredentialsConfig,
     profile: &ProviderProfile,
     effective_profile_id: Option<&str>,
 ) -> ProviderCapabilitySummary {
     let (auth_mode, boundary, connected, supports_subscription_quota, compliance_note) =
         match profile.auth_method {
+            // A saved OpenAI or Anthropic API-key profile is never used.
+            _ if profile.require_usable().is_err() => (
+                "subscription_oauth",
+                "rushdino_provider_transport",
+                false,
+                false,
+                "OpenAI and Anthropic connect only by subscription sign-in; sign in from Settings to use this provider.",
+            ),
             AuthMethod::OAuth => {
                 let connected = credentials
                     .profiles
@@ -167,21 +174,10 @@ fn summarize_provider(
                             .as_deref()
                             .is_some_and(|key| !key.trim().is_empty())
                     });
-                let top_level_key = matches!(
-                    profile.provider_kind,
-                    Provider::OpenAI | Provider::Anthropic
-                ) && profile.base_url.is_none()
-                    && credentials
-                        .secret_for(
-                            &config.profiles,
-                            &profile.provider_kind,
-                            &AuthMethod::ApiKey,
-                        )
-                        .is_some();
                 (
                     "api_key",
                     "rushdino_provider_transport",
-                    profile_key || top_level_key,
+                    profile_key,
                     false,
                     "Authenticated via operator-configured API key in RushDino's provider transport.",
                 )

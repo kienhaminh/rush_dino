@@ -17,7 +17,7 @@ async fn typesafe_credential_is_persisted_and_redacted() {
         id: "offline-openai".to_owned(),
         name: "Offline OpenAI".to_owned(),
         provider_kind: Provider::OpenAI,
-        auth_method: AuthMethod::ApiKey,
+        auth_method: AuthMethod::OAuth,
         base_url: Some("http://127.0.0.1:9/v1".to_owned()),
     };
     let app = support::create_test_app(home.path(), vec![profile], "fixture-model").await;

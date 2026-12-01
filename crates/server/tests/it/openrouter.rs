@@ -78,7 +78,7 @@ async fn sync_catalog_select_model_and_keep_last_good_snapshot() {
         id: "main-openai".into(),
         name: "Main OpenAI".into(),
         provider_kind: Provider::OpenAI,
-        auth_method: AuthMethod::ApiKey,
+        auth_method: AuthMethod::OAuth,
         base_url: Some(format!("{main_upstream}/v1")),
     };
     let config = AppConfig {
@@ -90,7 +90,7 @@ async fn sync_catalog_select_model_and_keep_last_good_snapshot() {
     credentials.profiles.insert(
         "main-openai".into(),
         ProfileSecrets {
-            api_key: Some("main-openai-test-key".into()),
+            access_token: Some("main-openai-test-key".into()),
             ..Default::default()
         },
     );

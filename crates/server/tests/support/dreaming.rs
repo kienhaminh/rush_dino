@@ -115,7 +115,7 @@ impl DreamEnv {
             id: "recorded".to_owned(),
             name: "recorded".to_owned(),
             provider_kind: Provider::OpenAI,
-            auth_method: AuthMethod::ApiKey,
+            auth_method: AuthMethod::OAuth,
             base_url: Some(format!("{}/v1", llm_server.base)),
         }];
         config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
@@ -144,7 +144,7 @@ impl DreamEnv {
         credentials.profiles.insert(
             "recorded".to_owned(),
             rushdino_common::config::ProfileSecrets {
-                api_key: Some("recorded-test-key".to_owned()),
+                access_token: Some("recorded-test-key".to_owned()),
                 ..Default::default()
             },
         );

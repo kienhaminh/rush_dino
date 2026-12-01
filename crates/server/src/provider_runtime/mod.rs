@@ -12,10 +12,7 @@ use rushdino_common::{
     service_usage::ServiceUsageStore,
     AppConfig, CredentialsConfig, Result,
 };
-use rushdino_providers::{
-    types::{AnthropicAuth, OpenAIAuth, ProviderConfig},
-    ProviderService,
-};
+use rushdino_providers::{types::ProviderConfig, ProviderService};
 
 use crate::{
     mcp_manager::McpManager,
@@ -24,8 +21,8 @@ use crate::{
 
 pub(crate) use config::provider_config_from_profile;
 pub use config::provider_kind_label;
+pub use resolve::resolve_selected_provider;
 pub(crate) use resolve::{profile_model, resolve_default_provider, DEFAULT_MAIN_MODEL};
-pub use resolve::{resolve_profile_provider, resolve_selected_provider};
 
 #[derive(Debug)]
 pub struct ResolvedRuntimeProvider {
@@ -37,8 +34,6 @@ pub struct ResolvedRuntimeProvider {
 pub fn collect_trace_secrets(credentials: &CredentialsConfig) -> Vec<String> {
     let mut secrets = Vec::new();
     for key in [
-        credentials.openai_api_key.as_ref(),
-        credentials.anthropic_api_key.as_ref(),
         credentials.brave_api_key.as_ref(),
         credentials.typesafe_api_key.as_ref(),
         credentials.gemini_api_key.as_ref(),
@@ -115,16 +110,10 @@ pub async fn refresh_runtime_from_disk(
                 ProviderConfig::OpenRouter { .. }
                 | ProviderConfig::OpenCode { .. }
                 | ProviderConfig::Vercel { .. } => AuthMethod::ApiKey,
-                ProviderConfig::OpenAI { auth, .. } => match auth {
-                    OpenAIAuth::ApiKey { .. } => AuthMethod::ApiKey,
-                    OpenAIAuth::Codex { .. } => AuthMethod::OAuth,
-                },
-                ProviderConfig::Anthropic { auth, .. } => match auth {
-                    AnthropicAuth::ApiKey { .. } => AuthMethod::ApiKey,
-                    AnthropicAuth::OAuth { .. } | AnthropicAuth::OAuthProfile { .. } => {
-                        AuthMethod::OAuth
-                    }
-                },
+                // OpenAI and Anthropic connect only by subscription sign-in.
+                ProviderConfig::OpenAI { .. } | ProviderConfig::Anthropic { .. } => {
+                    AuthMethod::OAuth
+                }
             };
             let agent_config = AgentConfig {
                 tool_evaluation: config.agent.tool_evaluation,

@@ -29,7 +29,7 @@ use rushdino_common::{
 use serde_json::{json, Value};
 use sqlx::Row;
 
-const MODEL: &str = "gpt-6-astra";
+const MODEL: &str = "gpt-6.2-astra";
 pub(crate) const SECRET: &str = "trace-autonomous-secret";
 
 pub(crate) use crate::support::text_of;
@@ -154,7 +154,7 @@ async fn start_app_configured(
         id: "trace-mock".to_owned(),
         name: "trace-mock".to_owned(),
         provider_kind: Provider::OpenAI,
-        auth_method: AuthMethod::ApiKey,
+        auth_method: AuthMethod::OAuth,
         base_url: Some(format!("{mock}/v1")),
     }];
     config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
@@ -169,8 +169,8 @@ async fn start_app_configured(
     credentials.profiles.insert(
         "trace-mock".to_owned(),
         ProfileSecrets {
-            api_key: Some("test-key".to_owned()),
-            access_token: None,
+            api_key: None,
+            access_token: Some("test-key".to_owned()),
             refresh_token: None,
             token_expires_at: None,
         },
@@ -291,7 +291,7 @@ async fn seed(pool: &sqlx::SqlitePool, seed: Seed<'_>) {
         "INSERT INTO trace_spans (span_id, trace_id, parent_span_id, kind, name, status, failure_class, \
          agent_id, model, retention_pin, prompt_tokens, completion_tokens, cache_read_tokens, \
          cost_micro_usd, duration_ms, started_at, ended_at, created_at) \
-         VALUES (?1, ?2, NULL, ?3, ?3, ?4, ?5, ?6, 'gpt-6-astra', ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13, ?13)",
+         VALUES (?1, ?2, NULL, ?3, ?3, ?4, ?5, ?6, 'gpt-6.2-astra', ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13, ?13)",
     )
     .bind(seed.span_id)
     .bind(format!("trace-{}", seed.span_id))

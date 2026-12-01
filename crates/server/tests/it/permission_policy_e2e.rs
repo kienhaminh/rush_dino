@@ -118,7 +118,7 @@ async fn auto_review_uses_jev_with_harness_disabled_and_never_calls_llm_reviewer
         id: "recorded".into(),
         name: "recorded".into(),
         provider_kind: Provider::OpenAI,
-        auth_method: AuthMethod::ApiKey,
+        auth_method: AuthMethod::OAuth,
         base_url: Some(format!("{}/v1", llm_server.base)),
     }];
     config.chat_model_choice = Some(ChatModelChoice {
@@ -142,7 +142,7 @@ async fn auto_review_uses_jev_with_harness_disabled_and_never_calls_llm_reviewer
         profiles: std::collections::HashMap::from([(
             "recorded".into(),
             ProfileSecrets {
-                api_key: Some("test-key".into()),
+                access_token: Some("test-key".into()),
                 ..Default::default()
             },
         )]),

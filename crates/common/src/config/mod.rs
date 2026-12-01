@@ -10,6 +10,8 @@ pub use lock::{lock_config, ConfigLock};
 pub use provider::{
     AuthMethod, NewProfile, ProfileSecrets, Provider, ProviderModelConfig, ProviderProfile,
 };
+#[cfg(feature = "test-support")]
+pub use provider::is_loopback_url;
 pub use schema::*;
 
 pub use compaction::AutoCompactionConfig;

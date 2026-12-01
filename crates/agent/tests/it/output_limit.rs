@@ -143,8 +143,8 @@ impl Fixture {
                 base_url,
             },
             Wire::Responses => ProviderConfig::OpenAI {
-                auth: OpenAIAuth::ApiKey {
-                    api_key: "fixture-key".into(),
+                auth: OpenAIAuth::Codex {
+                    access_token: "fixture-key".into(),
                 },
                 model: "gpt-5".into(),
                 base_url,

@@ -35,6 +35,7 @@ Describe only high-level flows, rules, and contracts—no detailed implementatio
 - Keep test scenarios independent with no shared mutable state. When consolidating tests, preserve every distinct failure mode (security, migration, cancellation, race, restart); remove temporary scratch probes after use.
 - Product agent behavior (Main, teammates) is checked by real-model [evals](engineering/development.md), not unit tests asserting prompt wording.
 - Layout & isolation: place unit tests in sibling `foo_tests.rs` (`#[path = "foo_tests.rs"]`), integration tests in `crates/<crate>/tests/it/main.rs` (`tests/support/` for shared fixtures), and ignored evals in `crates/server/tests/eval`. Parallel tests run in one process, so give each test its own temp `RUSHDINO_HOME`, bind `127.0.0.1:0`, and pass child env via `Command::env`.
+- Provider stand-ins: an OpenAI or Anthropic fixture is a sign-in (OAuth) profile with an `access_token` and a loopback `base_url`. The `test-support` feature, which shipped builds never enable, sends it to the mock; nothing ever runs an OpenAI or Anthropic API key.
 
 ## Runtime and product
 

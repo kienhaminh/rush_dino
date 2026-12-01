@@ -77,7 +77,7 @@ async fn provider_secrets_come_only_from_profiles_of_that_provider() {
                 id: "main-openai".into(),
                 name: "Main OpenAI".into(),
                 provider_kind: Provider::OpenAI,
-                auth_method: AuthMethod::ApiKey,
+                auth_method: AuthMethod::OAuth,
                 base_url: Some(format!("{main_upstream}/v1")),
             },
             ProviderProfile {
@@ -92,7 +92,13 @@ async fn provider_secrets_come_only_from_profiles_of_that_provider() {
         ..AppConfig::default()
     };
     let mut profile_secrets = HashMap::new();
-    profile_secrets.insert("main-openai".into(), key("fixture-openai-key"));
+    profile_secrets.insert(
+        "main-openai".into(),
+        ProfileSecrets {
+            access_token: Some("fixture-openai-key".into()),
+            ..Default::default()
+        },
+    );
     profile_secrets.insert("router".into(), key("sk-or-v1-router-key"));
     let router = serve(
         support::build_test_app(

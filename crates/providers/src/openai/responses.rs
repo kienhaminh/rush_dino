@@ -20,27 +20,6 @@ fn openai_tool_call_providers() -> HashSet<String> {
         .collect()
 }
 
-fn set_temperature(
-    body: &mut serde_json::Value,
-    temperature: Option<f32>,
-    provider: &str,
-    base_url: &str,
-    model: &str,
-) {
-    let base_url = base_url.trim().trim_end_matches('/');
-    let base_url = match base_url.rsplit_once('/') {
-        Some((base, endpoint)) if endpoint.eq_ignore_ascii_case("responses") => base,
-        _ => base_url,
-    };
-    if let Some(temp) = temperature.filter(|_| {
-        !(provider == "openai"
-            && crate::is_official_openai_base_url(Some(base_url))
-            && model.starts_with("gpt-6"))
-    }) {
-        body["temperature"] = json!(temp);
-    }
-}
-
 #[derive(Debug, Clone, Default)]
 pub struct ResponsesStreamOptions {
     pub reasoning_effort: Option<String>,
@@ -161,13 +140,9 @@ impl ResponsesProvider {
             body["max_output_tokens"] = json!(max_tok);
         }
 
-        set_temperature(
-            &mut body,
-            request.temperature,
-            &provider,
-            &self.base_url,
-            &model_id,
-        );
+        if let Some(temp) = request.temperature {
+            body["temperature"] = json!(temp);
+        }
 
         if let Some(tools) = &request.tools {
             body["tools"] = json!(convert_responses_tools(tools, None));

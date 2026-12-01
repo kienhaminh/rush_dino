@@ -49,7 +49,7 @@ async fn failing_agents_are_auto_paused_and_resume_resets_them() {
         id: "mock".into(),
         name: "mock".into(),
         provider_kind: Provider::OpenAI,
-        auth_method: AuthMethod::ApiKey,
+        auth_method: AuthMethod::OAuth,
         base_url: Some(format!("{provider}/v1")),
     }];
     config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
@@ -66,7 +66,7 @@ async fn failing_agents_are_auto_paused_and_resume_resets_them() {
     credentials.profiles.insert(
         "mock".into(),
         ProfileSecrets {
-            api_key: Some("test-key".into()),
+            access_token: Some("test-key".into()),
             ..Default::default()
         },
     );

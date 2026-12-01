@@ -27,7 +27,14 @@ type Captured = Arc<Mutex<Vec<Value>>>;
 fn is_main_turn(body: &Value) -> bool {
     body["tools"]
         .as_array()
-        .is_some_and(|tools| tools.iter().any(|tool| tool["name"] == "glob"))
+        // Anthropic sign-in sends Claude Code's tool names, so `glob` arrives as `Glob`.
+        .is_some_and(|tools| {
+            tools.iter().any(|tool| {
+                tool["name"]
+                    .as_str()
+                    .is_some_and(|name| name.eq_ignore_ascii_case("glob"))
+            })
+        })
 }
 
 fn after_tool_result(body: &Value) -> bool {
@@ -159,14 +166,14 @@ async fn blocking_and_http_admitted_turns_persist_the_same_reasoning() {
                 id: "anthropic-chat".into(),
                 name: "anthropic-chat".into(),
                 provider_kind: Provider::Anthropic,
-                auth_method: AuthMethod::ApiKey,
+                auth_method: AuthMethod::OAuth,
                 base_url: Some(anthropic_base),
             },
             ProviderProfile {
                 id: "default-openai".into(),
                 name: "default-openai".into(),
                 provider_kind: Provider::OpenAI,
-                auth_method: AuthMethod::ApiKey,
+                auth_method: AuthMethod::OAuth,
                 base_url: None,
             },
         ],
@@ -177,14 +184,14 @@ async fn blocking_and_http_admitted_turns_persist_the_same_reasoning() {
     credentials.profiles.insert(
         "anthropic-chat".into(),
         ProfileSecrets {
-            api_key: Some("fixture-only-key".into()),
+            access_token: Some("fixture-only-key".into()),
             ..Default::default()
         },
     );
     credentials.profiles.insert(
         "default-openai".into(),
         ProfileSecrets {
-            api_key: Some("fixture-only-key".into()),
+            access_token: Some("fixture-only-token".into()),
             ..Default::default()
         },
     );

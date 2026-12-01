@@ -26,20 +26,11 @@ pub fn estimate_tokens(text: &str) -> usize {
 /// Vercel AI Gateway's OpenAI-compatible endpoint.
 pub const VERCEL_BASE_URL: &str = "https://ai-gateway.vercel.sh/v1";
 
-/// Whether an OpenAI base URL selects the official API endpoint.
-pub fn is_official_openai_base_url(base_url: Option<&str>) -> bool {
-    base_url
-        .map(str::trim)
-        .filter(|url| !url.is_empty())
-        .is_none_or(|url| {
-            url.trim_end_matches('/')
-                .eq_ignore_ascii_case("https://api.openai.com/v1")
-        })
-}
-
 /// Backward-compat alias — other crates import `rushdino_providers::Provider`.
 pub type Provider = ProviderService;
 
+// Built once per run and cloned rarely, so OpenCode's larger variant is not worth a box.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone)]
 pub enum ProviderService {
     OpenAI(OpenAIHybridProvider),
@@ -57,14 +48,9 @@ impl ProviderService {
                 model,
                 base_url,
             } => {
-                let base_url = base_url
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or("https://api.openai.com/v1")
-                    .to_owned();
+                // Codex has a fixed endpoint; only a test build's loopback mock reads this.
                 Ok(Self::OpenAI(OpenAIHybridProvider::new(
-                    base_url,
+                    base_url.clone().unwrap_or_default(),
                     model.clone(),
                     auth.clone(),
                 )))
@@ -197,14 +183,7 @@ impl ProviderService {
     ) {
         use rushdino_common::config::{AuthMethod, Provider as Kind};
         match self {
-            Self::OpenAI(p) => (
-                Kind::OpenAI,
-                if p.is_codex() {
-                    AuthMethod::OAuth
-                } else {
-                    AuthMethod::ApiKey
-                },
-            ),
+            Self::OpenAI(_) => (Kind::OpenAI, AuthMethod::OAuth),
             Self::OpenRouter(_) => (Kind::OpenRouter, AuthMethod::ApiKey),
             Self::Vercel(_) => (Kind::Vercel, AuthMethod::ApiKey),
             Self::Anthropic(p) => (
@@ -252,7 +231,7 @@ impl ProviderService {
     /// Whether the connection overrides this provider's official endpoint.
     pub fn has_custom_endpoint(&self) -> bool {
         match self {
-            Self::OpenAI(p) => !p.uses_official_endpoint(),
+            Self::OpenAI(p) => !p.is_codex(),
             Self::Anthropic(p) => p.base_url.as_deref().is_some_and(|url| {
                 !url.trim_end_matches('/')
                     .eq_ignore_ascii_case("https://api.anthropic.com")

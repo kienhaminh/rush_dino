@@ -76,7 +76,7 @@ fn profile(mock: &str) -> ProviderProfile {
         id: "trace-mock".to_owned(),
         name: "trace-mock".to_owned(),
         provider_kind: Provider::OpenAI,
-        auth_method: AuthMethod::ApiKey,
+        auth_method: AuthMethod::OAuth,
         base_url: Some(format!("{mock}/v1")),
     }
 }
@@ -100,18 +100,23 @@ fn config(mock: &str) -> AppConfig {
 
 fn credentials(secret: &str) -> CredentialsConfig {
     let mut credentials = CredentialsConfig {
-        openai_api_key: Some(secret.to_owned()),
+        brave_api_key: Some(secret.to_owned()),
         ..Default::default()
     };
-    for id in ["trace-mock", "default-openai"] {
-        credentials.profiles.insert(
-            id.to_owned(),
-            ProfileSecrets {
-                api_key: Some(secret.to_owned()),
-                ..Default::default()
-            },
-        );
-    }
+    credentials.profiles.insert(
+        "trace-mock".to_owned(),
+        ProfileSecrets {
+            access_token: Some(secret.to_owned()),
+            ..Default::default()
+        },
+    );
+    credentials.profiles.insert(
+        "default-openai".to_owned(),
+        ProfileSecrets {
+            api_key: Some(secret.to_owned()),
+            ..Default::default()
+        },
+    );
     credentials
 }
 

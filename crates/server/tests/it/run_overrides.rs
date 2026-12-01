@@ -15,14 +15,14 @@ async fn admitted_run_persists_override_metadata_without_changing_config() {
             id: "offline-default".into(),
             name: "Offline Default".into(),
             provider_kind: Provider::OpenAI,
-            auth_method: AuthMethod::ApiKey,
+            auth_method: AuthMethod::OAuth,
             base_url: Some("http://127.0.0.1:9/v1".into()),
         },
         ProviderProfile {
             id: "offline-override".into(),
             name: "Offline Override".into(),
             provider_kind: Provider::Anthropic,
-            auth_method: AuthMethod::ApiKey,
+            auth_method: AuthMethod::OAuth,
             base_url: Some("http://127.0.0.1:9".into()),
         },
     ];
@@ -34,7 +34,7 @@ async fn admitted_run_persists_override_metadata_without_changing_config() {
                 (
                     id.to_owned(),
                     rushdino_common::config::ProfileSecrets {
-                        api_key: Some("fixture-key".into()),
+                        access_token: Some("fixture-key".into()),
                         ..Default::default()
                     },
                 )
@@ -104,7 +104,7 @@ async fn production_http_limits_survive_obsolete_test_environment() {
         id: "offline-openai".into(),
         name: "Offline OpenAI".into(),
         provider_kind: Provider::OpenAI,
-        auth_method: AuthMethod::ApiKey,
+        auth_method: AuthMethod::OAuth,
         base_url: Some("http://127.0.0.1:9/v1".into()),
     }];
     config.chat_model_choice = Some(support::chat_on("offline-openai", "gpt-6.1-terra"));
@@ -117,7 +117,7 @@ async fn production_http_limits_survive_obsolete_test_environment() {
         profiles: [(
             "offline-openai".into(),
             rushdino_common::config::ProfileSecrets {
-                api_key: Some("fixture-key".into()),
+                access_token: Some("fixture-key".into()),
                 ..Default::default()
             },
         )]

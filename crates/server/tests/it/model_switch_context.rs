@@ -37,7 +37,7 @@ fn profile(id: &str, base_url: &str) -> ProviderProfile {
         id: id.to_owned(),
         name: id.to_owned(),
         provider_kind: Provider::OpenAI,
-        auth_method: AuthMethod::ApiKey,
+        auth_method: AuthMethod::OAuth,
         base_url: Some(format!("{base_url}/v1")),
     }
 }
@@ -104,7 +104,7 @@ async fn run(home: &Path) -> Value {
             id: "main-openai".into(),
             name: "Main OpenAI".into(),
             provider_kind: Provider::OpenAI,
-            auth_method: AuthMethod::ApiKey,
+            auth_method: AuthMethod::OAuth,
             base_url: Some(format!("{mock}/v1")),
         },
         profile("model-a", &mock),
@@ -116,7 +116,7 @@ async fn run(home: &Path) -> Value {
         credentials.profiles.insert(
             id.into(),
             ProfileSecrets {
-                api_key: Some("main-openai-test-key".into()),
+                access_token: Some("main-openai-test-key".into()),
                 ..Default::default()
             },
         );

@@ -35,7 +35,7 @@ async fn seed(pool: &sqlx::SqlitePool, seed: Seed<'_>) {
          epoch_id, attributes_json, model, retention_pin, prompt_tokens, completion_tokens, \
          cost_micro_usd, duration_ms, started_at, ended_at, created_at) \
          VALUES (?1, ?2, 'root', ?3, ?4, ?5, CASE WHEN ?5 = 'error' THEN 'provider_error' END, \
-         ?6, ?7, 'gpt-6-astra', ?8, ?9, ?10, ?11, 10, ?12, ?12, ?12)",
+         ?6, ?7, 'gpt-6.2-astra', ?8, ?9, ?10, ?11, 10, ?12, ?12, ?12)",
     )
     .bind(seed.span_id)
     .bind(seed.trace_id)

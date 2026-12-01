@@ -82,7 +82,7 @@ Adapters that still hold rules; move each into the named domain function.
 
 ## Providers and auth
 
-- **Anthropic's API-key JSON chat keeps its 300-second total timeout.** OAuth chat now collects the streaming path with semantic first-content/idle deadlines; migrating the API-key path remains separate.
+- **The Anthropic Messages transport's API-key JSON chat keeps its 300-second total timeout.** Only OpenCode's Claude routes use it now; OAuth chat collects the streaming path with semantic first-content/idle deadlines, and migrating the API-key path remains separate.
 - **Codex subscription calls ignore the output cap.**
 - **An OpenRouter denial is matched by elimination.**
 - **OpenCode prices are a bundled snapshot.**

@@ -19,7 +19,7 @@ async fn host_metrics_are_authenticated_and_report_server_values() {
         id: "offline-openai".to_owned(),
         name: "Offline OpenAI".to_owned(),
         provider_kind: Provider::OpenAI,
-        auth_method: AuthMethod::ApiKey,
+        auth_method: AuthMethod::OAuth,
         base_url: Some("http://127.0.0.1:9/v1".to_owned()),
     }];
     config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
@@ -34,7 +34,7 @@ async fn host_metrics_are_authenticated_and_report_server_values() {
             profiles: [(
                 "offline-openai".to_owned(),
                 ProfileSecrets {
-                    api_key: Some("fixture-key".to_owned()),
+                    access_token: Some("fixture-key".to_owned()),
                     ..Default::default()
                 },
             )]

@@ -16,7 +16,10 @@ use std::{
     sync::Arc,
 };
 
-use rushdino_common::{db, init, AppConfig, CredentialsConfig};
+use rushdino_common::{
+    config::{AuthMethod, ChatModelChoice, ProfileSecrets, Provider, ProviderProfile},
+    db, init, AppConfig, CredentialsConfig,
+};
 use serde_json::{json, Value};
 
 const SECRET: &str = "domain-cli-secret";
@@ -80,24 +83,20 @@ async fn domain_commands_drive_skills_config_and_runs() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("free port");
         listener.local_addr().expect("addr").port()
     };
-    // A Run needs a provider to be admitted; this one is never called.
-    let setup = run(
-        home,
-        &[
-            "configure",
-            "--provider",
-            "openai",
-            "--model",
-            "unused",
-            "--base-url",
-            "http://127.0.0.1:9/v1",
-            "--api-key-stdin",
-        ]
-        .map(str::to_owned),
-        Some("fixture-key".into()),
-    );
-    assert_eq!(setup.code, 0, "{}", setup.stderr);
+    // A Run needs a provider to be admitted; this loopback stand-in for an OpenAI sign-in is
+    // never called.
     let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("load config");
+    config.profiles = vec![ProviderProfile {
+        id: "unused".to_owned(),
+        name: "unused".to_owned(),
+        provider_kind: Provider::OpenAI,
+        auth_method: AuthMethod::OAuth,
+        base_url: Some("http://127.0.0.1:9/v1".to_owned()),
+    }];
+    config.chat_model_choice = Some(ChatModelChoice {
+        profile_id: "unused".to_owned(),
+        model: "unused".to_owned(),
+    });
     config.host = "127.0.0.1".to_owned();
     config.port = port;
     config.data_dir = home.to_path_buf();
@@ -108,6 +107,13 @@ async fn domain_commands_drive_skills_config_and_runs() {
     let mut credentials = CredentialsConfig::load_from_path(&home.join("credentials.toml"))
         .expect("load fixture credentials");
     credentials.api_secret = Some(SECRET.to_owned());
+    credentials.profiles.insert(
+        "unused".to_owned(),
+        ProfileSecrets {
+            access_token: Some("fixture-key".to_owned()),
+            ..Default::default()
+        },
+    );
     credentials
         .save_to_path(&home.join("credentials.toml"))
         .expect("save credentials");

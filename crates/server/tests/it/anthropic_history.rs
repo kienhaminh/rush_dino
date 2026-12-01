@@ -37,7 +37,7 @@ async fn live_claude_subscription_replays_tool_history() {
                 id: "offline".into(),
                 name: "Offline bootstrap".into(),
                 provider_kind: Provider::OpenAI,
-                auth_method: AuthMethod::ApiKey,
+                auth_method: AuthMethod::OAuth,
                 base_url: Some("http://127.0.0.1:1/v1".into()),
             },
             profile.clone(),
@@ -51,7 +51,7 @@ async fn live_claude_subscription_replays_tool_history() {
     credentials.profiles.insert(
         "offline".into(),
         ProfileSecrets {
-            api_key: Some("fixture-key".into()),
+            access_token: Some("fixture-key".into()),
             ..Default::default()
         },
     );

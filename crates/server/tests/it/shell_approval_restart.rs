@@ -20,7 +20,7 @@ async fn approval_survives_restart_and_completed_siblings_do_not_repeat() {
         id: "recorded".into(),
         name: "recorded".into(),
         provider_kind: Provider::OpenAI,
-        auth_method: AuthMethod::ApiKey,
+        auth_method: AuthMethod::OAuth,
         base_url: Some(format!("{}/v1", llm_server.base)),
     }];
     config.agent.acknowledge_tool_work = false;
@@ -39,7 +39,7 @@ async fn approval_survives_restart_and_completed_siblings_do_not_repeat() {
     credentials.profiles.insert(
         "recorded".into(),
         ProfileSecrets {
-            api_key: Some("test-key".into()),
+            access_token: Some("test-key".into()),
             ..Default::default()
         },
     );

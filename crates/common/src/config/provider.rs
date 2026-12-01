@@ -11,6 +11,36 @@ pub enum Provider {
     Vercel,
 }
 
+impl Provider {
+    /// OpenAI and Anthropic connect only by subscription sign-in, never by API key.
+    pub fn signs_in_only(&self) -> bool {
+        matches!(self, Provider::OpenAI | Provider::Anthropic)
+    }
+
+    pub fn display_name(&self) -> &'static str {
+        match self {
+            Provider::OpenAI => "OpenAI",
+            Provider::Anthropic => "Anthropic",
+            Provider::OpenRouter => "OpenRouter",
+            Provider::OpenCode => "OpenCode",
+            Provider::Vercel => "Vercel AI Gateway",
+        }
+    }
+
+    /// Whether `kind` may connect with `auth_method`: a sign-in-only kind takes subscription
+    /// sign-in, or the message telling the operator to sign in.
+    pub fn check_connection(&self, auth_method: &AuthMethod) -> std::result::Result<(), String> {
+        if self.signs_in_only() && *auth_method != AuthMethod::OAuth {
+            return Err(format!(
+                "{} connects only by subscription sign-in, not an API key. \
+                 Sign in from Settings › Providers in the RushDino desktop app.",
+                self.display_name()
+            ));
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum AuthMethod {
@@ -25,6 +55,94 @@ pub struct ProviderProfile {
     pub provider_kind: Provider,
     pub auth_method: AuthMethod,
     pub base_url: Option<String>,
+}
+
+impl ProviderProfile {
+    /// Fails, telling the operator to sign in, when this saved profile is an OpenAI or Anthropic
+    /// API-key connection: such a profile still loads but is never used.
+    pub fn require_usable(&self) -> crate::Result<()> {
+        if self.is_test_mock() {
+            return Ok(());
+        }
+        self.provider_kind
+            .check_connection(&self.auth_method)
+            .map_err(crate::AppError::Provider)?;
+        if self.provider_kind.signs_in_only() {
+            self.sign_in_endpoint().map_err(crate::AppError::Provider)?;
+        }
+        Ok(())
+    }
+}
+
+impl ProviderProfile {
+    /// Where a subscription sign-in token may go: `None` for the provider's official endpoint,
+    /// or a test build's loopback mock. A saved base URL naming any other host is refused.
+    pub fn sign_in_endpoint(&self) -> std::result::Result<Option<String>, String> {
+        let Some(url) = self
+            .base_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|u| !u.is_empty())
+        else {
+            return Ok(None);
+        };
+        if self.is_test_mock() {
+            return Ok(Some(url.to_owned()));
+        }
+        let hosts: &[&str] = match self.provider_kind {
+            Provider::Anthropic => &["api.anthropic.com"],
+            Provider::OpenAI => &["chatgpt.com", "api.openai.com"],
+            _ => return Ok(Some(url.to_owned())),
+        };
+        let official = reqwest::Url::parse(url).is_ok_and(|parsed| {
+            parsed.scheme() == "https"
+                && parsed.username().is_empty()
+                && parsed.password().is_none()
+                && parsed.port().is_none()
+                && parsed.host_str().is_some_and(|host| hosts.contains(&host))
+        });
+        if official {
+            Ok(None)
+        } else {
+            Err(format!(
+                "{} sign-in connects only to {} over HTTPS; remove the custom base URL \
+                 from profile '{}'.",
+                self.provider_kind.display_name(),
+                hosts.join(" or "),
+                self.name
+            ))
+        }
+    }
+}
+
+impl ProviderProfile {
+    /// Test builds stand a loopback mock in for an OpenAI or Anthropic sign-in account that serves
+    /// any model; always false in shipped builds, and never true for an API key.
+    pub fn is_test_mock(&self) -> bool {
+        #[cfg(feature = "test-support")]
+        {
+            self.provider_kind.signs_in_only()
+                && self.auth_method == AuthMethod::OAuth
+                && self.base_url.as_deref().is_some_and(is_loopback_url)
+        }
+        #[cfg(not(feature = "test-support"))]
+        {
+            false
+        }
+    }
+}
+
+/// Whether `url` is a plain-HTTP loopback address, the only place a test mock may listen.
+#[cfg(feature = "test-support")]
+pub fn is_loopback_url(url: &str) -> bool {
+    // Parsed, not prefix-matched: `http://localhost:9@evil.example` is evil.example.
+    let Ok(url) = reqwest::Url::parse(url.trim()) else {
+        return false;
+    };
+    url.scheme() == "http"
+        && url.username().is_empty()
+        && url.password().is_none()
+        && matches!(url.host_str(), Some("127.0.0.1" | "localhost"))
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -79,14 +197,10 @@ impl NewProfile {
                     ));
                 }
             }
-            Provider::OpenAI | Provider::Anthropic => match self.auth_method {
-                AuthMethod::ApiKey if !has_key => {
-                    return Err(AppError::Validation(
-                        "API key is required for API-key profiles".to_owned(),
-                    ));
-                }
-                AuthMethod::ApiKey | AuthMethod::OAuth => {}
-            },
+            Provider::OpenAI | Provider::Anthropic => self
+                .provider_kind
+                .check_connection(&self.auth_method)
+                .map_err(AppError::Validation)?,
         }
         Ok(())
     }
@@ -118,3 +232,7 @@ impl NewProfile {
         profile
     }
 }
+
+#[cfg(test)]
+#[path = "provider_tests.rs"]
+mod tests;

@@ -129,7 +129,7 @@ async fn prompt_caching_e2e_full_verification() {
     credentials.profiles.insert(
         profile_id.clone(),
         ProfileSecrets {
-            api_key: Some("test-anthropic-key".to_owned()),
+            access_token: Some("test-anthropic-key".to_owned()),
             ..Default::default()
         },
     );
@@ -138,7 +138,7 @@ async fn prompt_caching_e2e_full_verification() {
         id: profile_id.clone(),
         name: "Mock Anthropic".to_owned(),
         provider_kind: Provider::Anthropic,
-        auth_method: AuthMethod::ApiKey,
+        auth_method: AuthMethod::OAuth,
         base_url: Some(mock_anthropic_base.clone()),
     };
 
@@ -150,7 +150,7 @@ async fn prompt_caching_e2e_full_verification() {
             id: "main-openai".to_owned(),
             name: "Main OpenAI".to_owned(),
             provider_kind: Provider::OpenAI,
-            auth_method: AuthMethod::ApiKey,
+            auth_method: AuthMethod::OAuth,
             base_url: Some(format!("{main_upstream}/v1")),
         },
         profile,
@@ -159,7 +159,7 @@ async fn prompt_caching_e2e_full_verification() {
     credentials.profiles.insert(
         "main-openai".to_owned(),
         ProfileSecrets {
-            api_key: Some("main-openai-test-key".to_owned()),
+            access_token: Some("main-openai-test-key".to_owned()),
             ..Default::default()
         },
     );
@@ -213,57 +213,49 @@ async fn prompt_caching_e2e_full_verification() {
         .iter()
         .any(|b| b.get("cache_control").is_some()));
 
-    // Verification 2: Total breakpoints never exceed 4 in any turn
+    // Verification 2: Anthropic sign-in marks the identity block, the caller's system text and
+    // the newest message; with the tools breakpoint that stays within Anthropic's limit of 4.
     let bp_turn1 = count_breakpoints(&requests[0]);
     let bp_turn2 = count_breakpoints(&requests[1]);
     let bp_turn3 = count_breakpoints(&requests[2]);
-    assert!(bp_turn1 <= 4, "turn 1 breakpoints: {bp_turn1}");
-    assert!(bp_turn2 <= 4, "turn 2 breakpoints: {bp_turn2}");
-    assert!(bp_turn3 <= 4, "turn 3 breakpoints: {bp_turn3}");
-    assert_eq!(bp_turn1, 1, "turn 1 should have 1 system breakpoint");
-    assert_eq!(
-        bp_turn2, 2,
-        "turn 2 should have 1 system + 1 history breakpoint"
-    );
-    assert_eq!(
-        bp_turn3, 2,
-        "turn 3 should have 1 system + 1 history breakpoint"
-    );
+    for (turn, count) in [bp_turn1, bp_turn2, bp_turn3].into_iter().enumerate() {
+        assert_eq!(count, 3, "turn {} breakpoints", turn + 1);
+    }
 
-    // Verification 3: Rolling breakpoint moves to last persisted history message
-    // In Turn 2, message[1] is the Assistant reply from Turn 1, marked with cache_control
+    // Verification 3: Only the newest message carries a breakpoint; history never does.
     let t2_msgs = requests[1]["messages"].as_array().expect("turn 2 messages");
     assert_eq!(t2_msgs.len(), 3);
     assert_eq!(t2_msgs[0]["role"], "user");
     assert_eq!(t2_msgs[1]["role"], "assistant");
-    let t2_a1_blocks = t2_msgs[1]["content"].as_array().expect("a1 content blocks");
-    assert_eq!(t2_a1_blocks[0]["cache_control"]["type"], "ephemeral");
-
-    // In Turn 3, rolling breakpoint moved to Assistant from Turn 2 (message[3])
     let t3_msgs = requests[2]["messages"].as_array().expect("turn 3 messages");
     assert_eq!(t3_msgs.len(), 5);
-    // Turn 1 assistant no longer has breakpoint
-    assert!(t3_msgs[1].get("cache_control").is_none());
-    if let Some(blocks) = t3_msgs[1]["content"].as_array() {
-        assert!(blocks.iter().all(|b| b.get("cache_control").is_none()));
+    for msgs in [t2_msgs, t3_msgs] {
+        let (last, history) = msgs.split_last().expect("messages");
+        assert!(history.iter().all(|m| m["content"]
+            .as_array()
+            .is_none_or(|blocks| blocks.iter().all(|b| b.get("cache_control").is_none()))));
+        let last_blocks = last["content"].as_array().expect("newest message blocks");
+        assert_eq!(
+            last_blocks.last().unwrap()["cache_control"]["type"],
+            "ephemeral"
+        );
     }
-    // Turn 2 assistant has the rolling breakpoint
-    let t3_a2_blocks = t3_msgs[3]["content"].as_array().expect("a2 content blocks");
-    assert_eq!(t3_a2_blocks[0]["cache_control"]["type"], "ephemeral");
 
     // Verification 4: History prefix stability
     // Turn 2's User 1 and Assistant 1 text content matches Turn 3's User 1 and Assistant 1
-    assert_eq!(t2_msgs[0]["content"], t3_msgs[0]["content"]);
-    let t2_a1_text = t2_a1_blocks[0]["text"].as_str().unwrap();
-    let t3_a1_text = t3_msgs[1]["content"]
-        .as_str()
-        .or_else(|| {
-            t3_msgs[1]["content"]
-                .as_array()
-                .and_then(|a| a[0]["text"].as_str())
-        })
-        .unwrap();
-    assert_eq!(t2_a1_text, t3_a1_text);
+    let text = |message: &Value| {
+        message["content"]
+            .as_str()
+            .or_else(|| {
+                message["content"]
+                    .as_array()
+                    .and_then(|blocks| blocks[0]["text"].as_str())
+            })
+            .map(str::to_owned)
+            .expect("message text")
+    };
+    assert_eq!(text(&t2_msgs[0]), text(&t3_msgs[0]));
+    assert_eq!(text(&t2_msgs[1]), text(&t3_msgs[1]));
 
     // Verification 5: Ephemeral context not persisted to SQLite
     let detail: Value = reqwest::get(format!("{base}/api/conversations/desktop"))
@@ -288,7 +280,7 @@ async fn prompt_caching_e2e_full_verification() {
         "system_prefix_identical_turns_1_to_3": true,
         "breakpoints_per_turn": [bp_turn1, bp_turn2, bp_turn3],
         "all_breakpoint_counts_le_4": true,
-        "rolling_breakpoint_verified": true,
+        "newest_message_breakpoint_verified": true,
         "history_prefix_stable": true,
         "ephemeral_not_persisted_to_db": true,
         "sample_turn1_system_layers_count": sys_turn1.as_array().map(|a| a.len()),
@@ -345,7 +337,7 @@ async fn openai_prompt_cache_key_e2e() {
         id: profile_id.clone(),
         name: "Mock OpenAI".to_owned(),
         provider_kind: Provider::OpenAI,
-        auth_method: AuthMethod::ApiKey,
+        auth_method: AuthMethod::OAuth,
         base_url: Some(format!("{mock_openai_base}/v1")),
     };
 
@@ -359,7 +351,7 @@ async fn openai_prompt_cache_key_e2e() {
     credentials.profiles.insert(
         profile_id,
         ProfileSecrets {
-            api_key: Some("prompt-cache-test-key".to_owned()),
+            access_token: Some("prompt-cache-test-key".to_owned()),
             ..Default::default()
         },
     );

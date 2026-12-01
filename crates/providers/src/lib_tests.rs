@@ -6,11 +6,11 @@ fn tier_catalog_is_only_used_for_official_endpoints() {
     let cases = [
         (
             ProviderConfig::OpenAI {
-                auth: OpenAIAuth::ApiKey {
-                    api_key: "key".into(),
+                auth: OpenAIAuth::Codex {
+                    access_token: "token".into(),
                 },
                 model: "chosen-model".into(),
-                base_url: Some(" https://api.openai.com/v1/ ".into()),
+                base_url: None,
             },
             "gpt-6.2-sol",
             "gpt-6.2-sol",
@@ -39,7 +39,8 @@ fn tier_catalog_is_only_used_for_official_endpoints() {
             ProviderConfig::OpenAI { auth, model, .. } => ProviderConfig::OpenAI {
                 auth,
                 model,
-                base_url: Some("https://custom.example/v1".into()),
+                // Only a test build's loopback mock gives a sign-in OpenAI profile an endpoint.
+                base_url: Some("http://127.0.0.1:9/v1".into()),
             },
             ProviderConfig::Anthropic { auth, model, .. } => ProviderConfig::Anthropic {
                 auth,

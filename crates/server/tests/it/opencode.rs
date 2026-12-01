@@ -81,7 +81,7 @@ async fn build_app_with_main(home: &Path, mut config: AppConfig) -> Router {
         id: "main-openai".into(),
         name: "Main OpenAI".into(),
         provider_kind: Provider::OpenAI,
-        auth_method: AuthMethod::ApiKey,
+        auth_method: AuthMethod::OAuth,
         base_url: Some(format!("{main_upstream}/v1")),
     });
     config.chat_model_choice = Some(support::chat_on("main-openai", "gpt-6.1-terra"));
@@ -89,7 +89,7 @@ async fn build_app_with_main(home: &Path, mut config: AppConfig) -> Router {
     credentials.profiles.insert(
         "main-openai".into(),
         ProfileSecrets {
-            api_key: Some("main-openai-test-key".into()),
+            access_token: Some("main-openai-test-key".into()),
             ..Default::default()
         },
     );

@@ -365,7 +365,7 @@ async fn standalone_chat_survives_provider_refresh() {
         id: "local-fixture".into(),
         name: "local-fixture".into(),
         provider_kind: Provider::OpenAI,
-        auth_method: AuthMethod::ApiKey,
+        auth_method: AuthMethod::OAuth,
         base_url: Some(format!("http://{endpoint}/v1")),
     }];
     config.chat_model_choice = Some(ChatModelChoice {
@@ -377,7 +377,7 @@ async fn standalone_chat_survives_provider_refresh() {
         profiles: [(
             "local-fixture".into(),
             ProfileSecrets {
-                api_key: Some("local-fixture-only".into()),
+                access_token: Some("local-fixture-only".into()),
                 ..Default::default()
             },
         )]

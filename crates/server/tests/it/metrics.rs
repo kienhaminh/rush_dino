@@ -55,7 +55,7 @@ async fn run(home: &Path) -> Value {
         id: "metrics-mock".to_owned(),
         name: "metrics-mock".to_owned(),
         provider_kind: Provider::OpenAI,
-        auth_method: AuthMethod::ApiKey,
+        auth_method: AuthMethod::OAuth,
         base_url: Some(format!("{mock}/v1")),
     }];
     config.chat_model_choice = Some(support::chat_on("metrics-mock", "gpt-6.1-terra"));
@@ -63,7 +63,7 @@ async fn run(home: &Path) -> Value {
     credentials.profiles.insert(
         "metrics-mock".to_owned(),
         ProfileSecrets {
-            api_key: Some("test-key".into()),
+            access_token: Some("test-key".into()),
             ..Default::default()
         },
     );

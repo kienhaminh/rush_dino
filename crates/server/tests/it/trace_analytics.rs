@@ -199,7 +199,7 @@ async fn start(home: &Path, mock: Mock, configure: impl FnOnce(&mut AppConfig)) 
         id: "analytics-mock".to_owned(),
         name: "analytics-mock".to_owned(),
         provider_kind: Provider::OpenAI,
-        auth_method: AuthMethod::ApiKey,
+        auth_method: AuthMethod::OAuth,
         base_url: Some(format!("{mock_base}/v1")),
     }];
     config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
@@ -211,7 +211,7 @@ async fn start(home: &Path, mock: Mock, configure: impl FnOnce(&mut AppConfig)) 
     credentials.profiles.insert(
         "analytics-mock".to_owned(),
         ProfileSecrets {
-            api_key: Some("test-key".to_owned()),
+            access_token: Some("test-key".to_owned()),
             ..Default::default()
         },
     );

@@ -43,7 +43,7 @@ async fn turns_wait_for_completion_with_multiple_bubbles_or_no_bubble() {
             id: "eval-mock".into(),
             name: "OpenAI Codex".into(),
             provider_kind: Provider::OpenAI,
-            auth_method: AuthMethod::ApiKey,
+            auth_method: AuthMethod::OAuth,
             base_url: Some(format!("{}/v1", upstream.base)),
         }];
         config.chat_model_choice = Some(crate::support::chat_on("eval-mock", "gpt-6.1-terra"));
@@ -54,7 +54,7 @@ async fn turns_wait_for_completion_with_multiple_bubbles_or_no_bubble() {
         credentials.profiles.insert(
             "eval-mock".into(),
             ProfileSecrets {
-                api_key: Some("mock-key".into()),
+                access_token: Some("mock-key".into()),
                 ..Default::default()
             },
         );

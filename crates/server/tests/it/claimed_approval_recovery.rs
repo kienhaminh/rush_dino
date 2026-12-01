@@ -28,7 +28,7 @@ async fn restart_after_claimed_approval_settles_run() {
         id: "fixture".into(),
         name: "fixture".into(),
         provider_kind: Provider::OpenAI,
-        auth_method: AuthMethod::ApiKey,
+        auth_method: AuthMethod::OAuth,
         base_url: Some("http://127.0.0.1:1/v1".into()),
     }];
     config.chat_model_choice = Some(ChatModelChoice {
@@ -46,7 +46,7 @@ async fn restart_after_claimed_approval_settles_run() {
         profiles: [(
             "fixture".into(),
             ProfileSecrets {
-                api_key: Some("fixture".into()),
+                access_token: Some("fixture".into()),
                 ..Default::default()
             },
         )]
@@ -115,7 +115,7 @@ fn configure_recorded_home(home: &Path, llm_base: &str, secret: &str) -> u16 {
         id: "recorded".into(),
         name: "recorded".into(),
         provider_kind: Provider::OpenAI,
-        auth_method: AuthMethod::ApiKey,
+        auth_method: AuthMethod::OAuth,
         base_url: Some(format!("{llm_base}/v1")),
     }];
     config.agent.acknowledge_tool_work = false;
@@ -133,7 +133,7 @@ fn configure_recorded_home(home: &Path, llm_base: &str, secret: &str) -> u16 {
     credentials.profiles.insert(
         "recorded".into(),
         ProfileSecrets {
-            api_key: Some("test-key".into()),
+            access_token: Some("test-key".into()),
             ..Default::default()
         },
     );

@@ -161,6 +161,7 @@ pub async fn test_provider_connection(
         .iter()
         .find(|profile| profile.id == profile_id)
         .cloned();
+    // A legacy `openai` or `anthropic` id tests the first signed-in account of that kind.
     let (profile, is_saved_profile) = match saved_profile {
         Some(profile) => (profile, true),
         None => (
@@ -183,7 +184,6 @@ pub async fn test_provider_connection(
             model: None,
         }));
     }
-    let profile_id_for_resolution = profile_id.clone();
     let result = tokio::time::timeout(CONNECTION_TEST_TIMEOUT, async {
         let mut credentials =
             CredentialsConfig::load_from_path(&state.credentials_path)?.with_env_fallbacks();
@@ -197,11 +197,12 @@ pub async fn test_provider_connection(
             )
             .await?
         } else {
-            crate::provider_runtime::resolve_profile_provider(
+            crate::provider_runtime::resolve_selected_provider(
                 &config,
                 &mut credentials,
                 &state.credentials_path,
-                &profile_id_for_resolution,
+                &profile_id,
+                None,
             )
             .await?
             .provider_config

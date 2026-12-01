@@ -73,7 +73,7 @@ async fn core_startup_and_provider_refresh_leave_background_work_pending() {
         id: "fixture".into(),
         name: "fixture".into(),
         provider_kind: Provider::OpenAI,
-        auth_method: AuthMethod::ApiKey,
+        auth_method: AuthMethod::OAuth,
         base_url: Some(format!("http://{endpoint}/v1")),
     }];
     config.chat_model_choice = Some(ChatModelChoice {
@@ -85,7 +85,7 @@ async fn core_startup_and_provider_refresh_leave_background_work_pending() {
     credentials.profiles.insert(
         "fixture".into(),
         ProfileSecrets {
-            api_key: Some("fixture-only".into()),
+            access_token: Some("fixture-only".into()),
             ..Default::default()
         },
     );

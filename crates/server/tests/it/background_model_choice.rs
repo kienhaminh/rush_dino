@@ -1,4 +1,5 @@
-//! A custom OpenAI-compatible endpoint must not become the automatic Main provider.
+//! An OpenAI API key, from a profile, a custom endpoint or `OPENAI_API_KEY`, never becomes the
+//! automatic Main provider: OpenAI connects only by subscription sign-in.
 use crate::support;
 
 use rushdino_common::{
@@ -11,7 +12,7 @@ use tokio::net::TcpListener;
 const API_SECRET: &str = "background-model-choice-secret";
 
 #[tokio::test]
-async fn custom_openai_endpoint_does_not_make_main_ready() {
+async fn openai_api_keys_do_not_make_main_ready() {
     let home = tempfile::tempdir().unwrap();
     rushdino_common::init::ensure_rushdino_dir_at(home.path()).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -27,7 +28,7 @@ async fn custom_openai_endpoint_does_not_make_main_ready() {
             name: "Custom".into(),
             provider_kind: Provider::OpenAI,
             auth_method: AuthMethod::ApiKey,
-            base_url: Some("http://127.0.0.1:1/v1".into()),
+            base_url: Some("https://proxy.example/v1".into()),
         }],
         ..AppConfig::default()
     };
@@ -52,7 +53,7 @@ async fn custom_openai_endpoint_does_not_make_main_ready() {
         home.path(),
         port,
         API_SECRET,
-        &[("OPENAI_API_KEY", "")],
+        &[("OPENAI_API_KEY", "sk-env-key")],
     )
     .await;
     let health = reqwest::get(format!("{}/healthz", server.api.base))

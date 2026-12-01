@@ -11,8 +11,8 @@ async fn streaming_gpt6_sends_effort_to_responses_and_default_omits_it() {
             super::openrouter_transport::spawn_sse_server("data: [DONE]\n\n").await;
         let provider = ProviderService::from_config(&ProviderConfig::OpenAI {
             model: "gpt-6.1-sol".into(),
-            auth: OpenAIAuth::ApiKey {
-                api_key: "test-key".into(),
+            auth: OpenAIAuth::Codex {
+                access_token: "test-key".into(),
             },
             base_url: Some(format!("{base}/v1")),
         })

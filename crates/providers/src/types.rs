@@ -306,13 +306,11 @@ pub struct OpenRouterModelInfo {
     pub free_detected_at: Option<i64>,
 }
 
-/// Authentication method for OpenAI-compatible providers.
-/// - `ApiKey`: standard API key, routes to `https://api.openai.com/v1`
+/// Authentication for OpenAI, which connects only by subscription sign-in.
 /// - `Codex`: ChatGPT OAuth token, routes to `https://chatgpt.com/backend-api/codex/responses`
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "method", rename_all = "snake_case")]
 pub enum OpenAIAuth {
-    ApiKey { api_key: String },
     Codex { access_token: String },
 }
 

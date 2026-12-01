@@ -102,7 +102,7 @@ fn profile(id: &str, base: &str) -> ProviderProfile {
         id: id.to_owned(),
         name: id.to_owned(),
         provider_kind: Provider::OpenAI,
-        auth_method: AuthMethod::ApiKey,
+        auth_method: AuthMethod::OAuth,
         base_url: Some(format!("{base}/v1")),
     }
 }
@@ -125,8 +125,8 @@ async fn start(home: &Path, usage: Usage) -> Signed {
         credentials.profiles.insert(
             id.to_owned(),
             ProfileSecrets {
-                api_key: Some("test-key".to_owned()),
-                access_token: None,
+                api_key: None,
+                access_token: Some("test-key".to_owned()),
                 refresh_token: None,
                 token_expires_at: None,
             },

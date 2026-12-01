@@ -22,7 +22,7 @@ use rushdino_common::{
 use serde_json::{json, Value};
 
 const SECRET: &str = "mock-provider-operator-secret";
-const MODEL: &str = "gpt-6-astra";
+const MODEL: &str = "gpt-6.2-astra";
 
 type Requests = Arc<Mutex<Vec<Value>>>;
 
@@ -89,7 +89,7 @@ fn test_config(home: &Path, llm: &str) -> AppConfig {
         id: "mock-provider".to_owned(),
         name: "mock-provider".to_owned(),
         provider_kind: Provider::OpenAI,
-        auth_method: AuthMethod::ApiKey,
+        auth_method: AuthMethod::OAuth,
         base_url: Some(format!("{llm}/v1")),
     }];
     config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
@@ -121,7 +121,7 @@ pub async fn setup_with_state(home: &Path, mock: Mock) -> (Signed, rushdino_serv
             profiles: [(
                 "mock-provider".to_owned(),
                 ProfileSecrets {
-                    api_key: Some("mock-provider-test-key".to_owned()),
+                    access_token: Some("mock-provider-test-key".to_owned()),
                     ..Default::default()
                 },
             )]

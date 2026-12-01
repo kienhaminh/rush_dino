@@ -40,7 +40,7 @@ use rushdino_common::{
 };
 use serde_json::{json, Value};
 
-const MODEL: &str = "gpt-6-astra";
+const MODEL: &str = "gpt-6.2-astra";
 const SECRET: &str = "loop-stall-secret";
 
 fn sse(delta: Value) -> Response {
@@ -225,7 +225,7 @@ async fn start_app(home: &Path, config_toml: &str) -> (String, AppConfig) {
         id: "loop-mock".to_owned(),
         name: "loop-mock".to_owned(),
         provider_kind: Provider::OpenAI,
-        auth_method: AuthMethod::ApiKey,
+        auth_method: AuthMethod::OAuth,
         base_url: Some(format!("{mock}/v1")),
     }];
     config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
@@ -239,8 +239,8 @@ async fn start_app(home: &Path, config_toml: &str) -> (String, AppConfig) {
     credentials.profiles.insert(
         "loop-mock".to_owned(),
         ProfileSecrets {
-            api_key: Some("test-key".to_owned()),
-            access_token: None,
+            api_key: None,
+            access_token: Some("test-key".to_owned()),
             refresh_token: None,
             token_expires_at: None,
         },

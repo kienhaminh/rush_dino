@@ -32,7 +32,7 @@ async fn create_test_app(home: &Path) -> (axum::Router, rushdino_server::AppStat
         id: "offline-openai".to_owned(),
         name: "OpenAI test mock".to_owned(),
         provider_kind: Provider::OpenAI,
-        auth_method: AuthMethod::ApiKey,
+        auth_method: AuthMethod::OAuth,
         base_url: Some(format!("{mock}/v1")),
     }];
     config.chat_model_choice = Some(crate::support::chat_on("offline-openai", "gpt-6.1-terra"));
@@ -42,7 +42,7 @@ async fn create_test_app(home: &Path) -> (axum::Router, rushdino_server::AppStat
     credentials.profiles.insert(
         "offline-openai".to_owned(),
         ProfileSecrets {
-            api_key: Some("test-key".to_owned()),
+            access_token: Some("test-key".to_owned()),
             ..Default::default()
         },
     );

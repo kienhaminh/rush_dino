@@ -8,7 +8,7 @@ use rushdino_common::{
 };
 use serde::Deserialize;
 
-use crate::provider_profiles::{available_profiles, sync_openrouter_profile, validate_base_url};
+use crate::provider_profiles::{sync_openrouter_profile, validate_base_url};
 use crate::state::AppState;
 
 pub use rushdino_common::config::NewProfile as CreateProfileRequest;
@@ -23,8 +23,7 @@ pub struct UpdateProfileRequest {
 
 pub async fn list_profiles(State(state): State<AppState>) -> Result<Json<Vec<ProviderProfile>>> {
     let config = AppConfig::load_from_path(&state.config_path)?;
-    let credentials = CredentialsConfig::load_from_path(&state.credentials_path)?;
-    Ok(Json(available_profiles(&config, &credentials)))
+    Ok(Json(config.profiles))
 }
 
 pub async fn create_profile(
@@ -46,7 +45,7 @@ pub async fn create_profile(
 
     validate_base_url(&profile)?;
 
-    // Explicitly adding the first OpenAI connection also admits custom endpoints to Main.
+    // The first OpenAI connection added to a home with no saved preference becomes Auto's.
     if profile.provider_kind == Provider::OpenAI
         && config.chat_model_choice.is_none()
         && !config
@@ -104,6 +103,10 @@ pub async fn update_profile(
             "{name} requires API-key authentication"
         )));
     }
+    profile
+        .provider_kind
+        .check_connection(&payload.auth_method)
+        .map_err(AppError::Validation)?;
 
     profile.name = payload.name;
     profile.auth_method = payload.auth_method;

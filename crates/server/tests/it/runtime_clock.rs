@@ -216,7 +216,7 @@ async fn run_provider(provider: Provider, id: &str) -> Value {
         id: profile_id.clone(),
         name: format!("Clock {id}"),
         provider_kind: provider.clone(),
-        auth_method: AuthMethod::ApiKey,
+        auth_method: AuthMethod::OAuth,
         base_url: Some(if provider == Provider::OpenAI {
             format!("{mock}/v1")
         } else {
@@ -227,14 +227,14 @@ async fn run_provider(provider: Provider, id: &str) -> Value {
     credentials.profiles.insert(
         "main-openai".into(),
         ProfileSecrets {
-            api_key: Some("main-openai-test-key".to_owned()),
+            access_token: Some("main-openai-test-key".to_owned()),
             ..ProfileSecrets::default()
         },
     );
     credentials.profiles.insert(
         profile_id.clone(),
         ProfileSecrets {
-            api_key: Some("clock-test-key".to_owned()),
+            access_token: Some("clock-test-key".to_owned()),
             ..ProfileSecrets::default()
         },
     );
@@ -245,7 +245,7 @@ async fn run_provider(provider: Provider, id: &str) -> Value {
             id: "main-openai".into(),
             name: "Main OpenAI".into(),
             provider_kind: Provider::OpenAI,
-            auth_method: AuthMethod::ApiKey,
+            auth_method: AuthMethod::OAuth,
             base_url: Some(format!("{mock}/v1")),
         },
         profile,

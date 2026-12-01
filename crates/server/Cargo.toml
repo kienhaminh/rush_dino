@@ -17,8 +17,9 @@ test = false
 bench = false
 
 [features]
-# Integration-only state builders, enabled through the self dev-dependency.
-test-support = []
+# Integration-only state builders and the loopback mock that stands in for a signed-in
+# OpenAI or Anthropic account, enabled through the self dev-dependency.
+test-support = ["rushdino-common/test-support", "rushdino-providers/test-support"]
 
 [dependencies]
 async-trait.workspace = true

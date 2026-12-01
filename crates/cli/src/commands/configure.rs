@@ -10,7 +10,8 @@ use rushdino_common::{
 
 #[derive(clap::Args, Debug)]
 pub struct ConfigureArgs {
-    /// Add a provider profile: openai, anthropic, openrouter, opencode or vercel
+    /// Add a provider profile: openrouter, opencode or vercel. OpenAI and Anthropic connect by
+    /// signing in from Settings › Providers in the desktop app.
     #[arg(long, value_parser = parse_provider)]
     pub provider: Option<Provider>,
 
@@ -18,7 +19,7 @@ pub struct ConfigureArgs {
     #[arg(long, requires = "provider")]
     pub model: Option<String>,
 
-    /// The profile's base URL (OpenAI, Anthropic, OpenRouter, OpenCode, Vercel)
+    /// The profile's base URL (OpenRouter, OpenCode, Vercel)
     #[arg(long, requires = "provider")]
     pub base_url: Option<String>,
 
@@ -29,14 +30,6 @@ pub struct ConfigureArgs {
     /// Read the profile's API key from the first line of stdin
     #[arg(long, requires = "provider")]
     pub api_key_stdin: bool,
-
-    /// OpenAI API key (non-interactive)
-    #[arg(long)]
-    pub openai_key: Option<String>,
-
-    /// Anthropic API key (non-interactive)
-    #[arg(long)]
-    pub anthropic_key: Option<String>,
 
     /// Brave Search API key (non-interactive)
     #[arg(long)]
@@ -59,7 +52,7 @@ fn parse_provider(value: &str) -> std::result::Result<Provider, String> {
         "opencode" => Ok(Provider::OpenCode),
         "vercel" => Ok(Provider::Vercel),
         other => Err(format!(
-            "unknown provider {other:?}; use openai, anthropic, openrouter, opencode or vercel"
+            "unknown provider {other:?}; use openrouter, opencode or vercel"
         )),
     }
 }
@@ -68,15 +61,14 @@ pub async fn run(args: ConfigureArgs) -> Result<()> {
     let home = init::ensure_rushdino_dir()?;
     let config_path = home.join("config.toml");
     let credentials_path = home.join("credentials.toml");
-    let saved_keys = [
-        &args.openai_key,
-        &args.anthropic_key,
-        &args.brave_api_key,
-        &args.gemini_key,
-        &args.typesafe_key,
-    ]
-    .iter()
-    .any(|key| key.is_some());
+    if let Some(kind) = &args.provider {
+        // OpenAI and Anthropic refuse an API key before one is read.
+        kind.check_connection(&AuthMethod::ApiKey)
+            .map_err(AppError::Validation)?;
+    }
+    let saved_keys = [&args.brave_api_key, &args.gemini_key, &args.typesafe_key]
+        .iter()
+        .any(|key| key.is_some());
 
     let interactive = args.provider.is_none() && !saved_keys;
     if interactive && !std::io::stdin().is_terminal() {
@@ -100,8 +92,6 @@ pub async fn run(args: ConfigureArgs) -> Result<()> {
     let mut config = AppConfig::load_from_path(&config_path)?;
     let mut credentials = CredentialsConfig::load_from_path(&credentials_path)?;
     for (value, slot) in [
-        (&args.openai_key, &mut credentials.openai_api_key),
-        (&args.anthropic_key, &mut credentials.anthropic_api_key),
         (&args.brave_api_key, &mut credentials.brave_api_key),
         (&args.gemini_key, &mut credentials.gemini_api_key),
         (&args.typesafe_key, &mut credentials.typesafe_api_key),
@@ -157,36 +147,17 @@ pub async fn run(args: ConfigureArgs) -> Result<()> {
     Ok(())
 }
 
-fn display_name(kind: &Provider) -> &'static str {
-    match kind {
-        Provider::OpenAI => "OpenAI",
-        Provider::Anthropic => "Anthropic",
-        Provider::OpenRouter => "OpenRouter",
-        Provider::OpenCode => "OpenCode",
-        Provider::Vercel => "Vercel AI Gateway",
-    }
-}
-
 fn profile_from_flags(args: &ConfigureArgs, kind: Provider) -> Result<NewProfile> {
     let api_key = if args.api_key_stdin {
         let mut line = String::new();
         std::io::stdin().lock().read_line(&mut line)?;
         line.trim().to_owned()
+    } else if std::io::stdin().is_terminal() {
+        prompt_key(&kind)?
     } else {
-        let given = match kind {
-            Provider::OpenAI => args.openai_key.clone(),
-            Provider::Anthropic => args.anthropic_key.clone(),
-            _ => None,
-        };
-        match given {
-            Some(key) => key,
-            None if std::io::stdin().is_terminal() => prompt_key(&kind)?,
-            None => {
-                return Err(AppError::Validation(
-                    "pass the API key with --api-key-stdin".to_owned(),
-                ))
-            }
-        }
+        return Err(AppError::Validation(
+            "pass the API key with --api-key-stdin".to_owned(),
+        ));
     };
     Ok(new_profile(
         kind,
@@ -203,7 +174,7 @@ fn new_profile(
     api_key: String,
 ) -> NewProfile {
     NewProfile {
-        name: name.unwrap_or_else(|| display_name(&kind).to_owned()),
+        name: name.unwrap_or_else(|| kind.display_name().to_owned()),
         provider_kind: kind,
         auth_method: AuthMethod::ApiKey,
         base_url,
@@ -213,7 +184,7 @@ fn new_profile(
 
 fn prompt_key(kind: &Provider) -> Result<String> {
     Password::with_theme(&ColorfulTheme::default())
-        .with_prompt(format!("{} API key", display_name(kind)))
+        .with_prompt(format!("{} API key", kind.display_name()))
         .interact()
         .map_err(|e| AppError::Validation(format!("could not read the API key: {e}")))
 }
@@ -221,14 +192,9 @@ fn prompt_key(kind: &Provider) -> Result<String> {
 /// A profile to add and, when given, the model Main chat runs on it.
 fn ask_profile() -> Result<(NewProfile, Option<String>)> {
     let theme = ColorfulTheme::default();
-    let kinds = [
-        Provider::Anthropic,
-        Provider::OpenAI,
-        Provider::OpenRouter,
-        Provider::OpenCode,
-        Provider::Vercel,
-    ];
-    let labels: Vec<_> = kinds.iter().map(display_name).collect();
+    // OpenAI and Anthropic connect by signing in from the desktop app.
+    let kinds = [Provider::OpenRouter, Provider::OpenCode, Provider::Vercel];
+    let labels: Vec<_> = kinds.iter().map(Provider::display_name).collect();
     let choice = Select::with_theme(&theme)
         .with_prompt("Provider")
         .items(&labels)

@@ -57,7 +57,7 @@ async fn fixture(mode: &str, expired: bool) -> (tempfile::TempDir, rushdino_serv
             id: "main-openai".into(),
             name: "Main OpenAI".into(),
             provider_kind: Provider::OpenAI,
-            auth_method: AuthMethod::ApiKey,
+            auth_method: AuthMethod::OAuth,
             base_url: Some(format!("{main_upstream}/v1")),
         },
         ProviderProfile {
@@ -76,7 +76,7 @@ async fn fixture(mode: &str, expired: bool) -> (tempfile::TempDir, rushdino_serv
     credentials.profiles.insert(
         "main-openai".into(),
         ProfileSecrets {
-            api_key: Some("main-openai-test-key".into()),
+            access_token: Some("main-openai-test-key".into()),
             ..Default::default()
         },
     );
@@ -353,7 +353,7 @@ async fn live_rushdino_image_generation_uses_using_openai_oauth() {
             id: "offline".into(),
             name: "Offline".into(),
             provider_kind: Provider::OpenAI,
-            auth_method: AuthMethod::ApiKey,
+            auth_method: AuthMethod::OAuth,
             base_url: Some("http://127.0.0.1:1/v1".into()),
         },
         profile.clone(),
@@ -369,7 +369,7 @@ async fn live_rushdino_image_generation_uses_using_openai_oauth() {
     credentials.profiles.insert(
         "offline".into(),
         ProfileSecrets {
-            api_key: Some("fixture-key".into()),
+            access_token: Some("fixture-key".into()),
             ..Default::default()
         },
     );

@@ -299,7 +299,7 @@ async fn manual_compaction_refuses_a_conversation_with_a_live_run() {
     sqlx::query(
         "INSERT INTO runtime_runs (id, kind, state, conversation_id, title, provider, model, \
          policy_decision, approval_state, sandbox_state, effective_scope, created_at, updated_at) \
-         VALUES ('live-run', 'assistant', 'running', ?1, 'Live run', 'openai', 'gpt-6-astra', \
+         VALUES ('live-run', 'assistant', 'running', ?1, 'Live run', 'openai', 'gpt-6.2-astra', \
                  'allow', 'not_required', 'unknown', 'workspace', ?2, ?2)",
     )
     .bind(&conversation_id)
@@ -348,7 +348,7 @@ async fn a_provider_failure_leaves_the_context_cursor_and_transcript_unchanged()
         id: "failure-mock".to_owned(),
         name: "failure-mock".to_owned(),
         provider_kind: Provider::OpenAI,
-        auth_method: AuthMethod::ApiKey,
+        auth_method: AuthMethod::OAuth,
         base_url: Some(format!("{mock_base}/v1")),
     }];
     config.chat_model_choice = Some(support::chat_on("failure-mock", "gpt-6.1-terra"));
@@ -359,7 +359,7 @@ async fn a_provider_failure_leaves_the_context_cursor_and_transcript_unchanged()
     credentials.profiles.insert(
         "failure-mock".into(),
         ProfileSecrets {
-            api_key: Some("test-key".into()),
+            access_token: Some("test-key".into()),
             ..Default::default()
         },
     );

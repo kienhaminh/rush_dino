@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use axum::http::header::HeaderName;
 use rushdino_common::{
     config::{AuthMethod, Provider, ProviderProfile},
-    AppConfig, AppError, CredentialsConfig, Result,
+    AppConfig, AppError, Result,
 };
 use rushdino_providers::types::ModelInfo;
 
@@ -23,47 +23,6 @@ pub(crate) fn profile_supports_oauth_connect(profile: &ProviderProfile) -> bool 
         && rushdino_auth::supports_sign_in(&profile.provider_kind)
 }
 
-pub(crate) fn available_profiles(
-    config: &AppConfig,
-    credentials: &CredentialsConfig,
-) -> Vec<ProviderProfile> {
-    let mut profiles = config.profiles.clone();
-
-    if !profiles
-        .iter()
-        .any(|profile| profile.provider_kind == Provider::OpenAI)
-        && credentials
-            .secret_for(&config.profiles, &Provider::OpenAI, &AuthMethod::ApiKey)
-            .is_some()
-    {
-        profiles.push(ProviderProfile {
-            id: "openai".to_owned(),
-            name: "OpenAI".to_owned(),
-            provider_kind: Provider::OpenAI,
-            auth_method: AuthMethod::ApiKey,
-            base_url: None,
-        });
-    }
-
-    if !profiles
-        .iter()
-        .any(|profile| profile.provider_kind == Provider::Anthropic)
-        && credentials
-            .secret_for(&config.profiles, &Provider::Anthropic, &AuthMethod::ApiKey)
-            .is_some()
-    {
-        profiles.push(ProviderProfile {
-            id: "anthropic".to_owned(),
-            name: "Anthropic".to_owned(),
-            provider_kind: Provider::Anthropic,
-            auth_method: AuthMethod::ApiKey,
-            base_url: None,
-        });
-    }
-
-    profiles
-}
-
 pub(crate) fn validate_base_url(profile: &ProviderProfile) -> Result<()> {
     match profile.provider_kind {
         Provider::OpenRouter => crate::openrouter_catalog::base_url(profile).map(drop),
@@ -71,7 +30,10 @@ pub(crate) fn validate_base_url(profile: &ProviderProfile) -> Result<()> {
         Provider::OpenCode => {
             rushdino_providers::opencode::resolve_base_url(profile.base_url.as_deref()).map(drop)
         }
-        _ => Ok(()),
+        Provider::OpenAI | Provider::Anthropic => profile
+            .sign_in_endpoint()
+            .map(drop)
+            .map_err(AppError::Validation),
     }
 }
 
@@ -174,39 +136,35 @@ pub(crate) async fn finish_oauth_sign_in(
     result
 }
 
+/// The provider kind a legacy pseudo id names: `openai` or `anthropic`, from before profiles,
+/// which stands for the first signed-in account of that kind.
+pub(crate) fn legacy_profile_kind(profile_id: &str) -> Option<Provider> {
+    if profile_id.eq_ignore_ascii_case("openai") {
+        Some(Provider::OpenAI)
+    } else if profile_id.eq_ignore_ascii_case("anthropic") {
+        Some(Provider::Anthropic)
+    } else {
+        None
+    }
+}
+
 pub(crate) fn load_profile_catalog(
     config: &AppConfig,
     profile_id: &str,
 ) -> Result<(ProviderProfile, Vec<ModelInfo>)> {
-    if profile_id.eq_ignore_ascii_case("openai") {
+    if let Some(kind) = legacy_profile_kind(profile_id) {
         let profile = ProviderProfile {
-            id: "openai".to_owned(),
-            name: "OpenAI".to_owned(),
-            provider_kind: Provider::OpenAI,
-            auth_method: AuthMethod::ApiKey,
+            id: profile_id.to_ascii_lowercase(),
+            name: kind.display_name().to_owned(),
+            provider_kind: kind.clone(),
+            auth_method: AuthMethod::OAuth,
             base_url: None,
         };
-        let defaults = rushdino_providers::catalog::get_static_models_for_auth(
-            profile.provider_kind.clone(),
-            &profile.auth_method,
-        );
-        return Ok((profile, defaults));
+        return Ok((
+            profile,
+            rushdino_providers::catalog::get_static_models(kind),
+        ));
     }
-    if profile_id.eq_ignore_ascii_case("anthropic") {
-        let profile = ProviderProfile {
-            id: "anthropic".to_owned(),
-            name: "Anthropic".to_owned(),
-            provider_kind: Provider::Anthropic,
-            auth_method: AuthMethod::ApiKey,
-            base_url: None,
-        };
-        let defaults = rushdino_providers::catalog::get_static_models_for_auth(
-            profile.provider_kind.clone(),
-            &profile.auth_method,
-        );
-        return Ok((profile, defaults));
-    }
-
     let profile = config
         .profiles
         .iter()
@@ -221,10 +179,7 @@ pub(crate) fn load_profile_catalog(
     } else if profile.provider_kind == Provider::Vercel {
         crate::vercel_catalog::cached_models(&config.data_dir, &profile)
     } else {
-        rushdino_providers::catalog::get_static_models_for_auth(
-            profile.provider_kind.clone(),
-            &profile.auth_method,
-        )
+        rushdino_providers::catalog::get_static_models(profile.provider_kind.clone())
     };
 
     Ok((profile, defaults))

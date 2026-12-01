@@ -8,6 +8,7 @@
 //!   `tailscale serve`; `--no-web` does not turn it off;
 //! - a profile is written without being selected for chat, so nothing runs;
 //! - an API key lands in `config.toml` instead of `credentials.toml`;
+//! - an OpenAI or Anthropic API key is accepted instead of pointing at sign-in;
 //! - `configure` without a terminal hangs on a prompt instead of failing;
 //! - saving a TypeSafe key requires a provider or changes the chat model.
 use std::{
@@ -133,13 +134,29 @@ fn cli_sets_up_a_headless_server() {
         Some((first.id.as_str(), "openrouter/auto"))
     );
 
-    let output = step(&["configure", "--provider", "openai"], None);
-    assert!(!output.status.success(), "OpenAI profile without a key");
+    for provider in ["openai", "anthropic"] {
+        let output = step(
+            &["configure", "--provider", provider, "--api-key-stdin"],
+            Some("sk-headless-e2e\n"),
+        );
+        assert!(!output.status.success(), "{provider} took an API key");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("Settings › Providers"),
+            "{output:?}"
+        );
+    }
+    for flag in ["--openai-key", "--anthropic-key"] {
+        let output = step(&["configure", flag, "sk-headless-e2e"], None);
+        assert!(!output.status.success(), "{flag} was accepted");
+    }
+
+    let output = step(&["configure", "--provider", "vercel"], None);
+    assert!(!output.status.success(), "Vercel profile without a key");
     assert!(String::from_utf8_lossy(&output.stderr).contains("--api-key-stdin"));
 
     let output = step(
-        &["configure", "--provider", "openai", "--api-key-stdin"],
-        Some("sk-headless-e2e\n"),
+        &["configure", "--provider", "vercel", "--api-key-stdin"],
+        Some("vck-headless-e2e\n"),
     );
     assert!(output.status.success(), "{output:?}");
 
@@ -149,11 +166,11 @@ fn cli_sets_up_a_headless_server() {
 
     let saved = config(home);
     assert_eq!(saved.profiles.len(), 2, "saving a key changed profiles");
-    let openai = saved
+    let vercel = saved
         .profiles
         .iter()
-        .find(|p| p.provider_kind == Provider::OpenAI)
-        .expect("OpenAI profile");
+        .find(|p| p.provider_kind == Provider::Vercel)
+        .expect("Vercel profile");
     assert_eq!(
         saved
             .chat_model_choice
@@ -165,15 +182,18 @@ fn cli_sets_up_a_headless_server() {
     let credentials =
         CredentialsConfig::load_from_path(&home.join("credentials.toml")).expect("credentials");
     assert_eq!(
-        credentials.profiles[&openai.id].api_key.as_deref(),
-        Some("sk-headless-e2e")
+        credentials.profiles[&vercel.id].api_key.as_deref(),
+        Some("vck-headless-e2e")
     );
     assert_eq!(
         credentials.typesafe_api_key.as_deref(),
         Some("ts-headless-e2e")
     );
     let config_text = std::fs::read_to_string(home.join("config.toml")).expect("config text");
-    assert!(!config_text.contains("sk-headless-e2e"));
+    assert!(!config_text.contains("vck-headless-e2e"));
+    assert!(!std::fs::read_to_string(home.join("credentials.toml"))
+        .expect("credentials text")
+        .contains("sk-headless-e2e"));
     assert!(!config_text.contains("sk-or-headless-e2e"));
     assert!(!config_text.contains("ts-headless-e2e"));
     assert!(!config_text.contains("model_selection"));

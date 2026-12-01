@@ -177,7 +177,7 @@ async fn start(
         id: "main-openai".into(),
         name: "Main OpenAI".into(),
         provider_kind: Provider::OpenAI,
-        auth_method: AuthMethod::ApiKey,
+        auth_method: AuthMethod::OAuth,
         base_url: Some(format!("{main_base}/v1")),
     });
     config.chat_model_choice = Some(crate::support::chat_on("main-openai", "gpt-6.1-terra"));
@@ -188,7 +188,7 @@ async fn start(
     credentials.profiles.insert(
         "main-openai".into(),
         ProfileSecrets {
-            api_key: Some("main-openai-test-key".into()),
+            access_token: Some("main-openai-test-key".into()),
             ..Default::default()
         },
     );
@@ -262,8 +262,8 @@ async fn refused_refresh_asks_to_sign_in_again_and_a_good_one_is_stored() {
     assert_eq!(health["provider"], "openai", "{health}");
     let mut refusals = Vec::new();
     for (profile, model) in [
-        ("openai-oauth", "gpt-5.3-codex"),
-        ("anthropic-oauth", "claude-sonnet-5"),
+        ("openai-oauth", "gpt-6.2-sol"),
+        ("anthropic-oauth", "claude-opus-5-5"),
     ] {
         let (status, body) = revoked
             .api

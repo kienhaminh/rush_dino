@@ -29,7 +29,7 @@ async fn create_test_app(home: &Path) -> axum::Router {
         id: "main-openai".into(),
         name: "Main OpenAI".into(),
         provider_kind: Provider::OpenAI,
-        auth_method: AuthMethod::ApiKey,
+        auth_method: AuthMethod::OAuth,
         base_url: Some(format!("{upstream}/v1")),
     }];
     config.chat_model_choice = Some(support::chat_on("main-openai", "gpt-6.1-terra"));
@@ -37,7 +37,7 @@ async fn create_test_app(home: &Path) -> axum::Router {
     credentials.profiles.insert(
         "main-openai".into(),
         ProfileSecrets {
-            api_key: Some("main-openai-test-key".into()),
+            access_token: Some("main-openai-test-key".into()),
             ..Default::default()
         },
     );

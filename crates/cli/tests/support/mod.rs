@@ -103,7 +103,7 @@ pub fn write_home(home: &Path, port: u16, secret: &str, llm: Option<&str>) -> Ap
             id: "recorded".to_owned(),
             name: "recorded".to_owned(),
             provider_kind: Provider::OpenAI,
-            auth_method: AuthMethod::ApiKey,
+            auth_method: AuthMethod::OAuth,
             base_url: Some(format!(
                 "{}/v1",
                 base.trim_end_matches('/').trim_end_matches("/v1")
@@ -119,13 +119,12 @@ pub fn write_home(home: &Path, port: u16, secret: &str, llm: Option<&str>) -> Ap
         .expect("save config");
     let mut credentials = CredentialsConfig {
         api_secret: Some(secret.to_owned()),
-        openai_api_key: Some(PROVIDER_KEY.to_owned()),
         ..Default::default()
     };
     credentials.profiles.insert(
         "recorded".to_owned(),
         rushdino_common::config::ProfileSecrets {
-            api_key: Some(PROVIDER_KEY.to_owned()),
+            access_token: Some(PROVIDER_KEY.to_owned()),
             ..Default::default()
         },
     );

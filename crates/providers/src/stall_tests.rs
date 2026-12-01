@@ -25,8 +25,8 @@ impl Protocol {
             },
             Self::Responses => ProviderConfig::OpenAI {
                 model: "gpt-6-test".into(),
-                auth: OpenAIAuth::ApiKey {
-                    api_key: "fixture".into(),
+                auth: OpenAIAuth::Codex {
+                    access_token: "fixture".into(),
                 },
                 base_url: Some(base),
             },

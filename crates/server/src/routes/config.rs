@@ -71,19 +71,27 @@ pub async fn patch_config(
         .map_err(|e| AppError::Validation(format!("invalid config: {e}")))?;
     let credentials = CredentialsConfig::load_from_path(&state.credentials_path)?;
     if changes_chat_choice {
-        let profiles = crate::provider_profiles::available_profiles(&updated, &credentials);
         if let Some(choice) = updated.chat_model_choice.as_mut() {
-            if !profiles
+            let Some(profile) = updated
+                .profiles
                 .iter()
-                .any(|profile| profile.id == choice.profile_id)
-            {
+                .find(|profile| profile.id == choice.profile_id)
+            else {
                 return Err(AppError::Validation("Chat profile no longer exists".into()));
-            }
+            };
             choice.model = choice.model.trim().to_owned();
             if choice.model.is_empty() || choice.model.len() > 512 {
                 return Err(AppError::Validation(
                     "Chat model must contain 1 to 512 bytes".into(),
                 ));
+            }
+            if !rushdino_providers::catalog::is_choosable(&profile.provider_kind, &choice.model)
+                && !profile.is_test_mock()
+            {
+                return Err(AppError::Validation(format!(
+                    "Model '{}' is unavailable for this provider",
+                    choice.model
+                )));
             }
         }
     }
@@ -155,8 +163,6 @@ pub(super) fn mask_credentials_for_response(creds: &CredentialsConfig) -> serde_
 
     // Top-level secret string fields.
     let top_level_secret_fields = [
-        "openai_api_key",
-        "anthropic_api_key",
         "brave_api_key",
         "typesafe_api_key",
         "gemini_api_key",
@@ -299,8 +305,6 @@ fn execution_runtime_reload_required_from_credentials(
     updated: &CredentialsConfig,
 ) -> bool {
     current.typesafe_api_key != updated.typesafe_api_key
-        || current.openai_api_key != updated.openai_api_key
-        || current.anthropic_api_key != updated.anthropic_api_key
         || current.profiles != updated.profiles
         || current.brave_api_key != updated.brave_api_key
         || current.gemini_api_key != updated.gemini_api_key

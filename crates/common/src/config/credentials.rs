@@ -20,8 +20,6 @@ pub struct CredentialsConfig {
     pub profiles: HashMap<String, ProfileSecrets>,
     #[serde(default)]
     pub telegram_bot_tokens: HashMap<String, String>,
-    pub openai_api_key: Option<String>,
-    pub anthropic_api_key: Option<String>,
     pub brave_api_key: Option<String>,
     pub typesafe_api_key: Option<String>,
     /// Gemini API key for image generation.
@@ -32,30 +30,23 @@ pub struct CredentialsConfig {
 }
 
 impl CredentialsConfig {
-    /// The secret `method` uses for `kind`: the top-level API key, else the first matching profile's.
+    /// The secret `method` uses for `kind`: the first matching profile's.
     pub fn secret_for<'a>(
         &'a self,
         profiles: &[ProviderProfile],
         kind: &Provider,
         method: &AuthMethod,
     ) -> Option<&'a str> {
-        let top_level = match (kind, method) {
-            (Provider::OpenAI, AuthMethod::ApiKey) => self.openai_api_key.as_ref(),
-            (Provider::Anthropic, AuthMethod::ApiKey) => self.anthropic_api_key.as_ref(),
-            _ => None,
-        };
-        non_empty(top_level).or_else(|| {
-            profiles
-                .iter()
-                .filter(|profile| profile.provider_kind == *kind && profile.auth_method == *method)
-                .find_map(|profile| {
-                    let secrets = self.profiles.get(&profile.id)?;
-                    non_empty(match method {
-                        AuthMethod::ApiKey => secrets.api_key.as_ref(),
-                        AuthMethod::OAuth => secrets.access_token.as_ref(),
-                    })
+        profiles
+            .iter()
+            .filter(|profile| profile.provider_kind == *kind && profile.auth_method == *method)
+            .find_map(|profile| {
+                let secrets = self.profiles.get(&profile.id)?;
+                non_empty(match method {
+                    AuthMethod::ApiKey => secrets.api_key.as_ref(),
+                    AuthMethod::OAuth => secrets.access_token.as_ref(),
                 })
-        })
+            })
     }
 }
 
@@ -113,9 +104,8 @@ impl CredentialsConfig {
     }
 
     /// Fill in missing credential values from well-known environment variables.
-    /// Call this after `load` / `load_from_path` to support `BRAVE_API_KEY`,
-    /// `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, and
-    /// `GEMINI_API_KEY` env vars as fallbacks when `credentials.toml` doesn't contain them.
+    /// Call this after `load` / `load_from_path` to support `BRAVE_API_KEY`, `TYPESAFE_API_KEY`
+    /// and `GEMINI_API_KEY` env vars as fallbacks when `credentials.toml` doesn't contain them.
     pub fn with_env_fallbacks(mut self) -> Self {
         let env_fallback = |field: &mut Option<String>, var: &str| {
             if field.as_deref().unwrap_or_default().is_empty() {
@@ -128,8 +118,6 @@ impl CredentialsConfig {
         };
         env_fallback(&mut self.brave_api_key, "BRAVE_API_KEY");
         env_fallback(&mut self.typesafe_api_key, "TYPESAFE_API_KEY");
-        env_fallback(&mut self.openai_api_key, "OPENAI_API_KEY");
-        env_fallback(&mut self.anthropic_api_key, "ANTHROPIC_API_KEY");
         env_fallback(&mut self.gemini_api_key, "GEMINI_API_KEY");
         if let Ok(secret) = std::env::var(API_SECRET_ENV) {
             if !secret.is_empty() {

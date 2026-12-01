@@ -153,7 +153,7 @@ async fn prompt_cache_history_uses_reported_per_call_usage_and_caps_points() {
         id: "cache-history-mock".to_owned(),
         name: "cache-history-mock".to_owned(),
         provider_kind: Provider::OpenAI,
-        auth_method: AuthMethod::ApiKey,
+        auth_method: AuthMethod::OAuth,
         base_url: Some(format!("{mock_base}/v1")),
     }];
     config.chat_model_choice = Some(support::chat_on("cache-history-mock", "gpt-6.1-terra"));
@@ -161,7 +161,7 @@ async fn prompt_cache_history_uses_reported_per_call_usage_and_caps_points() {
     credentials.profiles.insert(
         "cache-history-mock".to_owned(),
         ProfileSecrets {
-            api_key: Some("test-key".into()),
+            access_token: Some("test-key".into()),
             ..Default::default()
         },
     );

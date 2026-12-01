@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use rushdino_common::config::{AuthMethod, Provider as ProviderKind};
 
-use crate::catalog::get_static_models_for_auth;
+use crate::catalog::get_static_models;
 
 /// Ordered by capability and cost: `Fast < Balanced < Deep`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -86,10 +86,7 @@ pub fn resolve_tier(
         };
     };
     let id = models[tier.index()];
-    if get_static_models_for_auth(kind.clone(), auth)
-        .iter()
-        .any(|m| m.id == id)
-    {
+    if get_static_models(kind.clone()).iter().any(|m| m.id == id) {
         ResolvedModel {
             model: id.to_owned(),
             reason: format!("the {} tier of this provider", tier.as_str()),

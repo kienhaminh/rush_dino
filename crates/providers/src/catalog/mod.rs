@@ -1,6 +1,6 @@
 use crate::types::ModelInfo;
 #[cfg(test)]
-use rushdino_common::config::{AuthMethod, Provider};
+use rushdino_common::config::Provider;
 
 mod anthropic;
 mod lookup;
@@ -13,8 +13,7 @@ pub const DEFAULT_CONTEXT_CAP: usize = 272_000;
 
 pub use anthropic::is_adaptive_anthropic_model;
 pub use lookup::{
-    context_budget, context_window_for_model, get_static_models, get_static_models_for_auth,
-    reasoning_efforts,
+    context_budget, context_window_for_model, get_static_models, is_choosable, reasoning_efforts,
 };
 
 pub(super) fn entry(

@@ -381,10 +381,12 @@ async fn provider_model_routes_report_catalog_metadata_without_provider_or_crede
         );
         let listed_models = models.as_array().unwrap();
         if profile.provider_kind == Provider::OpenAI {
-            assert!(listed_models.iter().all(|model| model["id"] != "gpt-5.5"));
-            assert!(listed_models
-                .iter()
-                .any(|model| model["id"] == "gpt-5.6-sol"));
+            let ids: Vec<_> = listed_models.iter().map(|model| &model["id"]).collect();
+            assert_eq!(ids, ["gpt-6.2-sol", "gpt-6.2-astra"], "the curated catalog");
+        }
+        if profile.provider_kind == Provider::Anthropic {
+            let ids: Vec<_> = listed_models.iter().map(|model| &model["id"]).collect();
+            assert_eq!(ids, ["claude-opus-5-5"], "the curated catalog");
         }
 
         let (status, _, verification) =
@@ -455,14 +457,14 @@ async fn test_connection_makes_bounded_authenticated_inference_and_sanitizes_fai
     let configured_profile = profile(
         "selected-profile",
         Provider::OpenAI,
-        AuthMethod::ApiKey,
+        AuthMethod::OAuth,
         Some(fake_url),
     );
     let mut profile_secrets = HashMap::new();
     profile_secrets.insert(
         configured_profile.id.clone(),
         ProfileSecrets {
-            api_key: Some("fixture-api-key-1".to_owned()),
+            access_token: Some("fixture-api-key-1".to_owned()),
             ..ProfileSecrets::default()
         },
     );
@@ -525,7 +527,7 @@ async fn test_connection_makes_bounded_authenticated_inference_and_sanitizes_fai
         .profiles
         .get_mut("selected-profile")
         .unwrap()
-        .api_key = Some("fixture-api-key-edited".to_owned());
+        .access_token = Some("fixture-api-key-edited".to_owned());
     edited_credentials
         .save_to_path(&credentials_path)
         .expect("save edited credentials");
@@ -754,7 +756,7 @@ async fn test_connection_times_out_slow_provider_request() {
     profile_secrets.insert(
         "slow-profile".to_owned(),
         ProfileSecrets {
-            api_key: Some("fixture-api-key".to_owned()),
+            access_token: Some("fixture-api-key".to_owned()),
             ..ProfileSecrets::default()
         },
     );
@@ -764,7 +766,7 @@ async fn test_connection_times_out_slow_provider_request() {
             profiles: vec![profile(
                 "slow-profile",
                 Provider::OpenAI,
-                AuthMethod::ApiKey,
+                AuthMethod::OAuth,
                 Some(fake_url),
             )],
             chat_model_choice: Some(support::chat_on("slow-profile", "fixture-model")),

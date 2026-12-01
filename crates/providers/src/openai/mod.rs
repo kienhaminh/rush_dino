@@ -12,19 +12,22 @@ use rushdino_common::Result;
 use crate::types::{ChatChunk, ChatRequest, ChatResponse, OpenAIAuth};
 
 use codex_responses::CodexResponsesProvider;
+#[cfg(feature = "test-support")]
 use completions::{CompletionsProvider, CompletionsStreamOptions};
+#[cfg(feature = "test-support")]
 use responses::{ResponsesProvider, ResponsesStreamOptions};
 
 /// Internal routing backend for OpenAI requests.
 #[derive(Clone)]
 enum OpenAIBackend {
-    /// Standard OpenAI API key — routes to `https://api.openai.com/v1`.
-    ApiKey {
+    /// Codex OAuth token — routes to `https://chatgpt.com/backend-api/codex/responses`.
+    Codex(CodexResponsesProvider),
+    /// A loopback OpenAI-compatible mock standing in for a signed-in account in tests.
+    #[cfg(feature = "test-support")]
+    TestMock {
         completions: CompletionsProvider,
         responses: ResponsesProvider,
     },
-    /// Codex OAuth token — routes to `https://chatgpt.com/backend-api/codex/responses`.
-    Codex(CodexResponsesProvider),
 }
 
 #[derive(Clone)]
@@ -37,40 +40,50 @@ impl OpenAIHybridProvider {
     pub fn new(base_url: String, model: String, auth: OpenAIAuth) -> Self {
         let model = model.trim().to_owned();
         match auth {
-            OpenAIAuth::ApiKey { api_key } => {
-                let base_url = base_url.trim().to_owned();
-                let provider_hint = Some("openai".to_owned());
-                let is_reasoning_model = model.starts_with("gpt-5")
-                    || model.starts_with("gpt-6")
-                    || model.starts_with('o')
-                    || model.contains("pro")
-                    || model.contains("reason");
+            OpenAIAuth::Codex { access_token } => {
+                #[cfg(feature = "test-support")]
+                if rushdino_common::config::is_loopback_url(&base_url) {
+                    return Self::test_mock(base_url, model, access_token);
+                }
+                #[cfg(not(feature = "test-support"))]
+                let _ = base_url;
                 Self {
-                    backend: OpenAIBackend::ApiKey {
-                        completions: CompletionsProvider::new(
-                            base_url.clone(),
-                            model.clone(),
-                            Some(api_key.clone()),
-                            provider_hint.clone(),
-                        ),
-                        responses: ResponsesProvider::new(
-                            base_url,
-                            model.clone(),
-                            Some(api_key),
-                            provider_hint,
-                            is_reasoning_model,
-                        ),
-                    },
+                    backend: OpenAIBackend::Codex(CodexResponsesProvider::new(
+                        model.clone(),
+                        access_token,
+                    )),
                     default_model: model,
                 }
             }
-            OpenAIAuth::Codex { access_token } => Self {
-                backend: OpenAIBackend::Codex(CodexResponsesProvider::new(
+        }
+    }
+
+    #[cfg(feature = "test-support")]
+    fn test_mock(base_url: String, model: String, token: String) -> Self {
+        let base_url = base_url.trim().to_owned();
+        let provider_hint = Some("openai".to_owned());
+        let is_reasoning_model = model.starts_with("gpt-5")
+            || model.starts_with("gpt-6")
+            || model.starts_with('o')
+            || model.contains("pro")
+            || model.contains("reason");
+        Self {
+            backend: OpenAIBackend::TestMock {
+                completions: CompletionsProvider::new(
+                    base_url.clone(),
                     model.clone(),
-                    access_token,
-                )),
-                default_model: model,
+                    Some(token.clone()),
+                    provider_hint.clone(),
+                ),
+                responses: ResponsesProvider::new(
+                    base_url,
+                    model.clone(),
+                    Some(token),
+                    provider_hint,
+                    is_reasoning_model,
+                ),
             },
+            default_model: model,
         }
     }
 
@@ -78,15 +91,7 @@ impl OpenAIHybridProvider {
         matches!(self.backend, OpenAIBackend::Codex(_))
     }
 
-    pub(crate) fn uses_official_endpoint(&self) -> bool {
-        match &self.backend {
-            OpenAIBackend::Codex(_) => true,
-            OpenAIBackend::ApiKey { completions, .. } => {
-                crate::is_official_openai_base_url(Some(&completions.base_url))
-            }
-        }
-    }
-
+    #[cfg(feature = "test-support")]
     fn use_responses_for_model(model: &str) -> bool {
         let model = model.trim();
         model.starts_with("gpt-5")
@@ -95,22 +100,11 @@ impl OpenAIHybridProvider {
             || model.contains("codex")
     }
 
-    fn prepare_request(&self, mut request: ChatRequest) -> ChatRequest {
-        let model = request.model.as_deref().unwrap_or(&self.default_model);
-        if crate::catalog::get_static_models(rushdino_common::config::Provider::OpenAI)
-            .iter()
-            .any(|entry| entry.id == model && entry.is_reasoning == Some(false))
-        {
-            request.thinking_level = None;
-        }
-        request
-    }
-
     pub async fn chat(&self, request: ChatRequest) -> Result<ChatResponse> {
-        let request = self.prepare_request(request);
         match &self.backend {
             OpenAIBackend::Codex(p) => p.chat(request).await,
-            OpenAIBackend::ApiKey {
+            #[cfg(feature = "test-support")]
+            OpenAIBackend::TestMock {
                 completions,
                 responses,
             } => {
@@ -128,10 +122,10 @@ impl OpenAIHybridProvider {
     }
 
     pub async fn stream_chat(&self, request: ChatRequest) -> Result<mpsc::Receiver<ChatChunk>> {
-        let request = self.prepare_request(request);
         match &self.backend {
             OpenAIBackend::Codex(p) => p.stream_chat(request).await,
-            OpenAIBackend::ApiKey {
+            #[cfg(feature = "test-support")]
+            OpenAIBackend::TestMock {
                 completions,
                 responses,
             } => {

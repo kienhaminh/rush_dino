@@ -46,7 +46,7 @@ fn profile(base_url: &str) -> ProviderProfile {
         id: "tool-quality-mock".to_owned(),
         name: "tool-quality-mock".to_owned(),
         provider_kind: Provider::OpenAI,
-        auth_method: AuthMethod::ApiKey,
+        auth_method: AuthMethod::OAuth,
         base_url: Some(format!("{base_url}/v1")),
     }
 }
@@ -98,7 +98,7 @@ async fn tool_quality_metrics_cover_blocking_and_admitted_calls_once() {
     credentials.profiles.insert(
         "tool-quality-mock".to_owned(),
         ProfileSecrets {
-            api_key: Some("test-key".into()),
+            access_token: Some("test-key".into()),
             ..Default::default()
         },
     );

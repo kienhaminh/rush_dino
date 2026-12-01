@@ -65,7 +65,7 @@ async fn main_turns_send_the_basic_tools_and_point_at_the_cli() {
         id: "basic-mock".to_owned(),
         name: "basic-mock".to_owned(),
         provider_kind: Provider::OpenAI,
-        auth_method: AuthMethod::ApiKey,
+        auth_method: AuthMethod::OAuth,
         base_url: Some(format!("{mock}/v1")),
     };
     rushdino_common::init::ensure_rushdino_dir_at(home.path()).unwrap();
@@ -76,7 +76,7 @@ async fn main_turns_send_the_basic_tools_and_point_at_the_cli() {
     credentials.profiles.insert(
         "basic-mock".to_owned(),
         ProfileSecrets {
-            api_key: Some("test-key".to_owned()),
+            access_token: Some("test-key".to_owned()),
             ..Default::default()
         },
     );
