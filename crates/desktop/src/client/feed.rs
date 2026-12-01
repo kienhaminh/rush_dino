@@ -68,8 +68,7 @@ impl FeedInner {
     }
 }
 
-/// Incremental SSE + fallback polling reader for a single selected conversation,
-/// matching `macos/Sources/RushDinoCore/ConversationFeed.swift`.
+/// Incremental SSE + fallback polling reader for a single selected conversation.
 pub struct ConversationFeed {
     inner: Arc<Mutex<FeedInner>>,
     read_lock: Arc<Mutex<()>>,

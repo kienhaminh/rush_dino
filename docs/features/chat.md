@@ -16,7 +16,7 @@ The operator works with RushDino through one conversation with Main. Main answer
 - **A message sent while Main is busy steers that run.** It is delivered in order at the next safe tool-round boundary. The runtime neither aborts and restarts the turn nor queues another one; completed tool effects and delivered replies stay, and a run cannot finish while an accepted steering message is unread.
 - **Steering is durable or refused.** An accepted message is stored and visible as a user message; a closed run refuses it. Retrying the same message is idempotent, and a refused one is never silently turned into new work.
 - **Steering changes only the instructions.** Only the operator steers. The run keeps its model, skills and permission scope, and a steering message neither answers a pending question nor approves a command.
-- **Stop is run cancellation through the API.** It cancels the in-flight model request without waiting for a reply, and no completion reply is published afterwards. The web has no Stop control.
+- **Stop is run cancellation through the API.** It cancels the in-flight model request without waiting for a reply, and no completion reply is published afterwards. The app has no Stop control.
 - **Context keeps tool rounds whole.** Main's model context pairs each completed tool call with its result and withholds an incomplete round; the stored transcript stays complete.
 - **Server-owned recovery and wake-up.** When a Main run stops on a recoverable runtime failure (transient provider/network error, iteration limit, loop stall, or unexpected worker failure) and `agent.auto_recovery` is enabled (the default), the failed run remains recorded as `failed`, and the server handles recovery itself: it wakes Main in one bounded recovery run on the same conversation lane (with an ephemeral internal recovery brief, never a fake user bubble) so Main can pivot safely or proactively tell the operator what happened and what it needs. Aborted runs, spend-budget halts, security/validation/auth refusals, and uncertain shell-approval crashes are never auto-retried, and a recovery run never chains another recovery. The server does not inject synthetic error banners or fallback notices into chat; run and command failures stay in Traces, and the agent itself sends a normal chat message whenever the operator needs to know.
 - **Direct chat with a teammate is planned.** Not built; [The core](../architecture.md#the-core) lists it as open. Spaces add no conversation of their own: they share this Main.
@@ -42,7 +42,7 @@ Why: approving every tool call makes the operator an inbox. The operator chooses
 
 Why: reading the whole transcript on every change grows with the conversation, and a stream that carried the transcript would make recovery depend on every event arriving. A notice plus an idempotent read keeps one source of truth and makes reconnect trivial.
 
-Related: [Harness](tools-and-commands.md#harness), [Workspace](web-app.md#workspace), [Fast local chat](../architecture.md#fast-local-chat).
+Related: [Harness](tools-and-commands.md#harness), [Workspace](desktop-app.md#workspace), [Fast local chat](../architecture.md#fast-local-chat).
 
 ## Code
 
@@ -57,6 +57,5 @@ Related: [Harness](tools-and-commands.md#harness), [Workspace](web-app.md#worksp
 | `crates/agent/src/engine/assistant_runs/` | Assistant run admission, preparation, and execution |
 | `crates/agent/src/run_recovery.rs` | Server-owned run failure classification, recovery prompts and bounded wake-up rules |
 | `crates/agent/src/tools/request_user_input.rs` | Question and form cards |
-| `web/src/features/chat` | The chat screen (`bots/`, `composer/`, `inspector/`, `state/`, `turns/`) |
-| `web/src/components/conversation` | Shared conversation transcript, trace, markdown, and question components |
-| `web/src/lib/conversationEvents.ts`, `web/src/lib/dinoStatus.ts` | Client conversation event sync and Dino status helpers |
+| `crates/desktop/src/views/chat` | The chat screen: sidebar, transcript, composer, cards and the Bot Info panel |
+| `crates/desktop/src/client/feed.rs`, `crates/desktop/src/models/chat.rs` | Client conversation event sync and chat state |

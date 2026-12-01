@@ -3,11 +3,18 @@ title: "Operations"
 description: "How RushDino is installed, kept running and updated."
 ---
 
-`rushdino` is one CLI: it initializes a runtime home, starts and stops the server (locally or on a remote Linux host or persistent-volume container such as Railway), opens the web app and repairs an install, and it embeds the server. The runtime home is `~/.rushdino` by default (`RUSHDINO_HOME` overrides it); secrets live in `credentials.toml`, never in `config.toml`.
+`rushdino` is one CLI: it initializes a runtime home, starts and stops the server (locally or on a remote Linux host or persistent-volume container such as Railway) and repairs an install, and it embeds the server. The runtime home is `~/.rushdino` by default (`RUSHDINO_HOME` overrides it); secrets live in `credentials.toml`, never in `config.toml`.
 
 <Info>**Status:** Built on macOS and Linux. On Windows, updates are manual and the shell fence is unavailable. An update does not wait for Background processes; see Automatic release updates in [tech debt](../tech-debt.md). Release tags publish CLI/server binaries, a multi-arch server container image, and standalone Desktop packages with SHA-256 checksums. Live Railway Landlock validation remains open; see Docs ahead of code in [tech debt](../tech-debt.md#docs-ahead-of-code).</Info>
 
 ## Rules
+
+### Operator access
+
+- **One signed API listener.** The server serves only its API listener, and every operator request is HMAC-signed with the API secret; there is no browser workspace. An old `[web]` section in `config.toml` is ignored on load.
+- **Upgrading from retired web access.** An install that ran `rushdino init --web` may still have a Tailscale Serve rule pointing at the retired web port; nothing serves it any more, so the operator removes it once with `tailscale serve --https=443 off` (with `sudo` if Tailscale asks) before running `rushdino init --remote --tailnet` if desired.
+
+Why: one signed API listener avoids a second HTTP listener with separate session credentials; remote operator access goes exclusively through RushDino Desktop over Tailscale (or Telegram).
 
 ### Automatic updates
 
@@ -27,7 +34,7 @@ Why: a background download must not stop an agent turn, and rolling back an exec
 
 ### Windows
 
-- **Windows x64 runs the same CLI, server and embedded web app.** The installer verifies the release checksum before replacing the executable in the user's application data, and starts no service.
+- **Windows x64 runs the desktop app and the same CLI and server.** The desktop package carries its server and launches it like on macOS; its chrome is solid, since vibrancy is macOS-only. The CLI installer verifies the release checksum before replacing the executable in the user's application data, and starts no service.
 - **The runtime home and credential files are protected for the current user,** before any secret is written.
 - **Service control is a per-user Scheduled Task** started at login, not a machine service.
 - **Updates are manual.**

@@ -1,5 +1,5 @@
 //! What a Space page shows while its Space is not installed or turned off: Install / Turn on
-//! and Open Spaces (docs/features/web-app.md, Desktop app Spaces). The button runs once and
+//! and Open Spaces (docs/features/desktop-app.md, Desktop app Spaces). The button runs once and
 //! shows its own error.
 
 use gpui::{

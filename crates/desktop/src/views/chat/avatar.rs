@@ -50,7 +50,7 @@ impl BotAvatarShape {
         }
     }
 
-    /// Exact path + eye anchor transform matching `SHAPE_GEOMETRY` in `web/src/features/agents/botAvatarData.ts`.
+    /// Exact path + eye anchor transform of the shape.
     pub fn geometry(self) -> (&'static str, f32, f32, f32) {
         match self {
             Self::Circle => ("M32 6A26 26 0 1 1 31.99 6Z", 32.0, 31.0, 1.06),
@@ -183,7 +183,7 @@ pub struct BotAvatarColorSpec {
     pub rgb_u32: u32,
 }
 
-/// Exact 12 gradient palettes from `BOT_AVATAR_COLORS` in `web/src/features/agents/botAvatarData.ts`.
+/// The 12 avatar gradient palettes.
 pub const BOT_AVATAR_COLORS: [BotAvatarColorSpec; 12] = [
     BotAvatarColorSpec { id: "ink", hex: "#3a3e48", top: "#75787f", bottom: "#2a2d36", eye: "#f1ede4", rgb_u32: 0x3a3e48 },
     BotAvatarColorSpec { id: "brown", hex: "#a0714f", top: "#bc9c84", bottom: "#83583b", eye: "#fff7ea", rgb_u32: 0xa0714f },
@@ -219,7 +219,7 @@ pub struct ResolvedBotAvatar {
     pub color: &'static BotAvatarColorSpec,
 }
 
-/// FNV-1a 32-bit hash matching `hashSeed` in `web/src/features/agents/botAvatarData.ts`.
+/// FNV-1a 32-bit hash that picks a bot's default avatar from its seed.
 pub fn hash_seed(input: &str) -> u32 {
     let mut h: u32 = 2166136261;
     for unit in input.encode_utf16() {
@@ -417,7 +417,7 @@ fn push_eyes_svg(out: &mut String, expression: BotAvatarExpression, stroke: &str
     }
 }
 
-/// Builds the full-color SVG document matching `BotAvatar.tsx`.
+/// Builds the full-color SVG document for a bot avatar.
 pub fn build_bot_avatar_svg(resolved: &ResolvedBotAvatar, lit: bool, is_dark: bool) -> String {
     let (d, cx, cy, scale) = resolved.shape.geometry();
     let mut svg = String::with_capacity(900);
@@ -486,7 +486,7 @@ pub fn rasterize_bot_avatar(
     Some(rendered)
 }
 
-/// Renders a procedural expressive SVG bot avatar matching the Web App (`AgentAvatar.tsx` + `BotAvatar.tsx`).
+/// Renders a procedural expressive SVG bot avatar.
 pub fn render_bot_avatar(
     agent: Option<&AgentSummary>,
     id_hint: &str,

@@ -82,6 +82,7 @@ fn render_assistant_markdown_bubble(
         .line_height(relative(1.5))
         .child(
             TextView::markdown(SharedString::from(format!("md-{msg_key}")), markdown)
+                .on_link_click(|href, _, _, cx| crate::views::links::open_message_link(href, cx))
                 .selectable(true)
                 .style(md_style)
                 .code_block_actions(move |block, _, _| {

@@ -7,7 +7,7 @@
 
 ## 1. Colour
 
-Semantic tokens only. Exact light/dark values live in the platform token files (see [Implementations](#implementations)).
+Semantic tokens only. Exact light/dark values live in the token file (see [Implementations](#implementations)).
 
 - **Layers:** `chrome` (window frame, outer rail) · `canvas` (work area, sidebars) · `item` (cards, grouped lists, bot bubbles, ask box, Kanban columns) · `itemRaised` (card on `item`) · `surface` (control faces, composer) · `surfaceRaised` (menus, popovers, dialogs, palette) · `surfaceSunken` (code, traces, logs).
 - **Interactive & dividers:** `fill` (hover, fields) · `selection` (pressed/chosen) · `hair` / `hairStrong` (translucent dividers, control/composer rings) · `border` / `borderStrong` (opaque hairlines, checkbox rings).
@@ -37,19 +37,19 @@ Controls: `13px` medium default (`12px` `sm`, `14px` `lg` & pill tabs, `11px` me
 
 ## 3. Foundations
 
-- **Spacing:** 4-pt grid (`4, 8, 12, 16, 24, 32, 48, 64`). Cards/lists pad `16` (`6` around rows); pages pad `24` (`16` mobile).
+- **Spacing:** 4-pt grid (`4, 8, 12, 16, 24, 32, 48, 64`). Cards/lists pad `16` (`6` around rows); pages pad `24`.
 - **Radius:** `xs 4` (marks, keycaps, checkboxes) · `sm 6` (buttons, segmented controls, menu items; `5` for `sm` controls/badges/segments, `7` segmented track) · `md 10` (fields, selects, rows, alerts) · `lg 14` (cards, lists, menus, palette, composer, bubbles, work panel) · `pill` (pill tabs, chips, switches, send button).
 - **Heights & width:** controls `24 / 28 / 32` (`sm / default / lg`); pill tabs & menu items `32`; list & palette rows `40`; reading column `768px` (chat bubbles ≤ 80%).
 - **Icons:** Lucide (`1.75` stroke), `16px` default (`14px` `sm`; `20/24/32` standalone/empty art).
 
 ## 4. Components
 
-Anatomy & variants live in `web/src/components/ui/` and `macos/Sources/RushDinoMac/Controls/`. Key surface specs:
+Anatomy & variants come from `gpui_component` and the shared views in `crates/desktop/src/views/`. Key surface specs:
 
 - **Buttons:** `sm` (`6px`) rectangles (`5px` at `sm`) — Primary (inverse), Secondary (`surface` + `hairStrong`), Ghost (`textMuted`), Destructive (`danger` on `dangerSurface`), square Icon buttons.
-- **Fields & selects:** `canvas` face with `hairStrong` ring (`borderStrong` hover, no shadow), `accent` focus halo; numeric inputs use `NumberInput` (`react-number-format`, tabular numerals).
-- **Shell:** outer rail on `chrome` (chosen item: filled glyph on a filled `selection` face, no ring); inset `8px` `canvas` work panel (`lg` corners, no border); internal sidebars separated by `hair`. Desktop (GPUI) instead runs flush like a macOS sidebar app: rail and page sidebars share `chrome` with no divider between them, under a full-width `46px` window header row on the same `chrome` that holds the traffic lights and drags the window (it goes away in full screen, with the lights; the app moves the window itself, so a header drag does not tile at screen edges or carry the window to another Space); page titles and controls start at their content's left edge, with no inset for the lights; the `canvas` work area reaches the window edges, separated from the sidebar by `hair`. On macOS the `chrome` region (header row, rail, page sidebars) is translucent window vibrancy over the desktop behind it, tinted to the `chrome` value and falling back to opaque `chrome` when the system reduces transparency; the `canvas` work area, `item` content and floating layers stay opaque.
-- **Navigation & overlays:** pill tabs with `textSubtle` counts, segmented controls (`7px` `fill` track, `5px` segments), `⌘K` palette; overlays use `surfaceRaised` + `shadowFloat` over `chrome` scrim.
+- **Fields & selects:** `canvas` face with `hairStrong` ring (`borderStrong` hover, no shadow), `accent` focus halo; numeric inputs use tabular numerals.
+- **Shell:** outer rail on `chrome` (chosen item: filled glyph on a filled `selection` face, no ring). The app runs flush like a macOS sidebar app: rail and page sidebars share `chrome` with no divider between them, under a full-width `46px` window header row on the same `chrome` that holds the traffic lights and drags the window (it goes away in full screen, with the lights; the app moves the window itself, so a header drag does not tile at screen edges or carry the window to another Space); page titles and controls start at their content's left edge, with no inset for the lights; the `canvas` work area reaches the window edges, separated from the sidebar by `hair`. On macOS the `chrome` region (header row, rail, page sidebars) is translucent window vibrancy over the desktop behind it, tinted to the `chrome` value and falling back to opaque `chrome` when the system reduces transparency; the `canvas` work area, `item` content and floating layers stay opaque.
+- **Navigation & overlays:** pill tabs with `textSubtle` counts, segmented controls (`7px` `fill` track, `5px` segments); overlays use `surfaceRaised` + `shadowFloat` over `chrome` scrim.
 - **Model picker:** single 2-column popover (left: Auto + provider logo rail; right: searchable readable model list + "Manage providers").
 - **Feedback & status:** inline borderless `Alert` for routine feedback; boxed callouts only for decisions/approvals (`attentionSurface`, names agent + exact command, `Allow` first). Status dots: `accent` running, `attentionFill` waiting, `successFill` done, `danger` failed, `icon` idle.
 - **Chat & composer:** user bubble at end (`accent` / `onAccent`; dark mixes 22% `accent` into `surface`), bot bubble & ask box at start (`item`, borderless); `4px` same-sender / `16px` sender-change spacing; centred day/30-min timestamps; handoff chips fold into avatar stack at 3+. Shared `surface` + `hairStrong` composer expands from single-row when multiline.
@@ -70,11 +70,8 @@ Anatomy & variants live in `web/src/components/ui/` and `macos/Sources/RushDinoM
 
 ## Implementations
 
-A token change updates all four files and the Design System artifact together:
+`theme.rs` is the only design-token source; a token change updates it and the Design System artifact together:
 
 | Surface | Token file |
 | --- | --- |
-| Web | [web/src/styles/tokens.css](web/src/styles/tokens.css) · [web/src/styles/theme.css](web/src/styles/theme.css) |
 | Desktop (GPUI) | [crates/desktop/src/theme.rs](crates/desktop/src/theme.rs) |
-| macOS | [macos/Sources/RushDinoMac/Theme.swift](macos/Sources/RushDinoMac/Theme.swift) |
-| Landing | [landing/app/globals.css](landing/app/globals.css) |

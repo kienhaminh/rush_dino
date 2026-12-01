@@ -89,6 +89,17 @@ fn an_office_page_link_names_its_page() {
     assert_eq!(office_link_page_id("/board"), None);
 }
 
+#[test]
+fn a_message_link_opens_an_office_page_in_the_app_and_only_web_links_outside() {
+    assert_eq!(message_link("/spaces/office/p1"), MessageLink::OfficePage("p1".to_owned()));
+    assert_eq!(message_link("https://example.com/a"), MessageLink::External);
+    assert_eq!(message_link("http://localhost:7777/x"), MessageLink::External);
+    assert_eq!(message_link("/spaces/office/p1/edit"), MessageLink::Ignored);
+    assert_eq!(message_link("/board"), MessageLink::Ignored);
+    assert_eq!(message_link("file:///etc/passwd"), MessageLink::Ignored);
+    assert_eq!(message_link("javascript:alert(1)"), MessageLink::Ignored);
+}
+
 // The wire shape and the desktop page's own rules.
 
 #[test]

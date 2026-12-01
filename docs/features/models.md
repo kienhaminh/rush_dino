@@ -48,5 +48,5 @@ Why: an account, its cost and its terms are the operator's choices. A silent swi
 | `crates/server/src/run_overrides.rs` | The model choice of a chat turn |
 | `crates/agent/src/model_choice.rs` | The model a run is bound to |
 | `crates/providers/src/tier.rs` | Model tiers |
-| `web/src/features/chat/bots/BotModelSettings.tsx` | Right-hand Bot Info panel model and effort controls |
-| `web/src/features/settings` | Settings, including connections (`providers/`, `credentials/`, `general/`, `security/`) |
+| `crates/desktop/src/views/chat/model_picker.rs` | Right-hand Bot Info panel model and effort controls |
+| `crates/desktop/src/views/settings` | Settings, including provider connections, General and Security |

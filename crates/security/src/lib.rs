@@ -1,5 +1,4 @@
 pub mod auth_hmac;
-pub mod browser_session;
 pub mod confinement;
 pub mod glob;
 pub mod guardrail;

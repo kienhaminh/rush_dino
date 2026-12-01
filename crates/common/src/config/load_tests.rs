@@ -47,6 +47,14 @@ fn permission_policy_defaults_to_standard_and_round_trips() {
 }
 
 #[test]
+fn a_retired_web_section_still_loads_and_is_dropped_on_save() {
+    // The browser workspace is gone; an upgraded config keeps loading.
+    let config = load("[web]\nenabled = true\nhost = \"127.0.0.1\"\nport = 28848\nallowed_hosts = [\"box.ts.net\"]\n");
+    let saved = toml::to_string(&config).unwrap();
+    assert!(!saved.contains("[web]"), "{saved}");
+}
+
+#[test]
 fn retired_coding_agent_keys_still_load() {
     let config = load("[coding_agents]\nbin_dirs = [\"/opt/agents/bin\"]\nhome = \"/Users/op\"\n");
     assert_eq!(

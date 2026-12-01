@@ -24,7 +24,6 @@ RUN chmod +x /usr/local/bin/rushdino /usr/local/bin/entrypoint.sh
 ENV RUSHDINO_HOME=/data/rushdino \
     TAILSCALE_STATE_DIR=/data/tailscale \
     RUSHDINO_HOST=127.0.0.1 \
-    RUSHDINO_PORT=28847 \
-    RUSHDINO_WEB__ENABLED=false
+    RUSHDINO_PORT=28847
 
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/entrypoint.sh"]

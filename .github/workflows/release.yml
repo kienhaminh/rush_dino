@@ -89,21 +89,12 @@ jobs:
         with:
           key: release-${{ matrix.target }}
           cache-on-failure: true
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: web/package.json
       - name: Check release tag matches binary version
         run: |
           # A stable tag is v<version>; a beta tag from scripts/release.sh is v<version>-beta.<n>.
           cargo metadata --no-deps --format-version 1 | python3 -c 'import json,os,re,sys; p=next(p for p in json.load(sys.stdin)["packages"] if p["name"]=="rushdino-cli"); tag=os.environ["GITHUB_REF_NAME"]; assert re.fullmatch(re.escape("v"+p["version"])+r"(-beta\.[0-9]+)?", tag), "release tag must match Cargo version"'
-      - name: Build browser workspace
-        working-directory: web
-        run: |
-          bun install --frozen-lockfile
-          bun run build
       - name: Build backend
         run: |
-          test -f web/dist/index.html
           cargo build --locked --release --target ${{ matrix.target }} -p rushdino-cli
           suffix=""
           if [[ "${{ matrix.target }}" == *windows* ]]; then suffix=".exe"; fi

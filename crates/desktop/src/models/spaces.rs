@@ -69,10 +69,3 @@ pub struct UninstallSpaceResponse {
     #[serde(default)]
     pub backup: Option<Value>,
 }
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WebLaunchTokenResponse {
-    pub token: String,
-    pub expires_in_secs: u64,
-}

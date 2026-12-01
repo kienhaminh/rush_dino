@@ -16,7 +16,7 @@ use crate::support::{
 const FAKE_CALLER_TOKEN: &str = "rdct_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn http_api_and_web_reject_caller_tokens_and_removed_routes_while_in_process_tools_work() {
+async fn http_api_rejects_caller_tokens_browser_sessions_and_removed_routes_while_in_process_tools_work() {
     let home = tempfile::tempdir().expect("home");
     let (api, state) = setup_with_state(home.path(), Mock::new("ok".into())).await;
     let client = reqwest::Client::new();
@@ -45,6 +45,20 @@ async fn http_api_and_web_reject_caller_tokens_and_removed_routes_while_in_proce
         );
     }
 
+    // 1b. A browser session credential is not an operator credential: no web listener admits it.
+    for (name, value) in [
+        ("x-rushdino-session", "rdbs2.9999999999.0123456789abcdef0123456789abcdef.00"),
+        ("sec-websocket-protocol", "rushdino-session.rdbs2.9999999999.00.00"),
+    ] {
+        let resp = client
+            .get(format!("{}/api/sessions", api.base))
+            .header(name, value)
+            .send()
+            .await
+            .expect("request");
+        assert_eq!(resp.status(), reqwest::StatusCode::UNAUTHORIZED, "{name}");
+    }
+
     // 2. Removed loopback endpoints return 404 even with operator HMAC auth.
     for (method, path, body) in [
         (
@@ -57,12 +71,18 @@ async fn http_api_and_web_reject_caller_tokens_and_removed_routes_while_in_proce
             "/api/agent-tools/memory",
             Some(json!({"args": {"query": "x"}})),
         ),
+        (reqwest::Method::POST, "/api/web/launch-tokens", Some(json!({}))),
+        (
+            reqwest::Method::POST,
+            "/api/web/launch-tokens/redeem",
+            Some(json!({"token": "rdlt_x"})),
+        ),
     ] {
         let (status, _) = api.call(method.clone(), path, body).await;
         assert_eq!(status, reqwest::StatusCode::NOT_FOUND, "{method} {path}");
     }
 
-    // 3. Operator HMAC and BrowserSession continue working on operator routes.
+    // 3. Operator HMAC keeps working on operator routes.
     for path in ["/api/sessions", "/api/tasks", "/api/system/capabilities"] {
         let (status, _) = api.call(reqwest::Method::GET, path, None).await;
         assert_eq!(status, reqwest::StatusCode::OK, "HMAC GET {path}");
@@ -138,7 +158,7 @@ async fn http_api_and_web_reject_caller_tokens_and_removed_routes_while_in_proce
     .expect("background_process list");
     assert!(bg.contains("items"), "{bg}");
 
-    // Direct Router check confirms BrowserSessions are not required by API router when authenticated via HMAC.
+    // Direct Router check: the API router refuses caller tokens.
     let config = rushdino_common::AppConfig::load_from_path(&home.path().join("config.toml")).unwrap();
     let (app, _) = build_test_app_with_state(home.path(), config, rushdino_common::CredentialsConfig::default()).await;
     let res = app

@@ -48,50 +48,21 @@ jobs:
           bash -n deploy/railway/entrypoint.sh
           bash -n scripts/package-desktop.sh
 
-  web:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: web
-    steps:
-      - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: web/package.json
-      - name: Install
-        run: bun install --frozen-lockfile
-      - name: Lint
-        run: bun run lint
-      - name: Format
-        run: bun run format:check
-      - name: Test
-        run: bun run test
-      - name: Build
-        run: bun run build
-
-  desktop-macos:
+  desktop:
     runs-on: macos-26
-    steps:
-      - uses: actions/checkout@v4
-      - name: Test native macOS app
-        working-directory: macos
-        run: swift test
-
-  desktop-gpui:
-    runs-on: macos-15
     defaults:
       run:
         working-directory: crates/desktop
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: 1.100.1
+      # rust-toolchain.toml in crates/desktop pins the toolchain; rustup installs it on first use.
+      - name: Install pinned toolchain
+        run: rustup toolchain install
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: "crates/desktop -> target"
+          workspaces: crates/desktop
       - name: Clippy
-        run: cargo clippy --all-targets -- -D warnings
+        run: cargo clippy --locked --all-targets -- -D warnings
       - name: Test
-        run: cargo test
+        run: cargo test --locked

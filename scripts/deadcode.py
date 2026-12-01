@@ -5,19 +5,17 @@ Checks:
   unused-deps            dependencies no crate code refers to (cargo-machete)
   unused-workspace-deps  [workspace.dependencies] entries no member uses
   unused-exports         pub items nothing references; with --full, per symbol from a rust-analyzer
-                         SCIP index, otherwise by name across Rust and Swift sources
+                         SCIP index, otherwise by name across Rust sources
   orphan-files           tracked .rs files that no build compiled (reads target/ dep-info) and no
                          compiled file declares as a module, behind a cfg or not
   unused-scripts         files and folders in scripts/ that nothing in the repo mentions
-  unused-swift           unused Swift declarations in macos/ (--swift, needs periphery)
 
 Reviewed findings that stay go in .config/deadcode.toml. Exits 1 when anything else is found.
 
-    python3 scripts/deadcode.py [--build] [--full] [--swift]
+    python3 scripts/deadcode.py [--build] [--full]
 
 --full takes a few minutes: it indexes the workspace with rust-analyzer (set RUST_ANALYZER, e.g.
 "rustup run 1.98.0 rust-analyzer"; older versions miss method calls).
---swift separately opts into building and scanning macos/ tests.
 """
 
 import argparse
@@ -36,7 +34,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 HACK = "rushdino-workspace-hack"
 FULL = False
-SWIFT = False
 DEP_SECTIONS = ("dependencies", "dev-dependencies", "build-dependencies")
 
 
@@ -158,30 +155,10 @@ def semantic_unused_exports():
     return found
 
 
-def unused_swift():
-    periphery = shutil.which("periphery")
-    if not SWIFT or not periphery:
-        return None
-    macos = ROOT / "macos"
-    subprocess.run(["swift", "build", "--build-tests", "--quiet"], cwd=macos, check=True)
-    out = subprocess.run(
-        [periphery, "scan", "--skip-build", "--index-store-path", ".build/debug/index/store", "--quiet",
-         "--retain-assign-only-properties", "--retain-codable-properties",
-         "--disable-redundant-public-analysis", "--format", "csv"],
-        cwd=macos, capture_output=True, text=True, check=True,
-    ).stdout
-    found = []
-    for row in list(csv.reader(out.splitlines()))[1:]:
-        kind, name, location = row[0], row[1], row[6]
-        file_path, line = location.rsplit(":", 2)[0], location.rsplit(":", 2)[1]
-        found.append("%s:%s %s %s" % (os.path.relpath(file_path, ROOT), line, kind, name))
-    return found
-
-
 def unused_exports():
     if FULL:
         return semantic_unused_exports()
-    sources = git_files("crates/*.rs", "macos/*.swift")
+    sources = git_files("crates/*.rs")
     texts = {path: (ROOT / path).read_text(errors="ignore") for path in sources}
     tokens = collections.Counter(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", "\n".join(texts.values())))
     item = re.compile(
@@ -272,13 +249,11 @@ CHECKS = {
     "unused-exports": unused_exports,
     "orphan-files": orphan_files,
     "unused-scripts": unused_scripts,
-    "unused-swift": unused_swift,
 }
 
 SKIPPED = {
     "unused-deps": "cargo-machete not installed: cargo install --locked cargo-machete",
     "orphan-files": "no dep-info in target/: build first or pass --build",
-    "unused-swift": "needs --swift and periphery (https://github.com/peripheryapp/periphery/releases/tag/3.8.0)",
 }
 
 
@@ -286,11 +261,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--build", action="store_true", help="run cargo check --workspace --all-targets first")
     parser.add_argument("--full", action="store_true", help="add the Rust semantic reference check")
-    parser.add_argument("--swift", action="store_true", help="build and scan macOS Swift tests with periphery")
     args = parser.parse_args()
-    global FULL, SWIFT
+    global FULL
     FULL = args.full
-    SWIFT = args.swift
 
     if args.build:
         subprocess.run(["cargo", "check", "--workspace", "--all-targets", "--quiet"], cwd=ROOT, check=True)
@@ -307,7 +280,7 @@ def main():
             continue
         fresh = []
         for finding in result:
-            key = "%s:%s" % (name, re.sub(r":\d+ ", " ", finding) if name in ("unused-exports", "unused-swift") else finding)
+            key = "%s:%s" % (name, re.sub(r":\d+ ", " ", finding) if name == "unused-exports" else finding)
             if key in ignored:
                 used_ignores.add(key)
             else:

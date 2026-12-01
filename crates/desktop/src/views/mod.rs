@@ -4,6 +4,7 @@ pub mod channels;
 pub mod connect;
 pub mod metrics;
 pub mod chat;
+pub mod links;
 pub mod settings;
 pub mod spaces;
 pub mod team;

@@ -15,7 +15,7 @@ implementation reference, so this file keeps only the shape and the rules.
 
 ```mermaid
 flowchart TD
-  Clients["Web app · Desktop (GPUI) · macOS app · rushdino CLI"] -->|"HTTP + SSE (dictation: WebSocket)"| Server["RushDino server (local or remote)"]
+  Clients["Desktop app (GPUI) · rushdino CLI"] -->|"HTTP + SSE (dictation: WebSocket)"| Server["RushDino server (local or remote)"]
   Server --> Runtime["Agent runtime"]
   Runtime --> Providers["Providers"]
   Providers --> Team["Main and its team"]
@@ -25,10 +25,8 @@ flowchart TD
 
 | Boundary | Owns |
 | --- | --- |
-| Web app (`web/`) | Primary operator surface; origin-scoped browser storage holds a session started by a one-time launch link. The web listener or dev gateway admits explicit session credentials as the operator; API signing and provider secrets stay server-side |
-| Desktop app (`crates/desktop/`) | Cross-platform GPUI desktop client; connects to a remote RushDino server over Tailscale (via saved server profiles and OS keychain credentials, or `RUSHDINO_URL`) or launches its own `rushdino start --foreground` server when installed locally. A server it launches lives only as long as the desktop process: it holds a lifeline the desktop keeps open and shuts down gracefully once that closes, however the desktop ended (quit, signal, kill or crash). Servers started any other way never watch a lifeline |
-| macOS app (`macos/`) | Optional SwiftUI native client; launches its own local server |
-| Server | HTTP/SSE/WebSocket adapters, provider resolution, the web host and background timers (idle compaction, Dreaming schedule, retention). A stop request (SIGTERM, SIGINT or a closed lifeline) takes the graceful shutdown path from the moment startup begins, before any port opens |
+| Desktop app (`crates/desktop/`) | The only operator surface, a cross-platform GPUI desktop client; connects to a remote RushDino server over Tailscale (via saved server profiles and OS keychain credentials, or `RUSHDINO_URL`) or launches its own `rushdino start --foreground` server when installed locally. A server it launches lives only as long as the desktop process: it holds a lifeline the desktop keeps open and shuts down gracefully once that closes, however the desktop ended (quit, signal, kill or crash). Servers started any other way never watch a lifeline |
+| Server | HTTP/SSE/WebSocket adapters, provider resolution and background timers (idle compaction, Dreaming schedule, retention). A stop request (SIGTERM, SIGINT or a closed lifeline) takes the graceful shutdown path from the moment startup begins, before any port opens |
 | Agent runtime | Turns, team messaging, conversation completion, queues, cancellation, tools, Background processes, Memory, Dreaming |
 | Providers | LLM transports, first-content/semantic-idle deadlines, model catalog/tiers and subscription quotas; Claude OAuth asks Auth for the pinned connection's current token before each request |
 | Auth | Provider subscription sign-in (OAuth) and token refresh |
@@ -55,7 +53,7 @@ status and timer when the trace/run identity is unambiguous; child evidence stay
 Model-context inspection reads a bounded, redacted
 request snapshot owned by its trace span, fetched only on demand; it does not
 reconstruct historical model input from the current conversation or workspace.
-Rules: [SQLite pool](features/operations.md#sqlite-pool), [Tracing](features/web-app.md#tracing).
+Rules: [SQLite pool](features/operations.md#sqlite-pool), [Tracing](features/desktop-app.md#tracing).
 
 ### Models
 
@@ -127,7 +125,7 @@ The conversation domain owns the web's display transcript: sent messages retain
 their identity across completion, separately from model context.
 The agent's display reader owns transaction-consistent transcript projection and
 durable invalidations. The server combines it with live-input revisions and
-signed cursors; web and macOS merge delta identities and pages without replacing the
+signed cursors; the desktop app merges delta identities and pages without replacing the
 live cursor. This feed is a
 display synchronization boundary, not a second event runtime or an execution
 replay log.
@@ -155,8 +153,7 @@ Windows: [Windows](features/operations.md#windows).
 
 ## Direction
 
-The web app and local server come first; the macOS app follows once the web is
-stable. The core is chat with a team and nothing else; Spaces extend
+The desktop app and local server come first. The core is chat with a team and nothing else; Spaces extend
 it without the core importing them. Chat must feel immediate, and
 background work must not slow it.
 
@@ -198,8 +195,8 @@ Not built; [tech-debt.md](tech-debt.md) lists each gap. A built item is decided 
 
 1. **An agent's shell starts from a scrubbed environment,** so shell and git startup files cannot change what a command does; then the fence stops reads of secrets outside the workspace. *Observed*: a deny-by-default profile with network denied and startup files pointed at `/dev/null`. RushDino keeps its allow-by-default fence for ordinary work and narrows it; it does not switch ordinary shells to deny-by-default. Owner: [Write fence](features/safety.md#write-fence).
 2. **The operator secret moves to the OS keychain on macOS,** so reading a file is no longer enough to sign as the operator. *Observed*: a non-extractable device key held in the keychain. Owner: [Operator authentication](features/safety.md#operator-authentication).
-3. **The chat message list renders only what is near the viewport.** *Observed*: a hand-built windowed list. Owner: [Workspace](features/web-app.md#workspace).
-4. **Failures carry a stable code that says whether retrying can help,** shared by the server, CLI and web, so a client retries or stops without reading prose. *Observed*: one error list used by every process. RushDino's refusal codes are the starting point; this extends them, it does not add a second scheme. Owner: [Domain functions](features/tools-and-commands.md#domain-functions).
+3. **The chat message list renders only what is near the viewport.** *Observed*: a hand-built windowed list. Owner: [Workspace](features/desktop-app.md#workspace).
+4. **Failures carry a stable code that says whether retrying can help,** shared by the server, CLI and desktop app, so a client retries or stops without reading prose. *Observed*: one error list used by every process. RushDino's refusal codes are the starting point; this extends them, it does not add a second scheme. Owner: [Domain functions](features/tools-and-commands.md#domain-functions).
 5. **The system prompt uses the longer Anthropic cache lifetime** if a benchmark shows fewer cache misses across idle gaps. *Described*. Owner: [Cross-turn prompt caching](features/context.md#cross-turn-prompt-caching).
 
 #### Open questions
@@ -211,7 +208,7 @@ Not built; [tech-debt.md](tech-debt.md) lists each gap. A built item is decided 
 #### Not adopted
 
 - **A shared multi-tenant hosted agent loop or public cloud API,** and with it starting a machine early to hide its boot time. RushDino stays single-operator and self-hosted (local or private Tailscale server); multi-tenant hosted runtimes are what it rejects.
-- **A client-side send journal for offline use.** The web client and the server share a machine or a tailnet; a send that fails is shown as failed.
+- **A client-side send journal for offline use.** The desktop app and the server share a machine or a private tailnet; a send that fails is shown as failed.
 - **Parsing shell commands to decide approval,** which would add a parser dependency, and **a per-action permission ladder** in place of the three security levels.
 - **Switching providers when one fails.** A failed call is not retried on another provider, and a pinned or custom profile fails rather than switching accounts. The only fallback is the documented order among the operator's own official accounts when resolving the default.
 - **Desktop-shell techniques** (code caches, staged bundles, helper apps, a bundled updater): they belong to an Electron client RushDino does not have.

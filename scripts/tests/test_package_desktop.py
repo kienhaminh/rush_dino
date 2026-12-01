@@ -226,9 +226,9 @@ class WorkflowSecurityAndStructureTests(unittest.TestCase):
             )
             self.assertEqual(set(jobs["publish-docker"]["needs"]), {"build", "verify"})
 
-            self.assertIn("desktop-gpui", ci["jobs"])
+            self.assertIn("desktop", ci["jobs"])
             self.assertEqual(
-                ci["jobs"]["desktop-gpui"]["defaults"]["run"]["working-directory"],
+                ci["jobs"]["desktop"]["defaults"]["run"]["working-directory"],
                 "crates/desktop",
             )
 

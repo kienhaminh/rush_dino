@@ -1,4 +1,4 @@
-//! Opening a Space's desktop page from the rail or the Spaces catalog; never the web app.
+//! Opening a Space's desktop page from the rail, the Spaces catalog or a message link.
 
 use gpui::Context;
 
@@ -6,6 +6,12 @@ use crate::models::space_pages::has_desktop_page;
 use crate::state::{AppState, NavSection};
 
 impl AppState {
+    /// Shows the Office page `id` in the Office Space.
+    pub fn open_office_page(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.open_space("office", cx);
+        self.office_open(id, cx);
+    }
+
     /// Shows `space_id`'s desktop page; a Space without one shows the Spaces catalog.
     pub fn open_space(&mut self, space_id: &str, cx: &mut Context<Self>) {
         self.navigate(NavSection::Spaces, cx);

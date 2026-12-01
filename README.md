@@ -4,11 +4,11 @@
   <img src="./assets/mascot/full-body.png" alt="Pocket Rex, the RushDino mascot" width="280" />
 </p>
 
-RushDino is a private, single-operator AI agent workspace. You run one `rushdino` server (SQLite state in `~/.rushdino` or `RUSHDINO_HOME`) and connect from one **RushDino Desktop** app (`crates/desktop/`) locally or remotely over Tailscale.
+RushDino is a private, single-operator AI agent workspace. You run one `rushdino` server (SQLite state in `~/.rushdino` or `RUSHDINO_HOME`) and connect from **RushDino Desktop** (`crates/desktop/`), locally or remotely over Tailscale.
 
 ## Self-host privately (VPS or Railway over Tailscale)
 
-- **Linux VPS:** Install the CLI, initialize private Tailscale Serve on HTTPS 443 (`web.enabled = false`, Funnel refused), and start the systemd user service:
+- **Linux VPS:** Install the CLI, publish the API privately on Tailscale HTTPS 443 (`tailscale-funnel-request` refused), and start the systemd user service:
 
   ```bash
   curl -fsSL https://raw.githubusercontent.com/kienhaminh/rush_dino/main/scripts/install.sh | bash
@@ -39,7 +39,7 @@ Download the standalone `rushdino-desktop-*` archive (+ `.sha256`) from GitHub R
 
 ## Local development (Backend + Desktop)
 
-Run backend (`crates/*`, `spaces/`) and GPUI Desktop (`crates/desktop/`) together with dual `cargo-watch` hot-reload:
+Run backend (`crates/*`, `spaces/`) and GPUI Desktop (`crates/desktop/`, toolchain `1.100.1`) together with dual `cargo-watch` hot-reload:
 
 ```bash
 ./scripts/dev-server-desktop.sh                # backend + desktop hot-reload
@@ -48,7 +48,7 @@ Run backend (`crates/*`, `spaces/`) and GPUI Desktop (`crates/desktop/`) togethe
 RUSHDINO_DEV_SERVER_LOGS=1 ./scripts/dev-server-desktop.sh
 ```
 
-Legacy web/Swift workflows and Windows setup are documented in [docs/engineering/development.md](docs/engineering/development.md) and [docs/windows.md](docs/windows.md).
+See [docs/engineering/development.md](docs/engineering/development.md) and [docs/windows.md](docs/windows.md) for local bundles, watcher details, and Windows setup.
 
 ## Providers, CLI & updates
 

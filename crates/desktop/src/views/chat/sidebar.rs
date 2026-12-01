@@ -28,7 +28,7 @@ fn conversation_source_label(source: &str) -> String {
     display_space_name(&source.replace(['_', '-'], " "))
 }
 
-/// Left `268px` Bots & Conversations sidebar matching `HomeBotsSidebar.tsx`:
+/// Left `268px` Bots & Conversations sidebar:
 /// top-right Search + New Bot buttons, hero blue Dino avatar, and flat scrollable peer bots list.
 pub fn render_sidebar(
     view: &ChatView,

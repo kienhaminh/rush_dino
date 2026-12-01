@@ -2213,8 +2213,8 @@ fn setup_space_build(state: &mut AppState) {
     })).unwrap());
     let git: BuildGitStatus = serde_json::from_value(json!({
         "changes": { "state": "ready", "totalFiles": 2, "files": [
-            { "path": "web/src/features/chat/ChatComposer.tsx", "added": 12, "deleted": 3 },
-            { "path": "web/src/features/chat/ChatComposer.test.tsx", "added": 38, "deleted": 0 }
+            { "path": "crates/desktop/src/views/chat/composer.rs", "added": 12, "deleted": 3 },
+            { "path": "crates/desktop/tests/composer_tests.rs", "added": 38, "deleted": 0 }
         ] },
         "pullRequest": { "state": "found", "pr": { "number": 491, "title": "fix(chat): composer upload send and IME double send", "url": "https://github.com/example/rushdino/pull/491",
             "state": "open", "isDraft": false, "mergeable": "mergeable", "headBranch": "build/fix-composer-upload-s1", "baseBranch": "dev",
@@ -2231,7 +2231,7 @@ fn setup_space_build(state: &mut AppState) {
     page.git = Load::Ready(git);
     page.disk = Some(412 * 1024 * 1024);
     page.tree = Load::Ready(serde_json::from_value(json!({ "files": [
-        "README.md", "AGENTS.md", "docs/features/spaces.md", "web/src/features/chat/ChatComposer.tsx", "web/src/features/chat/ChatComposer.test.tsx", "crates/desktop/src/main.rs", "Cargo.toml"
+        "README.md", "AGENTS.md", "docs/features/spaces.md", "crates/desktop/src/views/chat/composer.rs", "crates/desktop/tests/composer_tests.rs", "crates/desktop/src/main.rs", "Cargo.toml"
     ] })).unwrap());
     page.processes = Load::Ready(serde_json::from_value(json!([
         { "id": "bp1", "name": "web tests", "command": "bun run --cwd web test", "state": "running", "startedAt": "2026-11-30T10:02:00Z" },

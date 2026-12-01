@@ -39,15 +39,14 @@ Describe only high-level flows, rules, and contracts—no detailed implementatio
 
 ## Runtime and product
 
-- Touch `macos/` or run its checks only when the task names it or a shared design-token change requires it (`DESIGN.md`).
-- In `web/`, wrap long page content and independently scrolling panels in the shared shadcn `ScrollArea`, constrain flex/grid height with `min-height: 0` (one vertical scroll owner per region; preserve chat's MessageScroller anchoring), keep dialog/sheet close controls and footers outside the scroll body, and verify wheel/keyboard scrolling and no horizontal overflow on desktop and mobile. Show readable labels and summaries in user flows; reserve raw JSON and internal IDs for tracing/logs.
+- In `crates/desktop/`, give each region one vertical scroll owner, keep dialog close controls and footers outside the scroll body, and verify wheel/keyboard scrolling and no horizontal overflow at narrow window widths. Show readable labels and summaries in user flows; reserve raw JSON and internal IDs for tracing/logs.
 - Local development defaults to `~/.rushdino`; respect explicit `RUSHDINO_HOME` and use disposable `RUSHDINO_HOME=<tmpdir>` for tests and sanity runs. Store secrets in `credentials.toml`, never `config.toml`, and keep secrets out of logs, traces, errors, and artifacts.
-- The web and native apps answer agent questions in chat; the CLI handles bootstrap, service control, and hard repair.
-- Follow `DESIGN.md` for colour, type, components, voice, and shared-token synchronization. If you are Claude Code, update [RushDino Mock](https://claude.ai/artifact/F5Nvbv3AnkCTgNvWC4iAB5) and [Design System](https://claude.ai/artifact/Sy3N6Ah5z8psCYRYcECtdC) on Claude Design in the same task (or report the gap if inaccessible).
+- The desktop app answers agent questions in chat; the CLI handles bootstrap, service control, and hard repair.
+- Follow `DESIGN.md` for colour, type, components, voice, and tokens. If you are Claude Code, update [RushDino Mock](https://claude.ai/artifact/F5Nvbv3AnkCTgNvWC4iAB5) and [Design System](https://claude.ai/artifact/Sy3N6Ah5z8psCYRYcECtdC) on Claude Design in the same task (or report the gap if inaccessible).
 
 ## Verification
 
-- During live dev with `cargo-watch` (`./scripts/dev-server-desktop.sh` or `./scripts/build-and-run.sh`), edit code directly so the watcher reloads immediately; skip `cargo clippy` and `cargo test` on each incremental tweak.
+- During live dev with `cargo-watch` (`./scripts/dev-server-desktop.sh` or `./scripts/dev-watch.sh`), edit code directly so the watcher reloads immediately; skip `cargo clippy` and `cargo test` on each incremental tweak.
 - After non-watched runtime/config changes, rebuild and restart only affected local services and confirm health. Documentation-only, test-only, and read-only changes need no restart.
 - Before committing or pushing Rust changes (`crates/`, manifests, features, build inputs), pass:
 
@@ -57,7 +56,7 @@ Describe only high-level flows, rules, and contracts—no detailed implementatio
   ```
 
   plus affected crate/module tests (`cargo test -p <crate> --lib`, `cargo test -p <crate> --test it <module>`), and for standalone `crates/desktop/` run `cd crates/desktop && cargo clippy --all-targets -- -D warnings && cargo test`. Run full `cargo test --workspace` only on request or before a release.
-- For web/landing/native/tooling-only changes, run that area's checks (`bun install --frozen-lockfile` + Bun scripts for TS; `bun scripts/landing-shots.mjs` for landing; `./scripts/build-and-run.sh --macos smoke` and `cd macos && swift test` for macOS; doc text/link checks for docs). Format only task-changed files (`rustfmt --edition <edition> --config skip_children=true <files>`), never workspace-wide without an explicit task.
+- For landing/tooling-only changes, run that area's checks (`bun install --frozen-lockfile` + Bun scripts for `landing/`; `bun scripts/landing-shots.mjs` for landing screenshots; doc text/link checks for docs). Format only task-changed files (`rustfmt --edition <edition> --config skip_children=true <files>`), never workspace-wide without an explicit task.
 
 ## Git
 

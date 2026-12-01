@@ -4,8 +4,8 @@
 #   scripts/dev-server-desktop.sh [--reset] [--desktop-only] [--once] [cargo-run-args...]
 #
 # Runs independent `cargo-watch` loops (root `target/` for backend crates + `spaces/`,
-# and `crates/desktop/target/` for the GPUI UI + `web/public/providers/`) with fixed
-# API/Web ports + HMAC secret and persistent UI state across reloads.
+# and `crates/desktop/target/` for the GPUI UI and its assets) with fixed
+# API port + HMAC secret and persistent UI state across reloads.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -106,13 +106,12 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 if [[ -z "${RUSHDINO_URL:-}" ]]; then
-  read -r API_PORT WEB_PORT < <(
+  read -r API_PORT < <(
     python3 -c '
 import socket
-s1 = socket.socket(); s1.bind(("127.0.0.1", 0))
-s2 = socket.socket(); s2.bind(("127.0.0.1", 0))
-print(s1.getsockname()[1], s2.getsockname()[1])
-s1.close(); s2.close()
+s = socket.socket(); s.bind(("127.0.0.1", 0))
+print(s.getsockname()[1])
+s.close()
 '
   )
 
@@ -123,7 +122,6 @@ s1.close(); s2.close()
   fi
 
   export RUSHDINO_URL="http://127.0.0.1:${API_PORT}"
-  export RUSHDINO_WEB_URL="http://127.0.0.1:${WEB_PORT}"
   export RUSH_DINO_API_SECRET="$SECRET"
 
   SERVER_BIN="${RUSHDINO_SERVER_BIN:-$ROOT/target/debug/rushdino}"
@@ -135,7 +133,7 @@ s1.close(); s2.close()
       (cd "$ROOT" && cargo build -p rushdino-cli --bin rushdino)
     fi
     if [[ "$PAIR_MODE" == "1" ]]; then
-      RUSHDINO_HOME="$PAIR_HOME" "$SERVER_BIN" init --no-web >/dev/null
+      RUSHDINO_HOME="$PAIR_HOME" "$SERVER_BIN" init >/dev/null
     fi
     echo "[dev-server-desktop] Starting server on ${RUSHDINO_URL}…"
     (
@@ -145,8 +143,6 @@ s1.close(); s2.close()
       fi
       RUSHDINO_HOST=127.0.0.1 \
       RUSHDINO_PORT="$API_PORT" \
-      RUSHDINO_WEB__HOST=127.0.0.1 \
-      RUSHDINO_WEB__PORT="$WEB_PORT" \
       RUSH_DINO_API_SECRET="$SECRET" \
       RUST_LOG="${RUST_LOG:-info}" \
         exec "$SERVER_BIN" start --foreground
@@ -156,7 +152,7 @@ s1.close(); s2.close()
     echo "[dev-server-desktop] Ensuring rushdino-cli is built…"
     (cd "$ROOT" && cargo build -p rushdino-cli --bin rushdino)
     if [[ "$PAIR_MODE" == "1" ]]; then
-      RUSHDINO_HOME="$PAIR_HOME" "$ROOT/target/debug/rushdino" init --no-web >/dev/null
+      RUSHDINO_HOME="$PAIR_HOME" "$ROOT/target/debug/rushdino" init >/dev/null
     fi
     echo "[dev-server-desktop] Starting watched server on ${RUSHDINO_URL}…"
     SERVER_CMD="cargo build -p rushdino-cli --bin rushdino && cd \"$HOME\" && exec \"$ROOT/target/debug/rushdino\" start --foreground"
@@ -167,8 +163,6 @@ s1.close(); s2.close()
       fi
       RUSHDINO_HOST=127.0.0.1 \
       RUSHDINO_PORT="$API_PORT" \
-      RUSHDINO_WEB__HOST=127.0.0.1 \
-      RUSHDINO_WEB__PORT="$WEB_PORT" \
       RUSH_DINO_API_SECRET="$SECRET" \
       RUST_LOG="${RUST_LOG:-info}" \
         exec cargo watch \
@@ -222,13 +216,12 @@ fi
 
 if [[ "$PAIR_MODE" == "1" ]]; then
   PAIR_TARGET_URL="$RUSHDINO_URL"
-  unset RUSHDINO_URL RUSHDINO_WEB_URL RUSH_DINO_API_SECRET
+  unset RUSHDINO_URL RUSH_DINO_API_SECRET
   echo "[dev-server-desktop] Pair mode: enter $PAIR_TARGET_URL in RushDino Desktop"
   echo "[dev-server-desktop] Approve:   RUSHDINO_HOME=\"$PAIR_HOME\" \"$ROOT/target/debug/rushdino\" pair approve <CODE>"
   echo "[dev-server-desktop] Servers:   $RUSHDINO_DESKTOP_SERVERS_PATH"
 else
   echo "[dev-server-desktop] API:       $RUSHDINO_URL"
-  echo "[dev-server-desktop] Web:       ${RUSHDINO_WEB_URL:-$RUSHDINO_URL}"
 fi
 echo "[dev-server-desktop] Server log:$SERVER_LOG"
 echo "[dev-server-desktop] Dev state: $RUSHDINO_DESKTOP_DEV_STATE"
@@ -249,7 +242,7 @@ if [[ "$RUN_ONCE" == "1" ]]; then
   exit 0
 fi
 
-echo "[dev-server-desktop] Desktop watch: crates/desktop/{src,assets,Cargo.toml}, web/public/providers"
+echo "[dev-server-desktop] Desktop watch: crates/desktop/{src,assets,Cargo.toml}"
 RUN_CMD="run"
 if [[ "${#EXTRA_ARGS[@]}" -gt 0 ]]; then
   RUN_CMD="run ${EXTRA_ARGS[*]}"
@@ -261,6 +254,5 @@ cargo watch \
   --why \
   -w src \
   -w assets \
-  -w ../../web/public/providers \
   -w Cargo.toml \
   -x "$RUN_CMD"

@@ -1,4 +1,4 @@
-//! The desktop Build Space page (docs/features/web-app.md, Desktop app Spaces; docs/features/
+//! The desktop Build Space page (docs/features/desktop-app.md, Desktop app Spaces; docs/features/
 //! spaces.md, The thread and Workspace tabs): sessions sidebar, the open session's thread or the
 //! new session screen, and the session panel.
 
@@ -189,7 +189,7 @@ impl BuildSpaceView {
         }
         let gated = !space_gate("build", &state.spaces, state.space_pages.spaces_loaded).open();
         self.ticks = self.ticks.wrapping_add(1);
-        // The Spaces list can change from the web app or the CLI while this page is open.
+        // The Spaces list can change from the CLI or a bot while this page is open.
         if self.ticks.is_multiple_of(GIT_EVERY) {
             app_state.update(cx, |s, cx| s.refresh_spaces(cx));
         }

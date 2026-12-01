@@ -111,7 +111,6 @@ pub struct AppState {
     pub server_status: ServerStatus,
     pub health: Option<HealthResponse>,
     pub api: Option<Arc<ApiClient>>,
-    pub web_base_url: Option<String>,
 
     pub conversations: Vec<ConversationSummary>,
     pub active_conversation_id: String,
@@ -230,7 +229,6 @@ impl AppState {
             server_status: ServerStatus::Starting,
             health: None,
             api: None,
-            web_base_url: None,
             conversations: Vec::new(),
             active_conversation_id: ConversationSelection::DESKTOP_DEFAULT_ID.to_owned(),
             active_bot_id: Some("main".to_owned()),
@@ -295,13 +293,12 @@ impl AppState {
         enum BootTarget {
             Remote {
                 base_url: String,
-                web_base_url: Option<String>,
                 secret_hex: String,
             },
             Local,
         }
 
-        let target = if let Some((base_url, web_base_url, secret_hex)) = BackendProcess::env_override() {
+        let target = if let Some((base_url, secret_hex)) = BackendProcess::env_override() {
             let is_local = is_loopback_url(&base_url);
             self.active_server = Some(ActiveServerInfo {
                 profile_id: None,
@@ -320,7 +317,6 @@ impl AppState {
             });
             BootTarget::Remote {
                 base_url,
-                web_base_url,
                 secret_hex,
             }
         } else if let Some(profile) = self.saved_servers.active_profile().cloned() {
@@ -344,7 +340,6 @@ impl AppState {
                     match self.secret_store.load_secret(&profile.id) {
                         Ok(Some(secret_hex)) if !secret_hex.trim().is_empty() => BootTarget::Remote {
                             base_url: api_url,
-                            web_base_url: None,
                             secret_hex,
                         },
                         Ok(_) => {
@@ -366,7 +361,6 @@ impl AppState {
         } else {
             self.active_server = None;
             self.api = None;
-            self.web_base_url = None;
             self.health = None;
             self.server_status = ServerStatus::Unconfigured;
             self.last_error = None;
@@ -383,28 +377,25 @@ impl AppState {
                 let (process, health) = match target {
                     BootTarget::Remote {
                         base_url,
-                        web_base_url,
                         secret_hex,
-                    } => BackendProcess::connect_remote(&base_url, web_base_url, &secret_hex).await?,
+                    } => BackendProcess::connect_remote(&base_url, &secret_hex).await?,
                     BootTarget::Local => BackendProcess::start().await?,
                 };
                 let api = Arc::new(ApiClient::new(
                     process.base_url.clone(),
                     &process.secret_hex,
                 ));
-                let web_base_url = process.web_base_url.clone();
                 if let Ok(mut guard) = backend_slot.lock() {
                     if let Some(mut old) = guard.take() {
                         old.stop();
                     }
                     *guard = Some(process);
                 }
-                Ok::<_, anyhow::Error>((api, web_base_url, health))
+                Ok::<_, anyhow::Error>((api, health))
             },
             |state, result, cx| match result {
-                Ok((api, web_base_url, health)) => {
+                Ok((api, health)) => {
                     state.api = Some(api);
-                    state.web_base_url = web_base_url;
                     state.health = Some(health.clone());
                     state.server_status = ServerStatus::Ready(health);
                     state.last_error = None;
@@ -513,7 +504,6 @@ impl AppState {
             child.stop();
         }
         self.api = None;
-        self.web_base_url = None;
         self.health = None;
         self.conversations.clear();
         self.active_conversation_id = ConversationSelection::DESKTOP_DEFAULT_ID.to_owned();

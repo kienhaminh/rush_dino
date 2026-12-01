@@ -323,7 +323,7 @@ fn dino_message(
                 .pl(px(28.0))
                 .text_size(TYPE_BODY)
                 .text_color(rush.text)
-                .child(TextView::markdown(SharedString::from(format!("{prefix}-md-{}", m.id)), m.content.clone())),
+                .child(TextView::markdown(SharedString::from(format!("{prefix}-md-{}", m.id)), m.content.clone()).on_link_click(|href, _, _, cx| crate::views::links::open_message_link(href, cx))),
         )
         .into_any_element()
 }
@@ -349,7 +349,7 @@ fn result_card(
             div()
                 .text_size(TYPE_BODY)
                 .text_color(rush.text)
-                .child(TextView::markdown(SharedString::from(format!("{prefix}-result-{}", m.id)), m.content.clone())),
+                .child(TextView::markdown(SharedString::from(format!("{prefix}-result-{}", m.id)), m.content.clone()).on_link_click(|href, _, _, cx| crate::views::links::open_message_link(href, cx))),
         )
         .when(!facts.is_empty(), |this| {
             this.child(h_flex().flex_wrap().gap_1p5().children(facts.iter().map(|(label, tone)| {

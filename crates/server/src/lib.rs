@@ -49,7 +49,6 @@ mod trace_retention;
 mod update_maintenance;
 mod usage_pricing;
 mod vercel_catalog;
-pub mod web_host;
 
 use std::sync::Arc;
 
@@ -191,7 +190,7 @@ async fn build_app_with_endpoint(
 }
 
 /// Runs the server on the default home. `api_secret` is the operator secret a launching app hands
-/// over (the macOS app's per-launch secret); without it the credentials file's secret is used.
+/// over (the desktop app's per-launch secret); without it the credentials file's secret is used.
 /// `spaces` is the binary's list of Spaces; every binary that opens one home lists the same.
 pub async fn run_server(
     api_secret: Option<String>,
@@ -260,39 +259,11 @@ async fn run_server_with_state(
         listener.local_addr()?
     );
 
-    let web = if config.web.enabled {
-        let web_app = web_host::router(app.clone(), &config.web, state.browser_sessions.clone())?;
-        let web_addr = format!("{}:{}", config.web.host, config.web.port);
-        let web_listener = TcpListener::bind(&web_addr).await?;
-        if config.web.assets_dir.is_none() && !web_host::has_embedded_assets() {
-            tracing::warn!(
-                "web.enabled is set but this build embeds no frontend; set web.assets_dir"
-            );
-        }
-        tracing::info!("browser workspace listening on http://{web_addr}");
-        Some((web_listener, web_app))
-    } else {
-        None
-    };
-
     state.start_background_workers().await?;
     let idle_compaction = tokio::spawn(crate::idle_compaction::run(state.runtime.clone()));
-    let api = axum::serve(listener, app).with_graceful_shutdown(shutdown.clone().requested());
-    let serving = async {
-        match web {
-            Some((web_listener, web_app)) => {
-                let web = axum::serve(web_listener, web_app)
-                    .with_graceful_shutdown(shutdown.clone().requested())
-                    .into_future();
-                let (api, web) = tokio::join!(api.into_future(), web);
-                if let Err(error) = web {
-                    tracing::warn!(%error, "web listener ended");
-                }
-                api
-            }
-            None => api.await,
-        }
-    };
+    let serving = axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown.clone().requested())
+        .into_future();
     let served = tokio::select! {
         result = serving => result,
         _ = async { shutdown.clone().requested().await; tokio::time::sleep(std::time::Duration::from_secs(2)).await; } => Ok(()),

@@ -1,5 +1,5 @@
 //! What the desktop Space pages hold while the app runs: which Space page is open and each
-//! page's loaded data (docs/features/web-app.md, Desktop app Spaces). The views load it; the
+//! page's loaded data (docs/features/desktop-app.md, Desktop app Spaces). The views load it; the
 //! screenshot harness seeds it.
 
 use super::space_build::{
@@ -114,7 +114,7 @@ impl<T> Load<T> {
 }
 
 /// Counts the sends the server accepted, so a page's composer empties only then: a failed send
-/// keeps its text (docs/features/web-app.md).
+/// keeps its text (docs/features/desktop-app.md).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SentCount(u64);
 

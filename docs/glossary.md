@@ -45,7 +45,7 @@ In the `design` Space, one self-contained SVG or HTML file drawn on the canvas, 
 _Avoid_: Artboard, screen
 
 **Workspace tab**:
-In the `build` Space, one view in the session panel beside a session's feed: Overview, Changes, Files or Processes (always there, in that order), or an Office page opened from the feed. Kept per browser; closing a page tab stops nothing. See [Workspace tabs](features/spaces.md#workspace-tabs).
+In the `build` Space, one view in the session panel beside a session's feed: Overview, Changes, Files or Processes (always there, in that order), or an Office page opened from the feed (not on the desktop yet). Kept by the app while it runs; closing a page tab stops nothing. See [Workspace tabs](features/spaces.md#workspace-tabs).
 _Avoid_: Pane
 
 **Song** (planned):
@@ -144,19 +144,11 @@ A long-running shell command (a dev server, a watcher, a long test run) the serv
 **Detached shell owner**:
 A separate runtime worker that preserves an agent shell and its pending calls while the server is replaced. Its durable result reconnects the suspended tool call; cancellation and active execution time limits still apply.
 
-**Launch token**:
-A one-time secret, valid for two minutes, that `rushdino open` gets from the signed API and puts in the web app link (`?launch=`); opening the link spends it and starts a Browser session.
-_Avoid_: login link, magic link
-
-**Browser session**:
-The signed, expiring credential the web listener (or the loopback dev gateway) issues when a Launch token is spent. The browser keeps it in origin-scoped storage and explicitly attaches it to API requests or the dictation WebSocket; cookies grant no authority. Never accepted on the API listener.
-
 **Pairing code**:
 A short-lived, non-secret verification code shown inside the desktop app during a challenge-bound pairing request and approved on the server (`rushdino pair approve`) so the desktop app receives its operator credential directly over Tailscale HTTPS into the OS keychain without exposing any secret to logs, terminals, or browsers.
 
 **Server profile**:
 A saved desktop connection target — either a remote RushDino server reached over Tailscale or a local managed server — keeping its endpoint in desktop config and its API secret in the OS keychain.
-
 **Run**:
 One tracked/traced execution: an agent request or delegation. This is the meaning used by runtime runs, and `/api/runs`.
 
@@ -216,7 +208,7 @@ A proposed/applied skill, prompt, Memory, Guidance or preference change with evi
 Summarizing older model context while retaining the full stored chat transcript and the latest exchange. Idle sessions throughout the system use Settings → General's enabled state, inactivity period and context threshold (default: enabled, 45 minutes, no minimum context occupancy); active or waiting work postpones it. See [Context](features/context.md).
 
 **Developer mode**:
-A per-browser web app setting, off by default, that shows the diagnostic tools: message traces, the context breakdown and sent request, the Activity Monitor, detailed Metrics tabs, the log level and the runtime home. It changes only what is shown, never what is recorded. See [Web app](features/web-app.md#developer-mode).
+A desktop app setting, off by default, that shows the diagnostic tools: message traces, the context breakdown and sent request, the Activity Monitor, detailed Metrics tabs and the read-only configuration. It changes only what is shown, never what is recorded. See [Desktop app](features/desktop-app.md#developer-mode).
 _Avoid_: Debug mode, advanced mode
 
 ### Operations and delivery

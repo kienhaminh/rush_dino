@@ -2,7 +2,7 @@
 title: "Domain docs"
 ---
 
-RushDino uses one domain vocabulary across Rust, the web and macOS apps, and the landing site.
+RushDino uses one domain vocabulary across Rust, the desktop app, and the landing site.
 
 ## Before domain or architecture work, read these
 

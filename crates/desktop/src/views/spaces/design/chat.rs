@@ -72,11 +72,7 @@ impl DesignSpaceView {
                         .bg(rush.item)
                         .text_size(TYPE_SECONDARY)
                         .text_color(rush.text)
-                        .child(TextView::markdown(SharedString::from(format!("design-md-{}", m.id)), content).on_link_click(|href, _, _, _| {
-                            if href.starts_with("http://") || href.starts_with("https://") {
-                                let _ = open::that(href.as_ref());
-                            }
-                        }))
+                        .child(TextView::markdown(SharedString::from(format!("design-md-{}", m.id)), content).on_link_click(|href, _, _, cx| crate::views::links::open_message_link(href, cx)))
                         .into_any_element(),
                 );
             }

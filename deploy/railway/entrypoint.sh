@@ -12,7 +12,7 @@ export RUSHDINO_SERVER_NAME="${RUSHDINO_SERVER_NAME:-${TS_HOSTNAME}}"
 mkdir -p "${RUSHDINO_HOME}"
 
 # Idempotent home & api_secret bootstrap (never prints credentials).
-/usr/local/bin/rushdino init --no-web >/dev/null
+/usr/local/bin/rushdino init >/dev/null
 
 TAILSCALED_PID=""
 cleanup() {

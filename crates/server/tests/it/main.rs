@@ -102,7 +102,6 @@ mod turn_acknowledgements;
 mod typesafe_connection;
 mod usage_cache_metrics;
 mod vercel;
-mod web_host;
 mod web_search_failures;
 mod worktree_scripts;
 

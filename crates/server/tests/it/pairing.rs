@@ -3,7 +3,6 @@
 //! Failure modes this guards:
 //! - a Tailscale Funnel request (`tailscale-funnel-request`) reaches `/healthz`, `/api/pair/*`, or signed API routes;
 //! - an unauthenticated caller lists, approves, or denies pairing requests;
-//! - a browser session reaches `/api/pair/*`;
 //! - a peer on the same tailnet completes someone else's pairing without `request_secret`;
 //! - a completed or denied pairing request can be replayed;
 //! - `/api/pair/start` ignores its strict per-IP rate limit.
@@ -98,9 +97,9 @@ async fn funnel_requests_are_refused_on_all_api_routes() {
 }
 
 #[tokio::test]
-async fn pairing_requires_operator_auth_to_manage_and_rejects_browser_sessions() {
+async fn pairing_requires_operator_auth_to_manage() {
     let home = tempfile::tempdir().unwrap();
-    let (server, state, secret) = serve_home(home.path()).await;
+    let (server, _state, _secret) = serve_home(home.path()).await;
     let client = reqwest::Client::new();
 
     for (method, path, body) in [
@@ -126,77 +125,6 @@ async fn pairing_requires_operator_auth_to_manage_and_rejects_browser_sessions()
             "unauthenticated {method} {path}"
         );
     }
-
-    // Browser sessions must never initiate or approve pairing.
-    let mut config = AppConfig::load_from_path(&home.path().join("config.toml")).unwrap();
-    config.web.enabled = true;
-    config.web.port = 3000;
-    let (api_app, web_state) = rushdino_server::build_app_with_state(
-        Arc::new(config.clone()),
-        Arc::new(
-            CredentialsConfig::load_from_path(&home.path().join("credentials.toml")).unwrap(),
-        ),
-        home.path().join("config.toml"),
-        home.path().join("credentials.toml"),
-        state.pool(),
-    )
-    .await
-    .expect("build web-capable app");
-    let web_app = rushdino_server::web_host::router(
-        api_app,
-        &config.web,
-        web_state.browser_sessions.clone(),
-    )
-    .expect("web router");
-    let web_server = OwnedServer::start(web_app).await;
-    let api = Signed::new(server.base.clone(), &secret);
-    let _ = api;
-
-    let launch_token = web_state.browser_sessions.issue_launch_token();
-    let no_redirect = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .unwrap();
-    let launch_resp = no_redirect
-        .get(format!("{}/?launch={launch_token}", web_server.base))
-        .header("host", "localhost:3000")
-        .send()
-        .await
-        .expect("redeem launch token");
-    let location = launch_resp
-        .headers()
-        .get("location")
-        .unwrap()
-        .to_str()
-        .unwrap();
-    let session = location
-        .split("#rushdino-session=")
-        .nth(1)
-        .expect("session fragment")
-        .to_owned();
-
-    let browser_start = client
-        .post(format!("{}/api/pair/start", web_server.base))
-        .header("host", "localhost:3000")
-        .header("origin", "http://localhost:3000")
-        .header("x-rushdino-session", &session)
-        .json(&json!({
-            "deviceName": "Browser",
-            "challengeHash": sha256_hex("desktop-secret-material-at-least-32-bytes")
-        }))
-        .send()
-        .await
-        .expect("browser pair start");
-    assert_eq!(browser_start.status(), StatusCode::FORBIDDEN);
-
-    let browser_list = client
-        .get(format!("{}/api/pair/requests", web_server.base))
-        .header("host", "localhost:3000")
-        .header("x-rushdino-session", &session)
-        .send()
-        .await
-        .expect("browser pair list");
-    assert_eq!(browser_list.status(), StatusCode::FORBIDDEN);
 }
 
 #[tokio::test]

@@ -19,7 +19,7 @@ use rushdino_common::AppConfig;
 use crate::provider_profiles::{MODEL_SOURCE_HEADER, REMOTE_VERIFIED_HEADER};
 use crate::state::AppState;
 
-/// Restricts CORS to `security.allowed_origins`, falling back to localhost-only when empty.
+/// Restricts CORS to `security.allowed_origins`; an empty or unparseable list allows no other origin.
 pub fn cors_layer(config: &AppConfig) -> CorsLayer {
     let cors = CorsLayer::new()
         .allow_methods(tower_http::cors::Any)
@@ -27,8 +27,7 @@ pub fn cors_layer(config: &AppConfig) -> CorsLayer {
         .expose_headers([MODEL_SOURCE_HEADER, REMOTE_VERIFIED_HEADER]);
     let origins = &config.security.allowed_origins;
     if origins.is_empty() {
-        let localhost: HeaderValue = "http://localhost:3000".parse().expect("valid origin");
-        return cors.allow_origin(localhost);
+        return cors;
     }
 
     let parsed: Vec<HeaderValue> = origins
@@ -39,11 +38,10 @@ pub fn cors_layer(config: &AppConfig) -> CorsLayer {
     if parsed.is_empty() {
         tracing::error!(
             "cors: allowed_origins is non-empty but all entries failed to parse as valid \
-             HTTP origin headers — falling back to localhost-only policy. \
+             HTTP origin headers — no other origin is allowed. \
              Fix the values in security.allowed_origins."
         );
-        let localhost: HeaderValue = "http://localhost:3000".parse().expect("valid origin");
-        return cors.allow_origin(localhost);
+        return cors;
     }
 
     cors.allow_origin(parsed)
@@ -163,3 +161,7 @@ fn extract_ip(request: &Request, trusted_proxies: &[IpNet]) -> IpAddr {
 
     peer_ip
 }
+
+#[cfg(test)]
+#[path = "middleware_tests.rs"]
+mod tests;

@@ -1,4 +1,4 @@
-//! Publishes the browser workspace to the tailnet with `tailscale serve`.
+//! Publishes the private API listener to the tailnet with `tailscale serve`.
 
 use std::process::Command;
 
@@ -39,7 +39,7 @@ pub fn parse_dns_name(status_json: &[u8]) -> Result<String> {
         })
 }
 
-/// The `tailscale serve` arguments that proxy tailnet HTTPS to the web listener.
+/// The `tailscale serve` arguments that proxy tailnet HTTPS to the API listener.
 pub fn serve_args(port: u16) -> Vec<String> {
     vec![
         "serve".to_owned(),
