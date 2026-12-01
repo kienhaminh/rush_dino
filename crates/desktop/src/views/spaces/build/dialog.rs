@@ -7,9 +7,10 @@ use gpui::{
     div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Disableable as _,
-    ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, input::{Input, InputEvent, InputState},
-    scroll::ScrollableElement as _, v_flex,
+    ActiveTheme as _, Disableable as _, Icon, IconName, h_flex,
+    input::{Input, InputEvent, InputState},
+    scroll::ScrollableElement as _,
+    v_flex,
 };
 use gpui_kit_assets::IconName as KitIcon;
 
@@ -334,7 +335,6 @@ impl BuildSpaceView {
                 )
                 .child(
                     (if selected { secondary_button(SharedString::from(format!("build-folder-pick-{}", e.path))) } else { ghost_button(SharedString::from(format!("build-folder-pick-{}", e.path))) })
-                        .xsmall()
                         .label(if selected { "Selected" } else { "Select" })
                         .disabled(!e.selectable)
                         .on_click(cx.listener(move |this, _, window, cx| this.choose_folder(pick.clone(), window, cx))),

@@ -27,8 +27,8 @@ use crate::models::{BundledSpaceSpec, SpaceView};
 use crate::state::AppState;
 use crate::theme::{
     ActiveRushTheme, RADIUS_LG, RADIUS_MD, RushTheme, TYPE_BODY, TYPE_HEADLINE, TYPE_MICRO,
-    TYPE_SECONDARY, TYPE_TITLE, destructive_button, field_area, field_control, ghost_button,
-    icon_button, primary_button, secondary_button, section_label,
+    TYPE_SECONDARY, TYPE_TITLE, destructive_button, field_area, field_control, field_control_sm,
+    ghost_button, icon_button, primary_button, secondary_button, section_label,
 };
 use helpers::{
     available_space_catalog, display_space_name, format_query_result, format_space_bots_summary,
@@ -578,7 +578,7 @@ impl SpacesView {
                     .w_full()
                     .gap_2()
                     .items_center()
-                    .child(div().flex_1().min_w_0().child(field_control(Input::new(&self.install_source_input))))
+                    .child(div().flex_1().min_w_0().child(field_control_sm(Input::new(&self.install_source_input))))
                     .child(
                         primary_button("spaces-install-submit")
                             .label(if installing { "Installing…" } else { "Install" })
@@ -836,7 +836,7 @@ impl SpacesView {
                             .flex_1()
                             .min_w_0()
                             .font(mono_font(FontWeight::NORMAL))
-                            .child(field_control(Input::new(&self.query_name_input))),
+                            .child(field_control_sm(Input::new(&self.query_name_input))),
                     )
                     .child(
                         run_query_button

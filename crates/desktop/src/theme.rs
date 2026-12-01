@@ -5,10 +5,13 @@ use gpui::{
 };
 use gpui_base::{Easing, Spring};
 use gpui_component::{
-    MotionTokens, Sizable, Theme as ComponentTheme, ThemeColor, ThemeMode,
+    Colorize as _, MotionTokens, Sizable, Theme as ComponentTheme, ThemeColor, ThemeMode,
     button::{Button, ButtonVariants},
     dialog::DialogEntrance,
-    h_flex, v_flex,
+    h_flex,
+    input::{Input, Textarea},
+    select::{Select, SelectDelegate, SelectItem},
+    v_flex,
 };
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -371,6 +374,16 @@ impl RushTheme {
         ]
     }
 
+    /// Resting face of a field or select: `gpui_component`'s input background for this palette
+    /// (`canvas` in light, a `hairStrong` tint in dark).
+    pub fn field_face(&self) -> Hsla {
+        if self.is_dark {
+            self.hair2.mix_oklab(gpui::transparent_black(), 0.3)
+        } else {
+            self.canvas
+        }
+    }
+
     /// Fill of the window frame (header row, rail, page sidebars): `chrome`, or its tint when
     /// macOS vibrancy is on. Only the shell root paints it, once.
     pub fn chrome_frame(&self) -> Hsla {
@@ -689,6 +702,64 @@ pub fn field_control<T: Styled + Sizable>(control: T) -> T {
     field_area(control.small()).h(CONTROL_HEIGHT)
 }
 
+/// Single-line field or select in the `sm` tier (24px, 12px text), for rows of `sm` buttons.
+pub fn field_control_sm<T: Styled + Sizable>(control: T) -> T {
+    control
+        .xsmall()
+        .h(CONTROL_HEIGHT_SM)
+        .px_2()
+        .rounded(RADIUS_MD)
+        .text_size(TYPE_MICRO)
+}
+
+/// A field or select whose disabled flag the field helpers can set (each has its own inherent
+/// `disabled`, not the shared `Disableable` trait).
+pub trait FieldControl: Styled {
+    fn set_disabled(self, disabled: bool) -> Self;
+}
+
+impl FieldControl for Input {
+    fn set_disabled(self, disabled: bool) -> Self {
+        self.disabled(disabled)
+    }
+}
+
+impl FieldControl for Textarea {
+    fn set_disabled(self, disabled: bool) -> Self {
+        self.disabled(disabled)
+    }
+}
+
+impl<D> FieldControl for Select<D>
+where
+    D: SelectDelegate + 'static,
+    <D::Item as SelectItem>::Value: PartialEq + Clone,
+{
+    fn set_disabled(self, disabled: bool) -> Self {
+        self.disabled(disabled)
+    }
+}
+
+/// Disables a field or select the DESIGN_RULES way: it keeps its resting face and fades whole
+/// to `DISABLED_OPACITY` (the crate would otherwise swap in its own faded colours).
+pub fn field_disabled<T: FieldControl>(control: T, disabled: bool, rush: &RushTheme) -> T {
+    let control = control.set_disabled(disabled);
+    if disabled {
+        control
+            .bg(rush.field_face())
+            .text_color(rush.text)
+            .border_color(rush.hair2)
+            .opacity(DISABLED_OPACITY)
+    } else {
+        control
+    }
+}
+
+/// Dialog surface: `surfaceRaised` (the crate paints `canvas`). Use with [`dialog_entrance`].
+pub fn dialog_surface<T: Styled>(dialog: T, rush: &RushTheme) -> T {
+    dialog.bg(rush.raised)
+}
+
 /// Multi-line field (`Textarea`): `md` corners and 13px text; it keeps its own height.
 pub fn field_area<T: Styled>(control: T) -> T {
     control.rounded(RADIUS_MD).text_size(TYPE_SECONDARY)
@@ -969,6 +1040,14 @@ mod tests {
     struct Probe {
         style: StyleRefinement,
         size: Option<Size>,
+        disabled: bool,
+    }
+
+    impl FieldControl for Probe {
+        fn set_disabled(mut self, disabled: bool) -> Self {
+            self.disabled = disabled;
+            self
+        }
     }
 
     impl Styled for Probe {
@@ -1005,11 +1084,57 @@ mod tests {
         let mut field = field_control(Probe::default());
         assert_eq!(field.size, Some(Size::Small));
         let style = field.style();
-        assert_eq!(height_of(style), Some(CONTROL_HEIGHT));
-        assert_eq!(CONTROL_HEIGHT, px(28.0));
+        assert_eq!(height_of(style), Some(px(28.0)));
         assert_eq!(px_of(style.corner_radii.top_left), Some(RADIUS_MD));
         assert_eq!(px_of(style.corner_radii.bottom_right), Some(RADIUS_MD));
         assert_eq!(px_of(style.text.font_size), Some(TYPE_SECONDARY));
+    }
+
+    #[test]
+    fn sm_field_matches_sm_buttons_beside_it() {
+        let mut field = field_control_sm(Probe::default());
+        assert_eq!(field.size, Some(Size::XSmall));
+        let style = field.style();
+        assert_eq!(height_of(style), Some(px(24.0)));
+        assert_eq!(px_of(style.corner_radii.top_left), Some(RADIUS_MD));
+        assert_eq!(px_of(style.text.font_size), Some(TYPE_MICRO));
+    }
+
+    #[test]
+    fn disabled_field_keeps_its_resting_face_and_fades_whole() {
+        for rush in [RushTheme::light(), RushTheme::dark()] {
+            let mut field = field_disabled(Probe::default(), true, &rush);
+            assert!(field.disabled);
+            let style = field.style();
+            assert_eq!(style.opacity, Some(0.45));
+            assert_eq!(
+                style.background.as_ref().and_then(|fill| fill.color()),
+                Some(rush.field_face().into())
+            );
+            assert_eq!(style.text.color, Some(rush.text));
+            assert_eq!(style.border_color, Some(rush.hair2));
+
+            let mut field = field_disabled(Probe::default(), false, &rush);
+            assert!(!field.disabled);
+            let style = field.style();
+            assert_eq!(style.opacity, None);
+            assert!(style.background.is_none());
+        }
+    }
+
+    #[test]
+    fn dialog_surface_is_raised() {
+        for rush in [RushTheme::light(), RushTheme::dark()] {
+            let mut surface = dialog_surface(div(), &rush);
+            assert_eq!(
+                surface
+                    .style()
+                    .background
+                    .as_ref()
+                    .and_then(|fill| fill.color()),
+                Some(rush.raised.into())
+            );
+        }
     }
 
     #[test]
@@ -1052,12 +1177,17 @@ mod tests {
                 assert!(easing.sample(step as f32 / 20.0) <= 1.0 + f32::EPSILON);
             }
         }
-        // Springs: 150ms response, critically damped (no bounce).
-        let control = format!("{:?}", motion.spring_control);
-        let switch = format!("{:?}", motion.spring_move);
-        for spring in [&control, &switch] {
-            assert!(spring.contains("response: 150ms"), "{spring}");
-            assert!(spring.contains("damping: 1.0"), "{spring}");
-        }
+        // Springs: the whole value equals a bounce-free `Spring::new` at the fast step (no
+        // `with_damping` below 1.0); `Spring` exposes no fields, so compare complete values.
+        let whole = |spring: Spring| format!("{spring:?}");
+        assert_eq!(
+            whole(motion.spring_control),
+            whole(Spring::new(MOTION_FAST))
+        );
+        assert_eq!(
+            whole(motion.spring_move),
+            whole(Spring::new(MOTION_FAST).with_epsilon(0.1))
+        );
+        assert_eq!(motion.spring_move.epsilon(), 0.1);
     }
 }

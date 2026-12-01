@@ -8,7 +8,9 @@ use gpui::{
     div, prelude::FluentBuilder as _, px, relative,
 };
 use gpui_component::{
-    Disableable as _, Icon, IconName, Sizable as _, button::ButtonVariants as _, h_flex,
+    Disableable as _, Icon, IconName,
+    button::ButtonVariants as _,
+    h_flex,
     input::{Input, InputState, Textarea, TextareaState},
     scroll::ScrollableElement as _,
     v_flex,
@@ -232,9 +234,7 @@ impl ResearchSpaceView {
             ))
             .child(field(
                 "Hypothesis (optional)",
-                field_area(Textarea::new(&form.hypothesis))
-                    .small()
-                    .into_any_element(),
+                field_area(Textarea::new(&form.hypothesis)).into_any_element(),
                 rush,
             ))
             .child(field(

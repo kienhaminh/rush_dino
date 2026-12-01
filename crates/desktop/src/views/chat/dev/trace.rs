@@ -29,7 +29,7 @@ use crate::fonts::MONO_FONT_FAMILY;
 use crate::state::AppState;
 use crate::theme::{
     ActiveRushTheme as _, RADIUS_SM, RushTheme, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY,
-    TYPE_TITLE, dialog_entrance, icon_button, secondary_button, segmented,
+    TYPE_TITLE, dialog_entrance, dialog_surface, icon_button, secondary_button, segmented,
 };
 use crate::views::metrics::model::Slot;
 
@@ -57,7 +57,7 @@ pub struct TraceBrowser {
 /// Opens the browser for `trace_id` in a dialog sized to the window.
 pub fn open_trace(app_state: Entity<AppState>, trace_id: String, window: &mut Window, cx: &mut App) {
     let browser = cx.new(|cx| TraceBrowser::new(app_state, trace_id, cx));
-    window.open_dialog(cx, move |d, window, _| {
+    window.open_dialog(cx, move |d, window, cx| {
         let size = window.viewport_size();
         let w = (f32::from(size.width) - 48.0).clamp(640.0, 1200.0);
         let h = (f32::from(size.height) - 160.0).clamp(360.0, 720.0);
@@ -66,6 +66,7 @@ pub fn open_trace(app_state: Entity<AppState>, trace_id: String, window: &mut Wi
             .close_button(false)
             .child(div().h(px(h)).child(browser.clone()))
             .entrance(dialog_entrance())
+            .map(|d| dialog_surface(d, cx.rush_theme()))
     });
 }
 
@@ -481,7 +482,7 @@ impl TraceBrowser {
                             b.selected = Some(id.clone());
                             cx.notify();
                         }))
-                        .child(div().w(px(16.0)).when(row.has_children, |this| {
+                        .child(div().w(px(24.0)).when(row.has_children, |this| {
                             this.child(
                                 icon_button(SharedString::from(format!("trace-toggle-{i}")))
                                     .icon(if collapsed { IconName::ChevronRight } else { IconName::ChevronDown })

@@ -11,7 +11,7 @@ use gpui_kit_assets::IconName as KitIcon;
 use super::{OfficeSpaceView, TREE_WIDTH};
 use crate::models::space_office::{OfficeView, PageNode, page_title, search_pages, section_label, section_tree};
 use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
-use crate::theme::{RADIUS_MD, RushTheme, TYPE_MICRO, TYPE_SECONDARY, icon_button};
+use crate::theme::{RADIUS_MD, RushTheme, TYPE_MICRO, TYPE_SECONDARY, field_control, icon_button};
 
 impl OfficeSpaceView {
     pub(crate) fn render_tree(&mut self, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
@@ -28,13 +28,8 @@ impl OfficeSpaceView {
 
         let mut list: Vec<AnyElement> = Vec::new();
         list.push(
-            h_flex()
-                .h(px(30.0))
-                .px_2()
-                .gap_2()
-                .rounded(RADIUS_MD)
-                .child(Icon::new(IconName::Search).size(px(15.0)).text_color(rush.icon))
-                .child(div().flex_1().min_w_0().child(Input::new(&self.search).small().appearance(false)))
+            field_control(Input::new(&self.search))
+                .prefix(Icon::new(IconName::Search).small().text_color(rush.icon))
                 .into_any_element(),
         );
         list.push(

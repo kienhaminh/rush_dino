@@ -9,8 +9,8 @@ use gpui_component::{
 use serde_json::{Value, json};
 
 use crate::theme::{
-    RushTheme, TYPE_MICRO, TYPE_SECONDARY, destructive_button, dialog_entrance, secondary_button,
-    segmented,
+    ActiveRushTheme as _, RushTheme, TYPE_MICRO, TYPE_SECONDARY, destructive_button,
+    dialog_entrance, dialog_surface, secondary_button, segmented,
 };
 
 use super::SettingsView;
@@ -224,7 +224,7 @@ fn open_confirmation(
     window: &mut Window,
     cx: &mut gpui::App,
 ) {
-    window.open_dialog(cx, move |d, _, _| {
+    window.open_dialog(cx, move |d, _, cx| {
         let view = view.clone();
         d.title(confirm.title)
             .w(px(440.0))
@@ -254,6 +254,7 @@ fn open_confirmation(
                     ),
             )
             .entrance(dialog_entrance())
+            .map(|d| dialog_surface(d, cx.rush_theme()))
     });
 }
 

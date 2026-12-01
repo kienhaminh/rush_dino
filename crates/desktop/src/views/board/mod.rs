@@ -34,7 +34,8 @@ use crate::state::AppState;
 use crate::theme::{
     ActiveRushTheme as _, RADIUS_CONTROL_SM, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RADIUS_SM,
     RushTheme, TYPE_BODY, TYPE_EYEBROW, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE,
-    field_control, floating_surface, ghost_button, icon_button, primary_button, secondary_button,
+    field_control_sm, floating_surface, ghost_button, icon_button, primary_button,
+    secondary_button,
 };
 use crate::views::chat::avatar::render_bot_avatar;
 
@@ -125,11 +126,9 @@ impl BoardView {
             .px(px(PAGE_PAD_X))
             .pt_3()
             .child(
-                div().w(px(SEARCH_WIDTH)).child(
-                    field_control(Input::new(&self.search))
-                        .cleanable(true)
-                        .text_size(TYPE_SECONDARY),
-                ),
+                div()
+                    .w(px(SEARCH_WIDTH))
+                    .child(field_control_sm(Input::new(&self.search)).cleanable(true)),
             )
             .child(filter_menu(
                 "board-filter-bots",

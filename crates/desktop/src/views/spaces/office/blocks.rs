@@ -19,7 +19,10 @@ use crate::models::space_office::{
     backspace_empty, board_groups, choose_kind, group_column, insert_after, remove_block,
     slash_matches, split_block,
 };
-use crate::theme::{RADIUS_MD, RADIUS_SM, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY};
+use crate::theme::{
+    DISABLED_OPACITY, RADIUS_MD, RADIUS_SM, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY,
+    floating_surface,
+};
 
 fn placeholder(kind: &str) -> &'static str {
     match kind {
@@ -320,15 +323,10 @@ impl OfficeSpaceView {
                     )
             });
             Some(
-                v_flex()
+                floating_surface(v_flex(), &rush)
                     .occlude()
                     .w(px(260.0))
-                    .border_1()
-                    .border_color(rush.hair)
                     .p_1p5()
-                    .rounded(RADIUS_MD)
-                    .bg(rush.raised)
-                    .shadow(rush.shadow_float())
                     .child(div().px_2().pt_1p5().pb_1().text_size(TYPE_MICRO).text_color(rush.text_subtle).child("Basic blocks"))
                     .children(rows),
             )
@@ -565,7 +563,7 @@ fn new_button(id: String, disabled: bool, rush: RushTheme) -> gpui::Stateful<gpu
         .text_color(rush.text_subtle)
         .rounded(RADIUS_SM)
         .when(!disabled, |d| d.cursor_pointer().hover(|s| s.bg(rush.fill).text_color(rush.text)))
-        .when(disabled, |d| d.opacity(0.5))
+        .when(disabled, |d| d.opacity(DISABLED_OPACITY))
         .child(Icon::new(IconName::Plus).size(px(14.0)))
         .child("New")
 }

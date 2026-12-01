@@ -15,7 +15,7 @@ use super::{DesignSpaceView, Menu};
 use crate::models::space_design::{Layer, LayerKind};
 use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
 use crate::theme::{
-    RADIUS_CONTROL_SM, RADIUS_MD, RushTheme, TYPE_MICRO, TYPE_SECONDARY, field_control,
+    RADIUS_CONTROL_SM, RushTheme, TYPE_MICRO, TYPE_SECONDARY, field_control, floating_surface,
     ghost_button, icon_button, secondary_button,
 };
 
@@ -101,16 +101,11 @@ impl DesignSpaceView {
                     }))
                     .child(div().truncate().child(f.name.clone()))
             });
-            v_flex()
+            floating_surface(v_flex(), &rush)
                 .occlude()
                 .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_menu_outside(cx)))
                 .w(px(224.0))
                 .p_1()
-                .rounded(RADIUS_MD)
-                .border_1()
-                .border_color(rush.hair)
-                .bg(rush.raised)
-                .shadow(rush.shadow_float())
                 .children(items)
                 .child(div().my_1().h(px(1.0)).bg(rush.hair))
                 .child(

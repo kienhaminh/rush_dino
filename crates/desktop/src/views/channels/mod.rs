@@ -52,8 +52,8 @@ use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
 use crate::state::{AppState, NavSection};
 use crate::theme::{
     ActiveRushTheme as _, RADIUS_MD, RADIUS_PILL, RADIUS_SM, RushTheme, TYPE_BODY, TYPE_MICRO,
-    TYPE_SECONDARY, TYPE_TITLE, destructive_button, dialog_entrance, field_area, primary_button,
-    secondary_button,
+    TYPE_SECONDARY, TYPE_TITLE, destructive_button, dialog_entrance, dialog_surface, field_area,
+    primary_button, secondary_button,
 };
 use crate::views::routines::model::format_stamp;
 
@@ -515,7 +515,7 @@ fn confirm(
     cx: &mut App,
 ) {
     let body: SharedString = body.into();
-    window.open_dialog(cx, move |d, _, _| {
+    window.open_dialog(cx, move |d, _, cx| {
         let view = view.clone();
         let on_ok = on_ok.clone();
         d.title(title)
@@ -547,6 +547,7 @@ fn confirm(
                     ),
             )
             .entrance(dialog_entrance())
+            .map(|d| dialog_surface(d, cx.rush_theme()))
     });
 }
 

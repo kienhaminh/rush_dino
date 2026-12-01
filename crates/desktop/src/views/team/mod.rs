@@ -22,7 +22,7 @@ use crate::models::AgentSummary;
 use crate::state::{AppState, NavSection};
 use crate::theme::{
     ActiveRushTheme, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RushTheme, TYPE_BODY, TYPE_EYEBROW,
-    TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, destructive_button, field_area,
+    TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, destructive_button, field_area, field_disabled,
     field_control, ghost_button, icon_button, primary_button, secondary_button,
 };
 use helpers::{
@@ -420,7 +420,7 @@ impl TeamView {
         let new_button_is_primary = !self.editor_open && self.selected_agent(agents).is_none();
 
         let new_btn = secondary_button("team-new-bot")
-            .icon(Icon::new(LucideIcon::Plus).size_3p5())
+            .icon(Icon::new(LucideIcon::Plus))
             .label("New Bot")
             .disabled(self.saving || self.deleting)
             .on_click(cx.listener(|this, _, window, cx| {
@@ -471,7 +471,7 @@ impl TeamView {
                             .gap_1p5()
                             .child(
                                 icon_button("team-sidebar-refresh")
-                                    .icon(Icon::new(LucideIcon::RefreshCw).size_3p5())
+                                    .icon(Icon::new(LucideIcon::RefreshCw))
                                     .tooltip("Refresh bots")
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.refresh(cx);
@@ -819,7 +819,7 @@ impl TeamView {
                                     .gap_2()
                                     .child(
                                         primary_button("team-chat-with-bot")
-                                            .icon(Icon::new(LucideIcon::MessageSquare).size_3p5())
+                                            .icon(Icon::new(LucideIcon::MessageSquare))
                                             .label("Chat with Bot")
                                             .disabled(self.deleting)
                                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -828,7 +828,7 @@ impl TeamView {
                                     )
                                     .child(
                                         secondary_button("team-edit-bot")
-                                            .icon(Icon::new(LucideIcon::Pencil).size_3p5())
+                                            .icon(Icon::new(LucideIcon::Pencil))
                                             .label("Edit")
                                             .disabled(self.deleting)
                                             .on_click(cx.listener(move |this, _, window, cx| {
@@ -837,7 +837,7 @@ impl TeamView {
                                     )
                                     .child(
                                         icon_button("team-detail-refresh")
-                                            .icon(Icon::new(LucideIcon::RefreshCw).size_3p5())
+                                            .icon(Icon::new(LucideIcon::RefreshCw))
                                             .tooltip("Refresh")
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.refresh(cx);
@@ -846,7 +846,7 @@ impl TeamView {
                                     .when(deletable && !confirming_delete, |this| {
                                         this.child(
                                             destructive_button("team-delete-bot")
-                                                .icon(Icon::new(LucideIcon::Trash).size_3p5())
+                                                .icon(Icon::new(LucideIcon::Trash))
                                                 .label("Delete")
                                                 .disabled(self.deleting)
                                                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -1117,20 +1117,17 @@ impl TeamView {
                             .bg(rush.item)
                             .child(render_field(
                                 "Name (ID)",
-                                field_control(Input::new(&self.name_input))
-                                    .disabled(is_editing || self.saving),
+                                field_disabled(field_control(Input::new(&self.name_input)), is_editing || self.saving, rush),
                                 rush,
                             ))
                             .child(render_field(
                                 "Display Name",
-                                field_control(Input::new(&self.display_name_input))
-                                    .disabled(self.saving),
+                                field_disabled(field_control(Input::new(&self.display_name_input)), self.saving, rush),
                                 rush,
                             ))
                             .child(render_field(
                                 "Description",
-                                field_control(Input::new(&self.description_input))
-                                    .disabled(self.saving),
+                                field_disabled(field_control(Input::new(&self.description_input)), self.saving, rush),
                                 rush,
                             ))
                             .child(
@@ -1140,16 +1137,14 @@ impl TeamView {
                                     .child(
                                         div().flex_1().child(render_field(
                                             "Model (optional)",
-                                            field_control(Input::new(&self.model_input))
-                                                .disabled(is_main || self.saving),
+                                            field_disabled(field_control(Input::new(&self.model_input)), is_main || self.saving, rush),
                                             rush,
                                         )),
                                     )
                                     .child(
                                         div().w(px(200.0)).child(render_field(
                                             "Reasoning Effort",
-                                            field_control(Select::new(&self.effort_select))
-                                                .disabled(self.saving),
+                                            field_disabled(field_control(Select::new(&self.effort_select)), self.saving, rush),
                                             rush,
                                         )),
                                     ),
@@ -1163,8 +1158,7 @@ impl TeamView {
                                         .child(
                                             div().flex_1().child(render_field(
                                                 "Space (optional)",
-                                                field_control(Select::new(&self.space_select))
-                                                    .disabled(self.saving),
+                                                field_disabled(field_control(Select::new(&self.space_select)), self.saving, rush),
                                                 rush,
                                             )),
                                         )
@@ -1202,9 +1196,7 @@ impl TeamView {
                             .child(render_field(
                                 "System Prompt",
                                 div().w_full().font_family(MONO_FONT_FAMILY).child(
-                                    field_area(Textarea::new(&self.prompt_input))
-                                        .h(px(170.0))
-                                        .disabled(self.saving),
+                                    field_disabled(field_area(Textarea::new(&self.prompt_input)).h(px(170.0)), self.saving, rush),
                                 ),
                                 rush,
                             )),

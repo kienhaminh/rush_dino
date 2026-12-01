@@ -50,8 +50,8 @@ use crate::fonts::MONO_FONT_FAMILY;
 use crate::state::AppState;
 use crate::theme::{
     ActiveRushTheme, RADIUS_MD, RushTheme, TYPE_MICRO, TYPE_SECONDARY, destructive_button,
-    dialog_entrance, field_area, field_control, ghost_button, primary_button, secondary_button,
-    segmented_control,
+    dialog_entrance, dialog_surface, field_area, field_control, ghost_button, primary_button,
+    secondary_button, segmented_control,
 };
 
 use self::model::{
@@ -111,11 +111,12 @@ pub fn open_routines_dialog(
 ) {
     let title: SharedString = format!("{name} routines").into();
     let dialog = cx.new(|cx| RoutinesDialog::new(app_state, agent_id, window, cx));
-    window.open_dialog(cx, move |d, _, _| {
+    window.open_dialog(cx, move |d, _, cx| {
         d.title(title.clone())
             .w(px(DIALOG_WIDTH))
             .child(dialog.clone())
             .entrance(dialog_entrance())
+            .map(|d| dialog_surface(d, cx.rush_theme()))
     });
 }
 

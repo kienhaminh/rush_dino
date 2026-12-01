@@ -22,7 +22,10 @@ use gpui_component::{
 use crate::fonts::MONO_FONT_FAMILY;
 use crate::models::brain::{BrainTab, MemoryFilter, memory_entries, scope_counts, tab_count};
 use crate::state::{AppState, NavSection};
-use crate::theme::{ActiveRushTheme as _, RADIUS_SM, RushTheme, TYPE_MICRO, TYPE_SECONDARY};
+use crate::theme::{
+    ActiveRushTheme as _, CONTROL_HEIGHT, RADIUS_SM, RushTheme, TYPE_MICRO, TYPE_SECONDARY,
+    field_control,
+};
 
 /// Left column width (mock `.br-top`).
 const SIDE_WIDTH: f32 = 224.0;
@@ -224,33 +227,20 @@ impl BrainView {
             .pt_2()
             // Knowledge has nothing to search yet: it keeps the field's room, so the tabs stay put.
             .when(self.tab == BrainTab::Knowledge, |this| {
-                this.child(div().h(px(30.0)).mb_3().flex_shrink_0())
+                this.child(div().h(CONTROL_HEIGHT).mb_3().flex_shrink_0())
             })
             .when(self.tab != BrainTab::Knowledge, |this| {
                 this.child(
                     div().px(px(10.0)).pb_3().child(
-                        // Mock `.br-search`: a filled `item` field, 30px, no ring.
-                        h_flex()
-                            .h(px(30.0))
-                            .px_1()
-                            .items_center()
-                            .rounded(RADIUS_SM)
-                            .bg(rush.item)
-                            .child(
-                                Input::new(&self.search)
-                                    .small()
-                                    .appearance(false)
-                                    .cleanable(true)
-                                    .prefix(
-                                        Icon::new(IconName::Search).small().text_color(rush.icon),
-                                    )
-                                    .suffix(
-                                        div()
-                                            .font_family(MONO_FONT_FAMILY)
-                                            .text_size(TYPE_MICRO)
-                                            .text_color(rush.text_subtle)
-                                            .child("/"),
-                                    ),
+                        field_control(Input::new(&self.search))
+                            .cleanable(true)
+                            .prefix(Icon::new(IconName::Search).small().text_color(rush.icon))
+                            .suffix(
+                                div()
+                                    .font_family(MONO_FONT_FAMILY)
+                                    .text_size(TYPE_MICRO)
+                                    .text_color(rush.text_subtle)
+                                    .child("/"),
                             ),
                     ),
                 )
