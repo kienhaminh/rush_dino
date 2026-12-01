@@ -101,6 +101,10 @@ Adapters that still hold rules; move each into the named domain function.
 - **Not built on the desktop yet:** dictation in the composer, Office page tabs in Build's session panel, and syntax colours in Build's file view.
 - **Context inspection is text-only and bounded.** Per-call snapshots omit media and keep at most 256 KiB of redacted text; truncated sections are labelled. Historical traces without snapshots retain only their short input excerpt. Provider-specific wire formatting is outside this view.
 - **Legacy tool logs lack outcome detail and are excluded from tool activity charts.**
+- **`gpui_component` menus miss DESIGN.md:** dropdown and context menus and the Select/field dropdown lists draw their own surface at the shared `sm` radius with the crate's shadow (not `lg` + `shadowFloat`), with 26px rows (not 32px); the crate takes no style for them. Closing it needs a RushDino menu primitive or an upstream knob. Popovers and the Board filter menu do follow.
+- **Disabled buttons, fields, selects, switches and checkboxes use `gpui_component`'s faded palette instead of fading whole to 45%.** The crate swaps colours when disabled and replays caller styles in every state, and the shared button helpers never see the disabled flag. Closing it needs RushDino-owned control primitives that hold variant and disabled state. Segmented controls do follow.
+- **Labelled `sm` buttons draw their icon at 12px, not 14px;** the crate ties icon size to button size with no setter.
+- **`gpui_component` hard-codes some motion outside the theme:** notifications (400ms) and tab indicators (200ms ease-in-out). The app uses neither yet; springs (checkbox tick, switch) settle a few ms past their 150ms response.
 
 ## Server API
 

@@ -7,8 +7,7 @@ use gpui::{
     div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Disableable as _,
-    Icon, IconName, Sizable as _, h_flex,
+    Disableable as _, Icon, IconName, h_flex,
     input::{Editor, EditorState, Input},
     scroll::ScrollableElement as _,
     text::TextView,
@@ -29,7 +28,7 @@ use crate::models::space_pages::Load;
 use crate::shell::WINDOW_HEADER_HEIGHT;
 use crate::theme::{
     RADIUS_LG, RADIUS_MD, RADIUS_PILL, RADIUS_SM, RushTheme, TYPE_MICRO, TYPE_SECONDARY,
-    destructive_button, ghost_button, icon_button, secondary_button,
+    destructive_button, field_control, ghost_button, icon_button, secondary_button,
 };
 
 impl BuildSpaceView {
@@ -206,7 +205,6 @@ impl BuildSpaceView {
                     "Pull request",
                     url.map(|u| {
                         ghost_button("build-pr-open")
-                            .xsmall()
                             .label("Open on GitHub")
                             .on_click(move |_, _, _| {
                                 let _ = open::that(&u);
@@ -350,7 +348,6 @@ impl BuildSpaceView {
             "Session tasks",
             Some(
                 ghost_button("build-open-board")
-                    .xsmall()
                     .label("Open Board")
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.app_state.update(cx, |s, cx| s.open_board_task(None, cx));
@@ -378,10 +375,13 @@ impl BuildSpaceView {
                     .child(
                         h_flex()
                             .gap_2()
-                            .child(div().flex_1().child(Input::new(&self.project_name).small()))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .child(field_control(Input::new(&self.project_name))),
+                            )
                             .child(
                                 secondary_button("build-project-save")
-                                    .small()
                                     .label("Rename project")
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         let name = input.read(cx).value().trim().to_owned();
@@ -406,7 +406,6 @@ impl BuildSpaceView {
                     .child(div().flex_1().text_size(TYPE_SECONDARY).text_color(rush.text_muted).child("The starter Build team is missing."))
                     .child(
                         secondary_button("build-bootstrap")
-                            .small()
                             .label("Create starter team")
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.app_state.update(cx, |s, cx| s.build_bootstrap_team(cx));
@@ -425,12 +424,23 @@ impl BuildSpaceView {
                 .child(
                     h_flex()
                         .gap_2()
-                        .child(destructive_button("build-delete-force").small().label("Delete with unsaved work").disabled(busy).on_click(
-                            cx.listener(|this, _, _, cx| this.app_state.update(cx, |s, cx| s.build_delete_session(true, cx))),
-                        ))
-                        .child(ghost_button("build-delete-keep").small().label("Keep session").on_click(
-                            cx.listener(|this, _, _, cx| this.app_state.update(cx, |s, cx| s.build_cancel_force_delete(cx))),
-                        )),
+                        .child(
+                            destructive_button("build-delete-force")
+                                .label("Delete with unsaved work")
+                                .disabled(busy)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.app_state
+                                        .update(cx, |s, cx| s.build_delete_session(true, cx))
+                                })),
+                        )
+                        .child(
+                            ghost_button("build-delete-keep")
+                                .label("Keep session")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.app_state
+                                        .update(cx, |s, cx| s.build_cancel_force_delete(cx))
+                                })),
+                        ),
                 )
                 .into_any_element()
         } else if self.confirm_delete {
@@ -442,13 +452,13 @@ impl BuildSpaceView {
                 .child(
                     h_flex()
                         .gap_2()
-                        .child(destructive_button("build-delete-confirm").small().label("Delete session").disabled(busy).on_click(
+                        .child(destructive_button("build-delete-confirm").label("Delete session").disabled(busy).on_click(
                             cx.listener(|this, _, _, cx| {
                                 this.confirm_delete = false;
                                 this.app_state.update(cx, |s, cx| s.build_delete_session(false, cx));
                             }),
                         ))
-                        .child(ghost_button("build-delete-cancel").small().label("Cancel").on_click(cx.listener(|this, _, _, cx| {
+                        .child(ghost_button("build-delete-cancel").label("Cancel").on_click(cx.listener(|this, _, _, cx| {
                             this.confirm_delete = false;
                             cx.notify();
                         }))),
@@ -456,7 +466,6 @@ impl BuildSpaceView {
                 .into_any_element()
         } else {
             ghost_button("build-delete")
-                .small()
                 .label("Delete session…")
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.confirm_delete = true;
@@ -543,7 +552,6 @@ impl BuildSpaceView {
             .child(
                 div().ml_auto().child(
                     icon_button("build-files-reload")
-                        .xsmall()
                         .tooltip("Reload files")
                         .on_click(cx.listener(|this, _, _, cx| this.app_state.update(cx, |s, cx| s.build_load_tree(cx))))
                         .child(Icon::new(KitIcon::RotateCw).size(px(13.0))),
@@ -643,7 +651,6 @@ impl BuildSpaceView {
                 let source = self.markdown_source;
                 this.child(
                     ghost_button("build-md-source")
-                        .xsmall()
                         .label(if source { "Rendered" } else { "Source" })
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.markdown_source = !this.markdown_source;
@@ -750,7 +757,6 @@ impl BuildSpaceView {
                         .when(running, |this| {
                             this.child(
                                 ghost_button(SharedString::from(format!("build-proc-stop-{}", p.id)))
-                                    .xsmall()
                                     .label("Stop")
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         cx.stop_propagation();

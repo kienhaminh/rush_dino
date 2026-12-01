@@ -18,8 +18,8 @@ use crate::client::profiles::{ServerKind, ServerProfile, normalize_server_url};
 use crate::fonts::MONO_FONT_FAMILY;
 use crate::state::{AppState, ServerStatus};
 use crate::theme::{
-    ActiveRushTheme, RADIUS_PILL, RushTheme, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, ghost_button,
-    grouped_list, primary_button, secondary_button, section_label,
+    ActiveRushTheme, RADIUS_PILL, RushTheme, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, field_control,
+    ghost_button, grouped_list, primary_button, secondary_button, section_label,
 };
 
 const PAIR_POLL_INTERVAL: Duration = Duration::from_secs(2);
@@ -411,8 +411,16 @@ fn render_form_panel(
         .w_full()
         .p_4()
         .gap_3()
-        .child(field_row("Server address", Input::new(&view.url_input).small(), rush))
-        .child(field_row("Device name", Input::new(&view.device_name_input).small(), rush))
+        .child(field_row(
+            "Server address",
+            field_control(Input::new(&view.url_input)),
+            rush,
+        ))
+        .child(field_row(
+            "Device name",
+            field_control(Input::new(&view.device_name_input)),
+            rush,
+        ))
         .when_some(error, |this, msg| {
             this.child(
                 h_flex()

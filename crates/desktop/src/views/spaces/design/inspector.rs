@@ -6,7 +6,7 @@ use gpui::{
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled, div,
     prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Disableable as _, Icon, Sizable as _, h_flex, tooltip::Tooltip, v_flex};
+use gpui_component::{Disableable as _, Icon, h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 
 use super::{DesignSpaceView, Menu};
@@ -80,12 +80,33 @@ impl DesignSpaceView {
             .flex_shrink_0()
             .px_3()
             .gap_2()
-            .child(div().id("design-people").tooltip({
-                let tip = SharedString::from(main.to_owned());
-                move |window, cx| Tooltip::new(tip.clone()).build(window, cx)
-            }).child(render_bot_avatar(find_agent(&agents, "main"), "main", 22.0, cx)))
-            .child(div().ml_auto().child(icon_button("design-present").icon(Icon::new(KitIcon::Play)).xsmall().disabled(true).tooltip("Present")))
-            .child(secondary_button("design-share").label("Share").small().disabled(true));
+            .child(
+                div()
+                    .id("design-people")
+                    .tooltip({
+                        let tip = SharedString::from(main.to_owned());
+                        move |window, cx| Tooltip::new(tip.clone()).build(window, cx)
+                    })
+                    .child(render_bot_avatar(
+                        find_agent(&agents, "main"),
+                        "main",
+                        22.0,
+                        cx,
+                    )),
+            )
+            .child(
+                div().ml_auto().child(
+                    icon_button("design-present")
+                        .icon(Icon::new(KitIcon::Play))
+                        .disabled(true)
+                        .tooltip("Present"),
+                ),
+            )
+            .child(
+                secondary_button("design-share")
+                    .label("Share")
+                    .disabled(true),
+            );
 
         let tabs = h_flex()
             .h(px(36.0))
@@ -100,7 +121,6 @@ impl DesignSpaceView {
                     .relative()
                     .child(
                         ghost_button("design-zoom")
-                            .xsmall()
                             .child(h_flex().gap_1().child(percent(zoom)).child(Icon::new(KitIcon::ChevronDown).size(px(12.0))))
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(Menu::Zoom, cx))),
                     )

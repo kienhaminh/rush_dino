@@ -8,7 +8,7 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Icon, IconName, Sizable as _, h_flex,
+    Icon, IconName, h_flex,
     input::{Input, InputEvent, InputState},
     scroll::ScrollableElement as _,
     tooltip::Tooltip,
@@ -21,6 +21,7 @@ use crate::models::{AgentSetupPatch, ProviderProfileSummary, effort_options};
 use crate::state::{AppState, SettingsSectionKind};
 use crate::theme::{
     ActiveRushTheme as _, RADIUS_MD, RADIUS_SM, RushTheme, TYPE_MICRO, TYPE_SECONDARY,
+    field_control,
 };
 
 const PICKER_WIDTH: f32 = 416.0;
@@ -216,7 +217,7 @@ impl Render for ModelPicker {
                         .text_color(rush.text_muted)
                         .child(profile.name.clone()),
                 )
-                .child(Input::new(&self.search).small().cleanable(true))
+                .child(field_control(Input::new(&self.search)).cleanable(true))
                 .child(
                     div()
                         .id("model-picker-list")

@@ -65,7 +65,6 @@ impl OfficeSpaceView {
             for section in ["team", "private"] {
                 let tree = section_tree(&pages, section);
                 let add = icon_button(SharedString::from(format!("office-new-{section}")))
-                    .xsmall()
                     .tooltip("New page")
                     .disabled(busy)
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -173,7 +172,6 @@ impl OfficeSpaceView {
                 .child(
                     div().invisible().group_hover("office-row", |s| s.visible()).child(
                     icon_button(SharedString::from(format!("office-add-{id}")))
-                        .xsmall()
                         .tooltip("New page inside")
                         .disabled(busy)
                         .on_click(cx.listener(move |this, _, _, cx| {

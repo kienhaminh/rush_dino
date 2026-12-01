@@ -10,7 +10,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Sizable as _, h_flex,
+    h_flex,
     input::{Input, InputState},
     text::TextView,
     v_flex,
@@ -24,7 +24,7 @@ use crate::models::space_build::{
 use crate::models::{AgentSummary, BotTask, ChatMessage, ChatRole, InputRequest};
 use crate::theme::{
     BUBBLE_MAX_WIDTH, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RushTheme, TYPE_BODY, TYPE_MICRO,
-    TYPE_SECONDARY, ghost_button, primary_button, secondary_button,
+    TYPE_SECONDARY, field_control, ghost_button, primary_button, secondary_button,
 };
 use crate::views::chat::avatar::render_bot_avatar;
 
@@ -233,7 +233,7 @@ pub(crate) fn question_card<V: FeedHost>(
                 .clone();
             let req = request.clone();
             let submit_input = input.clone();
-            card.child(Input::new(&input).small())
+            card.child(field_control(Input::new(&input)))
                 .child(
                     h_flex()
                         .gap_2()

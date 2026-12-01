@@ -29,7 +29,7 @@ use crate::models::ConversationMetrics;
 use crate::state::{AppState, NavSection};
 use crate::theme::{
     ActiveRushTheme as _, RADIUS_PILL, RADIUS_SM, RushTheme, TYPE_MICRO, TYPE_SECONDARY,
-    ghost_button, secondary_button, segmented,
+    dialog_entrance, ghost_button, secondary_button, segmented,
 };
 use crate::views::metrics::model::Slot;
 
@@ -360,7 +360,6 @@ impl DevPanel {
                 this.child(
                     h_flex().child(
                         ghost_button("context-retry-breakdown")
-                            .small()
                             .label("Retry breakdown")
                             .on_click(cx.listener(|p, _, _, cx| p.ensure_trace(true, cx))),
                     ),
@@ -401,7 +400,6 @@ impl DevPanel {
                     .gap_2()
                     .child(
                         secondary_button("context-compact")
-                            .small()
                             .label(label)
                             .loading(self.compacting)
                             .disabled(blocked.is_some() || self.compacting || done || compacted)
@@ -411,7 +409,6 @@ impl DevPanel {
                     .when_some(snapshot, |this, (trace, span, excerpt)| {
                         this.child(
                             ghost_button("context-view")
-                                .small()
                                 .label("View context")
                                 .on_click(move |_, window, cx| {
                                     open_context(app_state.clone(), trace.clone(), span.clone(), excerpt.clone(), model.clone(), window, cx)
@@ -470,7 +467,6 @@ impl DevPanel {
             .child(div().w_full().text_size(TYPE_MICRO).text_color(rush.danger).child(host_error_line(has_sample)))
             .child(
                 secondary_button("host-retry")
-                    .small()
                     .label("Retry")
                     .disabled(self.host.loading)
                     .on_click(cx.listener(|p, _, _, cx| p.read_host(cx))),
@@ -652,7 +648,7 @@ fn open_context(
         )
         .w(px(760.0))
         .child(div().h(px(h)).child(view.clone()))
-        .when(cfg!(feature = "visual-snapshot"), |d| d.entrance(gpui_component::dialog::DialogEntrance::None))
+        .entrance(dialog_entrance())
     });
 }
 
@@ -689,7 +685,6 @@ impl Render for ContextDetails {
                 .child(
                     h_flex().child(
                         secondary_button("context-details-retry")
-                            .small()
                             .label("Try again")
                             .disabled(self.snapshot.loading)
                             .on_click(cx.listener(|d, _, _, cx| d.load(cx))),
@@ -715,7 +710,6 @@ impl Render for ContextDetails {
                 let label = SECTION_LABELS[self.section.min(SECTION_LABELS.len() - 1)];
                 let section = snap.sections.iter().find(|s| s.label == label).cloned().unwrap_or_default();
                 let picker = secondary_button("context-section")
-                    .small()
                     .label(label)
                     .icon(IconName::ChevronDown)
                     .dropdown_menu(move |menu, _, _| {

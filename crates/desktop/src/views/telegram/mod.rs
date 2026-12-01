@@ -34,7 +34,7 @@ use gpui::{
     SharedString, Styled, Subscription, Task, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Disableable, Icon, IconName, Sizable as _, WindowExt as _, h_flex,
+    Disableable, Icon, IconName, WindowExt as _, h_flex,
     input::{Input, InputEvent, InputState},
     v_flex,
 };
@@ -43,7 +43,8 @@ use crate::fonts::MONO_FONT_FAMILY;
 use crate::state::AppState;
 use crate::theme::{
     ActiveRushTheme, RADIUS_MD, RADIUS_PILL, RushTheme, TYPE_MICRO, TYPE_SECONDARY,
-    destructive_button, ghost_button, primary_button, secondary_button,
+    destructive_button, dialog_entrance, field_control, ghost_button, primary_button,
+    secondary_button,
 };
 
 use self::model::{
@@ -120,10 +121,7 @@ pub fn open_telegram_dialog(
             .on_close(move |_, window, cx| {
                 on_close.update(cx, |d, cx| d.wipe_token(window, cx));
             })
-            // Snapshot runs do not advance time, so the entrance would never finish.
-            .when(cfg!(feature = "visual-snapshot"), |d| {
-                d.entrance(gpui_component::dialog::DialogEntrance::None)
-            })
+            .entrance(dialog_entrance())
     });
 }
 
@@ -398,7 +396,6 @@ impl Render for TelegramDialog {
                 Some(err) => body.child(error_line(err, &rush)).child(
                     h_flex().child(
                         secondary_button("telegram-retry")
-                            .small()
                             .label("Try again")
                             .disabled(!ready)
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -488,7 +485,6 @@ impl Render for TelegramDialog {
                 card = card.child(
                     h_flex().child(
                         ghost_button("telegram-open-bot")
-                            .small()
                             .icon(IconName::ExternalLink)
                             .label(format!("Open @{h} in Telegram"))
                             .on_click(move |_, _, cx| cx.open_url(&url)),
@@ -511,7 +507,6 @@ impl Render for TelegramDialog {
                         )
                         .child(
                             secondary_button("telegram-copy-command")
-                                .small()
                                 .icon(if self.copied {
                                     IconName::Check
                                 } else {
@@ -553,10 +548,9 @@ impl Render for TelegramDialog {
                 h_flex()
                     .w_full()
                     .gap_2()
-                    .child(div().flex_1().min_w_0().child(Input::new(&self.token_input).small()))
+                    .child(div().flex_1().min_w_0().child(field_control(Input::new(&self.token_input))))
                     .child(
                         secondary_button("telegram-show-token")
-                            .small()
                             .label(if self.show_token { "Hide" } else { "Show" })
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.show_token = !this.show_token;
@@ -575,7 +569,6 @@ impl Render for TelegramDialog {
 
         let mut actions = h_flex().w_full().gap_2().flex_wrap().child(
             primary_button("telegram-connect")
-                .small()
                 .label(submit_label(
                     token_configured,
                     self.busy == Some(Action::Connect),
@@ -587,7 +580,6 @@ impl Render for TelegramDialog {
             actions = actions
                 .child(
                     secondary_button("telegram-pair")
-                        .small()
                         .label(pair_label(paired, self.busy == Some(Action::Pair)))
                         .disabled(busy)
                         .on_click(cx.listener(|this, _, _, cx| this.act(Action::Pair, cx))),
@@ -595,7 +587,6 @@ impl Render for TelegramDialog {
                 .when(!self.confirm_disconnect, |this| {
                     this.child(
                         destructive_button("telegram-disconnect")
-                            .small()
                             .label("Disconnect")
                             .disabled(busy)
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -621,7 +612,6 @@ impl Render for TelegramDialog {
                         .gap_2()
                         .child(
                             destructive_button("telegram-disconnect-confirm")
-                                .small()
                                 .label(if self.busy == Some(Action::Disconnect) {
                                     "Disconnecting…"
                                 } else {
@@ -634,7 +624,6 @@ impl Render for TelegramDialog {
                         )
                         .child(
                             secondary_button("telegram-disconnect-keep")
-                                .small()
                                 .label("Keep it")
                                 .disabled(busy)
                                 .on_click(cx.listener(|this, _, _, cx| {

@@ -308,7 +308,6 @@ pub fn render_agent_message_note(
 pub fn trace_button(key: &str, trace_id: String, cx: &mut Context<ChatView>) -> AnyElement {
     icon_button(SharedString::from(format!("trace-{key}")))
         .icon(IconName::Search)
-        .xsmall()
         .tooltip("View message trace")
         .on_click(cx.listener(move |this, _, window, cx| {
             crate::views::chat::dev::open_trace(this.app_state().clone(), trace_id.clone(), window, cx);

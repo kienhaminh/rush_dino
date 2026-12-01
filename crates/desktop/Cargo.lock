@@ -5742,6 +5742,7 @@ dependencies = [
  "chrono",
  "dirs 5.0.1",
  "futures",
+ "gpui-base",
  "gpui-component",
  "gpui-kit-assets",
  "gpui-pre",

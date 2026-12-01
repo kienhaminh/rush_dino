@@ -3,12 +3,15 @@ use gpui::{
     ParentElement, Pixels, SharedString, StatefulInteractiveElement, Styled, Window,
     WindowAppearance, div, prelude::FluentBuilder as _, px, rgb,
 };
+use gpui_base::{Easing, Spring};
 use gpui_component::{
-    Sizable, Theme as ComponentTheme, ThemeColor, ThemeMode,
+    MotionTokens, Sizable, Theme as ComponentTheme, ThemeColor, ThemeMode,
     button::{Button, ButtonVariants},
+    dialog::DialogEntrance,
     h_flex, v_flex,
 };
 use serde::{Deserialize, Serialize};
+use std::time::Duration;
 
 use crate::fonts::{MONO_FONT_FAMILY, UI_FONT_FAMILY};
 
@@ -40,6 +43,18 @@ pub const RADIUS_TRACK: Pixels = px(7.0);
 pub const RADIUS_MD: Pixels = px(10.0);
 pub const RADIUS_LG: Pixels = px(14.0);
 pub const RADIUS_PILL: Pixels = px(999.0);
+
+/// Control heights `sm / default / lg` (`DESIGN.md` §3).
+pub const CONTROL_HEIGHT_SM: Pixels = px(24.0);
+pub const CONTROL_HEIGHT: Pixels = px(28.0);
+
+/// A disabled control fades whole to this opacity (`DESIGN_RULES.md`).
+pub const DISABLED_OPACITY: f32 = 0.45;
+
+/// Ease-out transition ladder (`DESIGN.md` §5): hover, press, switch, tick · panels · sheets.
+pub const MOTION_FAST: Duration = Duration::from_millis(150);
+pub const MOTION_PANEL: Duration = Duration::from_millis(200);
+pub const MOTION_SHEET: Duration = Duration::from_millis(300);
 
 /// Type scale in points/pixels (`DESIGN.md` §4).
 pub const TYPE_DISPLAY: Pixels = px(32.0);
@@ -620,7 +635,33 @@ pub fn apply_appearance(
         theme.radius_lg = RADIUS_LG;
         theme.window_radius = px(16.0);
         theme.shadow = false;
+        theme.motion = motion_tokens();
     });
+}
+
+/// `gpui_component` motion on the `DESIGN.md` §5 ladder: ease-out curves and critically damped
+/// (bounce-free) springs. Durations the crate hard-codes are listed in `docs/tech-debt.md`.
+pub fn motion_tokens() -> MotionTokens {
+    let mut motion = MotionTokens::default();
+    motion.duration_fast = MOTION_FAST;
+    motion.duration_normal = MOTION_PANEL;
+    motion.duration_slow = MOTION_SHEET;
+    motion.easing_exit = Easing::EaseOut;
+    // Checkbox ticks, accordions and sliders.
+    motion.spring_control = Spring::new(MOTION_FAST);
+    // Switch thumbs and tab indicators travel in pixels; the default spring here overshoots.
+    motion.spring_move = Spring::new(MOTION_FAST).with_epsilon(0.1);
+    motion
+}
+
+/// How dialogs enter: a 200ms ease-out fade and short settle (`MOTION_PANEL`); none in
+/// screenshot builds, so captures never catch a dialog mid-entrance.
+pub fn dialog_entrance() -> DialogEntrance {
+    if cfg!(feature = "visual-snapshot") {
+        DialogEntrance::None
+    } else {
+        DialogEntrance::FadeSlide
+    }
 }
 
 /// Re-applies the theme when the OS appearance changes while preference is `System`.
@@ -643,12 +684,30 @@ pub fn sync_system_appearance(window: Option<&mut Window>, cx: &mut App) {
 /// Height of list and palette rows (DESIGN.md §3).
 pub const LIST_ROW_HEIGHT: Pixels = px(40.0);
 
+/// Single-line field or select (`Input`, `Select`): default 28px height, `md` corners, 13px text.
+pub fn field_control<T: Styled + Sizable>(control: T) -> T {
+    field_area(control.small()).h(CONTROL_HEIGHT)
+}
+
+/// Multi-line field (`Textarea`): `md` corners and 13px text; it keeps its own height.
+pub fn field_area<T: Styled>(control: T) -> T {
+    control.rounded(RADIUS_MD).text_size(TYPE_SECONDARY)
+}
+
+/// Floating layer (popover, menu): `lg` corners on `surfaceRaised` with `shadowFloat`.
+pub fn floating_surface<T: Styled>(surface: T, rush: &RushTheme) -> T {
+    surface
+        .rounded(RADIUS_LG)
+        .bg(rush.raised)
+        .shadow(rush.shadow_float())
+}
+
 /// Sizes a labelled button to DESIGN.md `sm`: 24px tall, 12px text, 5px corners.
 /// (`gpui_component`'s `Small` draws 14px text, so this starts from `XSmall` and sets the height.)
 fn sm_button(button: Button) -> Button {
     button
         .xsmall()
-        .h(px(24.0))
+        .h(CONTROL_HEIGHT_SM)
         .px_2p5()
         .rounded(RADIUS_CONTROL_SM)
 }
@@ -843,7 +902,7 @@ impl<T: Copy + PartialEq + 'static> gpui::RenderOnce for SegmentedControl<T> {
             .gap(px(2.0))
             .rounded(RADIUS_TRACK)
             .bg(rush.fill)
-            .when(disabled, |this| this.opacity(0.5))
+            .when(disabled, |this| this.opacity(DISABLED_OPACITY))
             .when(!disabled, |this| {
                 let on_select = self.on_select.clone();
                 let values = values.clone();
@@ -896,5 +955,109 @@ impl<T: Copy + PartialEq + 'static> gpui::RenderOnce for SegmentedControl<T> {
         }
 
         track
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{AbsoluteLength, DefiniteLength, Length, StyleRefinement};
+    use gpui_component::Size;
+
+    /// A bare styled control, standing in for `Input` / `Select` (both `Styled + Sizable`).
+    #[derive(Default)]
+    struct Probe {
+        style: StyleRefinement,
+        size: Option<Size>,
+    }
+
+    impl Styled for Probe {
+        fn style(&mut self) -> &mut StyleRefinement {
+            &mut self.style
+        }
+    }
+
+    impl Sizable for Probe {
+        fn with_size(mut self, size: impl Into<Size>) -> Self {
+            self.size = Some(size.into());
+            self
+        }
+    }
+
+    fn px_of(length: Option<AbsoluteLength>) -> Option<Pixels> {
+        match length {
+            Some(AbsoluteLength::Pixels(px)) => Some(px),
+            _ => None,
+        }
+    }
+
+    fn height_of(style: &StyleRefinement) -> Option<Pixels> {
+        match style.size.height {
+            Some(Length::Definite(DefiniteLength::Absolute(AbsoluteLength::Pixels(px)))) => {
+                Some(px)
+            }
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn field_is_default_height_with_md_corners_and_control_text() {
+        let mut field = field_control(Probe::default());
+        assert_eq!(field.size, Some(Size::Small));
+        let style = field.style();
+        assert_eq!(height_of(style), Some(CONTROL_HEIGHT));
+        assert_eq!(CONTROL_HEIGHT, px(28.0));
+        assert_eq!(px_of(style.corner_radii.top_left), Some(RADIUS_MD));
+        assert_eq!(px_of(style.corner_radii.bottom_right), Some(RADIUS_MD));
+        assert_eq!(px_of(style.text.font_size), Some(TYPE_SECONDARY));
+    }
+
+    #[test]
+    fn multiline_field_keeps_its_height() {
+        let mut area = field_area(Probe::default());
+        let style = area.style();
+        assert_eq!(height_of(style), None);
+        assert_eq!(px_of(style.corner_radii.top_left), Some(RADIUS_MD));
+        assert_eq!(px_of(style.text.font_size), Some(TYPE_SECONDARY));
+    }
+
+    #[test]
+    fn floating_surface_is_lg_raised_with_shadow_float() {
+        for rush in [RushTheme::light(), RushTheme::dark()] {
+            let mut surface = floating_surface(div(), &rush);
+            let style = surface.style();
+            assert_eq!(px_of(style.corner_radii.top_left), Some(RADIUS_LG));
+            assert_eq!(style.box_shadow, Some(rush.shadow_float()));
+            assert_eq!(
+                style.background.as_ref().and_then(|fill| fill.color()),
+                Some(rush.raised.into())
+            );
+        }
+    }
+
+    #[test]
+    fn motion_follows_the_design_ladder() {
+        let motion = motion_tokens();
+        assert_eq!(motion.duration_fast, Duration::from_millis(150));
+        assert_eq!(motion.duration_normal, Duration::from_millis(200));
+        assert_eq!(motion.duration_slow, Duration::from_millis(300));
+        // Every curve eases out: past halfway at the midpoint, never past the end.
+        for easing in [
+            &motion.easing_enter,
+            &motion.easing_exit,
+            &motion.easing_move,
+        ] {
+            assert!(easing.sample(0.5) > 0.5);
+            for step in 0..=20 {
+                assert!(easing.sample(step as f32 / 20.0) <= 1.0 + f32::EPSILON);
+            }
+        }
+        // Springs: 150ms response, critically damped (no bounce).
+        let control = format!("{:?}", motion.spring_control);
+        let switch = format!("{:?}", motion.spring_move);
+        for spring in [&control, &switch] {
+            assert!(spring.contains("response: 150ms"), "{spring}");
+            assert!(spring.contains("damping: 1.0"), "{spring}");
+        }
     }
 }

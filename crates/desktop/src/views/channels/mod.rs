@@ -52,7 +52,8 @@ use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
 use crate::state::{AppState, NavSection};
 use crate::theme::{
     ActiveRushTheme as _, RADIUS_MD, RADIUS_PILL, RADIUS_SM, RushTheme, TYPE_BODY, TYPE_MICRO,
-    TYPE_SECONDARY, TYPE_TITLE, destructive_button, primary_button, secondary_button,
+    TYPE_SECONDARY, TYPE_TITLE, destructive_button, dialog_entrance, field_area, primary_button,
+    secondary_button,
 };
 use crate::views::routines::model::format_stamp;
 
@@ -545,9 +546,7 @@ fn confirm(
                             }),
                     ),
             )
-            .when(cfg!(feature = "visual-snapshot"), |d| {
-                d.entrance(gpui_component::dialog::DialogEntrance::None)
-            })
+            .entrance(dialog_entrance())
     });
 }
 
@@ -695,7 +694,6 @@ impl ChannelsView {
         let locked = self.saving;
 
         let state_menu = secondary_button("channel-state")
-            .small()
             .label(channel.state.label())
             .icon(IconName::ChevronDown)
             .disabled(locked)
@@ -741,7 +739,6 @@ impl ChannelsView {
         let seats = channel.seats.iter().map(|seat| {
             let bot_id = seat.bot_id.clone();
             let role_menu = secondary_button(SharedString::from(format!("channel-seat-{}", seat.bot_id)))
-                .small()
                 .label(seat.role.label())
                 .icon(IconName::ChevronDown)
                 .disabled(locked)
@@ -796,14 +793,13 @@ impl ChannelsView {
         let notes_block = v_flex()
             .gap_2()
             .child(section_title("Notes for the bots", rush))
-            .child(Textarea::new(&self.notes_input))
+            .child(field_area(Textarea::new(&self.notes_input)))
             .child(
                 h_flex()
                     .gap_3()
                     .items_center()
                     .child(
                         secondary_button("channel-save-notes")
-                            .small()
                             .label("Save notes")
                             .disabled(!notes_changed || locked || notes_count > NOTES_MAX_CHARS)
                             .on_click(cx.listener(|this, _, _, cx| this.save_notes(cx))),
@@ -872,7 +868,6 @@ impl ChannelsView {
                     .child(
                         h_flex().child(
                             secondary_button("channel-messages-retry")
-                                .small()
                                 .label("Try again")
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.messages = None;
@@ -896,7 +891,6 @@ impl ChannelsView {
                 let user = user.to_owned();
                 let name = author.clone();
                 secondary_button(SharedString::from(format!("channel-participant-{}", message.id)))
-                    .xsmall()
                     .label(current.label())
                     .icon(IconName::ChevronDown)
                     .disabled(locked)
@@ -995,7 +989,6 @@ impl ChannelsView {
                     .child(
                         h_flex().child(
                             primary_button("channels-retry")
-                                .small()
                                 .label("Try again")
                                 .disabled(!ready)
                                 .on_click(cx.listener(|this, _, _, cx| {

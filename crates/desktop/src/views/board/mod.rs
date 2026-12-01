@@ -34,7 +34,7 @@ use crate::state::AppState;
 use crate::theme::{
     ActiveRushTheme as _, RADIUS_CONTROL_SM, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RADIUS_SM,
     RushTheme, TYPE_BODY, TYPE_EYEBROW, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE,
-    ghost_button, icon_button, primary_button, secondary_button,
+    field_control, floating_surface, ghost_button, icon_button, primary_button, secondary_button,
 };
 use crate::views::chat::avatar::render_bot_avatar;
 
@@ -126,8 +126,7 @@ impl BoardView {
             .pt_3()
             .child(
                 div().w(px(SEARCH_WIDTH)).child(
-                    Input::new(&self.search)
-                        .small()
+                    field_control(Input::new(&self.search))
                         .cleanable(true)
                         .text_size(TYPE_SECONDARY),
                 ),
@@ -739,7 +738,7 @@ fn filter_menu(
         highlight,
     } = keys;
     let open_board = board.clone();
-    Popover::new(gpui::SharedString::from(format!("{id}-menu")))
+    let popover = Popover::new(gpui::SharedString::from(format!("{id}-menu")))
         .anchor(Anchor::TopLeft)
         .trigger(trigger)
         .track_focus(&focus)
@@ -870,7 +869,8 @@ fn filter_menu(
                         ),
                     )
                 })
-        })
+        });
+    floating_surface(popover, &rush)
 }
 
 /// The bot filter's trigger label: "All bots", one bot, or up to three avatars and "N bots".

@@ -24,7 +24,7 @@ use crate::models::space_pages::Load;
 use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
 use crate::theme::{
     RADIUS_LG, RADIUS_MD, RADIUS_PILL, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY,
-    ghost_button, icon_button, primary_button, secondary_button,
+    field_control, ghost_button, icon_button, primary_button, secondary_button,
 };
 
 /// The page column's width, as on the web.
@@ -142,7 +142,6 @@ impl OfficeSpaceView {
                     .when(!confirming, |this| {
                         this.child(
                             ghost_button(SharedString::from(format!("office-restore-{}", p.id)))
-                                .small()
                                 .label("Restore")
                                 .disabled(busy)
                                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -152,7 +151,6 @@ impl OfficeSpaceView {
                         )
                         .child(
                             ghost_button(SharedString::from(format!("office-delete-{}", p.id)))
-                                .small()
                                 .label("Delete")
                                 .disabled(busy)
                                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -162,13 +160,12 @@ impl OfficeSpaceView {
                         )
                     })
                     .when(confirming, |this| {
-                        this.child(ghost_button("office-delete-cancel").small().label("Cancel").on_click(cx.listener(|this, _, _, cx| {
+                        this.child(ghost_button("office-delete-cancel").label("Cancel").on_click(cx.listener(|this, _, _, cx| {
                             this.confirm_delete = None;
                             cx.notify();
                         })))
                         .child(
                             crate::theme::destructive_button("office-delete-confirm")
-                                .small()
                                 .label("Delete for good")
                                 .disabled(busy)
                                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -314,10 +311,15 @@ impl OfficeSpaceView {
                         .text_color(rush.attention)
                         .child("This page is in Trash.")
                         .child(div().flex_1())
-                        .child(secondary_button("office-page-restore").small().label("Restore").on_click(cx.listener(move |this, _, _, cx| {
-                            let id = restore_id.clone();
-                            this.app_state.update(cx, |s, cx| s.office_set_trashed(id, false, cx));
-                        }))),
+                        .child(
+                            secondary_button("office-page-restore")
+                                .label("Restore")
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    let id = restore_id.clone();
+                                    this.app_state
+                                        .update(cx, |s, cx| s.office_set_trashed(id, false, cx));
+                                })),
+                        ),
                 )
             })
             .child(
@@ -428,7 +430,10 @@ impl OfficeSpaceView {
         // Tags.
         let tags = props.tags.clone().unwrap_or_default();
         let tags_value = match &self.tags_input {
-            Some(input) => div().w_full().child(Input::new(input).small()).into_any_element(),
+            Some(input) => div()
+                .w_full()
+                .child(field_control(Input::new(input)))
+                .into_any_element(),
             None => {
                 let joined = tags.join(", ");
                 h_flex()
@@ -514,7 +519,7 @@ fn muted_inline(text: &'static str, rush: RushTheme) -> AnyElement {
 }
 
 fn picker(id: &'static str, value: AnyElement, _rush: RushTheme) -> gpui_component::button::Button {
-    crate::theme::ghost_button(id).small().child(value)
+    crate::theme::ghost_button(id).child(value)
 }
 
 fn property_row(icon: KitIcon, label: &'static str, value: AnyElement, rush: RushTheme) -> AnyElement {

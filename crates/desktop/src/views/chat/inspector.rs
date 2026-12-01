@@ -18,7 +18,7 @@ use crate::models::{
 };
 use crate::theme::{
     ActiveRushTheme as _, RADIUS_MD, RADIUS_PILL, RushTheme, TYPE_HEADLINE, TYPE_MICRO,
-    TYPE_SECONDARY, ghost_button, icon_button, section_label,
+    TYPE_SECONDARY, floating_surface, ghost_button, icon_button, section_label,
 };
 use crate::views::chat::avatar::render_bot_avatar;
 use crate::views::chat::model_picker::ModelPicker;
@@ -500,7 +500,7 @@ fn setup_rows(
     let model_menu = {
         let picker = picker.clone();
         let open = picker.read(cx).is_open() && !locked;
-        Popover::new("inspector-setup-model-popover")
+        floating_surface(Popover::new("inspector-setup-model-popover"), &rush)
             .anchor(Anchor::TopRight)
             .open(open)
             .on_open_change({

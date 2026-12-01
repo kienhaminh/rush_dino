@@ -302,7 +302,6 @@ impl MetricsPanel {
                 .child(
                     h_flex().child(
                         secondary_button(id)
-                            .small()
                             .label("Try again")
                             .disabled(slot.loading)
                             .on_click(cx.listener(|this, _, _, cx| this.ensure_tab(true, cx))),
@@ -326,7 +325,6 @@ impl MetricsPanel {
         let base = data.tool_activity.clone().unwrap_or_default();
         let options = tool_options(&base.tools, &tool);
         let picker = secondary_button("metrics-tool-picker")
-            .small()
             .label(if tool.is_empty() { "All tools".to_owned() } else { tool.clone() })
             .icon(IconName::ChevronDown)
             .dropdown_menu({
@@ -362,7 +360,6 @@ impl MetricsPanel {
                 .child(muted(err, rush))
                 .child(
                     secondary_button("metrics-tool-retry")
-                        .small()
                         .label("Retry")
                         .on_click(cx.listener(|this, _, _, cx| this.ensure_tab(true, cx))),
                 )
@@ -454,7 +451,6 @@ impl MetricsPanel {
         let min = self.tabs.min_calls.max(1.0);
         let filtered = filter_tools(&opt.tools, group, min);
         let group_menu = secondary_button("metrics-tool-group")
-            .small()
             .label(group.label())
             .icon(IconName::ChevronDown)
             .dropdown_menu({
@@ -473,7 +469,6 @@ impl MetricsPanel {
                 }
             });
         let min_menu = secondary_button("metrics-tool-min")
-            .small()
             .label(MIN_CALLS.iter().find(|(v, _)| *v == min).map_or("Min. 1 call", |(_, l)| *l))
             .icon(IconName::ChevronDown)
             .dropdown_menu({
@@ -669,7 +664,6 @@ impl MetricsPanel {
                 .unwrap_or_else(|| "Select conversation".to_owned());
             let list = r.conversations.clone();
             secondary_button("metrics-cache-conversation")
-                .small()
                 .label(title)
                 .icon(IconName::ChevronDown)
                 .dropdown_menu(move |menu, _, _| {
@@ -843,7 +837,6 @@ impl MetricsPanel {
                 };
                 let entity = entity.clone();
                 let menu = secondary_button(SharedString::from(format!("metrics-cohort-{side}-{}", d.as_str())))
-                    .small()
                     .label(shown)
                     .icon(IconName::ChevronDown)
                     .disabled(empty)
@@ -880,7 +873,6 @@ impl MetricsPanel {
                 .child(muted("Recorded filter values could not be loaded. Retry to choose values.", rush))
                 .child(
                     secondary_button("metrics-catalog-retry")
-                        .small()
                         .label("Retry options")
                         .on_click(cx.listener(|this, _, _, cx| this.ensure_tab(true, cx))),
                 )
@@ -980,7 +972,6 @@ impl MetricsPanel {
                                 let app_state = self.app_state.clone();
                                 this.child(
                                     secondary_button(SharedString::from(format!("metrics-loop-trace-{i}")))
-                                        .small()
                                         .label("Open trace")
                                         .on_click(move |_, window, cx| {
                                             crate::views::chat::dev::open_trace(app_state.clone(), id.clone(), window, cx)

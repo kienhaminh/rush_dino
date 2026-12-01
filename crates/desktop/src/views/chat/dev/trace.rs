@@ -29,7 +29,7 @@ use crate::fonts::MONO_FONT_FAMILY;
 use crate::state::AppState;
 use crate::theme::{
     ActiveRushTheme as _, RADIUS_SM, RushTheme, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY,
-    TYPE_TITLE, icon_button, secondary_button, segmented,
+    TYPE_TITLE, dialog_entrance, icon_button, secondary_button, segmented,
 };
 use crate::views::metrics::model::Slot;
 
@@ -65,9 +65,7 @@ pub fn open_trace(app_state: Entity<AppState>, trace_id: String, window: &mut Wi
             .p_0()
             .close_button(false)
             .child(div().h(px(h)).child(browser.clone()))
-            .when(cfg!(feature = "visual-snapshot"), |d| {
-                d.entrance(gpui_component::dialog::DialogEntrance::None)
-            })
+            .entrance(dialog_entrance())
     });
 }
 
@@ -255,7 +253,6 @@ impl TraceBrowser {
                 let origin = self.origin.clone();
                 this.child(
                     secondary_button("trace-back")
-                        .small()
                         .label("Back to original trace")
                         .on_click(cx.listener(move |b, _, _, cx| b.show_trace(origin.clone(), cx))),
                 )
@@ -279,7 +276,6 @@ impl TraceBrowser {
             )
             .child(
                 secondary_button("trace-done")
-                    .small()
                     .label("Done")
                     .on_click(|_, window, cx| window.close_dialog(cx)),
             )
@@ -298,7 +294,6 @@ impl TraceBrowser {
         let entity = cx.entity();
         let options = options.to_vec();
         secondary_button(id)
-            .small()
             .label(label(chosen))
             .icon(IconName::ChevronDown)
             .dropdown_menu(move |menu, _, _| {
@@ -366,7 +361,6 @@ impl TraceBrowser {
                 .justify_between()
                 .child(
                     secondary_button("trace-prev")
-                        .small()
                         .label("Previous")
                         .disabled(self.offset == 0)
                         .on_click(cx.listener(|b, _, _, cx| b.page(false, cx))),
@@ -374,7 +368,6 @@ impl TraceBrowser {
                 .child(muted(label, rush))
                 .child(
                     secondary_button("trace-next")
-                        .small()
                         .label("Next")
                         .disabled(self.offset + PAGE >= total)
                         .on_click(cx.listener(|b, _, _, cx| b.page(true, cx))),
@@ -491,7 +484,6 @@ impl TraceBrowser {
                         .child(div().w(px(16.0)).when(row.has_children, |this| {
                             this.child(
                                 icon_button(SharedString::from(format!("trace-toggle-{i}")))
-                                    .xsmall()
                                     .icon(if collapsed { IconName::ChevronRight } else { IconName::ChevronDown })
                                     .tooltip(if collapsed { format!("Expand {}", s.name) } else { format!("Collapse {}", s.name) })
                                     .on_click(cx.listener(move |b, _, _, cx| {
@@ -684,7 +676,6 @@ fn error_state(
         .child(
             h_flex().pt_1().child(
                 secondary_button(id)
-                    .small()
                     .label("Try again")
                     .on_click(cx.listener(move |b, _, _, cx| retry(b, cx))),
             ),

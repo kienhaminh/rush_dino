@@ -6,13 +6,18 @@ use gpui::{
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled, div,
     prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Disableable as _, Icon, Sizable as _, h_flex, input::Input, scroll::ScrollableElement as _, v_flex};
+use gpui_component::{
+    Disableable as _, Icon, h_flex, input::Input, scroll::ScrollableElement as _, v_flex,
+};
 use gpui_kit_assets::IconName as KitIcon;
 
 use super::{DesignSpaceView, Menu};
 use crate::models::space_design::{Layer, LayerKind};
 use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
-use crate::theme::{RADIUS_CONTROL_SM, RADIUS_MD, RushTheme, TYPE_MICRO, TYPE_SECONDARY, ghost_button, icon_button, secondary_button};
+use crate::theme::{
+    RADIUS_CONTROL_SM, RADIUS_MD, RushTheme, TYPE_MICRO, TYPE_SECONDARY, field_control,
+    ghost_button, icon_button, secondary_button,
+};
 
 fn layer_icon(kind: LayerKind) -> KitIcon {
     match kind {
@@ -150,7 +155,12 @@ impl DesignSpaceView {
                     )
                     .children(menu.map(|m| div().absolute().top(px(36.0)).left_0().child(gpui::deferred(gpui::anchored().snap_to_window_with_margin(px(8.0)).child(m)).with_priority(1)))),
             )
-            .child(icon_button("design-collapse").icon(Icon::new(KitIcon::PanelLeft)).xsmall().disabled(true).tooltip("Collapse panel"));
+            .child(
+                icon_button("design-collapse")
+                    .icon(Icon::new(KitIcon::PanelLeft))
+                    .disabled(true)
+                    .tooltip("Collapse panel"),
+            );
 
         let form = self.adding.then(|| div().border_t_1().border_color(rush.hair).px_3().py_2().child(self.render_register_form(true, registering, cx)));
 
@@ -161,7 +171,14 @@ impl DesignSpaceView {
             .gap_0p5()
             .child(tab("File", true, rush))
             .child(tab("Assets", false, rush))
-            .child(div().ml_auto().child(icon_button("design-search-layers").icon(Icon::new(KitIcon::Search)).xsmall().disabled(true).tooltip("Search layers")));
+            .child(
+                div().ml_auto().child(
+                    icon_button("design-search-layers")
+                        .icon(Icon::new(KitIcon::Search))
+                        .disabled(true)
+                        .tooltip("Search layers"),
+                ),
+            );
 
         let mut page_rows: Vec<AnyElement> = Vec::new();
         if pages.is_empty() {
@@ -237,22 +254,25 @@ impl DesignSpaceView {
         v_flex()
             .w_full()
             .gap_2()
-            .child(Input::new(&self.register_path).small())
-            .child(Input::new(&self.register_name).small())
+            .child(field_control(Input::new(&self.register_path)))
+            .child(field_control(Input::new(&self.register_name)))
             .child(
                 h_flex()
                     .justify_end()
                     .gap_2()
                     .when(cancel, |d| {
-                        d.child(ghost_button("design-register-cancel").label("Cancel").small().on_click(cx.listener(|this, _, _, cx| {
-                            this.adding = false;
-                            cx.notify();
-                        })))
+                        d.child(
+                            ghost_button("design-register-cancel")
+                                .label("Cancel")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.adding = false;
+                                    cx.notify();
+                                })),
+                        )
                     })
                     .child(
                         secondary_button("design-register")
                             .label("Add design file")
-                            .small()
                             .disabled(registering || !has_path)
                             .on_click(cx.listener(|this, _, window, cx| this.register(window, cx))),
                     ),

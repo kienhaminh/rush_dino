@@ -607,7 +607,6 @@ impl Render for MetricsPanel {
         let refresh = secondary_button("metrics-refresh")
             .icon(IconName::Redo)
             .label("Refresh")
-            .small()
             .loading(self.load.loading)
             .disabled(!ready || self.load.loading)
             .on_click(cx.listener(|this, _, _, cx| this.reload(cx)));
@@ -650,7 +649,6 @@ impl Render for MetricsPanel {
                         h_flex().child(
                             secondary_button("metrics-retry")
                                 .label("Try again")
-                                .small()
                                 .disabled(!ready || self.load.loading)
                                 .on_click(cx.listener(|this, _, _, cx| this.reload(cx))),
                         ),

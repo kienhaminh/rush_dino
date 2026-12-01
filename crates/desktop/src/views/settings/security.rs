@@ -9,7 +9,8 @@ use gpui_component::{
 use serde_json::{Value, json};
 
 use crate::theme::{
-    RushTheme, TYPE_MICRO, TYPE_SECONDARY, destructive_button, secondary_button, segmented,
+    RushTheme, TYPE_MICRO, TYPE_SECONDARY, destructive_button, dialog_entrance, secondary_button,
+    segmented,
 };
 
 use super::SettingsView;
@@ -252,9 +253,7 @@ fn open_confirmation(
                             }),
                     ),
             )
-            .when(cfg!(feature = "visual-snapshot"), |d| {
-                d.entrance(gpui_component::dialog::DialogEntrance::None)
-            })
+            .entrance(dialog_entrance())
     });
 }
 

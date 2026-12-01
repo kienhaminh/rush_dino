@@ -13,7 +13,7 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Disableable as _, Icon, IconName, Sizable as _, h_flex,
+    Disableable as _, Icon, IconName, h_flex,
     input::{Input, InputState, Textarea, TextareaState},
     scroll::ScrollableElement as _,
     select::{Select, SelectEvent, SelectItem, SelectState},
@@ -27,8 +27,8 @@ use crate::models::{BundledSpaceSpec, SpaceView};
 use crate::state::AppState;
 use crate::theme::{
     ActiveRushTheme, RADIUS_LG, RADIUS_MD, RushTheme, TYPE_BODY, TYPE_HEADLINE, TYPE_MICRO,
-    TYPE_SECONDARY, TYPE_TITLE, destructive_button, ghost_button, icon_button, primary_button,
-    secondary_button, section_label,
+    TYPE_SECONDARY, TYPE_TITLE, destructive_button, field_area, field_control, ghost_button,
+    icon_button, primary_button, secondary_button, section_label,
 };
 use helpers::{
     available_space_catalog, display_space_name, format_query_result, format_space_bots_summary,
@@ -578,7 +578,7 @@ impl SpacesView {
                     .w_full()
                     .gap_2()
                     .items_center()
-                    .child(div().flex_1().min_w_0().child(Input::new(&self.install_source_input).small()))
+                    .child(div().flex_1().min_w_0().child(field_control(Input::new(&self.install_source_input))))
                     .child(
                         primary_button("spaces-install-submit")
                             .label(if installing { "Installing…" } else { "Install" })
@@ -821,8 +821,7 @@ impl SpacesView {
                         .gap_1()
                         .child(section_label("Preset query", &rush))
                         .child(
-                            Select::new(&self.query_preset_select)
-                                .small()
+                            field_control(Select::new(&self.query_preset_select))
                                 .placeholder("Choose a preset…"),
                         ),
                 )
@@ -837,7 +836,7 @@ impl SpacesView {
                             .flex_1()
                             .min_w_0()
                             .font(mono_font(FontWeight::NORMAL))
-                            .child(Input::new(&self.query_name_input).small()),
+                            .child(field_control(Input::new(&self.query_name_input))),
                     )
                     .child(
                         run_query_button
@@ -859,7 +858,7 @@ impl SpacesView {
                 div()
                     .w_full()
                     .font(mono_font(FontWeight::NORMAL))
-                    .child(Textarea::new(&self.query_params_input)),
+                    .child(field_area(Textarea::new(&self.query_params_input))),
             )
             .when_some(self.query_error.clone(), |el, err| {
                 el.child(render_inline_feedback(&err, true, &rush))

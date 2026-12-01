@@ -7,7 +7,9 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Disableable as _, Icon, IconName, Sizable as _, button::ButtonVariants as _, h_flex,
+    Disableable as _, Icon, IconName,
+    button::ButtonVariants as _,
+    h_flex,
     input::Textarea,
     menu::{DropdownMenu as _, PopupMenuItem},
     scroll::ScrollableElement as _,
@@ -404,7 +406,6 @@ impl BuildSpaceView {
         let recent = recent_projects(&page.repos);
         let this = cx.entity();
         ghost_button("build-project-chip")
-            .small()
             .child(
                 h_flex()
                     .gap_1p5()

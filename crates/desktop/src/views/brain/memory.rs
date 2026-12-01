@@ -7,7 +7,7 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Icon, IconName, Selectable as _, Sizable as _, h_flex,
+    Icon, IconName, Selectable as _, h_flex,
     menu::{DropdownMenu as _, PopupMenuItem},
     scroll::ScrollableElement as _,
     v_flex,
@@ -668,7 +668,6 @@ fn undo_menu(
     ));
     let _ = cx;
     ghost_button(id)
-        .xsmall()
         .label("Undo")
         .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
             UNDO_REASONS

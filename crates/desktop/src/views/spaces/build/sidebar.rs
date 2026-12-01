@@ -21,7 +21,9 @@ use crate::models::space_build::{
     project_tree, session_matches, sidebar_counts, status_tone,
 };
 use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
-use crate::theme::{RADIUS_MD, RADIUS_PILL, RushTheme, TYPE_MICRO, TYPE_SECONDARY, icon_button};
+use crate::theme::{
+    RADIUS_MD, RADIUS_PILL, RushTheme, TYPE_MICRO, TYPE_SECONDARY, field_control, icon_button,
+};
 
 pub(crate) use crate::views::spaces::mission_feed::tone_color;
 
@@ -84,7 +86,6 @@ impl BuildSpaceView {
                     .flex_shrink_0()
                     .child(
                         icon_button("build-new-thread")
-                            .xsmall()
                             .tooltip("New session")
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.app_state.update(cx, |s, cx| s.build_start_new(None, cx));
@@ -94,7 +95,6 @@ impl BuildSpaceView {
                     )
                     .child(
                         icon_button("build-search")
-                            .xsmall()
                             .tooltip("Search")
                             .on_click(cx.listener(|this, _, window, cx| {
                                 if this.search_open {
@@ -109,7 +109,6 @@ impl BuildSpaceView {
                     )
                     .child(
                         icon_button("build-view")
-                            .xsmall()
                             .tooltip("View")
                             .child(Icon::new(KitIcon::ListFilter).size(px(15.0)))
                             .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
@@ -230,8 +229,7 @@ impl BuildSpaceView {
             .when(self.search_open, |this| {
                 this.child(
                     div().px(px(12.0)).pb_2().child(
-                        Input::new(&self.search)
-                            .small()
+                        field_control(Input::new(&self.search))
                             .cleanable(true)
                             .prefix(Icon::new(IconName::Search).small().text_color(rush.icon)),
                     ),
@@ -413,7 +411,6 @@ impl BuildSpaceView {
             .group_hover(group, |s| s.visible())
             .child(
                 icon_button(SharedString::from(format!("build-pin-{kind}-{scope}-{id}")))
-                    .xsmall()
                     .tooltip(if pinned { "Unpin" } else { "Pin" })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();

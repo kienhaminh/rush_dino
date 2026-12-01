@@ -35,7 +35,9 @@ use gpui::{
     ParentElement, Render, SharedString, Styled, Subscription, Task, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Disableable, Icon, IconName, Sizable as _, WindowExt as _, checkbox::Checkbox, h_flex,
+    Disableable, Icon, IconName, WindowExt as _,
+    checkbox::Checkbox,
+    h_flex,
     input::{Input, InputEvent, InputState, Textarea, TextareaState},
     menu::{DropdownMenu as _, PopupMenuItem},
     v_flex,
@@ -48,7 +50,8 @@ use crate::fonts::MONO_FONT_FAMILY;
 use crate::state::AppState;
 use crate::theme::{
     ActiveRushTheme, RADIUS_MD, RushTheme, TYPE_MICRO, TYPE_SECONDARY, destructive_button,
-    ghost_button, primary_button, secondary_button, segmented_control,
+    dialog_entrance, field_area, field_control, ghost_button, primary_button, secondary_button,
+    segmented_control,
 };
 
 use self::model::{
@@ -112,10 +115,7 @@ pub fn open_routines_dialog(
         d.title(title.clone())
             .w(px(DIALOG_WIDTH))
             .child(dialog.clone())
-            // Snapshot runs do not advance time, so the entrance would never finish.
-            .when(cfg!(feature = "visual-snapshot"), |d| {
-                d.entrance(gpui_component::dialog::DialogEntrance::None)
-            })
+            .entrance(dialog_entrance())
     });
 }
 
@@ -451,7 +451,6 @@ impl RoutinesDialog {
             .map(|(_, l)| *l)
             .unwrap_or("Agent default");
         let tier_menu = secondary_button("routine-tier")
-            .small()
             .label(tier_label)
             .icon(IconName::ChevronDown)
             .dropdown_menu({
@@ -475,7 +474,6 @@ impl RoutinesDialog {
             });
 
         let cadence_menu = secondary_button("routine-cadence")
-            .small()
             .label(self.draft.cadence.label())
             .icon(IconName::ChevronDown)
             .dropdown_menu({
@@ -518,13 +516,13 @@ impl RoutinesDialog {
         let schedule: AnyElement = match self.draft.cadence {
             Cadence::Interval => field(
                 "Interval (seconds)".to_owned(),
-                Input::new(&self.interval_input).small(),
+                field_control(Input::new(&self.interval_input)),
                 rush,
             )
             .into_any_element(),
             Cadence::Cron => field(
                 format!("Cron expression ({})", self.draft.timezone.as_str()),
-                Input::new(&self.cron_input).small(),
+                field_control(Input::new(&self.cron_input)),
                 rush,
             )
             .into_any_element(),
@@ -565,8 +563,19 @@ impl RoutinesDialog {
                     .w_full()
                     .gap_3()
                     .items_end()
-                    .child(field("Routine name", Input::new(&self.name_input).small(), rush).flex_1())
-                    .child(field("Model tier", h_flex().child(tier_menu), rush).flex_shrink_0().w(px(150.0))),
+                    .child(
+                        field(
+                            "Routine name",
+                            field_control(Input::new(&self.name_input)),
+                            rush,
+                        )
+                        .flex_1(),
+                    )
+                    .child(
+                        field("Model tier", h_flex().child(tier_menu), rush)
+                            .flex_shrink_0()
+                            .w(px(150.0)),
+                    ),
             )
             .child(
                 h_flex()
@@ -578,7 +587,11 @@ impl RoutinesDialog {
                     .child(field("Timezone", timezone, rush).flex_shrink_0().w(px(150.0))),
             )
             .child(schedule)
-            .child(field("Prompt", Textarea::new(&self.prompt_input), rush))
+            .child(field(
+                "Prompt",
+                field_area(Textarea::new(&self.prompt_input)),
+                rush,
+            ))
             .child(quiet)
             .when_some(self.form_error.as_deref(), |this, err| this.child(error_line(err, rush)))
             .child(
@@ -588,7 +601,6 @@ impl RoutinesDialog {
                     .justify_end()
                     .child(
                         ghost_button("routine-cancel")
-                            .small()
                             .label("Cancel")
                             .disabled(self.saving)
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -600,7 +612,6 @@ impl RoutinesDialog {
                     )
                     .child(
                         primary_button("routine-save")
-                            .small()
                             .label(match (self.saving, editing) {
                                 (true, true) => "Saving…",
                                 (true, false) => "Creating…",
@@ -641,7 +652,6 @@ impl RoutinesDialog {
         let enabled = routine.enabled;
         let mut actions = h_flex().gap_1().flex_wrap().child(
             secondary_button(("routine-run", ix))
-                .small()
                 .label("Run now")
                 .disabled(busy)
                 .on_click(cx.listener({
@@ -652,7 +662,6 @@ impl RoutinesDialog {
         actions = actions
             .child(
                 ghost_button(("routine-edit", ix))
-                    .small()
                     .label("Edit")
                     .disabled(busy)
                     .on_click(cx.listener({
@@ -662,7 +671,6 @@ impl RoutinesDialog {
             )
             .child(
                 ghost_button(("routine-toggle", ix))
-                    .small()
                     .label(if enabled { "Disable" } else { "Enable" })
                     .disabled(busy)
                     .on_click(cx.listener({
@@ -680,7 +688,6 @@ impl RoutinesDialog {
             )
             .child(
                 ghost_button(("routine-history", ix))
-                    .small()
                     .label(if history { "Hide runs" } else { "Runs" })
                     .on_click(cx.listener({
                         let id = id.clone();
@@ -699,7 +706,6 @@ impl RoutinesDialog {
             actions
                 .child(
                     destructive_button(("routine-delete-confirm", ix))
-                        .small()
                         .label("Delete routine")
                         .disabled(busy)
                         .on_click(cx.listener({
@@ -709,7 +715,6 @@ impl RoutinesDialog {
                 )
                 .child(
                     ghost_button(("routine-delete-cancel", ix))
-                        .small()
                         .label("Keep it")
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.confirm_delete = None;
@@ -719,7 +724,6 @@ impl RoutinesDialog {
         } else {
             actions.child(
                 ghost_button(("routine-delete", ix))
-                    .small()
                     .label("Delete")
                     .disabled(busy)
                     .on_click(cx.listener({
@@ -806,7 +810,6 @@ impl Render for RoutinesDialog {
             ))
             .child(
                 secondary_button("routine-new")
-                    .small()
                     .label(if form_open { "Close" } else { "New routine" })
                     .disabled(self.saving)
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -836,7 +839,6 @@ impl Render for RoutinesDialog {
                 .child(error_line(&format!("Unable to load routines: {err}"), &rush))
                 .child(
                     secondary_button("routine-retry")
-                        .small()
                         .label("Try again")
                         .on_click(cx.listener(|this, _, _, cx| this.reload(cx))),
                 )
