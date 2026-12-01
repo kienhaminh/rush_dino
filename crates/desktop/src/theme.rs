@@ -702,13 +702,14 @@ pub fn field_control<T: Styled + Sizable>(control: T) -> T {
     field_area(control.small()).h(CONTROL_HEIGHT)
 }
 
-/// Single-line field or select in the `sm` tier (24px, 12px text), for rows of `sm` buttons.
+/// Single-line field or select in the `sm` tier (24px, 5px corners, 12px text), for rows of
+/// `sm` buttons.
 pub fn field_control_sm<T: Styled + Sizable>(control: T) -> T {
     control
         .xsmall()
         .h(CONTROL_HEIGHT_SM)
         .px_2()
-        .rounded(RADIUS_MD)
+        .rounded(RADIUS_CONTROL_SM)
         .text_size(TYPE_MICRO)
 }
 
@@ -1096,7 +1097,7 @@ mod tests {
         assert_eq!(field.size, Some(Size::XSmall));
         let style = field.style();
         assert_eq!(height_of(style), Some(px(24.0)));
-        assert_eq!(px_of(style.corner_radii.top_left), Some(RADIUS_MD));
+        assert_eq!(px_of(style.corner_radii.top_left), Some(RADIUS_CONTROL_SM));
         assert_eq!(px_of(style.text.font_size), Some(TYPE_MICRO));
     }
 
