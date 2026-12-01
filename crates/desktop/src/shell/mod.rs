@@ -74,12 +74,24 @@ pub fn clear_lights_beside_rail(pad: gpui::Pixels, window: &gpui::Window) -> gpu
     clear_lights(pad, rail::RAIL_WIDTH, window)
 }
 
-/// Marks a press on the element as taken, so no `window_drag` zone under it drags (or zooms)
-/// the window. The shell wears it on the whole work area, so page content never drags; inside
-/// a drag row (a header row), every plain `on_click` element wears it too. `Button` and
-/// focus-tracking elements already take their press.
+/// Marks a press on the element as taken, so the `window_drag` row it sits in does not drag
+/// (or zoom) the window. Every plain `on_click` element inside a drag row wears it; `Button`
+/// already takes its press. Page content outside drag rows needs nothing: only `window_drag`
+/// zones drag, and none sits under page content.
 pub fn stops_window_drag<E: InteractiveElement>(element: E) -> E {
     element.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+}
+
+/// A blank band over the top of a page with no header row (a gate, an empty or loading
+/// screen) that drags the window; the page's message sits centred, clear of it. The parent
+/// must be `relative`.
+pub fn blank_top_drag(id: &'static str) -> impl IntoElement {
+    window_drag(gpui::div().id(id))
+        .absolute()
+        .top_0()
+        .left_0()
+        .w_full()
+        .h(PAGE_HEADER_HEIGHT)
 }
 
 /// A window drag from a header area, as macOS title bars behave: a press grabs the window,

@@ -3,7 +3,7 @@
 //! shows its own error.
 
 use gpui::{
-    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    AnyElement, Context, FontWeight, IntoElement, ParentElement as _,
     SharedString, Styled, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Disableable as _, h_flex, v_flex};
@@ -52,14 +52,7 @@ pub(crate) fn render_gate<V: GateHost>(
         .size_full()
         .bg(rush.canvas)
         // The page's blank top drags the window; the message sits centred, clear of it.
-        .child(
-            crate::shell::window_drag(div().id(key("top")))
-                .absolute()
-                .top_0()
-                .left_0()
-                .w_full()
-                .h(crate::shell::PAGE_HEADER_HEIGHT),
-        )
+        .child(crate::shell::blank_top_drag("space-gate-top"))
         .child(
             v_flex()
                 .flex_1()

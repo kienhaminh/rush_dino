@@ -493,7 +493,10 @@ fn render_transcript_header(
 
     // Page header row: blank area drags the window; the pill sits on the traffic lights'
     // centre line.
+    // Messages scroll under it: it blocks presses (not scrolling) to them, so a press on its
+    // blank part only drags, as on a title bar.
     window_drag(h_flex().id("chat-header"))
+        .block_mouse_except_scroll()
         .w_full()
         .h(PAGE_HEADER_HEIGHT)
         .flex_shrink_0()

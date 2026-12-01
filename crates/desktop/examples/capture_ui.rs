@@ -86,6 +86,9 @@ const DRAG_CHECKS: &[(&str, ClickAt, bool, f32)] = &[
     ("space_design", |w, _| (w - 180.0, 26.0), true, 0.0), // blank inspector people row
     ("brain_inspector", |w, _| (w - 140.0, 22.0), true, 0.0), // blank inspector header
     ("board_task", |w, _| (w - 240.0, 24.0), true, 0.0),   // blank task drawer header
+    ("space_design_empty", |_, _| (600.0, 20.0), true, 0.0), // empty screen's blank top
+    ("space_design_loading", |_, _| (600.0, 20.0), true, 0.0),
+    ("settings_metrics", |_, _| (760.0, 40.0), true, 0.0),   // blank metrics header row
 ];
 
 /// Scenes whose last step must change nothing (a blocked key), so no "no visible effect"
@@ -587,6 +590,27 @@ fn capture_scene(
             settle(cx);
             if grabbed != *grabs {
                 failures.push(format!("{name} at ({}, {}): grabbed={grabbed}, expected {grabs}", at.x, at.y));
+            }
+        }
+        // Window actions (Settings…, ⌘W, ⌘N) live on the shell root: once focus is lost (the
+        // focused composer navigated away), a click on blank page content must focus the root
+        // again so they dispatch.
+        if scene.name == "spaces" {
+            cx.update_window(window, |_, window, cx| {
+                let gone = cx.focus_handle();
+                window.focus(&gone, cx);
+            })
+            .expect("focus a handle that leaves the tree");
+            settle(cx);
+            let blank = point(px(width / 2.0), px(height - 60.0));
+            cx.simulate_mouse_move(window, blank, None, Modifiers::default());
+            cx.simulate_click(window, blank, Modifiers::default());
+            settle(cx);
+            cx.dispatch_action(window, rushdino_desktop::app_menu::OpenSettings);
+            settle(cx);
+            let section = cx.update(|app| app_state.read(app).active_section);
+            if section != NavSection::Settings {
+                failures.push(format!("spaces: after a blank click, Settings… did not dispatch (still {section:?})"));
             }
         }
     }

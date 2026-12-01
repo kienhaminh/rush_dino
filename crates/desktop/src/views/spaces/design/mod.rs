@@ -284,7 +284,13 @@ impl Render for DesignSpaceView {
         let main = self.main_name(cx);
         self.sync_placeholder(&main, window, cx);
         let body = match self.render_without_file(rush, cx) {
-            Some(center) => center,
+            // A loading, failed or empty screen has no header row: its blank top drags.
+            Some(center) => div()
+                .relative()
+                .size_full()
+                .child(crate::shell::blank_top_drag("design-blank-top"))
+                .child(center)
+                .into_any_element(),
             None => {
                 let panel = self.render_panel(rush, window, cx);
                 let canvas = self.render_canvas(&main, rush, cx);

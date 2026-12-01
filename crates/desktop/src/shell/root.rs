@@ -10,8 +10,8 @@ use crate::dev_state::{self, SavedWindowBounds};
 
 use crate::fonts::UI_FONT_FAMILY;
 use crate::shell::{
-    TRAFFIC_LIGHTS_ORIGIN, TRAFFIC_LIGHTS_REACH, TrafficLightsGuide, rail_top_padding,
-    stops_window_drag, window_drag, window_drag_tracker,
+    TRAFFIC_LIGHTS_ORIGIN, TRAFFIC_LIGHTS_REACH, TrafficLightsGuide, rail_top_padding, window_drag,
+    window_drag_tracker,
 };
 use crate::shell::{rail, status};
 use crate::state::{AppState, NavSection, ServerStatus};
@@ -188,10 +188,8 @@ impl Render for RootShell {
                     })
                     .child(
                         // Flush work area. A page with a sidebar leaves it unpainted so the
-                        // sidebar shows the frame, and paints `canvas` on its own content. Page
-                        // content never drags the window: only its `window_drag` zones (header
-                        // rows, blank page tops) do, as they take a press before this.
-                        stops_window_drag(v_flex())
+                        // sidebar shows the frame, and paints `canvas` on its own content.
+                        v_flex()
                             .flex_1()
                             .min_w_0()
                             .h_full()
