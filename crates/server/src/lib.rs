@@ -30,6 +30,7 @@ mod oauth_callback;
 mod opencode_catalog;
 mod openrouter_catalog;
 pub mod operator;
+pub mod parent_lifeline;
 mod provider_connections;
 mod provider_profiles;
 mod provider_runtime;
@@ -220,6 +221,7 @@ async fn run_server_with_state(
     prepare_app: fn(Router, AppState) -> Router,
     spaces: Vec<Arc<dyn rushdino_space::Space>>,
 ) -> Result<()> {
+    let shutdown = ShutdownRequest::install()?;
     init::ensure_rushdino_dir()?;
 
     let home = init::default_home_dir();
@@ -275,12 +277,12 @@ async fn run_server_with_state(
 
     state.start_background_workers().await?;
     let idle_compaction = tokio::spawn(crate::idle_compaction::run(state.runtime.clone()));
-    let api = axum::serve(listener, app).with_graceful_shutdown(shutdown_signal());
+    let api = axum::serve(listener, app).with_graceful_shutdown(shutdown.clone().requested());
     let serving = async {
         match web {
             Some((web_listener, web_app)) => {
                 let web = axum::serve(web_listener, web_app)
-                    .with_graceful_shutdown(shutdown_signal())
+                    .with_graceful_shutdown(shutdown.clone().requested())
                     .into_future();
                 let (api, web) = tokio::join!(api.into_future(), web);
                 if let Err(error) = web {
@@ -293,7 +295,7 @@ async fn run_server_with_state(
     };
     let served = tokio::select! {
         result = serving => result,
-        _ = async { shutdown_signal().await; tokio::time::sleep(std::time::Duration::from_secs(2)).await; } => Ok(()),
+        _ = async { shutdown.clone().requested().await; tokio::time::sleep(std::time::Duration::from_secs(2)).await; } => Ok(()),
     };
     #[cfg(windows)]
     if std::env::var_os("RUSHDINO_NATIVE_SERVICE").is_some() {
@@ -321,37 +323,61 @@ pub async fn refresh_engine_provider(state: &AppState) -> Result<()> {
     refresh_runtime_from_disk(state.runtime.as_ref(), Some(state.mcp_manager.as_ref())).await
 }
 
-async fn shutdown_signal() {
-    let ctrl_c = async {
-        let _ = tokio::signal::ctrl_c().await;
-    };
+/// The process's stop request. Its OS signal handlers are registered when it is installed,
+/// before the server binds, so a stop that lands while the server is still starting takes
+/// the graceful path instead of the default kill. Every listener shares the one request.
+#[derive(Clone)]
+struct ShutdownRequest(tokio::sync::watch::Receiver<bool>);
 
-    #[cfg(unix)]
-    let terminate = async {
-        use tokio::signal::unix::{signal, SignalKind};
-        if let Ok(mut sigterm) = signal(SignalKind::terminate()) {
-            sigterm.recv().await;
-        }
-    };
-
-    #[cfg(windows)]
-    let terminate = async {
-        if std::env::var_os("RUSHDINO_NATIVE_SERVICE").is_none() {
-            return std::future::pending::<()>().await;
-        }
-        let marker = rushdino_common::init::default_home_dir().join("service/stop-request");
-        loop {
-            if marker.is_file() {
-                break;
+impl ShutdownRequest {
+    fn install() -> Result<Self> {
+        let (requested, receiver) = tokio::sync::watch::channel(false);
+        #[cfg(unix)]
+        let os_stop = {
+            use tokio::signal::unix::{signal, SignalKind};
+            let mut terminate = signal(SignalKind::terminate())?;
+            let mut interrupt = signal(SignalKind::interrupt())?;
+            async move {
+                tokio::select! {
+                    _ = terminate.recv() => {},
+                    _ = interrupt.recv() => {},
+                }
             }
-            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-        }
-    };
-    #[cfg(not(any(unix, windows)))]
-    let terminate = std::future::pending::<()>();
+        };
+        #[cfg(windows)]
+        let os_stop = async {
+            let native_service_stop = async {
+                if std::env::var_os("RUSHDINO_NATIVE_SERVICE").is_none() {
+                    return std::future::pending::<()>().await;
+                }
+                let marker = rushdino_common::init::default_home_dir().join("service/stop-request");
+                loop {
+                    if marker.is_file() {
+                        break;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                }
+            };
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {},
+                _ = native_service_stop => {},
+            }
+        };
+        #[cfg(not(any(unix, windows)))]
+        let os_stop = async {
+            let _ = tokio::signal::ctrl_c().await;
+        };
+        tokio::spawn(async move {
+            tokio::select! {
+                _ = os_stop => {},
+                _ = parent_lifeline::closed() => {},
+            }
+            let _ = requested.send(true);
+        });
+        Ok(Self(receiver))
+    }
 
-    tokio::select! {
-        _ = ctrl_c => {},
-        _ = terminate => {},
+    async fn requested(mut self) {
+        let _ = self.0.wait_for(|requested| *requested).await;
     }
 }

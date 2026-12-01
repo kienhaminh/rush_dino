@@ -26,9 +26,9 @@ flowchart TD
 | Boundary | Owns |
 | --- | --- |
 | Web app (`web/`) | Primary operator surface; origin-scoped browser storage holds a session started by a one-time launch link. The web listener or dev gateway admits explicit session credentials as the operator; API signing and provider secrets stay server-side |
-| Desktop app (`crates/desktop/`) | Cross-platform GPUI desktop client; connects to `RUSHDINO_URL` or launches its own `rushdino start --foreground` server |
+| Desktop app (`crates/desktop/`) | Cross-platform GPUI desktop client; connects to `RUSHDINO_URL` or launches its own `rushdino start --foreground` server. A server it launches lives only as long as the desktop process: it holds a lifeline the desktop keeps open and shuts down gracefully once that closes, however the desktop ended (quit, signal, kill or crash). Servers started any other way never watch a lifeline |
 | macOS app (`macos/`) | Optional SwiftUI native client; launches its own local server |
-| Server | HTTP/SSE/WebSocket adapters, provider resolution, the web host and background timers (idle compaction, Dreaming schedule, retention) |
+| Server | HTTP/SSE/WebSocket adapters, provider resolution, the web host and background timers (idle compaction, Dreaming schedule, retention). A stop request (SIGTERM, SIGINT or a closed lifeline) takes the graceful shutdown path from the moment startup begins, before any port opens |
 | Agent runtime | Turns, team messaging, conversation completion, queues, cancellation, tools, Background processes, Memory, Dreaming |
 | Providers | LLM transports, first-content/semantic-idle deadlines, model catalog/tiers and subscription quotas; Claude OAuth asks Auth for the pinned connection's current token before each request |
 | Auth | Provider subscription sign-in (OAuth) and token refresh |

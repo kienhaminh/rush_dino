@@ -124,6 +124,11 @@ fn main() {
     } else {
         None
     };
+    // The desktop app hands its server a lifeline on stdin; only that server watches it,
+    // and its own children never inherit the opt-in.
+    let parent_lifeline = is_foreground_start(&args)
+        && std::env::var_os(rushdino_server::parent_lifeline::PARENT_LIFELINE_ENV).is_some();
+    std::env::remove_var(rushdino_server::parent_lifeline::PARENT_LIFELINE_ENV);
     let mut builder = if worker {
         tokio::runtime::Builder::new_current_thread()
     } else {
@@ -149,7 +154,7 @@ fn main() {
     if commands::scoped::handles(&args) {
         std::process::exit(runtime.block_on(commands::scoped::run(args)));
     }
-    if let Err(err) = runtime.block_on(run(api_secret)) {
+    if let Err(err) = runtime.block_on(run(api_secret, parent_lifeline)) {
         eprintln!("rushdino error: {err}");
         std::process::exit(1);
     }
@@ -163,7 +168,7 @@ fn is_foreground_start(args: &[String]) -> bool {
             .any(|arg| arg == "--foreground" || arg == "-f")
 }
 
-async fn run(api_secret: Option<String>) -> Result<()> {
+async fn run(api_secret: Option<String>, parent_lifeline: bool) -> Result<()> {
     let cli = Cli::parse();
 
     match cli.command {
@@ -175,13 +180,13 @@ async fn run(api_secret: Option<String>) -> Result<()> {
             if managed {
                 updater::run_managed().await
             } else {
-                commands::start::run(foreground, api_secret).await
+                commands::start::run(foreground, api_secret, parent_lifeline).await
             }
         }
         Command::Stop => commands::stop::run().await,
         Command::Restart => {
             commands::stop::run().await?;
-            commands::start::run(false, None).await
+            commands::start::run(false, None, false).await
         }
         Command::Status => commands::status::run().await,
         Command::Open(args) => commands::open::run(args).await,

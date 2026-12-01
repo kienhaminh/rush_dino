@@ -11,6 +11,7 @@ mod command_discovery;
 mod domain_cli;
 mod headless_setup;
 mod legacy_config;
+mod parent_lifeline;
 mod machine_health;
 mod operator_auth_cli;
 mod session_cli;

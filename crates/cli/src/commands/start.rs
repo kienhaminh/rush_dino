@@ -1,7 +1,12 @@
 use rushdino_common::{init, AppConfig, AppError, Result};
 
-/// `api_secret` is the operator secret taken from the environment for a foreground server.
-pub async fn run(foreground: bool, api_secret: Option<String>) -> Result<()> {
+/// `api_secret` is the operator secret taken from the environment for a foreground server;
+/// `parent_lifeline` makes that server shut down once its parent's end of stdin closes.
+pub async fn run(
+    foreground: bool,
+    api_secret: Option<String>,
+    parent_lifeline: bool,
+) -> Result<()> {
     init::ensure_rushdino_dir()?;
 
     if foreground {
@@ -12,6 +17,9 @@ pub async fn run(foreground: bool, api_secret: Option<String>) -> Result<()> {
             )
             .try_init();
         println!("Running in foreground mode...");
+        if parent_lifeline {
+            rushdino_server::parent_lifeline::watch_stdin();
+        }
         return rushdino_server::run_server(api_secret, Vec::new()).await;
     }
 
