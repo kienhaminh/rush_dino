@@ -22,6 +22,7 @@ Read before creating, editing, or reviewing any UI (the GPUI desktop app). Follo
 - **Semantic tokens only** and **4-pt spacing grid**; grouped lists over tables (tables are for numbers).
 - **Interaction shifts fill, not opacity** (`fill` hover, `selection` active; opacity only for disabled at `45%`).
 - **Pair status color with a label or icon**, and name the exact command/file before asking approval.
+- **Clickables in the top `46px` band stop window drag:** plain `on_click` elements, and cards or lists holding controls that can scroll there, wear `shell::stops_window_drag` (`Button` already does); `capture_ui` checks it.
 - **One scroll owner per region**; keep dialog close controls and action footers outside the scroll body.
 - **Motion under `300ms`, ease-out, no bounce**, honoring Reduce Motion.
 - **Change tokens only in `theme.rs`** (and the Design System artifact).

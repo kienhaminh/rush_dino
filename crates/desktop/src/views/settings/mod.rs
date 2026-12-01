@@ -1174,7 +1174,7 @@ impl Render for SettingsView {
                 crate::shell::window_drag(h_flex().id("settings-subnav-header"))
                     .h(crate::shell::PAGE_HEADER_HEIGHT)
                     .flex_shrink_0()
-                    .pl(crate::shell::clear_lights(px(16.0), crate::shell::rail::RAIL_WIDTH, window))
+                    .pl(crate::shell::clear_lights_beside_rail(px(16.0), window))
                     .pr_4()
                     .items_center()
                     .text_size(TYPE_BODY)

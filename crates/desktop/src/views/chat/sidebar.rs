@@ -12,7 +12,7 @@ use gpui_component::{
 };
 
 use crate::models::{AgentSummary, ConversationSummary};
-use crate::shell::{PAGE_HEADER_HEIGHT, clear_lights, window_drag};
+use crate::shell::{PAGE_HEADER_HEIGHT, clear_lights_beside_rail, window_drag};
 use crate::theme::{
     ActiveRushTheme as _, RADIUS_CONTROL_SM, RADIUS_LG, RADIUS_MD, RADIUS_SM, RADIUS_TRACK,
     RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, icon_button, primary_button,
@@ -94,11 +94,7 @@ pub fn render_sidebar(
                 .w_full()
                 .h(PAGE_HEADER_HEIGHT)
                 .flex_shrink_0()
-                .pl(clear_lights(
-                    px(16.0),
-                    crate::shell::rail::RAIL_WIDTH,
-                    window,
-                ))
+                .pl(clear_lights_beside_rail(px(16.0), window))
                 .pr_2()
                 .items_center()
                 .justify_end()

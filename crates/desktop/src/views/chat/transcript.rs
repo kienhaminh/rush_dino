@@ -501,9 +501,7 @@ fn render_transcript_header(
         .items_center()
         .justify_center()
         .child(
-            h_flex()
-                .id("chat-header-bot")
-                .on_mouse_down(gpui::MouseButton::Left, |_, window, _| window.prevent_default())
+            crate::shell::stops_window_drag(h_flex().id("chat-header-bot"))
                 .h(px(34.0))
                 .items_center()
                 .gap_2()

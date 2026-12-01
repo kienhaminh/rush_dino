@@ -39,7 +39,8 @@ pub fn page_header(title: impl Into<SharedString>, rush: &RushTheme) -> Div {
 }
 
 /// Grouped settings list: optional section label (`textSubtle` 13px) with an optional trailing
-/// element, rows on `item` fill separated by `hair` dividers, and an optional footnote.
+/// element, rows on `item` fill separated by `hair` dividers, and an optional footnote. A
+/// press in it never drags the window, since the page scrolls it into the top strip.
 pub fn settings_group(
     title: Option<&str>,
     badge: Option<AnyElement>,
@@ -47,7 +48,7 @@ pub fn settings_group(
     content: impl IntoIterator<Item = AnyElement>,
     rush: &RushTheme,
 ) -> Div {
-    let mut outer = v_flex().w_full().gap_1p5();
+    let mut outer = crate::shell::stops_window_drag(v_flex()).w_full().gap_1p5();
 
     if title.is_some() || badge.is_some() {
         outer = outer.child(

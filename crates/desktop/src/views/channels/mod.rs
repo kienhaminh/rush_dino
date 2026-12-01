@@ -48,7 +48,7 @@ use reqwest::Method;
 use serde_json::Value;
 
 use crate::client::ApiError;
-use crate::shell::{PAGE_HEADER_HEIGHT, clear_lights, window_drag};
+use crate::shell::{PAGE_HEADER_HEIGHT, clear_lights_beside_rail, window_drag};
 use crate::state::{AppState, NavSection};
 use crate::theme::{
     ActiveRushTheme as _, RADIUS_MD, RADIUS_PILL, RADIUS_SM, RushTheme, TYPE_BODY, TYPE_MICRO,
@@ -1079,7 +1079,7 @@ impl Render for ChannelsView {
                 window_drag(h_flex().id("channels-header"))
             .h(PAGE_HEADER_HEIGHT)
             .flex_shrink_0()
-            .pl(clear_lights(px(PAGE_PAD_X), crate::shell::rail::RAIL_WIDTH, window))
+            .pl(clear_lights_beside_rail(px(PAGE_PAD_X), window))
                     .pr(px(PAGE_PAD_X))
                     .items_center()
                     .child(

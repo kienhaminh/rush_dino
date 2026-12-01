@@ -232,8 +232,7 @@ impl OfficeSpaceView {
             let target = a.id.clone();
             crumbs.push(div().opacity(0.5).child("/").into_any_element());
             crumbs.push(
-                div()
-                    .id(ElementId::Name(format!("office-crumb-{}", a.id).into()))
+                crate::shell::stops_window_drag(div().id(ElementId::Name(format!("office-crumb-{}", a.id).into())))
                     .max_w(px(160.0))
                     .truncate()
                     .cursor_pointer()

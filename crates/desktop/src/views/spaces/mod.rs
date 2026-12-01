@@ -548,7 +548,7 @@ impl SpacesView {
         let busy = self.is_busy();
         let installing = self.installing_source.is_some();
 
-        v_flex()
+        crate::shell::stops_window_drag(v_flex())
             .w_full()
             .p_4()
             .rounded(RADIUS_LG)
@@ -752,7 +752,7 @@ impl SpacesView {
             primary_button("space-run-query")
         };
 
-        v_flex()
+        crate::shell::stops_window_drag(v_flex())
             .w_full()
             .p_4()
             .rounded(RADIUS_LG)
@@ -1081,8 +1081,8 @@ fn render_space_card(
         _ => LucideIcon::Boxes,
     };
 
-    v_flex()
-        .id(id)
+    // Cards scroll into the window's top strip: a press on one never drags the window.
+    crate::shell::stops_window_drag(v_flex().id(id))
         .min_w_0()
         .p_4()
         .gap_3()

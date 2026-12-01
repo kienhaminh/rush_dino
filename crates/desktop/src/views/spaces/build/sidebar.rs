@@ -20,7 +20,7 @@ use crate::models::space_build::{
     BuildRepo, BuildSession, PinnedItem, StatusTone, filter_tree, latest_sessions, pinned_items,
     project_tree, session_matches, sidebar_counts, status_tone,
 };
-use crate::shell::{PAGE_HEADER_HEIGHT, clear_lights, window_drag};
+use crate::shell::{PAGE_HEADER_HEIGHT, clear_lights_beside_rail, window_drag};
 use crate::theme::{RADIUS_MD, RADIUS_PILL, RushTheme, TYPE_MICRO, TYPE_SECONDARY, icon_button};
 
 pub(crate) use crate::views::spaces::mission_feed::tone_color;
@@ -62,7 +62,7 @@ impl BuildSpaceView {
         let header = window_drag(div().id("build-side-header"))
             .h(PAGE_HEADER_HEIGHT)
             .flex_shrink_0()
-            .pl(clear_lights(px(16.0), crate::shell::rail::RAIL_WIDTH, window))
+            .pl(clear_lights_beside_rail(px(16.0), window))
             .pr(px(8.0))
             .flex()
             .items_center()

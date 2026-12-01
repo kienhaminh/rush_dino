@@ -7,7 +7,7 @@ mod memory;
 mod parts;
 mod skills;
 
-use crate::shell::{PAGE_HEADER_HEIGHT, clear_lights, window_drag};
+use crate::shell::{PAGE_HEADER_HEIGHT, clear_lights_beside_rail, stops_window_drag, window_drag};
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, FocusHandle, Focusable as _, FontWeight,
     InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render,
@@ -229,11 +229,7 @@ impl BrainView {
                     .h(PAGE_HEADER_HEIGHT)
                     .mb_1()
                     .flex_shrink_0()
-                    .pl(clear_lights(
-                        px(10.0),
-                        crate::shell::rail::RAIL_WIDTH,
-                        window,
-                    ))
+                    .pl(clear_lights_beside_rail(px(10.0), window))
                     .pr(px(10.0))
                     .items_center()
                     .when(self.tab != BrainTab::Knowledge, |this| {
@@ -241,10 +237,7 @@ impl BrainView {
                             div().flex_1().min_w_0().child(
                                 // Mock `.br-search`: a filled `item` field, 30px, no ring. A press in
                                 // it edits text rather than dragging the window.
-                                h_flex()
-                                    .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
-                                        window.prevent_default()
-                                    })
+                                stops_window_drag(h_flex())
                                     .h(px(30.0))
                                     .px_1()
                                     .items_center()

@@ -68,6 +68,22 @@ pub struct ScreenPoint {
     pub y: f64,
 }
 
+/// [`clear_lights`] for a row whose left edge is the rail's right edge (a page sidebar's
+/// header row, a page title row).
+pub fn clear_lights_beside_rail(pad: gpui::Pixels, window: &gpui::Window) -> gpui::Pixels {
+    clear_lights(pad, rail::RAIL_WIDTH, window)
+}
+
+/// Marks a press on the element as taken, so the window's top strip and header rows under
+/// it do not drag (or zoom) the window. Every clickable that can sit in the top
+/// `PAGE_HEADER_HEIGHT` band and does not take its own press (plain `on_click` elements,
+/// cards and lists holding library controls) wears it; `Button` already takes its press, and
+/// so does any element that tracks focus, which is why pages with a focus-tracking root drag
+/// from their header rows rather than the shared strip.
+pub fn stops_window_drag<E: InteractiveElement>(element: E) -> E {
+    element.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+}
+
 /// A window drag from a header area, as macOS title bars behave: a press grabs the window,
 /// each move with the button still down puts the window where the pointer carried it, a
 /// release or a move after the button rose lets go, and a double click zooms instead.

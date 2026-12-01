@@ -518,7 +518,7 @@ impl MetricsPanel {
                 lines.join("\n")
             })
             .collect();
-        let toggles = h_flex().gap_2().children(QUALITY_SERIES.iter().enumerate().map(|(i, name)| {
+        let toggles = crate::shell::stops_window_drag(h_flex()).gap_2().children(QUALITY_SERIES.iter().enumerate().map(|(i, name)| {
             let on = !hidden[i];
             div()
                 .id(SharedString::from(format!("metrics-quality-{i}")))
@@ -603,7 +603,7 @@ impl MetricsPanel {
             let name = t.name.clone();
             let card = bubble_card(t);
             let is_selected = selected.as_deref() == Some(t.name.as_str());
-            div()
+            crate::shell::stops_window_drag(div())
                 .id(SharedString::from(format!("metrics-bubble-{i}")))
                 .absolute()
                 .left(relative(scale.x(t.calls)))

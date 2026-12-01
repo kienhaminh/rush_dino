@@ -57,6 +57,27 @@ fn window_point(click: ClickAt, width: f32, height: f32) -> gpui::Point<gpui::Pi
     point(px(x), px(y))
 }
 
+/// Window-drag checks: a press at a window point in a scene's light capture, and whether it
+/// should grab the window. The window's top strip and header rows drag; controls and
+/// clickables in the top band must not (DESIGN.md › Shell).
+const DRAG_CHECKS: &[(&str, ClickAt, bool)] = &[
+    ("home", |_, _| (24.0, 40.0), true),           // rail above its items
+    ("home", |_, _| (450.0, 20.0), true),          // blank transcript header
+    ("home", |_, _| (313.0, 22.0), false),         // New bot button
+    ("spaces", |_, _| (600.0, 12.0), true),        // catalog top, no header row
+    ("spaces", |_, _| (300.0, 160.0), false),      // a Space card
+    ("settings_general", |_, _| (700.0, 12.0), true), // content top, no header row
+    ("space_build_gate_off", |_, _| (600.0, 20.0), true),
+    ("server_connect", |_, _| (200.0, 20.0), true),
+    ("space_build", |w, _| (w - 80.0, 22.0), true),   // blank panel tab row
+    ("space_build", |w, _| (w - 350.0, 22.0), false), // session panel tab
+    ("space_office", |_, _| (387.0, 22.0), false),    // breadcrumb
+    ("space_office", |_, _| (650.0, 22.0), true),     // blank page header
+    ("space_design", |_, _| (118.0, 14.0), false),    // file menu trigger
+    ("space_design", |_, _| (600.0, 20.0), false),    // canvas top
+    ("space_design", |_, _| (84.0, 40.0), true),      // blank panel header, beside the lights
+];
+
 /// Scenes whose last step must change nothing (a blocked key), so no "no visible effect"
 /// warning for them.
 const EXPECTED_NO_EFFECT: &[&str] = &["telegram_dialog_busy_escape"];
@@ -386,6 +407,7 @@ fn main() {
 
     let mut saved = Vec::new();
     let mut ineffective_clicks = Vec::new();
+    let mut drag_failures = Vec::new();
     for (mode, pref) in [
         ("light", AppearancePreference::Light),
         ("dark", AppearancePreference::Dark),
@@ -410,6 +432,7 @@ fn main() {
                     pref,
                     dims,
                     &out_dir.join(&file),
+                    (mode == "light" && suffix.is_empty()).then_some(&mut drag_failures),
                 );
                 if !effective && !EXPECTED_NO_EFFECT.contains(&scene.name) {
                     ineffective_clicks.push(file.clone());
@@ -430,6 +453,10 @@ fn main() {
             ineffective_clicks.join(", ")
         );
     }
+    if !drag_failures.is_empty() {
+        eprintln!("FAILED window-drag checks:\n  {}", drag_failures.join("\n  "));
+        std::process::exit(1);
+    }
 }
 
 /// Resets the fixture, applies the scene, opens a fresh window and saves one capture.
@@ -441,6 +468,7 @@ fn capture_scene(
     pref: AppearancePreference,
     (width, height): (f32, f32),
     path: &Path,
+    drag_failures: Option<&mut Vec<String>>,
 ) -> bool {
     cx.update(|app| {
         app_state.update(app, |s, cx| {
@@ -510,6 +538,28 @@ fn capture_scene(
         .expect("Metal offscreen capture_screenshot");
     image.save(path).expect("save screenshot png");
     println!("captured {}", path.display());
+
+    // After the capture: the presses below click what they land on.
+    if let Some(failures) = drag_failures {
+        for (name, at, grabs) in DRAG_CHECKS {
+            if *name != scene.name {
+                continue;
+            }
+            let at = window_point(*at, width, height);
+            cx.update(|app| app.default_global::<rushdino_desktop::shell::WindowDrag>().release());
+            cx.simulate_mouse_down(window, at, gpui::MouseButton::Left, Modifiers::default());
+            let grabbed = cx.update(|app| {
+                app.default_global::<rushdino_desktop::shell::WindowDrag>()
+                    .moved(true, Default::default())
+                    .is_some()
+            });
+            cx.simulate_mouse_up(window, at, gpui::MouseButton::Left, Modifiers::default());
+            settle(cx);
+            if grabbed != *grabs {
+                failures.push(format!("{name} at ({}, {}): grabbed={grabbed}, expected {grabs}", at.x, at.y));
+            }
+        }
+    }
 
     cx.update_window(window, |_, window, _| window.remove_window())
         .expect("close offscreen window");

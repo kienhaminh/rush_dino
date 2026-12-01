@@ -29,7 +29,7 @@ use crate::models::{
     board_priority_trigger, board_status_tone, board_visible_labels, format_task_time,
     task_status_label,
 };
-use crate::shell::{PAGE_HEADER_HEIGHT, clear_lights, window_drag};
+use crate::shell::{PAGE_HEADER_HEIGHT, clear_lights_beside_rail, window_drag};
 use crate::state::AppState;
 use crate::theme::{
     ActiveRushTheme as _, RADIUS_CONTROL_SM, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RADIUS_SM,
@@ -652,7 +652,7 @@ impl Render for BoardView {
                 window_drag(h_flex().id("board-header"))
                     .h(PAGE_HEADER_HEIGHT)
                     .flex_shrink_0()
-                    .pl(clear_lights(px(PAGE_PAD_X), crate::shell::rail::RAIL_WIDTH, window))
+                    .pl(clear_lights_beside_rail(px(PAGE_PAD_X), window))
                     .pr(px(PAGE_PAD_X))
                     .items_center()
                     .child(
