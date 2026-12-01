@@ -278,7 +278,7 @@ impl ChatView {
             cx.new(|cx| InputState::new(window, cx).placeholder("QA Reviewer"));
         let description_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("What this bot focuses on"));
-        let model_input = cx.new(|cx| InputState::new(window, cx).placeholder("Auto / default"));
+        let model_input = cx.new(|cx| InputState::new(window, cx).placeholder("Connected provider's default"));
         let system_prompt_input = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .placeholder("System instructions for this bot…")

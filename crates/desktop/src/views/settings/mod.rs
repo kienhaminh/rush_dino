@@ -5,7 +5,7 @@ mod providers;
 mod security;
 #[cfg(feature = "visual-snapshot")]
 pub mod snapshot;
-mod usage;
+pub(crate) mod usage;
 
 #[cfg(test)]
 mod connectors_tests;

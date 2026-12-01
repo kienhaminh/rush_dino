@@ -10,7 +10,7 @@ use crate::models::{AgentMood, AgentSummary, ConversationRun, TeamMessage};
 use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
 use crate::theme::{
     ActiveRushTheme as _, COLUMN_MAX_WIDTH, RADIUS_CONTROL_SM, RADIUS_PILL, RushTheme, TYPE_BODY,
-    TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, ghost_button, grouped_list, list_row,
+    TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, ghost_button, grouped_list, list_row,
     secondary_button,
 };
 use crate::views::chat::avatar::render_bot_avatar;
@@ -474,8 +474,9 @@ pub fn render_transcript_area(
         .into_any_element()
 }
 
-/// Centred bot header (mock `.who`): avatar + name on an `item` pill that toggles the
-/// "About bot" inspector, so the pill is a real control rather than a decorative chip.
+/// Centred bot header (mock `.who`): avatar + name on a 44px `item` pill that toggles the
+/// "About bot" inspector, so the pill is a real control rather than a decorative chip. While
+/// the inspector is hidden, hovering the pill reveals a › chevron.
 fn render_transcript_header(
     view: &ChatView,
     agent: Option<&crate::models::AgentSummary>,
@@ -485,7 +486,8 @@ fn render_transcript_header(
     rush: RushTheme,
     cx: &mut Context<ChatView>,
 ) -> AnyElement {
-    let tooltip = if view.inspector_open() {
+    let inspector_open = view.inspector_open();
+    let tooltip = if inspector_open {
         format!("Hide {bot_name} details")
     } else {
         format!("Show {bot_name} details")
@@ -503,12 +505,13 @@ fn render_transcript_header(
         .child(
             h_flex()
                 .id("chat-header-bot")
+                .group("chat-header-bot")
                 .on_mouse_down(gpui::MouseButton::Left, |_, window, _| window.prevent_default())
-                .h(px(34.0))
+                .h(px(44.0))
                 .items_center()
-                .gap_2()
+                .gap(px(10.0))
                 .pl(px(6.0))
-                .pr(px(14.0))
+                .pr_4()
                 .rounded(RADIUS_PILL)
                 .bg(rush.item)
                 .cursor_pointer()
@@ -520,15 +523,29 @@ fn render_transcript_header(
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.toggle_inspector(cx);
                 }))
-                .child(render_bot_avatar(agent, bot_id, 22.0, cx))
+                .child(render_bot_avatar(agent, bot_id, 32.0, cx))
                 .child(
                     div()
-                        .text_size(TYPE_BODY)
-                        .line_height(px(14.0))
+                        .text_size(TYPE_HEADLINE)
+                        .line_height(px(16.0))
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(rush.text)
                         .child(bot_name.to_owned()),
                 )
+                .when(!inspector_open, |this| {
+                    this.child(
+                        div()
+                            .w_0()
+                            .ml(px(-10.0))
+                            .overflow_hidden()
+                            .group_hover("chat-header-bot", |s| s.w(px(16.0)).ml(px(-4.0)))
+                            .child(
+                                Icon::new(IconName::ChevronRight)
+                                    .size(px(16.0))
+                                    .text_color(rush.icon),
+                            ),
+                    )
+                })
                 .when_some(active_run.filter(|r| r.is_active()), |this, run| {
                     let waiting = matches!(
                         run.state.as_str(),

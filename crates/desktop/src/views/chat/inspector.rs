@@ -351,8 +351,7 @@ fn inspector_box(rows: impl IntoIterator<Item = AnyElement>, rush: RushTheme) ->
         .children(rows)
 }
 
-/// "Suggested" shortcuts with a Hide/Show toggle (mock `.sg`): the bot's routines dialog and
-/// the Board.
+/// "Suggested" shortcuts with a Hide/Show toggle (mock `.sg`): the bot's routines dialog.
 fn suggested_section(
     hidden: bool,
     bot_id: &str,
@@ -372,7 +371,7 @@ fn suggested_section(
         .hover(|s| s.text_color(rush.text))
         .on_click(cx.listener(|this, _, _, cx| this.toggle_suggested(cx)))
         .child(if hidden { "Show" } else { "Hide" });
-    let row = |id: &'static str, icon: KitIcon, label: &'static str, routines: bool| {
+    let row = |id: &'static str, icon: KitIcon, label: &'static str| {
         let bot_id = bot_id.to_owned();
         let bot_name = bot_name.to_owned();
         h_flex()
@@ -389,18 +388,13 @@ fn suggested_section(
             .hover(|s| s.bg(rush.fill))
             .active(|s| s.bg(rush.selection))
             .on_click(cx.listener(move |this, _, window, cx| {
-                if routines {
-                    crate::views::routines::open_routines_dialog(
-                        this.app_state().clone(),
-                        bot_id.clone(),
-                        bot_name.clone(),
-                        window,
-                        cx,
-                    );
-                } else {
-                    this.app_state()
-                        .update(cx, |s, cx| s.open_board_task(None, cx));
-                }
+                crate::views::routines::open_routines_dialog(
+                    this.app_state().clone(),
+                    bot_id.clone(),
+                    bot_name.clone(),
+                    window,
+                    cx,
+                );
             }))
             .child(Icon::new(icon).size(px(16.0)).text_color(rush.icon))
             .child(div().flex_1().min_w_0().truncate().child(label))
@@ -423,10 +417,7 @@ fn suggested_section(
         )
         .when(!hidden, |this| {
             this.child(inspector_box(
-                [
-                    row("inspector-suggest-routine", KitIcon::Clock, "Create a routine", true),
-                    row("inspector-suggest-board", KitIcon::Columns3, "Add to Board", false),
-                ],
+                [row("inspector-suggest-routine", KitIcon::Clock, "Create a routine")],
                 rush,
             ))
         })
@@ -478,8 +469,11 @@ fn setup_rows(
             .map(|m| m.label().to_owned())
             .unwrap_or_else(|| id.clone()),
         None => match &resolved {
-            Some(r) => format!("Auto ({r})"),
-            None => "Auto".to_owned(),
+            Some(r) => catalog
+                .and_then(|models| models.iter().find(|m| &m.id == r))
+                .map(|m| m.label().to_owned())
+                .unwrap_or_else(|| r.clone()),
+            None => "Default model".to_owned(),
         },
     };
     let current_effort = if effort_unsupported {
