@@ -65,23 +65,18 @@ pub fn available_space_catalog<'a>(
 
 /// Resolves the Space Lead bot summary from `space.bots` or fallback `space.lead_bot`.
 pub fn resolve_space_lead(space: &SpaceView) -> Option<SpaceBotSummary> {
-    space
-        .bots
-        .iter()
-        .find(|bot| bot.lead)
-        .cloned()
-        .or_else(|| {
-            space
-                .lead_bot
-                .as_deref()
-                .map(str::trim)
-                .filter(|id| !id.is_empty())
-                .map(|id| SpaceBotSummary {
-                    id: id.to_owned(),
-                    name: id.to_owned(),
-                    lead: true,
-                })
-        })
+    space.bots.iter().find(|bot| bot.lead).cloned().or_else(|| {
+        space
+            .lead_bot
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .map(|id| SpaceBotSummary {
+                id: id.to_owned(),
+                name: id.to_owned(),
+                lead: true,
+            })
+    })
 }
 
 /// Summarizes the Space Lead and starter bot count for compact list rows.
@@ -103,6 +98,31 @@ pub fn format_space_bots_summary(space: &SpaceView) -> Option<String> {
     } else {
         Some(format!("{} starter bots", space.bots.len()))
     }
+}
+
+/// `1 screen`, `2 screens`: a count with a correctly pluralised noun (never `screen(s)`).
+fn count_noun(count: usize, singular: &str, plural: &str) -> String {
+    if count == 1 {
+        format!("1 {singular}")
+    } else {
+        format!("{count} {plural}")
+    }
+}
+
+/// One-line meta for the query panel heading: version (when known), screen and bot counts.
+pub fn format_space_meta(space: &SpaceView) -> String {
+    let mut parts = Vec::with_capacity(3);
+    if let Some(version) = space
+        .version
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+    {
+        parts.push(format!("v{version}"));
+    }
+    parts.push(count_noun(space.screens.len(), "screen", "screens"));
+    parts.push(count_noun(space.bots.len(), "bot", "bots"));
+    parts.join(" · ")
 }
 
 /// Validates a custom folder path or git URL before calling `install_space`.
@@ -281,6 +301,22 @@ mod tests {
             format_space_bots_summary(&space).as_deref(),
             Some("Lead: Build Lead · +1 bot")
         );
+    }
+
+    #[test]
+    fn space_meta_pluralises_counts_and_skips_missing_version() {
+        let mut space = sample_space("build", true);
+        assert_eq!(format_space_meta(&space), "v0.4.0 · 0 screens · 2 bots");
+
+        space.version = None;
+        space.bots.truncate(1);
+        space.screens.push(crate::models::SpaceScreenSpec {
+            id: "build".to_owned(),
+            label: "Build".to_owned(),
+            route: "/spaces/build".to_owned(),
+            icon: "code".to_owned(),
+        });
+        assert_eq!(format_space_meta(&space), "1 screen · 1 bot");
     }
 
     #[test]

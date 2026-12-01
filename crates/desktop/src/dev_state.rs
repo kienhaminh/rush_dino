@@ -31,6 +31,8 @@ pub struct DevSessionState {
     #[serde(default)]
     pub appearance: AppearancePreference,
     #[serde(default)]
+    pub developer_mode: bool,
+    #[serde(default)]
     pub active_bot_id: Option<String>,
     #[serde(default)]
     pub active_conversation_id: Option<String>,
@@ -110,6 +112,7 @@ mod tests {
             active_section: NavSection::Settings,
             active_settings_section: SettingsSectionKind::Providers,
             appearance: AppearancePreference::Dark,
+            developer_mode: true,
             active_bot_id: Some("builder".to_owned()),
             active_conversation_id: Some("conv-42".to_owned()),
             window_bounds: Some(SavedWindowBounds {
@@ -133,6 +136,13 @@ mod tests {
         assert!(reloaded.window_bounds.is_some());
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn developer_mode_is_off_in_a_state_file_that_predates_it() {
+        let saved: DevSessionState =
+            serde_json::from_str(r#"{"appearance":"dark"}"#).expect("old state parses");
+        assert!(!saved.developer_mode);
     }
 
     #[test]

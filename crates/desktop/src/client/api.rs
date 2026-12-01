@@ -10,7 +10,8 @@ use tokio::sync::mpsc;
 
 use crate::client::signer::Signer;
 use crate::models::{
-    AgentListResponse, AgentRuntime, AgentSummary, BundledSpaceSpec, ChatRequest, ChatResponse,
+    AgentListResponse, AgentRuntime, AgentSummary, AttentionResponse, BotTaskListResponse,
+    AgentSetupPatch, AvailableModel, BotTelegramStatus, BundledSpaceSpec, ChatRequest, ChatResponse,
     ChatSteering, CompactConversationResponse, ConversationDetail, ConversationHistory,
     ConversationListResponse, ConversationRun, ConversationUpdates, CreateConversationRequest,
     DeleteAgentResponse, HealthResponse, InputRequestDecision, InputRequestListResponse,
@@ -40,6 +41,33 @@ impl ApiError {
     pub fn is_resync_required(&self) -> bool {
         self.status_code == Some(409)
             && self.code.as_deref() == Some("conversation_resync_required")
+    }
+
+    /// The server's own sentence from an `{"error": "..."}` body, without the error kind
+    /// prefix (`validation error: `); `None` for a bare code or an empty or non-JSON body.
+    pub fn parse_error_message(body: &[u8]) -> Option<String> {
+        const MAX_CHARS: usize = 240;
+        let parsed: Value = serde_json::from_slice(body).ok()?;
+        let err = ["error", "message"]
+            .iter()
+            .find_map(|key| parsed.get(*key).and_then(Value::as_str))?
+            .trim();
+        if !err.contains(' ') {
+            return None;
+        }
+        let message = ["validation error: ", "conflict: ", "not found: "]
+            .iter()
+            .find_map(|prefix| err.strip_prefix(prefix))
+            .unwrap_or(err)
+            .trim();
+        if message.is_empty() {
+            return None;
+        }
+        if message.chars().count() <= MAX_CHARS {
+            return Some(message.to_owned());
+        }
+        let cut: String = message.chars().take(MAX_CHARS - 1).collect();
+        Some(format!("{}…", cut.trim_end()))
     }
 
     fn parse_error_code(body: &[u8]) -> Option<String> {
@@ -139,11 +167,9 @@ impl ApiClient {
                 return Err(ApiError::new(msg, Some(status.as_u16()), code));
             }
             let code = ApiError::parse_error_code(&data);
-            return Err(ApiError::new(
-                format!("Server returned HTTP {}", status.as_u16()),
-                Some(status.as_u16()),
-                code,
-            ));
+            let message = ApiError::parse_error_message(&data)
+                .unwrap_or_else(|| format!("Server returned HTTP {}", status.as_u16()));
+            return Err(ApiError::new(message, Some(status.as_u16()), code));
         }
 
         Ok(data.to_vec())
@@ -529,6 +555,73 @@ impl ApiClient {
         self.get("/api/agents").await
     }
 
+    pub async fn list_tasks(&self) -> Result<BotTaskListResponse, ApiError> {
+        self.get("/api/tasks").await
+    }
+
+    pub async fn get_attention(&self) -> Result<AttentionResponse, ApiError> {
+        self.get("/api/attention").await
+    }
+
+    pub async fn get_agent_telegram(&self, agent_id: &str) -> Result<BotTelegramStatus, ApiError> {
+        self.get(&Self::telegram_path(agent_id, "")).await
+    }
+
+    /// `PUT /api/agents/:id/telegram` with the BotFather token in the body (never the URL).
+    pub async fn connect_agent_telegram<T: serde::de::DeserializeOwned>(
+        &self,
+        agent_id: &str,
+        bot_token: &str,
+    ) -> Result<T, ApiError> {
+        let body = serde_json::json!({ "botToken": bot_token });
+        self.send_json(Method::PUT, &Self::telegram_path(agent_id, ""), Some(&body))
+            .await
+    }
+
+    /// `POST /api/agents/:id/telegram/pair`: a new one-time pairing code.
+    pub async fn pair_agent_telegram<T: serde::de::DeserializeOwned>(
+        &self,
+        agent_id: &str,
+    ) -> Result<T, ApiError> {
+        self.send_json(Method::POST, &Self::telegram_path(agent_id, "/pair"), None)
+            .await
+    }
+
+    /// `DELETE /api/agents/:id/telegram`: removes the token and the pairing.
+    pub async fn disconnect_agent_telegram<T: serde::de::DeserializeOwned>(
+        &self,
+        agent_id: &str,
+    ) -> Result<T, ApiError> {
+        self.send_json(Method::DELETE, &Self::telegram_path(agent_id, ""), None)
+            .await
+    }
+
+    pub fn telegram_path(agent_id: &str, suffix: &str) -> String {
+        format!("/api/agents/{}/telegram{suffix}", Self::path_segment(agent_id))
+    }
+
+    /// Model catalog of one provider profile (web `settingsApi.models`).
+    pub async fn list_provider_models(
+        &self,
+        profile_id: &str,
+    ) -> Result<Vec<AvailableModel>, ApiError> {
+        self.get(&format!(
+            "/api/providers/{}/models",
+            Self::path_segment(profile_id)
+        ))
+        .await
+    }
+
+    /// Changes a bot's model or effort without touching the rest of its definition.
+    pub async fn update_agent_setup(
+        &self,
+        patch: &AgentSetupPatch,
+    ) -> Result<AgentSummary, ApiError> {
+        let body =
+            serde_json::to_value(patch).map_err(|e| ApiError::new(e.to_string(), None, None))?;
+        self.post_json("/api/agents", Some(&body)).await
+    }
+
     pub async fn get_main_agent(&self) -> Result<AgentSummary, ApiError> {
         self.get("/api/agents/main").await
     }
@@ -723,3 +816,7 @@ impl ApiClient {
         self.get("/api/system/capabilities").await
     }
 }
+
+#[cfg(test)]
+#[path = "api_error_tests.rs"]
+mod api_error_tests;

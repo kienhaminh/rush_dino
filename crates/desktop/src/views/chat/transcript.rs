@@ -1,19 +1,17 @@
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Disableable as _, Icon, IconName, Sizable as _,
-    button::{Button, ButtonCustomVariant, ButtonVariants as _},
-    h_flex,
-    scroll::ScrollableElement as _,
-    v_flex,
+    Disableable as _, Icon, IconName, Sizable as _, h_flex, scroll::ScrollableElement as _, v_flex,
 };
 
 use crate::models::{AgentMood, AgentSummary, ConversationRun, TeamMessage};
+use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
 use crate::theme::{
-    ActiveRushTheme as _, COLUMN_MAX_WIDTH, RADIUS_LG, RADIUS_PILL, RushTheme, TYPE_BODY,
-    TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE,
+    ActiveRushTheme as _, COLUMN_MAX_WIDTH, RADIUS_CONTROL_SM, RADIUS_PILL, RushTheme, TYPE_BODY,
+    TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, ghost_button, grouped_list, list_row,
+    secondary_button,
 };
 use crate::views::chat::avatar::render_bot_avatar;
 use crate::views::chat::helpers::{
@@ -24,7 +22,7 @@ use crate::views::chat::input_requests::render_pending_input_requests;
 use crate::views::chat::turn_cards::{
     render_active_run_bubble, render_agent_message_note, render_agent_turn,
     render_direct_bot_reply, render_direct_operator_message, render_failed_run_notice,
-    render_user_turn, render_working_bubble,
+    render_user_turn, render_working_bubble, trace_button,
 };
 use crate::views::chat::view::ChatView;
 
@@ -35,14 +33,34 @@ const STARTER_PROMPTS: [&str; 4] = [
     "Inspect the latest conversation and suggest next steps",
 ];
 
+/// Column gap between transcript items: DESIGN.md `4px` same-sender spacing.
+const SAME_SENDER_GAP: Pixels = px(4.0);
+/// Transcript top padding that clears the floating bot pill (mock `.tl` padding-top 56).
+const TRANSCRIPT_TOP_INSET: Pixels = px(56.0);
+/// Extra top space on a sender change, so the total reaches DESIGN.md's `16px`.
+const SENDER_CHANGE_EXTRA: Pixels = px(12.0);
+/// Extra top space before a handoff note (`Messaged …`), so it sits `12px` from the bubble.
+const NOTE_EXTRA: Pixels = px(8.0);
+
+/// Wraps a transcript item with extra top space (on top of the column's same-sender gap).
+fn spaced(element: AnyElement, extra_top: Pixels) -> AnyElement {
+    v_flex()
+        .w_full()
+        .pt(extra_top)
+        .child(element)
+        .into_any_element()
+}
+
 fn render_day_divider(label: String, rush: RushTheme) -> AnyElement {
     h_flex()
         .w_full()
         .justify_center()
-        .py_1()
+        .pt_3()
+        .pb_1()
         .child(
             div()
                 .text_size(TYPE_MICRO)
+                .line_height(px(16.0))
                 .text_color(rush.text_subtle)
                 .child(label),
         )
@@ -88,13 +106,9 @@ fn render_peer_bot_elements(
             } else {
                 "Message from"
             };
-            elements.push(render_agent_message_note(
-                &item.id,
-                &[target],
-                agents,
-                prefix,
-                rush,
-                cx,
+            elements.push(spaced(
+                render_agent_message_note(&item.id, &[target], agents, prefix, rush, cx),
+                NOTE_EXTRA,
             ));
             prev_side = Some("handoff");
         } else if is_operator_side {
@@ -113,24 +127,31 @@ fn render_peer_bot_elements(
             } else {
                 None
             };
-            let consecutive = !show_day && prev_side == Some("operator");
-            elements.push(render_direct_operator_message(
-                &item.content,
-                status_footer,
-                !consecutive && prev_side.is_some(),
-                rush,
-            ));
+            let sender_change = !show_day && prev_side.is_some_and(|side| side != "operator");
+            let message =
+                render_direct_operator_message(&item.content, status_footer, false, rush);
+            elements.push(if sender_change {
+                spaced(message, SENDER_CHANGE_EXTRA)
+            } else {
+                message
+            });
             prev_side = Some("operator");
         } else {
-            elements.push(render_direct_bot_reply(&item.id, &item.content, rush));
+            let sender_change = !show_day && prev_side.is_some_and(|side| side != "bot");
+            let reply = render_direct_bot_reply(&item.id, &item.content, rush);
+            elements.push(if sender_change {
+                spaced(reply, SENDER_CHANGE_EXTRA)
+            } else {
+                reply
+            });
             prev_side = Some("bot");
         }
     }
 
     if bot_is_working && !has_pending_requests {
-        elements.push(render_working_bubble(
-            &format!("{} is working…", bot.name),
-            rush,
+        elements.push(spaced(
+            render_working_bubble(&format!("{} is working…", bot.name), rush),
+            SENDER_CHANGE_EXTRA,
         ));
     }
 
@@ -144,6 +165,7 @@ pub fn render_transcript_area(
 ) -> AnyElement {
     let rush = *cx.rush_theme();
     let app_state = view.app_state().read(cx);
+    let developer_mode = app_state.developer_mode;
 
     let agents = app_state.agents.clone();
     let team_activity = app_state.team_activity.clone();
@@ -241,34 +263,62 @@ pub fn render_transcript_area(
         let mut elements = Vec::new();
         for (ix, turn) in visible_turns_owned.iter().enumerate() {
             match turn {
-                TranscriptTurn::User(msg) => elements.push(render_user_turn(msg, ix > 0, rush)),
+                TranscriptTurn::User(msg) => {
+                    let bubble = match msg.trace_id.clone().filter(|_| developer_mode) {
+                        Some(trace) => v_flex()
+                            .w_full()
+                            .items_end()
+                            .gap_1()
+                            .child(render_user_turn(msg, false, rush))
+                            .child(trace_button(&format!("user-{}", msg.id), trace, cx))
+                            .into_any_element(),
+                        None => render_user_turn(msg, false, rush),
+                    };
+                    elements.push(if ix > 0 {
+                        spaced(bubble, SENDER_CHANGE_EXTRA)
+                    } else {
+                        bubble
+                    });
+                }
                 TranscriptTurn::Agent(agent_turn) => {
                     let is_last = last_turn_id.as_deref() == Some(agent_turn.id.as_str());
                     let allow_retry = !is_live
                         && is_last
                         && last_user_prompt.is_some()
                         && agent_turn.combined_text().is_empty();
-                    if !agent_turn.combined_text().is_empty() || allow_retry {
-                        elements.push(render_agent_turn(
+                    // Developer mode keeps a text-less turn for its trace button.
+                    let has_trace = developer_mode
+                        && agent_turn.replies.iter().any(|m| m.trace_id.is_some());
+                    if !agent_turn.combined_text().is_empty() || allow_retry || has_trace {
+                        let turn = render_agent_turn(
                             agent_turn,
                             is_live && is_last,
                             !is_live && is_last,
                             last_user_prompt.clone(),
+                            developer_mode,
                             rush,
                             cx,
-                        ));
+                        );
+                        elements.push(if ix > 0 {
+                            spaced(turn, SENDER_CHANGE_EXTRA)
+                        } else {
+                            turn
+                        });
                     }
                 }
             }
             if let Some(groups) = agent_notes.get(&ix) {
                 for group in groups {
-                    elements.push(render_agent_message_note(
-                        &group.id,
-                        &group.target_agent_ids,
-                        &agents,
-                        "Messaged",
-                        rush,
-                        cx,
+                    elements.push(spaced(
+                        render_agent_message_note(
+                            &group.id,
+                            &group.target_agent_ids,
+                            &agents,
+                            "Messaged",
+                            rush,
+                            cx,
+                        ),
+                        NOTE_EXTRA,
                     ));
                 }
             }
@@ -294,24 +344,11 @@ pub fn render_transcript_area(
         max_y > px(40.0) && (max_y - cur_y) > px(48.0)
     };
 
-    let older_btn_variant = ButtonCustomVariant::new(cx)
-        .color(gpui::transparent_black())
-        .foreground(rush.text_subtle)
-        .hover(rush.hover)
-        .active(rush.press);
-
-    let jump_variant = ButtonCustomVariant::new(cx)
-        .color(rush.raised)
-        .foreground(rush.text)
-        .hover(rush.fill)
-        .active(rush.selection);
-
     v_flex()
         .flex_1()
         .min_h_0()
         .w_full()
         .relative()
-        .child(header)
         .child(
             div()
                 .flex_1()
@@ -329,13 +366,13 @@ pub fn render_transcript_area(
                                 .w_full()
                                 .items_center()
                                 .px_6()
-                                .pt_1()
+                                .pt(TRANSCRIPT_TOP_INSET)
                                 .pb_4()
                                 .child(
                                     v_flex()
                                         .w_full()
                                         .max_w(COLUMN_MAX_WIDTH)
-                                        .gap_2p5()
+                                        .gap(SAME_SENDER_GAP)
                                         .when(has_older, |this| {
                                             let label = if hidden_turns > 0 {
                                                 format!("Load earlier messages ({hidden_turns})")
@@ -347,9 +384,7 @@ pub fn render_transcript_area(
                                                     .w_full()
                                                     .justify_center()
                                                     .child(
-                                                        Button::new("chat-load-older")
-                                                            .custom(older_btn_variant)
-                                                            .small()
+                                                        ghost_button("chat-load-older")
                                                             .loading(loading_older)
                                                             .disabled(loading_older)
                                                             .label(label)
@@ -367,15 +402,32 @@ pub fn render_transcript_area(
                                             active_run
                                                 .as_ref()
                                                 .filter(|r| active_bot.is_main && r.is_active()),
-                                            |this, run| this.child(render_active_run_bubble(run, rush)),
+                                            |this, run| {
+                                                let bubble = render_active_run_bubble(run, rush);
+                                                let bubble = match run.trace_id.clone().filter(|_| developer_mode) {
+                                                    Some(trace) => v_flex()
+                                                        .items_start()
+                                                        .gap_1()
+                                                        .child(bubble)
+                                                        .child(trace_button("active-run", trace, cx))
+                                                        .into_any_element(),
+                                                    None => bubble,
+                                                };
+                                                this.child(spaced(bubble, SENDER_CHANGE_EXTRA))
+                                            },
                                         )
                                         .when(has_run_error, |this| {
-                                            this.child(render_failed_run_notice(
-                                                run_error_msg.as_deref(),
-                                                rush,
+                                            this.child(spaced(
+                                                render_failed_run_notice(
+                                                    run_error_msg.as_deref(),
+                                                    rush,
+                                                ),
+                                                SENDER_CHANGE_EXTRA,
                                             ))
                                         })
-                                        .children(request_elements),
+                                        .children(request_elements.into_iter().map(|request| {
+                                            spaced(request, SENDER_CHANGE_EXTRA)
+                                        })),
                                 ),
                         ),
                 )
@@ -390,17 +442,14 @@ pub fn render_transcript_area(
                             .flex()
                             .justify_center()
                             .child(
+                                // Floating layer: `shadowFloat`, no border.
                                 div()
-                                    .rounded(RADIUS_PILL)
-                                    .border_1()
-                                    .border_color(rush.hair2)
+                                    .rounded(RADIUS_CONTROL_SM)
+                                    .shadow(rush.shadow_float())
                                     .child(
-                                        Button::new("chat-jump-latest")
-                                            .custom(jump_variant)
-                                            .small()
-                                            .rounded(RADIUS_PILL)
+                                        secondary_button("chat-jump-latest")
                                             .icon(IconName::ArrowDown)
-                                            .label("Latest")
+                                            .label("Jump to latest")
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.scroll_to_bottom(cx);
                                             })),
@@ -409,9 +458,14 @@ pub fn render_transcript_area(
                     )
                 }),
         )
+        // The bot pill floats over the transcript (mock `.who`), so messages scroll under it
+        // instead of being cut at a fixed header edge.
+        .child(div().absolute().top_0().left_0().right_0().child(header))
         .into_any_element()
 }
 
+/// Centred bot header (mock `.who`): avatar + name on an `item` pill that toggles the
+/// "About bot" inspector, so the pill is a real control rather than a decorative chip.
 fn render_transcript_header(
     view: &ChatView,
     agent: Option<&crate::models::AgentSummary>,
@@ -421,70 +475,74 @@ fn render_transcript_header(
     rush: RushTheme,
     cx: &mut Context<ChatView>,
 ) -> AnyElement {
-    let toggle_variant = ButtonCustomVariant::new(cx)
-        .color(gpui::transparent_black())
-        .foreground(rush.text_muted)
-        .hover(rush.fill)
-        .active(rush.selection);
+    let tooltip = if view.inspector_open() {
+        format!("Hide {bot_name} details")
+    } else {
+        format!("Show {bot_name} details")
+    };
 
-    h_flex()
+    // Window header row: blank area drags the window; the pill sits on the traffic lights'
+    // centre line.
+    window_drag(h_flex().id("chat-header"))
         .w_full()
-        .h(px(46.0))
+        .h(WINDOW_HEADER_HEIGHT)
         .flex_shrink_0()
         .px_4()
-        .relative()
         .items_center()
         .justify_center()
         .child(
             h_flex()
+                .id("chat-header-bot")
+                .on_mouse_down(gpui::MouseButton::Left, |_, window, _| window.prevent_default())
+                .h(px(34.0))
                 .items_center()
                 .gap_2()
-                .px_3()
-                .py_1()
+                .pl(px(6.0))
+                .pr(px(14.0))
                 .rounded(RADIUS_PILL)
                 .bg(rush.item)
-                .child(render_bot_avatar(agent, bot_id, 18.0, cx))
+                .cursor_pointer()
+                .hover(|s| s.bg(rush.fill))
+                .active(|s| s.bg(rush.selection))
+                .tooltip(move |window, cx| {
+                    gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+                })
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.toggle_inspector(cx);
+                }))
+                .child(render_bot_avatar(agent, bot_id, 22.0, cx))
                 .child(
                     div()
-                        .text_size(TYPE_SECONDARY)
+                        .text_size(TYPE_BODY)
+                        .line_height(px(14.0))
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(rush.text)
                         .child(bot_name.to_owned()),
                 )
                 .when_some(active_run.filter(|r| r.is_active()), |this, run| {
-                    let dot_color = if matches!(
+                    let waiting = matches!(
                         run.state.as_str(),
                         "awaiting_approval" | "awaiting_input"
-                    ) {
-                        rush.attention_fill
+                    );
+                    let (dot_color, label) = if waiting {
+                        (rush.attention_fill, "Waiting on you")
                     } else {
-                        rush.accent
+                        (rush.accent, "Working")
                     };
                     this.child(
-                        div()
-                            .size(px(6.0))
-                            .rounded(RADIUS_PILL)
-                            .bg(dot_color),
+                        h_flex()
+                            .items_center()
+                            .gap_1p5()
+                            .child(div().size(px(6.0)).rounded(RADIUS_PILL).bg(dot_color))
+                            .child(
+                                div()
+                                    .text_size(TYPE_SECONDARY)
+                                    .text_color(rush.text_subtle)
+                                    .child(label),
+                            ),
                     )
                 }),
         )
-        .when(!view.inspector_open(), |this| {
-            this.child(
-                div().absolute().right_4().child(
-                    Button::new("chat-open-inspector")
-                        .custom(toggle_variant)
-                        .w(px(28.0))
-                        .h(px(28.0))
-                        .p_0()
-                        .rounded(RADIUS_PILL)
-                        .tooltip("About bot")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.toggle_inspector(cx);
-                        }))
-                        .child(Icon::new(IconName::Info).size(px(15.0))),
-                ),
-            )
-        })
         .into_any_element()
 }
 
@@ -493,6 +551,37 @@ fn render_empty_state(
     rush: RushTheme,
     cx: &mut Context<ChatView>,
 ) -> AnyElement {
+    let prompt_rows: Vec<AnyElement> = STARTER_PROMPTS
+        .iter()
+        .enumerate()
+        .map(|(ix, prompt)| {
+            let text = (*prompt).to_owned();
+            list_row()
+                .id(gpui::SharedString::from(format!("starter-prompt-{ix}")))
+                .justify_between()
+                .cursor_pointer()
+                .hover(|s| s.bg(rush.fill))
+                .active(|s| s.bg(rush.selection))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.populate_composer(text.clone(), window, cx);
+                }))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(TYPE_BODY)
+                        .text_color(rush.text)
+                        .child(*prompt),
+                )
+                .child(
+                    Icon::new(IconName::ArrowRight)
+                        .small()
+                        .text_color(rush.icon),
+                )
+                .into_any_element()
+        })
+        .collect();
+
     div()
         .flex_1()
         .min_h_0()
@@ -506,65 +595,16 @@ fn render_empty_state(
                 .w_full()
                 .max_w(px(560.0))
                 .items_center()
-                .gap_5()
+                .gap_6()
                 .child(
-                    v_flex()
-                        .items_center()
-                        .gap_1p5()
-                        .child(
-                            div()
-                                .text_size(TYPE_TITLE)
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(rush.text)
-                                .child(format!("Message {bot_name}")),
-                        )
-                        .child(
-                            div()
-                                .text_size(TYPE_SECONDARY)
-                                .text_color(rush.text_muted)
-                                .child("Start a conversation or pick a prompt below."),
-                        ),
+                    div()
+                        .text_size(TYPE_TITLE)
+                        .line_height(px(26.0))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(rush.text)
+                        .child(format!("Message {bot_name}")),
                 )
-                .child(
-                    v_flex().w_full().gap_2().children(
-                        STARTER_PROMPTS
-                            .iter()
-                            .enumerate()
-                            .map(|(ix, prompt)| {
-                                let text = (*prompt).to_owned();
-                                div()
-                                    .id(gpui::SharedString::from(format!("starter-prompt-{ix}")))
-                                    .w_full()
-                                    .px_3p5()
-                                    .py_2p5()
-                                    .rounded(RADIUS_LG)
-                                    .bg(rush.item)
-                                    .hover(|s| s.bg(rush.fill))
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.populate_composer(text.clone(), window, cx);
-                                    }))
-                                    .child(
-                                        h_flex()
-                                            .w_full()
-                                            .items_center()
-                                            .justify_between()
-                                            .gap_3()
-                                            .child(
-                                                div()
-                                                    .text_size(TYPE_BODY)
-                                                    .text_color(rush.text)
-                                                    .child(*prompt),
-                                            )
-                                            .child(
-                                                Icon::new(IconName::ArrowRight)
-                                                    .small()
-                                                    .text_color(rush.icon),
-                                            ),
-                                    )
-                            }),
-                    ),
-                ),
+                .child(grouped_list(prompt_rows, &rush)),
         )
         .into_any_element()
 }

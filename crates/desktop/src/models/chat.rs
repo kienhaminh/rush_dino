@@ -285,6 +285,9 @@ pub struct ConversationRun {
     pub conversation_id: Option<String>,
     #[serde(default)]
     pub abort_requested: Option<bool>,
+    /// The run's trace, written span by span while it works.
+    #[serde(default, rename = "traceId", alias = "trace_id")]
+    pub trace_id: Option<String>,
 }
 
 impl ConversationRun {

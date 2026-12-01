@@ -1,4 +1,11 @@
+pub mod build;
+pub mod design;
+pub mod office;
+pub mod research;
+mod gate;
+mod mission_feed;
 pub mod helpers;
+mod nav;
 
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _, IntoElement,
@@ -6,9 +13,7 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Disableable as _, Icon, Sizable as _,
-    button::{Button, ButtonVariants as _},
-    h_flex,
+    Disableable as _, Icon, IconName, Sizable as _, h_flex,
     input::{Input, InputState, Textarea, TextareaState},
     scroll::ScrollableElement as _,
     select::{Select, SelectEvent, SelectItem, SelectState},
@@ -17,15 +22,17 @@ use gpui_component::{
 use gpui_kit_assets::IconName as LucideIcon;
 
 use crate::fonts::mono_font;
+use crate::models::space_pages::has_desktop_page;
 use crate::models::{BundledSpaceSpec, SpaceView};
 use crate::state::AppState;
 use crate::theme::{
-    ActiveRushTheme, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RushTheme, TYPE_BODY, TYPE_EYEBROW,
-    TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE,
+    ActiveRushTheme, RADIUS_LG, RADIUS_MD, RushTheme, TYPE_BODY, TYPE_HEADLINE, TYPE_MICRO,
+    TYPE_SECONDARY, TYPE_TITLE, destructive_button, ghost_button, icon_button, primary_button,
+    secondary_button, section_label,
 };
 use helpers::{
     available_space_catalog, display_space_name, format_query_result, format_space_bots_summary,
-    parse_query_input, preset_queries_for_space, validate_install_source,
+    format_space_meta, parse_query_input, preset_queries_for_space, validate_install_source,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,6 +64,11 @@ impl SelectItem for QuerySelectItem {
 
 pub struct SpacesView {
     app_state: Entity<AppState>,
+    /// The Build page, made the first time it opens and kept while the app runs.
+    build_view: Option<Entity<build::BuildSpaceView>>,
+    research_view: Option<Entity<research::ResearchSpaceView>>,
+    office_view: Option<Entity<office::OfficeSpaceView>>,
+    design_view: Option<Entity<design::DesignSpaceView>>,
     selected_space_id: Option<String>,
     synced_presets_for_space: Option<String>,
     toggling_space_id: Option<String>,
@@ -103,8 +115,10 @@ impl SpacesView {
             cx.notify();
         });
 
-        let preset_window_sub =
-            cx.subscribe_in(&query_preset_select, window, |this, _, event, window, cx| {
+        let preset_window_sub = cx.subscribe_in(
+            &query_preset_select,
+            window,
+            |this, _, event, window, cx| {
                 if let SelectEvent::Confirm(Some(tool)) = event {
                     let space_id = this.selected_space_id.clone().unwrap_or_default();
                     let default_args = preset_queries_for_space(&space_id)
@@ -114,19 +128,23 @@ impl SpacesView {
                         .unwrap_or("{}");
                     this.query_name_input
                         .update(cx, |s, cx| s.set_value(tool.clone(), window, cx));
-                    this.query_params_input.update(cx, |s, cx| {
-                        s.set_value(default_args.to_owned(), window, cx)
-                    });
+                    this.query_params_input
+                        .update(cx, |s, cx| s.set_value(default_args.to_owned(), window, cx));
                     this.query_error = None;
                     cx.notify();
                 }
-            });
+            },
+        );
 
         let initial_spaces = app_state.read(cx).spaces.clone();
         let initial_selected = initial_spaces.first().map(|s| s.id.clone());
 
         let mut view = Self {
             app_state,
+            build_view: None,
+            research_view: None,
+            office_view: None,
+            design_view: None,
             selected_space_id: initial_selected,
             synced_presets_for_space: None,
             toggling_space_id: None,
@@ -194,7 +212,7 @@ impl SpacesView {
         let presets = preset_queries_for_space(space_id);
         let items: Vec<QuerySelectItem> = presets
             .iter()
-            .map(|p| QuerySelectItem::new(p.name, format!("{} — {}", p.name, p.description)))
+            .map(|p| QuerySelectItem::new(p.name, p.description))
             .collect();
         self.query_preset_select.update(cx, |s, cx| {
             s.set_items(items, window, cx);
@@ -263,7 +281,7 @@ impl SpacesView {
                                 "Disabled"
                             };
                             view.feedback_error = None;
-                            view.feedback_notice = Some(format!("{state_word} `{label}`."));
+                            view.feedback_notice = Some(format!("{state_word} {label}."));
                             view.app_state.update(cx, |s, cx| {
                                 if let Some(slot) =
                                     s.spaces.iter_mut().find(|sp| sp.id == updated.id)
@@ -313,7 +331,7 @@ impl SpacesView {
 
         self.installing_source = Some(validated.clone());
         self.feedback_error = None;
-        self.feedback_notice = Some(format!("Installing Space from `{validated}`…"));
+        self.feedback_notice = Some(format!("Installing Space from {validated}…"));
         if clear_input {
             self.install_source_input
                 .update(cx, |s, cx| s.set_value("", window, cx));
@@ -339,7 +357,7 @@ impl SpacesView {
                             view.query_result = None;
                             view.query_error = None;
                             view.feedback_error = None;
-                            view.feedback_notice = Some(format!("Installed Space `{label}`."));
+                            view.feedback_notice = Some(format!("Installed {label}."));
                             view.app_state.update(cx, |s, cx| {
                                 if let Some(slot) =
                                     s.spaces.iter_mut().find(|sp| sp.id == installed.id)
@@ -396,11 +414,13 @@ impl SpacesView {
                                 .backup
                                 .as_ref()
                                 .and_then(|v| v.as_str())
-                                .map(|path| format!(" (backup saved at `{path}`)"))
+                                .map(|path| format!(" and saved a database backup at {path}"))
                                 .unwrap_or_default();
                             view.feedback_error = None;
-                            view.feedback_notice =
-                                Some(format!("Uninstalled `{}`{backup_note}.", resp.id));
+                            view.feedback_notice = Some(format!(
+                                "Removed {}{backup_note}.",
+                                display_space_name(&resp.id)
+                            ));
                             if view.selected_space_id.as_deref() == Some(resp.id.as_str()) {
                                 view.selected_space_id = None;
                                 view.query_drawer_open = false;
@@ -424,10 +444,7 @@ impl SpacesView {
     }
 
     fn open_space_ui(&mut self, space_id: &str, cx: &mut Context<Self>) {
-        let path = format!("/spaces/{space_id}");
-        self.app_state.update(cx, |s, cx| {
-            s.open_web_workspace(path, cx);
-        });
+        self.app_state.update(cx, |s, cx| s.open_space(space_id, cx));
     }
 
     fn run_query(&mut self, space_id: String, cx: &mut Context<Self>) {
@@ -482,26 +499,37 @@ impl SpacesView {
         .detach();
     }
 
+    /// Page heading block at the top of the content column: title and lead line on the left,
+    /// the ghost "Install from package" action bottom-aligned on the right.
     fn render_header(&self, rush: &RushTheme, cx: &mut Context<Self>) -> AnyElement {
         h_flex()
             .w_full()
-            .h(px(56.0))
-            .flex_shrink_0()
-            .items_center()
-            .justify_between()
-            .px_6()
+            .items_end()
+            .gap_3()
             .child(
-                div()
-                    .text_size(TYPE_TITLE)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rush.text)
-                    .child("Spaces"),
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_size(TYPE_TITLE)
+                            .line_height(px(26.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rush.text)
+                            .child("Spaces"),
+                    )
+                    .child(
+                        div()
+                            .text_size(TYPE_BODY)
+                            .line_height(px(21.0))
+                            .text_color(rush.text_muted)
+                            .child("Each Space is its own workspace, with the tools and bots that fit it."),
+                    ),
             )
             .child(
-                Button::new("spaces-toggle-package-install")
-                    .outline()
-                    .small()
-                    .icon(Icon::new(LucideIcon::Package).size_3p5())
+                ghost_button("spaces-toggle-package-install")
+                    .icon(Icon::new(LucideIcon::Package))
                     .label("Install from package")
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.install_drawer_open = !this.install_drawer_open;
@@ -528,19 +556,21 @@ impl SpacesView {
             .gap_3()
             .child(
                 v_flex()
-                    .gap_0p5()
+                    .gap_1()
                     .child(
                         div()
                             .text_size(TYPE_HEADLINE)
+                            .line_height(px(22.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(rush.text)
-                            .child("Install Space from package"),
+                            .child("Install a Space from a package"),
                     )
                     .child(
                         div()
                             .text_size(TYPE_SECONDARY)
+                            .line_height(px(18.0))
                             .text_color(rush.text_muted)
-                            .child("Paste a local directory path or a Git repository URL containing `space.toml`."),
+                            .child("Paste a local folder path or a git URL that contains a space.toml file."),
                     ),
             )
             .child(
@@ -548,11 +578,9 @@ impl SpacesView {
                     .w_full()
                     .gap_2()
                     .items_center()
-                    .child(div().flex_1().child(Input::new(&self.install_source_input)))
+                    .child(div().flex_1().min_w_0().child(Input::new(&self.install_source_input).small()))
                     .child(
-                        Button::new("spaces-install-submit")
-                            .primary()
-                            .small()
+                        primary_button("spaces-install-submit")
                             .label(if installing { "Installing…" } else { "Install" })
                             .disabled(busy)
                             .on_click(cx.listener(|this, _, window, cx| {
@@ -561,9 +589,7 @@ impl SpacesView {
                             })),
                     )
                     .child(
-                        Button::new("spaces-install-cancel")
-                            .ghost()
-                            .small()
+                        ghost_button("spaces-install-cancel")
                             .label("Cancel")
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.install_drawer_open = false;
@@ -586,104 +612,51 @@ impl SpacesView {
         let is_inspecting =
             self.query_drawer_open && self.selected_space_id.as_deref() == Some(space_id.as_str());
         let bots_summary = format_space_bots_summary(space);
-        let toggle_label = if is_toggling {
-            "Saving…"
-        } else if space.enabled {
-            "Disable"
-        } else {
-            "Enable"
+        let toggle_label = match (is_toggling, space.enabled) {
+            (true, true) => "Disabling…",
+            (true, false) => "Enabling…",
+            (false, true) => "Disable",
+            (false, false) => "Enable",
         };
 
-        v_flex()
-            .id(SharedString::from(format!("installed-space-card-{space_id}")))
-            .w(px(284.0))
-            .p_4()
-            .rounded(RADIUS_LG)
-            .bg(rush.item)
-            .gap_3()
-            .justify_between()
-            .child(
-                v_flex()
-                    .gap_2p5()
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .items_center()
-                            .gap_2p5()
-                            .child(render_space_icon_tile(&space_id, space.enabled, rush))
-                            .child(
-                                h_flex()
-                                    .flex_1()
-                                    .flex_wrap()
-                                    .items_center()
-                                    .gap_1p5()
-                                    .child(
-                                        div()
-                                            .text_size(TYPE_HEADLINE)
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(rush.text)
-                                            .child(display_space_name(&space_id)),
-                                    )
-                                    .child(render_status_pill(
-                                        if space.enabled { "Enabled" } else { "Disabled" },
-                                        space.enabled,
-                                        rush,
-                                    ))
-                                    .when(space.installed && space.error.is_none(), |el| {
-                                        el.child(render_outline_pill("Tables ready", rush))
-                                    }),
-                            ),
-                    )
-                    .child(
+        render_space_card(
+            SharedString::from(format!("installed-space-card-{space_id}")),
+            &space_id,
+            &space.description,
+            !space.enabled,
+            rush,
+        )
+        .child(
+            v_flex()
+                .w_full()
+                .mt_auto()
+                .gap_2()
+                .when_some(bots_summary, |el, summary| {
+                    el.child(
                         div()
-                            .text_size(TYPE_SECONDARY)
-                            .text_color(rush.text_muted)
-                            .line_height(px(19.0))
-                            .child(space.description.clone()),
-                    )
-                    .when_some(bots_summary, |el, summary| {
-                        el.child(
-                            h_flex()
-                                .items_center()
-                                .gap_1p5()
-                                .text_size(TYPE_MICRO)
-                                .text_color(rush.text_subtle)
-                                .child(
-                                    Icon::new(LucideIcon::Bot)
-                                        .size(px(12.0))
-                                        .text_color(rush.text_subtle),
-                                )
-                                .child(summary),
-                        )
-                    }),
-            )
-            .child(
-                h_flex()
-                    .w_full()
-                    .items_center()
-                    .justify_between()
-                    .pt_1()
-                    .child(
-                        div()
-                            .font(mono_font(FontWeight::NORMAL))
                             .text_size(TYPE_MICRO)
+                            .line_height(px(16.0))
                             .text_color(rush.text_subtle)
-                            .child(
-                                space
-                                    .version
-                                    .as_deref()
-                                    .map(|v| format!("v{v}"))
-                                    .unwrap_or_else(|| "v0.1.0".to_owned()),
-                            ),
+                            .child(summary),
                     )
-                    .child(
-                        h_flex()
-                            .items_center()
-                            .gap_1p5()
-                            .child(
-                                Button::new(SharedString::from(format!("space-inspect-{space_id}")))
-                                    .ghost()
-                                    .xsmall()
+                })
+                .child(
+                    h_flex()
+                        .w_full()
+                        .items_center()
+                        .flex_wrap()
+                        .justify_between()
+                        .gap_2()
+                        .child(render_version(space.version.as_deref(), rush))
+                        .child(
+                            h_flex()
+                                .ml_auto()
+                                .items_center()
+                                .gap_1()
+                                .child(
+                                    ghost_button(SharedString::from(format!(
+                                        "space-inspect-{space_id}"
+                                    )))
                                     .label(if is_inspecting { "Hide" } else { "Query" })
                                     .on_click({
                                         let space_id = space_id.clone();
@@ -691,23 +664,11 @@ impl SpacesView {
                                             this.open_query_drawer(space_id.clone(), window, cx);
                                         })
                                     }),
-                            )
-                            .child(
-                                Button::new(SharedString::from(format!("space-open-{space_id}")))
-                                    .ghost()
-                                    .xsmall()
-                                    .label("Open")
-                                    .on_click({
-                                        let space_id = space_id.clone();
-                                        cx.listener(move |this, _, _, cx| {
-                                            this.open_space_ui(&space_id, cx);
-                                        })
-                                    }),
-                            )
-                            .child(
-                                Button::new(SharedString::from(format!("space-toggle-{space_id}")))
-                                    .outline()
-                                    .xsmall()
+                                )
+                                .child(
+                                    ghost_button(SharedString::from(format!(
+                                        "space-toggle-{space_id}"
+                                    )))
                                     .label(toggle_label)
                                     .disabled(busy)
                                     .on_click({
@@ -717,10 +678,23 @@ impl SpacesView {
                                             this.toggle_space(space_id.clone(), next_enabled, cx);
                                         })
                                     }),
-                            ),
-                    ),
-            )
-            .into_any_element()
+                                )
+                                .when(space.enabled && has_desktop_page(&space_id), |this| this.child(
+                                    secondary_button(SharedString::from(format!(
+                                        "space-open-{space_id}"
+                                    )))
+                                    .label("Open")
+                                    .on_click({
+                                        let space_id = space_id.clone();
+                                        cx.listener(move |this, _, _, cx| {
+                                            this.open_space_ui(&space_id, cx);
+                                        })
+                                    }),
+                                )),
+                        ),
+                ),
+        )
+        .into_any_element()
     }
 
     fn render_catalog_card(
@@ -734,75 +708,35 @@ impl SpacesView {
         let busy = self.is_busy();
         let is_installing_this = self.installing_source.as_deref() == Some(source.as_str());
 
-        v_flex()
-            .id(SharedString::from(format!("catalog-space-card-{space_id}")))
-            .w(px(284.0))
-            .p_4()
-            .rounded(RADIUS_LG)
-            .bg(rush.item)
-            .gap_3()
-            .justify_between()
-            .child(
-                v_flex()
-                    .gap_2p5()
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .items_center()
-                            .gap_2p5()
-                            .child(render_space_icon_tile(&space_id, false, rush))
-                            .child(
-                                h_flex()
-                                    .flex_1()
-                                    .items_center()
-                                    .gap_2()
-                                    .child(
-                                        div()
-                                            .text_size(TYPE_HEADLINE)
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(rush.text)
-                                            .child(display_space_name(&space_id)),
-                                    )
-                                    .child(render_outline_pill("Built-in", rush)),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .text_size(TYPE_SECONDARY)
-                            .text_color(rush.text_muted)
-                            .line_height(px(19.0))
-                            .child(spec.description.clone()),
-                    ),
-            )
-            .child(
-                h_flex()
-                    .w_full()
-                    .items_center()
-                    .justify_between()
-                    .pt_1()
-                    .child(
-                        div()
-                            .font(mono_font(FontWeight::NORMAL))
-                            .text_size(TYPE_MICRO)
-                            .text_color(rush.text_subtle)
-                            .child(format!("v{}", spec.version)),
-                    )
-                    .child(
-                        Button::new(SharedString::from(format!("catalog-install-{space_id}")))
-                            .outline()
-                            .xsmall()
-                            .label(if is_installing_this {
-                                "Installing…"
-                            } else {
-                                "Install"
-                            })
-                            .disabled(busy)
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.install_from_source(source.clone(), false, window, cx);
-                            })),
-                    ),
-            )
-            .into_any_element()
+        render_space_card(
+            SharedString::from(format!("catalog-space-card-{space_id}")),
+            &space_id,
+            &spec.description,
+            false,
+            rush,
+        )
+        .child(
+            h_flex()
+                .w_full()
+                .mt_auto()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(render_version(Some(spec.version.as_str()), rush))
+                .child(
+                    secondary_button(SharedString::from(format!("catalog-install-{space_id}")))
+                        .label(if is_installing_this {
+                            "Installing…"
+                        } else {
+                            "Install"
+                        })
+                        .disabled(busy)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.install_from_source(source.clone(), false, window, cx);
+                        })),
+                ),
+        )
+        .into_any_element()
     }
 
     fn render_query_drawer(&self, space: &SpaceView, cx: &mut Context<Self>) -> AnyElement {
@@ -811,6 +745,12 @@ impl SpacesView {
         let busy = self.is_busy();
         let is_uninstalling = self.uninstalling_space_id.as_deref() == Some(space_id.as_str());
         let presets = preset_queries_for_space(&space_id);
+        // One primary per view: the install form owns it while it is open.
+        let run_query_button = if self.install_drawer_open {
+            secondary_button("space-run-query")
+        } else {
+            primary_button("space-run-query")
+        };
 
         v_flex()
             .w_full()
@@ -821,37 +761,36 @@ impl SpacesView {
             .child(
                 h_flex()
                     .w_full()
-                    .items_center()
+                    .items_start()
                     .justify_between()
+                    .gap_3()
                     .child(
                         v_flex()
-                            .gap_0p5()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_1()
                             .child(
                                 div()
                                     .text_size(TYPE_HEADLINE)
-                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .line_height(px(22.0))
+                                    .font_weight(FontWeight::MEDIUM)
                                     .text_color(rush.text)
-                                    .child(format!("{} inspector & query runner", display_space_name(&space_id))),
+                                    .child(format!("Query {}", display_space_name(&space_id))),
                             )
                             .child(
                                 div()
                                     .text_size(TYPE_MICRO)
+                                    .line_height(px(16.0))
                                     .text_color(rush.text_subtle)
-                                    .child(format!(
-                                        "{} screens · {} bots",
-                                        space.screens.len(),
-                                        space.bots.len()
-                                    )),
+                                    .child(format_space_meta(space)),
                             ),
                     )
                     .child(
                         h_flex()
                             .items_center()
-                            .gap_2()
+                            .gap_1()
                             .child(
-                                Button::new("space-drawer-uninstall")
-                                    .ghost()
-                                    .xsmall()
+                                destructive_button("space-drawer-uninstall")
                                     .label(if is_uninstalling {
                                         "Uninstalling…"
                                     } else {
@@ -866,10 +805,9 @@ impl SpacesView {
                                     }),
                             )
                             .child(
-                                Button::new("space-drawer-close")
-                                    .ghost()
-                                    .xsmall()
-                                    .icon(Icon::new(LucideIcon::Close).size_3p5())
+                                icon_button("space-drawer-close")
+                                    .icon(Icon::new(LucideIcon::Close))
+                                    .tooltip("Close")
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.query_drawer_open = false;
                                         cx.notify();
@@ -881,13 +819,12 @@ impl SpacesView {
                 el.child(
                     v_flex()
                         .gap_1()
+                        .child(section_label("Preset query", &rush))
                         .child(
-                            div()
-                                .text_size(TYPE_EYEBROW)
-                                .text_color(rush.text_subtle)
-                                .child("Preset query"),
-                        )
-                        .child(Select::new(&self.query_preset_select).placeholder("Choose preset…")),
+                            Select::new(&self.query_preset_select)
+                                .small()
+                                .placeholder("Choose a preset…"),
+                        ),
                 )
             })
             .child(
@@ -895,11 +832,15 @@ impl SpacesView {
                     .w_full()
                     .gap_2()
                     .items_center()
-                    .child(div().flex_1().child(Input::new(&self.query_name_input)))
                     .child(
-                        Button::new("space-run-query")
-                            .primary()
-                            .small()
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .font(mono_font(FontWeight::NORMAL))
+                            .child(Input::new(&self.query_name_input).small()),
+                    )
+                    .child(
+                        run_query_button
                             .label(if self.query_running {
                                 "Running…"
                             } else {
@@ -921,10 +862,10 @@ impl SpacesView {
                     .child(Textarea::new(&self.query_params_input)),
             )
             .when_some(self.query_error.clone(), |el, err| {
-                el.child(render_inline_banner(&err, true, &rush))
+                el.child(render_inline_feedback(&err, true, &rush))
             })
-            .child(
-                div()
+            .child(match self.query_result.clone() {
+                Some(result) => div()
                     .w_full()
                     .max_h(px(220.0))
                     .overflow_y_scrollbar()
@@ -933,21 +874,70 @@ impl SpacesView {
                     .bg(rush.sunken)
                     .font(mono_font(FontWeight::NORMAL))
                     .text_size(TYPE_MICRO)
-                    .text_color(if self.query_result.is_some() {
-                        rush.text
-                    } else {
-                        rush.text_subtle
-                    })
-                    .child(self.query_result.clone().unwrap_or_else(|| {
-                        "Run a read-only query to inspect formatted JSON output.".to_owned()
-                    })),
-            )
+                    .line_height(px(16.0))
+                    .text_color(rush.text)
+                    .child(result)
+                    .into_any_element(),
+                None => div()
+                    .w_full()
+                    .text_size(TYPE_SECONDARY)
+                    .line_height(px(18.0))
+                    .text_color(rush.text_subtle)
+                    .child("Run a read-only query to see its JSON output here.")
+                    .into_any_element(),
+            })
             .into_any_element()
     }
 }
 
 impl Render for SpacesView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(page) = self.app_state.read(cx).space_pages.active.clone()
+            && let Some(view) = self.space_page(&page, window, cx)
+        {
+            return view;
+        }
+        self.render_catalog(window, cx).into_any_element()
+    }
+}
+
+impl SpacesView {
+    /// The open Space's desktop page, made on first use.
+    fn space_page(&mut self, space_id: &str, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        match space_id {
+            "build" => {
+                let app_state = self.app_state.clone();
+                let view = self
+                    .build_view
+                    .get_or_insert_with(|| cx.new(|cx| build::BuildSpaceView::new(app_state, window, cx)));
+                Some(view.clone().into_any_element())
+            }
+            "research" => {
+                let app_state = self.app_state.clone();
+                let view = self
+                    .research_view
+                    .get_or_insert_with(|| cx.new(|cx| research::ResearchSpaceView::new(app_state, window, cx)));
+                Some(view.clone().into_any_element())
+            }
+            "office" => {
+                let app_state = self.app_state.clone();
+                let view = self
+                    .office_view
+                    .get_or_insert_with(|| cx.new(|cx| office::OfficeSpaceView::new(app_state, window, cx)));
+                Some(view.clone().into_any_element())
+            }
+            "design" => {
+                let app_state = self.app_state.clone();
+                let view = self
+                    .design_view
+                    .get_or_insert_with(|| cx.new(|cx| design::DesignSpaceView::new(app_state, window, cx)));
+                Some(view.clone().into_any_element())
+            }
+            _ => None,
+        }
+    }
+
+    fn render_catalog(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         if self.synced_presets_for_space != self.selected_space_id {
             if let Some(space_id) = self.selected_space_id.clone() {
                 self.sync_query_presets_for_space(&space_id, window, cx);
@@ -961,186 +951,215 @@ impl Render for SpacesView {
         let catalog = state.space_catalog.clone();
         let available = available_space_catalog(&catalog, &spaces);
         let selected_space = self.selected_space(&spaces).cloned();
+        let empty_copy = if available.is_empty() {
+            "No Spaces installed. Install one from a package folder or git URL."
+        } else {
+            "No Spaces installed yet. Install one below, or from a package."
+        };
 
-        v_flex()
-            .size_full()
-            .bg(rush.canvas)
-            .child(self.render_header(&rush, cx))
-            .child(
+        v_flex().relative().size_full().child(
+            div().flex_1().min_h_0().overflow_y_scrollbar().child(
                 div()
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scrollbar()
+                    .w_full()
+                    .max_w(px(960.0))
+                    .mx_auto()
+                    .px_8()
+                    .pt_6()
+                    .pb_6()
                     .child(
-                        div()
-                            .w_full()
-                            .max_w(px(960.0))
-                            .mx_auto()
-                            .px_8()
-                            .pt_1()
-                            .pb_10()
+                        v_flex()
+                            .gap_6()
                             .child(
                                 v_flex()
-                                    .gap_6()
-                                    .child(
-                                        div()
-                                            .text_size(TYPE_BODY)
-                                            .text_color(rush.text_muted)
-                                            .child("Install spaces that add tools, tables, and starter bots to your workspace."),
-                                    )
+                                    .gap_3()
+                                    .child(self.render_header(&rush, cx))
                                     .when(self.install_drawer_open, |el| {
                                         el.child(self.render_install_package_drawer(&rush, cx))
                                     })
                                     .when_some(self.feedback_error.clone(), |el, err| {
-                                        el.child(render_inline_banner(&err, true, &rush))
+                                        el.child(render_inline_feedback(&err, true, &rush))
                                     })
                                     .when_some(self.feedback_notice.clone(), |el, note| {
-                                        el.child(render_inline_banner(&note, false, &rush))
-                                    })
-                                    .child(
-                                        v_flex()
-                                            .gap_3()
-                                            .child(
+                                        // An install still running is progress, not success.
+                                        if self.installing_source.is_some() {
+                                            el.child(
                                                 div()
-                                                    .text_size(TYPE_BODY)
-                                                    .font_weight(FontWeight::SEMIBOLD)
-                                                    .text_color(rush.text_muted)
-                                                    .child("Your Spaces"),
-                                            )
-                                            .child(if spaces.is_empty() {
-                                                div()
-                                                    .p_4()
-                                                    .rounded(RADIUS_LG)
-                                                    .bg(rush.item)
                                                     .text_size(TYPE_SECONDARY)
-                                                    .text_color(rush.text_subtle)
-                                                    .child("No Spaces installed yet. Pick one from Available Spaces below.")
-                                                    .into_any_element()
-                                            } else {
-                                                div()
-                                                    .flex()
-                                                    .flex_wrap()
-                                                    .gap_3()
-                                                    .children(
-                                                        spaces
-                                                            .iter()
-                                                            .map(|space| self.render_installed_card(space, &rush, cx)),
-                                                    )
-                                                    .into_any_element()
-                                            }),
-                                    )
-                                    .when(self.query_drawer_open, |el| {
-                                        el.when_some(selected_space, |el, space| {
-                                            el.child(self.render_query_drawer(&space, cx))
-                                        })
-                                    })
-                                    .when(!available.is_empty(), |el| {
-                                        el.child(
-                                            v_flex()
-                                                .gap_3()
-                                                .child(
-                                                    div()
-                                                        .text_size(TYPE_BODY)
-                                                        .font_weight(FontWeight::SEMIBOLD)
-                                                        .text_color(rush.text_muted)
-                                                        .child("Available Spaces"),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .flex()
-                                                        .flex_wrap()
-                                                        .gap_3()
-                                                        .children(
-                                                            available
-                                                                .into_iter()
-                                                                .map(|spec| self.render_catalog_card(spec, &rush, cx)),
-                                                        ),
-                                                ),
+                                                    .line_height(px(18.0))
+                                                    .text_color(rush.text_muted)
+                                                    .child(note),
+                                            )
+                                        } else {
+                                            el.child(render_inline_feedback(&note, false, &rush))
+                                        }
+                                    }),
+                            )
+                            .child(
+                                v_flex()
+                                    .gap_3()
+                                    .child(section_label("Your Spaces", &rush))
+                                    .child(if spaces.is_empty() {
+                                        div()
+                                            .text_size(TYPE_BODY)
+                                            .line_height(px(21.0))
+                                            .text_color(rush.text_muted)
+                                            .child(empty_copy)
+                                            .into_any_element()
+                                    } else {
+                                        render_card_grid(
+                                            spaces
+                                                .iter()
+                                                .map(|space| {
+                                                    self.render_installed_card(space, &rush, cx)
+                                                })
+                                                .collect(),
                                         )
                                     }),
-                            ),
+                            )
+                            .when(self.query_drawer_open, |el| {
+                                el.when_some(selected_space, |el, space| {
+                                    el.child(self.render_query_drawer(&space, cx))
+                                })
+                            })
+                            .when(!available.is_empty(), |el| {
+                                el.child(
+                                    v_flex()
+                                        .gap_3()
+                                        .child(section_label("More Spaces", &rush))
+                                        .child(render_card_grid(
+                                            available
+                                                .into_iter()
+                                                .map(|spec| {
+                                                    self.render_catalog_card(spec, &rush, cx)
+                                                })
+                                                .collect(),
+                                        )),
+                                )
+                            }),
                     ),
-            )
+            ),
+        )
     }
 }
 
-fn render_space_icon_tile(space_id: &str, active: bool, rush: &RushTheme) -> AnyElement {
+/// Three equal columns with a 16px gap (mock `.grid`).
+fn render_card_grid(cards: Vec<AnyElement>) -> AnyElement {
+    div()
+        .w_full()
+        .grid()
+        .grid_cols(3)
+        .gap_4()
+        .children(cards)
+        .into_any_element()
+}
+
+/// Space card shell: `item` fill, `lg` corners, no border or shadow. The header carries the
+/// Space's icon (plain, no tile), its name and, when it is off, a plain "Disabled" state; the
+/// description sits under it. Callers append the footer.
+fn render_space_card(
+    id: SharedString,
+    space_id: &str,
+    description: &str,
+    disabled: bool,
+    rush: &RushTheme,
+) -> gpui::Stateful<gpui::Div> {
     let icon = match space_id {
         "build" => LucideIcon::CodeXml,
         "research" => LucideIcon::Search,
         "office" => LucideIcon::FileText,
+        "design" => LucideIcon::Palette,
         _ => LucideIcon::Boxes,
     };
 
-    div()
-        .w(px(36.0))
-        .h(px(36.0))
-        .flex_shrink_0()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(RADIUS_MD)
-        .bg(rush.fill)
-        .border_1()
-        .border_color(rush.hair)
+    v_flex()
+        .id(id)
+        .min_w_0()
+        .p_4()
+        .gap_3()
+        .rounded(RADIUS_LG)
+        .bg(rush.item)
         .child(
-            Icon::new(icon)
-                .size(px(17.0))
-                .text_color(if active { rush.text } else { rush.text_muted }),
+            v_flex()
+                .w_full()
+                .gap_1()
+                .child(
+                    h_flex()
+                        .w_full()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            Icon::new(icon)
+                                .size(px(16.0))
+                                .flex_shrink_0()
+                                .text_color(rush.icon),
+                        )
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(TYPE_HEADLINE)
+                                .line_height(px(22.0))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(rush.text)
+                                .child(display_space_name(space_id)),
+                        )
+                        .when(disabled, |el| {
+                            el.child(
+                                div()
+                                    .flex_shrink_0()
+                                    .text_size(TYPE_MICRO)
+                                    .line_height(px(16.0))
+                                    .text_color(rush.text_subtle)
+                                    .child("Disabled"),
+                            )
+                        }),
+                )
+                .child(
+                    div()
+                        .text_size(TYPE_SECONDARY)
+                        .line_height(px(18.0))
+                        .text_color(rush.text_muted)
+                        .child(description.to_owned()),
+                ),
         )
-        .into_any_element()
 }
 
-fn render_status_pill(label: &str, active: bool, rush: &RushTheme) -> AnyElement {
-    div()
-        .px_2()
-        .py_0p5()
-        .rounded(RADIUS_PILL)
-        .bg(if active {
-            rush.success_surface
-        } else {
-            rush.fill
-        })
-        .text_size(TYPE_EYEBROW)
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(if active {
-            rush.success
-        } else {
-            rush.text_muted
-        })
-        .child(label.to_owned())
-        .into_any_element()
+/// Version as Micro mono `textSubtle`; nothing when the Space reports no version.
+fn render_version(version: Option<&str>, rush: &RushTheme) -> AnyElement {
+    match version.map(str::trim).filter(|v| !v.is_empty()) {
+        Some(v) => div()
+            .flex_shrink_0()
+            .font(mono_font(FontWeight::NORMAL))
+            .text_size(TYPE_MICRO)
+            .line_height(px(16.0))
+            .text_color(rush.text_subtle)
+            .child(format!("v{v}"))
+            .into_any_element(),
+        None => div().into_any_element(),
+    }
 }
 
-fn render_outline_pill(label: &str, rush: &RushTheme) -> AnyElement {
-    div()
-        .px_2()
-        .py_0p5()
-        .rounded(RADIUS_PILL)
-        .border_1()
-        .border_color(rush.hair)
-        .text_size(TYPE_EYEBROW)
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(rush.text_muted)
-        .child(label.to_owned())
-        .into_any_element()
-}
-
-fn render_inline_banner(message: &str, is_error: bool, rush: &RushTheme) -> AnyElement {
+/// Inline borderless feedback (DESIGN.md: routine feedback is an inline Alert): status icon and
+/// message in the status colour, no tinted box.
+fn render_inline_feedback(message: &str, is_error: bool, rush: &RushTheme) -> AnyElement {
+    let (fg, icon) = if is_error {
+        (rush.danger, IconName::CircleAlert)
+    } else {
+        (rush.success, IconName::CircleCheck)
+    };
     h_flex()
         .w_full()
         .items_center()
         .gap_2()
-        .px_3()
-        .py_2()
-        .rounded(RADIUS_MD)
-        .bg(if is_error {
-            rush.danger_surface
-        } else {
-            rush.success_surface
-        })
-        .text_size(TYPE_SECONDARY)
-        .text_color(if is_error { rush.danger } else { rush.success })
-        .child(message.to_owned())
+        .child(Icon::new(icon).size_3p5().flex_shrink_0().text_color(fg))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_size(TYPE_SECONDARY)
+                .line_height(px(18.0))
+                .text_color(fg)
+                .child(message.to_owned()),
+        )
         .into_any_element()
 }

@@ -1,17 +1,13 @@
 use gpui::{
-    AnyElement, App, Div, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, Div, ElementId, Hsla, IntoElement, ParentElement, SharedString, Styled, div,
+    prelude::FluentBuilder as _, px,
 };
-use gpui_component::{
-    Icon, IconName, Sizable,
-    button::{Button, ButtonCustomVariant, ButtonVariants},
-    h_flex, v_flex,
-};
+use gpui_component::{Icon, IconName, Sizable, button::Button, h_flex, v_flex};
 
 use crate::fonts::MONO_FONT_FAMILY;
 use crate::theme::{
-    RADIUS_CONTROL_SM, RADIUS_LG, RADIUS_PILL, RADIUS_SM, RADIUS_TRACK, RushTheme, TYPE_EYEBROW,
-    TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE,
+    self, RADIUS_PILL, RushTheme, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, grouped_list,
+    section_label,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,29 +29,17 @@ impl DotTone {
     }
 }
 
-pub fn page_header(
-    title: impl Into<SharedString>,
-    summary: impl Into<SharedString>,
-    rush: &RushTheme,
-) -> Div {
-    v_flex()
-        .gap_1p5()
-        .child(
-            div()
-                .text_size(TYPE_TITLE)
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(rush.text)
-                .child(title.into()),
-        )
-        .child(
-            div()
-                .text_size(TYPE_SECONDARY)
-                .text_color(rush.text_subtle)
-                .child(summary.into()),
-        )
+pub fn page_header(title: impl Into<SharedString>, rush: &RushTheme) -> Div {
+    div()
+        .text_size(TYPE_TITLE)
+        .line_height(px(26.0))
+        .font_weight(gpui::FontWeight::MEDIUM)
+        .text_color(rush.text)
+        .child(title.into())
 }
 
-/// Flat tonal `item` card (no border, no shadow) with optional external label and footnote.
+/// Grouped settings list: optional section label (`textSubtle` 13px) with an optional trailing
+/// element, rows on `item` fill separated by `hair` dividers, and an optional footnote.
 pub fn settings_group(
     title: Option<&str>,
     badge: Option<AnyElement>,
@@ -70,34 +54,23 @@ pub fn settings_group(
             h_flex()
                 .items_center()
                 .gap_2()
-                .min_h(px(22.0))
+                .px(px(2.0))
                 .when_some(title, |this, label| {
-                    this.child(
-                        div()
-                            .text_size(TYPE_SECONDARY)
-                            .text_color(rush.text_subtle)
-                            .child(label.to_owned()),
-                    )
+                    this.child(section_label(label.to_owned(), rush))
                 })
                 .when_some(badge, |this, b| this.child(b)),
         );
     }
 
-    let mut card = v_flex()
-        .w_full()
-        .px_4()
-        .py_1p5()
-        .rounded(RADIUS_LG)
-        .bg(rush.item);
-    for child in content {
-        card = card.child(child);
-    }
-    outer = outer.child(card);
+    let rows = content
+        .into_iter()
+        .map(|row| div().w_full().px_4().child(row).into_any_element());
+    outer = outer.child(grouped_list(rows, rush));
 
     if let Some(foot) = footer {
         outer = outer.child(
             div()
-                .pt_1()
+                .px(px(2.0))
                 .text_size(TYPE_MICRO)
                 .text_color(rush.text_subtle)
                 .child(foot.to_owned()),
@@ -117,6 +90,8 @@ pub fn settings_row(
     settings_row_with_leading(None, label, status, detail, trailing, rush)
 }
 
+/// Settings row (min 52px): label 13px `text`, optional status line and 12px `textSubtle` detail,
+/// trailing controls on the right. Horizontal padding comes from [`settings_group`].
 pub fn settings_row_with_leading(
     leading: Option<AnyElement>,
     label: impl Into<SharedString>,
@@ -125,10 +100,10 @@ pub fn settings_row_with_leading(
     trailing: impl IntoIterator<Item = AnyElement>,
     rush: &RushTheme,
 ) -> Div {
-    let mut left_text = v_flex().flex_1().min_w_0().gap_1().child(
+    let mut left_text = v_flex().flex_1().min_w_0().gap_0p5().child(
         div()
             .text_size(TYPE_SECONDARY)
-            .font_weight(gpui::FontWeight::MEDIUM)
+            .line_height(px(18.0))
             .text_color(rush.text)
             .child(label.into()),
     );
@@ -141,6 +116,7 @@ pub fn settings_row_with_leading(
         left_text = left_text.child(
             div()
                 .text_size(TYPE_MICRO)
+                .line_height(px(16.0))
                 .text_color(rush.text_subtle)
                 .child(det),
         );
@@ -165,7 +141,7 @@ pub fn settings_row_with_leading(
 
     h_flex()
         .w_full()
-        .min_h(px(48.0))
+        .min_h(px(52.0))
         .py_2p5()
         .items_center()
         .justify_between()
@@ -206,52 +182,51 @@ pub fn status_line(
                 .child(text.into()),
         )
         .when_some(detail.filter(|d| !d.trim().is_empty()), |this, d| {
-            this.child(div().text_size(TYPE_MICRO).text_color(rush.text_subtle).child("·"))
-                .child(
-                    div()
-                        .text_size(TYPE_MICRO)
-                        .text_color(rush.text_subtle)
-                        .when(mono_detail, |el| el.font_family(MONO_FONT_FAMILY))
-                        .child(d.to_owned()),
-                )
+            this.child(
+                div()
+                    .text_size(TYPE_MICRO)
+                    .text_color(rush.text_subtle)
+                    .child("·"),
+            )
+            .child(
+                div()
+                    .text_size(TYPE_MICRO)
+                    .text_color(rush.text_subtle)
+                    .when(mono_detail, |el| el.font_family(MONO_FONT_FAMILY))
+                    .child(d.to_owned()),
+            )
         })
         .into_any_element()
 }
 
+/// Status text in `fg` with an optional leading dot. Kept for callers; it no longer draws a pill
+/// face (DESIGN_RULES: no decorative pills or badges), so `_bg` is ignored.
 pub fn pill_badge(
     text: impl Into<SharedString>,
     fg: Hsla,
-    bg: Hsla,
+    _bg: Hsla,
     dot_color: Option<Hsla>,
 ) -> AnyElement {
     h_flex()
         .items_center()
         .gap_1p5()
-        .px_2()
-        .h(px(22.0))
-        .rounded(RADIUS_PILL)
-        .bg(bg)
         .when_some(dot_color, |this, dot| {
             this.child(div().size(px(6.0)).rounded(RADIUS_PILL).bg(dot))
         })
         .child(
             div()
-                .text_size(TYPE_EYEBROW)
-                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_size(TYPE_MICRO)
                 .text_color(fg)
                 .child(text.into()),
         )
         .into_any_element()
 }
 
+/// Plain `textSubtle` meta text (12px; mono for machine-authored values). No chip face.
 pub fn neutral_chip(text: impl Into<SharedString>, mono: bool, rush: &RushTheme) -> AnyElement {
     div()
-        .px_2()
-        .py_0p5()
-        .rounded(RADIUS_CONTROL_SM)
-        .bg(rush.fill)
-        .text_size(TYPE_EYEBROW)
-        .text_color(rush.text_muted)
+        .text_size(TYPE_MICRO)
+        .text_color(rush.text_subtle)
         .when(mono, |this| this.font_family(MONO_FONT_FAMILY))
         .child(text.into())
         .into_any_element()
@@ -286,89 +261,19 @@ pub fn inline_feedback(message: &str, is_error: bool, rush: &RushTheme) -> AnyEl
         .into_any_element()
 }
 
-/// Inverse primary button (at most one per visible view per `docs/design.md` §2.3).
+/// Inverse Primary button (at most one per visible view). See [`crate::theme::primary_button`].
 pub fn primary_button(id: impl Into<ElementId>, _cx: &App, _rush: &RushTheme) -> Button {
-    Button::new(id)
-        .primary()
-        .small()
-        .rounded(RADIUS_SM)
+    theme::primary_button(id)
 }
 
-/// Secondary tonal button (`surface` face with `fill` hover).
-pub fn soft_button(id: impl Into<ElementId>, cx: &App, rush: &RushTheme) -> Button {
-    let variant = ButtonCustomVariant::new(cx)
-        .color(rush.surface)
-        .foreground(rush.text)
-        .hover(rush.fill)
-        .active(rush.selection);
-    Button::new(id)
-        .custom(variant)
-        .small()
-        .rounded(RADIUS_SM)
-        .border_1()
-        .border_color(rush.hair2)
+/// Secondary button. See [`crate::theme::secondary_button`].
+pub fn soft_button(id: impl Into<ElementId>, _cx: &App, _rush: &RushTheme) -> Button {
+    theme::secondary_button(id)
 }
 
-pub fn destructive_button(id: impl Into<ElementId>, cx: &App, rush: &RushTheme) -> Button {
-    let variant = ButtonCustomVariant::new(cx)
-        .color(rush.danger_surface)
-        .foreground(rush.danger)
-        .hover(rush.danger.alpha(0.18))
-        .active(rush.danger.alpha(0.24));
-    Button::new(id)
-        .custom(variant)
-        .small()
-        .rounded(RADIUS_SM)
+/// Destructive button. See [`crate::theme::destructive_button`].
+pub fn destructive_button(id: impl Into<ElementId>, _cx: &App, _rush: &RushTheme) -> Button {
+    theme::destructive_button(id)
 }
 
-pub fn segmented_control<T: Copy + PartialEq + 'static>(
-    id_prefix: &'static str,
-    options: &[(T, &'static str)],
-    selected: T,
-    rush: &RushTheme,
-    on_select: impl Fn(T, &mut gpui::Window, &mut App) + Clone + 'static,
-) -> AnyElement {
-    let mut track = h_flex()
-        .items_center()
-        .p(px(2.0))
-        .gap(px(2.0))
-        .rounded(RADIUS_TRACK)
-        .bg(rush.fill);
-
-    for (idx, &(value, label)) in options.iter().enumerate() {
-        let is_selected = value == selected;
-        let handler = on_select.clone();
-        track = track.child(
-            h_flex()
-                .id((id_prefix, idx))
-                .items_center()
-                .justify_center()
-                .h(px(24.0))
-                .px_2p5()
-                .rounded(RADIUS_CONTROL_SM)
-                .cursor_pointer()
-                .text_size(TYPE_MICRO)
-                .font_weight(if is_selected {
-                    gpui::FontWeight::MEDIUM
-                } else {
-                    gpui::FontWeight::NORMAL
-                })
-                .when(is_selected, |this| {
-                    this.bg(rush.surface)
-                        .text_color(rush.text)
-                        .border_1()
-                        .border_color(rush.hair)
-                })
-                .when(!is_selected, |this| {
-                    this.text_color(rush.text_muted)
-                        .hover(|s| s.text_color(rush.text).bg(rush.hover))
-                })
-                .on_click(move |_, window, cx| {
-                    handler(value, window, cx);
-                })
-                .child(label),
-        );
-    }
-
-    track.into_any_element()
-}
+pub use crate::theme::segmented_control;

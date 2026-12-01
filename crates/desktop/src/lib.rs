@@ -1,9 +1,13 @@
+pub mod app_menu;
+pub mod assets;
 pub mod brand_logos;
 pub mod client;
 pub mod dev_state;
 pub mod fonts;
+pub mod frame_render;
 pub mod models;
 pub mod shell;
 pub mod state;
 pub mod theme;
+pub mod vibrancy;
 pub mod views;

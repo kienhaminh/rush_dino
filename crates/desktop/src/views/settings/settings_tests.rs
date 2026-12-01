@@ -2,9 +2,12 @@ use serde_json::json;
 
 use crate::models::{ProviderKind, QuotaCredits, QuotaWindow, SubscriptionMetrics};
 
+use super::count_noun;
+use super::profile_key_provider;
 use super::general::extract_port_from_url;
 use super::providers::{
-    credential_is_set, profile_api_key_set, profile_oauth_connected, provider_supports_oauth,
+    NewProfileAuth, credential_is_set, oauth_status_label, profile_api_key_set,
+    profile_oauth_connected, provider_supports_oauth,
 };
 use super::usage::{
     QuotaTone, format_credits_summary, format_remaining_percent, format_reset_timestamp,
@@ -173,18 +176,26 @@ fn reset_timestamp_and_credential_helpers_handle_valid_and_empty_inputs() {
     assert!(formatted.starts_with("Resets "));
 
     let creds = json!({
-        "openai_api_key": "***",
-        "anthropic_api_key": null,
+        "brave_api_key": "***",
+        "gemini_api_key": null,
         "profiles": {
             "p-oauth": { "access_token": "***" },
             "p-or": { "api_key": "***" }
         }
     });
-    assert!(credential_is_set(Some(&creds), "openai_api_key"));
-    assert!(!credential_is_set(Some(&creds), "anthropic_api_key"));
+    assert!(credential_is_set(Some(&creds), "brave_api_key"));
+    assert!(!credential_is_set(Some(&creds), "gemini_api_key"));
     assert!(profile_oauth_connected(Some(&creds), "p-oauth"));
     assert!(!profile_oauth_connected(Some(&creds), "p-or"));
     assert!(profile_api_key_set(Some(&creds), "p-or"));
+    assert_eq!(
+        NewProfileAuth::for_kind(ProviderKind::Anthropic),
+        NewProfileAuth::OAuth
+    );
+    assert_eq!(
+        NewProfileAuth::for_kind(ProviderKind::Vercel),
+        NewProfileAuth::ApiKey
+    );
 
     assert_eq!(
         extract_port_from_url("http://127.0.0.1:28847"),
@@ -195,4 +206,34 @@ fn reset_timestamp_and_credential_helpers_handle_valid_and_empty_inputs() {
     assert!(provider_supports_oauth(ProviderKind::OpenAI));
     assert!(provider_supports_oauth(ProviderKind::Anthropic));
     assert!(!provider_supports_oauth(ProviderKind::OpenRouter));
+}
+
+#[test]
+fn counts_and_oauth_statuses_read_as_plain_copy() {
+    assert_eq!(count_noun(1, "profile", "profiles"), "1 profile");
+    assert_eq!(count_noun(0, "plan", "plans"), "0 plans");
+    assert_eq!(count_noun(3, "plan", "plans"), "3 plans");
+
+    assert_eq!(oauth_status_label("waiting"), "Waiting for sign-in");
+    assert_eq!(oauth_status_label("connected"), "Signed in");
+    assert_eq!(oauth_status_label("failed"), "Sign-in failed");
+    assert_eq!(oauth_status_label("expired"), "Sign-in expired");
+    assert_eq!(oauth_status_label("something_new"), "Checking status");
+}
+
+// Failure case: a model key row writes to top-level credentials instead of its provider's
+// profile, or a tool key is mistaken for a model key.
+#[test]
+fn model_key_rows_save_on_their_providers_profile() {
+    assert_eq!(
+        profile_key_provider("openrouter_api_key"),
+        Some(("openrouter", "OpenRouter"))
+    );
+    assert_eq!(
+        profile_key_provider("vercel_api_key"),
+        Some(("vercel", "Vercel"))
+    );
+    for tool_key in ["brave_api_key", "typesafe_api_key"] {
+        assert_eq!(profile_key_provider(tool_key), None, "{tool_key}");
+    }
 }

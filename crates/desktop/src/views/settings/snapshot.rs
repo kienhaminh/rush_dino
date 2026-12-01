@@ -1,0 +1,30 @@
+//! Fixture seam for `capture_ui`: settings data normally comes from the server, so a
+//! snapshot run seeds it here before the window (and its `SettingsView`) is built.
+
+use std::cell::RefCell;
+
+use serde_json::Value;
+
+#[derive(Debug, Clone, Default)]
+pub struct SettingsFixture {
+    pub config: Option<Value>,
+    pub config_error: Option<String>,
+    pub security_error: Option<String>,
+    /// Raw `/api/mcp/status` body; `Err` stands for a failed load.
+    pub connectors: Option<Result<Value, String>>,
+    /// Keep the page scrolled to its end, to capture what lies below the fold.
+    pub scroll_to_bottom: bool,
+}
+
+thread_local! {
+    static FIXTURE: RefCell<Option<SettingsFixture>> = const { RefCell::new(None) };
+}
+
+/// Seeds every `SettingsView` built on this thread from now on; `None` clears it.
+pub fn set(fixture: Option<SettingsFixture>) {
+    FIXTURE.with(|f| *f.borrow_mut() = fixture);
+}
+
+pub(super) fn current() -> Option<SettingsFixture> {
+    FIXTURE.with(|f| f.borrow().clone())
+}

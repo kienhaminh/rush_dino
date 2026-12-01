@@ -1,9 +1,19 @@
 pub mod agents;
+pub mod board;
+pub mod brain;
 pub mod chat;
 pub mod settings;
+pub mod setup;
 pub mod spaces;
+pub mod space_build;
+pub mod space_design;
+pub mod space_office;
+pub mod space_pages;
+pub mod space_research;
 
 pub use agents::*;
+pub use board::*;
 pub use chat::*;
 pub use settings::*;
+pub use setup::*;
 pub use spaces::*;

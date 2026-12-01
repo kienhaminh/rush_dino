@@ -3,19 +3,17 @@ use gpui::{
     AnyElement, App, Context, Hsla, IntoElement, ParentElement, Styled, div,
     prelude::FluentBuilder as _, px, relative,
 };
-use gpui_component::{Icon, IconName, h_flex, v_flex};
-use gpui_kit_assets::IconName as KitIcon;
+use gpui_component::{h_flex, v_flex};
 
 use crate::brand_logos::render_provider_logo;
-use crate::fonts::MONO_FONT_FAMILY;
 use crate::models::{QuotaCredits, QuotaWindow, SubscriptionMetrics};
 use crate::theme::{RADIUS_PILL, RushTheme, TYPE_MICRO, TYPE_SECONDARY};
 
-use super::SettingsView;
 use super::components::{
-    DotTone, neutral_chip, pill_badge, settings_group, soft_button, status_line,
+    DotTone, neutral_chip, pill_badge, settings_group, settings_row, soft_button, status_line,
     using_credits_pill,
 };
+use super::{SettingsView, count_noun};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QuotaTone {
@@ -190,10 +188,8 @@ pub(crate) fn render_subscriptions_card(
 ) -> gpui::Div {
     let app_state = view.app_state.read(cx);
     let subscriptions = app_state.subscriptions.clone();
-    let any_using_credits = subscriptions.iter().any(is_using_credits_active);
 
     let refresh_btn = soft_button("settings-usage-refresh", cx, rush)
-        .icon(IconName::RefreshCw)
         .label("Refresh quota")
         .on_click(cx.listener(|this, _, _, cx| {
             this.app_state.update(cx, |s, cx| s.refresh_usage(cx));
@@ -203,60 +199,46 @@ pub(crate) fn render_subscriptions_card(
         return settings_group(
             Some("Subscriptions"),
             None,
-            Some("Connect a ChatGPT / Codex or Claude subscription profile to view five-hour and weekly quota bars."),
+            Some("Connect a ChatGPT, Codex or Claude subscription profile to see session and weekly quotas."),
             [settings_row_empty_subscriptions(refresh_btn.into_any_element(), rush)],
             rush,
         );
     }
 
     let mut rows: Vec<AnyElement> = vec![
-        h_flex()
-            .w_full()
-            .py_2()
-            .items_center()
-            .justify_between()
-            .gap_3()
-            .child(
-                div()
-                    .text_size(TYPE_MICRO)
-                    .text_color(rush.text_subtle)
-                    .child(format!("{} connected plan(s)", subscriptions.len())),
-            )
-            .child(refresh_btn)
-            .into_any_element(),
+        settings_row(
+            format!(
+                "{} connected",
+                count_noun(subscriptions.len(), "plan", "plans")
+            ),
+            None,
+            None,
+            [refresh_btn.into_any_element()],
+            rush,
+        )
+        .into_any_element(),
     ];
 
     for (idx, sub) in subscriptions.iter().enumerate() {
-        rows.push(
-            div()
-                .border_t_1()
-                .border_color(rush.hair)
-                .child(render_subscription_block(idx, sub, rush, cx))
-                .into_any_element(),
-        );
+        rows.push(render_subscription_block(idx, sub, rush, cx));
     }
 
-    let header_badge = if any_using_credits {
-        Some(using_credits_pill(rush))
-    } else {
-        None
-    };
-
-    settings_group(Some("Subscriptions"), header_badge, None, rows, rush)
+    settings_group(Some("Subscriptions"), None, None, rows, rush)
 }
 
 fn settings_row_empty_subscriptions(action: AnyElement, rush: &RushTheme) -> AnyElement {
     h_flex()
         .w_full()
-        .py_3()
+        .min_h(px(52.0))
+        .py_2p5()
         .items_center()
         .justify_between()
-        .gap_3()
+        .gap_4()
         .child(
             div()
                 .text_size(TYPE_SECONDARY)
                 .text_color(rush.text_subtle)
-                .child("No active subscription usage data yet."),
+                .child("No subscription usage yet."),
         )
         .child(action)
         .into_any_element()
@@ -272,39 +254,22 @@ fn render_subscription_block(
     let credit_summary = format_credits_summary(sub.credits.as_ref());
     let credit_pct = sub.credits.as_ref().and_then(QuotaCredits::remaining_percent);
 
-    let check_icon = if using_credits {
-        Icon::new(KitIcon::CircleCheck)
-            .size(px(15.0))
-            .text_color(rush.attention)
-    } else if sub.is_available_or_stale() {
-        Icon::new(KitIcon::CircleCheck)
-            .size(px(15.0))
-            .text_color(rush.success_fill)
-    } else {
-        Icon::new(KitIcon::CircleCheck)
-            .size(px(15.0))
-            .text_color(rush.danger)
-    };
     let brand_logo = render_provider_logo(&sub.provider, 20.0, cx);
 
-    let status_el = if using_credits {
-        using_credits_pill(rush)
+    // Only states that need attention get a marker; a healthy plan shows none.
+    let status_el: Option<AnyElement> = if using_credits {
+        Some(using_credits_pill(rush))
     } else if sub.status == "available" {
-        pill_badge(
-            "Active",
-            rush.success,
-            rush.success_surface,
-            Some(rush.success_fill),
-        )
+        None
     } else if sub.status == "stale" {
-        neutral_chip("Out of date", false, rush)
+        Some(neutral_chip("Out of date", false, rush))
     } else {
-        pill_badge(
+        Some(pill_badge(
             "Unavailable",
             rush.danger,
             rush.danger_surface,
             Some(rush.danger),
-        )
+        ))
     };
 
     let mut card = v_flex()
@@ -319,23 +284,19 @@ fn render_subscription_block(
                 .gap_3()
                 .child(
                     h_flex()
+                        .min_w_0()
                         .items_center()
                         .gap_2()
-                        .flex_wrap()
                         .when_some(brand_logo, |this, logo| this.child(logo))
                         .child(
                             div()
                                 .text_size(TYPE_SECONDARY)
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .line_height(px(18.0))
                                 .text_color(rush.text)
                                 .child(sub.profile_name.clone()),
-                        )
-                        .child(check_icon)
-                        .when_some(sub.plan_type.as_ref(), |this, plan| {
-                            this.child(neutral_chip(plan.clone(), false, rush))
-                        }),
+                        ),
                 )
-                .child(status_el),
+                .when_some(status_el, |this, el| this.child(el)),
         );
 
     if let Some(err) = sub.error.as_ref().filter(|e| !e.trim().is_empty()) {
@@ -349,7 +310,7 @@ fn render_subscription_block(
     }
 
     if !sub.windows.is_empty() {
-        let mut windows_col = v_flex().w_full().gap_2p5().pl_6();
+        let mut windows_col = v_flex().w_full().gap_2p5().pl(px(28.0));
         for window in &sub.windows {
             let remaining = window.remaining_percent().unwrap_or(0.0);
             let tone = quota_bar_tone(window, using_credits);
@@ -376,20 +337,10 @@ fn render_subscription_block(
                             .justify_between()
                             .gap_2()
                             .child(
-                                h_flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .child(
-                                        div()
-                                            .text_size(TYPE_MICRO)
-                                            .font_weight(gpui::FontWeight::MEDIUM)
-                                            .text_color(rush.text_muted)
-                                            .child(label),
-                                    )
-                                    .when(
-                                        using_credits && (window.is_weekly() || remaining <= 0.0),
-                                        |this| this.child(using_credits_pill(rush)),
-                                    ),
+                                div()
+                                    .text_size(TYPE_MICRO)
+                                    .text_color(rush.text_muted)
+                                    .child(label),
                             )
                             .child(
                                 h_flex()
@@ -405,7 +356,6 @@ fn render_subscription_block(
                                     })
                                     .child(
                                         div()
-                                            .font_family(MONO_FONT_FAMILY)
                                             .text_size(TYPE_MICRO)
                                             .font_weight(gpui::FontWeight::MEDIUM)
                                             .text_color(value_color)
@@ -445,7 +395,7 @@ fn render_subscription_block(
     if sub.credits.is_some() {
         let credits_row = v_flex()
             .w_full()
-            .pl_6()
+            .pl(px(28.0))
             .pt_1()
             .gap_1p5()
             .child(
@@ -455,25 +405,17 @@ fn render_subscription_block(
                     .justify_between()
                     .gap_3()
                     .child(
-                        h_flex()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .text_size(TYPE_MICRO)
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(if using_credits {
-                                        rush.attention
-                                    } else {
-                                        rush.text_muted
-                                    })
-                                    .child(credit_summary.label),
-                            )
-                            .when(using_credits, |this| this.child(using_credits_pill(rush))),
+                        div()
+                            .text_size(TYPE_MICRO)
+                            .text_color(if using_credits {
+                                rush.attention
+                            } else {
+                                rush.text_muted
+                            })
+                            .child(credit_summary.label),
                     )
                     .child(
                         div()
-                            .font_family(MONO_FONT_FAMILY)
                             .text_size(TYPE_MICRO)
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(credit_value_color)

@@ -1,5 +1,6 @@
 pub mod api;
 pub mod backend;
+pub mod brain;
 pub mod feed;
 pub mod signer;
 

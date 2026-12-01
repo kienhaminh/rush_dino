@@ -6,7 +6,6 @@ use gpui::{
 };
 use gpui_component::{
     Disableable as _, Sizable as _,
-    button::{Button, ButtonCustomVariant, ButtonVariants as _},
     checkbox::Checkbox,
     h_flex,
     input::{Input, Textarea},
@@ -16,9 +15,10 @@ use serde_json::Value;
 
 use crate::models::{InputFieldSpec, InputFieldType, InputRequest};
 use crate::theme::{
-    RADIUS_LG, RADIUS_SM, RushTheme, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY,
+    RADIUS_CONTROL_SM, RADIUS_LG, RushTheme, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY,
+    ghost_button,
 };
-use crate::views::chat::approval_card::render_eyebrow;
+use crate::views::chat::approval_card::{CALLOUT_MAX_WIDTH, request_action_button};
 use crate::views::chat::helpers::{validate_form_values, visible_form_fields};
 use crate::views::chat::input_requests::RequestDraft;
 use crate::views::chat::view::ChatView;
@@ -26,6 +26,7 @@ use crate::views::chat::view::ChatView;
 pub fn render_form_card(
     view: &ChatView,
     req: &InputRequest,
+    primary: bool,
     rush: RushTheme,
     cx: &mut Context<ChatView>,
 ) -> AnyElement {
@@ -44,49 +45,43 @@ pub fn render_form_card(
         .filter(|(k, _)| visible_names.contains(k))
         .collect();
 
-    let action_variant = ButtonCustomVariant::new(cx)
-        .color(rush.surface)
-        .foreground(rush.text)
-        .hover(rush.fill)
-        .active(rush.selection);
-
+    // Ask box (DESIGN.md §4): `item` fill, borderless; no eyebrow (gates and alerts only).
     v_flex()
-        .id(SharedString::from(format!(
-            "form-card-{}",
-            req.request_id
-        )))
+        .id(SharedString::from(format!("form-card-{}", req.request_id)))
         .w_full()
-        .max_w(px(580.0))
+        .max_w(CALLOUT_MAX_WIDTH)
         .p_4()
-        .gap_2p5()
+        .gap_3()
         .rounded(RADIUS_LG)
-        .bg(rush.attention_surface)
-        .border_1()
-        .border_color(rush.attention.alpha(0.28))
-        .child(render_eyebrow("QUESTION", rush))
-        .child(
-            div()
-                .text_size(TYPE_HEADLINE)
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(rush.text)
-                .child(req.payload.spec.title.clone()),
-        )
-        .when_some(req.payload.spec.description.as_ref(), |this, desc| {
-            this.child(
-                div()
-                    .text_size(TYPE_SECONDARY)
-                    .text_color(rush.text_muted)
-                    .child(desc.clone()),
-            )
-        })
+        .bg(rush.item)
         .child(
             v_flex()
                 .w_full()
-                .gap_3()
-                .pt_1()
-                .children(visible.into_iter().map(|field| {
-                    render_form_field(draft, req, field, rush, cx)
-                })),
+                .gap_1()
+                .child(
+                    div()
+                        .text_size(TYPE_HEADLINE)
+                        .line_height(px(22.0))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(rush.text)
+                        .child(req.payload.spec.title.clone()),
+                )
+                .when_some(req.payload.spec.description.as_ref(), |this, desc| {
+                    this.child(
+                        div()
+                            .text_size(TYPE_SECONDARY)
+                            .line_height(px(18.0))
+                            .text_color(rush.text_muted)
+                            .child(desc.clone()),
+                    )
+                }),
+        )
+        .child(
+            v_flex().w_full().gap_3().children(
+                visible
+                    .into_iter()
+                    .map(|field| render_form_field(draft, req, field, rush, cx)),
+            ),
         )
         .child(
             h_flex()
@@ -94,42 +89,34 @@ pub fn render_form_card(
                 .items_center()
                 .justify_end()
                 .gap_2()
-                .pt_1()
                 .child(
-                    Button::new(SharedString::from(format!(
-                        "form-skip-{}",
-                        req.request_id
-                    )))
-                    .ghost()
-                    .small()
-                    .label(req.payload.spec.cancel_label.as_deref().unwrap_or("Skip"))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.resolve_input_request(req_id_skip.clone(), None, None, cx);
-                    })),
+                    ghost_button(SharedString::from(format!("form-skip-{}", req.request_id)))
+                        .label(req.payload.spec.cancel_label.as_deref().unwrap_or("Skip"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.resolve_input_request(req_id_skip.clone(), None, None, cx);
+                        })),
                 )
                 .child(
-                    div()
-                        .rounded(RADIUS_SM)
-                        .border_1()
-                        .border_color(rush.border_strong)
-                        .child(
-                            Button::new(SharedString::from(format!(
-                                "form-submit-{}",
-                                req.request_id
-                            )))
-                            .custom(action_variant)
-                            .small()
-                            .disabled(!can_submit)
-                            .label(req.payload.spec.submit_label.as_deref().unwrap_or("Submit"))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.resolve_input_request(
-                                    req_id_submit.clone(),
-                                    Some(Value::Object(submit_map.clone())),
-                                    None,
-                                    cx,
-                                );
-                            })),
-                        ),
+                    request_action_button(
+                        SharedString::from(format!("form-submit-{}", req.request_id)),
+                        primary,
+                    )
+                    .disabled(!can_submit)
+                    .label(
+                        req.payload
+                            .spec
+                            .submit_label
+                            .as_deref()
+                            .unwrap_or("Send answer"),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.resolve_input_request(
+                            req_id_submit.clone(),
+                            Some(Value::Object(submit_map.clone())),
+                            None,
+                            cx,
+                        );
+                    })),
                 ),
         )
         .into_any_element()
@@ -190,7 +177,7 @@ fn render_form_field(
                 .unwrap_or("");
             h_flex()
                 .flex_wrap()
-                .gap_1p5()
+                .gap_2()
                 .children(field.options.iter().map(|opt| {
                     let is_sel = current == opt.value;
                     let req_id = req.request_id.clone();
@@ -201,21 +188,27 @@ fn render_form_field(
                             "form-radio-{}-{}-{}",
                             req.request_id, field.name, opt.value
                         )))
+                        .h(px(24.0))
                         .px_2p5()
-                        .py_1()
-                        .rounded(RADIUS_SM)
+                        .flex()
+                        .items_center()
+                        .rounded(RADIUS_CONTROL_SM)
                         .cursor_pointer()
-                        .bg(if is_sel {
-                            rush.accent_surface
-                        } else {
-                            rush.surface
-                        })
                         .border_1()
-                        .border_color(if is_sel { rush.accent } else { rush.hair })
-                        .text_size(TYPE_SECONDARY)
-                        .text_color(if is_sel { rush.accent_text } else { rush.text })
+                        .border_color(rush.hair2)
+                        .bg(if is_sel { rush.selection } else { rush.surface })
+                        .when(!is_sel, |this| this.hover(|s| s.bg(rush.fill)))
+                        .active(|s| s.bg(rush.selection))
+                        .text_size(TYPE_MICRO)
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(rush.text)
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.set_form_value(&req_id, &field_name, Value::String(val.clone()), cx);
+                            this.set_form_value(
+                                &req_id,
+                                &field_name,
+                                Value::String(val.clone()),
+                                cx,
+                            );
                         }))
                         .child(opt.label.clone())
                 }))
@@ -234,7 +227,7 @@ fn render_form_field(
                 })
                 .unwrap_or_default();
             v_flex()
-                .gap_1()
+                .gap_2()
                 .children(field.options.iter().map(|opt| {
                     let is_sel = current.contains(&opt.value);
                     let req_id = req.request_id.clone();
@@ -265,8 +258,8 @@ fn render_form_field(
             |this| {
                 this.child(
                     div()
-                        .text_size(TYPE_MICRO)
-                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_size(TYPE_SECONDARY)
+                        .line_height(px(18.0))
                         .text_color(rush.text_muted)
                         .child(label_text),
                 )
@@ -277,6 +270,7 @@ fn render_form_field(
             this.child(
                 div()
                     .text_size(TYPE_MICRO)
+                    .line_height(px(16.0))
                     .text_color(rush.text_subtle)
                     .child(desc.clone()),
             )

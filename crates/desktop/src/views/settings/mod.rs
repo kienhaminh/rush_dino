@@ -1,8 +1,16 @@
 mod components;
+mod connectors;
 mod general;
 mod providers;
+mod security;
+#[cfg(feature = "visual-snapshot")]
+pub mod snapshot;
 mod usage;
 
+#[cfg(test)]
+mod connectors_tests;
+#[cfg(test)]
+mod security_tests;
 #[cfg(test)]
 mod settings_tests;
 
@@ -14,7 +22,7 @@ use gpui::{
     AppContext as _, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render,
     StatefulInteractiveElement, Styled, Subscription, Window, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Icon, IconName, Sizable, h_flex, input::InputState, scroll::ScrollableElement as _, v_flex};
+use gpui_component::{Icon, IconName, h_flex, input::InputState, scroll::ScrollableElement as _, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -23,9 +31,24 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use crate::client::ApiClient;
 use crate::models::{ProviderKind, ProviderProfileSummary};
 use crate::state::{AppState, SettingsSectionKind};
-use crate::theme::{ActiveRushTheme, RADIUS_MD, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY};
+use crate::theme::{ActiveRushTheme, RADIUS_MD, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY};
 
 use self::providers::NewProfileAuth;
+
+/// "1 profile" / "3 profiles": counts in copy never use "(s)".
+pub(crate) fn count_noun(count: usize, singular: &str, plural: &str) -> String {
+    format!("{count} {}", if count == 1 { singular } else { plural })
+}
+
+/// Model key rows in the API keys block, saved on that provider's profile:
+/// `(provider_kind, profile name)`.
+pub(crate) fn profile_key_provider(field: &str) -> Option<(&'static str, &'static str)> {
+    match field {
+        "openrouter_api_key" => Some(("openrouter", "OpenRouter")),
+        "vercel_api_key" => Some(("vercel", "Vercel")),
+        _ => None,
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct OAuthSessionState {
@@ -67,6 +90,16 @@ pub struct SettingsView {
     pub(crate) credentials: Option<Value>,
     pub(crate) profiles: Vec<ProviderProfileSummary>,
     pub(crate) loading_data: bool,
+    /// Why the last `/api/config` load failed, shown instead of a guessed value.
+    pub(crate) config_error: Option<String>,
+
+    // General -> Connectors (`None` until the first load)
+    pub(crate) connectors: Option<Result<Vec<connectors::Connector>, String>>,
+    pub(crate) connectors_loading: bool,
+
+    // Security
+    pub(crate) security_saving: bool,
+    pub(crate) security_error: Option<String>,
 
     // General -> Default model
     pub(crate) selected_default_profile_id: Option<String>,
@@ -98,7 +131,12 @@ pub struct SettingsView {
     pub(crate) pending_clear_oauth_redirect: bool,
     pub(crate) oauth_busy: bool,
 
+    pub(crate) page_scroll: gpui::ScrollHandle,
+    #[cfg(feature = "visual-snapshot")]
+    snapshot_scroll_to_bottom: bool,
+
     last_api_ptr: Option<usize>,
+    metrics: Entity<crate::views::metrics::MetricsPanel>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -123,9 +161,8 @@ impl SettingsView {
 
         let mut credential_inputs = HashMap::new();
         for field in [
-            "openai_api_key",
-            "anthropic_api_key",
             "openrouter_api_key",
+            "vercel_api_key",
             "gemini_api_key",
             "brave_api_key",
             "typesafe_api_key",
@@ -155,6 +192,7 @@ impl SettingsView {
             cx.notify();
         });
 
+        let metrics = cx.new(|cx| crate::views::metrics::MetricsPanel::new(app_state.clone(), cx));
         let mut view = Self {
             app_state,
             show_add_provider_form: false,
@@ -162,6 +200,11 @@ impl SettingsView {
             credentials: None,
             profiles: Vec::new(),
             loading_data: false,
+            config_error: None,
+            connectors: None,
+            connectors_loading: false,
+            security_saving: false,
+            security_error: None,
             selected_default_profile_id: None,
             default_model_input,
             pending_default_model_sync: None,
@@ -169,7 +212,7 @@ impl SettingsView {
             config_feedback: None,
             profiles_feedback: None,
             new_profile_kind: ProviderKind::OpenAI,
-            new_profile_auth: NewProfileAuth::ApiKey,
+            new_profile_auth: NewProfileAuth::for_kind(ProviderKind::OpenAI),
             new_profile_name_input,
             new_profile_base_url_input,
             new_profile_key_input,
@@ -184,12 +227,30 @@ impl SettingsView {
             oauth_redirect_input,
             pending_clear_oauth_redirect: false,
             oauth_busy: false,
+            page_scroll: gpui::ScrollHandle::new(),
+            #[cfg(feature = "visual-snapshot")]
+            snapshot_scroll_to_bottom: false,
             last_api_ptr: initial_api_ptr,
+            metrics,
             _subscriptions: vec![sub],
         };
 
         if initial_api_ptr.is_some() {
             view.reload_all(cx);
+        }
+        view.start_connectors_refresh(cx);
+
+        #[cfg(feature = "visual-snapshot")]
+        if let Some(fixture) = snapshot::current() {
+            if let Some(config) = fixture.config {
+                view.apply_loaded_config(config);
+            }
+            view.config_error = fixture.config_error;
+            view.security_error = fixture.security_error;
+            view.snapshot_scroll_to_bottom = fixture.scroll_to_bottom;
+            view.connectors = fixture
+                .connectors
+                .map(|loaded| loaded.and_then(|value| connectors::parse_connectors(&value)));
         }
 
         view
@@ -224,6 +285,7 @@ impl SettingsView {
         };
         self.loading_data = true;
         self.app_state.update(cx, |s, cx| s.refresh_usage(cx));
+        self.refresh_connectors(cx);
 
         self.spawn_api(
             cx,
@@ -235,8 +297,12 @@ impl SettingsView {
             },
             |view, (config_res, creds_res, profiles_res), cx| {
                 view.loading_data = false;
-                if let Ok(cfg) = config_res {
-                    view.apply_loaded_config(cfg);
+                match config_res {
+                    Ok(cfg) => {
+                        view.config_error = None;
+                        view.apply_loaded_config(cfg);
+                    }
+                    Err(err) => view.config_error = Some(err.message),
                 }
                 if let Ok(creds) = creds_res {
                     view.credentials = Some(creds);
@@ -250,7 +316,7 @@ impl SettingsView {
         );
     }
 
-    fn apply_loaded_config(&mut self, cfg: Value) {
+    pub(crate) fn apply_loaded_config(&mut self, cfg: Value) {
         if let Some(choice) = cfg.get("chat_model_choice").filter(|v| !v.is_null()) {
             if let Some(pid) = choice.get("profile_id").and_then(Value::as_str) {
                 self.selected_default_profile_id = Some(pid.to_owned());
@@ -407,12 +473,16 @@ impl SettingsView {
         } else {
             name
         };
-        let base_url = self
-            .new_profile_base_url_input
-            .read(cx)
-            .value()
-            .trim()
-            .to_owned();
+        // OpenAI and Anthropic sign in at their own endpoints.
+        let base_url = if self.new_profile_auth == NewProfileAuth::OAuth {
+            String::new()
+        } else {
+            self.new_profile_base_url_input
+                .read(cx)
+                .value()
+                .trim()
+                .to_owned()
+        };
         let api_key = self.new_profile_key_input.read(cx).value().trim().to_owned();
 
         if self.new_profile_auth == NewProfileAuth::ApiKey && api_key.is_empty() {
@@ -507,11 +577,11 @@ impl SettingsView {
         self.credentials_feedback = None;
         let field_owned = field.to_owned();
 
-        if field == "openrouter_api_key" {
+        if let Some((kind, name)) = profile_key_provider(field) {
             let existing_or_id = self
                 .profiles
                 .iter()
-                .find(|p| p.provider_kind == "openrouter")
+                .find(|p| p.provider_kind == kind)
                 .map(|p| p.id.clone());
 
             self.spawn_api(
@@ -528,8 +598,8 @@ impl SettingsView {
                         api.patch_credentials(patch).await
                     } else if let Some(key) = value_opt {
                         let payload = json!({
-                            "name": "OpenRouter",
-                            "provider_kind": "openrouter",
+                            "name": name,
+                            "provider_kind": kind,
                             "auth_method": "apikey",
                             "base_url": Value::Null,
                             "api_key": key
@@ -980,18 +1050,19 @@ impl Render for SettingsView {
                 .justify_between()
                 .rounded(RADIUS_MD)
                 .cursor_pointer()
-                .bg(if selected {
-                    rush.selection
-                } else {
-                    gpui::transparent_black()
-                })
+                .when(selected, |this| this.bg(rush.selection))
                 .when(!selected, |this| this.hover(|s| s.bg(rush.fill)))
                 .on_click(cx.listener(move |this, _, _, cx| {
+                    if kind == SettingsSectionKind::General {
+                        this.refresh_connectors(cx);
+                    }
                     this.app_state.update(cx, |s, cx| {
                         s.navigate_settings(kind, cx);
                         match kind {
                             SettingsSectionKind::General => s.refresh_capabilities(cx),
                             SettingsSectionKind::Providers => s.refresh_usage(cx),
+                            SettingsSectionKind::Security => {}
+                            SettingsSectionKind::Metrics => {}
                         }
                     });
                     cx.notify();
@@ -1004,11 +1075,6 @@ impl Render for SettingsView {
                         .child(
                             div()
                                 .text_size(TYPE_SECONDARY)
-                                .font_weight(if selected {
-                                    gpui::FontWeight::MEDIUM
-                                } else {
-                                    gpui::FontWeight::NORMAL
-                                })
                                 .text_color(if selected {
                                     rush.text
                                 } else {
@@ -1020,53 +1086,31 @@ impl Render for SettingsView {
                 .when(show_dot, |this| {
                     this.child(
                         div()
-                            .size(px(7.0))
-                            .rounded(px(999.0))
+                            .size(px(6.0))
+                            .rounded(crate::theme::RADIUS_PILL)
                             .bg(rush.attention_fill),
                     )
                 })
         };
 
-        let group_label = |label: &'static str| {
-            div()
-                .px_2p5()
-                .pt_3()
-                .pb_1()
-                .text_size(TYPE_MICRO)
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(rush.text_subtle)
-                .child(label)
-        };
-
         let general_selected = active_section == SettingsSectionKind::General;
         let providers_selected = active_section == SettingsSectionKind::Providers;
+        let security_selected = active_section == SettingsSectionKind::Security;
+        let metrics_selected = active_section == SettingsSectionKind::Metrics;
 
-        let sidebar = v_flex()
-            .id("settings-subnav")
-            .w(px(224.0))
-            .h_full()
-            .flex_shrink_0()
-            .bg(rush.canvas)
-            .border_r_1()
-            .border_color(rush.hair)
-            .p_3()
+        // Header row, "Settings" title (36px), then a flat list of 34px nav rows.
+        let nav_list = v_flex()
+            .w_full()
+            .px_2()
+            .pt_1()
+            .pb_3()
             .gap_0p5()
-            .child(
-                div()
-                    .px_2p5()
-                    .py_2()
-                    .text_size(TYPE_HEADLINE)
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(rush.text)
-                    .child("Settings"),
-            )
-            .child(group_label("Workspace"))
             .child(nav_row(
                 "settings-nav-general",
                 SettingsSectionKind::General,
                 "General",
                 Icon::new(KitIcon::SlidersHorizontal)
-                    .small()
+                    .size(px(16.0))
                     .text_color(if general_selected {
                         rush.text
                     } else {
@@ -1075,13 +1119,12 @@ impl Render for SettingsView {
                     .into_any_element(),
                 false,
             ))
-            .child(group_label("AI"))
             .child(nav_row(
                 "settings-nav-providers",
                 SettingsSectionKind::Providers,
                 "Providers",
                 Icon::new(IconName::Cpu)
-                    .small()
+                    .size(px(16.0))
                     .text_color(if providers_selected {
                         rush.text
                     } else {
@@ -1089,31 +1132,90 @@ impl Render for SettingsView {
                     })
                     .into_any_element(),
                 is_using_credits,
+            ))
+            .child(nav_row(
+                "settings-nav-security",
+                SettingsSectionKind::Security,
+                "Security",
+                Icon::new(KitIcon::ShieldCheck)
+                    .size(px(16.0))
+                    .text_color(if security_selected {
+                        rush.text
+                    } else {
+                        rush.icon
+                    })
+                    .into_any_element(),
+                false,
+            ))
+            .child(nav_row(
+                "settings-nav-metrics",
+                SettingsSectionKind::Metrics,
+                "Metrics",
+                Icon::new(IconName::ChartPie)
+                    .size(px(16.0))
+                    .text_color(if metrics_selected {
+                        rush.text
+                    } else {
+                        rush.icon
+                    })
+                    .into_any_element(),
+                false,
             ));
+
+        let sidebar = v_flex()
+            .id("settings-subnav")
+            .w(px(232.0))
+            .h_full()
+            .flex_shrink_0()
+            .border_r_1()
+            .border_color(rush.hair)
+            .pt_2()
+            .child(
+                h_flex()
+                    .h(px(36.0))
+                    .flex_shrink_0()
+                    .px_4()
+                    .items_center()
+                    .text_size(TYPE_BODY)
+                    .line_height(px(20.0))
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(rush.text)
+                    .child("Settings"),
+            )
+            .child(nav_list);
 
         let page_content = match active_section {
             SettingsSectionKind::General => general::render_general_section(self, &rush, cx),
             SettingsSectionKind::Providers => providers::render_providers_section(self, &rush, cx),
+            SettingsSectionKind::Security => security::render_security_section(self, &rush, cx),
+            SettingsSectionKind::Metrics => self.metrics.clone().into_any_element(),
         };
+
+        #[cfg(feature = "visual-snapshot")]
+        if self.snapshot_scroll_to_bottom {
+            self.page_scroll.scroll_to_bottom();
+        }
 
         let page = div()
             .id("settings-page-scroll")
             .flex_1()
             .min_w_0()
             .h_full()
-            .overflow_y_scrollbar()
+            .bg(rush.canvas)
+            .overflow_y_scroll()
+            .track_scroll(&self.page_scroll)
+            .vertical_scrollbar(&self.page_scroll)
             .child(
                 v_flex()
                     .w_full()
-                    .max_w(px(760.0))
+                    .max_w(px(688.0))
                     .mx_auto()
-                    .px_8()
-                    .py_8()
+                    .p_6()
                     .child(page_content)
                     .when(self.loading_data && self.config.is_none(), |this| {
                         this.child(
                             div()
-                                .pt_3()
+                                .pt_4()
                                 .text_size(TYPE_MICRO)
                                 .text_color(rush.text_subtle)
                                 .child("Syncing settings with local server…"),
@@ -1121,6 +1223,6 @@ impl Render for SettingsView {
                     }),
             );
 
-        h_flex().size_full().bg(rush.canvas).child(sidebar).child(page)
+        h_flex().size_full().child(sidebar).child(page)
     }
 }

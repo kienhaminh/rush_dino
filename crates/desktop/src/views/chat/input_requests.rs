@@ -1,24 +1,24 @@
 use std::collections::{HashMap, HashSet};
 
 use gpui::{
-    AnyElement, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, AppContext as _, Context, Div, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
+    Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Disableable as _, Icon, IconName, Sizable as _,
-    button::{Button, ButtonCustomVariant, ButtonVariants as _},
-    h_flex,
+    Disableable as _, Icon, IconName, Sizable as _, h_flex,
     input::{Input, InputState, TextareaState},
     v_flex,
 };
 
 use crate::models::{InputFieldSpec, InputFieldType, InputRequest};
 use crate::theme::{
-    ActiveRushTheme as _, RADIUS_LG, RADIUS_MD, RADIUS_SM, RADIUS_XS, RushTheme, TYPE_HEADLINE,
-    TYPE_SECONDARY,
+    ActiveRushTheme as _, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RADIUS_XS, RushTheme, TYPE_BODY,
+    TYPE_SECONDARY, ghost_button,
 };
-use crate::views::chat::approval_card::{render_approval_card, render_eyebrow};
+use crate::views::chat::approval_card::{
+    CALLOUT_MAX_WIDTH, render_approval_card, request_action_button,
+};
 use crate::views::chat::form_card::render_form_card;
 use crate::views::chat::helpers::{
     InputRequestCategory, classify_input_request, question_answer_value,
@@ -118,7 +118,11 @@ impl RequestDraft {
         }
     }
 
-    pub fn collect_form_values(&self, request: &InputRequest, cx: &gpui::App) -> HashMap<String, Value> {
+    pub fn collect_form_values(
+        &self,
+        request: &InputRequest,
+        cx: &gpui::App,
+    ) -> HashMap<String, Value> {
         let mut out = self.form_values.clone();
         for field in &request.payload.spec.fields {
             match field.field_type {
@@ -178,12 +182,17 @@ pub fn render_pending_input_requests(
     let rush = *cx.rush_theme();
     requests
         .iter()
-        .map(|req| match classify_input_request(req) {
-            InputRequestCategory::Approval(_) => render_approval_card(req, rush, cx),
-            InputRequestCategory::Question(field) => {
-                render_question_card(view, req, field, rush, cx)
+        .enumerate()
+        .map(|(ix, req)| {
+            // Only the first pending request carries the view's single Primary button.
+            let primary = ix == 0;
+            match classify_input_request(req) {
+                InputRequestCategory::Approval(_) => render_approval_card(req, primary, rush, cx),
+                InputRequestCategory::Question(field) => {
+                    render_question_card(view, req, field, primary, rush, cx)
+                }
+                InputRequestCategory::Form => render_form_card(view, req, primary, rush, cx),
             }
-            InputRequestCategory::Form => render_form_card(view, req, rush, cx),
         })
         .collect()
 }
@@ -192,6 +201,7 @@ fn render_question_card(
     view: &ChatView,
     req: &InputRequest,
     field: &InputFieldSpec,
+    primary: bool,
     rush: RushTheme,
     cx: &mut Context<ChatView>,
 ) -> AnyElement {
@@ -208,8 +218,8 @@ fn render_question_card(
         .unwrap_or_default();
     let other_trimmed = other_text.trim().to_owned();
     let other_active = other_on || !other_trimmed.is_empty();
-    let can_submit = (!selected.is_empty() || other_active)
-        && (!other_active || !other_trimmed.is_empty());
+    let can_submit =
+        (!selected.is_empty() || other_active) && (!other_active || !other_trimmed.is_empty());
 
     let req_id_skip = req.request_id.clone();
     let req_id_submit = req.request_id.clone();
@@ -221,180 +231,148 @@ fn render_question_card(
         other_active.then_some(other_trimmed.as_str()),
     );
 
-    let action_variant = ButtonCustomVariant::new(cx)
-        .color(rush.surface)
-        .foreground(rush.text)
-        .hover(rush.fill)
-        .active(rush.selection);
-
+    // Ask box (DESIGN.md §4): `item` fill, borderless; options are 36px rows that shift fill.
     v_flex()
         .id(SharedString::from(format!(
             "question-card-{}",
             req.request_id
         )))
         .w_full()
-        .max_w(px(580.0))
-        .p_4()
-        .gap_2p5()
+        .max_w(CALLOUT_MAX_WIDTH)
+        .px_2()
+        .pt_3()
+        .pb_2()
+        .gap_0p5()
         .rounded(RADIUS_LG)
-        .bg(rush.attention_surface)
-        .border_1()
-        .border_color(rush.attention.alpha(0.28))
-        .child(render_eyebrow("QUESTION", rush))
-        .child(
-            div()
-                .text_size(TYPE_HEADLINE)
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(rush.text)
-                .child(req.payload.spec.title.clone()),
-        )
-        .when_some(req.payload.spec.description.as_ref(), |this, desc| {
-            this.child(
-                div()
-                    .text_size(TYPE_SECONDARY)
-                    .text_color(rush.text_muted)
-                    .child(desc.clone()),
-            )
-        })
+        .bg(rush.item)
         .child(
             v_flex()
                 .w_full()
-                .gap_1p5()
-                .pt_1()
-                .children(field.options.iter().map(|opt| {
-                    let is_selected = selected.contains(&opt.value);
-                    let req_id_opt = req.request_id.clone();
-                    let opt_val = opt.value.clone();
+                .px_2()
+                .pb_1p5()
+                .gap_1()
+                .child(
                     div()
-                        .id(SharedString::from(format!(
-                            "question-opt-{}-{}",
-                            req.request_id, opt.value
-                        )))
-                        .w_full()
-                        .px_3()
-                        .py_2()
-                        .rounded(RADIUS_MD)
-                        .cursor_pointer()
-                        .bg(if is_selected {
-                            rush.accent_surface
-                        } else {
-                            rush.surface
-                        })
-                        .border_1()
-                        .border_color(if is_selected {
-                            rush.accent
-                        } else {
-                            rush.hair
-                        })
-                        .hover(|s| s.bg(rush.fill))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.toggle_question_option(&req_id_opt, &opt_val, multi, cx);
-                        }))
-                        .child(
-                            h_flex()
-                                .items_center()
-                                .gap_2p5()
-                                .child(render_choice_indicator(is_selected, multi, rush))
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .text_size(TYPE_SECONDARY)
-                                        .font_weight(gpui::FontWeight::MEDIUM)
-                                        .text_color(rush.text)
-                                        .child(opt.label.clone()),
-                                ),
-                        )
-                }))
-                .when_some(draft.other_input.as_ref(), |this, input| {
+                        .text_size(TYPE_BODY)
+                        .line_height(px(21.0))
+                        .text_color(rush.text_muted)
+                        .child(req.payload.spec.title.clone()),
+                )
+                .when_some(req.payload.spec.description.as_ref(), |this, desc| {
                     this.child(
                         div()
-                            .id(SharedString::from(format!(
-                                "question-other-{}",
-                                req.request_id
-                            )))
-                            .w_full()
-                            .px_3()
-                            .py_1p5()
-                            .rounded(RADIUS_MD)
-                            .bg(if other_active {
-                                rush.accent_surface
-                            } else {
-                                rush.surface
-                            })
-                            .border_1()
-                            .border_color(if other_active {
-                                rush.accent
-                            } else {
-                                rush.hair
-                            })
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.select_question_other(&req_id_other, multi, cx);
-                            }))
-                            .child(
-                                h_flex()
-                                    .items_center()
-                                    .gap_2p5()
-                                    .child(render_choice_indicator(other_active, multi, rush))
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .child(Input::new(input).small().appearance(false)),
-                                    ),
-                            ),
+                            .text_size(TYPE_SECONDARY)
+                            .line_height(px(18.0))
+                            .text_color(rush.text_subtle)
+                            .child(desc.clone()),
                     )
                 }),
         )
+        .children(field.options.iter().map(|opt| {
+            let is_selected = selected.contains(&opt.value);
+            let req_id_opt = req.request_id.clone();
+            let opt_val = opt.value.clone();
+            option_row(
+                SharedString::from(format!("question-opt-{}-{}", req.request_id, opt.value)),
+                is_selected,
+                rush,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.toggle_question_option(&req_id_opt, &opt_val, multi, cx);
+            }))
+            .child(render_choice_indicator(is_selected, multi, rush))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(TYPE_BODY)
+                    .text_color(rush.text)
+                    .child(opt.label.clone()),
+            )
+        }))
+        .when_some(draft.other_input.as_ref(), |this, input| {
+            this.child(
+                option_row(
+                    SharedString::from(format!("question-other-{}", req.request_id)),
+                    other_active,
+                    rush,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.select_question_other(&req_id_other, multi, cx);
+                }))
+                .child(render_choice_indicator(other_active, multi, rush))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(Input::new(input).small().appearance(false).px_0()),
+                ),
+            )
+        })
         .child(
             h_flex()
                 .w_full()
                 .items_center()
                 .justify_end()
                 .gap_2()
-                .pt_1()
+                .px_2()
+                .pt_2()
                 .child(
-                    Button::new(SharedString::from(format!(
+                    ghost_button(SharedString::from(format!(
                         "question-skip-{}",
                         req.request_id
                     )))
-                        .ghost()
-                        .small()
-                        .label(req.payload.spec.cancel_label.as_deref().unwrap_or("Skip"))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.resolve_input_request(req_id_skip.clone(), None, None, cx);
-                        })),
+                    .label(req.payload.spec.cancel_label.as_deref().unwrap_or("Skip"))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.resolve_input_request(req_id_skip.clone(), None, None, cx);
+                    })),
                 )
                 .child(
-                    div()
-                        .rounded(RADIUS_SM)
-                        .border_1()
-                        .border_color(rush.border_strong)
-                        .child(
-                            Button::new(SharedString::from(format!(
-                                "question-submit-{}",
-                                req.request_id
-                            )))
-                                .custom(action_variant)
-                                .small()
-                                .disabled(!can_submit)
-                                .label(req.payload.spec.submit_label.as_deref().unwrap_or("Submit"))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    let mut obj = serde_json::Map::new();
-                                    obj.insert(field_clone.name.clone(), submit_val.clone());
-                                    this.resolve_input_request(
-                                        req_id_submit.clone(),
-                                        Some(Value::Object(obj)),
-                                        None,
-                                        cx,
-                                    );
-                                })),
-                        ),
+                    request_action_button(
+                        SharedString::from(format!("question-submit-{}", req.request_id)),
+                        primary,
+                    )
+                    .disabled(!can_submit)
+                    .label(
+                        req.payload
+                            .spec
+                            .submit_label
+                            .as_deref()
+                            .unwrap_or("Send answer"),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let mut obj = serde_json::Map::new();
+                        obj.insert(field_clone.name.clone(), submit_val.clone());
+                        this.resolve_input_request(
+                            req_id_submit.clone(),
+                            Some(Value::Object(obj)),
+                            None,
+                            cx,
+                        );
+                    })),
                 ),
         )
         .into_any_element()
 }
 
+/// A 36px ask-box option row: `md` corners, no border; `fill` hover, `selection` when chosen.
+fn option_row(id: SharedString, selected: bool, rush: RushTheme) -> Stateful<Div> {
+    h_flex()
+        .id(id)
+        .w_full()
+        .min_h(px(36.0))
+        .px_2()
+        .gap_2()
+        .items_center()
+        .rounded(RADIUS_MD)
+        .cursor_pointer()
+        .when(selected, |this| this.bg(rush.selection))
+        .when(!selected, |this| this.hover(|s| s.bg(rush.fill)))
+        .active(|s| s.bg(rush.selection))
+}
+
 fn render_choice_indicator(selected: bool, multi: bool, rush: RushTheme) -> AnyElement {
-    let radius = if multi { RADIUS_XS } else { px(999.0) };
+    let radius = if multi { RADIUS_XS } else { RADIUS_PILL };
     div()
         .size(px(16.0))
         .flex_shrink_0()
@@ -422,7 +400,7 @@ fn render_choice_indicator(selected: bool, multi: bool, rush: RushTheme) -> AnyE
             } else {
                 div()
                     .size(px(6.0))
-                    .rounded(px(999.0))
+                    .rounded(RADIUS_PILL)
                     .bg(rush.on_accent)
                     .into_any_element()
             })

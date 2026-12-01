@@ -1,0 +1,35 @@
+use super::ApiError;
+
+#[test]
+fn server_sentence_replaces_the_bare_status() {
+    let body = br#"{"error":"validation error: Telegram rejected the token"}"#;
+    assert_eq!(
+        ApiError::parse_error_message(body).as_deref(),
+        Some("Telegram rejected the token")
+    );
+    let body = br#"{"error":"TypeSafe is required for Auto Review"}"#;
+    assert_eq!(
+        ApiError::parse_error_message(body).as_deref(),
+        Some("TypeSafe is required for Auto Review")
+    );
+}
+
+#[test]
+fn bare_codes_and_odd_bodies_keep_the_status_fallback() {
+    assert_eq!(ApiError::parse_error_message(br#"{"error":"conversation_resync_required"}"#), None);
+    assert_eq!(ApiError::parse_error_message(b"<html>Bad Gateway</html>"), None);
+    assert_eq!(ApiError::parse_error_message(br#"{"error":"   "}"#), None);
+    assert_eq!(ApiError::parse_error_message(br#"{"error":42}"#), None);
+}
+
+#[test]
+fn a_message_field_is_used_and_long_sentences_are_cut() {
+    assert_eq!(
+        ApiError::parse_error_message(br#"{"message":"Server is busy"}"#).as_deref(),
+        Some("Server is busy")
+    );
+    let long = format!(r#"{{"error":"{}"}}"#, "word ".repeat(100));
+    let message = ApiError::parse_error_message(long.as_bytes()).expect("sentence");
+    assert!(message.chars().count() <= 240, "{}", message.len());
+    assert!(message.ends_with('…'));
+}

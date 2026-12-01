@@ -1,5 +1,13 @@
-use gpui::{App, Global, Hsla, Pixels, Window, WindowAppearance, px, rgb};
-use gpui_component::{Theme as ComponentTheme, ThemeColor, ThemeMode};
+use gpui::{
+    AnyElement, App, BoxShadow, Div, ElementId, Global, Hsla, InteractiveElement, IntoElement,
+    ParentElement, Pixels, SharedString, StatefulInteractiveElement, Styled, Window,
+    WindowAppearance, div, prelude::FluentBuilder as _, px, rgb,
+};
+use gpui_component::{
+    Sizable, Theme as ComponentTheme, ThemeColor, ThemeMode,
+    button::{Button, ButtonVariants},
+    h_flex, v_flex,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::fonts::{MONO_FONT_FAMILY, UI_FONT_FAMILY};
@@ -126,6 +134,8 @@ impl Series {
 pub struct RushTheme {
     pub preference: AppearancePreference,
     pub is_dark: bool,
+    /// macOS vibrancy is on: the `chrome` frame is a tint over the blurred desktop.
+    pub chrome_vibrant: bool,
 
     pub chrome: Hsla,
     pub canvas: Hsla,
@@ -146,9 +156,6 @@ pub struct RushTheme {
 
     pub hair: Hsla,
     pub hair2: Hsla,
-    pub hair3: Hsla,
-    pub hover: Hsla,
-    pub press: Hsla,
 
     pub primary: Hsla,
     pub on_primary: Hsla,
@@ -213,11 +220,12 @@ impl RushTheme {
         Self {
             preference: AppearancePreference::Dark,
             is_dark: true,
+            chrome_vibrant: false,
 
             chrome: hex(0x0E0E0E),
             canvas: hex(0x141414),
             surface: hex(0x1F1F1F),
-            raised: hex(0x232323),
+            raised: hex(0x1F1F1F),
             sunken: hex(0x0E0E0E),
             item: hex(0x1F1F1F),
             item_raised: hex(0x292929),
@@ -233,12 +241,9 @@ impl RushTheme {
 
             hair: text.alpha(0.09),
             hair2: text.alpha(0.15),
-            hair3: text.alpha(0.26),
-            hover: text.alpha(0.05),
-            press: text.alpha(0.09),
 
             primary: hex(0xF5F5F5),
-            on_primary: hex(0x121212),
+            on_primary: hex(0x141414),
             primary_hover: hex(0xDBDBDB),
 
             accent: hex(0x116DD2),
@@ -248,10 +253,10 @@ impl RushTheme {
             accent_surface: hex(0x122131),
 
             user_bubble: hex(0x1C3046),
-            on_user_bubble: hex(0xFFFFFF),
+            on_user_bubble: text,
 
             attention,
-            on_attention: hex(0x121212),
+            on_attention: hex(0x141414),
             attention_surface: hex(0x37270F),
             attention_fill: attention,
 
@@ -277,12 +282,13 @@ impl RushTheme {
         Self {
             preference: AppearancePreference::Light,
             is_dark: false,
+            chrome_vibrant: false,
 
             chrome: hex(0xF5F5F5),
             canvas: hex(0xFFFFFF),
             surface: hex(0xFFFFFF),
             raised: hex(0xFFFFFF),
-            sunken: hex(0xF3F3F3),
+            sunken: hex(0xF9F9F9),
             item: hex(0xF3F3F3),
             item_raised: hex(0xFFFFFF),
             fill: hex(0xECECEC),
@@ -291,15 +297,12 @@ impl RushTheme {
             border_strong: hex(0xC6C6C6),
 
             text,
-            text_muted: hex(0x626262),
+            text_muted: hex(0x5F5F5F),
             text_subtle: hex(0x6E6E6E),
             icon: hex(0x7E7E7E),
 
             hair: text.alpha(0.09),
             hair2: text.alpha(0.15),
-            hair3: text.alpha(0.26),
-            hover: text.alpha(0.05),
-            press: text.alpha(0.09),
 
             primary: hex(0x1C1C1C),
             on_primary: hex(0xFCFCFC),
@@ -334,6 +337,36 @@ impl RushTheme {
         }
     }
 
+    /// `shadowControl` (web `--elevation-control`): the chosen segment only.
+    pub fn shadow_control(&self) -> Vec<BoxShadow> {
+        let alpha = if self.is_dark { 0.24 } else { 0.06 };
+        vec![BoxShadow::new(px(0.0), px(1.0), gpui::black().opacity(alpha)).blur_radius(px(2.0))]
+    }
+
+    /// `shadowFloat` (web `--elevation-float`): menus, popovers, dialogs, palette.
+    pub fn shadow_float(&self) -> Vec<BoxShadow> {
+        let (drop, ring) = if self.is_dark {
+            (gpui::black().opacity(0.5), gpui::white().opacity(0.07))
+        } else {
+            (gpui::black().opacity(0.12), gpui::black().opacity(0.06))
+        };
+        vec![
+            BoxShadow::new(px(0.0), px(16.0), drop).blur_radius(px(40.0)),
+            BoxShadow::new(px(0.0), px(0.0), ring).spread_radius(px(1.0)),
+        ]
+    }
+
+    /// Fill of the window frame (header row, rail, page sidebars): `chrome`, or its tint when
+    /// macOS vibrancy is on. Only the shell root paints it, once.
+    pub fn chrome_frame(&self) -> Hsla {
+        if self.chrome_vibrant {
+            self.chrome
+                .alpha(crate::vibrancy::chrome_tint_alpha(self.is_dark))
+        } else {
+            self.chrome
+        }
+    }
+
     pub fn for_mode(is_dark: bool, preference: AppearancePreference) -> Self {
         let mut theme = if is_dark { Self::dark() } else { Self::light() };
         theme.preference = preference;
@@ -351,7 +384,8 @@ impl RushTheme {
         c.muted = self.fill;
         c.muted_foreground = self.text_muted;
         c.border = self.border;
-        c.input = self.border_strong;
+        // Field and Secondary-button ring is `hairStrong` (web `border-hair-strong`).
+        c.input = self.hair2;
         c.ring = self.accent;
         c.caret = self.primary;
         c.selection = self.accent.alpha(0.25);
@@ -374,11 +408,12 @@ impl RushTheme {
 
         // Secondary tonal surface.
         c.secondary = self.fill;
-        c.secondary_foreground = self.text;
+        // Web `--secondary-foreground` is `--muted-foreground`; Ghost buttons read muted.
+        c.secondary_foreground = self.text_muted;
         c.secondary_hover = self.selection;
         c.secondary_active = self.selection;
 
-        // Default button = RushDino secondary button (`surface` face, `hair2`/`border_strong` ring).
+        // Default button = RushDino Secondary (`surface` face, `hairStrong` ring via `input`).
         c.button = self.surface;
         c.button_foreground = self.text;
         c.button_hover = self.fill;
@@ -558,7 +593,8 @@ pub fn apply_appearance(
         AppearancePreference::Dark => true,
     };
 
-    let rush = RushTheme::for_mode(is_dark, preference);
+    let mut rush = RushTheme::for_mode(is_dark, preference);
+    rush.chrome_vibrant = crate::vibrancy::is_on(cx);
     cx.set_global(rush);
 
     let target_mode = if is_dark {
@@ -595,5 +631,270 @@ pub fn sync_system_appearance(window: Option<&mut Window>, cx: &mut App) {
         .unwrap_or(AppearancePreference::System);
     if pref == AppearancePreference::System {
         apply_appearance(AppearancePreference::System, window, cx);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Shared UI primitives (DESIGN.md §3–4). They live here because `theme` is the
+// only crate-visible module shared by chat, settings and spaces; they belong in
+// a `crate::ui` module once one exists.
+// ---------------------------------------------------------------------------
+
+/// Height of list and palette rows (DESIGN.md §3).
+pub const LIST_ROW_HEIGHT: Pixels = px(40.0);
+
+/// Sizes a labelled button to DESIGN.md `sm`: 24px tall, 12px text, 5px corners.
+/// (`gpui_component`'s `Small` draws 14px text, so this starts from `XSmall` and sets the height.)
+fn sm_button(button: Button) -> Button {
+    button
+        .xsmall()
+        .h(px(24.0))
+        .px_2p5()
+        .rounded(RADIUS_CONTROL_SM)
+}
+
+/// Inverse Primary button (`sm`). At most one per view.
+pub fn primary_button(id: impl Into<ElementId>) -> Button {
+    sm_button(Button::new(id).primary())
+}
+
+/// Secondary button (`sm`): `surface` face, `hairStrong` ring, `fill` hover, `selection` press.
+pub fn secondary_button(id: impl Into<ElementId>) -> Button {
+    sm_button(Button::new(id))
+}
+
+/// Ghost button (`sm`, labelled): `textMuted`, `fill` hover, `selection` press.
+pub fn ghost_button(id: impl Into<ElementId>) -> Button {
+    sm_button(Button::new(id).ghost())
+}
+
+/// Destructive button (`sm`): `danger` on `dangerSurface`.
+pub fn destructive_button(id: impl Into<ElementId>) -> Button {
+    sm_button(Button::new(id).danger())
+}
+
+/// Square ghost icon button, 24px with 5px corners and a 14px icon. Add `.icon(..)` and,
+/// since it has no label, `.tooltip(..)`.
+pub fn icon_button(id: impl Into<ElementId>) -> Button {
+    Button::new(id).ghost().small().rounded(RADIUS_CONTROL_SM)
+}
+
+/// Section label above a grouped list: Secondary 13/18, `textSubtle`, sentence case.
+pub fn section_label(text: impl Into<SharedString>, rush: &RushTheme) -> Div {
+    div()
+        .text_size(TYPE_SECONDARY)
+        .line_height(px(18.0))
+        .text_color(rush.text_subtle)
+        .child(text.into())
+}
+
+/// Grouped list: rows on an `item` fill (`lg` corners, no border, no shadow), separated by
+/// full-width `hair` dividers. Each row keeps its own padding (use [`list_row`]).
+pub fn grouped_list(rows: impl IntoIterator<Item = AnyElement>, rush: &RushTheme) -> Div {
+    let mut list = v_flex()
+        .w_full()
+        .rounded(RADIUS_LG)
+        .bg(rush.item)
+        .overflow_hidden();
+    for (index, row) in rows.into_iter().enumerate() {
+        list = list.child(
+            div()
+                .w_full()
+                .when(index > 0, |this| this.border_t_1().border_color(rush.hair))
+                .child(row),
+        );
+    }
+    list
+}
+
+/// A 40px list row: horizontal, centred, `16px` side padding, `12px` gap. Add a leading
+/// icon/avatar, a `flex_1` text block and trailing controls as children.
+pub fn list_row() -> Div {
+    h_flex()
+        .w_full()
+        .min_h(LIST_ROW_HEIGHT)
+        .px_4()
+        .py_2()
+        .gap_3()
+        .items_center()
+}
+
+/// Label/value row (28px): label `textMuted`, value `text`, both 13px regular.
+pub fn kv_row(label: impl Into<SharedString>, value: impl IntoElement, rush: &RushTheme) -> Div {
+    h_flex()
+        .w_full()
+        .min_h(px(28.0))
+        .items_center()
+        .justify_between()
+        .gap_2()
+        .text_size(TYPE_SECONDARY)
+        .child(
+            div()
+                .flex_shrink_0()
+                .text_color(rush.text_muted)
+                .child(label.into()),
+        )
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_color(rush.text)
+                .child(value),
+        )
+}
+
+/// Gate/alert eyebrow (11/16 medium mono uppercase), plain text: approval gates and alerts only.
+pub fn eyebrow(text: &str, color: Hsla) -> Div {
+    div()
+        .text_size(TYPE_EYEBROW)
+        .line_height(px(16.0))
+        .font_weight(gpui::FontWeight::MEDIUM)
+        .font_family(MONO_FONT_FAMILY)
+        .text_color(color)
+        .child(text.to_uppercase())
+}
+
+/// Segmented control: `7px` `fill` track with 2px padding, `5px` 24px segments; the chosen one
+/// sits on `raised` with a `hair` ring and `shadowControl`. One tab stop; arrows, Home and End
+/// choose a segment.
+pub fn segmented_control<T: Copy + PartialEq + 'static>(
+    id_prefix: &'static str,
+    options: &[(T, &'static str)],
+    selected: T,
+    rush: &RushTheme,
+    on_select: impl Fn(T, &mut Window, &mut App) + Clone + 'static,
+) -> AnyElement {
+    segmented(id_prefix, options, selected, rush, on_select).into_any_element()
+}
+
+/// [`segmented_control`] as a builder, for a control that can be disabled.
+pub fn segmented<T: Copy + PartialEq + 'static>(
+    id_prefix: &'static str,
+    options: &[(T, &'static str)],
+    selected: T,
+    rush: &RushTheme,
+    on_select: impl Fn(T, &mut Window, &mut App) + Clone + 'static,
+) -> SegmentedControl<T> {
+    SegmentedControl {
+        id_prefix,
+        options: options.to_vec(),
+        selected,
+        rush: *rush,
+        disabled: false,
+        on_select: std::rc::Rc::new(on_select),
+    }
+}
+
+/// The segment a key moves to from `current` among `len`, or `None` when the key does not move.
+pub fn segment_key_target(len: usize, current: Option<usize>, key: &str) -> Option<usize> {
+    if len == 0 {
+        return None;
+    }
+    let last = len - 1;
+    let target = match (key, current) {
+        ("home", _) => 0,
+        ("end", _) => last,
+        ("left" | "up", Some(i)) => i.saturating_sub(1),
+        ("right" | "down", Some(i)) => (i + 1).min(last),
+        ("left" | "up" | "right" | "down", None) => 0,
+        _ => return None,
+    };
+    (current != Some(target)).then_some(target)
+}
+
+type SegmentHandler<T> = std::rc::Rc<dyn Fn(T, &mut Window, &mut App)>;
+
+#[derive(IntoElement)]
+pub struct SegmentedControl<T: Copy + PartialEq + 'static> {
+    id_prefix: &'static str,
+    options: Vec<(T, &'static str)>,
+    selected: T,
+    rush: RushTheme,
+    disabled: bool,
+    on_select: SegmentHandler<T>,
+}
+
+impl<T: Copy + PartialEq + 'static> SegmentedControl<T> {
+    /// Dimmed, not focusable, and clicks and keys do nothing.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+}
+
+impl<T: Copy + PartialEq + 'static> gpui::RenderOnce for SegmentedControl<T> {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        use gpui_component::ThemeStyled as _;
+
+        let rush = self.rush;
+        let disabled = self.disabled;
+        let focus = window
+            .use_keyed_state(ElementId::from(self.id_prefix), cx, |_, cx| cx.focus_handle())
+            .read(cx)
+            .clone();
+        let focused = !disabled && focus.is_focused(window);
+        let values: Vec<T> = self.options.iter().map(|(v, _)| *v).collect();
+        let current = values.iter().position(|v| *v == self.selected);
+
+        let mut track = h_flex()
+            .id((self.id_prefix, usize::MAX))
+            .items_center()
+            .p(px(2.0))
+            .gap(px(2.0))
+            .rounded(RADIUS_TRACK)
+            .bg(rush.fill)
+            .when(disabled, |this| this.opacity(0.5))
+            .when(!disabled, |this| {
+                let on_select = self.on_select.clone();
+                let values = values.clone();
+                this.track_focus(&focus.clone().tab_stop(true))
+                    .on_key_down(move |event: &gpui::KeyDownEvent, window, cx| {
+                        let key = event.keystroke.key.as_str();
+                        if let Some(next) = segment_key_target(values.len(), current, key) {
+                            cx.stop_propagation();
+                            on_select(values[next], window, cx);
+                        }
+                    })
+            })
+            .when(focused, |this| this.focus_ring_style(window, cx));
+
+        for (idx, (value, label)) in self.options.into_iter().enumerate() {
+            let is_selected = value == self.selected;
+            let handler = self.on_select.clone();
+            let focus = focus.clone();
+            track = track.child(
+                h_flex()
+                    .id((self.id_prefix, idx))
+                    .items_center()
+                    .justify_center()
+                    .h(px(24.0))
+                    .px_2p5()
+                    .rounded(RADIUS_CONTROL_SM)
+                    .border_1()
+                    .border_color(gpui::transparent_black())
+                    .text_size(TYPE_MICRO)
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .when(is_selected, |this| {
+                        this.bg(rush.raised)
+                            .text_color(rush.text)
+                            .border_color(rush.hair)
+                            .shadow(rush.shadow_control())
+                    })
+                    .when(!is_selected, |this| this.text_color(rush.text_muted))
+                    .when(!disabled, |this| {
+                        this.cursor_pointer()
+                            .when(!is_selected, |this| {
+                                this.hover(|s| s.text_color(rush.text))
+                            })
+                            .on_click(move |_, window, cx| {
+                                focus.focus(window, cx);
+                                handler(value, window, cx);
+                            })
+                    })
+                    .child(label),
+            );
+        }
+
+        track
     }
 }

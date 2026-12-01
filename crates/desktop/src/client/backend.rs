@@ -11,6 +11,8 @@ use crate::client::signer::Signer;
 use crate::models::HealthResponse;
 
 const MAX_STDERR_BYTES: usize = 4096;
+/// Opts the launched server into watching its stdin as the desktop's lifeline.
+const PARENT_LIFELINE_ENV: &str = "RUSHDINO_PARENT_LIFELINE";
 
 /// Supervises the `rushdino` server process (`rushdino start --foreground`) or connects to
 /// an externally managed server when `RUSHDINO_URL` is set.
@@ -59,23 +61,7 @@ impl BackendProcess {
         let web_base_url = format!("http://127.0.0.1:{web_port}");
         let secret_hex = Signer::random_secret_hex();
 
-        let mut cmd = Command::new(&bin);
-        cmd.args(["start", "--foreground"]);
-        if let Some(home) = dirs::home_dir() {
-            cmd.current_dir(home);
-        }
-        cmd.env("RUSHDINO_HOST", "127.0.0.1");
-        cmd.env("RUSHDINO_PORT", port.to_string());
-        cmd.env("RUSHDINO_WEB__HOST", "127.0.0.1");
-        cmd.env("RUSHDINO_WEB__PORT", web_port.to_string());
-        cmd.env("RUSH_DINO_API_SECRET", &secret_hex);
-        if std::env::var_os("RUST_LOG").is_none() {
-            cmd.env("RUST_LOG", "info");
-        }
-        cmd.stdin(Stdio::null());
-        cmd.stdout(Stdio::null());
-        cmd.stderr(Stdio::piped());
-
+        let mut cmd = Self::server_command(&bin, port, web_port, &secret_hex);
         let mut child = cmd
             .spawn()
             .with_context(|| format!("failed to spawn rushdino binary at {}", bin.display()))?;
@@ -99,6 +85,30 @@ impl BackendProcess {
                 Err(err)
             }
         }
+    }
+
+    /// The `rushdino start --foreground` launch. The server gets a lifeline on stdin: the
+    /// write end stays in the `Child` for the desktop's whole life, so the server shuts down
+    /// once it closes, however the desktop ended (quit, signal, kill or crash).
+    pub fn server_command(bin: &Path, port: u16, web_port: u16, secret_hex: &str) -> Command {
+        let mut cmd = Command::new(bin);
+        cmd.args(["start", "--foreground"]);
+        if let Some(home) = dirs::home_dir() {
+            cmd.current_dir(home);
+        }
+        cmd.env("RUSHDINO_HOST", "127.0.0.1");
+        cmd.env("RUSHDINO_PORT", port.to_string());
+        cmd.env("RUSHDINO_WEB__HOST", "127.0.0.1");
+        cmd.env("RUSHDINO_WEB__PORT", web_port.to_string());
+        cmd.env("RUSH_DINO_API_SECRET", secret_hex);
+        cmd.env(PARENT_LIFELINE_ENV, "1");
+        if std::env::var_os("RUST_LOG").is_none() {
+            cmd.env("RUST_LOG", "info");
+        }
+        cmd.stdin(Stdio::piped());
+        cmd.stdout(Stdio::null());
+        cmd.stderr(Stdio::piped());
+        cmd
     }
 
     /// Gracefully terminates any spawned child process.

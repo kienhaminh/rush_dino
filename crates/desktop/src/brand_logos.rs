@@ -3,8 +3,11 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use gpui::{
     AnyElement, App, Image, ImageFormat, ImageSource, IntoElement as _, RenderImage, Styled as _,
-    SvgRenderer, img, px,
+    DevicePixels, SvgRenderer, SvgSize, img, px, size,
 };
+
+/// Device pixels per logical pixel for rasterized brand marks (Retina).
+const LOGO_RASTER_SCALE: u32 = 2;
 
 use crate::theme::ActiveRushTheme as _;
 
@@ -42,8 +45,8 @@ impl BrandLogoKind {
     /// Maps provider kinds, coding CLI ids, and credential field names onto a brand mark.
     pub fn from_str_id(raw: &str) -> Option<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
-            "openai" | "codex" | "chatgpt" | "openai_api_key" => Some(Self::OpenAI),
-            "anthropic" | "claude" | "claude-code" | "anthropic_api_key" => Some(Self::Anthropic),
+            "openai" | "codex" | "chatgpt" => Some(Self::OpenAI),
+            "anthropic" | "claude" | "claude-code" => Some(Self::Anthropic),
             "antigravity" | "agy" => Some(Self::Antigravity),
             "opencode" => Some(Self::OpenCode),
             "openrouter" | "openrouter_api_key" => Some(Self::OpenRouter),
@@ -73,18 +76,21 @@ impl BrandLogoKind {
     }
 }
 
-type BrandLogoCache = Mutex<HashMap<(BrandLogoKind, bool), Arc<RenderImage>>>;
+type BrandLogoCache = Mutex<HashMap<(BrandLogoKind, bool, u32), Arc<RenderImage>>>;
 static BRAND_CACHE: OnceLock<BrandLogoCache> = OnceLock::new();
 
-/// Rasterizes a brand mark with Retina-sharp `2x` scaling and caches the resulting `RenderImage`.
+/// Rasterizes a brand mark at exactly its display size (`size_px` logical pixels) in Retina `2x`
+/// device pixels, so small marks are drawn crisp instead of resampled, and caches the `RenderImage`.
 pub fn rasterize_brand_logo(
     kind: BrandLogoKind,
     is_dark: bool,
+    size_px: f32,
     renderer: &SvgRenderer,
 ) -> Option<Arc<RenderImage>> {
+    let side = size_px.round().max(1.0) as u32;
     let cache = BRAND_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     if let Ok(guard) = cache.lock()
-        && let Some(cached) = guard.get(&(kind, is_dark))
+        && let Some(cached) = guard.get(&(kind, is_dark, side))
     {
         return Some(cached.clone());
     }
@@ -93,12 +99,17 @@ pub fn rasterize_brand_logo(
         Some(raw_svg) => {
             let fg = if is_dark { "#F5F5F5" } else { "#171717" };
             let mut svg = raw_svg
-                .replace("width=\"1em\"", "width=\"24\"")
-                .replace("height=\"1em\"", "height=\"24\"");
+                .replace("width=\"1em\"", &format!("width=\"{side}\""))
+                .replace("height=\"1em\"", &format!("height=\"{side}\""));
             if kind.is_neutral() {
                 svg = svg.replace("currentColor", fg);
             }
-            renderer.render_single_frame(svg.as_bytes(), 2.0).ok()?
+            // Exactly the 2x device pixels the mark covers on Retina: no resampling blur.
+            let device = DevicePixels((side * LOGO_RASTER_SCALE) as i32);
+            let parsed = renderer.parse_svg(svg.as_bytes()).ok()?;
+            renderer
+                .render_parsed(&parsed, SvgSize::ExactSize(size(device, device)))
+                .ok()?
         }
         None => {
             let image = Image::from_bytes(ImageFormat::Png, TYPESAFE_PNG.to_vec());
@@ -107,7 +118,7 @@ pub fn rasterize_brand_logo(
     };
 
     if let Ok(mut guard) = cache.lock() {
-        guard.insert((kind, is_dark), rendered.clone());
+        guard.insert((kind, is_dark, side), rendered.clone());
     }
     Some(rendered)
 }
@@ -117,7 +128,7 @@ pub fn render_provider_logo(kind: &str, size_px: f32, cx: &App) -> Option<AnyEle
     let logo_kind = BrandLogoKind::from_str_id(kind)?;
     let is_dark = cx.rush_theme().is_dark;
     let renderer = cx.svg_renderer();
-    let image = rasterize_brand_logo(logo_kind, is_dark, &renderer)?;
+    let image = rasterize_brand_logo(logo_kind, is_dark, size_px, &renderer)?;
 
     Some(
         img(ImageSource::Render(image))
@@ -135,10 +146,6 @@ mod tests {
     fn maps_provider_cli_and_credential_ids() {
         assert_eq!(BrandLogoKind::from_str_id("openai"), Some(BrandLogoKind::OpenAI));
         assert_eq!(BrandLogoKind::from_str_id("codex"), Some(BrandLogoKind::OpenAI));
-        assert_eq!(
-            BrandLogoKind::from_str_id("openai_api_key"),
-            Some(BrandLogoKind::OpenAI)
-        );
         assert_eq!(BrandLogoKind::from_str_id("claude"), Some(BrandLogoKind::Anthropic));
         assert_eq!(BrandLogoKind::from_str_id("agy"), Some(BrandLogoKind::Antigravity));
         assert_eq!(BrandLogoKind::from_str_id("opencode"), Some(BrandLogoKind::OpenCode));
@@ -153,7 +160,7 @@ mod tests {
         let renderer = SvgRenderer::new(Arc::new(()));
         for kind in BrandLogoKind::ALL {
             for is_dark in [false, true] {
-                let image = rasterize_brand_logo(kind, is_dark, &renderer)
+                let image = rasterize_brand_logo(kind, is_dark, 16.0, &renderer)
                     .unwrap_or_else(|| panic!("failed to rasterize {kind:?} (dark={is_dark})"));
                 let size = image.size(0);
                 assert!(
@@ -162,5 +169,18 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn svg_logos_rasterize_at_display_size_for_crisp_small_marks() {
+        let renderer = SvgRenderer::new(Arc::new(()));
+        let width_at = |size_px: f32| {
+            let image = rasterize_brand_logo(BrandLogoKind::OpenAI, false, size_px, &renderer)
+                .expect("rasterize OpenAI logo");
+            i32::from(image.size(0).width)
+        };
+        // Raster pixels scale with the display size (not a fixed 24px source downscaled).
+        assert_eq!(width_at(11.0) * 16, width_at(16.0) * 11);
+        assert_eq!(width_at(11.0), 22, "not rasterized at exact 2x device pixels");
     }
 }

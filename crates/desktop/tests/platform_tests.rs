@@ -345,6 +345,52 @@ fn backend_binary_discovery_avoids_own_exe_and_honors_override() {
     assert_ne!(api_port, web_port);
 }
 
+/// The launched server's lifeline: the desktop opts it in and holds stdin open, so the
+/// server ends once the desktop's end closes, however the desktop ended.
+#[cfg(unix)]
+#[test]
+fn launched_server_holds_a_lifeline_the_desktop_keeps_open() {
+    use std::time::{Duration, Instant};
+
+    let dir = tempfile_dir("rushdino-desktop-lifeline-test");
+    fs::create_dir_all(&dir).unwrap();
+    let fake_server = dir.join("rushdino");
+    // Exits 3 without the opt-in; otherwise blocks until stdin reaches EOF.
+    fs::write(
+        &fake_server,
+        "#!/bin/sh\n[ \"$RUSHDINO_PARENT_LIFELINE\" = 1 ] || exit 3\ncat >/dev/null\nexit 0\n",
+    )
+    .unwrap();
+    let mut perms = fs::metadata(&fake_server).unwrap().permissions();
+    perms.set_mode(0o755);
+    fs::set_permissions(&fake_server, perms).unwrap();
+
+    let mut child = BackendProcess::server_command(&fake_server, 1, 2, "00")
+        .spawn()
+        .expect("spawn fake server");
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        child.try_wait().unwrap().is_none(),
+        "server did not hold the lifeline open: {:?}",
+        child.try_wait()
+    );
+
+    drop(child.stdin.take());
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if Instant::now() > deadline {
+            let _ = child.kill();
+            panic!("server kept running after the lifeline closed");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert!(status.success(), "{status}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn conversation_selection_prefers_first_existing_when_desktop_absent() {
     let existing = vec![

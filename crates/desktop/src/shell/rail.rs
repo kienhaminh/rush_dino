@@ -1,27 +1,30 @@
 use gpui::{
     AnyElement, App, Entity, Hsla, InteractiveElement, IntoElement, ParentElement, SharedString,
-    Styled, Window, div, prelude::FluentBuilder as _, px,
+    Styled, Window, canvas, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Icon, Placement, Sizable,
+    Icon, Placement,
     button::{Button, ButtonCustomVariant, ButtonVariants},
     h_flex,
-    progress::ProgressCircle,
+    plot::shape::{Arc, ArcData},
     v_flex,
 };
 use gpui_kit_assets::IconName as KitIcon;
+use std::f32::consts::TAU;
 
 use crate::brand_logos::render_provider_logo;
 use crate::models::{ConversationRun, SubscriptionMetrics};
 use crate::state::{AppState, NavSection, ServerStatus, SettingsSectionKind};
-use crate::theme::{ActiveRushTheme, RADIUS_PILL};
+use crate::theme::{ActiveRushTheme, RADIUS_MD, RADIUS_PILL};
 
 /// Outer rail width matching `web/src/styles/shell.css` (`--rail-width: 48px`).
 pub const RAIL_WIDTH: gpui::Pixels = px(48.0);
-const RAIL_ITEM_RADIUS: gpui::Pixels = px(8.0);
+/// Rail items: 32px squares with `md` corners.
+const RAIL_ITEM_SIZE: gpui::Pixels = px(32.0);
+const RAIL_ITEM_RADIUS: gpui::Pixels = RADIUS_MD;
 
 /// Renders the left `chrome` navigation rail matching `WorkspaceRail.tsx`:
-/// Home (`House`), Spaces (`Boxes`), divider + enabled Space shortcuts, and
+/// Home (`House`), Board (`Columns3`), Spaces (`Boxes`), divider + enabled Space shortcuts, and
 /// bottom-pinned per-provider quota rings + Settings (`SlidersHorizontal`) with status dot.
 pub fn render_rail(app_state: &Entity<AppState>, _window: &mut Window, cx: &App) -> AnyElement {
     let rush = *cx.rush_theme();
@@ -61,15 +64,17 @@ pub fn render_rail(app_state: &Entity<AppState>, _window: &mut Window, cx: &App)
         .iter()
         .filter(|space| space.installed && space.enabled)
         .map(|space| {
-            let icon_hint = space
-                .screens
-                .first()
-                .map(|s| s.icon.as_str())
-                .unwrap_or("");
+            let icon_hint = space.screens.first().map(|s| s.icon.as_str()).unwrap_or("");
             let icon = if icon_hint == "code" || space.id == "build" || space.id == "coding" {
                 KitIcon::CodeXml
             } else if icon_hint == "file" || space.id == "office" {
-                KitIcon::FileText
+                KitIcon::BriefcaseBusiness
+            } else if icon_hint == "search" || space.id == "research" {
+                KitIcon::ZoomIn
+            } else if icon_hint == "palette" || space.id == "design" {
+                KitIcon::Palette
+            } else if space.id == "music" {
+                KitIcon::Music
             } else {
                 KitIcon::Boxes
             };
@@ -96,11 +101,12 @@ pub fn render_rail(app_state: &Entity<AppState>, _window: &mut Window, cx: &App)
         .w(RAIL_WIDTH)
         .h_full()
         .flex_shrink_0()
-        .bg(rush.chrome)
         .items_center()
         .justify_between()
-        .pt_1()
-        .pb_3()
+        // The first button's centre lines up with the page header rows below the window
+        // header row.
+        .pt_2()
+        .pb(px(10.0))
         .child(
             v_flex()
                 .w_full()
@@ -111,6 +117,7 @@ pub fn render_rail(app_state: &Entity<AppState>, _window: &mut Window, cx: &App)
                     "rail-nav-home",
                     NavSection::Chat,
                     KitIcon::House,
+                    crate::assets::HOUSE_FILL,
                     "Home".into(),
                     matches!(active_section, NavSection::Chat | NavSection::Team),
                     chat_dot,
@@ -118,25 +125,62 @@ pub fn render_rail(app_state: &Entity<AppState>, _window: &mut Window, cx: &App)
                 ))
                 .child(rail_nav_item(
                     app_state.clone(),
+                    "rail-nav-brain",
+                    NavSection::Brain,
+                    KitIcon::Brain,
+                    crate::assets::BRAIN_FILL,
+                    "Brain".into(),
+                    active_section == NavSection::Brain,
+                    None,
+                    cx,
+                ))
+                .child(rail_nav_item(
+                    app_state.clone(),
+                    "rail-nav-board",
+                    NavSection::Board,
+                    KitIcon::Columns3,
+                    crate::assets::COLUMNS_3_FILL,
+                    "Board".into(),
+                    active_section == NavSection::Board,
+                    None,
+                    cx,
+                ))
+                .child(rail_nav_item(
+                    app_state.clone(),
+                    "rail-nav-channels",
+                    NavSection::Channels,
+                    KitIcon::MessagesSquare,
+                    crate::assets::MESSAGES_SQUARE_FILL,
+                    "Channels".into(),
+                    active_section == NavSection::Channels,
+                    None,
+                    cx,
+                ))
+                .child(rail_nav_item(
+                    app_state.clone(),
                     "rail-nav-spaces",
                     NavSection::Spaces,
                     KitIcon::Boxes,
+                    crate::assets::BOXES_FILL,
                     "Spaces".into(),
-                    active_section == NavSection::Spaces,
+                    // An open Space page lights its own icon, not Spaces.
+                    active_section == NavSection::Spaces && state.space_pages.active.is_none(),
                     None,
                     cx,
                 ))
                 .when(!enabled_spaces.is_empty(), |this| {
-                    this.child(
-                        div()
-                            .w(px(20.0))
-                            .h(px(1.0))
-                            .my_1()
-                            .bg(rush.hair2),
-                    )
-                    .children(enabled_spaces.into_iter().map(|(space_id, label, icon)| {
-                        rail_space_shortcut(app_state.clone(), space_id, label, icon, cx)
-                    }))
+                    this.child(div().w(px(20.0)).h(px(1.0)).my_1().bg(rush.hair2))
+                        .children(enabled_spaces.into_iter().map(|(space_id, label, icon)| {
+                            let selected = state.space_page_open(&space_id);
+                            rail_space_shortcut(
+                                app_state.clone(),
+                                space_id,
+                                label,
+                                icon,
+                                selected,
+                                cx,
+                            )
+                        }))
                 }),
         )
         .child(
@@ -150,6 +194,7 @@ pub fn render_rail(app_state: &Entity<AppState>, _window: &mut Window, cx: &App)
                     "rail-nav-settings",
                     NavSection::Settings,
                     KitIcon::SlidersHorizontal,
+                    crate::assets::SLIDERS_HORIZONTAL_FILL,
                     settings_tooltip.into(),
                     active_section == NavSection::Settings,
                     settings_dot,
@@ -165,25 +210,17 @@ fn rail_nav_item(
     button_id: &'static str,
     section: NavSection,
     icon: KitIcon,
+    filled_icon: &'static str,
     tooltip: SharedString,
     selected: bool,
     dot: Option<Hsla>,
     cx: &App,
 ) -> AnyElement {
     let rush = *cx.rush_theme();
-    let variant = if selected {
-        ButtonCustomVariant::new(cx)
-            .color(rush.canvas)
-            .foreground(rush.text)
-            .hover(rush.canvas)
-            .active(rush.selection)
-    } else {
-        ButtonCustomVariant::new(cx)
-            .color(gpui::transparent_black())
-            .foreground(rush.icon)
-            .hover(rush.hover)
-            .active(rush.press)
-    };
+    // Chosen page: filled glyph on a filled `selection` face, no ring (DESIGN.md Shell); the face
+    // sits on the wrapper because a custom button variant draws its resting face at 20%
+    // strength. Others: outline `icon` on chrome, `fill` hover, `selection` press.
+    let variant = rail_button_variant(selected, cx);
 
     h_flex()
         .w_full()
@@ -192,13 +229,13 @@ fn rail_nav_item(
         .child(
             div()
                 .relative()
+                .size(RAIL_ITEM_SIZE)
                 .rounded(RAIL_ITEM_RADIUS)
-                .when(selected, |this| this.border_1().border_color(rush.hair2))
+                .when(selected, |this| this.bg(rush.selection))
                 .child(
                     Button::new(button_id)
                         .custom(variant)
-                        .w(px(32.0))
-                        .h(px(32.0))
+                        .size_full()
                         .p_0()
                         .rounded(RAIL_ITEM_RADIUS)
                         .tooltip(tooltip)
@@ -206,14 +243,18 @@ fn rail_nav_item(
                         .on_click(move |_, _, cx| {
                             app_state.update(cx, |s, cx| s.navigate(section, cx));
                         })
-                        .child(Icon::new(icon).size(px(17.0))),
+                        .child(if selected {
+                            Icon::empty().path(filled_icon).size(px(17.0))
+                        } else {
+                            Icon::new(icon).size(px(17.0))
+                        }),
                 )
                 .when_some(dot, |this, dot_color| {
                     this.child(
                         div()
                             .absolute()
-                            .top(px(4.0))
-                            .right(px(4.0))
+                            .top(px(5.0))
+                            .right(px(5.0))
                             .size(px(6.0))
                             .rounded(RADIUS_PILL)
                             .bg(dot_color),
@@ -223,40 +264,58 @@ fn rail_nav_item(
         .into_any_element()
 }
 
+fn rail_button_variant(selected: bool, cx: &App) -> ButtonCustomVariant {
+    let rush = *cx.rush_theme();
+    if selected {
+        ButtonCustomVariant::new(cx)
+            .color(gpui::transparent_black())
+            .foreground(rush.text)
+            .hover(rush.selection)
+            .active(rush.selection)
+    } else {
+        ButtonCustomVariant::new(cx)
+            .color(gpui::transparent_black())
+            .foreground(rush.icon)
+            .hover(rush.fill)
+            .active(rush.selection)
+    }
+}
+
 fn rail_space_shortcut(
     app_state: Entity<AppState>,
     space_id: String,
     label: String,
     icon: KitIcon,
+    selected: bool,
     cx: &App,
 ) -> AnyElement {
     let rush = *cx.rush_theme();
-    let variant = ButtonCustomVariant::new(cx)
-        .color(gpui::transparent_black())
-        .foreground(rush.icon)
-        .hover(rush.hover)
-        .active(rush.press);
+    let variant = rail_button_variant(selected, cx);
     let btn_id = SharedString::from(format!("rail-space-{space_id}"));
-    let tip = SharedString::from(format!("Open {label} Space in Browser"));
+    let tip = SharedString::from(label);
 
     h_flex()
         .w_full()
         .items_center()
         .justify_center()
         .child(
-            Button::new(btn_id)
-                .custom(variant)
-                .w(px(32.0))
-                .h(px(32.0))
-                .p_0()
+            div()
+                .size(RAIL_ITEM_SIZE)
                 .rounded(RAIL_ITEM_RADIUS)
-                .tooltip(tip)
-                .tooltip_placement(Placement::Right)
-                .on_click(move |_, _, cx| {
-                    let route = format!("/spaces/{space_id}");
-                    app_state.update(cx, |s, cx| s.open_web_workspace(route, cx));
-                })
-                .child(Icon::new(icon).size(px(17.0))),
+                .when(selected, |this| this.bg(rush.selection))
+                .child(
+                    Button::new(btn_id)
+                        .custom(variant)
+                        .size_full()
+                        .p_0()
+                        .rounded(RAIL_ITEM_RADIUS)
+                        .tooltip(tip)
+                        .tooltip_placement(Placement::Right)
+                        .on_click(move |_, _, cx| {
+                            app_state.update(cx, |s, cx| s.open_space(&space_id, cx));
+                        })
+                        .child(Icon::new(icon).size(px(17.0))),
+                ),
         )
         .into_any_element()
 }
@@ -311,17 +370,16 @@ fn render_subscription_ring(
             gpui::transparent_black()
         })
         .foreground(inner_fg)
-        .hover(rush.hover)
-        .active(rush.press);
+        .hover(rush.fill)
+        .active(rush.selection);
 
     let state = app_state.clone();
     let btn_id = SharedString::from(format!("rail-quota-{}", sub.profile_id));
-    let ring_id = SharedString::from(format!("rail-ring-{}", sub.profile_id));
 
-    let center_mark = render_provider_logo(&sub.provider, 13.0, cx).unwrap_or_else(|| {
+    let center_mark = render_provider_logo(&sub.provider, 14.0, cx).unwrap_or_else(|| {
         div()
             .text_size(px(9.0))
-            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .font_weight(gpui::FontWeight::MEDIUM)
             .text_color(inner_fg)
             .child(inner_label)
             .into_any_element()
@@ -334,8 +392,8 @@ fn render_subscription_ring(
         .child(
             Button::new(btn_id)
                 .custom(variant)
-                .w(px(34.0))
-                .h(px(34.0))
+                .w(px(32.0))
+                .h(px(32.0))
                 .p_0()
                 .rounded(RADIUS_PILL)
                 .tooltip(tooltip)
@@ -348,16 +406,11 @@ fn render_subscription_ring(
                 .child(
                     div()
                         .relative()
-                        .size(px(26.0))
+                        .size(px(28.0))
                         .flex()
                         .items_center()
                         .justify_center()
-                        .child(
-                            ProgressCircle::new(ring_id)
-                                .value(ring_value)
-                                .color(ring_color)
-                                .with_size(gpui_component::Size::Large),
-                        )
+                        .child(quota_ring(ring_value, ring_color, rush.selection))
                         .child(
                             div()
                                 .absolute()
@@ -370,6 +423,41 @@ fn render_subscription_ring(
                 ),
         )
         .into_any_element()
+}
+
+/// Quota ring stroke; thinner than `ProgressCircle`'s fixed 15% so the brand mark has room.
+const QUOTA_RING_STROKE: f32 = 2.0;
+
+/// Thin quota ring: a full `track` circle with the remaining share (`value`, 0–100) in `color`,
+/// drawn clockwise from 12 o'clock to fill its parent.
+fn quota_ring(value: f32, color: Hsla, track: Hsla) -> impl IntoElement {
+    let value = value.clamp(0.0, 100.0);
+    canvas(
+        |bounds, _, _| bounds,
+        move |_, bounds, window, _| {
+            let outer = f32::from(bounds.size.width.min(bounds.size.height)) / 2.0;
+            let arc = Arc::new()
+                .inner_radius(outer - QUOTA_RING_STROKE)
+                .outer_radius(outer);
+            arc.paint(
+                &ArcData::new(&(), 0, 100.0, 0.0, TAU),
+                track,
+                &bounds,
+                window,
+            );
+            if value > 0.0 {
+                let end = value / 100.0 * TAU;
+                arc.paint(
+                    &ArcData::new(&(), 1, value, 0.0, end),
+                    color,
+                    &bounds,
+                    window,
+                );
+            }
+        },
+    )
+    .absolute()
+    .size_full()
 }
 
 fn capitalize(value: &str) -> String {

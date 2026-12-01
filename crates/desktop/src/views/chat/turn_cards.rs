@@ -1,11 +1,10 @@
 use gpui::{
-    AnyElement, Context, HighlightStyle, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled as _,
-    div, prelude::FluentBuilder as _, px, relative, rems,
+    AnyElement, Context, HighlightStyle, InteractiveElement as _, IntoElement, ParentElement as _,
+    SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled as _, div,
+    prelude::FluentBuilder as _, px, relative, rems,
 };
 use gpui_component::{
     Icon, IconName, Sizable as _,
-    button::{Button, ButtonVariants as _},
     clipboard::Clipboard,
     h_flex,
     highlighter::HighlightTheme,
@@ -17,8 +16,8 @@ use gpui_component::{
 use crate::fonts::{MONO_FONT_FAMILY, mono_font};
 use crate::models::{AgentSummary, ChatMessage, ConversationRun};
 use crate::theme::{
-    BUBBLE_MAX_WIDTH, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RushTheme, TYPE_BODY, TYPE_EYEBROW,
-    TYPE_MICRO, TYPE_SECONDARY,
+    BUBBLE_MAX_WIDTH, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RushTheme, TYPE_BODY, TYPE_MICRO,
+    TYPE_SECONDARY, ghost_button, icon_button,
 };
 use crate::views::chat::avatar::render_bot_avatar;
 use crate::views::chat::helpers::{AgentTurn, renderable_message_markdown};
@@ -45,7 +44,7 @@ pub fn render_direct_operator_message(
             div()
                 .max_w(BUBBLE_MAX_WIDTH)
                 .px_4()
-                .py_2p5()
+                .py_2()
                 .rounded(RADIUS_LG)
                 .bg(rush.user_bubble)
                 .text_color(rush.on_user_bubble)
@@ -95,7 +94,7 @@ fn render_assistant_markdown_bubble(
                             this.child(
                                 div()
                                     .font(mono_font(gpui::FontWeight::NORMAL))
-                                    .text_size(TYPE_EYEBROW)
+                                    .text_size(TYPE_MICRO)
                                     .text_color(rush.text_subtle)
                                     .child(l),
                             )
@@ -126,14 +125,19 @@ pub fn render_agent_turn(
     live: bool,
     show_retry: bool,
     last_user_prompt: Option<String>,
+    developer_mode: bool,
     rush: RushTheme,
     cx: &mut Context<ChatView>,
 ) -> AnyElement {
     let turn_id = turn.id.clone();
+    // Developer mode: the turn's trace (its replies share one), opened on demand.
+    let trace_id = developer_mode
+        .then(|| turn.replies.iter().rev().find_map(|m| m.trace_id.clone()))
+        .flatten();
     let combined_text = turn.combined_text();
     let allow_retry = !live && show_retry && last_user_prompt.is_some() && combined_text.is_empty();
 
-    if combined_text.is_empty() && !allow_retry {
+    if combined_text.is_empty() && !allow_retry && trace_id.is_none() {
         return div().into_any_element();
     }
 
@@ -144,21 +148,26 @@ pub fn render_agent_turn(
         .items_start()
         .gap_1p5()
         .pt_1()
-        .children(turn.replies.iter().enumerate().map(|(ix, msg)| {
+        .children(turn.replies.iter().enumerate().filter_map(|(ix, msg)| {
             let markdown = renderable_message_markdown(msg);
+            // A reply with no text (tool calls only) draws no empty bubble.
+            if markdown.trim().is_empty() {
+                return None;
+            }
             let msg_key = if msg.id.is_empty() {
                 format!("{turn_id}-reply-{ix}")
             } else {
                 msg.id.clone()
             };
-            render_assistant_markdown_bubble(&msg_key, markdown, rush, md_style.clone())
+            Some(render_assistant_markdown_bubble(&msg_key, markdown, rush, md_style.clone()))
         }))
+        .when_some(trace_id, |this, trace_id| {
+            this.child(trace_button(&format!("turn-{turn_id}"), trace_id, cx))
+        })
         .when(allow_retry, |this| {
             let prompt = last_user_prompt.clone().unwrap();
             this.child(
-                Button::new(SharedString::from(format!("retry-turn-{turn_id}")))
-                    .ghost()
-                    .small()
+                ghost_button(SharedString::from(format!("retry-turn-{turn_id}")))
                     .icon(IconName::RotateCw)
                     .label("Retry")
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -212,6 +221,7 @@ pub fn render_agent_message_note(
         .justify_center()
         .gap_1()
         .text_size(TYPE_MICRO)
+        .line_height(px(16.0))
         .text_color(rush.text_subtle)
         .child(prefix.to_owned());
 
@@ -268,6 +278,7 @@ pub fn render_agent_message_note(
                     .pl(px(3.0))
                     .pr(px(6.0))
                     .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(rush.text_muted)
                     .cursor_pointer()
                     .hover(|s| s.bg(rush.fill).text_color(rush.text))
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -291,15 +302,24 @@ pub fn render_agent_message_note(
         .into_any_element()
 }
 
+/// Developer mode: opens the message's trace (web `MessageTraceButton`).
+pub fn trace_button(key: &str, trace_id: String, cx: &mut Context<ChatView>) -> AnyElement {
+    icon_button(SharedString::from(format!("trace-{key}")))
+        .icon(IconName::Search)
+        .xsmall()
+        .tooltip("View message trace")
+        .on_click(cx.listener(move |this, _, window, cx| {
+            crate::views::chat::dev::open_trace(this.app_state().clone(), trace_id.clone(), window, cx);
+        }))
+        .into_any_element()
+}
+
 pub fn render_working_bubble(label: &str, rush: RushTheme) -> AnyElement {
     render_status_bubble(false, label.to_owned(), rush)
 }
 
 pub fn render_active_run_bubble(run: &ConversationRun, rush: RushTheme) -> AnyElement {
-    let is_waiting = matches!(
-        run.state.as_str(),
-        "awaiting_approval" | "awaiting_input"
-    );
+    let is_waiting = matches!(run.state.as_str(), "awaiting_approval" | "awaiting_input");
     let label = match run.state.as_str() {
         "awaiting_approval" => "Waiting for your approval…".to_owned(),
         "awaiting_input" => "Waiting for your response…".to_owned(),
@@ -327,8 +347,8 @@ fn render_status_bubble(is_waiting: bool, label: String, rush: RushTheme) -> Any
     h_flex()
         .items_center()
         .gap_2()
-        .px_3p5()
-        .py_2p5()
+        .px_4()
+        .py_2()
         .rounded(RADIUS_LG)
         .bg(rush.item)
         .child(if is_waiting {
@@ -345,6 +365,7 @@ fn render_status_bubble(is_waiting: bool, label: String, rush: RushTheme) -> Any
         .child(
             div()
                 .text_size(TYPE_SECONDARY)
+                .line_height(px(18.0))
                 .text_color(text_color)
                 .child(label),
         )
@@ -352,17 +373,18 @@ fn render_status_bubble(is_waiting: bool, label: String, rush: RushTheme) -> Any
 }
 
 pub fn render_failed_run_notice(error: Option<&str>, rush: RushTheme) -> AnyElement {
+    // Inline borderless alert (DESIGN.md §4): status colour paired with an icon and label.
     h_flex()
         .max_w(BUBBLE_MAX_WIDTH)
         .items_start()
-        .gap_2p5()
-        .p_3()
-        .rounded(RADIUS_LG)
-        .bg(rush.danger_surface)
+        .gap_2()
+        .py_1()
         .child(
-            Icon::new(IconName::CircleAlert)
-                .small()
-                .text_color(rush.danger),
+            div().h(px(18.0)).flex().items_center().child(
+                Icon::new(IconName::CircleAlert)
+                    .small()
+                    .text_color(rush.danger),
+            ),
         )
         .child(
             v_flex()
@@ -370,6 +392,7 @@ pub fn render_failed_run_notice(error: Option<&str>, rush: RushTheme) -> AnyElem
                 .child(
                     div()
                         .text_size(TYPE_SECONDARY)
+                        .line_height(px(18.0))
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(rush.danger)
                         .child("Run failed"),
@@ -379,6 +402,7 @@ pub fn render_failed_run_notice(error: Option<&str>, rush: RushTheme) -> AnyElem
                         div()
                             .font(mono_font(gpui::FontWeight::NORMAL))
                             .text_size(TYPE_MICRO)
+                            .line_height(px(16.0))
                             .text_color(rush.text_muted)
                             .child(err.to_owned()),
                     )
@@ -390,8 +414,6 @@ pub fn render_failed_run_notice(error: Option<&str>, rush: RushTheme) -> AnyElem
 fn build_markdown_style(rush: &RushTheme) -> TextViewStyle {
     let mut code_block = StyleRefinement::default()
         .bg(rush.sunken)
-        .border_1()
-        .border_color(rush.hair)
         .rounded(RADIUS_MD)
         .font_family(MONO_FONT_FAMILY)
         .text_size(TYPE_MICRO);

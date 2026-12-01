@@ -1,0 +1,81 @@
+//! App asset source: RushDino's own icons (`icons/*-fill.svg`, the rail's chosen-page glyphs)
+//! layered over the Lucide set from `gpui_kit_assets`.
+
+use std::borrow::Cow;
+
+use gpui::{AssetSource, Result, SharedString};
+use gpui_kit_assets::AllAssets;
+
+/// Bundled RushDino icons, served at their `assets/` relative path.
+const RUSH_ICONS: &[(&str, &[u8])] = &[
+    (
+        HOUSE_FILL,
+        include_bytes!("../assets/icons/house-fill.svg"),
+    ),
+    (
+        COLUMNS_3_FILL,
+        include_bytes!("../assets/icons/columns-3-fill.svg"),
+    ),
+    (
+        BOXES_FILL,
+        include_bytes!("../assets/icons/boxes-fill.svg"),
+    ),
+    (BRAIN_FILL, include_bytes!("../assets/icons/brain-fill.svg")),
+    (
+        MESSAGES_SQUARE_FILL,
+        include_bytes!("../assets/icons/messages-square-fill.svg"),
+    ),
+    (
+        SLIDERS_HORIZONTAL_FILL,
+        include_bytes!("../assets/icons/sliders-horizontal-fill.svg"),
+    ),
+];
+
+pub const HOUSE_FILL: &str = "icons/house-fill.svg";
+pub const COLUMNS_3_FILL: &str = "icons/columns-3-fill.svg";
+pub const BOXES_FILL: &str = "icons/boxes-fill.svg";
+pub const SLIDERS_HORIZONTAL_FILL: &str = "icons/sliders-horizontal-fill.svg";
+pub const BRAIN_FILL: &str = "icons/brain-fill.svg";
+pub const MESSAGES_SQUARE_FILL: &str = "icons/messages-square-fill.svg";
+
+pub struct RushAssets;
+
+impl AssetSource for RushAssets {
+    fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        match RUSH_ICONS.iter().find(|(p, _)| *p == path) {
+            Some((_, bytes)) => Ok(Some(Cow::Borrowed(bytes))),
+            None => AllAssets.load(path),
+        }
+    }
+
+    fn list(&self, path: &str) -> Result<Vec<SharedString>> {
+        let mut items = AllAssets.list(path)?;
+        items.extend(
+            RUSH_ICONS
+                .iter()
+                .filter(|(p, _)| p.starts_with(path))
+                .map(|(p, _)| SharedString::from(*p)),
+        );
+        Ok(items)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rush_icons_load_and_lucide_still_resolves() {
+        for path in [
+            HOUSE_FILL,
+            COLUMNS_3_FILL,
+            BOXES_FILL,
+            SLIDERS_HORIZONTAL_FILL,
+            MESSAGES_SQUARE_FILL,
+        ] {
+            let bytes = RushAssets.load(path).unwrap().expect(path);
+            assert!(bytes.starts_with(b"<svg"), "{path} is not an SVG");
+        }
+        assert!(RushAssets.load("icons/house.svg").unwrap().is_some());
+    }
+}

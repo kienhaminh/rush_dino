@@ -1,11 +1,10 @@
 use gpui::{
-    AnyElement, Context, Focusable as _, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    AnyElement, Context, IntoElement, ParentElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Disableable as _, Icon, IconName, Sizable as _,
-    button::{Button, ButtonCustomVariant, ButtonVariants as _},
+    Disableable as _, Icon, IconName,
+    button::{Button, ButtonVariants as _},
     h_flex,
     input::Textarea,
     v_flex,
@@ -13,19 +12,21 @@ use gpui_component::{
 
 use crate::models::ConversationRun;
 use crate::theme::{
-    ActiveRushTheme as _, COLUMN_MAX_WIDTH, RADIUS_CONTROL_SM, RADIUS_MD, RADIUS_PILL,
-    RADIUS_TRACK, TYPE_BODY, TYPE_MICRO,
+    ActiveRushTheme as _, COLUMN_MAX_WIDTH, RADIUS_LG, RADIUS_PILL, RADIUS_SM, TYPE_BODY,
+    TYPE_SECONDARY, destructive_button, ghost_button, icon_button, segmented_control,
 };
-use crate::views::chat::helpers::{
-    THINKING_LEVELS, active_bot_option, build_bot_options, normalize_thinking_level,
-};
+use crate::views::chat::helpers::{THINKING_LEVELS, normalize_thinking_level};
 use crate::views::chat::view::ChatView;
 
-/// Sleek centered full-pill composer matching `web/src/features/chat/Composer.tsx`:
-/// `+` action button left, borderless `Textarea` middle, and circular solid Send/Stop button right.
+/// Composer icon buttons: DESIGN default control height.
+const COMPOSER_BUTTON: f32 = 28.0;
+
+/// Centred composer matching `web/src/features/chat/Composer.tsx` and DESIGN.md: `surface` +
+/// `hairStrong` ring, `lg` corners, single row that grows when multiline. `+` options button
+/// left, borderless `Textarea` middle, Stop and the pill Send button right.
 pub fn render_composer(
     view: &ChatView,
-    window: &mut Window,
+    _window: &mut Window,
     cx: &mut Context<ChatView>,
 ) -> AnyElement {
     let rush = *cx.rush_theme();
@@ -37,30 +38,11 @@ pub fn render_composer(
         .and_then(|s| s.active_run.as_ref())
         .is_some_and(ConversationRun::is_active);
     let has_messages = !app_state.messages.is_empty();
-    let current_thinking = normalize_thinking_level(&app_state.thinking_level);
-    let bot_options = build_bot_options(&app_state.agents);
-    let active_bot = active_bot_option(&bot_options, app_state.active_bot_id.as_deref());
-    let _bot_name = active_bot.name.as_str();
+    let current_thinking: &'static str = normalize_thinking_level(&app_state.thinking_level);
 
     let text_non_empty = !view.composer_input().read(cx).value().trim().is_empty();
     let can_send = server_ready && text_non_empty;
-    let is_focused = view
-        .composer_input()
-        .read(cx)
-        .focus_handle(cx)
-        .is_focused(window);
-
-    let plus_variant = ButtonCustomVariant::new(cx)
-        .color(gpui::transparent_black())
-        .foreground(rush.text_muted)
-        .hover(rush.fill)
-        .active(rush.selection);
-
-    let abort_variant = ButtonCustomVariant::new(cx)
-        .color(rush.danger_surface)
-        .foreground(rush.danger)
-        .hover(rush.danger_surface.blend(rush.danger.alpha(0.18)))
-        .active(rush.danger_surface.blend(rush.danger.alpha(0.28)));
+    let view_entity = cx.entity();
 
     v_flex()
         .w_full()
@@ -83,7 +65,7 @@ pub fn render_composer(
                             .gap_2()
                             .px_3()
                             .py_2()
-                            .rounded(RADIUS_MD)
+                            .rounded(RADIUS_LG)
                             .bg(rush.item)
                             .child(
                                 h_flex()
@@ -91,70 +73,36 @@ pub fn render_composer(
                                     .gap_2()
                                     .child(
                                         div()
-                                            .text_size(TYPE_MICRO)
+                                            .text_size(TYPE_SECONDARY)
                                             .text_color(rush.text_subtle)
                                             .child("Thinking"),
                                     )
-                                    .child(
-                                        h_flex()
-                                            .items_center()
-                                            .gap_0p5()
-                                            .p(px(2.0))
-                                            .rounded(RADIUS_TRACK)
-                                            .bg(rush.fill)
-                                            .children(THINKING_LEVELS.iter().map(
-                                                |(value, label)| {
-                                                    let selected = *value == current_thinking;
-                                                    let target = (*value).to_owned();
-                                                    div()
-                                                        .id(SharedString::from(format!(
-                                                            "thinking-level-{value}"
-                                                        )))
-                                                        .px_2()
-                                                        .py(px(2.0))
-                                                        .rounded(RADIUS_CONTROL_SM)
-                                                        .cursor_pointer()
-                                                        .bg(if selected {
-                                                            rush.surface
-                                                        } else {
-                                                            gpui::transparent_black()
-                                                        })
-                                                        .text_size(TYPE_MICRO)
-                                                        .text_color(if selected {
-                                                            rush.text
-                                                        } else {
-                                                            rush.text_muted
-                                                        })
-                                                        .on_click(cx.listener(
-                                                            move |this, _, _, cx| {
-                                                                this.set_thinking_level(
-                                                                    target.clone(),
-                                                                    cx,
-                                                                );
-                                                            },
-                                                        ))
-                                                        .child(*label)
-                                                },
-                                            )),
-                                    ),
+                                    .child(segmented_control(
+                                        "thinking-level",
+                                        &THINKING_LEVELS,
+                                        current_thinking,
+                                        &rush,
+                                        move |level: &'static str, _window, cx| {
+                                            view_entity.update(cx, |this, cx| {
+                                                this.set_thinking_level(level.to_owned(), cx);
+                                            });
+                                        },
+                                    )),
                             )
                             .child(
                                 h_flex()
                                     .items_center()
-                                    .gap_1p5()
+                                    .gap_1()
                                     .child(
-                                        Button::new("chat-menu-new-chat")
-                                            .custom(plus_variant)
-                                            .small()
+                                        ghost_button("chat-menu-new-chat")
+                                            .icon(IconName::Plus)
                                             .label("New chat")
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.create_new_chat(cx);
                                             })),
                                     )
                                     .child(
-                                        Button::new("chat-compact")
-                                            .custom(plus_variant)
-                                            .small()
+                                        ghost_button("chat-compact")
                                             .icon(IconName::Minimize)
                                             .label("Compact")
                                             .loading(view.compacting())
@@ -174,28 +122,23 @@ pub fn render_composer(
                 .child(
                     h_flex()
                         .w_full()
-                        .min_h(px(46.0))
+                        .min_h(px(44.0))
                         .items_end()
                         .gap_2()
-                        .px_2p5()
-                        .py_1p5()
-                        .rounded(px(23.0))
+                        .px_2()
+                        .py_1()
+                        .rounded(RADIUS_LG)
                         .bg(rush.surface)
                         .border_1()
-                        .border_color(if is_focused {
-                            rush.hair3
-                        } else {
-                            rush.hair2
-                        })
+                        .border_color(rush.hair2)
                         .child(
-                            div().pb(px(1.0)).child(
-                                Button::new("chat-composer-menu")
-                                    .custom(plus_variant)
-                                    .w(px(30.0))
-                                    .h(px(30.0))
+                            div().pb_1().child(
+                                icon_button("chat-composer-menu")
+                                    .w(px(COMPOSER_BUTTON))
+                                    .h(px(COMPOSER_BUTTON))
                                     .p_0()
-                                    .rounded(RADIUS_PILL)
-                                    .tooltip("Options")
+                                    .rounded(RADIUS_SM)
+                                    .tooltip("Show chat options")
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.toggle_composer_menu(cx);
                                     }))
@@ -206,7 +149,6 @@ pub fn render_composer(
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .pb(px(2.0))
                                 .text_size(TYPE_BODY)
                                 .text_color(rush.text)
                                 .child(
@@ -217,27 +159,26 @@ pub fn render_composer(
                         )
                         .when(is_active_run, |this| {
                             this.child(
-                                div().pb(px(1.0)).child(
-                                    Button::new("chat-abort")
-                                        .custom(abort_variant)
-                                        .w(px(30.0))
-                                        .h(px(30.0))
+                                div().pb_1().child(
+                                    destructive_button("chat-abort")
+                                        .w(px(COMPOSER_BUTTON))
+                                        .h(px(COMPOSER_BUTTON))
                                         .p_0()
                                         .rounded(RADIUS_PILL)
-                                        .tooltip("Stop")
+                                        .tooltip("Stop run")
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.abort_active_run(cx);
                                         }))
-                                        .child(Icon::new(IconName::Square).size(px(13.0))),
+                                        .child(Icon::new(IconName::Square).size(px(14.0))),
                                 ),
                             )
                         })
                         .child(
-                            div().pb(px(1.0)).child(
+                            div().pb_1().child(
                                 Button::new("chat-send")
                                     .primary()
-                                    .w(px(30.0))
-                                    .h(px(30.0))
+                                    .w(px(COMPOSER_BUTTON))
+                                    .h(px(COMPOSER_BUTTON))
                                     .p_0()
                                     .rounded(RADIUS_PILL)
                                     .tooltip(if is_active_run { "Steer" } else { "Send" })

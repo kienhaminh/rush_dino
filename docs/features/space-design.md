@@ -5,7 +5,7 @@ description: "A Space where bots draw frames as SVG or HTML files in a folder, s
 
 `design` is an installable [Space](spaces.md) (`builtin:design`). The operator registers a folder as a **design file**; bots draw **frames** in it as SVG or HTML files; the Design screen shows the file like a design tool: pages and layers on the left, the frames on a canvas in the middle, an inspector and the chat with Main on the right.
 
-<Info>**Status:** Built (`spaces/design/` package, `/api/spaces/design/*`, `/spaces/design` screen). Not built: drawing or editing on the canvas, the Prototype tab, Assets, Share and Present, comments and live collaborator cursors; the screen shows these controls inert.</Info>
+<Info>**Status:** Built (`spaces/design/` package, `/api/spaces/design/*`, `/spaces/design` screen, the desktop Design page). Not built: drawing or editing on the canvas, the Prototype tab, Assets, Share and Present, comments and live collaborator cursors; the screen shows these controls inert.</Info>
 
 ## Rules
 
@@ -15,6 +15,7 @@ description: "A Space where bots draw frames as SVG or HTML files in a folder, s
 - **Pages are subfolders.** Every direct subfolder that holds at least one frame is a page, in name order. Frames directly in the design file's folder form a first page named `Frames`. Hidden entries (a name starting with `.`) and symbolic links are ignored.
 - **A frame is one `.svg` or `.html` file** in a page folder, listed in name order; its name is the file name without the extension. Its size comes from the SVG root's `width` and `height` (or its `viewBox`), or from an HTML frame's `<meta name="frame-size" content="<W>x<H>">`; without either it is 1440 × 900.
 - **Frames never run code in the app.** The screen draws an SVG frame as an image and an HTML frame in a sandboxed frame without scripts, so a frame must be self-contained: inline styles, inline SVG and `data:` images. A file over 2 MB is listed but not drawn, and only the listed file itself is read: a frame or page swapped for a symbolic link is refused.
+- **The desktop app draws frames as pictures.** The desktop Design page reads a frame's text from the frame route, then a hidden WebKit view draws it and is dropped: no base URL, JavaScript off, a throwaway data store, no script message handlers, every load other than `data:` and `about:` blocked, and every navigation after the frame's own text cancelled; an SVG frame is drawn as a `data:` image, as on the web. Frames draw in the light appearance whatever the theme, at twice their size for Retina screens (less for a frame that would pass about 16 million pixels); a frame that cannot be drawn, or takes over 15 s, shows why in its place. The page shows the picture, so nothing of the frame runs in the window; if the blocking rules cannot be set up, no frame is drawn. Elsewhere than macOS frames are not drawn. Frames are drawn one at a time and again only when their file changes.
 - **The screen only reads.** Layers come from parsing the frame's markup, without running it: its elements, named by `data-name`, then `id`, then `aria-label`, then a text element's own text, then the tag. The inspector shows the selected frame's place on the canvas and its size, and for a selected SVG layer the position, size, opacity, corner radius, fill and stroke its attributes declare. Every change to a frame goes through the chat, so bots are the one write path.
 - **The `DESIGN.md` convention.** A `DESIGN.md` in the folder holds the file's design rules and tokens; the `design-workflow` skill has Main read it before drawing.
 
@@ -47,3 +48,4 @@ Why: the same fence as Build keeps a design request from writing outside the des
 | `crates/server/src/agent_tools/` | The in-process `design_space` tool adapter (`space:design:ops`) |
 | `crates/server/src/routes/design_space.rs` | `/api/spaces/design/*` HTTP handlers and fenced chat |
 | `web/src/features/design/` | The `/spaces/design` screen: file list, pages, layers, canvas, inspector, chat panel |
+| `crates/desktop/src/views/spaces/design/`, `crates/desktop/src/models/space_design.rs`, `crates/desktop/src/frame_render.rs` | The desktop Design page, its frame model (a bounded markup reader), and the sandboxed frame drawing; `examples/frame_sandbox_check.rs` checks the sandbox |

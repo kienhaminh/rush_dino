@@ -1,8 +1,8 @@
-use gpui::{AppContext as _, Bounds, WindowBounds, WindowOptions, px, size};
+use gpui::{AppContext as _, Bounds, Styled as _, WindowBounds, WindowOptions, px, size};
 use gpui_component::{Root, TitleBar};
-use gpui_kit_assets::AllAssets;
+use rushdino_desktop::assets::RushAssets;
 
-use rushdino_desktop::{dev_state, fonts, shell::RootShell, state::AppState, theme};
+use rushdino_desktop::{app_menu, dev_state, fonts, shell::RootShell, state::AppState, theme};
 
 struct StderrLogger;
 
@@ -43,13 +43,14 @@ fn init_logger() {
 fn main() {
     init_logger();
     gpui_platform::application()
-        .with_assets(AllAssets)
+        .with_assets(RushAssets)
         .run(move |cx| {
             if let Err(err) = fonts::register_fonts(cx) {
                 eprintln!("warning: failed to register RushDino fonts: {err}");
             }
             gpui_component::init(cx);
             theme::init_theme(cx);
+            app_menu::init(cx);
 
             let saved_dev = dev_state::load();
             if let Some(ref dev) = saved_dev {
@@ -70,12 +71,20 @@ fn main() {
                 .unwrap_or_else(|| Bounds::centered(None, size(px(1240.0), px(820.0)), cx));
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_min_size: Some(size(px(960.0), px(600.0))),
+                titlebar: Some(gpui::TitlebarOptions {
+                    traffic_light_position: Some(rushdino_desktop::shell::TRAFFIC_LIGHTS_ORIGIN),
+                    ..TitleBar::title_bar_options()
+                }),
                 ..TitleBar::window_options()
             };
 
             cx.open_window(options, move |window, cx| {
+                rushdino_desktop::vibrancy::enable(window, cx);
                 let shell = cx.new(|cx| RootShell::new(app_state.clone(), window, cx));
-                cx.new(|cx| Root::new(shell, window, cx))
+                // `Root` paints the theme background; the shell paints every pixel itself, so
+                // the window frame can show the vibrancy behind it.
+                cx.new(|cx| Root::new(shell, window, cx).bg(gpui::transparent_black()))
             })
             .expect("failed to open RushDino desktop window");
         });

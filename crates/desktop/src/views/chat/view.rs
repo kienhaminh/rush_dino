@@ -11,9 +11,9 @@ use gpui_component::{
 };
 use serde_json::Value;
 
-use crate::models::{AgentSummary, ChatMessage, InputRequest};
+use crate::models::{ChatMessage, InputRequest};
 use crate::state::AppState;
-use crate::theme::ActiveRushTheme as _;
+use crate::views::chat::model_picker::ModelPicker;
 use crate::views::chat::composer::render_composer;
 use crate::views::chat::helpers::{
     INITIAL_VISIBLE_TURNS, OLDER_TURNS_PAGE_SIZE, normalize_thinking_level,
@@ -25,7 +25,6 @@ use crate::views::chat::transcript::render_transcript_area;
 use crate::views::team::helpers::{BotFormValues, build_persist_request, validate_bot_form};
 
 pub(crate) struct BotEditorState {
-    pub editing_id: Option<String>,
     pub name_input: Entity<InputState>,
     pub display_name_input: Entity<InputState>,
     pub description_input: Entity<InputState>,
@@ -37,6 +36,9 @@ pub(crate) struct BotEditorState {
     pub saving: bool,
 }
 
+/// Inspector Work rows per page (web `BotPanelWork`).
+pub(crate) const WORK_PAGE_SIZE: usize = 5;
+
 pub struct ChatView {
     app_state: Entity<AppState>,
     search_input: Entity<InputState>,
@@ -44,10 +46,17 @@ pub struct ChatView {
     transcript_scroll: ScrollHandle,
 
     search_open: bool,
+    /// Inspector Setup model picker (popover body).
+    model_picker: Entity<ModelPicker>,
+    /// Dino's Developer section (Context, Activity Monitor), shown with Developer mode on.
+    dev_panel: Entity<crate::views::chat::dev::DevPanel>,
     inspector_open: bool,
+    /// Work rows shown in the inspector; grows by [`WORK_PAGE_SIZE`] with "Show more".
+    work_visible: usize,
+    /// Inspector "Suggested" shortcuts folded away with Hide.
+    suggested_hidden: bool,
     composer_menu_open: bool,
     bot_editor: Option<BotEditorState>,
-    deleting_bot: bool,
 
     visible_turn_limit: usize,
     older_cursor: Option<String>,
@@ -83,6 +92,9 @@ impl ChatView {
             this.on_app_state_changed(&state, cx);
         });
 
+        let model_picker = cx.new(|cx| ModelPicker::new(app_state.clone(), window, cx));
+        let dev_panel = cx.new(|cx| crate::views::chat::dev::DevPanel::new(app_state.clone(), cx));
+        let picker_sub = cx.observe(&model_picker, |_, _, cx| cx.notify());
         let search_sub = cx.subscribe(&search_input, |_, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 cx.notify();
@@ -106,10 +118,13 @@ impl ChatView {
             composer_input,
             transcript_scroll: ScrollHandle::default(),
             search_open: false,
+            model_picker,
+            dev_panel,
             inspector_open: true,
+            work_visible: WORK_PAGE_SIZE,
+            suggested_hidden: false,
             composer_menu_open: false,
             bot_editor: None,
-            deleting_bot: false,
             visible_turn_limit: INITIAL_VISIBLE_TURNS,
             older_cursor: None,
             older_messages: Vec::new(),
@@ -122,7 +137,7 @@ impl ChatView {
             last_message_count,
             last_conversation_id,
             request_drafts: HashMap::new(),
-            _subscriptions: vec![state_sub, search_sub, composer_sub],
+            _subscriptions: vec![state_sub, search_sub, composer_sub, picker_sub],
         }
     }
 
@@ -150,16 +165,38 @@ impl ChatView {
         self.inspector_open
     }
 
+    pub(crate) fn model_picker(&self) -> &Entity<ModelPicker> {
+        &self.model_picker
+    }
+
+    pub(crate) fn dev_panel(&self) -> &Entity<crate::views::chat::dev::DevPanel> {
+        &self.dev_panel
+    }
+
+    pub(crate) fn work_visible(&self) -> usize {
+        self.work_visible
+    }
+
+    pub(crate) fn show_more_work(&mut self, cx: &mut Context<Self>) {
+        self.work_visible += WORK_PAGE_SIZE;
+        cx.notify();
+    }
+
+    pub(crate) fn suggested_hidden(&self) -> bool {
+        self.suggested_hidden
+    }
+
+    pub(crate) fn toggle_suggested(&mut self, cx: &mut Context<Self>) {
+        self.suggested_hidden = !self.suggested_hidden;
+        cx.notify();
+    }
+
     pub(crate) fn composer_menu_open(&self) -> bool {
         self.composer_menu_open
     }
 
     pub(crate) fn bot_editor(&self) -> Option<&BotEditorState> {
         self.bot_editor.as_ref()
-    }
-
-    pub(crate) fn deleting_bot(&self) -> bool {
-        self.deleting_bot
     }
 
     pub(crate) fn visible_turn_limit(&self) -> usize {
@@ -211,6 +248,8 @@ impl ChatView {
 
     pub(crate) fn toggle_inspector(&mut self, cx: &mut Context<Self>) {
         self.inspector_open = !self.inspector_open;
+        let open = self.inspector_open;
+        self.dev_panel.update(cx, |p, cx| p.set_inspector_open(open, cx));
         cx.notify();
     }
 
@@ -220,6 +259,7 @@ impl ChatView {
     }
 
     pub(crate) fn select_bot(&mut self, bot_id: String, cx: &mut Context<Self>) {
+        self.work_visible = WORK_PAGE_SIZE;
         self.app_state
             .update(cx, |state, cx| state.select_bot(Some(bot_id), cx));
         cx.notify();
@@ -246,7 +286,6 @@ impl ChatView {
         });
         name_input.update(cx, |i, cx| i.focus(window, cx));
         self.bot_editor = Some(BotEditorState {
-            editing_id: None,
             name_input,
             display_name_input,
             description_input,
@@ -254,52 +293,6 @@ impl ChatView {
             system_prompt_input,
             space_id: String::new(),
             is_space_lead: false,
-            error: None,
-            saving: false,
-        });
-        cx.notify();
-    }
-
-    pub(crate) fn open_edit_bot_editor(
-        &mut self,
-        agent: &AgentSummary,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let name_input = cx.new(|cx| {
-            let mut input = InputState::new(window, cx);
-            input.set_value(agent.id.clone(), window, cx);
-            input
-        });
-        let display_name_input = cx.new(|cx| {
-            let mut input = InputState::new(window, cx);
-            input.set_value(agent.name.clone(), window, cx);
-            input
-        });
-        let description_input = cx.new(|cx| {
-            let mut input = InputState::new(window, cx);
-            input.set_value(agent.description.clone(), window, cx);
-            input
-        });
-        let model_input = cx.new(|cx| {
-            let mut input = InputState::new(window, cx);
-            input.set_value(agent.model.clone().unwrap_or_default(), window, cx);
-            input
-        });
-        let system_prompt_input = cx.new(|cx| {
-            let mut input = TextareaState::new(window, cx).auto_grow(3, 8);
-            input.set_value(agent.system_prompt.clone(), window, cx);
-            input
-        });
-        self.bot_editor = Some(BotEditorState {
-            editing_id: Some(agent.id.clone()),
-            name_input,
-            display_name_input,
-            description_input,
-            model_input,
-            system_prompt_input,
-            space_id: agent.space_id.clone().unwrap_or_default(),
-            is_space_lead: agent.space_lead,
             error: None,
             saving: false,
         });
@@ -329,7 +322,7 @@ impl ChatView {
             return;
         }
         let values = BotFormValues {
-            editing_id: editor.editing_id.clone(),
+            editing_id: None,
             name: editor.name_input.read(cx).value().to_string(),
             display_name: editor.display_name_input.read(cx).value().to_string(),
             description: editor.description_input.read(cx).value().to_string(),
@@ -350,11 +343,7 @@ impl ChatView {
         let Some(api) = state.api.clone() else {
             return;
         };
-        let existing = values
-            .editing_id
-            .as_deref()
-            .and_then(|id| state.agents.iter().find(|a| a.id == id));
-        let payload = build_persist_request(&values, existing);
+        let payload = build_persist_request(&values, None);
         if let Some(ed) = &mut self.bot_editor {
             ed.saving = true;
             ed.error = None;
@@ -385,40 +374,6 @@ impl ChatView {
                     });
                     if let Some(id) = saved_id {
                         state.active_bot_id = Some(id);
-                        state.refresh_agents(cx);
-                    }
-                },
-            );
-        });
-    }
-
-    pub(crate) fn delete_bot(&mut self, agent_id: String, cx: &mut Context<Self>) {
-        if self.deleting_bot || agent_id == "main" {
-            return;
-        }
-        let Some(api) = self.app_state.read(cx).api.clone() else {
-            return;
-        };
-        self.deleting_bot = true;
-        cx.notify();
-
-        let view = cx.weak_entity();
-        self.app_state.update(cx, |state, cx| {
-            state.spawn_tokio(
-                cx,
-                async move { api.delete_agent(&agent_id).await },
-                move |state, result, cx| {
-                    let mut deleted = false;
-                    let _ = view.update(cx, |this, view_cx| {
-                        this.deleting_bot = false;
-                        match result {
-                            Ok(_) => deleted = true,
-                            Err(err) => state.last_error = Some(err.message),
-                        }
-                        view_cx.notify();
-                    });
-                    if deleted {
-                        state.active_bot_id = Some("main".to_owned());
                         state.refresh_agents(cx);
                     }
                 },
@@ -547,17 +502,6 @@ impl ChatView {
     pub(crate) fn abort_active_run(&mut self, cx: &mut Context<Self>) {
         self.app_state
             .update(cx, |state, cx| state.abort_active_run(cx));
-    }
-
-    pub(crate) fn cycle_thinking_level(&mut self, cx: &mut Context<Self>) {
-        let current = normalize_thinking_level(&self.app_state.read(cx).thinking_level);
-        let next = match current {
-            "off" => "low",
-            "low" => "medium",
-            "medium" => "high",
-            _ => "off",
-        };
-        self.set_thinking_level(next.to_owned(), cx);
     }
 
     pub(crate) fn set_thinking_level(&mut self, level: String, cx: &mut Context<Self>) {
@@ -778,21 +722,19 @@ impl Render for ChatView {
             });
         }
 
-        let rush = *cx.rush_theme();
         let sidebar = render_sidebar(self, window, cx);
         let transcript = render_transcript_area(self, window, cx);
         let composer = render_composer(self, window, cx);
         let inspector = render_inspector(self, window, cx);
         let editor_overlay = render_bot_editor_overlay(self, window, cx);
+        let rush = *crate::theme::RushTheme::global(cx);
 
         div()
             .size_full()
             .relative()
-            .bg(rush.canvas)
             .child(
                 h_flex()
                     .size_full()
-                    .bg(rush.canvas)
                     .child(sidebar)
                     .child(
                         v_flex()

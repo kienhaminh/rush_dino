@@ -1,16 +1,15 @@
-use gpui::{AnyElement, App, Entity, IntoElement, ParentElement, Styled, div, prelude::FluentBuilder as _};
-use gpui_component::{
-    Icon, IconName, Sizable,
-    button::{Button, ButtonCustomVariant, ButtonVariants},
-    h_flex,
-    spinner::Spinner,
+use gpui::{
+    AnyElement, App, Entity, IntoElement, ParentElement, Styled, div, prelude::FluentBuilder as _,
+    px,
 };
+use gpui_component::{Icon, IconName, Sizable, h_flex, spinner::Spinner};
 
 use crate::state::{AppState, ServerStatus};
-use crate::theme::{ActiveRushTheme, RADIUS_MD, TYPE_MICRO, TYPE_SECONDARY};
+use crate::theme::{ActiveRushTheme, TYPE_MICRO, TYPE_SECONDARY, icon_button, secondary_button};
 
-/// Renders an inline server/feed status banner at the top of the work canvas when action or
-/// patience is needed, or `None` when connected and healthy.
+/// Renders an inline, borderless status line at the top of the work canvas when action or
+/// patience is needed, or `None` when connected and healthy. The status colour always pairs
+/// with an icon and a label; a `hair` divider separates it from the view below.
 pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<AnyElement> {
     let rush = *cx.rush_theme();
     let state = app_state.read(cx);
@@ -36,47 +35,37 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
         }
     };
 
-    let (bg, fg, border_color, label, detail, retry_label, is_api_error) = match kind {
+    let (fg, label, detail, retry_label, is_api_error) = match kind {
         BannerKind::Starting => (
-            rush.item,
             rush.text_muted,
-            rush.hair,
             "Starting RushDino server…",
             None,
             None,
             false,
         ),
         BannerKind::Error(err) => (
-            rush.danger_surface,
             rush.danger,
-            rush.danger.alpha(0.25),
             "Server connection failed",
             Some(err.to_owned()),
             Some("Retry"),
             false,
         ),
         BannerKind::Stopped => (
-            rush.attention_surface,
             rush.attention,
-            rush.attention.alpha(0.25),
             "Server stopped",
             None,
             Some("Reconnect"),
             false,
         ),
         BannerKind::FeedReconnecting(err) => (
-            rush.attention_surface,
             rush.attention,
-            rush.attention.alpha(0.25),
             "Conversation feed disconnected",
             Some(err.to_owned()),
             Some("Retry"),
             false,
         ),
         BannerKind::ApiError(err) => (
-            rush.attention_surface,
             rush.attention,
-            rush.attention.alpha(0.25),
             "Request error",
             Some(err.to_owned()),
             Some("Refresh"),
@@ -92,12 +81,12 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
         .items_center()
         .justify_between()
         .gap_3()
-        .px_3()
-        .py_2()
-        .rounded(RADIUS_MD)
-        .bg(bg)
-        .border_1()
-        .border_color(border_color)
+        .min_h(px(40.0))
+        .px_4()
+        .py_1p5()
+        .bg(rush.canvas)
+        .border_b_1()
+        .border_color(rush.hair)
         .text_color(fg)
         .child(
             h_flex()
@@ -123,21 +112,13 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
         );
 
     if let Some(action_label) = retry_label {
-        let retry_style = ButtonCustomVariant::new(cx)
-            .color(rush.surface)
-            .foreground(rush.text)
-            .hover(rush.fill)
-            .active(rush.selection);
         let state_for_dismiss = app_state.clone();
         row = row.child(
             h_flex()
                 .items_center()
                 .gap_1p5()
                 .child(
-                    Button::new("status-banner-retry")
-                        .custom(retry_style)
-                        .small()
-                        .icon(IconName::RefreshCw)
+                    secondary_button("status-banner-retry")
                         .label(action_label)
                         .on_click(move |_, _, cx| {
                             state_for_retry.update(cx, |s, cx| {
@@ -151,16 +132,10 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
                         }),
                 )
                 .when(is_api_error, |this| {
-                    let dismiss_style = ButtonCustomVariant::new(cx)
-                        .color(rush.surface)
-                        .foreground(rush.text_muted)
-                        .hover(rush.fill)
-                        .active(rush.selection);
                     this.child(
-                        Button::new("status-banner-dismiss")
-                            .custom(dismiss_style)
-                            .small()
+                        icon_button("status-banner-dismiss")
                             .icon(IconName::Close)
+                            .tooltip("Dismiss")
                             .on_click(move |_, _, cx| {
                                 state_for_dismiss.update(cx, |s, cx| s.clear_last_error(cx));
                             }),
@@ -169,7 +144,7 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
         );
     }
 
-    Some(div().w_full().px_3().pt_3().child(row).into_any_element())
+    Some(row.into_any_element())
 }
 
 trait DetailExt: Sized {

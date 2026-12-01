@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::future::Future;
 use std::sync::{Arc, Mutex};
 
@@ -8,9 +9,9 @@ use serde_json::Value;
 use crate::client::{ApiClient, BackendProcess, ConversationFeed, FeedSnapshot};
 use crate::dev_state;
 use crate::models::{
-    AgentSummary, BundledSpaceSpec, ChatMessage, ChatSteering, ConversationSelection,
-    ConversationState, ConversationSummary, HealthResponse, SpaceView, SubscriptionMetrics,
-    SystemCapabilitiesResponse, TeamMessage,
+    AgentSetupPatch, AgentSummary, AttentionItem, AvailableModel, BotTask, BotTelegramStatus, BundledSpaceSpec, ChatMessage, ChatSteering, ConversationSelection,
+    ConversationState, ConversationSummary, HealthResponse, ProviderProfileSummary, SpaceView, SubscriptionMetrics,
+    SystemCapabilitiesResponse, TeamMessage, board_open_task,
 };
 use crate::theme::{ActiveRushTheme, AppearancePreference, apply_appearance};
 
@@ -20,6 +21,8 @@ pub enum SettingsSectionKind {
     #[default]
     General,
     Providers,
+    Security,
+    Metrics,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -28,17 +31,31 @@ pub enum NavSection {
     #[default]
     Chat,
     Team,
+    Brain,
+    Board,
+    Channels,
     Spaces,
     Settings,
 }
 
 impl NavSection {
-    pub const ALL: [Self; 4] = [Self::Chat, Self::Team, Self::Spaces, Self::Settings];
+    pub const ALL: [Self; 7] = [
+        Self::Chat,
+        Self::Team,
+        Self::Brain,
+        Self::Board,
+        Self::Channels,
+        Self::Spaces,
+        Self::Settings,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Chat => "Home",
             Self::Team => "Team",
+            Self::Brain => "Brain",
+            Self::Board => "Board",
+            Self::Channels => "Channels",
             Self::Spaces => "Spaces",
             Self::Settings => "Settings",
         }
@@ -68,6 +85,8 @@ pub struct AppState {
     pub active_section: NavSection,
     pub active_settings_section: SettingsSectionKind,
     pub appearance: AppearancePreference,
+    /// Developer mode: shows debugging and tuning tools; off by default, kept like the theme.
+    pub developer_mode: bool,
     pub server_status: ServerStatus,
     pub health: Option<HealthResponse>,
     pub api: Option<Arc<ApiClient>>,
@@ -91,7 +110,33 @@ pub struct AppState {
     pub feed_connected: bool,
     pub feed_error: Option<String>,
     pub last_error: Option<String>,
+    /// Board tasks and attention items behind the inspector's Work list.
+    pub bot_tasks: Vec<BotTask>,
+    pub attention_items: Vec<AttentionItem>,
+    /// Whether the first Work load finished (success or error).
+    pub work_loaded: bool,
+    pub work_error: Option<String>,
+    /// Task whose Board drawer is open; the drawer reads it from `bot_tasks` each render.
+    pub board_task_id: Option<String>,
+    /// The Brain page's data (`views::brain` loads it).
+    pub brain: crate::models::brain::BrainData,
+    /// The open Space page and each desktop Space page's data (`views::spaces` loads it).
+    pub space_pages: crate::models::space_pages::SpacePages,
+    /// Telegram status per bot id, for the inspector's Communication row.
+    pub telegram_status: HashMap<String, BotTelegramStatus>,
+    /// Provider profiles and their model catalogs for the inspector's Setup selects.
+    pub provider_profiles: Vec<ProviderProfileSummary>,
+    pub provider_models: HashMap<String, Vec<AvailableModel>>,
+    /// Bot whose Setup change is in flight (its selects are locked meanwhile).
+    pub setup_saving: Option<String>,
+    inspector_refresh_started: bool,
+    board_refresh_started: bool,
 }
+
+/// How often the inspector's Work and Telegram data refresh while the server is ready.
+const INSPECTOR_REFRESH: std::time::Duration = std::time::Duration::from_secs(10);
+/// How often board tasks refresh while the Board is open (web `refetchInterval`).
+const BOARD_REFRESH: std::time::Duration = std::time::Duration::from_secs(5);
 
 impl Drop for AppState {
     fn drop(&mut self) {
@@ -106,6 +151,7 @@ impl AppState {
             state.active_section = saved.active_section;
             state.active_settings_section = saved.active_settings_section;
             state.appearance = saved.appearance;
+            state.developer_mode = saved.developer_mode;
             if let Some(bot_id) = saved.active_bot_id.filter(|id| !id.trim().is_empty()) {
                 state.active_bot_id = Some(bot_id);
             }
@@ -124,6 +170,7 @@ impl AppState {
         let active_section = self.active_section;
         let active_settings_section = self.active_settings_section;
         let appearance = self.appearance;
+        let developer_mode = self.developer_mode;
         let active_bot_id = self.active_bot_id.clone();
         let active_conversation_id = Some(self.active_conversation_id.clone());
 
@@ -131,6 +178,7 @@ impl AppState {
             saved.active_section = active_section;
             saved.active_settings_section = active_settings_section;
             saved.appearance = appearance;
+            saved.developer_mode = developer_mode;
             saved.active_bot_id = active_bot_id;
             saved.active_conversation_id = active_conversation_id;
         });
@@ -150,6 +198,7 @@ impl AppState {
             active_section: NavSection::Chat,
             active_settings_section: SettingsSectionKind::General,
             appearance: AppearancePreference::System,
+            developer_mode: false,
             server_status: ServerStatus::Starting,
             health: None,
             api: None,
@@ -171,6 +220,19 @@ impl AppState {
             feed_connected: false,
             feed_error: None,
             last_error: None,
+            bot_tasks: Vec::new(),
+            attention_items: Vec::new(),
+            work_loaded: false,
+            work_error: None,
+            board_task_id: None,
+            brain: Default::default(),
+            space_pages: Default::default(),
+            telegram_status: HashMap::new(),
+            provider_profiles: Vec::new(),
+            provider_models: HashMap::new(),
+            setup_saving: None,
+            inspector_refresh_started: false,
+            board_refresh_started: false,
         }
     }
 
@@ -232,6 +294,8 @@ impl AppState {
                     state.last_error = None;
                     state.refresh_all(cx);
                     state.start_feed(cx);
+                    state.start_inspector_refresh(cx);
+                    state.start_board_refresh(cx);
                 }
                 Err(err) => {
                     let msg = err.to_string();
@@ -255,11 +319,29 @@ impl AppState {
     }
 
     pub fn navigate(&mut self, section: NavSection, cx: &mut Context<Self>) {
-        if self.active_section != section {
-            self.active_section = section;
-            self.persist_dev_state();
+        // Spaces on the rail shows the catalog, leaving any open Space page.
+        if section == NavSection::Spaces && self.space_pages.active.take().is_some() {
             cx.notify();
         }
+        if self.active_section != section {
+            // The drawer belongs to the visit: leaving the Board closes it.
+            if self.active_section == NavSection::Board {
+                self.board_task_id = None;
+            }
+            self.active_section = section;
+            self.persist_dev_state();
+            if section == NavSection::Board {
+                self.refresh_work(cx);
+            }
+            cx.notify();
+        }
+    }
+
+    /// Shows the Board with `task_id`'s drawer open (`None` closes it).
+    pub fn open_board_task(&mut self, task_id: Option<String>, cx: &mut Context<Self>) {
+        self.navigate(NavSection::Board, cx);
+        self.board_task_id = task_id;
+        cx.notify();
     }
 
     pub fn navigate_settings(&mut self, section: SettingsSectionKind, cx: &mut Context<Self>) {
@@ -283,6 +365,14 @@ impl AppState {
         apply_appearance(preference, window, cx);
         self.persist_dev_state();
         cx.notify();
+    }
+
+    pub fn set_developer_mode(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.developer_mode != on {
+            self.developer_mode = on;
+            self.persist_dev_state();
+            cx.notify();
+        }
     }
 
     pub fn toggle_theme(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
@@ -319,6 +409,7 @@ impl AppState {
             } else {
                 self.refresh_team_activity(cx);
             }
+            self.refresh_telegram(cx);
             cx.notify();
         }
     }
@@ -339,6 +430,154 @@ impl AppState {
         self.refresh_spaces(cx);
         self.refresh_usage(cx);
         self.refresh_capabilities(cx);
+        self.refresh_work(cx);
+        self.refresh_telegram(cx);
+        self.refresh_setup_catalog(cx);
+    }
+
+    /// Loads provider profiles and each one's model catalog; a catalog that fails to load
+    /// is left out (its models just aren't offered).
+    pub fn refresh_setup_catalog(&mut self, cx: &mut Context<Self>) {
+        let Some(api) = self.api.clone() else {
+            return;
+        };
+        self.spawn_tokio(
+            cx,
+            async move {
+                let profiles = api.list_profiles().await?;
+                let mut models = HashMap::new();
+                for profile in &profiles {
+                    if let Ok(list) = api.list_provider_models(&profile.id).await {
+                        models.insert(profile.id.clone(), list);
+                    }
+                }
+                Ok::<_, crate::client::ApiError>((profiles, models))
+            },
+            |state, result, _| {
+                if let Ok((profiles, models)) = result {
+                    state.provider_profiles = profiles;
+                    state.provider_models = models;
+                }
+            },
+        );
+    }
+
+    /// Saves a bot's model or effort (inspector Setup), then reloads the bots.
+    pub fn update_bot_setup(&mut self, patch: AgentSetupPatch, cx: &mut Context<Self>) {
+        let Some(api) = self.api.clone() else {
+            return;
+        };
+        if self.setup_saving.is_some() {
+            return;
+        }
+        self.setup_saving = Some(patch.name.clone());
+        cx.notify();
+        self.spawn_tokio(
+            cx,
+            async move { api.update_agent_setup(&patch).await },
+            |state, result, cx| {
+                state.setup_saving = None;
+                if let Err(err) = result {
+                    state.last_error = Some(err.message);
+                }
+                state.refresh_agents(cx);
+            },
+        );
+    }
+
+    /// Loads board tasks and attention items for the inspector's Work list.
+    pub fn refresh_work(&mut self, cx: &mut Context<Self>) {
+        let Some(api) = self.api.clone() else {
+            return;
+        };
+        self.spawn_tokio(
+            cx,
+            async move {
+                let tasks = api.list_tasks().await?;
+                // Attention only feeds Dino's list; a missing route leaves it empty.
+                let attention = api.get_attention().await.map(|a| a.items).unwrap_or_default();
+                Ok::<_, crate::client::ApiError>((tasks.items, attention))
+            },
+            |state, result, _| {
+                state.work_loaded = true;
+                match result {
+                    Ok((tasks, attention)) => {
+                        state.bot_tasks = tasks;
+                        state.attention_items = attention;
+                        state.work_error = None;
+                        // The drawer closes once its task is gone from the board.
+                        if board_open_task(&state.bot_tasks, state.board_task_id.as_deref()).is_none() {
+                            state.board_task_id = None;
+                        }
+                    }
+                    Err(err) => state.work_error = Some(err.message),
+                }
+            },
+        );
+    }
+
+    /// Loads the active bot's Telegram status; a failure keeps the last known one.
+    pub fn refresh_telegram(&mut self, cx: &mut Context<Self>) {
+        let Some(api) = self.api.clone() else {
+            return;
+        };
+        let bot_id = self.active_bot_id.clone().unwrap_or_else(|| "main".to_owned());
+        self.spawn_tokio(
+            cx,
+            {
+                let bot_id = bot_id.clone();
+                async move { api.get_agent_telegram(&bot_id).await }
+            },
+            // One failed read keeps the last known status instead of falling back to "Connect".
+            move |state, result, _| {
+                if let Ok(status) = result {
+                    state.telegram_status.insert(bot_id, status);
+                }
+            },
+        );
+    }
+
+    /// Re-polls the inspector data every [`INSPECTOR_REFRESH`] while the server is ready.
+    fn start_inspector_refresh(&mut self, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.inspector_refresh_started, true) {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(INSPECTOR_REFRESH).await;
+                let alive = this.update(cx, |state, cx| {
+                    if state.server_status.is_ready() {
+                        state.refresh_work(cx);
+                        state.refresh_telegram(cx);
+                    }
+                });
+                if alive.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Re-polls board tasks every [`BOARD_REFRESH`] while the Board is the open page.
+    fn start_board_refresh(&mut self, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.board_refresh_started, true) {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(BOARD_REFRESH).await;
+                let alive = this.update(cx, |state, cx| {
+                    if state.server_status.is_ready() && state.active_section == NavSection::Board {
+                        state.refresh_work(cx);
+                    }
+                });
+                if alive.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     pub fn refresh_team_activity(&mut self, cx: &mut Context<Self>) {
@@ -425,9 +664,19 @@ impl AppState {
         };
         self.spawn_tokio(
             cx,
-            async move { api.list_agents().await },
+            async move {
+                let mut agents = api.list_agents().await?.items;
+                // `/api/agents` lists the peer bots; Dino comes from `/api/agents/main`
+                // (web `agentsApi.getMain`), and views find it by id `main` here.
+                if !agents.iter().any(|a| a.id == "main")
+                    && let Ok(main) = api.get_main_agent().await
+                {
+                    agents.insert(0, main);
+                }
+                Ok::<_, crate::client::ApiError>(agents)
+            },
             |state, result, _| match result {
-                Ok(resp) => state.agents = resp.items,
+                Ok(agents) => state.agents = agents,
                 Err(err) => state.last_error = Some(err.message),
             },
         );
@@ -448,6 +697,7 @@ impl AppState {
                 Ok((spaces, catalog)) => {
                     state.spaces = spaces;
                     state.space_catalog = catalog;
+                    state.space_pages.spaces_loaded = true;
                 }
                 Err(err) => state.last_error = Some(err.message),
             },
@@ -631,33 +881,6 @@ impl AppState {
         if let Err(err) = open::that(url) {
             self.last_error = Some(format!("Failed to open URL: {err}"));
         }
-    }
-
-    pub fn open_web_workspace(&mut self, path: impl Into<String>, cx: &mut Context<Self>) {
-        let Some(api) = self.api.clone() else {
-            return;
-        };
-        let path = path.into();
-        let web_base = self
-            .web_base_url
-            .clone()
-            .unwrap_or_else(|| api.base_url.clone());
-        self.spawn_tokio(
-            cx,
-            async move {
-                let token = api.issue_web_launch_token().await?;
-                let sep = if path.contains('?') { '&' } else { '?' };
-                let target = format!("{web_base}{path}{sep}launch={}", token.token);
-                open::that(&target)
-                    .map_err(|e| crate::client::ApiError::new(e.to_string(), None, None))?;
-                Ok::<_, crate::client::ApiError>(())
-            },
-            |state, result, _| {
-                if let Err(err) = result {
-                    state.last_error = Some(err.message);
-                }
-            },
-        );
     }
 
     pub fn shutdown(&mut self) {

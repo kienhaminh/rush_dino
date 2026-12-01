@@ -1,37 +1,56 @@
 use gpui::{
-    AnyElement, AppContext as _, Context, Entity, IntoElement, ParentElement, Render, Styled,
-    Subscription, Window, WindowBounds, div, px,
+    AnyElement, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _,
+    IntoElement, ParentElement, Render, Styled, Subscription, Window, WindowBounds, div,
+    prelude::FluentBuilder as _, px,
 };
-use gpui_component::{TitleBar, h_flex, v_flex};
+use gpui_component::{h_flex, v_flex};
 
+use crate::app_menu::{CloseWindow, Minimize, NewConversation, OpenSettings, Zoom};
 use crate::dev_state::{self, SavedWindowBounds};
 
 use crate::fonts::UI_FONT_FAMILY;
+use crate::shell::{
+    TRAFFIC_LIGHTS_ORIGIN, TRAFFIC_LIGHTS_REACH, TrafficLightsGuide, WINDOW_HEADER_HEIGHT,
+    window_drag, window_drag_tracker,
+};
 use crate::shell::{rail, status};
 use crate::state::{AppState, NavSection};
-use crate::theme::{ActiveRushTheme, RADIUS_LG, TYPE_BODY, sync_system_appearance};
-use crate::views::{ChatView, SettingsView, SpacesView};
+use crate::theme::{ActiveRushTheme, TYPE_BODY, sync_system_appearance};
+use crate::views::{BoardView, BrainView, ChannelsView, ChatView, SettingsView, SpacesView};
 
-/// Root GPUI window shell matching the Web workspace shell:
-/// quiet top chrome drag strip (traffic lights only), 48px outer rail,
-/// and rounded `canvas` work panel with 8px right/bottom inset.
+/// Root GPUI window shell: a full-width `chrome` window header row holding the traffic
+/// lights, and under it the 48px `chrome` rail and the flush `canvas` work area; page
+/// sidebars show the same `chrome` frame and run on from the rail without a divider.
 pub struct RootShell {
     app_state: Entity<AppState>,
     chat_view: Entity<ChatView>,
+    brain_view: Entity<BrainView>,
+    board_view: Entity<BoardView>,
+    channels_view: Entity<ChannelsView>,
     spaces_view: Entity<SpacesView>,
     settings_view: Entity<SettingsView>,
+    /// Keeps window actions (menu bar, shortcuts) on the dispatch path when no control
+    /// has focus.
+    focus_handle: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
 
 impl RootShell {
     pub fn new(app_state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let chat_view = cx.new(|cx| ChatView::new(app_state.clone(), window, cx));
+        let brain_view = cx.new(|cx| BrainView::new(app_state.clone(), window, cx));
+        let board_view = cx.new(|cx| BoardView::new(app_state.clone(), window, cx));
+        let channels_view = cx.new(|cx| ChannelsView::new(app_state.clone(), window, cx));
         let spaces_view = cx.new(|cx| SpacesView::new(app_state.clone(), window, cx));
         let settings_view = cx.new(|cx| SettingsView::new(app_state.clone(), window, cx));
 
         let state_sub = cx.observe(&app_state, |_, _, cx| cx.notify());
         let appearance_sub = window.observe_window_appearance(|window, cx| {
             sync_system_appearance(Some(window), cx);
+        });
+        // Reduce transparency has no change event GPUI forwards; re-read it on activation.
+        let activation_sub = cx.observe_window_activation(window, |_, window, cx| {
+            crate::vibrancy::refresh(window, cx);
         });
         let bounds_sub = cx.observe_window_bounds(window, |_, window, _| {
             if let WindowBounds::Windowed(bounds) = window.window_bounds() {
@@ -46,28 +65,47 @@ impl RootShell {
             }
         });
 
+        let focus_handle = cx.focus_handle();
+        window.focus(&focus_handle, cx);
+
         Self {
             app_state,
             chat_view,
+            brain_view,
+            board_view,
+            channels_view,
             spaces_view,
             settings_view,
-            _subscriptions: vec![state_sub, appearance_sub, bounds_sub],
+            focus_handle,
+            _subscriptions: vec![state_sub, appearance_sub, activation_sub, bounds_sub],
         }
     }
 
     fn active_view(&self, section: NavSection) -> AnyElement {
         match section {
             NavSection::Chat | NavSection::Team => self.chat_view.clone().into_any_element(),
+            NavSection::Brain => self.brain_view.clone().into_any_element(),
+            NavSection::Board => self.board_view.clone().into_any_element(),
+            NavSection::Channels => self.channels_view.clone().into_any_element(),
             NavSection::Spaces => self.spaces_view.clone().into_any_element(),
             NavSection::Settings => self.settings_view.clone().into_any_element(),
         }
     }
 }
 
+/// Pages whose sidebar sits on the window frame (`chrome`) beside their `canvas` content.
+fn has_page_sidebar(section: NavSection, space_page_open: bool) -> bool {
+    matches!(
+        section,
+        NavSection::Chat | NavSection::Team | NavSection::Brain | NavSection::Settings
+    ) || (section == NavSection::Spaces && space_page_open)
+}
+
 impl Render for RootShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rush = *cx.rush_theme();
         let active_section = self.app_state.read(cx).active_section;
+        let space_page_open = self.app_state.read(cx).space_pages.active.is_some();
 
         let status_banner = status::render_status_banner(&self.app_state, cx);
         let rail_el = rail::render_rail(&self.app_state, window, cx);
@@ -75,36 +113,75 @@ impl Render for RootShell {
 
         v_flex()
             .size_full()
-            .bg(rush.chrome)
+            .track_focus(&self.focus_handle)
+            .on_action(cx.listener(|this, _: &OpenSettings, _, cx| {
+                this.app_state
+                    .update(cx, |s, cx| s.navigate(NavSection::Settings, cx));
+            }))
+            .on_action(cx.listener(|this, _: &NewConversation, _, cx| {
+                this.app_state
+                    .update(cx, |s, cx| s.navigate(NavSection::Chat, cx));
+                this.chat_view
+                    .update(cx, |chat, cx| chat.create_new_chat(cx));
+            }))
+            .on_action(|_: &CloseWindow, window, _| window.remove_window())
+            .on_action(|_: &Minimize, window, _| window.minimize_window())
+            .on_action(|_: &Zoom, window, _| window.zoom_window())
+            // The one `chrome` layer: rail and page sidebars show it through, so a vibrant
+            // tint is never stacked twice.
+            .bg(rush.chrome_frame())
             .text_color(rush.text)
             .font_family(UI_FONT_FAMILY)
             .text_size(TYPE_BODY)
-            .child(TitleBar::new().h(px(28.0)).bg(rush.chrome).border_b_0())
+            // Window header row: the traffic lights sit in it and it drags the window. In full
+            // screen macOS hides the lights, so the row goes too.
+            .when(!window.is_fullscreen(), |this| {
+                this.child(
+                    window_drag(div().id("window-header"))
+                        .w_full()
+                        .h(WINDOW_HEADER_HEIGHT)
+                        .flex_shrink_0(),
+                )
+            })
             .child(
-                h_flex().flex_1().min_h_0().w_full().child(rail_el).child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .h_full()
-                        .pr(px(8.0))
-                        .pb(px(8.0))
-                        .child(
-                            v_flex()
-                                .size_full()
-                                .bg(rush.canvas)
-                                .rounded(RADIUS_LG)
-                                .overflow_hidden()
-                                .children(status_banner)
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_h_0()
-                                        .w_full()
-                                        .overflow_hidden()
-                                        .child(active_view),
-                                ),
-                        ),
-                ),
+                h_flex()
+                    .w_full()
+                    .flex_1()
+                    .min_h_0()
+                    .child(div().h_full().flex_shrink_0().child(rail_el))
+                    .child(
+                        // Flush work area. A page with a sidebar leaves it unpainted so the
+                        // sidebar shows the frame, and paints `canvas` on its own content.
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .when(!has_page_sidebar(active_section, space_page_open), |this| {
+                                this.bg(rush.canvas)
+                            })
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .w_full()
+                                    .overflow_hidden()
+                                    .child(active_view),
+                            )
+                            .children(status_banner),
+                    ),
             )
+            .child(window_drag_tracker())
+            .when(cx.has_global::<TrafficLightsGuide>(), |this| {
+                this.relative().child(
+                    div()
+                        .absolute()
+                        .left(TRAFFIC_LIGHTS_ORIGIN.x)
+                        .top(TRAFFIC_LIGHTS_ORIGIN.y)
+                        .w(TRAFFIC_LIGHTS_REACH - TRAFFIC_LIGHTS_ORIGIN.x)
+                        .h(px(14.0))
+                        .rounded(px(7.0))
+                        .bg(gpui::red().opacity(0.45)),
+                )
+            })
     }
 }

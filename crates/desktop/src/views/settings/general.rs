@@ -1,19 +1,20 @@
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement,
-    Styled, div, prelude::FluentBuilder as _, px,
+    AnyElement, Context, InteractiveElement, IntoElement, ParentElement,
+    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Disableable, IconName, Sizable as _, h_flex, input::Input, v_flex};
+use gpui_component::{Disableable, Sizable as _, h_flex, input::Input, switch::Switch, v_flex};
 use serde_json::Value;
 
 use crate::brand_logos::render_provider_logo;
 use crate::fonts::MONO_FONT_FAMILY;
+use crate::models::ProviderKind;
 use crate::state::ServerStatus;
 use crate::theme::{
-    AppearancePreference, RADIUS_PILL, RADIUS_SM, RushTheme, TYPE_EYEBROW, TYPE_MICRO,
-    TYPE_SECONDARY,
+    AppearancePreference, RADIUS_PILL, RushTheme, TYPE_MICRO, TYPE_SECONDARY, kv_row,
 };
 
 use super::SettingsView;
+use super::connectors::render_connectors_group;
 use super::components::{
     DotTone, inline_feedback, neutral_chip, page_header, primary_button, segmented_control,
     settings_group, settings_row, settings_row_with_leading, soft_button, status_line,
@@ -24,6 +25,18 @@ pub fn extract_port_from_url(url: &str) -> Option<u16> {
     let host_port = after_scheme.split('/').next()?;
     let port_str = host_port.rsplit(':').next()?;
     port_str.parse::<u16>().ok()
+}
+
+/// Readable provider name for a raw provider id reported by `/health`.
+fn provider_display_name(raw: &str) -> String {
+    match raw {
+        "anthropic" => ProviderKind::Anthropic.title().to_owned(),
+        "openai" => ProviderKind::OpenAI.title().to_owned(),
+        "openrouter" => ProviderKind::OpenRouter.title().to_owned(),
+        "opencode" => ProviderKind::OpenCode.title().to_owned(),
+        "vercel" => ProviderKind::Vercel.title().to_owned(),
+        other => other.to_owned(),
+    }
 }
 
 pub fn render_general_section(
@@ -45,7 +58,7 @@ pub fn render_general_section(
         [settings_row(
             "Theme",
             None,
-            Some("Follow macOS appearance, or force Light or Dark.".to_owned()),
+            None,
             [segmented_control(
                 "settings-appearance",
                 &[
@@ -65,9 +78,9 @@ pub fn render_general_section(
         rush,
     );
 
-    // Local Server group
+    // Local server group
     let (srv_tone, srv_label, srv_detail) = match &server_status {
-        ServerStatus::Ready(_) => (DotTone::Ok, "Ready", None),
+        ServerStatus::Ready(_) => (DotTone::Ok, "Connected", None),
         ServerStatus::Starting => (DotTone::Live, "Starting", None),
         ServerStatus::Error(err) => (DotTone::Bad, "Error", Some(err.as_str())),
         ServerStatus::Stopped => (DotTone::Idle, "Stopped", None),
@@ -83,61 +96,44 @@ pub fn render_general_section(
         .and_then(|c| c.get("port").and_then(Value::as_u64))
         .map(|p| p as u16);
 
-    let base_url_display: Option<String> = api_base_url.clone().or_else(|| {
-        match (config_host, config_port) {
-            (Some(h), Some(p)) => Some(format!("http://{h}:{p}")),
-            _ if !server_status.is_ready() => Some("Not connected".to_owned()),
-            _ => None,
-        }
-    });
+    let base_url_display: Option<String> =
+        api_base_url
+            .clone()
+            .or_else(|| match (config_host, config_port) {
+                (Some(h), Some(p)) => Some(format!("http://{h}:{p}")),
+                _ if !server_status.is_ready() => Some("Not connected".to_owned()),
+                _ => None,
+            });
 
     let active_port = api_base_url
         .as_deref()
         .and_then(extract_port_from_url)
         .or(config_port);
 
-    let chat_ready_label = match health.as_ref().and_then(|h| h.chat_ready) {
-        Some(true) => "Ready",
-        Some(false) => "Setup needed",
-        None => "Unknown",
+    let (chat_tone, chat_label) = match health.as_ref().and_then(|h| h.chat_ready) {
+        Some(true) => (DotTone::Ok, "Chat ready"),
+        Some(false) => (DotTone::Idle, "Chat needs setup"),
+        None => (DotTone::Idle, "Chat status unknown"),
     };
 
-    let mut health_chips: Vec<AnyElement> = vec![neutral_chip(
-        format!("chatReady: {chat_ready_label}"),
-        true,
-        rush,
-    )];
+    let mut health_parts: Vec<String> = Vec::new();
     if let Some(version) = health.as_ref().and_then(|h| h.version.as_deref()) {
-        health_chips.push(neutral_chip(format!("v{version}"), true, rush));
+        health_parts.push(format!("Version {version}"));
     }
     if let Some(port) = active_port {
-        health_chips.push(neutral_chip(format!("port {port}"), true, rush));
+        health_parts.push(format!("Port {port}"));
     }
     if let Some(provider) = health.as_ref().and_then(|h| h.provider.as_deref()) {
-        health_chips.push(neutral_chip(format!("provider: {provider}"), true, rush));
+        health_parts.push(format!("Provider {}", provider_display_name(provider)));
     }
     if let Some(sandbox) = health.as_ref().and_then(|h| h.shell_sandbox) {
-        health_chips.push(neutral_chip(
-            if sandbox { "sandbox: on" } else { "sandbox: off" },
-            true,
-            rush,
-        ));
+        health_parts.push(if sandbox { "Sandbox on" } else { "Sandbox off" }.to_owned());
     }
 
     let reconnect_btn = soft_button("settings-server-reconnect", cx, rush)
-        .icon(IconName::RefreshCw)
-        .label("Reconnect / Restart")
+        .label("Reconnect")
         .on_click(cx.listener(|this, _, _, cx| {
             this.app_state.update(cx, |s, cx| s.retry_connect(cx));
-        }));
-
-    let open_web_btn = soft_button("settings-open-web", cx, rush)
-        .icon(IconName::ExternalLink)
-        .label("Open Full Web App")
-        .disabled(!server_status.is_ready())
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.app_state
-                .update(cx, |s, cx| s.open_web_workspace("/", cx));
         }));
 
     let mut server_rows = vec![
@@ -145,43 +141,24 @@ pub fn render_general_section(
             "Connection",
             Some(status_line(
                 srv_tone,
-                if server_status.is_ready() {
-                    "Connected"
-                } else {
-                    srv_label
-                },
+                srv_label,
                 base_url_display.as_deref(),
                 true,
                 rush,
             )),
             srv_detail.map(str::to_owned),
-            [reconnect_btn.into_any_element(), open_web_btn.into_any_element()],
+            [reconnect_btn.into_any_element()],
             rush,
         )
         .into_any_element(),
-        h_flex()
-            .w_full()
-            .py_2p5()
-            .border_t_1()
-            .border_color(rush.hair)
-            .items_center()
-            .justify_between()
-            .gap_3()
-            .child(
-                div()
-                    .text_size(TYPE_SECONDARY)
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(rush.text)
-                    .child("Health details"),
-            )
-            .child(
-                h_flex()
-                    .flex_wrap()
-                    .justify_end()
-                    .gap_1p5()
-                    .children(health_chips),
-            )
-            .into_any_element(),
+        settings_row(
+            "Health",
+            Some(status_line(chat_tone, chat_label, None, false, rush)),
+            Some(health_parts.join(" · ")),
+            std::iter::empty::<AnyElement>(),
+            rush,
+        )
+        .into_any_element(),
     ];
 
     if let Some(err) = health
@@ -191,19 +168,16 @@ pub fn render_general_section(
     {
         server_rows.push(
             div()
-                .pb_2()
-                .text_size(TYPE_MICRO)
-                .text_color(rush.danger)
-                .child(err.to_owned())
+                .py_3()
+                .child(inline_feedback(err, true, rush))
                 .into_any_element(),
         );
     }
 
     let server_group = settings_group(Some("Local server"), None, None, server_rows, rush);
 
-    // Coding Agent CLIs group from GET /api/system/capabilities
+    // Coding agent CLIs group from GET /api/system/capabilities
     let refresh_caps_btn = soft_button("settings-refresh-clis", cx, rush)
-        .icon(IconName::RefreshCw)
         .label("Refresh")
         .on_click(cx.listener(|this, _, _, cx| {
             this.app_state
@@ -215,7 +189,7 @@ pub fn render_general_section(
             settings_row(
                 "Detected CLIs",
                 None,
-                Some("Checking local coding agent binaries (codex, claude, agy, opencode)…".to_owned()),
+                Some("Checking for codex, claude, agy and opencode…".to_owned()),
                 [refresh_caps_btn.into_any_element()],
                 rush,
             )
@@ -225,110 +199,121 @@ pub fn render_general_section(
             settings_row(
                 "Detected CLIs",
                 None,
-                Some("No coding agent CLIs detected on PATH.".to_owned()),
+                Some("No coding agent CLIs found on PATH.".to_owned()),
                 [refresh_caps_btn.into_any_element()],
                 rush,
             )
             .into_any_element(),
         ],
         Some(caps) => {
+            let available = caps.local_clis.iter().filter(|c| c.available).count();
             let mut rows = vec![
-                h_flex()
-                    .w_full()
-                    .py_2()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .text_size(TYPE_MICRO)
-                            .text_color(rush.text_subtle)
-                            .child("Local coding agent CLIs discovered on this Mac"),
-                    )
-                    .child(refresh_caps_btn)
-                    .into_any_element(),
+                settings_row(
+                    "Detected CLIs",
+                    None,
+                    Some(format!(
+                        "{available} of {} installed on this Mac",
+                        caps.local_clis.len()
+                    )),
+                    [refresh_caps_btn.into_any_element()],
+                    rush,
+                )
+                .into_any_element(),
             ];
             for cli in &caps.local_clis {
-                let path_or_hint = cli
-                    .path
-                    .clone()
-                    .or_else(|| (!cli.usage_hint.trim().is_empty()).then(|| cli.usage_hint.clone()))
-                    .unwrap_or_else(|| "Not found on PATH".to_owned());
-                let cap_badges: Vec<AnyElement> = cli
+                // A missing CLI has no path; its status label already says so.
+                let path_or_hint = cli.path.clone().or_else(|| {
+                    (cli.available && !cli.usage_hint.trim().is_empty())
+                        .then(|| cli.usage_hint.clone())
+                });
+                let capabilities: Vec<&str> = cli
                     .capabilities
                     .iter()
                     .take(3)
-                    .map(|cap| neutral_chip(cap.clone(), true, rush))
+                    .map(String::as_str)
                     .collect();
-
-                let status_badge = super::components::pill_badge(
-                    if cli.available {
-                        "Available"
-                    } else {
-                        "Not installed"
-                    },
-                    if cli.available {
-                        rush.success
-                    } else {
-                        rush.text_muted
-                    },
-                    if cli.available {
-                        rush.success_surface
-                    } else {
-                        rush.fill
-                    },
-                    Some(if cli.available {
-                        rush.success_fill
-                    } else {
-                        rush.icon
-                    }),
-                );
+                let trailing: Vec<AnyElement> = if capabilities.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![neutral_chip(capabilities.join(" · "), false, rush)]
+                };
 
                 rows.push(
-                    div()
-                        .border_t_1()
-                        .border_color(rush.hair)
-                        .child(settings_row_with_leading(
-                            render_provider_logo(&cli.id, 20.0, cx),
-                            cli.binary.clone(),
-                            Some(status_line(
-                                if cli.available {
-                                    DotTone::Ok
-                                } else {
-                                    DotTone::Idle
-                                },
-                                if cli.available { "Ready" } else { "Missing" },
-                                Some(path_or_hint.as_str()),
-                                true,
-                                rush,
-                            )),
-                            None,
-                            cap_badges.into_iter().chain([status_badge]),
+                    settings_row_with_leading(
+                        render_provider_logo(&cli.id, 20.0, cx),
+                        cli.binary.clone(),
+                        Some(status_line(
+                            if cli.available {
+                                DotTone::Ok
+                            } else {
+                                DotTone::Idle
+                            },
+                            if cli.available {
+                                "Ready"
+                            } else {
+                                "Not installed"
+                            },
+                            path_or_hint.as_deref(),
+                            true,
                             rush,
-                        ))
-                        .into_any_element(),
+                        )),
+                        None,
+                        trailing,
+                        rush,
+                    )
+                    .into_any_element(),
                 );
             }
             rows
         }
     };
 
-    let clis_group = settings_group(Some("Coding Agent CLIs"), None, None, clis_rows, rush);
+    let clis_group = settings_group(Some("Coding agent CLIs"), None, None, clis_rows, rush);
 
-    // Default Model & Config group
-    let config_group = render_default_model_group(view, rush, cx);
+    let developer_mode = state.developer_mode;
+    let app_for_developer = view.app_state.clone();
+    let developer_group = settings_group(
+        Some("Developer"),
+        None,
+        None,
+        [settings_row(
+            "Developer mode",
+            None,
+            Some(
+                "Show the read-only runtime configuration below, the detailed Metrics tabs, message traces, and the Context and Activity Monitor in the bot panel."
+                    .to_owned(),
+            ),
+            [Switch::new("settings-developer-mode")
+                .checked(developer_mode)
+                .small()
+                .color(rush.accent)
+                .on_change(move |checked: &bool, _, cx| {
+                    let on = *checked;
+                    app_for_developer.update(cx, |s, cx| s.set_developer_mode(on, cx));
+                })
+                .into_any_element()],
+            rush,
+        )
+        .into_any_element()],
+        rush,
+    );
+
+    let model_group = render_default_model_group(view, rush, cx);
 
     v_flex()
         .w_full()
         .gap_6()
-        .child(page_header(
-            "General",
-            "Workspace connection, coding agent CLIs, and appearance.",
-            rush,
-        ))
+        .child(page_header("General", rush))
         .child(server_group)
+        .child(render_connectors_group(view, rush))
         .child(clis_group)
         .child(appearance_group)
-        .child(config_group)
+        .child(developer_group)
+        .child(model_group)
+        // Log level, data directory and the rest are tuning details (Developer mode).
+        .when(developer_mode, |this| {
+            this.child(render_config_summary_group(view, rush))
+        })
         .into_any_element()
 }
 
@@ -343,36 +328,27 @@ fn render_default_model_group(
         .and_then(|c| c.get("chat_model_choice"))
         .filter(|v| !v.is_null());
 
-    let active_summary = current_choice
-        .map(|choice| {
-            let pid = choice
-                .get("profile_id")
-                .and_then(Value::as_str)
-                .unwrap_or("—");
-            let model = choice.get("model").and_then(Value::as_str).unwrap_or("—");
-            let profile_name = view
-                .profiles
-                .iter()
-                .find(|p| p.id == pid)
-                .map(|p| p.name.as_str())
-                .unwrap_or(pid);
-            format!("{profile_name} · {model}")
-        })
-        .unwrap_or_else(|| "Not set".to_owned());
+    let active_summary = current_choice.map(|choice| {
+        let pid = choice.get("profile_id").and_then(Value::as_str);
+        let model = choice.get("model").and_then(Value::as_str).unwrap_or("—");
+        let profile_name = pid
+            .and_then(|pid| view.profiles.iter().find(|p| p.id == pid))
+            .map(|p| p.name.as_str())
+            .unwrap_or("Unknown profile");
+        format!("Current: {profile_name} · {model}")
+    });
 
-    let mut rows: Vec<AnyElement> = Vec::new();
-
-    // Active provider profile picker pills
-    let profile_pills: AnyElement = if view.profiles.is_empty() {
+    // Default provider picker: plain chips, `fill` hover and `selection` for the chosen one.
+    let profile_picker: AnyElement = if view.profiles.is_empty() {
         div()
             .text_size(TYPE_MICRO)
             .text_color(rush.text_subtle)
-            .child("No profiles configured yet — add one in Providers & Models.")
+            .child("No provider profiles yet. Add one in Providers.")
             .into_any_element()
     } else {
         h_flex()
             .flex_wrap()
-            .gap_1p5()
+            .gap_1()
             .children(view.profiles.iter().enumerate().map(|(idx, profile)| {
                 let selected = view.selected_default_profile_id.as_deref() == Some(&profile.id);
                 let pid = profile.id.clone();
@@ -381,14 +357,18 @@ fn render_default_model_group(
                 h_flex()
                     .id(("general-profile-pill", idx))
                     .items_center()
-                    .gap_1p5()
                     .px_2p5()
-                    .h(px(26.0))
+                    .h(px(24.0))
                     .rounded(RADIUS_PILL)
                     .cursor_pointer()
-                    .bg(if selected { rush.selection } else { rush.fill })
-                    .when(selected, |this| this.border_1().border_color(rush.hair2))
-                    .hover(|s| s.bg(rush.selection))
+                    .text_size(TYPE_MICRO)
+                    .when(selected, |this| {
+                        this.bg(rush.selection).text_color(rush.text)
+                    })
+                    .when(!selected, |this| {
+                        this.text_color(rush.text_muted)
+                            .hover(|s| s.bg(rush.fill).text_color(rush.text))
+                    })
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.selected_default_profile_id = Some(pid.clone());
                         if this.default_model_input.read(cx).value().trim().is_empty() {
@@ -403,88 +383,52 @@ fn render_default_model_group(
                         }
                         cx.notify();
                     }))
-                    .when(selected, |this| {
-                        this.child(div().size(px(6.0)).rounded(RADIUS_PILL).bg(rush.accent))
-                    })
-                    .child(
-                        div()
-                            .text_size(TYPE_MICRO)
-                            .font_weight(if selected {
-                                gpui::FontWeight::MEDIUM
-                            } else {
-                                gpui::FontWeight::NORMAL
-                            })
-                            .text_color(if selected {
-                                rush.text
-                            } else {
-                                rush.text_muted
-                            })
-                            .child(format!("{} ({})", profile.name, profile.provider_title())),
-                    )
+                    .child(format!("{} ({})", profile.name, profile.provider_title()))
             }))
             .into_any_element()
     };
-
-    rows.push(
-        v_flex()
-            .w_full()
-            .py_2p5()
-            .gap_2()
-            .child(
-                h_flex()
-                    .w_full()
-                    .items_center()
-                    .justify_between()
-                    .gap_3()
-                    .child(
-                        div()
-                            .text_size(TYPE_SECONDARY)
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .text_color(rush.text)
-                            .child("Default provider"),
-                    )
-                    .child(
-                        div()
-                            .font_family(MONO_FONT_FAMILY)
-                            .text_size(TYPE_MICRO)
-                            .text_color(rush.text_subtle)
-                            .child(active_summary),
-                    ),
-            )
-            .child(profile_pills)
-            .into_any_element(),
-    );
 
     let save_btn = primary_button("settings-save-default-model", cx, rush)
         .label(if view.saving_config {
             "Saving…"
         } else {
-            "Save defaults"
+            "Save model"
         })
         .disabled(view.saving_config || !view.app_state.read(cx).server_status.is_ready())
         .on_click(cx.listener(|this, _, _, cx| {
             this.save_default_model(cx);
         }));
 
-    rows.push(
+    let rows: Vec<AnyElement> = vec![
+        v_flex()
+            .w_full()
+            .pb_3()
+            .child(settings_row(
+                "Provider",
+                None,
+                active_summary,
+                std::iter::empty::<AnyElement>(),
+                rush,
+            ))
+            .child(profile_picker)
+            .into_any_element(),
         v_flex()
             .w_full()
             .py_2p5()
             .gap_2()
-            .border_t_1()
-            .border_color(rush.hair)
             .child(
                 h_flex()
                     .w_full()
+                    .min_h(px(32.0))
                     .items_center()
-                    .gap_3()
+                    .gap_4()
                     .child(
                         div()
-                            .w(px(120.0))
+                            .flex_shrink_0()
                             .text_size(TYPE_SECONDARY)
-                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .line_height(px(18.0))
                             .text_color(rush.text)
-                            .child("Default model"),
+                            .child("Model"),
                     )
                     .child(
                         div()
@@ -498,99 +442,58 @@ fn render_default_model_group(
                 this.child(inline_feedback(msg, *is_err, rush))
             })
             .into_any_element(),
-    );
+    ];
 
-    // Config summary rows from GET /api/config
-    if let Some(cfg) = view.config.as_ref() {
-        let log_level = cfg
-            .get("log_level")
-            .and_then(Value::as_str)
-            .unwrap_or("—")
-            .to_owned();
-        let data_dir = cfg
-            .get("data_dir")
-            .and_then(Value::as_str)
-            .unwrap_or("—")
-            .to_owned();
-        let permission_policy = cfg
-            .pointer("/security/permission_policy")
-            .and_then(Value::as_str)
-            .unwrap_or("—")
-            .to_owned();
-        let thinking = cfg
-            .pointer("/agent/thinking_level")
-            .and_then(Value::as_str)
-            .unwrap_or("default")
-            .to_owned();
+    settings_group(Some("Default model"), None, None, rows, rush)
+}
+
+/// Read-only summary of the server configuration from GET /api/config.
+fn render_config_summary_group(view: &SettingsView, rush: &RushTheme) -> gpui::Div {
+    let content: AnyElement = if let Some(cfg) = view.config.as_ref() {
+        let text_at = |pointer: &str, fallback: &str| {
+            cfg.pointer(pointer)
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(fallback)
+                .to_owned()
+        };
+        let log_level = text_at("/log_level", "—");
+        let permission_policy = super::security::policy_from_config(cfg)
+            .map(|p| p.label().to_owned())
+            .unwrap_or_else(|| "—".to_owned());
+        let thinking = text_at("/agent/thinking_level", "Default");
+        let data_dir = text_at("/data_dir", "—");
         let max_ctx = cfg
             .pointer("/agent/max_context_tokens")
             .and_then(Value::as_u64)
             .map(|n| n.to_string())
-            .unwrap_or_else(|| "default".to_owned());
+            .unwrap_or_else(|| "Default".to_owned());
 
-        let summary_items = [
-            ("Log level", log_level),
-            ("Permission policy", permission_policy),
-            ("Thinking level", thinking),
-            ("Max context tokens", max_ctx),
-            ("Data directory", data_dir),
-        ];
-
-        let mut summary_grid = v_flex()
+        v_flex()
             .w_full()
-            .pt_2p5()
-            .pb_1()
-            .gap_1p5()
-            .border_t_1()
-            .border_color(rush.hair);
-
-        for (label, val) in summary_items {
-            summary_grid = summary_grid.child(
-                h_flex()
-                    .w_full()
-                    .items_center()
-                    .justify_between()
-                    .gap_3()
-                    .py_0p5()
-                    .child(
-                        div()
-                            .text_size(TYPE_MICRO)
-                            .text_color(rush.text_subtle)
-                            .child(label),
-                    )
-                    .child(
-                        div()
-                            .font_family(MONO_FONT_FAMILY)
-                            .text_size(TYPE_EYEBROW)
-                            .text_color(rush.text_muted)
-                            .rounded(RADIUS_SM)
-                            .child(val),
-                    ),
-            );
-        }
-        rows.push(summary_grid.into_any_element());
+            .py_2()
+            .child(kv_row("Log level", log_level, rush))
+            .child(kv_row("Permission policy", permission_policy, rush))
+            .child(kv_row("Thinking level", thinking, rush))
+            .child(kv_row("Max context tokens", max_ctx, rush))
+            .child(kv_row(
+                "Data directory",
+                div().font_family(MONO_FONT_FAMILY).child(data_dir),
+                rush,
+            ))
+            .into_any_element()
     } else {
-        rows.push(
-            div()
-                .py_2()
-                .border_t_1()
-                .border_color(rush.hair)
-                .text_size(TYPE_MICRO)
-                .text_color(rush.text_subtle)
-                .child(if view.loading_data {
-                    "Loading server configuration…"
-                } else {
-                    "Server configuration unavailable."
-                })
-                .into_any_element(),
-        );
-    }
+        div()
+            .py_3()
+            .text_size(TYPE_MICRO)
+            .text_color(rush.text_subtle)
+            .child(if view.loading_data {
+                "Loading server configuration…"
+            } else {
+                "Server configuration unavailable."
+            })
+            .into_any_element()
+    };
 
-    settings_group(
-        Some("Default Model & Config"),
-        None,
-        Some("Reads and updates `/api/config` (`chat_model_choice`)."),
-        rows,
-        rush,
-    )
+    settings_group(Some("Configuration"), None, None, [content], rush)
 }
