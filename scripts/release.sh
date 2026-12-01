@@ -205,7 +205,6 @@ run_release() {
 
   require_tool git
   require_tool cargo
-  require_tool bun
   require_tool perl
 
   ensure_clean_tree

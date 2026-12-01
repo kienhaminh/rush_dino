@@ -51,11 +51,10 @@ Order of work: the core first, following the adopted list in [Fast local chat](a
 
 ## Agent runs
 
-- **Failures carry no shared code that says whether retrying can help**: refusal codes exist, but the server, CLI and web do not share one retryable-or-not list.
+- **Failures carry no shared code that says whether retrying can help**: refusal codes exist, but the server, CLI and desktop app do not share one retryable-or-not list.
 - **The static prompt layers use the default Anthropic cache lifetime**; the one-hour lifetime is unmeasured.
 - **Background sessions are read-only by instruction, not by tool**: every kind holds `bash` and `read` (with no in-process backend or Space tools and no HTTP credentials), so only the danger detector and the fence stand before a file write in `bash`.
 - **A process that can read `credentials.toml` can still sign as the operator**: operator authentication is always on, so this needs the file: an agent's shell on a host where neither fence (Seatbelt, Landlock) applies (there every command that could read it first asks in chat), or any other process of the same user. A shell that does this starts Background processes unconfined and unjudged. Closing it needs the secret out of the user's reach, such as the system keychain or an operator socket outside the fence.
-- **Same-origin injected script or access to browser localStorage can steal a browser session** for up to 30 days. Origin-scoped storage prevents automatic disclosure to other ports, not theft by code on the workspace origin or by a process reading browser storage. Rotating the API secret by hand (delete `api_secret` and restart) ends every session. There is no per-session revocation or sign-out yet.
 - **The CLI route check reads paths, not bodies** (`cli_routes`): a command that sends fields its route refuses still passes.
 - **`PATCH /api/config` keeps its validation and reloads in the route** (`crates/server/src/routes/config.rs`) instead of a config domain function.
 - **SSE checks watermarks per subscriber every 250 ms**. It avoids transcript reads and client polling while connected, but multiplies metadata checks with open clients. Measure this bounded implementation before adding shared commit notifications.
@@ -78,7 +77,6 @@ Adapters that still hold rules; move each into the named domain function.
 - **A detected instruction over the pin budget is dropped without telling the user.**
 - **The recall hint matches words, not meaning**, and reads every active record in the turn's scopes on each turn; it misses paraphrases and grows with Memory.
 - **Memory search lost model ranking.** Memory files were ranked by Jev; records are ranked by shared words only, like the recall hint.
-- **The Brain screens still read `memory` and `dailyFiles` from `/api/system/memory-notes`,** which are always empty now that Memory lives in SQLite; the web and macOS note lists show nothing and the macOS endpoint is stale.
 
 ## Providers and auth
 
@@ -88,7 +86,6 @@ Adapters that still hold rules; move each into the named domain function.
 - **OpenCode prices are a bundled snapshot.**
 - **OpenCode routing was checked against mock servers only.**
 - **OpenCode Gemini models are not offered.**
-- **OpenRouter browser sign-in works only behind the Bun gateway.**
 - **OpenRouter sign-in is outside `rushdino_auth::sign_in`.**
 
 ## Tests and tooling
@@ -98,11 +95,10 @@ Adapters that still hold rules; move each into the named domain function.
 - **Eval scenarios share one desktop conversation.**
 - **Fixture approvals in real-model evals recognize exact commands only.** A safe compound shell form outside a scenario's allowlist remains pending and counts as incomplete; the harness does not simulate a general shell-policy reviewer. Multi-turn scenarios stop there rather than queueing behind the approval.
 
-## Web app
+## Desktop app
 
 - **The chat renders every message of the conversation**; the list is not windowed.
-- **The rail shell restyles shadcn sidebar slots** with `data-slot` selectors and `!important` in `web/src/styles/shell.css`, outside the component variants `@shadcn/lint` checks.
-- **`shadcn/no-arbitrary-values` forces small departures from the Design System in `web/src/components/ui/`:** 12 px badges and chart axis labels (DS 11), 15 px command input (DS 16), `xs` buttons kept at 20 px, inset-ring hairlines, Tailwind `ease-out` instead of the DS curve, and no 32 px `lg` input or select.
+- **Not built on the desktop yet:** dictation in the composer, Office page tabs in Build's session panel, and syntax colours in Build's file view.
 - **Context inspection is text-only and bounded.** Per-call snapshots omit media and keep at most 256 KiB of redacted text; truncated sections are labelled. Historical traces without snapshots retain only their short input excerpt. Provider-specific wire formatting is outside this view.
 - **Legacy tool logs lack outcome detail and are excluded from tool activity charts.**
 
@@ -130,7 +126,7 @@ Rules on the feature pages that the code does not yet follow.
 - **Idle retries do the heavy preflight first.** While work is active, each automatic attempt (about every minute) hashes the candidate, copies the database and runs the candidate's migrations before asking the server whether it is idle.
 - **The launcher does not update itself.** It keeps running the updater and watchdog code it started with until the service restarts; the CLI contract it calls (`updates probe`, `updates validate-server`, `/api/version/prepare`) must stay compatible.
 - **A crashing backend is not budgeted.** A non-zero exit ends the launcher, and systemd or launchd restart it with a fresh restart budget.
-- **No update surface in the web or macOS app.** Available versions, a recorded failure and a paused install show only in `rushdino updates status` and the logs; skip and `[CRITICAL]` exist only in the API.
+- **No update surface in the desktop app.** Available versions, a recorded failure and a paused install show only in `rushdino updates status` and the logs; skip and `[CRITICAL]` exist only in the API.
 - **A pinned version is not held.** After a manual pin or downgrade, the managed service's automatic mode installs the newest stable again.
 - **A release is public before its install check.** `verify-windows-install` runs after publication, and automatic updates reach every managed install within about six hours.
 

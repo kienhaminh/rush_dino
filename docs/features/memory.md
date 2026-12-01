@@ -5,7 +5,7 @@ description: "One Memory, general or per project, a Knowledge base the bots look
 
 RushDino learns from what the user already says in conversation. It never asks for ratings.
 
-<Info>**Status:** Partly built. Pausing Memory writes when storage runs short is not built. Only Guidance targeted at `main` is delivered. Skill proposals are a pilot limited to the `handoff` skill. The bot-managed Brain is built in the server, and the web, macOS and desktop Brain screens are read-only apart from Undo. The desktop app's Brain screen has the three tabs; its Knowledge tab only says Knowledge is not built yet. Not built: Knowledge, the three tabs on the web and macOS screens (they still show Rules & Pins and Dreams tabs), and the Dreamer's side of scopes: it writes General records only, never picks a project or bot scope and never writes seat notes. The Dreamer does not merge Pinned instructions: active pins are unique per subject and attribute, so there are never two to join. Other gaps are in [tech debt](../tech-debt.md).</Info>
+<Info>**Status:** Partly built. Pausing Memory writes when storage runs short is not built. Only Guidance targeted at `main` is delivered. Skill proposals are a pilot limited to the `handoff` skill. The bot-managed Brain is built in the server, and the desktop Brain screen is read-only apart from Undo. The Brain screen has the three tabs; its Knowledge tab only says Knowledge is not built yet. Not built: Knowledge, and the Dreamer's side of scopes: it writes General records only, never picks a project or bot scope and never writes seat notes. The Dreamer does not merge Pinned instructions: active pins are unique per subject and attribute, so there are never two to join. Other gaps are in [tech debt](../tech-debt.md).</Info>
 
 ## Rules
 
@@ -143,5 +143,4 @@ Why: a bounded review-only pilot tests whether recurring evidence produces usefu
 | `crates/server/src/routes/dreams.rs` | Dream journal, Brain changelog and undo routes |
 | `crates/server/src/memory_notes_service.rs` | Workspace `MEMORY.md` / daily notes read service and system prompt / tool inspection |
 | `crates/server/src/routes/system_memory.rs` | System memory-notes, prompt, and tool inspection routes |
-| `web/src/features/brain` | The Brain screen: Memory, Knowledge and Skills |
-| `crates/desktop/src/views/brain`, `crates/desktop/src/models/brain.rs` | The desktop app's Brain screen and its rules |
+| `crates/desktop/src/views/brain`, `crates/desktop/src/models/brain.rs` | The Brain screen (Memory, Knowledge and Skills) and its rules |

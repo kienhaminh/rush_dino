@@ -1,8 +1,11 @@
+// A release build on Windows is a GUI app: no console window opens with it.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 use gpui::{AppContext as _, Bounds, Styled as _, WindowBounds, WindowOptions, px, size};
 use gpui_component::{Root, TitleBar};
 use rushdino_desktop::assets::RushAssets;
 
-use rushdino_desktop::{app_menu, dev_state, fonts, shell::RootShell, state::AppState, theme};
+use rushdino_desktop::{app_menu, dev_state, fonts, shell::RootShell, state::AppState, theme, views};
 
 struct StderrLogger;
 
@@ -58,6 +61,7 @@ fn main() {
             }
 
             let app_state = cx.new(AppState::new);
+            views::links::init(app_state.downgrade(), cx);
             let quit_state = app_state.downgrade();
             cx.on_app_quit(move |cx| {
                 let _ = quit_state.update(cx, |state, _| state.shutdown());

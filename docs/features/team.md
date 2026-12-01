@@ -50,7 +50,7 @@ Why: live working moods let the operator tell at a glance whether a bot is resea
 
 ### Peer messaging
 
-- **One mechanism for all bot coordination.** Dino and peer bots coordinate work and handoffs exclusively in-process through `message_agent` (and shared `/board` cards via `team_tasks`); `POST /api/agents/:id/assign` remains strictly for operator Web UI / CLI direct messages to a bot, and `POST /api/agents/:id/handoff` is removed.
+- **One mechanism for all bot coordination.** Dino and peer bots coordinate work and handoffs exclusively in-process through `message_agent` (and shared `/board` cards via `team_tasks`); `POST /api/agents/:id/assign` remains strictly for operator desktop app / CLI direct messages to a bot, and `POST /api/agents/:id/handoff` is removed.
 - **Typed message contract.** A message carries `kind` (`request`, `handoff`, `question`, `deliverable`, `review_request`, `blocker`), `expected_proof`, `boundaries`, and `artifact_refs`. Every bot runs autonomously under host Security with no `oversight_override` gating.
 - **Context and provenance propagation.** Every message carries `mission_id`, `root_chat_conversation_id` (so shell approval cards appear in the operator's chat), `root_run_id`, `permission_policy`, and `permission_verified` (true only when originating from an authenticated operator turn or propagated from a verified message, enabling Auto Review safely across autonomous chains).
 - **Auto-wake and reply routing.** Bots default to `inbox_enabled: true` and wake automatically on pending messages. When a bot finishes a message from Dino or messages `main`, the dispatcher automatically wakes Dino on the originating chat lane (using untrusted agent-turn framing so peer bot text never forges operator authority or Pinned instructions) to verify proof and synthesize one answer. Replies between bots wake the requesting bot once per hop (never replying to a reply). When a peer bot's inbox run fails on a transient provider/network error, the server retries it once with backoff; if a teammate task still fails, the server posts a `blocker` message to `main`'s inbox (bounded by `max_mission_hops`) to automatically wake Dino on the originating chat lane so Dino can recover, reassign, or update the operator.
@@ -95,5 +95,4 @@ Why: forwarded reports read as several voices and bury the answer. Work that wen
 | `crates/server/src/routes/attention.rs` | Attention inbox routes |
 | `crates/server/src/routes/agent_loops.rs` | Recurring bot loop CRUD and run routes |
 | `crates/server/src/routes/background_runs.rs` | Starting and listing background runs for UI actions |
-| `web/src/features/agents` | Bot editor modal, avatars, moods, and recurring loops used inline on Home |
-| `web/src/components/attention/AttentionDialog.tsx`, `web/src/lib/attentionApi.ts` | Unified Attention List dialog and client API |
+| `crates/desktop/src/views/team`, `crates/desktop/src/views/chat/avatar.rs`, `crates/desktop/src/views/routines` | Bot editor, avatars and moods, and recurring loops on Home |

@@ -2,6 +2,7 @@ use std::fs;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 
+use rushdino_desktop::client::backend::SERVER_BINARY_NAME;
 use rushdino_desktop::client::{ApiClient, BackendProcess, Signer};
 use rushdino_desktop::models::{
     AgentListResponse, ConversationSelection, ConversationSummary, ConversationUpdates,
@@ -288,7 +289,7 @@ fn backend_binary_discovery_avoids_own_exe_and_honors_override() {
     fs::create_dir_all(&path_dir).unwrap();
 
     let own_exe = macos_dir.join("RushDino");
-    let path_bin = path_dir.join("rushdino");
+    let path_bin = path_dir.join(SERVER_BINARY_NAME);
     let override_bin = dir.join("custom-rushdino");
 
     fs::write(&own_exe, "#!/bin/sh\nexit 0\n").unwrap();
@@ -322,7 +323,7 @@ fn backend_binary_discovery_avoids_own_exe_and_honors_override() {
     assert_eq!(overridden, override_bin);
 
     // Resources/rushdino wins over PATH.
-    let res_bin = resources_dir.join("rushdino");
+    let res_bin = resources_dir.join(SERVER_BINARY_NAME);
     fs::write(&res_bin, "#!/bin/sh\nexit 0\n").unwrap();
     #[cfg(unix)]
     {
@@ -339,10 +340,29 @@ fn backend_binary_discovery_avoids_own_exe_and_honors_override() {
     assert_eq!(bundled, res_bin);
 
     let _ = fs::remove_dir_all(&dir);
-    let (api_port, web_port) = BackendProcess::free_port_pair().unwrap();
-    assert!(api_port > 0);
-    assert!(web_port > 0);
-    assert_ne!(api_port, web_port);
+    assert!(BackendProcess::free_port().unwrap() > 0);
+}
+
+/// The Windows package: `rushdino-desktop.exe` with the server beside it, no PATH install.
+#[test]
+fn backend_binary_discovery_finds_the_server_beside_the_desktop_executable() {
+    let dir = tempfile_dir("rushdino-desktop-sibling-test");
+    fs::create_dir_all(&dir).unwrap();
+    let own_exe = dir.join(if cfg!(windows) { "rushdino-desktop.exe" } else { "rushdino-desktop" });
+    let sibling = dir.join(SERVER_BINARY_NAME);
+    for file in [&own_exe, &sibling] {
+        fs::write(file, "#!/bin/sh\nexit 0\n").unwrap();
+        #[cfg(unix)]
+        {
+            let mut perms = fs::metadata(file).unwrap().permissions();
+            perms.set_mode(0o755);
+            fs::set_permissions(file, perms).unwrap();
+        }
+    }
+    let found = BackendProcess::resolve_server_binary_from(None, Some(&own_exe), None)
+        .expect("the sibling server resolves");
+    assert_eq!(found, sibling);
+    let _ = fs::remove_dir_all(&dir);
 }
 
 /// The launched server's lifeline: the desktop opts it in and holds stdin open, so the
@@ -365,7 +385,7 @@ fn launched_server_holds_a_lifeline_the_desktop_keeps_open() {
     perms.set_mode(0o755);
     fs::set_permissions(&fake_server, perms).unwrap();
 
-    let mut child = BackendProcess::server_command(&fake_server, 1, 2, "00")
+    let mut child = BackendProcess::server_command(&fake_server, 1, "00")
         .spawn()
         .expect("spawn fake server");
     std::thread::sleep(Duration::from_millis(300));
@@ -430,11 +450,12 @@ fn conversation_selection_prefers_first_existing_when_desktop_absent() {
 }
 
 #[test]
-fn backend_starts_and_fetches_live_endpoints_even_when_configured_web_port_is_occupied() {
+fn backend_starts_and_fetches_live_endpoints_with_a_retired_web_section() {
     let manifest_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let server_bin = manifest_dir
         .join("../..")
-        .join("target/debug/rushdino");
+        .join("target/debug")
+        .join(SERVER_BINARY_NAME);
     if !server_bin.is_file() {
         eprintln!(
             "skipping real-server integration test: {} not built",
@@ -487,12 +508,8 @@ fn backend_starts_and_fetches_live_endpoints_even_when_configured_web_port_is_oc
     rt.block_on(async {
         let (mut backend, health) = BackendProcess::start()
             .await
-            .expect("managed backend should start even when configured web.port is busy");
+            .expect("managed backend should start with an old [web] section on a busy port");
         assert_eq!(health.status, "ok");
-        assert_ne!(
-            backend.web_base_url.as_deref(),
-            Some(format!("http://127.0.0.1:{occupied_port}").as_str())
-        );
 
         let api = ApiClient::new(backend.base_url.clone(), &backend.secret_hex);
         let _agents = api.list_agents().await.expect("GET /api/agents");

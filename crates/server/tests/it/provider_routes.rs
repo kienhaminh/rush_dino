@@ -191,7 +191,7 @@ async fn get_json(app: &Router, uri: &str) -> (StatusCode, axum::http::HeaderMap
             Request::builder()
                 .method(Method::GET)
                 .uri(uri)
-                .header("origin", "http://localhost:3000")
+                .header("origin", "http://localhost:28847")
                 .body(Body::empty())
                 .expect("build request"),
         )
@@ -213,7 +213,7 @@ async fn post_empty_json(app: &Router, uri: &str) -> (StatusCode, Value) {
             Request::builder()
                 .method(Method::POST)
                 .uri(uri)
-                .header("origin", "http://localhost:3000")
+                .header("origin", "http://localhost:28847")
                 .body(Body::empty())
                 .expect("build request"),
         )
@@ -357,7 +357,7 @@ async fn provider_model_routes_report_catalog_metadata_without_provider_or_crede
         assert_eq!(status, StatusCode::OK, "profile {}", profile.id);
         assert_eq!(
             headers["access-control-allow-origin"],
-            "http://localhost:3000"
+            "http://localhost:28847"
         );
         let exposed: Vec<_> = headers["access-control-expose-headers"]
             .to_str()

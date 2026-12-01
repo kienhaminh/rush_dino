@@ -2,9 +2,15 @@
 title: "Windows"
 ---
 
-The native x64 CLI includes the Rust server and web app. It does not require
-WSL. Stable releases from v0.1.3 include `rushdino-windows-x86_64.exe` and its
-SHA-256 checksum. Windows CI validates filesystem, CLI and foreground server
+Windows uses the desktop app as its UI. Releases include
+`rushdino-desktop-windows-x86_64.zip`: unzip it anywhere and run `rushdino-desktop.exe`,
+which launches the `rushdino.exe` beside it and stops it when the app closes. The
+package is not code-signed yet, so SmartScreen may ask before the first run. Vibrancy
+is macOS-only; on Windows the chrome is solid.
+
+The native x64 CLI (`rushdino-windows-x86_64.exe` and its SHA-256 checksum, from
+v0.1.3) runs the same server headless. Neither requires WSL. Windows CI builds and
+tests the desktop app and validates filesystem, CLI and foreground server
 start/stop/restart contracts.
 
 ## Install a published release
@@ -16,7 +22,6 @@ then run `gh auth login` once with an account that can read this repository. In 
 gh release download v0.1.3 -R kienhaminh/rush_dino -p install.ps1 -O - | iex
 rushdino init
 rushdino start
-rushdino open
 ```
 
 The installer uses `GH_TOKEN`, `GITHUB_TOKEN`, or the active `gh` login for private
@@ -29,8 +34,7 @@ run `./install.ps1 -InstallDirectory 'C:\Tools\RushDino' -NoPath`.
 
 Data defaults to `%USERPROFILE%\.rushdino`; set `RUSHDINO_HOME` to use another home.
 Initialization protects that home and credentials with a current-user-only ACL.
-Configure providers using `rushdino configure --help`. `rushdino open` opens the
-web app with an authenticated launch link.
+Configure providers using `rushdino configure --help`.
 
 `rushdino start` registers a Scheduled Task for the current user and home, starts
 it, and starts it again at login. It does not run before login. If Task Scheduler
@@ -45,7 +49,7 @@ supports macOS and Linux only.
 ## Build from source
 
 Install Git, Rust with the MSVC toolchain, Visual Studio C++ Build Tools with the
-Windows SDK, and Bun. In a native Windows checkout:
+Windows SDK. In a native Windows checkout:
 
 ```powershell
 ./scripts/windows.ps1 -Action build
@@ -53,9 +57,8 @@ Windows SDK, and Bun. In a native Windows checkout:
 ./scripts/windows.ps1 -Action run
 ```
 
-The script builds the web app with the committed lockfile, then the native
-CLI. Add `-Release` for an optimized build. `-Action run` serves the built web UI
-and stays attached to the terminal. It is not a source watcher.
+The script builds the native CLI. Add `-Release` for an optimized build.
+`-Action run` starts the server and stays attached to the terminal. It is not a source watcher.
 
 ## Current limits
 
@@ -64,7 +67,7 @@ failures are surfaced instead of silently changing link behavior.
 
 The shell fence and Seatbelt-dependent provider backends are
 unavailable on Windows. Whole-disk scanning and cache cleanup are also unavailable.
-Host metrics, the CLI/server and embedded web app have native adapters.
+Host metrics and the CLI/server have native adapters.
 Scheduled Task lifecycle and running-executable installer replacement still need
 validation on a Windows host; CI covers filesystem/ACL and foreground lifecycle.
 

@@ -10,7 +10,7 @@ use tokio::sync::RwLock;
 
 use crate::input_request_gate::InputRequestGate;
 use crate::mcp_manager::McpManager;
-use crate::request_auth::{BrowserSessions, HmacAuthState};
+use crate::request_auth::HmacAuthState;
 use crate::runtime_log_store::RuntimeLogStore;
 use crate::runtime_state::{RuntimeState, RuntimeStatus};
 use rushdino_agent::AgentEngine;
@@ -51,7 +51,7 @@ pub struct PendingOAuthStore {
     outcomes: RwLock<HashMap<String, (OAuthOutcome, Instant)>>,
 }
 
-/// How long the web can still read how a callback sign-in ended.
+/// How long a client can still read how a callback sign-in ended.
 const OUTCOME_TTL: Duration = Duration::from_secs(600);
 const OPENROUTER_PENDING_LIMIT: usize = 128;
 pub(crate) const OPENROUTER_OAUTH_TTL: Duration = Duration::from_secs(300);
@@ -231,8 +231,6 @@ pub struct AppState {
     pub input_gate: Arc<InputRequestGate>,
     /// The operator's HMAC secret; operator authentication is always on (ADR 0063).
     pub hmac_auth: Arc<HmacAuthState>,
-    /// Launch tokens and signed browser sessions of the web listener.
-    pub browser_sessions: Arc<BrowserSessions>,
     pub operator: Arc<crate::operator::OperatorIdentity>,
     pub commands: Arc<crate::commands::CommandService>,
     /// Per-endpoint rate limiters — `None` when rate limiting is disabled.
@@ -287,7 +285,6 @@ impl AppState {
             start_time: Instant::now(),
             dictation_slots: Arc::new(tokio::sync::Semaphore::new(2)),
             input_gate: cfg.input_gate,
-            browser_sessions: Arc::new(BrowserSessions::new(&cfg.hmac_auth.secret)),
             hmac_auth: cfg.hmac_auth,
             commands: cfg.commands,
             rate_limiters: cfg.rate_limiters,

@@ -8,47 +8,34 @@ RushDino is a local place to chat with a team of AI agents. You talk to Main, th
 
 ## How it runs
 
-- **Web app** (`web/`): the primary development interface, served by the local Rust backend.
-- **macOS app** (`macos/`): the optional native SwiftUI client. It launches its own local Rust server.
+- **Desktop app** (`crates/desktop/`): the native GPUI app and the only UI, released for macOS and Windows. It launches its own local Rust server.
 - **Local server** (`rushdino start --foreground`): serves the HTTP API and SSE conversation notifications; dictation uses its own audio WebSocket. The app starts it on a free loopback port with a secret made for that launch; `rushdino start` runs it headless on port `28847`.
 - **CLI** (`rushdino`): the one shipped binary, which also runs the server; bootstrap, service control and recovery, with agent commands for when the app is unavailable.
 
 Runtime data lives in `~/.rushdino` (`config.toml`, `credentials.toml` and the SQLite database). `credentials.toml` holds the operator's API secret, which every request to the server is signed with; `rushdino init` or the first server start writes it. Set `RUSHDINO_HOME` to use another directory.
 
-## Run web and backend locally
+## Run the desktop app and server locally
 
-Requires Rust stable, Python 3 and Bun. Install web dependencies once, then run:
-
-```bash
-(cd web && bun install --frozen-lockfile)
-./scripts/build-and-run.sh         # Bun/Vite HMR + backend with Rust-only rebuilds
-./scripts/dev-watch.sh             # alias for the same development session
-./scripts/build-and-run.sh build   # build only
-```
-
-Open the one-time launch link it prints (it starts your browser session and lands on
-Vite at `http://127.0.0.1:5173`); `rushdino open --url <gateway>` with the same
-`RUSHDINO_HOME` makes another. Development defaults to `~/.rushdino`, reusing your
-config, provider credentials and database. Stop an existing RushDino service with
-`rushdino stop` before starting dev. Set `RUSHDINO_HOME` to use another directory.
-Ports and watcher behavior are in [docs/engineering/development.md](docs/engineering/development.md).
-
-## Optional macOS client
-
-Requires Xcode in addition to Rust and Bun:
+Requires Rust stable and Python 3. The desktop app is its own Cargo workspace in
+`crates/desktop/` (toolchain `1.100.1`); run its Cargo commands from inside that folder.
 
 ```bash
-./scripts/build-and-run.sh --macos
-./scripts/dev-watch.sh --macos
+./scripts/dev-server-desktop.sh           # server + desktop live dev with cargo-watch
+./scripts/dev-watch.sh                    # alias for the same session
+./scripts/build-and-run.sh                # build server + desktop, assemble dist/RushDino.app and run it
+./scripts/build-and-run.sh build          # build the bundle only
+./scripts/build-and-run.sh release        # optimized, ad-hoc signed local bundle
 ```
 
-Native modes remain available through `--macos`, for example
-`./scripts/build-and-run.sh --macos smoke`. The native implementation lives in
-`scripts/build-macos.sh`. Or open `macos/RushDino.xcodeproj` in Xcode.
+Development defaults to `~/.rushdino`, reusing your config, provider credentials and
+database. Stop an existing RushDino service with `rushdino stop` before starting dev.
+Set `RUSHDINO_HOME` to use another directory. `scripts/sign-and-notarize.sh` signs,
+notarizes and staples `dist/RushDino.app`. Watcher behavior is in
+[docs/engineering/development.md](docs/engineering/development.md).
 
 ## Windows
 
-Native Windows x64 builds use `rushdino.exe` with an embedded web app.
+Windows x64 releases ship the desktop app (`rushdino-desktop-windows-x86_64.zip`, the app with its server beside it) and `rushdino.exe`, the CLI and server alone.
 See the [Windows guide](docs/windows.md) for installation, source builds,
 Scheduled Task startup, and current feature limits. `scripts/install.ps1` installs
 the native release; `scripts/windows.ps1 -Action build` builds it from source.
@@ -64,15 +51,14 @@ Install:
 curl -fsSL https://raw.githubusercontent.com/kienhaminh/rush_dino/main/scripts/install.sh | bash
 ```
 
-From a source checkout, `./scripts/install.sh` builds and installs the CLI instead (with Bun installed it also builds the web UI into the binary). Then:
+From a source checkout, `./scripts/install.sh` builds and installs the CLI instead. Then:
 
 ```bash
-rushdino init --web               # needs Tailscale; or --no-web; on a terminal, init asks
+rushdino init
 rushdino start              # add --foreground to stay attached
-rushdino open               # open the web app with a one-time launch link
 ```
 
-Then connect a provider: Main runs on an OpenAI connection, and OpenAI and Anthropic connect only by subscription sign-in from the desktop app's Settings › Providers, with no API key and no CLI model setup. OpenRouter, OpenCode and Vercel AI Gateway connect with an API key, there or with `rushdino configure --provider openrouter --api-key-stdin < key.txt`; with no arguments `configure` asks on a terminal. Each bot defaults to Auto for the harness default, without a TypeSafe key or routing call, and exposes Model and Effort controls in the right-hand Bot Info panel for an explicit provider/model and reasoning effort on the next turn; Main picks a tier for delegated work. `--web` serves the web app on `127.0.0.1:28848` and publishes it to your tailnet as `https://<machine>.<tailnet>.ts.net/` through `tailscale serve`. It requires [Tailscale](https://tailscale.com/download) installed and connected (`tailscale up`), with MagicDNS and HTTPS certificates enabled for the tailnet; without Tailscale, init refuses to turn the web UI on. A browser gets in only through a one-time launch link: `rushdino open` opens one on this machine, and `rushdino open --tailnet --print` prints one to open on another device. The session lasts 30 days. Restrict who reaches the machine with Tailscale ACLs; Funnel requests are refused. On Linux, `rushdino start` installs a systemd user service and enables lingering so it keeps running after you log out.
+Then connect a provider: Main runs on an OpenAI connection, and OpenAI and Anthropic connect only by subscription sign-in from the desktop app's Settings › Providers, with no API key and no CLI model setup. OpenRouter, OpenCode and Vercel AI Gateway connect with an API key, there or with `rushdino configure --provider openrouter --api-key-stdin < key.txt`; with no arguments `configure` asks on a terminal. Each bot defaults to Auto for the harness default, without a TypeSafe key or routing call, and exposes Model and Effort controls in the right-hand Bot Info panel for an explicit provider/model and reasoning effort on the next turn; Main picks a tier for delegated work. On Linux, `rushdino start` installs a systemd user service and enables lingering so it keeps running after you log out.
 
 ## Automatic updates on macOS and Linux
 
@@ -97,9 +83,13 @@ The launcher respects `RUSHDINO_HOME`; settings and receipts live under its
 `updates/` directory. Automatic installation supports `/usr/local/bin/rushdino` and
 `~/.local/bin/rushdino`; keep that directory writable by the service user.
 Source checkouts, debug binaries, Homebrew Cellar/Caskroom installs and `.app`
-bundles do not auto-install. This updates the CLI/server service, not the native
-macOS app bundle. Existing foreground services must be restarted once with the
+bundles do not auto-install. This updates the CLI/server service, not the desktop
+app bundle. Existing foreground services must be restarted once with the
 new CLI to adopt the managed launcher.
+
+Remote web access is gone: if you ran `rushdino init --web` before, remove the
+leftover Tailscale rule once with `tailscale serve --https=443 off` (with `sudo`
+if Tailscale asks).
 
 Validation runs without agent workers and can restore the prior executables and
 database if it fails. A failure after normal work is enabled retains backups and
@@ -113,7 +103,7 @@ publisher signing and notarization are not configured by this mechanism.
 
 ## CLI
 
-Run `rushdino --help` for commands. Service control (`init`, `start`, `stop`, `restart`, `status`, `open`, `health`, `capabilities`, `doctor`, `configure`, `updates`, `upgrade`, `downgrade`, `reset`, `uninstall`) sits beside one command per object: `session`, `agent`, `task`, `memory`, `image`, `skill`, `space`, `build`, `run`, `process` and `config`, each with actions such as `list`, `get`, `create` and `search`. Use each command's `--help` for its arguments.
+Run `rushdino --help` for commands. Service control (`init`, `start`, `stop`, `restart`, `status`, `health`, `capabilities`, `doctor`, `configure`, `updates`, `upgrade`, `downgrade`, `reset`, `uninstall`) sits beside one command per object: `session`, `agent`, `task`, `memory`, `image`, `skill`, `space`, `build`, `run`, `process` and `config`, each with actions such as `list`, `get`, `create` and `search`. Use each command's `--help` for its arguments.
 
 ## Development
 

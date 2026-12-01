@@ -18,7 +18,7 @@ use crate::models::{
     InputRequestResponse, InputRequestStatus, InstallSpaceRequest, MetricsResponse,
     PersistAgentRequest, ProviderProfileSummary, QuerySpaceRequest, RunDetailResponse,
     RunListResponse, SpaceView, SubscriptionMetrics, SystemCapabilitiesResponse, TeamActivityPage,
-    ThinkingLevelResponse, ToggleSpaceRequest, UninstallSpaceResponse, WebLaunchTokenResponse,
+    ThinkingLevelResponse, ToggleSpaceRequest, UninstallSpaceResponse,
 };
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
@@ -744,10 +744,6 @@ impl ApiClient {
             None,
         )
         .await
-    }
-
-    pub async fn issue_web_launch_token(&self) -> Result<WebLaunchTokenResponse, ApiError> {
-        self.post_json("/api/web/launch-tokens", None).await
     }
 
     // --- Settings / Providers / Metrics / Usage ---

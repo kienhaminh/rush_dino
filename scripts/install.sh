@@ -322,17 +322,8 @@ workdir="$(mktemp -d)"
 trap 'rm -rf "$workdir"' EXIT
 
 if [[ "$build_from_source" == "true" ]]; then
-  # --- 4a: Build the browser workspace the server embeds ---
-  step "Step 4a: Building Browser Workspace..."
-  if command -v bun >/dev/null 2>&1; then
-    ( cd "${REPO_ROOT}/web" && bun install --frozen-lockfile && bun run build )
-    success "Browser workspace built."
-  else
-    warn "Bun not found; the binary will not include the web UI (rushdino init --web needs it)."
-  fi
-
-  # --- 4b: Build Rust binary ---
-  step "Step 4b: Building Rust Binary..."
+  # --- 4: Build Rust binary ---
+  step "Step 4: Building Rust Binary..."
   # Evaluate memory-aware flags before invoking cargo
   # shellcheck disable=SC2046
   extra_flags="$(cargo_build_flags)"
@@ -445,4 +436,4 @@ echo -e "\n${DIM}========================================${NC}"
 echo -e "🚀 ${GREEN}${BOLD}RushDino successfully installed!${NC}"
 echo -e "📂 Location: ${BLUE}${install_dir}/rushdino${NC}"
 echo -e "\n${BOLD}Next steps:${NC}"
-echo -e "  Run ${YELLOW}rushdino init${NC} to configure your setup (add ${YELLOW}--web${NC} to reach the web UI over your tailnet; needs Tailscale)."
+echo -e "  Run ${YELLOW}rushdino init${NC} to configure your setup."

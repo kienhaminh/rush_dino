@@ -5,7 +5,7 @@ description: "Each bot's own accounts on outside platforms, the chats it sits in
 
 A bot works like an employee. **RushDino is the office**: the operator gives work, manages the team, and the bots talk to each other there. **Channels are where a bot meets people outside**, on the platforms they already use, through the bot's own account. Telegram is the first platform; the gateway keeps platforms behind one adapter so Discord and others plug in the same way.
 
-<Info>**Status:** Built for Telegram: per-bot accounts, the operator's paired DM, groups, supergroup topics and DMs with other people, routing between several bots in one chat, the channel card, `channel_send`, and channel review in the web app. Other platforms are planned.</Info>
+<Info>**Status:** Built for Telegram: per-bot accounts, the operator's paired DM, groups, supergroup topics and DMs with other people, routing between several bots in one chat, the channel card, `channel_send`, and channel review in the desktop app. Other platforms are planned.</Info>
 
 ## How it works
 
@@ -25,7 +25,7 @@ flowchart LR
 
 ### Accounts
 
-- **A bot has its own account on each platform.** An account belongs to exactly one bot and is never shared. On Telegram it is the bot's BotFather token, connected through the bot's Telegram routes ([Web app](web-app.md#telegram)); the token stays in `credentials.toml`.
+- **A bot has its own account on each platform.** An account belongs to exactly one bot and is never shared. On Telegram it is the bot's BotFather token, connected through the bot's Telegram routes ([Desktop app](desktop-app.md#telegram)); the token stays in `credentials.toml`.
 - **The operator's private DM is the office line.** The one private chat paired with `/pair <CODE>` keeps the operator's authority and runs as it always has: Main on `desktop`, a teammate through its inbox. Everything below is about every other chat.
 - **The operator is recognised everywhere on the platform.** The Telegram user who paired any bot's DM is the `operator` participant in every channel on Telegram.
 
@@ -42,7 +42,7 @@ Why: anyone can add a Telegram bot to a group. Holding unknown chats until the o
 
 - **One copy of each message.** Several bots in one chat each receive the same message; the gateway keeps one copy per channel and platform message id, and only that copy is routed.
 - **One bot answers.** A message that `@mentions` a seated bot goes to that bot; a reply to a seated bot's message goes to that bot; anything else goes to the lead. An observer is never chosen. If no seat can answer, the message is kept and nobody replies.
-- **Telegram privacy mode.** In groups a Telegram bot receives only commands, mentions and replies to it unless its privacy mode is off in BotFather or it is an admin. The web app says so when a group channel is reviewed.
+- **Telegram privacy mode.** In groups a Telegram bot receives only commands, mentions and replies to it unless its privacy mode is off in BotFather or it is an admin. The desktop app says so when a group channel is reviewed.
 
 ### Channel turns
 
@@ -73,7 +73,7 @@ Why: the operator manages work from RushDino and expects the bot to act outside 
 <CardGroup cols={2}>
   <Card title="Team" icon="users" href="/features/team">Inbox turns, lanes and peer messaging that channel turns reuse.</Card>
   <Card title="Safety" icon="shield-halved" href="/features/safety#external-channels">Why channel text never carries the operator's authority.</Card>
-  <Card title="Web app" icon="window" href="/features/web-app#telegram">Connecting a bot's Telegram account and reviewing channels.</Card>
+  <Card title="Desktop app" icon="window" href="/features/desktop-app#telegram">Connecting a bot's Telegram account and reviewing channels.</Card>
   <Card title="Memory" icon="brain" href="/features/memory">Channel conversations stay out of Dreaming.</Card>
 </CardGroup>
 
@@ -87,4 +87,4 @@ Why: the operator manages work from RushDino and expects the bot to act outside 
 | `crates/server/src/routes/channels.rs` | Operator-only channel routes |
 | `crates/agent/src/channel_turn.rs` | What a channel turn is and may do |
 | `crates/agent/src/tools/channel_send.rs` | The `channel_send` tool |
-| `web/src/features/channels` | Channel review in the web app |
+| `crates/desktop/src/views/channels` | Channel review in the desktop app |

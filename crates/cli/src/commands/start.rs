@@ -41,9 +41,6 @@ pub async fn run(
     )?;
 
     println!("\n🚀 RushDino started as system service!");
-    if config.web.enabled {
-        println!("Web UI: run `rushdino open` (`rushdino open --tailnet --print` for a link to use on another device)");
-    }
     println!("Log: {}", log_path.display());
     Ok(())
 }

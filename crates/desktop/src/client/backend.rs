@@ -11,6 +11,9 @@ use crate::client::signer::Signer;
 use crate::models::HealthResponse;
 
 const MAX_STDERR_BYTES: usize = 4096;
+/// The server binary's file name: `rushdino`, or `rushdino.exe` on Windows, where the desktop
+/// ships as `rushdino-desktop.exe` beside it.
+pub const SERVER_BINARY_NAME: &str = if cfg!(windows) { "rushdino.exe" } else { "rushdino" };
 /// Opts the launched server into watching its stdin as the desktop's lifeline.
 const PARENT_LIFELINE_ENV: &str = "RUSHDINO_PARENT_LIFELINE";
 
@@ -19,7 +22,6 @@ const PARENT_LIFELINE_ENV: &str = "RUSHDINO_PARENT_LIFELINE";
 #[derive(Debug)]
 pub struct BackendProcess {
     pub base_url: String,
-    pub web_base_url: Option<String>,
     pub secret_hex: String,
     child: Option<Child>,
 }
@@ -32,17 +34,11 @@ impl BackendProcess {
             && !url.trim().is_empty()
         {
             let base_url = url.trim().trim_end_matches('/').to_owned();
-            let web_base_url = std::env::var("RUSHDINO_WEB_URL")
-                .ok()
-                .map(|v| v.trim().trim_end_matches('/').to_owned())
-                .filter(|v| !v.is_empty())
-                .or_else(|| Some(base_url.clone()));
             let secret_hex = std::env::var("RUSH_DINO_API_SECRET").unwrap_or_default();
             let health = Self::wait_until_healthy(&base_url, None, None).await?;
             return Ok((
                 Self {
                     base_url,
-                    web_base_url,
                     secret_hex,
                     child: None,
                 },
@@ -53,15 +49,14 @@ impl BackendProcess {
         Self::start().await
     }
 
-    /// Spawns a managed `rushdino start --foreground` child process on free API and web ports.
+    /// Spawns a managed `rushdino start --foreground` child process on a free API port.
     pub async fn start() -> Result<(Self, HealthResponse)> {
         let bin = Self::resolve_server_binary()?;
-        let (port, web_port) = Self::free_port_pair()?;
+        let port = Self::free_port()?;
         let base_url = format!("http://127.0.0.1:{port}");
-        let web_base_url = format!("http://127.0.0.1:{web_port}");
         let secret_hex = Signer::random_secret_hex();
 
-        let mut cmd = Self::server_command(&bin, port, web_port, &secret_hex);
+        let mut cmd = Self::server_command(&bin, port, &secret_hex);
         let mut child = cmd
             .spawn()
             .with_context(|| format!("failed to spawn rushdino binary at {}", bin.display()))?;
@@ -72,7 +67,6 @@ impl BackendProcess {
 
         let mut process = Self {
             base_url: base_url.clone(),
-            web_base_url: Some(web_base_url),
             secret_hex,
             child: Some(child),
         };
@@ -90,7 +84,7 @@ impl BackendProcess {
     /// The `rushdino start --foreground` launch. The server gets a lifeline on stdin: the
     /// write end stays in the `Child` for the desktop's whole life, so the server shuts down
     /// once it closes, however the desktop ended (quit, signal, kill or crash).
-    pub fn server_command(bin: &Path, port: u16, web_port: u16, secret_hex: &str) -> Command {
+    pub fn server_command(bin: &Path, port: u16, secret_hex: &str) -> Command {
         let mut cmd = Command::new(bin);
         cmd.args(["start", "--foreground"]);
         if let Some(home) = dirs::home_dir() {
@@ -98,8 +92,6 @@ impl BackendProcess {
         }
         cmd.env("RUSHDINO_HOST", "127.0.0.1");
         cmd.env("RUSHDINO_PORT", port.to_string());
-        cmd.env("RUSHDINO_WEB__HOST", "127.0.0.1");
-        cmd.env("RUSHDINO_WEB__PORT", web_port.to_string());
         cmd.env("RUSH_DINO_API_SECRET", secret_hex);
         cmd.env(PARENT_LIFELINE_ENV, "1");
         if std::env::var_os("RUST_LOG").is_none() {
@@ -108,6 +100,12 @@ impl BackendProcess {
         cmd.stdin(Stdio::piped());
         cmd.stdout(Stdio::null());
         cmd.stderr(Stdio::piped());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt as _;
+            // CREATE_NO_WINDOW: the server runs without a console window of its own.
+            cmd.creation_flags(0x0800_0000);
+        }
         cmd
     }
 
@@ -190,28 +188,11 @@ impl BackendProcess {
         Ok(port)
     }
 
-    /// Reserves two distinct ephemeral loopback ports for the API and web listeners.
-    pub fn free_port_pair() -> Result<(u16, u16)> {
-        let first =
-            TcpListener::bind("127.0.0.1:0").context("could not bind ephemeral API port")?;
-        let second =
-            TcpListener::bind("127.0.0.1:0").context("could not bind ephemeral web port")?;
-        let first_port = first
-            .local_addr()
-            .context("could not inspect bound ephemeral API port")?
-            .port();
-        let second_port = second
-            .local_addr()
-            .context("could not inspect bound ephemeral web port")?
-            .port();
-        Ok((first_port, second_port))
-    }
-
     /// Locates the `rushdino` server binary:
     /// 1. `RUSHDINO_SERVER_BIN` env override
-    /// 2. `.app/Contents/Resources/rushdino` relative to current executable
-    /// 3. Sibling `rushdino` binary next to current executable (excluding self on APFS)
-    /// 4. `rushdino` on `PATH` (excluding self on APFS)
+    /// 2. `.app/Contents/Resources/rushdino` relative to current executable (macOS bundle)
+    /// 3. Sibling server binary next to current executable (Windows package; excluding self)
+    /// 4. The server binary on `PATH` (excluding self)
     pub fn resolve_server_binary() -> Result<PathBuf> {
         let own_exe = std::env::current_exe().ok();
         let env_override = std::env::var_os("RUSHDINO_SERVER_BIN")
@@ -241,13 +222,13 @@ impl BackendProcess {
             && let Some(parent) = exe.parent()
         {
             if let Some(contents_dir) = parent.parent() {
-                candidates.push(contents_dir.join("Resources").join("rushdino"));
+                candidates.push(contents_dir.join("Resources").join(SERVER_BINARY_NAME));
             }
-            candidates.push(parent.join("rushdino"));
+            candidates.push(parent.join(SERVER_BINARY_NAME));
         }
         if let Some(paths) = path_env {
             for dir in std::env::split_paths(paths) {
-                candidates.push(dir.join("rushdino"));
+                candidates.push(dir.join(SERVER_BINARY_NAME));
             }
         }
 

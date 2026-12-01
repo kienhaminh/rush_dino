@@ -11,15 +11,15 @@ const LOGO_RASTER_SCALE: u32 = 2;
 
 use crate::theme::ActiveRushTheme as _;
 
-const OPENAI_SVG: &str = include_str!("../../../web/public/providers/openai.svg");
-const CLAUDE_SVG: &str = include_str!("../../../web/public/providers/claude-color.svg");
-const ANTIGRAVITY_SVG: &str = include_str!("../../../web/public/providers/antigravity.svg");
-const OPENCODE_SVG: &str = include_str!("../../../web/public/providers/opencode.svg");
-const OPENROUTER_SVG: &str = include_str!("../../../web/public/providers/openrouter.svg");
-const VERCEL_SVG: &str = include_str!("../../../web/public/providers/vercel.svg");
-const TYPESAFE_PNG: &[u8] = include_bytes!("../../../web/public/providers/typesafe.png");
+const OPENAI_SVG: &str = include_str!("../assets/providers/openai.svg");
+const CLAUDE_SVG: &str = include_str!("../assets/providers/claude-color.svg");
+const ANTIGRAVITY_SVG: &str = include_str!("../assets/providers/antigravity.svg");
+const OPENCODE_SVG: &str = include_str!("../assets/providers/opencode.svg");
+const OPENROUTER_SVG: &str = include_str!("../assets/providers/openrouter.svg");
+const VERCEL_SVG: &str = include_str!("../assets/providers/vercel.svg");
+const TYPESAFE_PNG: &[u8] = include_bytes!("../assets/providers/typesafe.png");
 
-/// Official provider and coding-agent CLI brand marks imported from `web/public/providers/`.
+/// Official provider and coding-agent CLI brand marks bundled in `assets/providers/`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BrandLogoKind {
     OpenAI,
@@ -123,7 +123,7 @@ pub fn rasterize_brand_logo(
     Some(rendered)
 }
 
-/// Renders an embedded provider or CLI brand mark (`size_px` logical pixels) matching `ProviderLogo.tsx`.
+/// Renders an embedded provider or CLI brand mark (`size_px` logical pixels).
 pub fn render_provider_logo(kind: &str, size_px: f32, cx: &App) -> Option<AnyElement> {
     let logo_kind = BrandLogoKind::from_str_id(kind)?;
     let is_dark = cx.rush_theme().is_dark;

@@ -1,6 +1,6 @@
 //! The Build Space page's data (`/api/spaces/build/*`) and its rules: sidebar counts, the
 //! project tree, the new session screen, the thread's timeline, the session panel's tabs and the
-//! file, diff and process views (docs/features/spaces.md, docs/features/web-app.md).
+//! file, diff and process views (docs/features/spaces.md, docs/features/desktop-app.md).
 
 use std::collections::{BTreeMap, HashMap};
 

@@ -53,6 +53,27 @@ jobs:
           & $binary --help
           if ($LASTEXITCODE -ne 0) { throw 'Reinstalled binary failed startup' }
 
+  desktop:
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: bash
+        working-directory: crates/desktop
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install the pinned desktop toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/desktop
+          cache-on-failure: true
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Test
+        run: cargo test --locked
+      - name: Build release app
+        run: cargo build --locked --release
+
   dispatch-contract:
     runs-on: ubuntu-latest
     steps:
@@ -70,10 +91,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: web/package.json
-      - name: Build native CLI with embedded web workspace
+      - name: Build native CLI
         shell: powershell
         run: ./scripts/windows.ps1 -Action build
       - name: Check native target

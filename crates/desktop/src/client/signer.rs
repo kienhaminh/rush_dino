@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 
 type HmacSha256 = Hmac<Sha256>;
 
-/// HMAC-SHA256 request signer matching `crates/security/src/auth_hmac.rs` and `Signer.swift`.
+/// HMAC-SHA256 request signer matching `crates/security/src/auth_hmac.rs`.
 ///
 /// Canonical string: `{timestamp}:{nonce}:{METHOD}:{path_without_query}:{sha256_hex(body)}`.
 /// Header value: `HMAC-SHA256 {timestamp}.{nonce}.{base64url_nopad(signature)}`.
@@ -51,7 +51,7 @@ impl Signer {
         format!("{timestamp}:{nonce}:{method}:{path_without_query}:{body_hash}")
     }
 
-    /// Decode a hex string; invalid byte pairs are skipped (matching `Signer.swift`).
+    /// Decode a hex string; invalid byte pairs are skipped.
     pub fn decode_hex(hex_str: &str) -> Vec<u8> {
         let bytes = hex_str.as_bytes();
         let mut out = Vec::with_capacity(bytes.len() / 2);

@@ -16,14 +16,13 @@ title: "Development"
 
 ## Dead-code analysis
 
-- Run `python3 scripts/deadcode.py --build` (`--full`, `--swift` with Periphery 3.8.0 for macOS); requires `cargo-machete` and `RUST_ANALYZER="rustup run 1.98.0 rust-analyzer"`. Record kept exceptions in `.config/deadcode.toml`.
+- Run `python3 scripts/deadcode.py --build` (`--full`); requires `cargo-machete` and `RUST_ANALYZER="rustup run 1.98.0 rust-analyzer"`. Record kept exceptions in `.config/deadcode.toml`.
 
 ## Dev entrypoints and tools
 
-- **Web + Server**: `./scripts/build-and-run.sh` (`./scripts/dev-watch.sh`; `build` for production). Run `rushdino stop` first if another backend owns `~/.rushdino` (or set `RUSHDINO_HOME`); override ports via `RUSHDINO_PORT` / `RUSHDINO_WEB_PORT` / `RUSHDINO_WEB_VITE_PORT`.
-- **GPUI Desktop + Server**: `./scripts/dev-server-desktop.sh` (alias `./scripts/dev-watch.sh --desktop`; supports `--reset`, `--desktop-only`, `--once`, `RUSHDINO_DEV_SERVER_LOGS=1`) for standalone `crates/desktop/` (`rust-toolchain.toml` = `1.100.1`), running independent Server (`target/`) and Desktop (`crates/desktop/target/`) `cargo-watch` loops with persistent dev UI state; run `clippy` + `test` only before committing.
-- **macOS native**: `./scripts/dev-watch.sh --macos` and `./scripts/build-and-run.sh --macos [mode]` (`scripts/sign-and-notarize.sh` requires explicit authorization).
-- **TypeScript (`web/`, `landing/`)**: use Bun (`bun install --frozen-lockfile`, `bun run <script>`). Note: `web/` uses TypeScript 7 (`@typescript/native`) for `typecheck` and aliases `typescript` to `@typescript/typescript6` (`tsc6`) for `typescript-eslint`.
+- **Desktop + Server (live dev)**: `./scripts/dev-server-desktop.sh` (alias `./scripts/dev-watch.sh`, which defaults to the desktop; `--desktop` is still accepted; supports `--reset`, `--desktop-only`, `--once`, `RUSHDINO_DEV_SERVER_LOGS=1`) for standalone `crates/desktop/` (`rust-toolchain.toml` = `1.100.1`), running independent Server (`target/`) and Desktop (`crates/desktop/target/`) `cargo-watch` loops with persistent dev UI state; run `clippy` + `test` only before committing. Run `rushdino stop` first if another backend owns `~/.rushdino` (or set `RUSHDINO_HOME`).
+- **App bundle**: `./scripts/build-and-run.sh [run|build|release]` builds the server and desktop and assembles `dist/RushDino.app` (bundle files in `crates/desktop/bundle/`); `scripts/sign-and-notarize.sh` signs, notarizes and staples it and requires explicit authorization.
+- **Landing (`landing/`)**: use Bun (`bun install --frozen-lockfile`, `bun run <script>`).
 - **Diagnostics**: `python3 scripts/benchmark.py [--compare <prev.json>]` for boot/memory/latency; `RUST_LOG=info,rushdino_latency=debug` for slow turns (`rushdino_latency` in `crates/server`); `python3 -m unittest discover -s scripts/tests`; `RUSHDINO_HOME=<home> scripts/sanity/inspect.sh messages|runs|spans` for read-only DB inspection.
 - **Real-model evals & live checks** (run separately from `cargo test --workspace`; see `crates/server/tests/eval/main.rs` for env options):
   - Main agent: `RUSHDINO_EVAL_HOME=<home> RUSHDINO_EVAL_PROFILE=<profile> cargo test -p rushdino-server --test eval -- --ignored --nocapture`

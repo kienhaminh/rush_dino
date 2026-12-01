@@ -17,13 +17,13 @@ use crate::models::{ConversationRun, SubscriptionMetrics};
 use crate::state::{AppState, NavSection, ServerStatus, SettingsSectionKind};
 use crate::theme::{ActiveRushTheme, RADIUS_MD, RADIUS_PILL};
 
-/// Outer rail width matching `web/src/styles/shell.css` (`--rail-width: 48px`).
+/// Outer rail width.
 pub const RAIL_WIDTH: gpui::Pixels = px(48.0);
 /// Rail items: 32px squares with `md` corners.
 const RAIL_ITEM_SIZE: gpui::Pixels = px(32.0);
 const RAIL_ITEM_RADIUS: gpui::Pixels = RADIUS_MD;
 
-/// Renders the left `chrome` navigation rail matching `WorkspaceRail.tsx`:
+/// Renders the left `chrome` navigation rail:
 /// Home (`House`), Board (`Columns3`), Spaces (`Boxes`), divider + enabled Space shortcuts, and
 /// bottom-pinned per-provider quota rings + Settings (`SlidersHorizontal`) with status dot.
 pub fn render_rail(app_state: &Entity<AppState>, _window: &mut Window, cx: &App) -> AnyElement {
