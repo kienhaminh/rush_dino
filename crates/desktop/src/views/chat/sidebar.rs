@@ -32,7 +32,7 @@ fn conversation_source_label(source: &str) -> String {
 /// top-right Search + New Bot buttons, hero blue Dino avatar, and flat scrollable peer bots list.
 pub fn render_sidebar(
     view: &ChatView,
-    _window: &mut Window,
+    window: &mut Window,
     cx: &mut Context<ChatView>,
 ) -> AnyElement {
     let rush = *cx.rush_theme();
@@ -94,7 +94,11 @@ pub fn render_sidebar(
                 .w_full()
                 .h(PAGE_HEADER_HEIGHT)
                 .flex_shrink_0()
-                .pl(clear_lights(px(16.0), cx))
+                .pl(clear_lights(
+                    px(16.0),
+                    crate::shell::rail::RAIL_WIDTH,
+                    window,
+                ))
                 .pr_2()
                 .items_center()
                 .justify_end()

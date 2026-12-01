@@ -184,7 +184,7 @@ impl BrainView {
         }
     }
 
-    fn render_side(&self, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
+    fn render_side(&self, rush: RushTheme, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let data = self.app_state.read(cx).brain.clone();
         let data = &data;
         let tabs: Vec<AnyElement> = BrainTab::ALL
@@ -229,7 +229,11 @@ impl BrainView {
                     .h(PAGE_HEADER_HEIGHT)
                     .mb_1()
                     .flex_shrink_0()
-                    .pl(clear_lights(px(10.0), cx))
+                    .pl(clear_lights(
+                        px(10.0),
+                        crate::shell::rail::RAIL_WIDTH,
+                        window,
+                    ))
                     .pr(px(10.0))
                     .items_center()
                     .when(self.tab != BrainTab::Knowledge, |this| {
@@ -351,7 +355,7 @@ impl Render for BrainView {
             window.focus(&self.focus_handle, cx);
         }
         let floating = f32::from(window.viewport_size().width) < INSPECTOR_DOCK_MIN;
-        let side = self.render_side(rush, cx);
+        let side = self.render_side(rush, window, cx);
         let content = match self.tab {
             BrainTab::Memory => memory::render(self, floating, rush, window, cx),
             BrainTab::Knowledge => parts::knowledge_empty(rush),

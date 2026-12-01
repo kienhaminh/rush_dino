@@ -286,7 +286,7 @@ impl Render for DesignSpaceView {
         let body = match self.render_without_file(rush, cx) {
             Some(center) => center,
             None => {
-                let panel = self.render_panel(rush, cx);
+                let panel = self.render_panel(rush, window, cx);
                 let canvas = self.render_canvas(&main, rush, cx);
                 let inspector = self.render_inspector(&main, rush, cx);
                 let chat = self.render_chat(&main, rush, window, cx);

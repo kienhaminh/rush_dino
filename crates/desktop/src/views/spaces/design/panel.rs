@@ -63,7 +63,7 @@ impl DesignSpaceView {
         }
     }
 
-    pub(crate) fn render_panel(&mut self, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_panel(&mut self, rush: RushTheme, window: &gpui::Window, cx: &mut Context<Self>) -> AnyElement {
         let (file, files, pages, shown_folder, frames, sel_frame, sel_layer, registering, register_error) = {
             let page = &self.app_state.read(cx).space_pages.design;
             let detail = page.detail.ready().cloned().unwrap_or_default();
@@ -123,7 +123,7 @@ impl DesignSpaceView {
         let header = window_drag(div().id("design-file-header"))
             .h(PAGE_HEADER_HEIGHT)
             .flex_shrink_0()
-            .pl(clear_lights(px(14.0), cx))
+            .pl(clear_lights(px(14.0), crate::shell::rail::RAIL_WIDTH, window))
             .pr(px(10.0))
             .flex()
             .items_center()

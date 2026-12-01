@@ -14,7 +14,7 @@ use crate::shell::{PAGE_HEADER_HEIGHT, clear_lights, window_drag};
 use crate::theme::{RADIUS_MD, RushTheme, TYPE_MICRO, TYPE_SECONDARY, icon_button};
 
 impl OfficeSpaceView {
-    pub(crate) fn render_tree(&mut self, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_tree(&mut self, rush: RushTheme, window: &gpui::Window, cx: &mut Context<Self>) -> AnyElement {
         let page = &self.app_state.read(cx).space_pages.office;
         let pages = page.pages.clone();
         let view = page.view;
@@ -88,7 +88,7 @@ impl OfficeSpaceView {
         let header = window_drag(div().id("office-tree-header"))
             .h(PAGE_HEADER_HEIGHT)
             .flex_shrink_0()
-            .pl(clear_lights(px(14.0), cx))
+            .pl(clear_lights(px(14.0), crate::shell::rail::RAIL_WIDTH, window))
             .pr(px(8.0))
             .flex()
             .items_center()

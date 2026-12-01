@@ -1079,7 +1079,7 @@ impl Render for ChannelsView {
                 window_drag(h_flex().id("channels-header"))
             .h(PAGE_HEADER_HEIGHT)
             .flex_shrink_0()
-            .pl(clear_lights(px(PAGE_PAD_X), cx))
+            .pl(clear_lights(px(PAGE_PAD_X), crate::shell::rail::RAIL_WIDTH, window))
                     .pr(px(PAGE_PAD_X))
                     .items_center()
                     .child(

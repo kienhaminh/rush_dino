@@ -10,8 +10,8 @@ use crate::dev_state::{self, SavedWindowBounds};
 
 use crate::fonts::UI_FONT_FAMILY;
 use crate::shell::{
-    PageLightsInset, TRAFFIC_LIGHTS_ORIGIN, TRAFFIC_LIGHTS_REACH, TrafficLightsGuide, lights_inset,
-    rail_top_padding, window_drag, window_drag_tracker,
+    PAGE_HEADER_HEIGHT, TRAFFIC_LIGHTS_ORIGIN, TRAFFIC_LIGHTS_REACH, TrafficLightsGuide,
+    window_drag, window_drag_tracker,
 };
 use crate::shell::{rail, status};
 use crate::state::{AppState, NavSection, ServerStatus};
@@ -137,16 +137,6 @@ impl Render for RootShell {
         };
         let rail_el = (!is_unconfigured).then(|| rail::render_rail(&self.app_state, window, cx));
         let fullscreen = window.is_fullscreen();
-        // Pages read this to clear the traffic lights from their top-left rows.
-        let page_left = if rail_el.is_some() {
-            rail::RAIL_WIDTH
-        } else {
-            px(0.0)
-        };
-        let inset = PageLightsInset(lights_inset(page_left, fullscreen));
-        if cx.try_global::<PageLightsInset>() != Some(&inset) {
-            cx.set_global(inset);
-        }
         let active_view = if show_connect {
             self.connect_view.clone().into_any_element()
         } else {
@@ -175,26 +165,27 @@ impl Render for RootShell {
             .text_color(rush.text)
             .font_family(UI_FONT_FAMILY)
             .text_size(TYPE_BODY)
+            .relative()
+            // The window's top strip drags it, on every page: painted first, so page content
+            // sits over it and a page's own header row or controls take a press before it.
+            // Full screen has no window to move.
+            .when(!fullscreen, |this| {
+                this.child(
+                    window_drag(div().id("window-top-strip"))
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .w_full()
+                        .h(PAGE_HEADER_HEIGHT),
+                )
+            })
             .child(
                 h_flex()
                     .w_full()
                     .flex_1()
                     .min_h_0()
                     .when_some(rail_el, |this, rail| {
-                        // The rail's empty top, beside and under the lights, drags the window.
-                        this.child(div().relative().h_full().flex_shrink_0().child(rail).when(
-                            !fullscreen,
-                            |this| {
-                                this.child(
-                                    window_drag(div().id("rail-drag"))
-                                        .absolute()
-                                        .top_0()
-                                        .left_0()
-                                        .w_full()
-                                        .h(rail_top_padding(false)),
-                                )
-                            },
-                        ))
+                        this.child(div().h_full().flex_shrink_0().child(rail))
                     })
                     .child(
                         // Flush work area. A page with a sidebar leaves it unpainted so the
@@ -220,7 +211,7 @@ impl Render for RootShell {
             )
             .child(window_drag_tracker())
             .when(cx.has_global::<TrafficLightsGuide>(), |this| {
-                this.relative().child(
+                this.child(
                     div()
                         .absolute()
                         .left(TRAFFIC_LIGHTS_ORIGIN.x)

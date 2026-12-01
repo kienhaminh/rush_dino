@@ -74,7 +74,7 @@ impl ResearchSpaceView {
         });
     }
 
-    pub(crate) fn render_nav(&mut self, rush: RushTheme, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_nav(&mut self, rush: RushTheme, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let page = &self.app_state.read(cx).space_pages.research;
         let loaded = page.loaded;
         let error = page.error.clone();
@@ -90,7 +90,7 @@ impl ResearchSpaceView {
         let header = window_drag(div().id("research-nav-header"))
             .h(PAGE_HEADER_HEIGHT)
             .flex_shrink_0()
-            .pl(clear_lights(px(16.0), cx))
+            .pl(clear_lights(px(16.0), crate::shell::rail::RAIL_WIDTH, window))
             .pr(px(8.0))
             .flex()
             .items_center()

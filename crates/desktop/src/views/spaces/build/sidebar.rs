@@ -37,7 +37,7 @@ pub(crate) fn status_dot(tone: StatusTone, rush: &RushTheme) -> Option<AnyElemen
 }
 
 impl BuildSpaceView {
-    pub(crate) fn render_sidebar(&mut self, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_sidebar(&mut self, rush: RushTheme, window: &gpui::Window, cx: &mut Context<Self>) -> AnyElement {
         let state = self.app_state.read(cx);
         let page = &state.space_pages.build;
         let (need_you, running) = sidebar_counts(&page.sessions);
@@ -62,7 +62,7 @@ impl BuildSpaceView {
         let header = window_drag(div().id("build-side-header"))
             .h(PAGE_HEADER_HEIGHT)
             .flex_shrink_0()
-            .pl(clear_lights(px(16.0), cx))
+            .pl(clear_lights(px(16.0), crate::shell::rail::RAIL_WIDTH, window))
             .pr(px(8.0))
             .flex()
             .items_center()

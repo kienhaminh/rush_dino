@@ -901,6 +901,9 @@ impl Render for SpacesView {
     }
 }
 
+/// The Spaces catalog's centred column width.
+const CATALOG_MAX_WIDTH: gpui::Pixels = px(960.0);
+
 impl SpacesView {
     /// The open Space's desktop page, made on first use.
     fn space_page(&mut self, space_id: &str, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -957,15 +960,20 @@ impl SpacesView {
             "No Spaces installed yet. Install one below, or from a package."
         };
 
+        // The centred column's left edge in the window.
+        let page_width = window.viewport_size().width - crate::shell::rail::RAIL_WIDTH;
+        let column_left =
+            crate::shell::rail::RAIL_WIDTH + ((page_width - CATALOG_MAX_WIDTH).max(px(0.0)) / 2.0);
         v_flex().relative().size_full().child(
             div().flex_1().min_h_0().overflow_y_scrollbar().child(
                 div()
                     .w_full()
-                    .max_w(px(960.0))
+                    .max_w(CATALOG_MAX_WIDTH)
                     .mx_auto()
                     .px_8()
-                    // At narrow widths the title would sit right against the traffic lights.
-                    .pl(crate::shell::clear_lights(px(32.0), cx))
+                    // Only at narrow widths, where the column starts at the rail, would the
+                    // title sit against the traffic lights.
+                    .pl(crate::shell::clear_lights(px(32.0), column_left, window))
                     .pt_6()
                     .pb_6()
                     .child(

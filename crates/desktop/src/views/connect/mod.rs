@@ -281,16 +281,10 @@ impl Render for ServerConnectView {
         let app_for_esc = self.app_state.clone();
         let app_for_close = self.app_state.clone();
 
-        // The page's top band drags the window: the first-run screen has no rail to hold it.
-        let drag_band = crate::shell::window_drag(div().id("server-connect-drag"))
-            .w_full()
-            .h(px(32.0))
-            .flex_shrink_0();
-        let scroll = div()
+        div()
             .id("server-connect-scroll")
-            .flex_1()
-            .min_h_0()
-            .w_full()
+            .size_full()
+            .bg(rush.canvas)
             .overflow_y_scroll()
             .track_scroll(&self.page_scroll)
             .vertical_scrollbar(&self.page_scroll)
@@ -305,7 +299,7 @@ impl Render for ServerConnectView {
                     .max_w(px(540.0))
                     .mx_auto()
                     .px_6()
-                    .pb_8()
+                    .py_8()
                     .gap_6()
                     .child(
                         v_flex()
@@ -348,12 +342,7 @@ impl Render for ServerConnectView {
                     .child(remote_group)
                     .children(saved_group)
                     .child(local_group),
-            );
-        v_flex()
-            .size_full()
-            .bg(rush.canvas)
-            .child(drag_band)
-            .child(scroll)
+            )
     }
 }
 

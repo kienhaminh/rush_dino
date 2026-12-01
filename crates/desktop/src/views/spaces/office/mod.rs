@@ -289,7 +289,7 @@ impl Render for OfficeSpaceView {
         };
         self.sync_placeholder(&main, window, cx);
         let wide = f32::from(window.viewport_size().width) >= BOT_MIN_WINDOW;
-        let tree = self.render_tree(rush, cx);
+        let tree = self.render_tree(rush, window, cx);
         let center = self.render_center(rush, window, cx);
         let bot = (show_bot && wide).then(|| self.render_bot(&main, rush, window, cx));
         h_flex()
