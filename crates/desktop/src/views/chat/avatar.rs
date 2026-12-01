@@ -417,7 +417,7 @@ fn push_eyes_svg(out: &mut String, expression: BotAvatarExpression, stroke: &str
     }
 }
 
-/// Builds the full-color SVG document matching `BotAvatar.tsx`.
+/// Builds the full-color SVG document for a bot avatar.
 pub fn build_bot_avatar_svg(resolved: &ResolvedBotAvatar, lit: bool, is_dark: bool) -> String {
     let (d, cx, cy, scale) = resolved.shape.geometry();
     let mut svg = String::with_capacity(900);
@@ -486,7 +486,7 @@ pub fn rasterize_bot_avatar(
     Some(rendered)
 }
 
-/// Renders a procedural expressive SVG bot avatar matching the Web App (`AgentAvatar.tsx` + `BotAvatar.tsx`).
+/// Renders a procedural expressive SVG bot avatar.
 pub fn render_bot_avatar(
     agent: Option<&AgentSummary>,
     id_hint: &str,

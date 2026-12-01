@@ -674,7 +674,7 @@ impl BuildSpaceView {
                         .p_4()
                         .text_size(TYPE_SECONDARY)
                         .text_color(rush.text)
-                        .child(TextView::markdown(SharedString::from(format!("build-file-md-{}", content.path)), content.content.clone().unwrap_or_default())),
+                        .child(TextView::markdown(SharedString::from(format!("build-file-md-{}", content.path)), content.content.clone().unwrap_or_default()).on_link_click(|href, _, _, cx| crate::views::links::open_message_link(href, cx))),
                 )
                 .into_any_element()
         } else {

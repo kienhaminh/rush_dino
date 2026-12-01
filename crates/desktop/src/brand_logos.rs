@@ -123,7 +123,7 @@ pub fn rasterize_brand_logo(
     Some(rendered)
 }
 
-/// Renders an embedded provider or CLI brand mark (`size_px` logical pixels) matching `ProviderLogo.tsx`.
+/// Renders an embedded provider or CLI brand mark (`size_px` logical pixels).
 pub fn render_provider_logo(kind: &str, size_px: f32, cx: &App) -> Option<AnyElement> {
     let logo_kind = BrandLogoKind::from_str_id(kind)?;
     let is_dark = cx.rush_theme().is_dark;

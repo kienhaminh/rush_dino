@@ -60,10 +60,7 @@ impl Default for SecurityConfig {
             tls_mode: TlsMode::Proxy,
             tls_cert: None,
             tls_key: None,
-            allowed_origins: vec![
-                "http://localhost:3000".to_owned(),
-                "http://localhost:28847".to_owned(),
-            ],
+            allowed_origins: vec!["http://localhost:28847".to_owned()],
             allowed_external_hosts: Vec::new(),
             trusted_proxies: Vec::new(),
         }

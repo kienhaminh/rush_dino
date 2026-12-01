@@ -87,6 +87,10 @@ bundles do not auto-install. This updates the CLI/server service, not the deskto
 app bundle. Existing foreground services must be restarted once with the
 new CLI to adopt the managed launcher.
 
+Remote web access is gone: if you ran `rushdino init --web` before, remove the
+leftover Tailscale rule once with `tailscale serve --https=443 off` (with `sudo`
+if Tailscale asks).
+
 Validation runs without agent workers and can restore the prior executables and
 database if it fails. A failure after normal work is enabled retains backups and
 reports an error rather than overwriting new work. If the process or machine dies

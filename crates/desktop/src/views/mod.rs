@@ -3,6 +3,7 @@ pub mod brain;
 pub mod channels;
 pub mod metrics;
 pub mod chat;
+pub mod links;
 pub mod settings;
 pub mod spaces;
 pub mod team;

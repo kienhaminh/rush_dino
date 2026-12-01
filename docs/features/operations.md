@@ -12,6 +12,7 @@ description: "How RushDino is installed, kept running and updated."
 ### Operator access
 
 - **One signed API listener.** The server serves only its API listener, and every operator request is HMAC-signed with the API secret; there is no browser workspace and no remote publishing. An old `[web]` section in `config.toml` is ignored on load.
+- **Upgrading from remote web access.** An install that ran `rushdino init --web` may still have a Tailscale Serve rule pointing at the retired web port; nothing serves it any more, so the operator removes it once with `tailscale serve --https=443 off` (with `sudo` if Tailscale asks). Telegram is the only remote path.
 
 Why: the desktop app owns its server on one machine, so a second listener with its own credentials and remote-access rules only widens what can be reached.
 

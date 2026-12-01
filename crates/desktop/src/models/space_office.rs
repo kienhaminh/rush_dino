@@ -507,6 +507,28 @@ pub fn office_link_page_id(href: &str) -> Option<String> {
     percent_decode(rest)
 }
 
+/// Where a link clicked in a chat or feed message goes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MessageLink {
+    /// An Office page link: the app opens the page in Office.
+    OfficePage(String),
+    /// An `http(s)` link: the system browser opens it.
+    External,
+    /// Anything else does nothing.
+    Ignored,
+}
+
+/// Classifies a link clicked in a message.
+pub fn message_link(href: &str) -> MessageLink {
+    if let Some(id) = office_link_page_id(href) {
+        MessageLink::OfficePage(id)
+    } else if href.starts_with("http://") || href.starts_with("https://") {
+        MessageLink::External
+    } else {
+        MessageLink::Ignored
+    }
+}
+
 /// Decodes `%XX` escapes; `None` when one is malformed or the result is not UTF-8.
 fn percent_decode(text: &str) -> Option<String> {
     let bytes = text.as_bytes();
