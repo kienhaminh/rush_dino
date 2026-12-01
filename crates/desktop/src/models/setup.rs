@@ -21,7 +21,7 @@ impl AvailableModel {
 }
 
 /// Partial bot update sent as `POST /api/agents` with `create: false`; empty strings clear
-/// a field (`model: ""` returns the bot to Auto, `effort: ""` to Default).
+/// a field (`effort: ""` returns the bot to Default). There is no Auto model.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentSetupPatch {
@@ -36,8 +36,7 @@ pub struct AgentSetupPatch {
 }
 
 impl AgentSetupPatch {
-    pub fn model(agent_id: &str, choice: Option<(&str, &str)>) -> Self {
-        let (profile_id, model) = choice.unwrap_or(("", ""));
+    pub fn model(agent_id: &str, profile_id: &str, model: &str) -> Self {
         Self {
             name: agent_id.to_owned(),
             create: false,
@@ -220,9 +219,9 @@ mod tests {
     }
 
     #[test]
-    fn setup_patches_clear_with_empty_strings() {
-        let auto = serde_json::to_value(AgentSetupPatch::model("main", None)).unwrap();
-        assert_eq!(auto, serde_json::json!({"name": "main", "create": false, "profileId": "", "model": ""}));
+    fn setup_patches_pin_a_model_and_clear_effort_with_empty_strings() {
+        let pinned = serde_json::to_value(AgentSetupPatch::model("main", "claude", "claude-opus-5-5")).unwrap();
+        assert_eq!(pinned, serde_json::json!({"name": "main", "create": false, "profileId": "claude", "model": "claude-opus-5-5"}));
         let effort = serde_json::to_value(AgentSetupPatch::effort("builder", DEFAULT_EFFORT)).unwrap();
         assert_eq!(effort, serde_json::json!({"name": "builder", "create": false, "effort": ""}));
     }

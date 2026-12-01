@@ -1,6 +1,6 @@
-//! Bot model picker (web `ModelPicker`): one two-column popover — Auto and a provider logo
-//! rail on the left, the browsed provider's searchable model list on the right — closed by
-//! "Manage providers".
+//! Bot model picker (web `ModelPicker`): one two-column popover — a provider logo rail on the
+//! left, the browsed provider's searchable model list on the right — closed by "Manage
+//! providers". There is no Auto choice: a bot shows its saved model, or the model it resolves to.
 
 use gpui::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -14,16 +14,19 @@ use gpui_component::{
     tooltip::Tooltip,
     v_flex,
 };
-use gpui_kit_assets::IconName as KitIcon;
 
 use crate::brand_logos::render_provider_logo;
-use crate::models::{AgentSetupPatch, ProviderProfileSummary, effort_options};
+use crate::models::{
+    AgentSetupPatch, DEFAULT_EFFORT, ProviderProfileSummary, effort_label, effort_options,
+};
 use crate::state::{AppState, SettingsSectionKind};
 use crate::theme::{
     ActiveRushTheme as _, RADIUS_MD, RADIUS_SM, RushTheme, TYPE_MICRO, TYPE_SECONDARY,
+    segmented_control,
 };
 
-const PICKER_WIDTH: f32 = 416.0;
+/// Wide enough for the full effort row (Default, Off, Low … Max) on one line.
+const PICKER_WIDTH: f32 = 440.0;
 const LIST_HEIGHT: f32 = 320.0;
 
 pub struct ModelPicker {
@@ -77,7 +80,7 @@ impl ModelPicker {
 
     /// Saves the pick for the active bot and closes; drops a saved effort the new model
     /// does not offer (web `handleModelChange`).
-    fn pick(&mut self, choice: Option<(String, String)>, window: &mut Window, cx: &mut Context<Self>) {
+    fn pick(&mut self, choice: (String, String), window: &mut Window, cx: &mut Context<Self>) {
         let state = self.app_state.read(cx);
         let agent_id = state.active_bot_id.clone().unwrap_or_else(|| "main".to_owned());
         let saved_effort = state
@@ -86,11 +89,9 @@ impl ModelPicker {
             .find(|a| a.id == agent_id)
             .and_then(|a| a.effort.clone())
             .filter(|e| !e.is_empty());
-        let mut patch = AgentSetupPatch::model(
-            &agent_id,
-            choice.as_ref().map(|(p, m)| (p.as_str(), m.as_str())),
-        );
-        if let (Some((profile_id, model)), Some(effort)) = (&choice, &saved_effort) {
+        let (profile_id, model) = &choice;
+        let mut patch = AgentSetupPatch::model(&agent_id, profile_id, model);
+        if let Some(effort) = &saved_effort {
             let catalog = state.provider_models.get(profile_id).map(Vec::as_slice);
             let (efforts, _) = effort_options(catalog, Some(model), None);
             if catalog.is_some() && !efforts.iter().any(|e| e == effort) {
@@ -110,7 +111,9 @@ impl Render for ModelPicker {
         let agent_id = state.active_bot_id.clone().unwrap_or_else(|| "main".to_owned());
         let agent = state.agents.iter().find(|a| a.id == agent_id);
         let non_empty = |v: Option<&String>| v.filter(|s| !s.trim().is_empty()).cloned();
-        let chosen_model = agent.and_then(|a| non_empty(a.model.as_ref()));
+        let chosen_model = agent.and_then(|a| {
+            non_empty(a.model.as_ref()).or_else(|| non_empty(a.resolved_model.as_ref()))
+        });
         let profiles: Vec<ProviderProfileSummary> = state.provider_profiles.clone();
         let chosen_profile = chosen_model.as_ref().and_then(|_| {
             agent
@@ -132,19 +135,22 @@ impl Render for ModelPicker {
             .as_ref()
             .and_then(|p| state.provider_models.get(&p.id))
             .cloned();
+        let effort_row = chosen_model.as_ref().and_then(|model| {
+            effort_row(
+                &self.app_state,
+                agent_id.clone(),
+                agent,
+                chosen_profile.as_deref(),
+                model,
+                state,
+                rush,
+            )
+        });
         let query = self.search.read(cx).value().trim().to_owned();
         let query_lower = query.to_lowercase();
 
-        // Left rail: Auto, then one logo tab per provider profile.
-        let auto_selected = chosen_model.is_none();
-        let mut rail = v_flex().flex_shrink_0().items_center().gap_1().child(
-            rail_tab("model-picker-auto", auto_selected, false, rush)
-                .child(Icon::new(KitIcon::Sparkles).size(px(16.0)).text_color(rush.icon))
-                .on_click(cx.listener(|this, _, window, cx| this.pick(None, window, cx))),
-        );
-        if !profiles.is_empty() {
-            rail = rail.child(div().w(px(20.0)).h(px(1.0)).my_0p5().bg(rush.hair));
-        }
+        // Left rail: one logo tab per provider profile.
+        let mut rail = v_flex().flex_shrink_0().items_center().gap_1();
         for (index, p) in profiles.iter().enumerate() {
             let active = profile.as_ref().is_some_and(|cur| cur.id == p.id);
             let current = chosen_profile.as_deref() == Some(p.id.as_str());
@@ -156,9 +162,9 @@ impl Render for ModelPicker {
                         move |window, cx| Tooltip::new(name.clone()).build(window, cx)
                     })
                     .child(
-                        render_provider_logo(&p.provider_kind, 16.0, cx).unwrap_or_else(|| {
+                        render_provider_logo(&p.provider_kind, 20.0, cx).unwrap_or_else(|| {
                             Icon::new(IconName::Cpu)
-                                .size(px(16.0))
+                                .size(px(20.0))
                                 .text_color(rush.icon)
                                 .into_any_element()
                         }),
@@ -191,7 +197,7 @@ impl Render for ModelPicker {
                             move |window, cx| Tooltip::new(id.clone()).build(window, cx)
                         })
                         .on_click(cx.listener(move |this, _, window, cx| {
-                            this.pick(Some(choice.clone()), window, cx)
+                            this.pick(choice.clone(), window, cx)
                         })),
                 );
                 shown += 1;
@@ -256,13 +262,11 @@ impl Render for ModelPicker {
                             .text_size(TYPE_MICRO)
                             .line_height(px(16.0))
                             .text_color(rush.text_muted)
-                            .child(
-                                "Applies to the next turn. Auto uses the harness default model \
-                                 and connection.",
-                            ),
+                            .child("Applies to the next turn."),
                     ),
             )
             .child(h_flex().items_start().gap_3().child(rail).children(body))
+            .children(effort_row)
             .child(div().w_full().h(px(1.0)).bg(rush.hair))
             .child(
                 div()
@@ -284,7 +288,8 @@ impl Render for ModelPicker {
     }
 }
 
-/// 36px rail tab; `active` is the browsed provider (`selection`), `current` adds the check
+/// 32px rail tab holding a 20px provider logo (mock `.mp-pv`); `active` is the browsed
+/// provider (`selection`), `current` adds the check
 /// mark of the saved choice.
 fn rail_tab(
     id: impl Into<gpui::ElementId>,
@@ -295,7 +300,7 @@ fn rail_tab(
     div()
         .id(id)
         .relative()
-        .size(px(36.0))
+        .size(px(32.0))
         .flex()
         .items_center()
         .justify_center()
@@ -339,4 +344,79 @@ fn model_row(
         .when(checked, |this| {
             this.child(Icon::new(IconName::Check).size(px(14.0)).text_color(rush.text))
         })
+}
+
+/// Reasoning effort for the chosen model, under the model list (mock `.mp-ef`): a label naming
+/// the model, then one segment per effort it offers; hidden when it offers none. Saves on pick,
+/// like the Setup Effort row.
+fn effort_row(
+    app_state: &Entity<AppState>,
+    agent_id: String,
+    agent: Option<&crate::models::AgentSummary>,
+    profile_id: Option<&str>,
+    model: &str,
+    state: &AppState,
+    rush: RushTheme,
+) -> Option<gpui::AnyElement> {
+    let catalog = profile_id.and_then(|id| state.provider_models.get(id));
+    let saved = agent
+        .and_then(|a| a.effort.clone())
+        .filter(|e| !e.trim().is_empty());
+    let (efforts, unsupported) =
+        effort_options(catalog.map(Vec::as_slice), Some(model), saved.as_deref());
+    if unsupported {
+        return None;
+    }
+    let current = saved.as_deref().unwrap_or(DEFAULT_EFFORT);
+    let selected = efforts.iter().position(|e| e == current).unwrap_or(0);
+    let options: Vec<(usize, &'static str)> = efforts
+        .iter()
+        .enumerate()
+        .map(|(index, e)| (index, effort_label(e)))
+        .collect();
+    let model_label = catalog
+        .and_then(|models| models.iter().find(|m| m.id == model))
+        .map(|m| m.label())
+        .unwrap_or_else(|| model.to_owned());
+    let app_state = app_state.clone();
+    Some(
+        v_flex()
+            .w_full()
+            .gap_1p5()
+            .child(
+                h_flex()
+                    .w_full()
+                    .gap_2()
+                    .justify_between()
+                    .items_baseline()
+                    .child(
+                        div()
+                            .text_size(TYPE_SECONDARY)
+                            .line_height(px(18.0))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(rush.text)
+                            .child("Effort"),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(TYPE_MICRO)
+                            .line_height(px(16.0))
+                            .text_color(rush.text_subtle)
+                            .child(format!("for {model_label}")),
+                    ),
+            )
+            .child(segmented_control(
+                "model-picker-effort",
+                &options,
+                selected,
+                &rush,
+                move |index, _, cx| {
+                    let patch = AgentSetupPatch::effort(&agent_id, &efforts[index]);
+                    app_state.update(cx, |s, cx| s.update_bot_setup(patch, cx));
+                },
+            ))
+            .into_any_element(),
+    )
 }

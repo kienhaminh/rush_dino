@@ -89,7 +89,7 @@ impl TeamView {
             InputState::new(window, cx).placeholder("Short summary of what this bot helps with")
         });
         let model_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Auto / default model"));
+            cx.new(|cx| InputState::new(window, cx).placeholder("Connected provider's default model"));
 
         let effort_items: Vec<PickerOption> = EFFORT_OPTIONS
             .iter()

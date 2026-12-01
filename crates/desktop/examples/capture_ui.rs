@@ -160,7 +160,7 @@ fn scenes() -> Vec<Scene> {
         // Inspector Work row opens that task's drawer on the Board.
         click_scene("home_work_board", setup_home, |w, _| (w - 160.0, 192.0)),
         // Inspector Setup "Model" select opens its popup menu.
-        click_scene("home_setup_model", setup_home, |w, _| (w - 80.0, 713.0)),
+        click_scene("home_setup_model", setup_home, |w, _| (w - 80.0, 677.0)),
         // Board: columns, drawer, empty, loading and error; the small window scrolls sideways.
         scene("board", setup_board, true),
         scene("board_task", setup_board_task, true),
@@ -1056,7 +1056,7 @@ fn setup_settings_providers(state: &mut AppState) {
 }
 
 /// The Bot Info panel's Telegram "Connect" button and "Create a routine" row (right-anchored).
-const TELEGRAM_CONNECT: ClickAt = |w, _| (w - 63.0, 630.0);
+const TELEGRAM_CONNECT: ClickAt = |w, _| (w - 63.0, 594.0);
 const CREATE_ROUTINE: ClickAt = |w, _| (w - 195.0, 497.0);
 
 fn setup_telegram_disconnected(_: &mut AppState) {

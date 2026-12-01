@@ -95,7 +95,7 @@ A capability level (`fast`, `balanced`, `deep`) set in a bot's or loop's setting
 _Avoid_: Model level, model size
 
 **Model selection**:
-The chat choice between Auto and an explicit provider and model for the next turn. See [Provider connections](features/models.md#provider-connections).
+A bot's saved provider and model, chosen in its panel; there is no Auto choice. See [Provider connections](features/models.md#provider-connections).
 _Avoid_: Model routing mode
 
 **Security level**:
