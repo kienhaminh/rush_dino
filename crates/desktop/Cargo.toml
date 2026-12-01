@@ -7,6 +7,11 @@ edition = "2024"
 license = "MIT"
 authors = ["RushDino Contributors"]
 
+# Produce executable `RushDino` so unbundled macOS runs show "RushDino" in the Menu Bar, Dock, and Cmd+Tab.
+[[bin]]
+name = "RushDino"
+path = "src/main.rs"
+
 [dependencies]
 gpui = { package = "gpui-pre", version = "=0.3.14" }
 gpui-platform = { package = "gpui-pre-platform", version = "=0.3.14", features = ["font-kit", "wayland", "x11"] }
@@ -29,6 +34,7 @@ chrono = { version = "0.4", features = ["serde"] }
 log = "0.4"
 open = "5"
 dirs = "5"
+keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service"] }
 image = { version = "0.25", optional = true }
 
 [features]

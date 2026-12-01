@@ -1,14 +1,15 @@
+use std::time::Duration;
+
 use gpui::{
-    AnyElement, Context, HighlightStyle, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled as _, div,
-    prelude::FluentBuilder as _, px, relative, rems,
+    Animation, AnimationExt as _, AnyElement, Context, HighlightStyle, InteractiveElement as _,
+    IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _,
+    StyleRefinement, Styled as _, div, prelude::FluentBuilder as _, px, relative, rems,
 };
 use gpui_component::{
     Icon, IconName, Sizable as _,
     clipboard::Clipboard,
     h_flex,
     highlighter::HighlightTheme,
-    spinner::Spinner,
     text::{TextView, TextViewStyle},
     v_flex,
 };
@@ -314,60 +315,85 @@ pub fn trace_button(key: &str, trace_id: String, cx: &mut Context<ChatView>) -> 
         .into_any_element()
 }
 
-pub fn render_working_bubble(label: &str, rush: RushTheme) -> AnyElement {
-    render_status_bubble(false, label.to_owned(), rush)
+const TYPING_DOT_BASE_OPACITY: f32 = 0.35;
+const TYPING_DOT_PEAK_BOOST: f32 = 0.60;
+const TYPING_DOT_ACTIVE_WINDOW: f32 = 0.60;
+const TYPING_DOT_STAGGER: f32 = 0.12;
+const TYPING_DOT_PHASE_OFFSET: f32 = 0.30;
+
+/// Opacity (`0.35..=0.95`) for dot `index` (`0..3`) at normalized cycle `phase` (`0.0..1.0`).
+/// Offset so `phase == 0.0` (reduce motion / static frames) shows a gentle left-to-right fade,
+/// and the wave travels left-to-right as `phase` advances.
+pub fn typing_dot_opacity(phase: f32, index: usize) -> f32 {
+    let local = (phase + TYPING_DOT_PHASE_OFFSET - index as f32 * TYPING_DOT_STAGGER).rem_euclid(1.0);
+    if local < TYPING_DOT_ACTIVE_WINDOW {
+        let pulse = (local / TYPING_DOT_ACTIVE_WINDOW * std::f32::consts::PI).sin();
+        TYPING_DOT_BASE_OPACITY + TYPING_DOT_PEAK_BOOST * pulse
+    } else {
+        TYPING_DOT_BASE_OPACITY
+    }
+}
+
+pub fn render_working_bubble(rush: RushTheme) -> AnyElement {
+    render_typing_dots_bubble(rush)
 }
 
 pub fn render_active_run_bubble(run: &ConversationRun, rush: RushTheme) -> AnyElement {
-    let is_waiting = matches!(run.state.as_str(), "awaiting_approval" | "awaiting_input");
-    let label = match run.state.as_str() {
-        "awaiting_approval" => "Waiting for your approval…".to_owned(),
-        "awaiting_input" => "Waiting for your response…".to_owned(),
-        "queued" => "Queued…".to_owned(),
-        _ => match run.active_tool.as_deref() {
-            Some(tool) if !tool.is_empty() => format!("Running {tool}…"),
-            _ => "Thinking…".to_owned(),
-        },
-    };
-    render_status_bubble(is_waiting, label, rush)
+    match run.state.as_str() {
+        "awaiting_approval" => render_waiting_bubble("Waiting for your approval", rush),
+        "awaiting_input" => render_waiting_bubble("Waiting for your response", rush),
+        _ => render_typing_dots_bubble(rush),
+    }
 }
 
-fn render_status_bubble(is_waiting: bool, label: String, rush: RushTheme) -> AnyElement {
-    let signal_color = if is_waiting {
-        rush.attention_fill
-    } else {
-        rush.accent
-    };
-    let text_color = if is_waiting {
-        rush.attention
-    } else {
-        rush.text_muted
-    };
-
-    h_flex()
-        .items_center()
-        .gap_2()
-        .px_4()
-        .py_2()
-        .rounded(RADIUS_LG)
-        .bg(rush.item)
-        .child(if is_waiting {
-            Icon::new(IconName::TriangleAlert)
-                .xsmall()
-                .text_color(signal_color)
-                .into_any_element()
-        } else {
-            Spinner::new()
-                .xsmall()
-                .color(signal_color)
-                .into_any_element()
-        })
+fn render_typing_dots_bubble(rush: RushTheme) -> AnyElement {
+    v_flex()
+        .w_full()
+        .items_start()
         .child(
-            div()
-                .text_size(TYPE_SECONDARY)
-                .line_height(px(18.0))
-                .text_color(text_color)
-                .child(label),
+            h_flex()
+                .h(px(36.0))
+                .items_center()
+                .gap(px(5.0))
+                .px(px(14.0))
+                .rounded(RADIUS_LG)
+                .bg(rush.item)
+                .with_animation(
+                    "chat-typing-dots",
+                    Animation::new(Duration::from_millis(1500)).repeat(),
+                    move |this, phase| {
+                        this.children((0..3).map(|ix| {
+                            div()
+                                .size(px(7.0))
+                                .rounded(RADIUS_PILL)
+                                .bg(rush.text_muted.opacity(typing_dot_opacity(phase, ix)))
+                        }))
+                    },
+                ),
+        )
+        .into_any_element()
+}
+
+fn render_waiting_bubble(label: &str, rush: RushTheme) -> AnyElement {
+    v_flex()
+        .w_full()
+        .items_start()
+        .child(
+            h_flex()
+                .items_center()
+                .gap_2()
+                .px_4()
+                .py_2()
+                .rounded(RADIUS_LG)
+                .bg(rush.item)
+                .child(div().size(px(6.0)).rounded(RADIUS_PILL).bg(rush.attention_fill))
+                .child(
+                    div()
+                        .text_size(TYPE_SECONDARY)
+                        .line_height(px(18.0))
+                        .text_color(rush.attention)
+                        .child(label.to_owned()),
+                ),
         )
         .into_any_element()
 }

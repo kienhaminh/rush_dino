@@ -140,6 +140,21 @@ api_routes! {
     "/api/web/launch-tokens/redeem" {
         POST routes::browser_sessions::redeem => "Spend a launch token for the loopback dev gateway's own session",
     }
+    "/api/pair/start" {
+        POST routes::pair::start => "Start a challenge-bound desktop pairing request",
+    }
+    "/api/pair/complete" {
+        POST routes::pair::complete => "Complete a desktop pairing request and exchange the challenge secret",
+    }
+    "/api/pair/requests" {
+        GET routes::pair::list_requests => "List pending desktop pairing requests",
+    }
+    "/api/pair/approve" {
+        POST routes::pair::approve => "Approve a pending desktop pairing code",
+    }
+    "/api/pair/deny" {
+        POST routes::pair::deny => "Deny a pending desktop pairing code",
+    }
     "/api/system/thinking-level" {
         PATCH routes::system::patch_thinking_level => "Set the thinking level",
     }

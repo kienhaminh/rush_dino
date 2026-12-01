@@ -2,8 +2,8 @@
 title: "Architecture"
 ---
 
-RushDino is a local place to chat with a team of bots: the operator talks
-to Main (Dino) or directly to any teammate, and the team carries out the work on the operator's own machine.
+RushDino is a single-operator place to chat with a team of bots: the operator talks
+to Main (Dino) or directly to any teammate, and the team carries out the work on the host where the server runs — either the operator's own machine or a self-hosted remote host reached over Tailscale.
 RushDino provides the local environment, tools, and safety boundary so Main and peer bots operate and self-manage autonomously without risking host integrity.
 Nothing outside chat with a team is in the core; Spaces extend it with
 modules of their own ([Spaces](features/spaces.md) says which parts are built).
@@ -15,7 +15,7 @@ implementation reference, so this file keeps only the shape and the rules.
 
 ```mermaid
 flowchart TD
-  Clients["Web app · Desktop (GPUI) · macOS app · rushdino CLI"] -->|"HTTP + SSE (dictation: WebSocket)"| Server["Local server"]
+  Clients["Web app · Desktop (GPUI) · macOS app · rushdino CLI"] -->|"HTTP + SSE (dictation: WebSocket)"| Server["RushDino server (local or remote)"]
   Server --> Runtime["Agent runtime"]
   Runtime --> Providers["Providers"]
   Providers --> Team["Main and its team"]
@@ -26,7 +26,7 @@ flowchart TD
 | Boundary | Owns |
 | --- | --- |
 | Web app (`web/`) | Primary operator surface; origin-scoped browser storage holds a session started by a one-time launch link. The web listener or dev gateway admits explicit session credentials as the operator; API signing and provider secrets stay server-side |
-| Desktop app (`crates/desktop/`) | Cross-platform GPUI desktop client; connects to `RUSHDINO_URL` or launches its own `rushdino start --foreground` server. A server it launches lives only as long as the desktop process: it holds a lifeline the desktop keeps open and shuts down gracefully once that closes, however the desktop ended (quit, signal, kill or crash). Servers started any other way never watch a lifeline |
+| Desktop app (`crates/desktop/`) | Cross-platform GPUI desktop client; connects to a remote RushDino server over Tailscale (via saved server profiles and OS keychain credentials, or `RUSHDINO_URL`) or launches its own `rushdino start --foreground` server when installed locally. A server it launches lives only as long as the desktop process: it holds a lifeline the desktop keeps open and shuts down gracefully once that closes, however the desktop ended (quit, signal, kill or crash). Servers started any other way never watch a lifeline |
 | macOS app (`macos/`) | Optional SwiftUI native client; launches its own local server |
 | Server | HTTP/SSE/WebSocket adapters, provider resolution, the web host and background timers (idle compaction, Dreaming schedule, retention). A stop request (SIGTERM, SIGINT or a closed lifeline) takes the graceful shutdown path from the moment startup begins, before any port opens |
 | Agent runtime | Turns, team messaging, conversation completion, queues, cancellation, tools, Background processes, Memory, Dreaming |
@@ -171,7 +171,7 @@ background work must not slow it.
 - **A Space that needs a capability outside the core brings its own.** Unattended work, a channel outside the app, document search or any other such capability is a new decision.
 - **Spaces extend the core.** What a Space is and what is built: [Spaces](features/spaces.md).
 - **The operator talks to Main by default.** Main starts a conversation, routes work and brings teammate results together. Opening a direct chat with any bot is planned, not built.
-- **RushDino stays local.** The runtime, data and teams stay on the operator's machine.
+- **Single-operator runtime, local or self-hosted over Tailscale.** Each install belongs to one operator and keeps its runtime, SQLite store and workspaces on that host (local machine, Linux VPS, or persistent-volume container such as Railway). Remote access goes only over the operator's private Tailscale tailnet, never the public internet and never a shared multi-tenant hosted loop.
 - **Development data is disposable.** Until a release, tables that no feature uses may be dropped without a compatibility migration.
 
 #### Open questions
@@ -210,7 +210,7 @@ Not built; [tech-debt.md](tech-debt.md) lists each gap. A built item is decided 
 
 #### Not adopted
 
-- **A remote agent loop or hosted runtime,** and with it starting a machine early to hide its boot time. RushDino stays local; both products' central design choice is the one it rejects.
+- **A shared multi-tenant hosted agent loop or public cloud API,** and with it starting a machine early to hide its boot time. RushDino stays single-operator and self-hosted (local or private Tailscale server); multi-tenant hosted runtimes are what it rejects.
 - **A client-side send journal for offline use.** The web client and the server share a machine or a tailnet; a send that fails is shown as failed.
 - **Parsing shell commands to decide approval,** which would add a parser dependency, and **a per-action permission ladder** in place of the three security levels.
 - **Switching providers when one fails.** A failed call is not retried on another provider, and a pinned or custom profile fails rather than switching accounts. The only fallback is the documented order among the operator's own official accounts when resolving the default.

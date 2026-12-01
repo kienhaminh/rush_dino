@@ -14,15 +14,18 @@ use crate::shell::{
     window_drag, window_drag_tracker,
 };
 use crate::shell::{rail, status};
-use crate::state::{AppState, NavSection};
+use crate::state::{AppState, NavSection, ServerStatus};
 use crate::theme::{ActiveRushTheme, TYPE_BODY, sync_system_appearance};
-use crate::views::{BoardView, BrainView, ChannelsView, ChatView, SettingsView, SpacesView};
+use crate::views::{
+    BoardView, BrainView, ChannelsView, ChatView, ServerConnectView, SettingsView, SpacesView,
+};
 
 /// Root GPUI window shell: a full-width `chrome` window header row holding the traffic
 /// lights, and under it the 48px `chrome` rail and the flush `canvas` work area; page
 /// sidebars show the same `chrome` frame and run on from the rail without a divider.
 pub struct RootShell {
     app_state: Entity<AppState>,
+    connect_view: Entity<ServerConnectView>,
     chat_view: Entity<ChatView>,
     brain_view: Entity<BrainView>,
     board_view: Entity<BoardView>,
@@ -32,11 +35,13 @@ pub struct RootShell {
     /// Keeps window actions (menu bar, shortcuts) on the dispatch path when no control
     /// has focus.
     focus_handle: FocusHandle,
+    window_title: String,
     _subscriptions: Vec<Subscription>,
 }
 
 impl RootShell {
     pub fn new(app_state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let connect_view = cx.new(|cx| ServerConnectView::new(app_state.clone(), window, cx));
         let chat_view = cx.new(|cx| ChatView::new(app_state.clone(), window, cx));
         let brain_view = cx.new(|cx| BrainView::new(app_state.clone(), window, cx));
         let board_view = cx.new(|cx| BoardView::new(app_state.clone(), window, cx));
@@ -70,6 +75,7 @@ impl RootShell {
 
         Self {
             app_state,
+            connect_view,
             chat_view,
             brain_view,
             board_view,
@@ -77,6 +83,7 @@ impl RootShell {
             spaces_view,
             settings_view,
             focus_handle,
+            window_title: String::new(),
             _subscriptions: vec![state_sub, appearance_sub, activation_sub, bounds_sub],
         }
     }
@@ -104,12 +111,35 @@ fn has_page_sidebar(section: NavSection, space_page_open: bool) -> bool {
 impl Render for RootShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rush = *cx.rush_theme();
-        let active_section = self.app_state.read(cx).active_section;
-        let space_page_open = self.app_state.read(cx).space_pages.active.is_some();
+        let (active_section, active_space, server_status, show_server_connect) = {
+            let s = self.app_state.read(cx);
+            (
+                s.active_section,
+                s.space_pages.active.clone(),
+                s.server_status.clone(),
+                s.show_server_connect,
+            )
+        };
+        let is_unconfigured = matches!(server_status, ServerStatus::Unconfigured);
+        let show_connect = is_unconfigured || show_server_connect;
+        let space_page_open = active_space.is_some();
+        let window_title = crate::macos_app::window_title(active_section, active_space.as_deref());
+        if self.window_title != window_title {
+            self.window_title = window_title.clone();
+            window.set_window_title(&window_title);
+        }
 
-        let status_banner = status::render_status_banner(&self.app_state, cx);
-        let rail_el = rail::render_rail(&self.app_state, window, cx);
-        let active_view = self.active_view(active_section);
+        let status_banner = if show_connect {
+            None
+        } else {
+            status::render_status_banner(&self.app_state, cx)
+        };
+        let rail_el = (!is_unconfigured).then(|| rail::render_rail(&self.app_state, window, cx));
+        let active_view = if show_connect {
+            self.connect_view.clone().into_any_element()
+        } else {
+            self.active_view(active_section)
+        };
 
         v_flex()
             .size_full()
@@ -148,7 +178,9 @@ impl Render for RootShell {
                     .w_full()
                     .flex_1()
                     .min_h_0()
-                    .child(div().h_full().flex_shrink_0().child(rail_el))
+                    .when_some(rail_el, |this, rail| {
+                        this.child(div().h_full().flex_shrink_0().child(rail))
+                    })
                     .child(
                         // Flush work area. A page with a sidebar leaves it unpainted so the
                         // sidebar shows the frame, and paints `canvas` on its own content.
@@ -156,9 +188,10 @@ impl Render for RootShell {
                             .flex_1()
                             .min_w_0()
                             .h_full()
-                            .when(!has_page_sidebar(active_section, space_page_open), |this| {
-                                this.bg(rush.canvas)
-                            })
+                            .when(
+                                show_connect || !has_page_sidebar(active_section, space_page_open),
+                                |this| this.bg(rush.canvas),
+                            )
                             .child(
                                 div()
                                     .flex_1()

@@ -11,6 +11,7 @@ pub mod init;
 pub mod inspect;
 pub mod office;
 pub mod open;
+pub mod pair;
 pub mod process;
 pub mod release_updater;
 pub mod research;

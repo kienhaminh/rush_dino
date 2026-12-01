@@ -210,3 +210,37 @@ fn cli_sets_up_a_headless_server() {
     )
     .expect("write transcript");
 }
+
+#[test]
+fn cli_sets_up_a_private_remote_server_over_tailscale() {
+    let home = tempfile::tempdir().expect("home");
+    let home = home.path();
+    let no_tailscale = tempfile::tempdir().expect("empty PATH dir");
+    let bin = tempfile::tempdir().expect("fake bin");
+    fake_tailscale(bin.path());
+
+    let output = rushdino(home, no_tailscale.path(), &["init", "--remote", "--tailnet"], None);
+    assert!(!output.status.success(), "remote --tailnet succeeded without Tailscale");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("tailscale.com/download"));
+
+    let output = rushdino(home, bin.path(), &["init", "--remote", "--tailnet"], None);
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains(&format!("https://{TAILNET_NAME}")), "{stdout}");
+    assert!(stdout.contains("rushdino pair approve"), "{stdout}");
+
+    let saved = config(home);
+    assert!(!saved.web.enabled, "remote mode keeps web workspace off");
+    let served = std::fs::read_to_string(bin.path().join("serve.log")).expect("serve called");
+    assert_eq!(
+        served.trim(),
+        "serve --bg --https=443 http://127.0.0.1:28847"
+    );
+
+    let secret = CredentialsConfig::load_from_path(&home.join("credentials.toml"))
+        .expect("credentials")
+        .api_secret()
+        .expect("api_secret")
+        .to_owned();
+    assert!(!stdout.contains(&secret), "init must never print api_secret");
+}

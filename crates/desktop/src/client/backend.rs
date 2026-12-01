@@ -7,10 +7,13 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 
+use crate::client::pairing;
 use crate::client::signer::Signer;
 use crate::models::HealthResponse;
 
 const MAX_STDERR_BYTES: usize = 4096;
+const LOCAL_HEALTH_TIMEOUT: Duration = Duration::from_millis(500);
+const REMOTE_HEALTH_TIMEOUT: Duration = Duration::from_millis(3000);
 /// Opts the launched server into watching its stdin as the desktop's lifeline.
 const PARENT_LIFELINE_ENV: &str = "RUSHDINO_PARENT_LIFELINE";
 
@@ -25,29 +28,47 @@ pub struct BackendProcess {
 }
 
 impl BackendProcess {
+    pub fn env_override() -> Option<(String, Option<String>, String)> {
+        let url = std::env::var("RUSHDINO_URL").ok()?;
+        let trimmed = url.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let base_url = trimmed.trim_end_matches('/').to_owned();
+        let web_base_url = std::env::var("RUSHDINO_WEB_URL")
+            .ok()
+            .map(|v| v.trim().trim_end_matches('/').to_owned())
+            .filter(|v| !v.is_empty())
+            .or_else(|| Some(base_url.clone()));
+        let secret_hex = std::env::var("RUSH_DINO_API_SECRET").unwrap_or_default();
+        Some((base_url, web_base_url, secret_hex))
+    }
+
+    /// Connects to a remote or externally managed RushDino server over HTTP(S) and verifies HMAC auth.
+    pub async fn connect_remote(
+        base_url: &str,
+        web_base_url: Option<String>,
+        secret_hex: &str,
+    ) -> Result<(Self, HealthResponse)> {
+        let base_url = base_url.trim().trim_end_matches('/').to_owned();
+        let health = Self::wait_until_remote_healthy(&base_url).await?;
+        Self::verify_remote_auth(&base_url, secret_hex).await?;
+        Ok((
+            Self {
+                base_url,
+                web_base_url,
+                secret_hex: secret_hex.to_owned(),
+                child: None,
+            },
+            health,
+        ))
+    }
+
     /// Connects to `RUSHDINO_URL` + `RUSH_DINO_API_SECRET` if configured, otherwise spawns
     /// `rushdino start --foreground` on a free `127.0.0.1:0` port and polls `/healthz`.
     pub async fn connect_or_start() -> Result<(Self, HealthResponse)> {
-        if let Ok(url) = std::env::var("RUSHDINO_URL")
-            && !url.trim().is_empty()
-        {
-            let base_url = url.trim().trim_end_matches('/').to_owned();
-            let web_base_url = std::env::var("RUSHDINO_WEB_URL")
-                .ok()
-                .map(|v| v.trim().trim_end_matches('/').to_owned())
-                .filter(|v| !v.is_empty())
-                .or_else(|| Some(base_url.clone()));
-            let secret_hex = std::env::var("RUSH_DINO_API_SECRET").unwrap_or_default();
-            let health = Self::wait_until_healthy(&base_url, None, None).await?;
-            return Ok((
-                Self {
-                    base_url,
-                    web_base_url,
-                    secret_hex,
-                    child: None,
-                },
-                health,
-            ));
+        if let Some((base_url, web_base_url, secret_hex)) = Self::env_override() {
+            return Self::connect_remote(&base_url, web_base_url, &secret_hex).await;
         }
 
         Self::start().await
@@ -143,13 +164,81 @@ impl BackendProcess {
         self.child.is_some()
     }
 
+    async fn wait_until_remote_healthy(base_url: &str) -> Result<HealthResponse> {
+        let client = reqwest::Client::builder()
+            .timeout(REMOTE_HEALTH_TIMEOUT)
+            .build()
+            .context("failed to build remote healthcheck HTTP client")?;
+        let health_url = format!("{base_url}/healthz");
+        let mut last_err = String::new();
+
+        for attempt in 0..6 {
+            match client.get(&health_url).send().await {
+                Ok(resp) if resp.status().is_success() => {
+                    if let Ok(health) = resp.json::<HealthResponse>().await {
+                        return Ok(health);
+                    }
+                    last_err = format!("Server at {health_url} returned an unreadable health payload.");
+                }
+                Ok(resp) if resp.status() == reqwest::StatusCode::FORBIDDEN => {
+                    bail!(
+                        "{}",
+                        pairing::format_connection_error(
+                            base_url,
+                            "HTTP 403 tailscale funnel blocked"
+                        )
+                    );
+                }
+                Ok(resp) => {
+                    last_err = format!("Server returned HTTP {} at {health_url}.", resp.status().as_u16());
+                }
+                Err(err) => {
+                    last_err = pairing::format_connection_error(base_url, &err.to_string());
+                }
+            }
+            if attempt < 5 {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+        }
+
+        bail!("{last_err}")
+    }
+
+    async fn verify_remote_auth(base_url: &str, secret_hex: &str) -> Result<()> {
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(5))
+            .build()
+            .context("failed to build remote auth HTTP client")?;
+        let key = Signer::decode_hex(secret_hex);
+        let auth = Signer::authorization(&key, "GET", "/api/config", b"");
+        let resp = client
+            .get(format!("{base_url}/api/config"))
+            .header(reqwest::header::AUTHORIZATION, auth)
+            .send()
+            .await
+            .map_err(|err| anyhow::anyhow!(pairing::format_connection_error(base_url, &err.to_string())))?;
+
+        let status = resp.status();
+        if status.is_success() {
+            return Ok(());
+        }
+        let body = resp.text().await.unwrap_or_default();
+        bail!(
+            "{}",
+            pairing::format_connection_error(
+                base_url,
+                &format!("HTTP {}: {}", status.as_u16(), body.trim())
+            )
+        )
+    }
+
     async fn wait_until_healthy(
         base_url: &str,
         mut child: Option<&mut Child>,
         stderr_tail: Option<&Arc<Mutex<String>>>,
     ) -> Result<HealthResponse> {
         let client = reqwest::Client::builder()
-            .timeout(Duration::from_millis(500))
+            .timeout(LOCAL_HEALTH_TIMEOUT)
             .build()
             .context("failed to build healthcheck HTTP client")?;
         let health_url = format!("{base_url}/healthz");

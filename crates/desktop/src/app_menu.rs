@@ -4,12 +4,23 @@
 use gpui::{App, KeyBinding, Menu, MenuItem, OsAction, SystemMenuType, actions};
 use gpui_component::input;
 
+pub use crate::macos_app::APP_NAME;
+
 actions!(
     rushdino,
-    [Quit, OpenSettings, NewConversation, CloseWindow, Minimize, Zoom, Hide, HideOthers, ShowAll]
+    [
+        About,
+        Quit,
+        OpenSettings,
+        NewConversation,
+        CloseWindow,
+        Minimize,
+        Zoom,
+        Hide,
+        HideOthers,
+        ShowAll
+    ]
 );
-
-pub const APP_NAME: &str = "RushDino";
 
 /// Window-independent shortcuts. Window actions are handled by the root shell.
 pub fn key_bindings() -> Vec<KeyBinding> {
@@ -27,6 +38,8 @@ pub fn key_bindings() -> Vec<KeyBinding> {
 pub fn app_menus() -> Vec<Menu> {
     vec![
         Menu::new(APP_NAME).items([
+            MenuItem::action(format!("About {APP_NAME}"), About),
+            MenuItem::separator(),
             MenuItem::action("Settings…", OpenSettings),
             MenuItem::separator(),
             MenuItem::os_submenu("Services", SystemMenuType::Services),
@@ -62,6 +75,7 @@ pub fn app_menus() -> Vec<Menu> {
 /// last window closes (single-window app).
 pub fn init(cx: &mut App) {
     cx.bind_keys(key_bindings());
+    cx.on_action(|_: &About, _| crate::macos_app::show_about_panel());
     cx.on_action(|_: &Quit, cx| cx.quit());
     cx.on_action(|_: &Hide, cx| cx.hide());
     cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
@@ -114,6 +128,10 @@ mod tests {
         let menus = app_menus();
         let names: Vec<_> = menus.iter().map(|m| m.name.as_ref()).collect();
         assert_eq!(names, [APP_NAME, "File", "Edit", "Window"]);
+        assert!(matches!(
+            &menus[0].items[0],
+            MenuItem::Action { name, .. } if name.as_ref() == "About RushDino"
+        ));
         let mut actions = Vec::new();
         for menu in &menus {
             menu_actions(&menu.items, &mut actions);

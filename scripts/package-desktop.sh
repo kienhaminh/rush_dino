@@ -1,0 +1,196 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+  cat <<'EOF'
+Usage: scripts/package-desktop.sh --target <triple> --binary <path> --output-dir <dir> [--version <semver>] [--skip-codesign]
+
+Packages the standalone RushDino Desktop binary (remote-first thin client, no bundled server).
+EOF
+}
+
+die() {
+  printf '%s\n' "$*" >&2
+  exit 1
+}
+
+TARGET=""
+BINARY=""
+OUTPUT_DIR=""
+VERSION=""
+SKIP_CODESIGN=0
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --target)
+      [[ $# -ge 2 ]] || die "Missing value for --target"
+      TARGET="$2"
+      shift 2
+      ;;
+    --binary)
+      [[ $# -ge 2 ]] || die "Missing value for --binary"
+      BINARY="$2"
+      shift 2
+      ;;
+    --output-dir)
+      [[ $# -ge 2 ]] || die "Missing value for --output-dir"
+      OUTPUT_DIR="$2"
+      shift 2
+      ;;
+    --version)
+      [[ $# -ge 2 ]] || die "Missing value for --version"
+      VERSION="$2"
+      shift 2
+      ;;
+    --skip-codesign)
+      SKIP_CODESIGN=1
+      shift
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      usage >&2
+      die "Unknown argument: $1"
+      ;;
+  esac
+done
+
+[[ -n "$TARGET" ]] || die "--target is required"
+[[ -n "$BINARY" ]] || die "--binary is required"
+[[ -n "$OUTPUT_DIR" ]] || die "--output-dir is required"
+[[ -f "$BINARY" ]] || die "Binary not found: $BINARY"
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+DESKTOP_CARGO_TOML="$ROOT_DIR/crates/desktop/Cargo.toml"
+ASSETS_DIR="$ROOT_DIR/crates/desktop/assets/macos"
+
+if [[ -z "$VERSION" ]]; then
+  VERSION="$(
+    python3 - "$DESKTOP_CARGO_TOML" <<'PY'
+import re, sys
+from pathlib import Path
+text = Path(sys.argv[1]).read_text(encoding="utf-8")
+m = re.search(r'(?ms)^\[package\]\s.*?^version\s*=\s*"([^"]+)"', text)
+if not m:
+    raise SystemExit("Could not read version from crates/desktop/Cargo.toml")
+print(m.group(1))
+PY
+  )"
+fi
+
+[[ -n "$VERSION" ]] || die "Could not determine desktop version"
+
+mkdir -p "$OUTPUT_DIR"
+OUT_DIR="$(cd "$OUTPUT_DIR" && pwd)"
+
+TMP_DIR="$(mktemp -d)"
+cleanup() {
+  rm -rf "$TMP_DIR"
+}
+trap cleanup EXIT
+
+case "$TARGET" in
+  aarch64-apple-darwin)
+    ARTIFACT="rushdino-desktop-macos-aarch64.zip"
+    ;;
+  x86_64-apple-darwin)
+    ARTIFACT="rushdino-desktop-macos-x86_64.zip"
+    ;;
+  x86_64-unknown-linux-gnu)
+    ARTIFACT="rushdino-desktop-linux-x86_64.tar.gz"
+    ;;
+  x86_64-pc-windows-msvc)
+    ARTIFACT="rushdino-desktop-windows-x86_64.exe"
+    ;;
+  *)
+    die "Unsupported desktop target: $TARGET"
+    ;;
+esac
+
+case "$TARGET" in
+  aarch64-apple-darwin|x86_64-apple-darwin)
+    APP_BUNDLE="$TMP_DIR/RushDino.app"
+    APP_CONTENTS="$APP_BUNDLE/Contents"
+    APP_MACOS="$APP_CONTENTS/MacOS"
+    APP_RESOURCES="$APP_CONTENTS/Resources"
+    APP_BINARY="$APP_MACOS/RushDino"
+
+    [[ -f "$ASSETS_DIR/Info.plist" ]] || die "Missing $ASSETS_DIR/Info.plist"
+    [[ -f "$ASSETS_DIR/AppIcon.icns" ]] || die "Missing $ASSETS_DIR/AppIcon.icns"
+    [[ -f "$ASSETS_DIR/RushDino.entitlements" ]] || die "Missing $ASSETS_DIR/RushDino.entitlements"
+
+    mkdir -p "$APP_MACOS" "$APP_RESOURCES"
+    cp "$BINARY" "$APP_BINARY"
+    chmod +x "$APP_BINARY"
+    cp "$ASSETS_DIR/AppIcon.icns" "$APP_RESOURCES/AppIcon.icns"
+    cp "$ASSETS_DIR/Info.plist" "$APP_CONTENTS/Info.plist"
+
+    python3 - "$APP_CONTENTS/Info.plist" "$VERSION" <<'PY'
+import plistlib, sys
+from pathlib import Path
+plist_path = Path(sys.argv[1])
+version = sys.argv[2]
+with plist_path.open("rb") as fh:
+    data = plistlib.load(fh)
+data["CFBundleShortVersionString"] = version
+with plist_path.open("wb") as fh:
+    plistlib.dump(data, fh, sort_keys=False)
+PY
+
+    if [[ "$SKIP_CODESIGN" -eq 0 ]]; then
+      command -v codesign >/dev/null 2>&1 || die "codesign is required unless --skip-codesign is passed"
+      codesign --force --sign - --entitlements "$ASSETS_DIR/RushDino.entitlements" "$APP_BINARY" >/dev/null
+      codesign --force --sign - --entitlements "$ASSETS_DIR/RushDino.entitlements" "$APP_BUNDLE" >/dev/null
+    fi
+
+    rm -f "$OUT_DIR/$ARTIFACT"
+    if command -v ditto >/dev/null 2>&1; then
+      ditto -c -k --sequesterRsrc --keepParent "$APP_BUNDLE" "$OUT_DIR/$ARTIFACT"
+    else
+      python3 - "$TMP_DIR" "$OUT_DIR/$ARTIFACT" <<'PY'
+import os, stat, sys, zipfile
+from pathlib import Path
+
+root_dir = Path(sys.argv[1])
+zip_path = Path(sys.argv[2])
+app_dir = root_dir / "RushDino.app"
+
+with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+    for path in sorted(app_dir.rglob("*")):
+        rel = path.relative_to(root_dir).as_posix()
+        info = zipfile.ZipInfo(rel + ("/" if path.is_dir() else ""))
+        st = path.stat()
+        mode = stat.S_IMODE(st.st_mode)
+        if path.is_dir():
+            info.external_attr = (stat.S_IFDIR | mode) << 16
+            zf.writestr(info, b"")
+        else:
+            info.external_attr = (stat.S_IFREG | mode) << 16
+            zf.writestr(info, path.read_bytes())
+PY
+    fi
+    ;;
+
+  x86_64-unknown-linux-gnu)
+    STAGE_BIN="$TMP_DIR/RushDino"
+    cp "$BINARY" "$STAGE_BIN"
+    chmod +x "$STAGE_BIN"
+    tar -czf "$OUT_DIR/$ARTIFACT" -C "$TMP_DIR" RushDino
+    ;;
+
+  x86_64-pc-windows-msvc)
+    cp "$BINARY" "$OUT_DIR/$ARTIFACT"
+    ;;
+esac
+
+python3 - "$OUT_DIR/$ARTIFACT" <<'PY'
+import hashlib, sys
+from pathlib import Path
+artifact = Path(sys.argv[1])
+digest = hashlib.sha256(artifact.read_bytes()).hexdigest()
+artifact.with_name(artifact.name + ".sha256").write_text(
+    f"{digest}  {artifact.name}\n", encoding="ascii"
+)
+PY

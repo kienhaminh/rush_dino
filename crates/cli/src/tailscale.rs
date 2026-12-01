@@ -11,7 +11,7 @@ pub fn dns_name() -> Result<String> {
         .output()
         .map_err(|e| {
             AppError::Validation(format!(
-                "the browser workspace is only reachable through Tailscale, and `tailscale` cannot run \
+                "remote Tailscale access requires Tailscale, and `tailscale` cannot run \
                  ({e}); install it from https://tailscale.com/download and run `tailscale up`"
             ))
         })?;

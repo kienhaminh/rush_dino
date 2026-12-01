@@ -61,6 +61,7 @@ mod openrouter;
 mod openrouter_discovery;
 mod openrouter_oauth;
 mod operator_auth;
+mod pairing;
 mod per_run_models;
 mod permission_policy_e2e;
 mod pinned_instructions;

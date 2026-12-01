@@ -49,14 +49,15 @@ pub fn render_rail(app_state: &Entity<AppState>, _window: &mut Window, cx: &App)
         ServerStatus::Ready(_) if state.feed_error.is_none() => Some(rush.success_fill),
         ServerStatus::Ready(_) | ServerStatus::Starting => Some(rush.attention_fill),
         ServerStatus::Error(_) => Some(rush.danger),
-        ServerStatus::Stopped => Some(rush.icon),
+        ServerStatus::Stopped | ServerStatus::Unconfigured => Some(rush.icon),
     };
     let settings_tooltip = match &state.server_status {
         ServerStatus::Ready(_) if state.feed_error.is_none() => "Settings · Connected",
         ServerStatus::Ready(_) => "Settings · Feed reconnecting",
-        ServerStatus::Starting => "Settings · Starting",
+        ServerStatus::Starting => "Settings · Connecting",
         ServerStatus::Error(_) => "Settings · Connection error",
         ServerStatus::Stopped => "Settings · Stopped",
+        ServerStatus::Unconfigured => "Settings · Not connected",
     };
 
     let enabled_spaces: Vec<(String, String, KitIcon)> = state

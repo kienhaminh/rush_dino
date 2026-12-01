@@ -1,0 +1,271 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+pub const SERVERS_PATH_ENV: &str = "RUSHDINO_DESKTOP_SERVERS_PATH";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ServerKind {
+    Local,
+    Remote,
+}
+
+/// Non-secret connection metadata for a RushDino server.
+/// Operator credentials (`api_secret`) are stored separately in the OS keychain.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerProfile {
+    pub id: String,
+    pub name: String,
+    pub kind: ServerKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_connected_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedServers {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_profile_id: Option<String>,
+    #[serde(default)]
+    pub profiles: Vec<ServerProfile>,
+}
+
+impl SavedServers {
+    pub fn active_profile(&self) -> Option<&ServerProfile> {
+        let id = self.active_profile_id.as_deref()?;
+        self.profiles.iter().find(|p| p.id == id)
+    }
+
+    pub fn upsert_remote(&mut self, name: String, api_url: String) -> ServerProfile {
+        let trimmed_name = name.trim();
+        let display_name = if trimmed_name.is_empty() {
+            default_remote_name(&api_url)
+        } else {
+            trimmed_name.to_owned()
+        };
+        let now = chrono::Utc::now().to_rfc3339();
+
+        if let Some(existing) = self
+            .profiles
+            .iter_mut()
+            .find(|p| p.kind == ServerKind::Remote && p.api_url.as_deref() == Some(&api_url))
+        {
+            existing.name = display_name;
+            existing.last_connected_at = Some(now);
+            let out = existing.clone();
+            self.active_profile_id = Some(out.id.clone());
+            return out;
+        }
+
+        let profile = ServerProfile {
+            id: format!("remote-{}", uuid::Uuid::new_v4().simple()),
+            name: display_name,
+            kind: ServerKind::Remote,
+            api_url: Some(api_url),
+            last_connected_at: Some(now),
+        };
+        self.active_profile_id = Some(profile.id.clone());
+        self.profiles.push(profile.clone());
+        profile
+    }
+
+    pub fn ensure_local(&mut self) -> ServerProfile {
+        let now = chrono::Utc::now().to_rfc3339();
+        if let Some(existing) = self
+            .profiles
+            .iter_mut()
+            .find(|p| p.kind == ServerKind::Local)
+        {
+            existing.last_connected_at = Some(now);
+            let out = existing.clone();
+            self.active_profile_id = Some(out.id.clone());
+            return out;
+        }
+
+        let profile = ServerProfile {
+            id: "local".to_owned(),
+            name: "This computer".to_owned(),
+            kind: ServerKind::Local,
+            api_url: None,
+            last_connected_at: Some(now),
+        };
+        self.active_profile_id = Some(profile.id.clone());
+        self.profiles.push(profile.clone());
+        profile
+    }
+
+    pub fn remove(&mut self, id: &str) -> bool {
+        let before = self.profiles.len();
+        self.profiles.retain(|p| p.id != id);
+        if self.profiles.len() == before {
+            return false;
+        }
+        if self.active_profile_id.as_deref() == Some(id) {
+            self.active_profile_id = self.profiles.first().map(|p| p.id.clone());
+        }
+        true
+    }
+}
+
+pub fn servers_file_path() -> PathBuf {
+    if let Ok(path) = std::env::var(SERVERS_PATH_ENV)
+        && !path.trim().is_empty()
+    {
+        return PathBuf::from(path);
+    }
+    dirs::config_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("rushdino-desktop")
+        .join("servers.json")
+}
+
+pub fn load_saved_servers() -> SavedServers {
+    load_saved_servers_from(&servers_file_path())
+}
+
+pub fn load_saved_servers_from(path: &Path) -> SavedServers {
+    let Ok(raw) = fs::read_to_string(path) else {
+        return SavedServers::default();
+    };
+    serde_json::from_str(&raw).unwrap_or_default()
+}
+
+pub fn save_saved_servers(servers: &SavedServers) -> anyhow::Result<()> {
+    save_saved_servers_to(&servers_file_path(), servers)
+}
+
+pub fn save_saved_servers_to(path: &Path, servers: &SavedServers) -> anyhow::Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
+    let json = serde_json::to_string_pretty(servers)?;
+    fs::write(&tmp, json)?;
+    fs::rename(&tmp, path)?;
+    Ok(())
+}
+
+/// Validates and normalizes a server address.
+///
+/// Bare remote hostnames default to `https://`; `http://` is permitted only for loopback hosts
+/// (`localhost`, `127.0.0.1`, `[::1]`) so local dev/testing works without TLS.
+pub fn normalize_server_url(raw: &str) -> Result<String, &'static str> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        return Err("Enter a server address.");
+    }
+    if trimmed.chars().any(char::is_whitespace) {
+        return Err("Server address cannot contain spaces.");
+    }
+
+    let candidate = if trimmed.contains("://") {
+        trimmed.to_owned()
+    } else if starts_with_loopback(trimmed) {
+        format!("http://{trimmed}")
+    } else {
+        format!("https://{trimmed}")
+    };
+
+    let (scheme, rest) = candidate
+        .split_once("://")
+        .ok_or("Enter a valid server address.")?;
+    let scheme_lower = scheme.to_ascii_lowercase();
+    if scheme_lower != "https" && scheme_lower != "http" {
+        return Err("Server address must use https:// or http://.");
+    }
+    if rest.is_empty() || rest.contains(['/', '?', '#', '@', '\\']) {
+        return Err("Enter only the host (and optional port), with no path or credentials.");
+    }
+
+    let (host, port) = split_host_port(rest)?;
+    if host.is_empty() {
+        return Err("Enter a valid server hostname.");
+    }
+    if let Some(port) = port {
+        let parsed: u16 = port.parse().map_err(|_| "Enter a valid port number.")?;
+        if parsed == 0 {
+            return Err("Port number must be between 1 and 65535.");
+        }
+    }
+
+    let host_lower = host.to_ascii_lowercase();
+    let is_loopback = is_loopback_host(&host_lower);
+    if scheme_lower == "http" && !is_loopback {
+        return Err("Remote servers require https:// (Tailscale Serve). Plain http:// is allowed for localhost only.");
+    }
+
+    Ok(match port {
+        Some(port) => format!("{scheme_lower}://{host_lower}:{port}"),
+        None => format!("{scheme_lower}://{host_lower}"),
+    })
+}
+
+pub fn is_loopback_url(url: &str) -> bool {
+    let Some((_, rest)) = url.split_once("://") else {
+        return false;
+    };
+    let authority = rest.split('/').next().unwrap_or(rest);
+    split_host_port(authority)
+        .map(|(host, _)| is_loopback_host(&host.to_ascii_lowercase()))
+        .unwrap_or(false)
+}
+
+fn default_remote_name(api_url: &str) -> String {
+    let host = api_url
+        .split_once("://")
+        .map(|(_, rest)| rest)
+        .unwrap_or(api_url);
+    host.split('.').next().unwrap_or("Remote server").to_owned()
+}
+
+fn starts_with_loopback(raw: &str) -> bool {
+    let lower = raw.to_ascii_lowercase();
+    lower == "localhost"
+        || lower.starts_with("localhost:")
+        || lower == "127.0.0.1"
+        || lower.starts_with("127.0.0.1:")
+        || lower == "[::1]"
+        || lower.starts_with("[::1]:")
+}
+
+fn is_loopback_host(host_lower: &str) -> bool {
+    matches!(host_lower, "localhost" | "127.0.0.1" | "[::1]")
+}
+
+fn split_host_port(authority: &str) -> Result<(&str, Option<&str>), &'static str> {
+    if authority.starts_with('[') {
+        let Some(end) = authority.find(']') else {
+            return Err("Enter a valid IPv6 host in brackets.");
+        };
+        let host = &authority[..=end];
+        let tail = &authority[end + 1..];
+        if tail.is_empty() {
+            return Ok((host, None));
+        }
+        let Some(port) = tail.strip_prefix(':') else {
+            return Err("Enter a valid host and port.");
+        };
+        if port.is_empty() {
+            return Err("Enter a valid port number.");
+        }
+        return Ok((host, Some(port)));
+    }
+    match authority.split_once(':') {
+        Some((host, port)) => {
+            if port.is_empty() || port.contains(':') {
+                return Err("Enter a valid host and port.");
+            }
+            Ok((host, Some(port)))
+        }
+        None => Ok((authority, None)),
+    }
+}
+
+#[cfg(test)]
+#[path = "profiles_tests.rs"]
+mod tests;

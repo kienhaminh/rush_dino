@@ -151,6 +151,12 @@ _Avoid_: login link, magic link
 **Browser session**:
 The signed, expiring credential the web listener (or the loopback dev gateway) issues when a Launch token is spent. The browser keeps it in origin-scoped storage and explicitly attaches it to API requests or the dictation WebSocket; cookies grant no authority. Never accepted on the API listener.
 
+**Pairing code**:
+A short-lived, non-secret verification code shown inside the desktop app during a challenge-bound pairing request and approved on the server (`rushdino pair approve`) so the desktop app receives its operator credential directly over Tailscale HTTPS into the OS keychain without exposing any secret to logs, terminals, or browsers.
+
+**Server profile**:
+A saved desktop connection target — either a remote RushDino server reached over Tailscale or a local managed server — keeping its endpoint in desktop config and its API secret in the OS keychain.
+
 **Run**:
 One tracked/traced execution: an agent request or delegation. This is the meaning used by runtime runs, and `/api/runs`.
 

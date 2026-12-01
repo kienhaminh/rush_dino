@@ -1,8 +1,13 @@
+// Binary target is `RushDino` so unbundled macOS runs display "RushDino" in the Menu Bar and Dock.
+#![allow(non_snake_case)]
+
 use gpui::{AppContext as _, Bounds, Styled as _, WindowBounds, WindowOptions, px, size};
 use gpui_component::{Root, TitleBar};
 use rushdino_desktop::assets::RushAssets;
 
-use rushdino_desktop::{app_menu, dev_state, fonts, shell::RootShell, state::AppState, theme};
+use rushdino_desktop::{
+    app_menu, dev_state, fonts, macos_app, shell::RootShell, state::AppState, theme,
+};
 
 struct StderrLogger;
 
@@ -50,6 +55,7 @@ fn main() {
             }
             gpui_component::init(cx);
             theme::init_theme(cx);
+            macos_app::apply_app_icon();
             app_menu::init(cx);
 
             let saved_dev = dev_state::load();
@@ -72,7 +78,9 @@ fn main() {
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 window_min_size: Some(size(px(960.0), px(600.0))),
+                app_id: Some(macos_app::APP_BUNDLE_ID.to_owned()),
                 titlebar: Some(gpui::TitlebarOptions {
+                    title: Some(macos_app::APP_NAME.into()),
                     traffic_light_position: Some(rushdino_desktop::shell::TRAFFIC_LIGHTS_ORIGIN),
                     ..TitleBar::title_bar_options()
                 }),

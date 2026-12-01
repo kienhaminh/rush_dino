@@ -38,6 +38,8 @@ enum Command {
     Status,
     /// Open the web workspace with a one-time launch link
     Open(commands::open::OpenArgs),
+    /// Approve or manage RushDino Desktop pairing requests
+    Pair(commands::pair::PairArgs),
     /// Install a newer release
     Upgrade {
         /// Take the newest beta release
@@ -190,6 +192,7 @@ async fn run(api_secret: Option<String>, parent_lifeline: bool) -> Result<()> {
         }
         Command::Status => commands::status::run().await,
         Command::Open(args) => commands::open::run(args).await,
+        Command::Pair(args) => commands::pair::run(args).await,
         Command::Updates(args) => commands::updates::run(args).await,
         Command::Upgrade { beta, version } => commands::upgrade::run(beta, version).await,
         Command::Downgrade { version } => commands::downgrade::run(version).await,

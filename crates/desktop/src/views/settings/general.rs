@@ -6,6 +6,7 @@ use gpui_component::{Disableable, Sizable as _, h_flex, input::Input, switch::Sw
 use serde_json::Value;
 
 use crate::brand_logos::render_provider_logo;
+use crate::client::ServerKind;
 use crate::fonts::MONO_FONT_FAMILY;
 use crate::models::ProviderKind;
 use crate::state::ServerStatus;
@@ -48,6 +49,7 @@ pub fn render_general_section(
     let appearance = state.appearance;
     let server_status = state.server_status.clone();
     let health = state.health.clone();
+    let active_server = state.active_server.clone();
     let api_base_url = state.api.as_ref().map(|a| a.base_url.clone());
 
     let app_for_appearance = view.app_state.clone();
@@ -78,12 +80,26 @@ pub fn render_general_section(
         rush,
     );
 
-    // Local server group
+    // Server group
     let (srv_tone, srv_label, srv_detail) = match &server_status {
         ServerStatus::Ready(_) => (DotTone::Ok, "Connected", None),
-        ServerStatus::Starting => (DotTone::Live, "Starting", None),
+        ServerStatus::Starting => (DotTone::Live, "Connecting", None),
         ServerStatus::Error(err) => (DotTone::Bad, "Error", Some(err.as_str())),
         ServerStatus::Stopped => (DotTone::Idle, "Stopped", None),
+        ServerStatus::Unconfigured => (DotTone::Idle, "Not connected", None),
+    };
+
+    let server_mode_label = match active_server.as_ref() {
+        Some(info) => match (info.kind, info.from_env) {
+            (ServerKind::Remote, true) => Some(format!("{} · Remote (env)", info.name)),
+            (ServerKind::Remote, false) => Some(format!("{} · Tailscale", info.name)),
+            (ServerKind::Local, true) => Some(format!("{} · Local (env)", info.name)),
+            (ServerKind::Local, false) => Some(format!("{} · Local", info.name)),
+        },
+        None if matches!(server_status, ServerStatus::Unconfigured) => {
+            Some("Not configured".to_owned())
+        }
+        None => None,
     };
 
     let config_host = view
@@ -130,11 +146,24 @@ pub fn render_general_section(
         health_parts.push(if sandbox { "Sandbox on" } else { "Sandbox off" }.to_owned());
     }
 
+    let switch_server_btn = soft_button("settings-server-switch", cx, rush)
+        .label("Switch server")
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.app_state.update(cx, |s, cx| s.open_server_connect(cx));
+        }));
+
     let reconnect_btn = soft_button("settings-server-reconnect", cx, rush)
         .label("Reconnect")
         .on_click(cx.listener(|this, _, _, cx| {
             this.app_state.update(cx, |s, cx| s.retry_connect(cx));
         }));
+
+    let connection_detail = match (server_mode_label, srv_detail) {
+        (Some(mode), Some(err)) => Some(format!("{mode} · {err}")),
+        (Some(mode), None) => Some(mode),
+        (None, Some(err)) => Some(err.to_owned()),
+        (None, None) => None,
+    };
 
     let mut server_rows = vec![
         settings_row(
@@ -146,8 +175,11 @@ pub fn render_general_section(
                 true,
                 rush,
             )),
-            srv_detail.map(str::to_owned),
-            [reconnect_btn.into_any_element()],
+            connection_detail,
+            [
+                switch_server_btn.into_any_element(),
+                reconnect_btn.into_any_element(),
+            ],
             rush,
         )
         .into_any_element(),
@@ -174,7 +206,16 @@ pub fn render_general_section(
         );
     }
 
-    let server_group = settings_group(Some("Local server"), None, None, server_rows, rush);
+    let server_group = settings_group(Some("Server"), None, None, server_rows, rush);
+
+    let cli_host_label = if active_server
+        .as_ref()
+        .is_some_and(|s| s.kind == ServerKind::Remote)
+    {
+        "installed on server"
+    } else {
+        "installed on this Mac"
+    };
 
     // Coding agent CLIs group from GET /api/system/capabilities
     let refresh_caps_btn = soft_button("settings-refresh-clis", cx, rush)
@@ -212,7 +253,7 @@ pub fn render_general_section(
                     "Detected CLIs",
                     None,
                     Some(format!(
-                        "{available} of {} installed on this Mac",
+                        "{available} of {} {cli_host_label}",
                         caps.local_clis.len()
                     )),
                     [refresh_caps_btn.into_any_element()],

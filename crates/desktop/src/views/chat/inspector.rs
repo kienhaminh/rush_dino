@@ -18,7 +18,7 @@ use crate::models::{
 };
 use crate::theme::{
     ActiveRushTheme as _, RADIUS_MD, RADIUS_PILL, RushTheme, TYPE_HEADLINE, TYPE_MICRO,
-    TYPE_SECONDARY, ghost_button, icon_button, secondary_button, section_label,
+    TYPE_SECONDARY, ghost_button, icon_button, section_label,
 };
 use crate::views::chat::avatar::render_bot_avatar;
 use crate::views::chat::model_picker::ModelPicker;
@@ -210,14 +210,38 @@ pub fn render_inspector(
                     ))
                     .child(inspector_section(
                         "Communication",
-                        inspector_box(
-                            [h_flex()
+                        {
+                            let bot_id = active_bot_id.clone();
+                            let bot_name = bot_name.clone();
+                            h_flex()
+                                .id("inspector-telegram")
                                 .w_full()
                                 .gap(px(10.0))
-                                .py(px(6.0))
-                                .pl_2()
-                                .pr(px(6.0))
+                                .px(px(10.0))
+                                .py(px(8.0))
                                 .items_center()
+                                .rounded(px(INSPECTOR_BOX_RADIUS))
+                                .border_1()
+                                .border_color(rush.hair)
+                                .bg(rush.canvas)
+                                .cursor_pointer()
+                                .hover(|s| s.bg(rush.fill))
+                                .active(|s| s.bg(rush.selection))
+                                .tooltip(move |window, cx| {
+                                    gpui_component::tooltip::Tooltip::new(format!(
+                                        "{telegram_action} Telegram"
+                                    ))
+                                    .build(window, cx)
+                                })
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    crate::views::telegram::open_telegram_dialog(
+                                        this.app_state().clone(),
+                                        bot_id.clone(),
+                                        bot_name.clone(),
+                                        window,
+                                        cx,
+                                    );
+                                }))
                                 .child(
                                     // 28px `fill` icon tile (mock `.ci`).
                                     div()
@@ -243,6 +267,7 @@ pub fn render_inspector(
                                                 .text_size(TYPE_SECONDARY)
                                                 .line_height(px(18.0))
                                                 .text_color(rush.text)
+                                                .truncate()
                                                 .child("Telegram"),
                                         )
                                         .child(
@@ -250,29 +275,17 @@ pub fn render_inspector(
                                                 .text_size(TYPE_MICRO)
                                                 .line_height(px(16.0))
                                                 .text_color(rush.text_subtle)
+                                                .truncate()
                                                 .child(telegram_line),
                                         ),
                                 )
                                 .child(
-                                    secondary_button("inspector-telegram")
-                                        .label(telegram_action)
-                                        .on_click(cx.listener({
-                                            let bot_id = active_bot_id.clone();
-                                            let bot_name = bot_name.clone();
-                                            move |this, _, window, cx| {
-                                                crate::views::telegram::open_telegram_dialog(
-                                                    this.app_state().clone(),
-                                                    bot_id.clone(),
-                                                    bot_name.clone(),
-                                                    window,
-                                                    cx,
-                                                );
-                                            }
-                                        })),
+                                    Icon::new(KitIcon::ChevronRight)
+                                        .size(px(16.0))
+                                        .flex_shrink_0()
+                                        .text_color(rush.icon),
                                 )
-                                .into_any_element()],
-                            rush,
-                        ),
+                        },
                         rush,
                     ))
                     .child(inspector_section(

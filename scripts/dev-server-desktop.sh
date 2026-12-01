@@ -12,6 +12,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 RESET_STATE=0
 DESKTOP_ONLY=0
 RUN_ONCE=0
+PAIR_MODE=0
 EXTRA_ARGS=()
 
 for arg in "$@"; do
@@ -26,6 +27,7 @@ Options:
   --reset         Clear saved dev UI state ($RUSHDINO_DESKTOP_DEV_STATE) before launch
   --desktop-only  Run the server statically without watching backend crates
   --once          Run Desktop once without cargo-watch (static server)
+  --pair          Launch Desktop unconfigured so you can test the pairing UI locally
   -h, --help      Show this help
 
 Environment:
@@ -45,6 +47,9 @@ EOF
       RUN_ONCE=1
       DESKTOP_ONLY=1
       ;;
+    --pair)
+      PAIR_MODE=1
+      ;;
     *)
       EXTRA_ARGS+=("$arg")
       ;;
@@ -63,6 +68,14 @@ fi
 export RUSHDINO_DESKTOP_DEV_STATE="${RUSHDINO_DESKTOP_DEV_STATE:-${TMPDIR:-/tmp}/rushdino-desktop-dev-state.json}"
 if [[ "$RESET_STATE" == "1" ]]; then
   rm -f "$RUSHDINO_DESKTOP_DEV_STATE"
+fi
+
+PAIR_HOME="${TMPDIR:-/tmp}/rushdino-pair-dev-home"
+if [[ "$PAIR_MODE" == "1" ]]; then
+  export RUSHDINO_DESKTOP_SERVERS_PATH="${RUSHDINO_DESKTOP_SERVERS_PATH:-${TMPDIR:-/tmp}/rushdino-pair-dev-servers.json}"
+  if [[ "$RESET_STATE" == "1" ]]; then
+    rm -rf "$PAIR_HOME" "$RUSHDINO_DESKTOP_SERVERS_PATH"
+  fi
 fi
 
 SERVER_PID=""
@@ -121,9 +134,15 @@ s1.close(); s2.close()
       echo "[dev-server-desktop] Building rushdino-cli…"
       (cd "$ROOT" && cargo build -p rushdino-cli --bin rushdino)
     fi
+    if [[ "$PAIR_MODE" == "1" ]]; then
+      RUSHDINO_HOME="$PAIR_HOME" "$SERVER_BIN" init --no-web >/dev/null
+    fi
     echo "[dev-server-desktop] Starting server on ${RUSHDINO_URL}…"
     (
       cd "$HOME"
+      if [[ "$PAIR_MODE" == "1" ]]; then
+        export RUSHDINO_HOME="$PAIR_HOME"
+      fi
       RUSHDINO_HOST=127.0.0.1 \
       RUSHDINO_PORT="$API_PORT" \
       RUSHDINO_WEB__HOST=127.0.0.1 \
@@ -136,10 +155,16 @@ s1.close(); s2.close()
   else
     echo "[dev-server-desktop] Ensuring rushdino-cli is built…"
     (cd "$ROOT" && cargo build -p rushdino-cli --bin rushdino)
+    if [[ "$PAIR_MODE" == "1" ]]; then
+      RUSHDINO_HOME="$PAIR_HOME" "$ROOT/target/debug/rushdino" init --no-web >/dev/null
+    fi
     echo "[dev-server-desktop] Starting watched server on ${RUSHDINO_URL}…"
     SERVER_CMD="cargo build -p rushdino-cli --bin rushdino && cd \"$HOME\" && exec \"$ROOT/target/debug/rushdino\" start --foreground"
     (
       cd "$ROOT"
+      if [[ "$PAIR_MODE" == "1" ]]; then
+        export RUSHDINO_HOME="$PAIR_HOME"
+      fi
       RUSHDINO_HOST=127.0.0.1 \
       RUSHDINO_PORT="$API_PORT" \
       RUSHDINO_WEB__HOST=127.0.0.1 \
@@ -195,8 +220,16 @@ s1.close(); s2.close()
   fi
 fi
 
-echo "[dev-server-desktop] API:       $RUSHDINO_URL"
-echo "[dev-server-desktop] Web:       ${RUSHDINO_WEB_URL:-$RUSHDINO_URL}"
+if [[ "$PAIR_MODE" == "1" ]]; then
+  PAIR_TARGET_URL="$RUSHDINO_URL"
+  unset RUSHDINO_URL RUSHDINO_WEB_URL RUSH_DINO_API_SECRET
+  echo "[dev-server-desktop] Pair mode: enter $PAIR_TARGET_URL in RushDino Desktop"
+  echo "[dev-server-desktop] Approve:   RUSHDINO_HOME=\"$PAIR_HOME\" \"$ROOT/target/debug/rushdino\" pair approve <CODE>"
+  echo "[dev-server-desktop] Servers:   $RUSHDINO_DESKTOP_SERVERS_PATH"
+else
+  echo "[dev-server-desktop] API:       $RUSHDINO_URL"
+  echo "[dev-server-desktop] Web:       ${RUSHDINO_WEB_URL:-$RUSHDINO_URL}"
+fi
 echo "[dev-server-desktop] Server log:$SERVER_LOG"
 echo "[dev-server-desktop] Dev state: $RUSHDINO_DESKTOP_DEV_STATE"
 if [[ "$DESKTOP_ONLY" == "1" ]]; then

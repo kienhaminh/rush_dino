@@ -1,6 +1,7 @@
 pub mod board;
 pub mod brain;
 pub mod channels;
+pub mod connect;
 pub mod metrics;
 pub mod chat;
 pub mod settings;
@@ -13,6 +14,7 @@ pub use board::BoardView;
 pub use brain::BrainView;
 pub use channels::ChannelsView;
 pub use chat::ChatView;
+pub use connect::ServerConnectView;
 pub use settings::SettingsView;
 pub use spaces::SpacesView;
 pub use team::TeamView;

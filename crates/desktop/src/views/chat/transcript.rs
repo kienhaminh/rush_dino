@@ -51,6 +51,14 @@ fn spaced(element: AnyElement, extra_top: Pixels) -> AnyElement {
         .into_any_element()
 }
 
+pub(crate) fn should_show_active_run_bubble(
+    is_main: bool,
+    active_run: Option<&ConversationRun>,
+    has_pending_requests: bool,
+) -> bool {
+    is_main && !has_pending_requests && active_run.is_some_and(ConversationRun::is_active)
+}
+
 fn render_day_divider(label: String, rush: RushTheme) -> AnyElement {
     h_flex()
         .w_full()
@@ -149,10 +157,7 @@ fn render_peer_bot_elements(
     }
 
     if bot_is_working && !has_pending_requests {
-        elements.push(spaced(
-            render_working_bubble(&format!("{} is working…", bot.name), rush),
-            SENDER_CHANGE_EXTRA,
-        ));
+        elements.push(spaced(render_working_bubble(rush), SENDER_CHANGE_EXTRA));
     }
 
     elements
@@ -399,13 +404,18 @@ pub fn render_transcript_area(
                                         })
                                         .children(turn_elements)
                                         .when_some(
-                                            active_run
-                                                .as_ref()
-                                                .filter(|r| active_bot.is_main && r.is_active()),
+                                            active_run.as_ref().filter(|_| {
+                                                should_show_active_run_bubble(
+                                                    active_bot.is_main,
+                                                    active_run.as_ref(),
+                                                    !request_elements.is_empty(),
+                                                )
+                                            }),
                                             |this, run| {
                                                 let bubble = render_active_run_bubble(run, rush);
                                                 let bubble = match run.trace_id.clone().filter(|_| developer_mode) {
                                                     Some(trace) => v_flex()
+                                                        .w_full()
                                                         .items_start()
                                                         .gap_1()
                                                         .child(bubble)

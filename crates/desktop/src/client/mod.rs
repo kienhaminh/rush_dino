@@ -2,9 +2,15 @@ pub mod api;
 pub mod backend;
 pub mod brain;
 pub mod feed;
+pub mod keychain;
+pub mod pairing;
+pub mod profiles;
 pub mod signer;
 
 pub use api::{ApiClient, ApiError};
 pub use backend::BackendProcess;
 pub use feed::{ConversationFeed, FeedSnapshot};
+pub use keychain::{SecretStore, default_secret_store};
+pub use pairing::{ActivePairing, PairingPollResult};
+pub use profiles::{SavedServers, ServerKind, ServerProfile};
 pub use signer::Signer;

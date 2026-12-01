@@ -5,7 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rushdino_security::rate_limit::EndpointLimiters;
+use rushdino_security::{pairing::PairingStore, rate_limit::EndpointLimiters};
 use tokio::sync::RwLock;
 
 use crate::input_request_gate::InputRequestGate;
@@ -248,6 +248,8 @@ pub struct AppState {
     pub mcp_manager: Arc<McpManager>,
     /// Per-bot Telegram Bot API connections and long-poll workers.
     pub telegram: Arc<crate::telegram::TelegramManager>,
+    /// In-memory challenge-bound pairing store for desktop clients.
+    pub pairing: Arc<PairingStore>,
 }
 
 /// The application composes the chat runtime with its owners.
@@ -300,6 +302,7 @@ impl AppState {
             )),
             mcp_manager: cfg.mcp_manager,
             telegram: Arc::new(crate::telegram::TelegramManager::new()),
+            pairing: Arc::new(PairingStore::default()),
         }
     }
 
@@ -310,6 +313,8 @@ impl AppState {
         self.rate_limiters = Some(Arc::new(EndpointLimiters {
             chat: IpRateLimiter::new(100, 200),
             conversations: IpRateLimiter::new(200, 200),
+            pair_start: IpRateLimiter::per_minute(100, 100),
+            pair_complete: IpRateLimiter::per_minute(200, 200),
         }));
         self
     }

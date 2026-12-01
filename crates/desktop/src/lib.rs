@@ -5,6 +5,7 @@ pub mod client;
 pub mod dev_state;
 pub mod fonts;
 pub mod frame_render;
+pub mod macos_app;
 pub mod models;
 pub mod shell;
 pub mod state;

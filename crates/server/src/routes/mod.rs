@@ -30,6 +30,7 @@ pub mod metrics_prompt_cache;
 pub mod metrics_subscriptions;
 pub mod office_space;
 pub mod openrouter_oauth;
+pub mod pair;
 pub mod pinned_instructions;
 pub mod providers;
 pub mod research_space;

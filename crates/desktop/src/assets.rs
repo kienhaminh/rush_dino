@@ -37,12 +37,22 @@ pub const BOXES_FILL: &str = "icons/boxes-fill.svg";
 pub const SLIDERS_HORIZONTAL_FILL: &str = "icons/sliders-horizontal-fill.svg";
 pub const BRAIN_FILL: &str = "icons/brain-fill.svg";
 pub const MESSAGES_SQUARE_FILL: &str = "icons/messages-square-fill.svg";
+pub const APP_ICON: &str = "app-icon.png";
+
+const RUSH_IMAGES: &[(&str, &[u8])] = &[(
+    APP_ICON,
+    include_bytes!("../assets/macos/AppIcon.appiconset/icon_256x256.png"),
+)];
 
 pub struct RushAssets;
 
 impl AssetSource for RushAssets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
-        match RUSH_ICONS.iter().find(|(p, _)| *p == path) {
+        match RUSH_ICONS
+            .iter()
+            .chain(RUSH_IMAGES.iter())
+            .find(|(p, _)| *p == path)
+        {
             Some((_, bytes)) => Ok(Some(Cow::Borrowed(bytes))),
             None => AllAssets.load(path),
         }
@@ -53,6 +63,7 @@ impl AssetSource for RushAssets {
         items.extend(
             RUSH_ICONS
                 .iter()
+                .chain(RUSH_IMAGES.iter())
                 .filter(|(p, _)| p.starts_with(path))
                 .map(|(p, _)| SharedString::from(*p)),
         );
@@ -76,6 +87,8 @@ mod tests {
             let bytes = RushAssets.load(path).unwrap().expect(path);
             assert!(bytes.starts_with(b"<svg"), "{path} is not an SVG");
         }
+        let icon = RushAssets.load(APP_ICON).unwrap().expect(APP_ICON);
+        assert!(icon.starts_with(b"\x89PNG\r\n\x1a\n"), "{APP_ICON} is not a PNG");
         assert!(RushAssets.load("icons/house.svg").unwrap().is_some());
     }
 }

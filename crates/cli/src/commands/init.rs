@@ -14,6 +14,14 @@ pub struct InitArgs {
     /// Turn the browser workspace off
     #[arg(long)]
     pub no_web: bool,
+
+    /// Configure as a private remote RushDino server (browser workspace off)
+    #[arg(long, conflicts_with = "web")]
+    pub remote: bool,
+
+    /// Publish the remote API listener on HTTPS 443 with `tailscale serve`
+    #[arg(long, requires = "remote")]
+    pub tailnet: bool,
 }
 
 pub async fn run(args: InitArgs) -> Result<()> {
@@ -37,6 +45,35 @@ pub async fn run(args: InitArgs) -> Result<()> {
     println!("{} Bundled skills installed", "✔".green());
 
     let config_path = home.join("config.toml");
+    if args.remote {
+        let remote_url = configure_remote(&args, &config_path)?;
+        println!("\n{}", "========================================".dimmed());
+        println!(
+            "{} {}",
+            "🚀".bold(),
+            "RushDino successfully initialized!".green().bold()
+        );
+        println!(
+            "{} Location: {}",
+            "📂".bold(),
+            home.display().to_string().blue()
+        );
+        println!("\n{}", "Next steps:".bold());
+        println!(
+            "  Run {} to add a model provider.",
+            "rushdino configure".yellow()
+        );
+        println!("  Run {} to start the daemon.", "rushdino start".yellow());
+        if let Some(url) = remote_url {
+            println!(
+                "  In RushDino Desktop, connect to {}, then approve the code with {}.",
+                url.blue(),
+                "rushdino pair approve <CODE>".yellow()
+            );
+        }
+        return Ok(());
+    }
+
     let web_url = configure_web(&args, &config_path)?;
 
     println!("\n{}", "========================================".dimmed());
@@ -65,6 +102,41 @@ pub async fn run(args: InitArgs) -> Result<()> {
         );
     }
     Ok(())
+}
+
+fn configure_remote(args: &InitArgs, config_path: &std::path::Path) -> Result<Option<String>> {
+    // Network checks must not hold the config lock.
+    let name = if args.tailnet {
+        Some(crate::tailscale::dns_name()?)
+    } else {
+        None
+    };
+
+    let lock = rushdino_common::config::lock_config(config_path)?;
+    let mut config = AppConfig::load_from_path(config_path)?;
+    config.web.enabled = false;
+    config.save_to_path(config_path)?;
+    let api_port = config.port;
+    drop(lock);
+
+    let Some(name) = name else {
+        println!("{} Configured as remote server (browser workspace off)", "✔".green());
+        return Ok(None);
+    };
+
+    match crate::tailscale::serve(api_port) {
+        Ok(()) => println!(
+            "{} Private API published to your tailnet as https://{name}",
+            "✔".green()
+        ),
+        Err(manual) => println!(
+            "{} Remote server configured, but `tailscale serve` did not finish. Make sure HTTPS \
+             certificates are enabled for your tailnet, then run:\n    {}",
+            "⚠".yellow(),
+            manual.yellow()
+        ),
+    }
+    Ok(Some(format!("https://{name}")))
 }
 
 /// Applies the web choice to `config.toml`; returns the workspace URL when it is on.

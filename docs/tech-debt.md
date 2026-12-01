@@ -118,7 +118,7 @@ Adapters that still hold rules; move each into the named domain function.
 
 Rules on the feature pages that the code does not yet follow.
 
-*(None currently recorded.)*
+- **Live Railway container Landlock probe.** `deploy/railway/` provides the container image, Tailscale `userspace-networking` entrypoint, `/data` volume layout and optional Litestream replication, but Landlock ABI 3 behavior has not yet been verified on a live Railway deployment.
 
 ## Automatic release updates
 

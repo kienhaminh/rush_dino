@@ -30,14 +30,16 @@ use rushdino_desktop::models::brain::{
     SkillUser, UndoState,
 };
 use rushdino_desktop::shell::RootShell;
+use rushdino_desktop::client::{SavedServers, ServerKind, ServerProfile};
 use rushdino_desktop::views::settings::snapshot::{self as settings_snapshot, SettingsFixture};
 use rushdino_desktop::views::{
     channels::snapshot as channels_snapshot, chat::dev::snapshot as dev_snapshot,
-    metrics::snapshot as metrics_snapshot,
-    routines::snapshot as routines_snapshot,
-    telegram::snapshot as telegram_snapshot,
+    connect::snapshot as connect_snapshot, metrics::snapshot as metrics_snapshot,
+    routines::snapshot as routines_snapshot, telegram::snapshot as telegram_snapshot,
 };
-use rushdino_desktop::state::{AppState, NavSection, ServerStatus, SettingsSectionKind};
+use rushdino_desktop::state::{
+    ActiveServerInfo, AppState, NavSection, ServerStatus, SettingsSectionKind,
+};
 use rushdino_desktop::theme::{self, AppearancePreference};
 use rushdino_desktop::{dev_state, fonts, fonts::UI_FONT_FAMILY};
 
@@ -134,6 +136,8 @@ fn scenes() -> Vec<Scene> {
         scene("home_starting", setup_home_starting, false),
         scene("home_server_error", setup_home_server_error, false),
         scene("home_api_error", setup_home_api_error, false),
+        scene("server_connect", setup_server_connect, false),
+        scene("server_connect_waiting", setup_server_connect_waiting, false),
         // Developer mode: trace button, Developer section, trace browser, context details.
         scene("home_dev", setup_home_dev, false),
         scene("home_dev_running", setup_home_dev_running, false),
@@ -156,7 +160,7 @@ fn scenes() -> Vec<Scene> {
         // Inspector Work row opens that task's drawer on the Board.
         click_scene("home_work_board", setup_home, |w, _| (w - 160.0, 192.0)),
         // Inspector Setup "Model" select opens its popup menu.
-        click_scene("home_setup_model", setup_home, |w, _| (w - 80.0, 727.0)),
+        click_scene("home_setup_model", setup_home, |w, _| (w - 80.0, 713.0)),
         // Board: columns, drawer, empty, loading and error; the small window scrolls sideways.
         scene("board", setup_board, true),
         scene("board_task", setup_board_task, true),
@@ -917,6 +921,38 @@ fn setup_home_server_error(state: &mut AppState) {
 
 fn setup_home_api_error(state: &mut AppState) {
     state.last_error = Some("Couldn't load conversations. The server timed out.".to_owned());
+}
+
+fn setup_server_connect(state: &mut AppState) {
+    state.server_status = ServerStatus::Unconfigured;
+    state.local_binary_available = true;
+    state.saved_servers = SavedServers {
+        active_profile_id: None,
+        profiles: vec![
+            ServerProfile {
+                id: "remote-1".to_owned(),
+                name: "Railway Studio".to_owned(),
+                kind: ServerKind::Remote,
+                api_url: Some("https://rushdino-cloud.tailnet.ts.net".to_owned()),
+                last_connected_at: None,
+            },
+            ServerProfile {
+                id: "local".to_owned(),
+                name: "This computer".to_owned(),
+                kind: ServerKind::Local,
+                api_url: None,
+                last_connected_at: None,
+            },
+        ],
+    };
+}
+
+fn setup_server_connect_waiting(state: &mut AppState) {
+    setup_server_connect(state);
+    connect_snapshot::set_waiting(Some((
+        "https://rushdino-cloud.tailnet.ts.net".to_owned(),
+        "K7M-9P2".to_owned(),
+    )));
 }
 
 /// The Board with more bots than the filter menu shows at once.
@@ -1703,11 +1739,21 @@ fn set_requests(state: &mut AppState, request: serde_json::Value) {
 fn apply_base_fixture(state: &mut AppState) {
     // Reset everything a scene may have changed.
     settings_snapshot::set(None);
+    connect_snapshot::set_waiting(None);
     telegram_snapshot::set(None);
     routines_snapshot::set(None);
     channels_snapshot::set(None);
     metrics_snapshot::set(None);
     dev_snapshot::set(None);
+    state.show_server_connect = false;
+    state.saved_servers = SavedServers::default();
+    state.active_server = Some(ActiveServerInfo {
+        profile_id: Some("local".to_owned()),
+        name: "This computer".to_owned(),
+        kind: ServerKind::Local,
+        api_url: None,
+        from_env: false,
+    });
     state.developer_mode = false;
     state.team_activity.clear();
     state.space_pages = Default::default();

@@ -3,9 +3,9 @@ title: "Operations"
 description: "How RushDino is installed, kept running and updated."
 ---
 
-`rushdino` is one CLI: it initializes a runtime home, starts and stops the server, opens the web app and repairs an install, and it embeds the server. The runtime home is `~/.rushdino` by default; secrets live in `credentials.toml`, never in `config.toml`.
+`rushdino` is one CLI: it initializes a runtime home, starts and stops the server (locally or on a remote Linux host or persistent-volume container such as Railway), opens the web app and repairs an install, and it embeds the server. The runtime home is `~/.rushdino` by default (`RUSHDINO_HOME` overrides it); secrets live in `credentials.toml`, never in `config.toml`.
 
-<Info>**Status:** Built on macOS and Linux. On Windows, updates are manual and the shell fence is unavailable. An update does not wait for Background processes; see Automatic release updates in [tech debt](../tech-debt.md).</Info>
+<Info>**Status:** Built on macOS and Linux. On Windows, updates are manual and the shell fence is unavailable. An update does not wait for Background processes; see Automatic release updates in [tech debt](../tech-debt.md). Release tags publish CLI/server binaries, a multi-arch server container image, and standalone Desktop packages with SHA-256 checksums. Live Railway Landlock validation remains open; see Docs ahead of code in [tech debt](../tech-debt.md#docs-ahead-of-code).</Info>
 
 ## Rules
 
@@ -58,6 +58,17 @@ Why: an isolated end-to-end server needs higher limits to run in parallel, but a
 - **These guards are not a sandbox** or proof of human approval. Procedures live in [docs/engineering/development.md](../engineering/development.md).
 
 Why: agent guidance alone does not prevent a script's side effects, so defaults refuse or preview ambiguous work while explicit maintenance commands stay available. Deleting all build output after each test, or a cache budget by age alone, would trade disk for rebuild churn.
+
+### Remote hosting and pairing
+
+- **Single-operator remote server with persistent storage.** A remote server runs on a Linux VPS (via the CLI and managed service) or inside a container with a persistent volume (such as Railway running Tailscale in userspace-networking mode), keeping its SQLite database, `credentials.toml`, agent workspaces and Tailscale node state on persistent storage.
+- **Tailscale is the only remote transport.** The remote API listener is published on HTTPS port 443 solely through Tailscale Serve on the operator's tailnet; `tailscale-funnel-request` is refused on the API listener, with no public internet port or domain required.
+- **Desktop-only pairing.** Pairing is initiated and completed exclusively inside the desktop app using a challenge-bound handshake and a short-lived, non-secret verification code approved on the server (`rushdino pair approve <code>`), so no API secret or secret link is ever printed to terminal logs, clipboard, or a browser; the issued credential is written directly to the client's OS keychain.
+- **One desktop app for local and remote.** The desktop app supports saved server profiles (remote Tailscale servers and an optional managed local server) without requiring a bundled local server binary for remote-only use.
+- **Container confinement is explicit.** Where a container runtime blocks Landlock ABI 3, the server reports the fence as unavailable and applies the documented unfenced safety rules unless the operator turns Sandbox off; in-process file tools retain protected-path blocks on runtime state and credentials.
+- **Optional off-host SQLite backup.** Single-operator container deployments keep SQLite on the persistent volume and may replicate backups to S3-compatible object storage (such as a Railway Bucket) instead of requiring a separate database engine.
+
+Why: keeping one SQLite store and private Tailscale transport lets a user move the server off their laptop onto a VPS or Railway without public exposure, a separate database migration, or split desktop distributions.
 
 ## Code
 

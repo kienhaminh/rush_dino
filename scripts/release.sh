@@ -18,20 +18,42 @@ die() {
   exit 1
 }
 
-rollback_version_file() {
-  if [[ -n "${VERSION_FILE_BACKUP:-}" && -f "${VERSION_FILE_BACKUP:-}" && -n "${VERSION_FILE_TARGET:-}" ]]; then
-    cp "$VERSION_FILE_BACKUP" "$VERSION_FILE_TARGET"
-    rm -f "$VERSION_FILE_BACKUP"
+VERSION_FILE_TARGETS=()
+VERSION_FILE_BACKUPS=()
+
+backup_version_file() {
+  local target="$1"
+  local backup
+
+  backup="$(mktemp)"
+  cp "$target" "$backup"
+  VERSION_FILE_TARGETS+=("$target")
+  VERSION_FILE_BACKUPS+=("$backup")
+}
+
+rollback_version_files() {
+  local i
+  if [[ ${#VERSION_FILE_TARGETS[@]} -eq 0 ]]; then
+    return
   fi
+  for i in "${!VERSION_FILE_TARGETS[@]}"; do
+    if [[ -n "${VERSION_FILE_BACKUPS[$i]:-}" && -f "${VERSION_FILE_BACKUPS[$i]}" && -n "${VERSION_FILE_TARGETS[$i]:-}" ]]; then
+      cp "${VERSION_FILE_BACKUPS[$i]}" "${VERSION_FILE_TARGETS[$i]}"
+      rm -f "${VERSION_FILE_BACKUPS[$i]}"
+    fi
+  done
 }
 
 cleanup_release_state() {
   local exit_code="$1"
+  local i
 
   if [[ "$exit_code" -ne 0 ]]; then
-    rollback_version_file
-  elif [[ -n "${VERSION_FILE_BACKUP:-}" ]]; then
-    rm -f "$VERSION_FILE_BACKUP"
+    rollback_version_files
+  elif [[ ${#VERSION_FILE_BACKUPS[@]} -gt 0 ]]; then
+    for i in "${!VERSION_FILE_BACKUPS[@]}"; do
+      rm -f "${VERSION_FILE_BACKUPS[$i]}"
+    done
   fi
 }
 
@@ -156,15 +178,48 @@ update_workspace_version() {
   local new_version="$2"
 
   validate_semver "$new_version"
-
-  VERSION_FILE_TARGET="$cargo_toml"
-  VERSION_FILE_BACKUP="$(mktemp)"
-  cp "$cargo_toml" "$VERSION_FILE_BACKUP"
+  backup_version_file "$cargo_toml"
 
   # Slurp the file (-0), locate the [workspace.package] section, skip lines
   # that don't start a new section (negative lookahead (?!^\[) with /m), then
   # replace only the version value using \K to avoid re-matching the prefix.
   perl -0pi -e 's/\[workspace\.package\]\n((?:(?!^\[).*\n)*)version = "\K[^"]+/'"$new_version"'/m' "$cargo_toml"
+}
+
+update_desktop_version() {
+  local repo_root="$1"
+  local new_version="$2"
+  local desktop_dir="$repo_root/crates/desktop"
+  local desktop_toml="$desktop_dir/Cargo.toml"
+  local desktop_lock="$desktop_dir/Cargo.lock"
+  local info_plist="$desktop_dir/assets/macos/Info.plist"
+
+  validate_semver "$new_version"
+
+  if [[ -f "$desktop_toml" ]]; then
+    backup_version_file "$desktop_toml"
+    perl -0pi -e 's/\[package\]\n((?:(?!^\[).*\n)*)version = "\K[^"]+/'"$new_version"'/m' "$desktop_toml"
+  fi
+
+  if [[ -f "$info_plist" ]]; then
+    backup_version_file "$info_plist"
+    python3 - "$info_plist" "$new_version" <<'PY'
+import plistlib, sys
+from pathlib import Path
+plist_path = Path(sys.argv[1])
+version = sys.argv[2]
+with plist_path.open("rb") as fh:
+    data = plistlib.load(fh)
+data["CFBundleShortVersionString"] = version
+with plist_path.open("wb") as fh:
+    plistlib.dump(data, fh, sort_keys=False)
+PY
+  fi
+
+  if [[ -f "$desktop_lock" ]]; then
+    backup_version_file "$desktop_lock"
+    (cd "$desktop_dir" && cargo update -p rushdino-desktop --offline)
+  fi
 }
 
 ensure_clean_tree() {
@@ -246,12 +301,19 @@ run_release() {
 
   if [[ "$BUMP_MODE" != "none" ]]; then
     update_workspace_version "$cargo_toml" "$next_version"
+    update_desktop_version "$repo_root" "$next_version"
   fi
 
   cargo build --manifest-path "$cargo_toml" --release -p rushdino-cli
 
   if [[ "$BUMP_MODE" != "none" ]]; then
-    git -C "$repo_root" add Cargo.toml Cargo.lock
+    local add_paths=(Cargo.toml Cargo.lock)
+    for rel_path in crates/desktop/Cargo.toml crates/desktop/Cargo.lock crates/desktop/assets/macos/Info.plist; do
+      if [[ -f "$repo_root/$rel_path" ]]; then
+        add_paths+=("$rel_path")
+      fi
+    done
+    git -C "$repo_root" add "${add_paths[@]}"
     commit_message="chore: release $tag"
     git -C "$repo_root" commit -m "$commit_message"
   fi

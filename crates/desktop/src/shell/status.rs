@@ -23,6 +23,7 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
     }
 
     let kind = match &state.server_status {
+        ServerStatus::Unconfigured => return None,
         ServerStatus::Starting => BannerKind::Starting,
         ServerStatus::Error(err) => BannerKind::Error(err.as_str()),
         ServerStatus::Stopped => BannerKind::Stopped,
@@ -35,10 +36,11 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
         }
     };
 
+    let can_switch_server = matches!(kind, BannerKind::Error(_) | BannerKind::Stopped);
     let (fg, label, detail, retry_label, is_api_error) = match kind {
         BannerKind::Starting => (
             rush.text_muted,
-            "Starting RushDino server…",
+            "Connecting to RushDino server…",
             None,
             None,
             false,
@@ -113,10 +115,20 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
 
     if let Some(action_label) = retry_label {
         let state_for_dismiss = app_state.clone();
+        let state_for_switch = app_state.clone();
         row = row.child(
             h_flex()
                 .items_center()
                 .gap_1p5()
+                .when(can_switch_server, |this| {
+                    this.child(
+                        secondary_button("status-banner-switch-server")
+                            .label("Switch server")
+                            .on_click(move |_, _, cx| {
+                                state_for_switch.update(cx, |s, cx| s.open_server_connect(cx));
+                            }),
+                    )
+                })
                 .child(
                     secondary_button("status-banner-retry")
                         .label(action_label)

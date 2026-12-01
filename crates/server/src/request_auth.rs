@@ -56,6 +56,7 @@ pub(crate) fn secret_bytes(secret: &str) -> Vec<u8> {
 }
 
 pub const BROWSER_SESSION_HEADER: &str = "x-rushdino-session";
+pub const TAILSCALE_FUNNEL_HEADER: &str = "tailscale-funnel-request";
 const SESSION_PROTOCOL_PREFIX: &str = "rushdino-session.";
 
 /// Launch tokens and the session signing key of the web listener (ADR 0063).
@@ -98,15 +99,37 @@ pub struct BrowserSessionRequest;
 
 /// Authenticates every request to the API router.
 ///
-/// `/healthz` is open. Every other route is Operator-only and requires a browser session (set by
-/// the web listener) or a valid Operator HMAC signature.
+/// `/healthz` and the desktop challenge-bound pairing handshake endpoints (`POST /api/pair/start`
+/// and `POST /api/pair/complete`) are unauthenticated; `tailscale-funnel-request` is refused on
+/// every route, and browser sessions cannot access `/api/pair/*`. Every other route is
+/// Operator-only and requires a valid Operator HMAC signature or a browser session.
 pub async fn auth_middleware(
     State(state): State<AppState>,
     request: Request,
     next: Next,
 ) -> Response {
+    if request.headers().contains_key(TAILSCALE_FUNNEL_HEADER) {
+        return (StatusCode::FORBIDDEN, "tailscale funnel requests are forbidden").into_response();
+    }
+
     let path = request.uri().path().to_owned();
-    if path == "/healthz" {
+    if path.starts_with("/api/pair/")
+        && request
+            .extensions()
+            .get::<BrowserSessionRequest>()
+            .is_some()
+    {
+        return (
+            StatusCode::FORBIDDEN,
+            "pairing is only available through the desktop app and CLI",
+        )
+            .into_response();
+    }
+
+    if path == "/healthz"
+        || (*request.method() == Method::POST
+            && matches!(path.as_str(), "/api/pair/start" | "/api/pair/complete"))
+    {
         return next.run(request).await;
     }
 

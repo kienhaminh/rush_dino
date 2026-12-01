@@ -6,7 +6,13 @@ use gpui::{Context, Window};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::client::{ApiClient, BackendProcess, ConversationFeed, FeedSnapshot};
+use crate::client::profiles::{
+    is_loopback_url, load_saved_servers, save_saved_servers,
+};
+use crate::client::{
+    ApiClient, BackendProcess, ConversationFeed, FeedSnapshot, SavedServers, SecretStore,
+    ServerKind, default_secret_store,
+};
 use crate::dev_state;
 use crate::models::{
     AgentSetupPatch, AgentSummary, AttentionItem, AvailableModel, BotTask, BotTelegramStatus, BundledSpaceSpec, ChatMessage, ChatSteering, ConversationSelection,
@@ -64,6 +70,7 @@ impl NavSection {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ServerStatus {
+    Unconfigured,
     Starting,
     Ready(HealthResponse),
     Error(String),
@@ -74,6 +81,15 @@ impl ServerStatus {
     pub fn is_ready(&self) -> bool {
         matches!(self, Self::Ready(_))
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActiveServerInfo {
+    pub profile_id: Option<String>,
+    pub name: String,
+    pub kind: ServerKind,
+    pub api_url: Option<String>,
+    pub from_env: bool,
 }
 
 /// Shared GPUI application state entity bridging a Tokio runtime to GPUI views.
@@ -87,6 +103,11 @@ pub struct AppState {
     pub appearance: AppearancePreference,
     /// Developer mode: shows debugging and tuning tools; off by default, kept like the theme.
     pub developer_mode: bool,
+    pub saved_servers: SavedServers,
+    pub active_server: Option<ActiveServerInfo>,
+    pub local_binary_available: bool,
+    pub show_server_connect: bool,
+    secret_store: Arc<dyn SecretStore>,
     pub server_status: ServerStatus,
     pub health: Option<HealthResponse>,
     pub api: Option<Arc<ApiClient>>,
@@ -162,6 +183,8 @@ impl AppState {
                 state.active_conversation_id = conv_id;
             }
         }
+        state.saved_servers = load_saved_servers();
+        state.local_binary_available = BackendProcess::resolve_server_binary().is_ok();
         state.boot(cx);
         state
     }
@@ -199,6 +222,11 @@ impl AppState {
             active_settings_section: SettingsSectionKind::General,
             appearance: AppearancePreference::System,
             developer_mode: false,
+            saved_servers: SavedServers::default(),
+            active_server: None,
+            local_binary_available: false,
+            show_server_connect: false,
+            secret_store: default_secret_store(),
             server_status: ServerStatus::Starting,
             health: None,
             api: None,
@@ -264,6 +292,87 @@ impl AppState {
     }
 
     pub fn boot(&mut self, cx: &mut Context<Self>) {
+        enum BootTarget {
+            Remote {
+                base_url: String,
+                web_base_url: Option<String>,
+                secret_hex: String,
+            },
+            Local,
+        }
+
+        let target = if let Some((base_url, web_base_url, secret_hex)) = BackendProcess::env_override() {
+            let is_local = is_loopback_url(&base_url);
+            self.active_server = Some(ActiveServerInfo {
+                profile_id: None,
+                name: if is_local {
+                    "Local server".to_owned()
+                } else {
+                    base_url.clone()
+                },
+                kind: if is_local {
+                    ServerKind::Local
+                } else {
+                    ServerKind::Remote
+                },
+                api_url: Some(base_url.clone()),
+                from_env: true,
+            });
+            BootTarget::Remote {
+                base_url,
+                web_base_url,
+                secret_hex,
+            }
+        } else if let Some(profile) = self.saved_servers.active_profile().cloned() {
+            self.active_server = Some(ActiveServerInfo {
+                profile_id: Some(profile.id.clone()),
+                name: profile.name.clone(),
+                kind: profile.kind,
+                api_url: profile.api_url.clone(),
+                from_env: false,
+            });
+            match profile.kind {
+                ServerKind::Local => BootTarget::Local,
+                ServerKind::Remote => {
+                    let Some(api_url) = profile.api_url.clone() else {
+                        let msg = "Saved server profile has no address. Pair this server again."
+                            .to_owned();
+                        self.server_status = ServerStatus::Error(msg.clone());
+                        self.last_error = Some(msg);
+                        return;
+                    };
+                    match self.secret_store.load_secret(&profile.id) {
+                        Ok(Some(secret_hex)) if !secret_hex.trim().is_empty() => BootTarget::Remote {
+                            base_url: api_url,
+                            web_base_url: None,
+                            secret_hex,
+                        },
+                        Ok(_) => {
+                            let msg = "Saved credential is missing from your OS keychain. Switch server or pair again."
+                                .to_owned();
+                            self.server_status = ServerStatus::Error(msg.clone());
+                            self.last_error = Some(msg);
+                            return;
+                        }
+                        Err(err) => {
+                            let msg = format!("Could not read credential from OS keychain: {err}");
+                            self.server_status = ServerStatus::Error(msg.clone());
+                            self.last_error = Some(msg);
+                            return;
+                        }
+                    }
+                }
+            }
+        } else {
+            self.active_server = None;
+            self.api = None;
+            self.web_base_url = None;
+            self.health = None;
+            self.server_status = ServerStatus::Unconfigured;
+            self.last_error = None;
+            return;
+        };
+
         self.server_status = ServerStatus::Starting;
         self.last_error = None;
         let backend_slot = Arc::clone(&self.backend);
@@ -271,7 +380,14 @@ impl AppState {
         self.spawn_tokio(
             cx,
             async move {
-                let (process, health) = BackendProcess::connect_or_start().await?;
+                let (process, health) = match target {
+                    BootTarget::Remote {
+                        base_url,
+                        web_base_url,
+                        secret_hex,
+                    } => BackendProcess::connect_remote(&base_url, web_base_url, &secret_hex).await?,
+                    BootTarget::Local => BackendProcess::start().await?,
+                };
                 let api = Arc::new(ApiClient::new(
                     process.base_url.clone(),
                     &process.secret_hex,
@@ -310,6 +426,122 @@ impl AppState {
         self.stop_feed();
         self.boot(cx);
         cx.notify();
+    }
+
+    pub fn open_server_connect(&mut self, cx: &mut Context<Self>) {
+        self.local_binary_available = BackendProcess::resolve_server_binary().is_ok();
+        self.show_server_connect = true;
+        cx.notify();
+    }
+
+    pub fn close_server_connect(&mut self, cx: &mut Context<Self>) {
+        if !matches!(self.server_status, ServerStatus::Unconfigured) && self.show_server_connect {
+            self.show_server_connect = false;
+            cx.notify();
+        }
+    }
+
+    pub fn use_local_server(&mut self, cx: &mut Context<Self>) {
+        self.reset_server_session_state();
+        self.saved_servers.ensure_local();
+        if let Err(err) = save_saved_servers(&self.saved_servers) {
+            self.last_error = Some(format!("Failed to save server profile: {err}"));
+        }
+        self.show_server_connect = false;
+        self.boot(cx);
+        cx.notify();
+    }
+
+    pub fn select_server_profile(&mut self, profile_id: String, cx: &mut Context<Self>) {
+        if !self.saved_servers.profiles.iter().any(|p| p.id == profile_id) {
+            return;
+        }
+        self.reset_server_session_state();
+        self.saved_servers.active_profile_id = Some(profile_id);
+        if let Err(err) = save_saved_servers(&self.saved_servers) {
+            self.last_error = Some(format!("Failed to save server profile: {err}"));
+        }
+        self.show_server_connect = false;
+        self.boot(cx);
+        cx.notify();
+    }
+
+    pub fn complete_remote_pairing(
+        &mut self,
+        server_name: String,
+        api_url: String,
+        api_secret: String,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let mut next = self.saved_servers.clone();
+        let profile = next.upsert_remote(server_name, api_url);
+        self.secret_store
+            .save_secret(&profile.id, &api_secret)
+            .map_err(|err| format!("Failed to store credential in OS keychain: {err}"))?;
+        save_saved_servers(&next)
+            .map_err(|err| format!("Failed to save server profile: {err}"))?;
+
+        self.reset_server_session_state();
+        self.saved_servers = next;
+        self.show_server_connect = false;
+        self.boot(cx);
+        cx.notify();
+        Ok(())
+    }
+
+    pub fn remove_server_profile(&mut self, profile_id: &str, cx: &mut Context<Self>) {
+        let was_active = self.saved_servers.active_profile_id.as_deref() == Some(profile_id);
+        if !self.saved_servers.remove(profile_id) {
+            return;
+        }
+        let _ = self.secret_store.delete_secret(profile_id);
+        if let Err(err) = save_saved_servers(&self.saved_servers) {
+            self.last_error = Some(format!("Failed to update saved servers: {err}"));
+        }
+        if was_active {
+            self.reset_server_session_state();
+            self.boot(cx);
+        }
+        cx.notify();
+    }
+
+    fn reset_server_session_state(&mut self) {
+        self.stop_feed();
+        if let Ok(mut guard) = self.backend.lock()
+            && let Some(mut child) = guard.take()
+        {
+            child.stop();
+        }
+        self.api = None;
+        self.web_base_url = None;
+        self.health = None;
+        self.conversations.clear();
+        self.active_conversation_id = ConversationSelection::DESKTOP_DEFAULT_ID.to_owned();
+        self.active_bot_id = Some("main".to_owned());
+        self.agents.clear();
+        self.spaces.clear();
+        self.space_catalog.clear();
+        self.subscriptions.clear();
+        self.capabilities = None;
+        self.messages.clear();
+        self.team_activity.clear();
+        self.direct_bot_messages.clear();
+        self.direct_bot_cursor = None;
+        self.conversation_state = None;
+        self.feed_connected = false;
+        self.feed_error = None;
+        self.last_error = None;
+        self.bot_tasks.clear();
+        self.attention_items.clear();
+        self.work_loaded = false;
+        self.work_error = None;
+        self.board_task_id = None;
+        self.brain = Default::default();
+        self.space_pages = Default::default();
+        self.telegram_status.clear();
+        self.provider_profiles.clear();
+        self.provider_models.clear();
+        self.setup_saving = None;
     }
 
     pub fn clear_last_error(&mut self, cx: &mut Context<Self>) {

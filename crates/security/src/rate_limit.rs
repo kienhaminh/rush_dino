@@ -40,6 +40,17 @@ impl IpRateLimiter {
         }
     }
 
+    /// Create a new limiter with the given sustained `requests_per_minute` and `burst` size.
+    pub fn per_minute(requests_per_minute: u32, burst: u32) -> Self {
+        let rpm = NonZeroU32::new(requests_per_minute).unwrap_or(NonZeroU32::new(1).unwrap());
+        let burst = NonZeroU32::new(burst).unwrap_or(rpm);
+        let quota = Quota::per_minute(rpm).allow_burst(burst);
+        Self {
+            quota,
+            limiters: Arc::new(DashMap::new()),
+        }
+    }
+
     /// Check whether the given IP is within the rate limit.
     ///
     /// Returns `Ok(())` if the request is allowed, or `Err(RateLimitError::Exceeded)` if not.
@@ -69,6 +80,10 @@ pub struct EndpointLimiters {
     pub chat: IpRateLimiter,
     /// GET /api/conversations/* — 60 req/min
     pub conversations: IpRateLimiter,
+    /// POST /api/pair/start — 5 req/min, burst 5
+    pub pair_start: IpRateLimiter,
+    /// POST /api/pair/complete — 60 req/min, burst 10
+    pub pair_complete: IpRateLimiter,
 }
 
 impl EndpointLimiters {
@@ -76,6 +91,8 @@ impl EndpointLimiters {
         Self {
             chat: IpRateLimiter::new(2, 10),
             conversations: IpRateLimiter::new(60, 60),
+            pair_start: IpRateLimiter::per_minute(5, 5),
+            pair_complete: IpRateLimiter::per_minute(60, 10),
         }
     }
 }

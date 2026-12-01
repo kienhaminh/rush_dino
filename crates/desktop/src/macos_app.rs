@@ -1,0 +1,153 @@
+//! macOS application identity, Dock/Cmd+Tab icon, dynamic window titles, and About panel.
+
+use crate::state::NavSection;
+use crate::views::spaces::helpers::display_space_name;
+
+pub const APP_NAME: &str = "RushDino";
+pub const APP_BUNDLE_ID: &str = "ai.rushdino.desktop";
+pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const APP_BUILD: &str = "1";
+pub const APP_COPYRIGHT: &str = "Copyright © 2026 RushDino. All rights reserved.";
+
+#[cfg(target_os = "macos")]
+pub const APP_ICON_ICNS: &[u8] = include_bytes!("../assets/macos/AppIcon.icns");
+
+/// Computes the native macOS window title for the active section and open Space.
+pub fn window_title(section: NavSection, active_space_id: Option<&str>) -> String {
+    match section {
+        NavSection::Chat | NavSection::Team => APP_NAME.to_owned(),
+        NavSection::Spaces => match active_space_id.filter(|id| !id.trim().is_empty()) {
+            Some(id) => format!("{APP_NAME} — {}", display_space_name(id)),
+            None => format!("{APP_NAME} — {}", section.label()),
+        },
+        _ => format!("{APP_NAME} — {}", section.label()),
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod macos {
+    use objc2::rc::Retained;
+    use objc2::runtime::AnyObject;
+    use objc2::{AnyThread as _, MainThreadMarker};
+    use objc2_app_kit::{
+        NSAboutPanelOptionApplicationIcon, NSAboutPanelOptionApplicationName,
+        NSAboutPanelOptionApplicationVersion, NSAboutPanelOptionKey, NSAboutPanelOptionVersion,
+        NSApplication, NSImage,
+    };
+    use objc2_foundation::{NSData, NSDictionary, NSString, ns_string};
+
+    use super::{APP_BUILD, APP_COPYRIGHT, APP_ICON_ICNS, APP_NAME, APP_VERSION};
+
+    /// Decodes the bundled `AppIcon.icns` into an `NSImage` containing all macOS icon sizes.
+    pub fn decode_app_icon() -> Option<Retained<NSImage>> {
+        let data = NSData::with_bytes(APP_ICON_ICNS);
+        NSImage::initWithData(NSImage::alloc(), &data)
+    }
+
+    /// Sets the running app's Dock, Cmd+Tab, and Force Quit icon (needed when running unbundled).
+    pub fn apply_app_icon() {
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        let Some(icon) = decode_app_icon() else {
+            return;
+        };
+        let app = NSApplication::sharedApplication(mtm);
+        unsafe { app.setApplicationIconImage(Some(&icon)) };
+    }
+
+    /// Opens the standard macOS About panel populated with RushDino's icon, version, and copyright.
+    pub fn show_about_panel() {
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        let app = NSApplication::sharedApplication(mtm);
+        let name = NSString::from_str(APP_NAME);
+        let version = NSString::from_str(APP_VERSION);
+        let build = NSString::from_str(APP_BUILD);
+        let copyright = NSString::from_str(APP_COPYRIGHT);
+        let copyright_key: &NSAboutPanelOptionKey = ns_string!("Copyright");
+        let icon = decode_app_icon();
+
+        let mut keys: Vec<&NSAboutPanelOptionKey> = Vec::with_capacity(5);
+        let mut values: Vec<&AnyObject> = Vec::with_capacity(5);
+
+        unsafe {
+            keys.push(NSAboutPanelOptionApplicationName);
+            values.push(&name);
+            keys.push(NSAboutPanelOptionApplicationVersion);
+            values.push(&version);
+            keys.push(NSAboutPanelOptionVersion);
+            values.push(&build);
+        }
+        keys.push(copyright_key);
+        values.push(&copyright);
+
+        if let Some(ref icon) = icon {
+            unsafe {
+                keys.push(NSAboutPanelOptionApplicationIcon);
+            }
+            values.push(icon);
+        }
+
+        let options = NSDictionary::from_slices(&keys, &values);
+        unsafe { app.orderFrontStandardAboutPanelWithOptions(&options) };
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub use macos::{apply_app_icon, decode_app_icon, show_about_panel};
+
+#[cfg(not(target_os = "macos"))]
+pub fn apply_app_icon() {}
+
+#[cfg(not(target_os = "macos"))]
+pub fn show_about_panel() {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn window_title_formats_each_section_and_open_space() {
+        assert_eq!(window_title(NavSection::Chat, None), "RushDino");
+        assert_eq!(window_title(NavSection::Team, None), "RushDino");
+        assert_eq!(window_title(NavSection::Brain, None), "RushDino — Brain");
+        assert_eq!(window_title(NavSection::Board, None), "RushDino — Board");
+        assert_eq!(window_title(NavSection::Channels, None), "RushDino — Channels");
+        assert_eq!(window_title(NavSection::Spaces, None), "RushDino — Spaces");
+        assert_eq!(
+            window_title(NavSection::Spaces, Some("build")),
+            "RushDino — Build"
+        );
+        assert_eq!(window_title(NavSection::Settings, None), "RushDino — Settings");
+    }
+
+    #[test]
+    fn info_plist_matches_app_branding() {
+        let plist = include_str!("../assets/macos/Info.plist");
+        assert!(plist.contains(&format!("<string>{APP_NAME}</string>")));
+        assert!(plist.contains(&format!("<string>{APP_BUNDLE_ID}</string>")));
+        assert!(plist.contains(&format!("<string>{APP_VERSION}</string>")));
+        assert!(plist.contains("<string>AppIcon</string>"));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn app_icon_icns_decodes_all_macos_icon_sizes() {
+        let image = decode_app_icon().expect("AppIcon.icns should decode as NSImage");
+        let reps = image.representations();
+        assert!(
+            reps.count() >= 10,
+            "expected at least 10 icon representations, got {}",
+            reps.count()
+        );
+        let widths: Vec<isize> = reps.iter().map(|rep| rep.pixelsWide()).collect();
+        for expected in [16, 32, 64, 128, 256, 512, 1024] {
+            assert!(
+                widths.contains(&expected),
+                "missing {expected}px representation in AppIcon.icns (got {widths:?})"
+            );
+        }
+    }
+}

@@ -1218,7 +1218,7 @@ impl Render for SettingsView {
                                 .pt_4()
                                 .text_size(TYPE_MICRO)
                                 .text_color(rush.text_subtle)
-                                .child("Syncing settings with local server…"),
+                                .child("Syncing settings with server…"),
                         )
                     }),
             );

@@ -23,3 +23,13 @@ fn different_ips_are_isolated() {
     assert!(limiter.check(ip1).is_err()); // ip1 exhausted
     assert!(limiter.check(ip2).is_ok()); // ip2 still fresh
 }
+
+#[test]
+fn per_minute_enforces_burst() {
+    let limiter = IpRateLimiter::per_minute(5, 2);
+    let ip: IpAddr = "10.0.0.1".parse().unwrap();
+
+    assert!(limiter.check(ip).is_ok());
+    assert!(limiter.check(ip).is_ok());
+    assert!(limiter.check(ip).is_err());
+}
