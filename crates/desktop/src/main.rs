@@ -1,3 +1,6 @@
+// A release build on Windows is a GUI app: no console window opens with it.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 use gpui::{AppContext as _, Bounds, Styled as _, WindowBounds, WindowOptions, px, size};
 use gpui_component::{Root, TitleBar};
 use rushdino_desktop::assets::RushAssets;

@@ -306,11 +306,6 @@ pub(super) async fn validate_server() -> Result<()> {
     let config = rushdino_common::AppConfig::load()?;
     let pool = rushdino_common::db::open_and_migrate(&config.db_path).await?;
     let listener = tokio::net::TcpListener::bind((config.host.as_str(), config.port)).await?;
-    let _web_listener = if config.web.enabled {
-        Some(tokio::net::TcpListener::bind((config.web.host.as_str(), config.web.port)).await?)
-    } else {
-        None
-    };
     let app = axum::Router::new().route(
         "/healthz",
         axum::routing::get(|| async {

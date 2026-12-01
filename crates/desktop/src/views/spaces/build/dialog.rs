@@ -1,5 +1,5 @@
 //! The New project dialog: a name and a local folder browsed on this machine, or a GitHub URL
-//! cloned into a folder (docs/features/spaces.md, Build Space; web-app.md, the Build paragraph).
+//! cloned into a folder (docs/features/spaces.md, Build Space; desktop-app.md, the Build paragraph).
 
 use gpui::{
     AnyElement, AppContext as _, Context, ElementId, Entity, FontWeight, InteractiveElement as _,

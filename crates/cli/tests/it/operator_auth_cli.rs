@@ -1,13 +1,14 @@
 //! An install that ran with `hmac_auth_enabled = false` keeps working after the upgrade: the
 //! server writes an API secret on its first start, unsigned requests are refused, and the CLI,
-//! which reads the same `credentials.toml`, signs and works; `rushdino open` prints a one-time
-//! launch link; an agent's shell (its caller token) gets `operator_only` from operator commands
+//! which reads the same `credentials.toml`, signs and works; `rushdino open` and its launch links are
+//! gone; an agent's shell (its caller token) gets `operator_only` from operator commands
 //! (ADR 0063). Writes `$CARGO_TARGET_TMPDIR/operator_auth_cli.json`.
 //!
 //! Failure modes this guards (negative cases first):
 //! - an upgraded home stays unauthenticated, or the server starts without writing a secret;
 //! - the CLI cannot sign after the upgrade;
-//! - an agent's CLI reaches an operator route or mints a launch link with its token;
+//! - an agent's CLI reaches an operator route with its token;
+//! - the retired `rushdino open` command still runs;
 //! - a background session's CLI reaches a Main command or starts a turn.
 use std::{path::Path, sync::Arc};
 
@@ -116,28 +117,8 @@ async fn an_upgraded_home_with_hmac_off_is_signed_and_the_cli_keeps_working() {
         "the CLI signs with the written secret: {}",
         operator_config.stderr
     );
-    let open = cli_env(
-        home,
-        &[],
-        &["open", "--print", "--url", "http://127.0.0.1:9"],
-    )
-    .await;
-    assert_eq!(open.code, 0, "{}", open.stderr);
-    let link = open.stdout.lines().next().expect("the link").to_owned();
-    assert!(
-        link.starts_with("http://127.0.0.1:9/?launch=rdlt_"),
-        "{}",
-        open.stdout
-    );
-    let token = link.split("launch=").nth(1).unwrap();
-    assert!(
-        state.browser_sessions.redeem_launch_token(token),
-        "the printed link holds a live launch token"
-    );
-    assert!(
-        !state.browser_sessions.redeem_launch_token(token),
-        "it works once"
-    );
+    let open = cli_env(home, &[], &["open", "--print"]).await;
+    assert_ne!(open.code, 0, "`rushdino open` is retired: {}", open.stdout);
 
     std::fs::write(
         Path::new(env!("CARGO_TARGET_TMPDIR")).join("operator_auth_cli.json"),
@@ -146,7 +127,7 @@ async fn an_upgraded_home_with_hmac_off_is_signed_and_the_cli_keeps_working() {
             "callerTokenHttpStatus": denied.status().as_u16(),
             "runsAfterRefusal": runs,
             "operatorConfigExit": operator_config.code,
-            "openPrintsLaunchLink": true,
+            "openExit": open.code,
         }))
         .unwrap(),
     )

@@ -189,22 +189,12 @@ async fn update_modes_persist_and_managed_server_closes_and_reopens_admission() 
 }
 
 #[tokio::test]
-async fn hidden_validation_server_is_health_only_and_respects_both_listener_ports() {
+async fn hidden_validation_server_is_health_only() {
     let home_dir = tempfile::tempdir().expect("home");
     let home = home_dir.path();
     let api_port = free_port();
-    let web_port = free_port();
-    let mut config = write_home(home, api_port, SECRET, None);
-    config.web.enabled = true;
-    config.web.host = "127.0.0.1".to_owned();
-    config.web.port = web_port;
-    config
-        .save_to_path(&home.join("config.toml"))
-        .expect("save config");
+    write_home(home, api_port, SECRET, None);
     let http = Http::new(api_port, None);
-    let _web_reservation = std::net::TcpListener::bind(("127.0.0.1", web_port))
-        .expect("configured web port is available");
-    drop(_web_reservation);
 
     let mut validation = ChildGuard::spawn(home, &["updates", "validate-server"]);
     let health = wait_for_health(api_port, true).await;
@@ -214,15 +204,12 @@ async fn hidden_validation_server_is_health_only_and_respects_both_listener_port
         status, 404,
         "validation process must expose no application routes: {body}"
     );
-    // A second process attempting the configured web listener must fail while
-    // validation is alive, proving that listener is reserved too.
-    assert!(std::net::TcpListener::bind(("127.0.0.1", web_port)).is_err());
     validation.stop();
     write_evidence(
         "automatic_updates_validation",
-        &json!({"health": health, "applicationRouteStatus": status, "configuredWebListenerBound": true}),
+        &json!({"health": health, "applicationRouteStatus": status}),
         &[],
-        "cargo test -p rushdino-cli --test it automatic_updates::hidden_validation_server_is_health_only_and_respects_both_listener_ports -- --exact",
+        "cargo test -p rushdino-cli --test it automatic_updates::hidden_validation_server_is_health_only -- --exact",
         &[],
     );
 }

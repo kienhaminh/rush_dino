@@ -90,7 +90,6 @@ pub struct AppState {
     pub server_status: ServerStatus,
     pub health: Option<HealthResponse>,
     pub api: Option<Arc<ApiClient>>,
-    pub web_base_url: Option<String>,
 
     pub conversations: Vec<ConversationSummary>,
     pub active_conversation_id: String,
@@ -202,7 +201,6 @@ impl AppState {
             server_status: ServerStatus::Starting,
             health: None,
             api: None,
-            web_base_url: None,
             conversations: Vec::new(),
             active_conversation_id: ConversationSelection::DESKTOP_DEFAULT_ID.to_owned(),
             active_bot_id: Some("main".to_owned()),
@@ -276,19 +274,17 @@ impl AppState {
                     process.base_url.clone(),
                     &process.secret_hex,
                 ));
-                let web_base_url = process.web_base_url.clone();
                 if let Ok(mut guard) = backend_slot.lock() {
                     if let Some(mut old) = guard.take() {
                         old.stop();
                     }
                     *guard = Some(process);
                 }
-                Ok::<_, anyhow::Error>((api, web_base_url, health))
+                Ok::<_, anyhow::Error>((api, health))
             },
             |state, result, cx| match result {
-                Ok((api, web_base_url, health)) => {
+                Ok((api, health)) => {
                     state.api = Some(api);
-                    state.web_base_url = web_base_url;
                     state.health = Some(health.clone());
                     state.server_status = ServerStatus::Ready(health);
                     state.last_error = None;

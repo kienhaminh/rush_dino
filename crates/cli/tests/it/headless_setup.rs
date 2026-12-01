@@ -1,11 +1,10 @@
 //! A server reached only over SSH can be set up with the CLI alone: `init`
-//! turns the browser workspace on or off, and `configure` adds provider
-//! profiles and keys without a terminal. Writes
-//! `$CARGO_TARGET_TMPDIR/headless_setup.json`.
+//! prepares the home without a prompt, and `configure` adds provider profiles
+//! and keys without a terminal. Writes `$CARGO_TARGET_TMPDIR/headless_setup.json`.
 //!
 //! Failure modes this guards:
-//! - `init --web` turns the web UI on without Tailscale, or without publishing it with
-//!   `tailscale serve`; `--no-web` does not turn it off;
+//! - `init` waits for a terminal, or still accepts the retired `--web`/`--no-web`;
+//! - running `init` again drops profiles;
 //! - a profile is written without being selected for chat, so nothing runs;
 //! - an API key lands in `config.toml` instead of `credentials.toml`;
 //! - an OpenAI or Anthropic API key is accepted instead of pointing at sign-in;
@@ -20,22 +19,6 @@ use std::{
 use rushdino_common::{config::Provider, AppConfig, CredentialsConfig};
 use serde_json::json;
 
-use crate::support;
-
-const TAILNET_NAME: &str = "box.tailnet-e2e.ts.net";
-
-/// A `tailscale` that reports this machine as `TAILNET_NAME` and records `serve` calls.
-fn fake_tailscale(dir: &Path) {
-    support::fake_cli::install(
-        dir,
-        "tailscale",
-        &format!(
-            "#!/bin/sh\nif [ \"$1\" = status ]; then echo '{{\"Self\":{{\"DNSName\":\"{TAILNET_NAME}.\"}}}}'; exit 0; fi\n\
-             echo \"$@\" >> \"{}\"\n",
-            dir.join("serve.log").display()
-        ),
-    );
-}
 
 fn rushdino(home: &Path, path: &Path, args: &[&str], stdin: Option<&str>) -> Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_rushdino"))
@@ -71,9 +54,7 @@ fn config(home: &Path) -> AppConfig {
 fn cli_sets_up_a_headless_server() {
     let home = tempfile::tempdir().expect("home");
     let home = home.path();
-    let no_tailscale = tempfile::tempdir().expect("empty PATH dir");
-    let bin = tempfile::tempdir().expect("fake bin");
-    fake_tailscale(bin.path());
+    let bin = tempfile::tempdir().expect("empty PATH dir");
     let mut transcript = Vec::new();
     let mut run = |path: &Path, args: &[&str], stdin: Option<&str>| {
         let output = rushdino(home, path, args, stdin);
@@ -86,26 +67,14 @@ fn cli_sets_up_a_headless_server() {
         output
     };
 
-    let output = run(no_tailscale.path(), &["init", "--web"], None);
-    assert!(!output.status.success(), "web UI enabled without Tailscale");
-    assert!(String::from_utf8_lossy(&output.stderr).contains("tailscale.com/download"));
-    assert!(
-        !config(home).web.enabled,
-        "a failed init --web turned the web UI on"
-    );
-
     let mut step = |args: &[&str], stdin: Option<&str>| run(bin.path(), args, stdin);
-    let output = step(&["init", "--web"], None);
+    let output = step(&["init"], None);
     assert!(output.status.success(), "{output:?}");
-    assert!(String::from_utf8_lossy(&output.stdout).contains(&format!("https://{TAILNET_NAME}/")));
-    let saved = config(home);
-    assert!(saved.web.enabled);
-    assert_eq!(saved.web.allowed_hosts, [TAILNET_NAME]);
-    let served = std::fs::read_to_string(bin.path().join("serve.log")).expect("serve called");
-    assert_eq!(
-        served.trim(),
-        "serve --bg --https=443 http://127.0.0.1:28848"
-    );
+    assert!(home.join("credentials.toml").is_file());
+    for retired in ["--web", "--no-web"] {
+        let output = step(&["init", retired], None);
+        assert!(!output.status.success(), "init accepted {retired}");
+    }
 
     let output = step(&["configure"], None);
     assert!(!output.status.success(), "configure waited for a terminal");
@@ -199,9 +168,8 @@ fn cli_sets_up_a_headless_server() {
     assert!(!config_text.contains("model_selection"));
     assert!(!config_text.contains("active_provider"));
 
-    let output = step(&["init", "--no-web"], None);
+    let output = step(&["init"], None);
     assert!(output.status.success(), "{output:?}");
-    assert!(!config(home).web.enabled);
     assert_eq!(config(home).profiles.len(), 2, "init dropped profiles");
 
     std::fs::write(

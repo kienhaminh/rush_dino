@@ -25,11 +25,14 @@ class WindowsEntrypointTests(unittest.TestCase):
         self.home.mkdir()
         self.source = self.root / "checkout spaces ' ; $(touch INJECTED)"
         (self.source / "scripts").mkdir(parents=True)
-        (self.source / "web").mkdir()
         (self.source / "Cargo.toml").write_text("[workspace]\n")
-        (self.source / "scripts/build-and-run.sh").write_text(
-            'printf "%s" "$1" > "$TEST_RESULT"\nexit "${TEST_CHILD_EXIT:-0}"\n'
+        (self.source / "scripts/dev-build.sh").write_text(
+            'printf "build" > "$TEST_RESULT"\nexit "${TEST_CHILD_EXIT:-0}"\n'
         )
+        server = self.source / "target/debug/rushdino"
+        server.parent.mkdir(parents=True)
+        server.write_text('#!/bin/sh\nprintf "%s" "$*" > "$TEST_RESULT"\n')
+        server.chmod(0o755)
         self.env = dict(os.environ, OS="Windows_NT", HOME=str(self.home),
                         LOCALAPPDATA=str(self.root / "local"), PROCESSOR_ARCHITECTURE="AMD64", PROCESSOR_ARCHITEW6432="",
                         PATH=f"{self.tools}:{os.environ['PATH']}",
@@ -37,8 +40,7 @@ class WindowsEntrypointTests(unittest.TestCase):
                         TEST_WSL_LOG=str(self.root / "wsl.json"))
         self.tool("gh", '#!/bin/sh\n[ "$1 $2" = "auth token" ] || exit 1\n[ -n "$TEST_GH_TOKEN" ] || exit 1\nprintf "%s\n" "$TEST_GH_TOKEN"\n')
         self.tool("id", '#!/bin/sh\necho "${TEST_UID:-1000}"\n')
-        self.tool("cargo", "#!/bin/sh\nexit 0\n")
-        self.tool("bun", '#!/bin/sh\nexit "${TEST_BUN_EXIT:-0}"\n')
+        self.tool("cargo", '#!/bin/sh\nexit "${TEST_CARGO_EXIT:-0}"\n')
         self.tool("wsl.exe", f"#!{sys.executable}\n" + r'''
 import json, os, subprocess, sys
 args = sys.argv[1:]
@@ -64,7 +66,6 @@ path.write_text('printf "%s\\n%s" "$RUSHDINO_BINARY_INSTALL" "$RUSHDINO_INSTALL_
         script = self.source / "scripts/windows.ps1"
         shutil.copyfile(ROOT / "scripts/windows.ps1", script)
         binary = self.source / "target/debug/rushdino.exe"
-        binary.parent.mkdir(parents=True)
         binary.write_text('#!/bin/sh\n[ "$1" = "--help" ] && exit 0\nprintf "%s" "$*" > "$TEST_RESULT"\nexit 0\n')
         binary.chmod(0o755)
         command = [PWSH, "-NoProfile", "-File", str(script), "-Action", "run"]
@@ -73,7 +74,7 @@ path.write_text('printf "%s\\n%s" "$RUSHDINO_BINARY_INSTALL" "$RUSHDINO_INSTALL_
         self.assertEqual((self.root / "result").read_text(), "start --foreground")
         self.assertFalse((self.root / "wsl.json").exists())
         (self.root / "result").unlink()
-        self.env["TEST_BUN_EXIT"] = "7"
+        self.env["TEST_CARGO_EXIT"] = "7"
         result = subprocess.run(command, env=self.env, capture_output=True, text=True)
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse((self.root / "result").exists())
@@ -98,7 +99,7 @@ path.write_text('printf "%s\\n%s" "$RUSHDINO_BINARY_INSTALL" "$RUSHDINO_INSTALL_
         self.assertEqual((self.root / "result").read_text(), f"1\n{self.home}/.local/bin")
 
     def test_build_and_dev_preserve_literal_source_path(self):
-        for action, expected in [("build", "build"), ("dev", "run")]:
+        for action, expected in [("build", "build"), ("dev", "start --foreground")]:
             with self.subTest(action=action):
                 result = self.run_action(action)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -108,10 +109,7 @@ path.write_text('printf "%s\\n%s" "$RUSHDINO_BINARY_INSTALL" "$RUSHDINO_INSTALL_
         self.assertEqual(json.loads((self.root / "wsl.json").read_text())[:2],
                          ["--distribution", "Ubuntu-24.04"])
 
-    def test_build_propagates_dependency_and_build_failure(self):
-        result = self.run_action("build", TEST_BUN_EXIT="23")
-        self.assertEqual(result.returncode, 23, result.stdout + result.stderr)
-        self.assertFalse((self.root / "result").exists())
+    def test_build_propagates_build_failure(self):
         result = self.run_action("build", TEST_CHILD_EXIT="29")
         self.assertEqual(result.returncode, 29, result.stdout + result.stderr)
 

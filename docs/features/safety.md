@@ -89,10 +89,9 @@ Why: a bot in a customer group reads text written by people the operator does no
 ### Operator-only HTTP
 
 - **In-process tools only; no HTTP credentials in agent shells.** Agent `bash` commands and background processes receive no backend auth tokens or server addresses. All agent interactions with RushDino backend state use typed in-process tools backed by Rust task-local `ToolExecutionContext`.
-- **Operator authentication on every HTTP route.** Every route on the API listener (except `/healthz`) requires either a valid Operator HMAC signature or an authenticated Web UI browser session. There is no off switch; any request lacking valid operator credentials fails with `401 Unauthorized`.
-- **Admin mutations stay Operator-only.** Creating/updating/deleting bots, installing/removing skills, editing `config.toml`, managing credentials, and starting/aborting HTTP runs can only be performed by the operator via the Web UI or Operator terminal CLI.
-- **The macOS app's secret stays in the server.** The server removes it from its own environment before starting anything, so no agent shell inherits it.
-- **Browser sessions are explicit credentials, not cookies.** The web listener admits API requests only with a session credential, on top of its origin checks. Only a single-use, short-lived launch token from `rushdino open` starts a session; cross-site launch links are refused.
+- **Operator authentication on every HTTP route.** Every route on the API listener (except `/healthz`) requires a valid Operator HMAC signature; there is no other operator credential. The desktop app and the CLI sign with the API secret. There is no off switch; any request lacking valid operator credentials fails with `401 Unauthorized`.
+- **Admin mutations stay Operator-only.** Creating/updating/deleting bots, installing/removing skills, editing `config.toml`, managing credentials, and starting/aborting HTTP runs can only be performed by the operator via the desktop app or the Operator terminal CLI.
+- **The desktop app's secret stays in the server.** The server removes it from its own environment before starting anything, so no agent shell inherits it.
 - **Replay protection is bounded and signature-first.** Only a verified signature consumes a nonce, and a full nonce cache refuses new signed requests instead of dropping live protection.
 
 Why: keeping all agent backend operations in-process and gating every HTTP endpoint uniformly behind operator credentials avoids shell token exposure, header spoofing, and duplicate HTTP ACL checks.
@@ -110,6 +109,5 @@ Why: keeping all agent backend operations in-process and gating every HTTP endpo
 | `crates/agent/src/durable_shell.rs` | Shells that outlive a server replacement |
 | `crates/agent/src/mission_folders.rs` | Build Session missions pinned to their project folder |
 | `crates/server/src/api_routes.rs` | The Operator-only HTTP route table |
-| `crates/server/src/request_auth.rs` | Request authentication (Operator HMAC & Browser Session) |
+| `crates/server/src/request_auth.rs` | Request authentication (Operator HMAC) |
 | `crates/security/src/auth_hmac.rs` | API request signing |
-| `crates/security/src/browser_session.rs` | Browser sessions |

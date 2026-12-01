@@ -461,8 +461,6 @@ pub struct AppConfig {
     #[serde(default)]
     pub commands: CommandsConfig,
     #[serde(default)]
-    pub web: WebConfig,
-    #[serde(default)]
     pub spaces: SpacesConfig,
 }
 
@@ -509,7 +507,6 @@ impl Default for AppConfig {
             compaction: CompactionConfig::default(),
             auto_compaction: AutoCompactionConfig::default(),
             commands: CommandsConfig::default(),
-            web: WebConfig::default(),
             spaces: SpacesConfig::default(),
         }
     }
@@ -526,28 +523,3 @@ impl AppConfig {
     }
 }
 
-/// The browser workspace served by the server on its own listener.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(default)]
-pub struct WebConfig {
-    pub enabled: bool,
-    pub host: String,
-    pub port: u16,
-    /// `Host` header values accepted besides `localhost:<port>` and `127.0.0.1:<port>`,
-    /// such as a Tailscale Serve name (`box.tailnet.ts.net`).
-    pub allowed_hosts: Vec<String>,
-    /// Serves the frontend from this directory instead of the build embedded in the binary.
-    pub assets_dir: Option<PathBuf>,
-}
-
-impl Default for WebConfig {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            host: "127.0.0.1".to_owned(),
-            port: 28848,
-            allowed_hosts: Vec::new(),
-            assets_dir: None,
-        }
-    }
-}

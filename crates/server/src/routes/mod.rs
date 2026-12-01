@@ -7,7 +7,6 @@ pub mod attention;
 pub mod background_processes;
 pub mod background_runs;
 pub mod bot_tasks;
-pub mod browser_sessions;
 pub mod build_space;
 pub mod capabilities;
 pub mod channels;

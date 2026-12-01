@@ -762,13 +762,12 @@ class DeadcodeScope(unittest.TestCase):
             self.assertNotIn("removed.rs", result.stdout + result.stderr)
             self.assertNotIn("Traceback", result.stderr)
 
-    def test_rust_semantic_scan_never_builds_swift_without_explicit_selection(self):
+    def test_rust_semantic_scan_runs_only_rust_analyzer(self):
         with tempfile.TemporaryDirectory(prefix="deadcode scope ") as directory:
             root = Path(directory)
             (root / "scripts").mkdir()
             shutil.copy(ROOT / "scripts/deadcode.py", root / "scripts/deadcode.py")
             (root / "Cargo.toml").write_text("[workspace]\nmembers = []\n")
-            (root / "macos").mkdir()
             subprocess.run(["git", "init"], cwd=root, capture_output=True, check=True)
             subprocess.run(["git", "add", "Cargo.toml"], cwd=root, check=True)
             tools = root / "bin"
@@ -776,17 +775,13 @@ class DeadcodeScope(unittest.TestCase):
             log = root / "calls"
             for name, body in {
                 "rust-analyzer": 'echo rust >> "$LOG"; : > "$4"',
-                "swift": 'echo swift >> "$LOG"',
-                "periphery": 'echo periphery >> "$LOG"; echo header',
             }.items():
                 path = tools / name
                 path.write_text("#!/bin/sh\n" + body + "\n")
                 path.chmod(0o755)
             env = {**os.environ, "PATH": f"{tools}:{os.environ['PATH']}", "LOG": str(log),
                    "RUST_ANALYZER": "rust-analyzer"}
-            for options, expected in ((["--full"], ["rust"]),
-                                      (["--swift"], ["swift", "periphery"]),
-                                      (["--full", "--swift"], ["rust", "swift", "periphery"])):
+            for options, expected in ((["--full"], ["rust"]),):
                 with self.subTest(options=options):
                     log.unlink(missing_ok=True)
                     result = subprocess.run([sys.executable, "scripts/deadcode.py", *options],

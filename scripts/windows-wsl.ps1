@@ -64,7 +64,7 @@ case "$1" in
     ;;
   build|dev)
     IFS= read -r -d '' source_path < <(printf '%s' "$2" | base64 -d; printf '\0') || true
-    if [ ! -f "$source_path/Cargo.toml" ] || [ ! -f "$source_path/scripts/build-and-run.sh" ]; then
+    if [ ! -f "$source_path/Cargo.toml" ] || [ ! -f "$source_path/scripts/dev-build.sh" ]; then
       echo 'LinuxSourcePath must point to an existing RushDino checkout inside WSL.' >&2
       exit 1
     fi
@@ -75,20 +75,19 @@ case "$1" in
         exit 1
         ;;
     esac
-    export PATH="$HOME/.cargo/bin:$HOME/.bun/bin:$PATH"
-    for tool in bun cargo; do
+    export PATH="$HOME/.cargo/bin:$PATH"
+    for tool in cargo; do
       if ! command -v "$tool" >/dev/null 2>&1; then
         echo "Install $tool in the WSL distribution and retry." >&2
         exit 1
       fi
     done
     cd -- "$source_path"
-    (cd web && bun install --frozen-lockfile)
     if [ "$1" = build ]; then
-      exec bash scripts/build-and-run.sh build
-    else
-      exec bash scripts/build-and-run.sh run
+      exec bash scripts/dev-build.sh
     fi
+    bash scripts/dev-build.sh
+    exec "${CARGO_TARGET_DIR:-target}/debug/rushdino" start --foreground
     ;;
 esac
 '@

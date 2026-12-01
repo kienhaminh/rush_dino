@@ -22,7 +22,7 @@ Agents execute RushDino backend operations directly through typed in-process too
   - `list_spaces`: inspect installed Spaces and see which ones are currently enabled.
 - **Dynamic per-Space tools.** Each built-in Space registers its own dedicated tool (`build_space`, `research_space`, `office_space`, `design_space`) into `ToolRegistry` under source `space:<id>:ops` ONLY while that Space is enabled, and unregisters it immediately when disabled or uninstalled. Each tool exposes a focused domain schema (no mega-schema, no disabled-Space schemas exposed in model context, and no operator-only fields such as `trashed` exposed in the bot `office_space` schema) while enforcing Space-enabled checks and bot authorship rules (`Writer::Bot` from `ToolExecutionContext`).
 - **Authority comes from context.** Actor identity, conversation, run, mission confinement, and read-only scope come exclusively from `ToolExecutionContext`, never from model arguments or shell env tokens.
-- **Operator-only administration.** Creating/editing/deleting bots (`bots`), installing/removing skills, editing `config.toml`, managing credentials, starting/aborting runs over HTTP, and reading runtime metrics/logs/traces stay strictly **Operator-only** (Web UI or Operator HMAC CLI).
+- **Operator-only administration.** Creating/editing/deleting bots (`bots`), installing/removing skills, editing `config.toml`, managing credentials, starting/aborting runs over HTTP, and reading runtime metrics/logs/traces stay strictly **Operator-only** (desktop app or CLI, both Operator HMAC).
 
 Why: keeping core backend operations in seven compact tools and registering per-Space tools dynamically only when each Space is enabled keeps model context lean, avoids exposing disabled-Space or operator-only parameters, and grounds every permission and attribution check directly in Rust's task-local execution context without subprocess/HTTP indirection.
 
@@ -41,7 +41,7 @@ Why: keeping domain operations grouped into compact core tools and dynamically r
 - **Every rule is a domain function:** validation, authorization by caller, cross-entity checks, transitions, receipts and SQL.
 - **Tools, HTTP routes and the CLI are adapters.** An adapter parses its input, resolves the execution context or operator identity, calls one domain function and formats the result. It holds no rule.
 - **An adapter never calls another adapter.** A route does not run a tool, and a server tool adapter calls domain modules directly inside the backend without going over localhost HTTP or importing from `routes::*`.
-- **The caller is a domain input.** HTTP routes run unconditionally as the operator (authenticated by browser session or HMAC signature); agent tools build the caller from `ToolExecutionContext` so every agent sees and acts only within its own scope.
+- **The caller is a domain input.** HTTP routes run unconditionally as the operator (authenticated by Operator HMAC signature); agent tools build the caller from `ToolExecutionContext` so every agent sees and acts only within its own scope.
 
 Why: sharing domain functions across tools and operator HTTP/CLI adapters keeps validation and scoping uniform without routing agent tool calls back through HTTP.
 

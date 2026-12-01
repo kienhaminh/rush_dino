@@ -21,7 +21,7 @@ use crate::views::chat::view::ChatView;
 /// Composer icon buttons: DESIGN default control height.
 const COMPOSER_BUTTON: f32 = 28.0;
 
-/// Centred composer matching `web/src/features/chat/Composer.tsx` and DESIGN.md: `surface` +
+/// Centred composer per DESIGN.md: `surface` +
 /// `hairStrong` ring, `lg` corners, single row that grows when multiline. `+` options button
 /// left, borderless `Textarea` middle, Stop and the pill Send button right.
 pub fn render_composer(

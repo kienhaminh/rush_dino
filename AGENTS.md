@@ -17,7 +17,7 @@ These instructions are for you, a coding agent building RushDino. RushDino is a 
 
 ## Working rules
 
-- Web app and local server first; touch `macos/` only when the task names it.
+- Desktop app (`crates/desktop/`) and local server first.
 - Read [DESIGN_RULES.md](DESIGN_RULES.md) before creating, editing or reviewing any UI.
 - Prefer the smallest change with the highest leverage. Keep changes scoped to what was asked, and delete obsolete code outright instead of commenting it out or archiving it.
 - Routine restarts of local dev services are allowed; anything touching the operator's `~/.rushdino` data, credentials or Keychain is not.
@@ -31,6 +31,6 @@ These instructions are for you, a coding agent building RushDino. RushDino is a 
 
 ## Code review and verification
 
-- During live dev with `cargo-watch` (`./scripts/dev-server-desktop.sh` or `./scripts/dev-watch.sh --desktop` for server + GPUI desktop, `./scripts/build-and-run.sh` for server + web), edit directly so the watcher reloads immediately. Run `clippy`, tests for changed areas ([coding standards](docs/coding-standards.md#verification)), and a fresh full-diff review before committing (or when asked to verify). Run `crates/desktop` Cargo commands from inside `crates/desktop/` (`rust-toolchain.toml` = `1.100.1`).
+- During live dev with `cargo-watch` (`./scripts/dev-server-desktop.sh` or `./scripts/dev-watch.sh` for server + desktop; `./scripts/build-and-run.sh` bundles the app), edit directly so the watcher reloads immediately. Run `clippy`, tests for changed areas ([coding standards](docs/coding-standards.md#verification)), and a fresh full-diff review before committing (or when asked to verify). Run `crates/desktop` Cargo commands from inside `crates/desktop/` (`rust-toolchain.toml` = `1.100.1`).
 - Security-sensitive changes (shell fence, auth, credentials, migrations, updater, CI workflows) also get a security review. Fix findings or state why they stay.
 - Git: branch from `dev`, `<type>/<topic>` branches and `<type>(<scope>): <subject>` commits, PRs target `dev`.

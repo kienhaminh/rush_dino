@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Sign + notarize + staple the RushDino macOS app (SwiftUI, `macos/`).
+# Sign + notarize + staple the RushDino desktop app (GPUI, `crates/desktop/`).
 #
 # Assumes `scripts/build-and-run.sh release` has produced `dist/RushDino.app`.
 #
@@ -11,7 +11,7 @@
 #
 # Optional:
 #   APP_NAME                 default: RushDino
-#   RUSHDINO_DIST_DIR        default: <checkout>/dist (same as build-macos.sh)
+#   RUSHDINO_DIST_DIR        default: <checkout>/dist (same as build-and-run.sh)
 #
 # Usage:
 #   export APPLE_SIGNING_IDENTITY="Developer ID Application: ... (TEAMID)"
@@ -28,7 +28,7 @@ cd "$(dirname "$0")/.."
 
 APP_NAME="${APP_NAME:-RushDino}"
 APP_PATH="${RUSHDINO_DIST_DIR:-$PWD/dist}/${APP_NAME}.app"
-APP_ENTITLEMENTS="macos/Resources/RushDino.entitlements"
+APP_ENTITLEMENTS="crates/desktop/bundle/RushDino.entitlements"
 
 : "${APPLE_SIGNING_IDENTITY:?APPLE_SIGNING_IDENTITY is required}"
 : "${APPLE_NOTARY_PROFILE:?APPLE_NOTARY_PROFILE is required}"
@@ -43,9 +43,6 @@ echo "▸ signing ${APP_PATH}"
 codesign --force --options runtime --timestamp \
   --sign "${APPLE_SIGNING_IDENTITY}" \
   "${APP_PATH}/Contents/Resources/rushdino"
-codesign --force --options runtime --timestamp \
-  --sign "${APPLE_SIGNING_IDENTITY}" \
-  "${APP_PATH}/Contents/Frameworks/Lottie.framework"
 codesign --force --options runtime --timestamp \
   --sign "${APPLE_SIGNING_IDENTITY}" --entitlements "${APP_ENTITLEMENTS}" \
   "${APP_PATH}/Contents/MacOS/${APP_NAME}"

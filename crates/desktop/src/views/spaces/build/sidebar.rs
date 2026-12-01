@@ -1,5 +1,5 @@
 //! The Build sidebar: Need You / Running, New session, Search, View, Pinned and the Projects tree
-//! or the Latest list (docs/features/web-app.md, the Build paragraph).
+//! or the Latest list (docs/features/desktop-app.md, the Build paragraph).
 
 use gpui::{
     Anchor, AnyElement, Context, ElementId, FontWeight, InteractiveElement as _, IntoElement,

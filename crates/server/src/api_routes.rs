@@ -13,7 +13,7 @@ pub struct Route {
     pub method: &'static str,
 }
 
-/// Every HTTP route is Operator-only (BrowserSession or Operator HMAC).
+/// Every HTTP route is Operator-only (Operator HMAC).
 macro_rules! api_routes {
     ($($path:literal { $($method:ident $handler:path => $purpose:literal),+ $(,)? })*) => {
         pub(crate) fn router() -> Router<AppState> {
@@ -133,12 +133,6 @@ api_routes! {
     }
     "/api/system/capabilities" {
         GET routes::capabilities::get_capabilities => "Installed local CLIs and provider connection capabilities",
-    }
-    "/api/web/launch-tokens" {
-        POST routes::browser_sessions::issue => "Issue a one-time launch token for the web workspace",
-    }
-    "/api/web/launch-tokens/redeem" {
-        POST routes::browser_sessions::redeem => "Spend a launch token for the loopback dev gateway's own session",
     }
     "/api/system/thinking-level" {
         PATCH routes::system::patch_thinking_level => "Set the thinking level",

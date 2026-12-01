@@ -1,8 +1,6 @@
 //! Shared harness for CLI E2E tests: disposable runtime homes, the production
 //! server on a real listener, the real `rushdino` binary and signed HTTP.
 
-#[path = "../../../server/tests/support/fake_cli.rs"]
-pub mod fake_cli;
 
 use std::{
     path::{Path, PathBuf},

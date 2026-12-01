@@ -32,7 +32,7 @@ impl AppearancePreference {
     }
 }
 
-/// Corner radii (`docs/design.md` §5.1, `Theme.swift` `Radius`).
+/// Corner radii (`DESIGN.md` §5.1).
 pub const RADIUS_XS: Pixels = px(4.0);
 pub const RADIUS_CONTROL_SM: Pixels = px(5.0);
 pub const RADIUS_SM: Pixels = px(6.0);
@@ -41,7 +41,7 @@ pub const RADIUS_MD: Pixels = px(10.0);
 pub const RADIUS_LG: Pixels = px(14.0);
 pub const RADIUS_PILL: Pixels = px(999.0);
 
-/// Type scale in points/pixels (`docs/design.md` §4, `Theme.swift`).
+/// Type scale in points/pixels (`DESIGN.md` §4).
 pub const TYPE_DISPLAY: Pixels = px(32.0);
 pub const TYPE_HEADING: Pixels = px(24.0);
 pub const TYPE_TITLE: Pixels = px(20.0);
@@ -56,7 +56,7 @@ pub const COLUMN_MAX_WIDTH: Pixels = px(768.0);
 /// Maximum width of a chat bubble (`80%` of `COLUMN_MAX_WIDTH`).
 pub const BUBBLE_MAX_WIDTH: Pixels = px(768.0 * 0.8);
 
-/// 8-color chart palette (`docs/design.md` §2.1, `Theme.swift` `Series`).
+/// 8-color chart palette (`DESIGN.md` §2.1).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Series {
     pub indigo: Hsla,
@@ -129,7 +129,7 @@ impl Series {
     }
 }
 
-/// RushDino semantic palette (`docs/design.md` §2, `macos/Sources/RushDinoMac/Theme.swift`).
+/// RushDino semantic palette (`DESIGN.md`); this file is the only source of design tokens.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RushTheme {
     pub preference: AppearancePreference,

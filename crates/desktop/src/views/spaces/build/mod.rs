@@ -1,4 +1,4 @@
-//! The desktop Build Space page (docs/features/web-app.md, Desktop app Spaces; docs/features/
+//! The desktop Build Space page (docs/features/desktop-app.md, Desktop app Spaces; docs/features/
 //! spaces.md, The thread and Workspace tabs): sessions sidebar, the open session's thread or the
 //! new session screen, and the session panel.
 

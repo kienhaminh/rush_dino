@@ -436,7 +436,7 @@ fn overview_blocks_show_only_with_session_tasks_or_threads() {
 }
 
 /// Regression: a failed send cleared the composer, because the view emptied it when the send
-/// started (docs/features/web-app.md: a failed send keeps its text).
+/// started (docs/features/desktop-app.md: a failed send keeps its text).
 #[test]
 fn a_failed_send_keeps_the_composer_text_and_an_accepted_one_clears_it() {
     use crate::models::space_pages::{SentCount, SpacePages};

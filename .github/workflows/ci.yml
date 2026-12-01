@@ -41,31 +41,21 @@ jobs:
           command -v sqlite3 || { sudo apt-get update && sudo apt-get install -y sqlite3; }
           python3 -m unittest discover -s scripts/tests
 
-  web:
-    runs-on: ubuntu-latest
+  desktop:
+    runs-on: macos-26
     defaults:
       run:
-        working-directory: web
+        working-directory: crates/desktop
     steps:
       - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
+      # rust-toolchain.toml in crates/desktop pins the toolchain; rustup installs it on first use.
+      - name: Install pinned toolchain
+        run: rustup toolchain install
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
         with:
-          bun-version-file: web/package.json
-      - name: Install
-        run: bun install --frozen-lockfile
-      - name: Lint
-        run: bun run lint
-      - name: Format
-        run: bun run format:check
+          workspaces: crates/desktop
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
       - name: Test
-        run: bun run test
-      - name: Build
-        run: bun run build
-
-  desktop-macos:
-    runs-on: macos-26
-    steps:
-      - uses: actions/checkout@v4
-      - name: Test native macOS app
-        working-directory: macos
-        run: swift test
+        run: cargo test --locked

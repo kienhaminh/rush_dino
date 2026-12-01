@@ -153,8 +153,7 @@ impl SubscriptionMetrics {
         matches!(self.status.as_str(), "available" | "stale")
     }
 
-    /// Mirrors `isUsingCredits` in `web/src/features/settings/providers/subscriptionQuota.ts`:
-    /// true when status is available/stale, credits remain, and the weekly window is >= 100% used.
+    /// True when status is available/stale, credits remain, and the weekly window is >= 100% used.
     pub fn is_using_credits(&self) -> bool {
         if !self.is_available_or_stale() {
             return false;

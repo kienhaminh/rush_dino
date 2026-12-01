@@ -29,9 +29,6 @@ async fn native_server_initializes_serves_cli_and_reopens_after_graceful_stop() 
     config.port = listener.local_addr().unwrap().port();
     drop(listener);
     config.profiles.clear();
-    config.web.enabled = true;
-    config.web.host = "127.0.0.1".into();
-    config.web.port = 0;
     config.save_to_path(&home.join("config.toml")).unwrap();
     let client = reqwest::Client::new();
     let mut healths = Vec::new();

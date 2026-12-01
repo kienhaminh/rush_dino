@@ -17,7 +17,7 @@ use crate::models::{ConversationRun, SubscriptionMetrics};
 use crate::state::{AppState, NavSection, ServerStatus, SettingsSectionKind};
 use crate::theme::{ActiveRushTheme, RADIUS_MD, RADIUS_PILL};
 
-/// Outer rail width matching `web/src/styles/shell.css` (`--rail-width: 48px`).
+/// Outer rail width.
 pub const RAIL_WIDTH: gpui::Pixels = px(48.0);
 /// Rail items: 32px squares with `md` corners.
 const RAIL_ITEM_SIZE: gpui::Pixels = px(32.0);

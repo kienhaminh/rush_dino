@@ -24,7 +24,7 @@ RushDino provides the local environment, tools, and safety boundary—not microm
   </Card>
 </CardGroup>
 
-The operator works in the web app or the optional macOS app. Both talk to one local server, which hands each turn to the agent runtime. [Architecture](/architecture) has the diagram and each boundary; the Features pages in the sidebar are the specification of each part.
+The operator works in the desktop app, which launches and talks to one local server, which hands each turn to the agent runtime. [Architecture](/architecture) has the diagram and each boundary; the Features pages in the sidebar are the specification of each part.
 
 ## Reading these docs
 

@@ -42,7 +42,7 @@
           "features/context",
           "features/memory",
           "features/models",
-          "features/web-app",
+          "features/desktop-app",
           "features/operations"
         ]
       },

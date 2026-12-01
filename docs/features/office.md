@@ -5,7 +5,7 @@ description: "A Space of pages: a page tree, a block editor with to-dos and inli
 
 `office` is a Space for writing with the team: release notes, roadmaps, meeting notes, reports. The operator keeps pages in a tree, edits them as blocks, and asks Dino about the open page in a panel beside it. Bots write pages too, and link them in their messages; inside a Space, the link opens the page beside the conversation.
 
-<Info>**Status:** Built (`builtin:office` v0.2.0: `spaces::office`, `/api/spaces/office/*`, two read-only query functions, the `office-writer` skill, `rushdino office`, the `/spaces/office` screen, the desktop Office page, and the page panel in Space conversations). Not built: an inbox, templates, sharing, comments, page icons and covers of your own, rich inline text, page moves, bots editing pages they did not write, suggested edits to accept, and a layout for windows narrower than about 1000 px.</Info>
+<Info>**Status:** Built (`builtin:office` v0.2.0: `spaces::office`, `/api/spaces/office/*`, two read-only query functions, the `office-writer` skill, `rushdino office`, the desktop Office screen, and the page panel in Office conversations). Not built: an inbox, templates, sharing, comments, page icons and covers of your own, rich inline text, page moves, bots editing pages they did not write, suggested edits to accept, and a layout for windows narrower than about 1000 px.</Info>
 
 It follows every rule of [Spaces](spaces.md): it installs from `/spaces` like Build, its tables are `office_…`, and switching it off hides its screen, its functions and its skill while keeping its pages.
 
@@ -32,11 +32,10 @@ Why: bots produce documents (plans, reports, release notes) that outlive the con
 - **The header** shows the page's section and ancestors as a breadcrumb, "Edited 2m ago" from the page's last save ("Saving…" while an edit is pending), and a menu with **Move to Trash**. A page in Trash opens with a **Restore** banner and no Dino panel.
 - **The page tree** shows Search (a filter on page titles), Home (recently edited pages), the Team and Private sections with their pages and children (folded or open), a new-page button per section and per page, and Trash with its count. Trash lists the pages in it with **Restore** and **Delete** (for good, after a confirmation).
 
-- **Desktop page.** The desktop app has the same screen and editor rules, calling the same routes; see [Desktop app Spaces](web-app.md).
 
 ### A page beside a Space conversation
 
-- **Inside a Space**, a link to an Office page in a message (Build's session feed, the Office Dino panel) opens the page without leaving the screen. In Build the page opens as a [tab](spaces.md#workspace-tabs) in the session panel beside the thread, one tab per page; in Office the page opens in the editor. A click with a modifier key keeps its browser meaning.
+- **Inside a Space**, a link to an Office page in a message (Build's session feed, the Office Dino panel) opens the page without leaving the screen. In Build the page opens as a [tab](spaces.md#workspace-tabs) in the session panel beside the thread, one tab per page (not on the desktop yet); in Office the page opens in the editor.
 - **The page panel edits the page** with the same editor and saving rules as the Office screen, in one column: the title, properties and blocks, with **Open in Office** and **Close** (in Build, the tab's close button). A page in Trash, a missing page or Office switched off shows why instead.
 - **Outside Spaces** (Home, chat, Board), a page link is a plain link to `/spaces/office/<id>`.
 
@@ -85,5 +84,4 @@ All routes are Operator-only and refuse with `409 space_disabled` while Office i
 | `crates/server/src/agent_tools/` | The in-process `office_space` tool adapter (`space:office:ops`) |
 | `crates/cli/src/commands/office.rs` | `rushdino office` (Operator CLI) |
 | `crates/server/src/routes/office_space.rs` | `/api/spaces/office/*` routes and asking Main |
-| `crates/desktop/src/views/spaces/office/`, `crates/desktop/src/models/space_office.rs` | The desktop Office page: tree, editor, Dino panel, and the editing and saving rules it shares with the web |
-| `web/src/features/office/` | The `/spaces/office` screen: page tree, editor, Dino panel; the page panel and the page-link handler Spaces share |
+| `crates/desktop/src/views/spaces/office/`, `crates/desktop/src/models/space_office.rs` | The Office screen: tree, editor, Dino panel, and the editing and saving rules |
