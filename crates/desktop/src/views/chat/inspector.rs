@@ -300,7 +300,7 @@ pub fn render_inspector(
             )
             .child(
                 // Round close control floating top-right: `canvas` with a `hair` ring (mock `.ins .x`).
-                // Centred on the window header row (46px): top = (46 - 28) / 2.
+                // Centred on the page header row (46px): top = (46 - 28) / 2.
                 div().absolute().top(px(9.0)).right(px(22.0)).child(
                     icon_button("chat-inspector-close")
                         .icon(IconName::Close)

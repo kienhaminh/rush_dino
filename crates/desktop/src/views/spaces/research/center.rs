@@ -24,7 +24,7 @@ use crate::models::space_research::{
     backend_label, comparison, comparison_max, experiment_status_label, format_metric, is_live_run,
     metric_label, run_status_label, short_name,
 };
-use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
+use crate::shell::{PAGE_HEADER_HEIGHT, window_drag};
 use crate::theme::{
     RADIUS_LG, RADIUS_PILL, RushTheme, TYPE_BODY, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY,
     ghost_button, icon_button, secondary_button,
@@ -88,7 +88,7 @@ impl ResearchSpaceView {
             None => "Research".to_owned(),
         };
         let header = window_drag(div().id("research-header"))
-            .h(WINDOW_HEADER_HEIGHT)
+            .h(PAGE_HEADER_HEIGHT)
             .flex_shrink_0()
             .px(px(20.0))
             .flex()

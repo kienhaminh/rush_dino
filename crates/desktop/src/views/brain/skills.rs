@@ -8,7 +8,7 @@ use gpui_component::{h_flex, scroll::ScrollableElement as _, v_flex};
 
 use crate::fonts::MONO_FONT_FAMILY;
 use crate::models::brain::{BrainLoad, SkillRecord, group_skills, plural};
-use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
+use crate::shell::{PAGE_HEADER_HEIGHT, window_drag};
 use crate::theme::{ActiveRushTheme as _, RADIUS_MD, RushTheme, TYPE_BODY, TYPE_MICRO};
 
 use super::parts::{self, LIST_PAD_X};
@@ -113,7 +113,7 @@ fn with_header(body: AnyElement) -> AnyElement {
         .size_full()
         .child(
             window_drag(div().id("brain-skills-header"))
-                .h(WINDOW_HEADER_HEIGHT)
+                .h(PAGE_HEADER_HEIGHT)
                 .flex_shrink_0(),
         )
         .child(div().flex_1().min_h_0().child(body))

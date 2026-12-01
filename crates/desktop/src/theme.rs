@@ -356,7 +356,7 @@ impl RushTheme {
         ]
     }
 
-    /// Fill of the window frame (header row, rail, page sidebars): `chrome`, or its tint when
+    /// Fill of the window frame (rail, page sidebars): `chrome`, or its tint when
     /// macOS vibrancy is on. Only the shell root paints it, once.
     pub fn chrome_frame(&self) -> Hsla {
         if self.chrome_vibrant {

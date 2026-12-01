@@ -1,5 +1,5 @@
-//! macOS window vibrancy for the `chrome` frame (DESIGN.md › Shell): the header row, rail and
-//! page sidebars show the blurred desktop through a `chrome` tint; the `canvas` work area,
+//! macOS window vibrancy for the `chrome` frame (DESIGN.md › Shell): the rail and page
+//! sidebars show the blurred desktop through a `chrome` tint; the `canvas` work area,
 //! items and floating layers stay opaque. Falls back to opaque `chrome` when the system
 //! reduces transparency.
 

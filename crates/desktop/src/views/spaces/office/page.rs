@@ -21,7 +21,7 @@ use crate::models::space_office::{
     office_team, page_title, parse_tags, recent_pages, section_label, status_label, trashed_pages,
 };
 use crate::models::space_pages::Load;
-use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
+use crate::shell::{PAGE_HEADER_HEIGHT, window_drag};
 use crate::theme::{
     RADIUS_LG, RADIUS_MD, RADIUS_PILL, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY,
     ghost_button, icon_button, primary_button, secondary_button,
@@ -248,7 +248,7 @@ impl OfficeSpaceView {
 
         let trash_id = id.clone();
         let header = window_drag(div().id("office-page-header"))
-            .h(WINDOW_HEADER_HEIGHT)
+            .h(PAGE_HEADER_HEIGHT)
             .flex_shrink_0()
             .pl_4()
             .pr_3()
@@ -535,7 +535,7 @@ fn property_row(icon: KitIcon, label: &'static str, value: AnyElement, rush: Rus
 }
 
 fn blank_header() -> AnyElement {
-    window_drag(div().id("office-blank-header")).h(WINDOW_HEADER_HEIGHT).w_full().flex_shrink_0().into_any_element()
+    window_drag(div().id("office-blank-header")).h(PAGE_HEADER_HEIGHT).w_full().flex_shrink_0().into_any_element()
 }
 
 fn column(id: &'static str, children: Vec<AnyElement>) -> AnyElement {

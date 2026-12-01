@@ -964,6 +964,8 @@ impl SpacesView {
                     .max_w(px(960.0))
                     .mx_auto()
                     .px_8()
+                    // At narrow widths the title would sit right against the traffic lights.
+                    .pl(crate::shell::clear_lights(px(32.0), cx))
                     .pt_6()
                     .pb_6()
                     .child(

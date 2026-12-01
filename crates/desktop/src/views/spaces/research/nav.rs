@@ -14,7 +14,7 @@ use gpui_kit_assets::IconName as KitIcon;
 
 use super::{NAV_WIDTH, ProjectForm, ResearchSpaceView};
 use crate::models::space_research::{ResearchView, experiment_tree};
-use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
+use crate::shell::{PAGE_HEADER_HEIGHT, clear_lights, window_drag};
 use crate::theme::{
     RADIUS_LG, RADIUS_MD, RADIUS_PILL, RushTheme, TYPE_MICRO, TYPE_SECONDARY, icon_button,
     secondary_button,
@@ -88,9 +88,9 @@ impl ResearchSpaceView {
         let view = page.new_experiment.is_none().then_some(page.view);
 
         let header = window_drag(div().id("research-nav-header"))
-            .h(WINDOW_HEADER_HEIGHT)
+            .h(PAGE_HEADER_HEIGHT)
             .flex_shrink_0()
-            .pl(px(16.0))
+            .pl(clear_lights(px(16.0), cx))
             .pr(px(8.0))
             .flex()
             .items_center()

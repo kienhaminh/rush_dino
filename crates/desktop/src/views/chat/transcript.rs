@@ -7,7 +7,7 @@ use gpui_component::{
 };
 
 use crate::models::{AgentMood, AgentSummary, ConversationRun, TeamMessage};
-use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
+use crate::shell::{PAGE_HEADER_HEIGHT, window_drag};
 use crate::theme::{
     ActiveRushTheme as _, COLUMN_MAX_WIDTH, RADIUS_CONTROL_SM, RADIUS_PILL, RushTheme, TYPE_BODY,
     TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, ghost_button, grouped_list, list_row,
@@ -491,11 +491,11 @@ fn render_transcript_header(
         format!("Show {bot_name} details")
     };
 
-    // Window header row: blank area drags the window; the pill sits on the traffic lights'
+    // Page header row: blank area drags the window; the pill sits on the traffic lights'
     // centre line.
     window_drag(h_flex().id("chat-header"))
         .w_full()
-        .h(WINDOW_HEADER_HEIGHT)
+        .h(PAGE_HEADER_HEIGHT)
         .flex_shrink_0()
         .px_4()
         .items_center()

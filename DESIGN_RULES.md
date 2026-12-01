@@ -5,7 +5,7 @@ Read before creating, editing, or reviewing any UI (the GPUI desktop app). Follo
 ## Never
 
 - **No gradients, no surface glow** (soft blue focus/live halos only).
-- **No glass or blur** except desktop macOS vibrancy on the `chrome` frame (header, rail, page sidebars); content and floating layers stay opaque.
+- **No glass or blur** except desktop macOS vibrancy on the `chrome` frame (rail, page sidebars); content and floating layers stay opaque.
 - **No card borders, no resting shadows, no nested cards** — separate items by fill, regions by `hair`, floating layers by `shadowFloat`.
 - **No raw colors or arbitrary values** outside the token file (`crates/desktop/src/theme.rs`).
 - **No duplicate primitives or call-site restyling** — compose from `gpui_component` and the shared views in `crates/desktop/src/views/`.

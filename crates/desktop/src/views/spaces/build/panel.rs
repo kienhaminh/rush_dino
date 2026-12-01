@@ -26,7 +26,7 @@ use crate::models::space_build::{
     session_bot_count, size_text, tree_rows,
 };
 use crate::models::space_pages::Load;
-use crate::shell::WINDOW_HEADER_HEIGHT;
+use crate::shell::PAGE_HEADER_HEIGHT;
 use crate::theme::{
     RADIUS_LG, RADIUS_MD, RADIUS_PILL, RADIUS_SM, RushTheme, TYPE_MICRO, TYPE_SECONDARY,
     destructive_button, ghost_button, icon_button, secondary_button,
@@ -90,7 +90,7 @@ impl BuildSpaceView {
         });
 
         let strip = h_flex()
-            .h(WINDOW_HEADER_HEIGHT)
+            .h(PAGE_HEADER_HEIGHT)
             .flex_shrink_0()
             .px_2()
             .gap_1()

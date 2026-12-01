@@ -47,16 +47,14 @@ const LARGE: (f32, f32) = (1240.0, 820.0);
 const TALL: (f32, f32) = (1240.0, 1200.0);
 const SMALL: (f32, f32) = (960.0, 680.0);
 
-/// A click target expressed against the window size, so right-anchored controls stay hit.
-/// A click point in page coordinates: from the top-left of the area under the window header
-/// row, given that area's width and height. [`window_point`] places it in the window.
+/// A click target expressed against the window size, so right-anchored controls stay hit:
+/// a point in the window, given the window's width and height.
 type ClickAt = fn(f32, f32) -> (f32, f32);
 
-/// The window point of a scene's page-coordinate click.
+/// The window point of a scene's click.
 fn window_point(click: ClickAt, width: f32, height: f32) -> gpui::Point<gpui::Pixels> {
-    let header = f32::from(rushdino_desktop::shell::WINDOW_HEADER_HEIGHT);
-    let (x, y) = click(width, height - header);
-    point(px(x), px(y + header))
+    let (x, y) = click(width, height);
+    point(px(x), px(y))
 }
 
 /// Scenes whose last step must change nothing (a blocked key), so no "no visible effect"
@@ -250,7 +248,7 @@ fn scenes() -> Vec<Scene> {
         scene("space_office_gate_off", setup_space_office_off, false),
         scene("space_design", setup_space_design, true),
         scene("space_design_layer", setup_space_design_layer, false),
-        click_scene("space_design_files_menu", setup_space_design, |_, _| (90.0, 13.0)),
+        click_scene("space_design_files_menu", setup_space_design, |_, _| (120.0, 23.0)),
         click_scene("space_design_zoom_menu", setup_space_design, |w, _| (w - 40.0, 69.0)),
         // A frame's name selects it; a layer row selects the layer; a page row shows that page.
         click_scene("space_design_click_label", setup_space_design, |_, _| (364.0, 477.0)),
@@ -373,7 +371,7 @@ fn main() {
         fonts::register_fonts(app).expect("register fonts");
         gpui_component::init(app);
         theme::init_theme(app);
-        // Paint where the macOS traffic lights sit, so a header under them shows.
+        // Paint where the macOS traffic lights sit, so content under them shows.
         app.set_global(rushdino_desktop::shell::TrafficLightsGuide);
         app.new(|_| {
             let mut state = AppState::new_idle();

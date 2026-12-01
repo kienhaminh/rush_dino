@@ -10,7 +10,7 @@ use gpui_component::{
 };
 
 use crate::fonts::MONO_FONT_FAMILY;
-use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
+use crate::shell::{PAGE_HEADER_HEIGHT, window_drag};
 use crate::theme::{
     RADIUS_MD, RushTheme, TYPE_BODY, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, icon_button,
     secondary_button,
@@ -206,7 +206,7 @@ pub(super) fn knowledge_empty(rush: RushTheme) -> AnyElement {
         .size_full()
         .child(
             window_drag(div().id("brain-knowledge-header"))
-                .h(WINDOW_HEADER_HEIGHT)
+                .h(PAGE_HEADER_HEIGHT)
                 .flex_shrink_0(),
         )
         .child(div().flex_1().min_h_0().child(notice(
@@ -244,7 +244,7 @@ pub(super) fn inspector(
         })
         .child(
             h_flex()
-                .h(WINDOW_HEADER_HEIGHT)
+                .h(PAGE_HEADER_HEIGHT)
                 .flex_shrink_0()
                 .pl_5()
                 .pr_3()

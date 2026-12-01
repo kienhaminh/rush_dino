@@ -1098,7 +1098,8 @@ impl Render for SettingsView {
         let security_selected = active_section == SettingsSectionKind::Security;
         let metrics_selected = active_section == SettingsSectionKind::Metrics;
 
-        // Header row, "Settings" title (36px), then a flat list of 34px nav rows.
+        // Header row with the "Settings" title beside the traffic lights, then a flat list of
+        // 34px nav rows.
         let nav_list = v_flex()
             .w_full()
             .px_2()
@@ -1169,12 +1170,12 @@ impl Render for SettingsView {
             .flex_shrink_0()
             .border_r_1()
             .border_color(rush.hair)
-            .pt_2()
             .child(
-                h_flex()
-                    .h(px(36.0))
+                crate::shell::window_drag(h_flex().id("settings-subnav-header"))
+                    .h(crate::shell::PAGE_HEADER_HEIGHT)
                     .flex_shrink_0()
-                    .px_4()
+                    .pl(crate::shell::clear_lights(px(16.0), cx))
+                    .pr_4()
                     .items_center()
                     .text_size(TYPE_BODY)
                     .line_height(px(20.0))

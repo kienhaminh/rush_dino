@@ -22,7 +22,7 @@ use crate::models::space_build::{
     run_active, status_label, status_tone, timeline,
 };
 use crate::models::{AgentSummary, BotTask, InputRequest};
-use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
+use crate::shell::{PAGE_HEADER_HEIGHT, window_drag};
 use crate::theme::{
     RADIUS_LG, RADIUS_PILL, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, ghost_button,
     icon_button, secondary_button,
@@ -80,7 +80,7 @@ impl BuildSpaceView {
         };
         let panel_hidden = session.is_some() && (!self.panel_open || floating);
         window_drag(div().id("build-thread-header"))
-            .h(WINDOW_HEADER_HEIGHT)
+            .h(PAGE_HEADER_HEIGHT)
             .flex_shrink_0()
             .px(px(20.0))
             .flex()

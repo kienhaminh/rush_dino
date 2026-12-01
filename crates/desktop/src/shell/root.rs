@@ -10,8 +10,8 @@ use crate::dev_state::{self, SavedWindowBounds};
 
 use crate::fonts::UI_FONT_FAMILY;
 use crate::shell::{
-    TRAFFIC_LIGHTS_ORIGIN, TRAFFIC_LIGHTS_REACH, TrafficLightsGuide, WINDOW_HEADER_HEIGHT,
-    window_drag, window_drag_tracker,
+    PageLightsInset, TRAFFIC_LIGHTS_ORIGIN, TRAFFIC_LIGHTS_REACH, TrafficLightsGuide, lights_inset,
+    rail_top_padding, window_drag, window_drag_tracker,
 };
 use crate::shell::{rail, status};
 use crate::state::{AppState, NavSection, ServerStatus};
@@ -20,9 +20,10 @@ use crate::views::{
     BoardView, BrainView, ChannelsView, ChatView, ServerConnectView, SettingsView, SpacesView,
 };
 
-/// Root GPUI window shell: a full-width `chrome` window header row holding the traffic
-/// lights, and under it the 48px `chrome` rail and the flush `canvas` work area; page
-/// sidebars show the same `chrome` frame and run on from the rail without a divider.
+/// Root GPUI window shell: the 48px `chrome` rail and the flush `canvas` work area, both
+/// running to the window's top edge with the traffic lights floating over the top-left
+/// corner; page sidebars show the same `chrome` frame and run on from the rail without a
+/// divider.
 pub struct RootShell {
     app_state: Entity<AppState>,
     connect_view: Entity<ServerConnectView>,
@@ -135,6 +136,17 @@ impl Render for RootShell {
             status::render_status_banner(&self.app_state, cx)
         };
         let rail_el = (!is_unconfigured).then(|| rail::render_rail(&self.app_state, window, cx));
+        let fullscreen = window.is_fullscreen();
+        // Pages read this to clear the traffic lights from their top-left rows.
+        let page_left = if rail_el.is_some() {
+            rail::RAIL_WIDTH
+        } else {
+            px(0.0)
+        };
+        let inset = PageLightsInset(lights_inset(page_left, fullscreen));
+        if cx.try_global::<PageLightsInset>() != Some(&inset) {
+            cx.set_global(inset);
+        }
         let active_view = if show_connect {
             self.connect_view.clone().into_any_element()
         } else {
@@ -163,23 +175,26 @@ impl Render for RootShell {
             .text_color(rush.text)
             .font_family(UI_FONT_FAMILY)
             .text_size(TYPE_BODY)
-            // Window header row: the traffic lights sit in it and it drags the window. In full
-            // screen macOS hides the lights, so the row goes too.
-            .when(!window.is_fullscreen(), |this| {
-                this.child(
-                    window_drag(div().id("window-header"))
-                        .w_full()
-                        .h(WINDOW_HEADER_HEIGHT)
-                        .flex_shrink_0(),
-                )
-            })
             .child(
                 h_flex()
                     .w_full()
                     .flex_1()
                     .min_h_0()
                     .when_some(rail_el, |this, rail| {
-                        this.child(div().h_full().flex_shrink_0().child(rail))
+                        // The rail's empty top, beside and under the lights, drags the window.
+                        this.child(div().relative().h_full().flex_shrink_0().child(rail).when(
+                            !fullscreen,
+                            |this| {
+                                this.child(
+                                    window_drag(div().id("rail-drag"))
+                                        .absolute()
+                                        .top_0()
+                                        .left_0()
+                                        .w_full()
+                                        .h(rail_top_padding(false)),
+                                )
+                            },
+                        ))
                     })
                     .child(
                         // Flush work area. A page with a sidebar leaves it unpainted so the

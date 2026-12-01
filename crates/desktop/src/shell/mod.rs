@@ -9,13 +9,13 @@ use gpui::{
 
 pub use root::RootShell;
 
-/// Height of the full-width window header row, which holds the macOS traffic lights, and of
-/// the page header rows under it (page titles, sidebar actions, transcript pill, inspector
-/// close), which share one centre line.
-pub const WINDOW_HEADER_HEIGHT: gpui::Pixels = gpui::px(46.0);
+/// Height of the page header rows at the top of the window (page titles, sidebar actions,
+/// transcript pill, inspector close); the traffic lights are centred on them. The window has
+/// no header row of its own: pages run to its top edge.
+pub const PAGE_HEADER_HEIGHT: gpui::Pixels = gpui::px(46.0);
 
 /// Where the macOS traffic lights sit: the close light's top-left corner in the window,
-/// centred in the window header row; the close light's centre lies on the rail icons'
+/// centred on the page header rows; the close light's centre lies on the rail icons'
 /// centre line (48px rail: x = 24 - 7).
 pub const TRAFFIC_LIGHTS_ORIGIN: gpui::Point<gpui::Pixels> = gpui::Point {
     x: px(17.0),
@@ -25,6 +25,40 @@ pub const TRAFFIC_LIGHTS_ORIGIN: gpui::Point<gpui::Pixels> = gpui::Point {
 /// How far the three traffic lights reach into the window, measured on macOS 26 (the
 /// zoom light ends at about 77pt).
 pub const TRAFFIC_LIGHTS_REACH: gpui::Pixels = px(78.0);
+
+/// Where top-left content starts, from the window's left edge, so it clears the lights.
+pub const TRAFFIC_LIGHTS_CLEARANCE: gpui::Pixels = px(92.0);
+
+/// The extra left room an element whose left edge sits at `left` in the window needs so
+/// its top row clears the traffic lights; none in full screen, where the lights are gone.
+pub fn lights_inset(left: gpui::Pixels, fullscreen: bool) -> gpui::Pixels {
+    if fullscreen {
+        px(0.0)
+    } else {
+        (TRAFFIC_LIGHTS_CLEARANCE - left).max(px(0.0))
+    }
+}
+
+/// The rail's top padding: its first item starts below the lights.
+pub fn rail_top_padding(fullscreen: bool) -> gpui::Pixels {
+    if fullscreen { px(8.0) } else { px(52.0) }
+}
+
+/// The lights inset of the page area (right of the rail, or the whole window without it),
+/// set by the shell each frame.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PageLightsInset(pub gpui::Pixels);
+
+impl gpui::Global for PageLightsInset {}
+
+/// Left padding for a page's top-left row (a sidebar's first header row, a title row):
+/// `pad`, or more so the row clears the traffic lights.
+pub fn clear_lights(pad: gpui::Pixels, cx: &gpui::App) -> gpui::Pixels {
+    pad.max(
+        cx.try_global::<PageLightsInset>()
+            .map_or(px(0.0), |inset| inset.0),
+    )
+}
 
 /// Set by snapshot captures: the shell paints where the traffic lights sit, since snapshot
 /// windows have none, so a page header running under them shows in review.
@@ -290,16 +324,45 @@ mod tests {
         );
     }
 
-    // Failure case: the traffic lights reach out of the window header row onto the pages
-    // under it.
+    // Failure case: the traffic lights sit off the page header rows' centre line, so a title
+    // beside them does not line up with them.
     #[test]
-    fn the_traffic_lights_sit_inside_the_window_header_row() {
+    fn the_traffic_lights_are_centred_on_the_page_header_rows() {
         let light = px(14.0);
-        assert!(TRAFFIC_LIGHTS_ORIGIN.y + light <= WINDOW_HEADER_HEIGHT);
         assert_eq!(
             TRAFFIC_LIGHTS_ORIGIN.y * 2.0 + light,
-            WINDOW_HEADER_HEIGHT,
+            PAGE_HEADER_HEIGHT,
             "centred in the row"
         );
+    }
+
+    // Failure cases: content right of the rail or at the window edge starts under the
+    // lights; content that already clears them gets pushed further; full screen (no
+    // lights) keeps an inset.
+    #[test]
+    fn top_left_content_is_inset_just_enough_to_clear_the_traffic_lights() {
+        assert!(TRAFFIC_LIGHTS_CLEARANCE >= TRAFFIC_LIGHTS_REACH + px(8.0));
+        assert_eq!(
+            lights_inset(rail::RAIL_WIDTH, false),
+            px(44.0),
+            "beside the rail"
+        );
+        assert_eq!(lights_inset(px(0.0), false), px(92.0), "no rail");
+        assert_eq!(lights_inset(px(300.0), false), px(0.0), "already clear");
+        assert_eq!(lights_inset(rail::RAIL_WIDTH, true), px(0.0), "full screen");
+        assert_eq!(
+            rail::RAIL_WIDTH + lights_inset(rail::RAIL_WIDTH, false),
+            TRAFFIC_LIGHTS_CLEARANCE
+        );
+    }
+
+    // Failure case: the rail's first item sits under the lights, or keeps the lights' room
+    // in full screen where they are gone.
+    #[test]
+    fn the_rail_starts_below_the_traffic_lights() {
+        let lights_bottom = TRAFFIC_LIGHTS_ORIGIN.y + px(14.0);
+        assert!(rail_top_padding(false) >= lights_bottom + px(16.0));
+        assert_eq!(rail_top_padding(false), px(52.0));
+        assert!(rail_top_padding(true) < lights_bottom);
     }
 }

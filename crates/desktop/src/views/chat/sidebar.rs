@@ -12,7 +12,7 @@ use gpui_component::{
 };
 
 use crate::models::{AgentSummary, ConversationSummary};
-use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
+use crate::shell::{PAGE_HEADER_HEIGHT, clear_lights, window_drag};
 use crate::theme::{
     ActiveRushTheme as _, RADIUS_CONTROL_SM, RADIUS_LG, RADIUS_MD, RADIUS_SM, RADIUS_TRACK,
     RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, icon_button, primary_button,
@@ -89,12 +89,12 @@ pub fn render_sidebar(
         .border_r_1()
         .border_color(rush.hair)
         .child(
-            // Window header row (traffic lights on the left): Search & New Bot on the right.
+            // Header row beside the traffic lights: Search & New Bot on the right.
             window_drag(h_flex().id("home-sidebar-header"))
                 .w_full()
-                .h(WINDOW_HEADER_HEIGHT)
+                .h(PAGE_HEADER_HEIGHT)
                 .flex_shrink_0()
-                .pl_4()
+                .pl(clear_lights(px(16.0), cx))
                 .pr_2()
                 .items_center()
                 .justify_end()

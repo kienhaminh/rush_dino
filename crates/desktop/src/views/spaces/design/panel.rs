@@ -11,7 +11,7 @@ use gpui_kit_assets::IconName as KitIcon;
 
 use super::{DesignSpaceView, Menu};
 use crate::models::space_design::{Layer, LayerKind};
-use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
+use crate::shell::{PAGE_HEADER_HEIGHT, clear_lights, window_drag};
 use crate::theme::{RADIUS_CONTROL_SM, RADIUS_MD, RushTheme, TYPE_MICRO, TYPE_SECONDARY, ghost_button, icon_button, secondary_button};
 
 fn layer_icon(kind: LayerKind) -> KitIcon {
@@ -121,9 +121,9 @@ impl DesignSpaceView {
         });
 
         let header = window_drag(div().id("design-file-header"))
-            .h(WINDOW_HEADER_HEIGHT)
+            .h(PAGE_HEADER_HEIGHT)
             .flex_shrink_0()
-            .pl(px(14.0))
+            .pl(clear_lights(px(14.0), cx))
             .pr(px(10.0))
             .flex()
             .items_center()

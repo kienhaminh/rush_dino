@@ -26,7 +26,7 @@ const RAIL_ITEM_RADIUS: gpui::Pixels = RADIUS_MD;
 /// Renders the left `chrome` navigation rail:
 /// Home (`House`), Board (`Columns3`), Spaces (`Boxes`), divider + enabled Space shortcuts, and
 /// bottom-pinned per-provider quota rings + Settings (`SlidersHorizontal`) with status dot.
-pub fn render_rail(app_state: &Entity<AppState>, _window: &mut Window, cx: &App) -> AnyElement {
+pub fn render_rail(app_state: &Entity<AppState>, window: &mut Window, cx: &App) -> AnyElement {
     let rush = *cx.rush_theme();
     let state = app_state.read(cx);
     let active_section = state.active_section;
@@ -104,9 +104,8 @@ pub fn render_rail(app_state: &Entity<AppState>, _window: &mut Window, cx: &App)
         .flex_shrink_0()
         .items_center()
         .justify_between()
-        // The first button's centre lines up with the page header rows below the window
-        // header row.
-        .pt_2()
+        // The first item starts below the traffic lights.
+        .pt(crate::shell::rail_top_padding(window.is_fullscreen()))
         .pb(px(10.0))
         .child(
             v_flex()

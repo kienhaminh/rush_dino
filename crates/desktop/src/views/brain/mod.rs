@@ -7,6 +7,7 @@ mod memory;
 mod parts;
 mod skills;
 
+use crate::shell::{PAGE_HEADER_HEIGHT, clear_lights, window_drag};
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, FocusHandle, Focusable as _, FontWeight,
     InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render,
@@ -221,40 +222,52 @@ impl BrainView {
             .flex_shrink_0()
             .border_r_1()
             .border_color(rush.hair)
-            .pt_2()
-            // Knowledge has nothing to search yet: it keeps the field's room, so the tabs stay put.
-            .when(self.tab == BrainTab::Knowledge, |this| {
-                this.child(div().h(px(30.0)).mb_3().flex_shrink_0())
-            })
-            .when(self.tab != BrainTab::Knowledge, |this| {
-                this.child(
-                    div().px(px(10.0)).pb_3().child(
-                        // Mock `.br-search`: a filled `item` field, 30px, no ring.
-                        h_flex()
-                            .h(px(30.0))
-                            .px_1()
-                            .items_center()
-                            .rounded(RADIUS_SM)
-                            .bg(rush.item)
-                            .child(
-                                Input::new(&self.search)
-                                    .small()
-                                    .appearance(false)
-                                    .cleanable(true)
-                                    .prefix(
-                                        Icon::new(IconName::Search).small().text_color(rush.icon),
-                                    )
-                                    .suffix(
-                                        div()
-                                            .font_family(MONO_FONT_FAMILY)
-                                            .text_size(TYPE_MICRO)
-                                            .text_color(rush.text_subtle)
-                                            .child("/"),
+            // Header row beside the traffic lights: the search field. Knowledge has nothing to
+            // search yet: it keeps the row, so the tabs stay put.
+            .child(
+                window_drag(h_flex().id("brain-side-header"))
+                    .h(PAGE_HEADER_HEIGHT)
+                    .mb_1()
+                    .flex_shrink_0()
+                    .pl(clear_lights(px(10.0), cx))
+                    .pr(px(10.0))
+                    .items_center()
+                    .when(self.tab != BrainTab::Knowledge, |this| {
+                        this.child(
+                            div().flex_1().min_w_0().child(
+                                // Mock `.br-search`: a filled `item` field, 30px, no ring. A press in
+                                // it edits text rather than dragging the window.
+                                h_flex()
+                                    .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
+                                        window.prevent_default()
+                                    })
+                                    .h(px(30.0))
+                                    .px_1()
+                                    .items_center()
+                                    .rounded(RADIUS_SM)
+                                    .bg(rush.item)
+                                    .child(
+                                        Input::new(&self.search)
+                                            .small()
+                                            .appearance(false)
+                                            .cleanable(true)
+                                            .prefix(
+                                                Icon::new(IconName::Search)
+                                                    .small()
+                                                    .text_color(rush.icon),
+                                            )
+                                            .suffix(
+                                                div()
+                                                    .font_family(MONO_FONT_FAMILY)
+                                                    .text_size(TYPE_MICRO)
+                                                    .text_color(rush.text_subtle)
+                                                    .child("/"),
+                                            ),
                                     ),
                             ),
-                    ),
-                )
-            })
+                        )
+                    }),
+            )
             .child(v_flex().px(px(10.0)).gap_px().children(tabs))
             .when_some(scopes, |this, scopes| {
                 let rows = scopes.into_iter().enumerate().map(|(index, scope)| {

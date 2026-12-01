@@ -15,7 +15,7 @@ use crate::models::space_research::{
     ResearchPaper, backend_label, experiment_status_label, format_delta, format_metric,
     metric_label, metric_names, paper_link_ok, run_status_label,
 };
-use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
+use crate::shell::{PAGE_HEADER_HEIGHT, window_drag};
 use crate::theme::{
     RADIUS_LG, RADIUS_MD, RADIUS_PILL, RushTheme, TYPE_BODY, TYPE_HEADLINE, TYPE_MICRO,
     TYPE_SECONDARY, ghost_button, icon_button, secondary_button,
@@ -26,7 +26,7 @@ impl ResearchSpaceView {
         let state = self.app_state.read(cx);
         let page = state.space_pages.research.clone();
         let header = window_drag(div().id("research-inspector-header"))
-            .h(WINDOW_HEADER_HEIGHT)
+            .h(PAGE_HEADER_HEIGHT)
             .flex_shrink_0()
             .px_4()
             .flex()

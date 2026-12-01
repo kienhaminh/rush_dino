@@ -19,7 +19,7 @@ use crate::models::brain::{
     filter_changes, filter_entries, format_day, format_when, group_by_scope, memory_entries,
     pin_topic, plural, recent_change, scope_label, tier_label, verdict_label,
 };
-use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
+use crate::shell::{PAGE_HEADER_HEIGHT, window_drag};
 use crate::theme::{
     ActiveRushTheme as _, RADIUS_SM, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, ghost_button,
 };
@@ -193,7 +193,7 @@ fn render_header(
         });
 
     h_flex()
-        .h(WINDOW_HEADER_HEIGHT)
+        .h(PAGE_HEADER_HEIGHT)
         .flex_shrink_0()
         .pl(px(LIST_PAD_X - 8.0))
         .pr(px(LIST_PAD_X - 8.0))
