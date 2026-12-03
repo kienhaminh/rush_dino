@@ -109,7 +109,8 @@ pub fn render_inspector(
     } else {
         Some("Loading work…".to_owned())
     };
-    let (telegram_line, telegram_action) =
+    // The row says what it is and opens the dialog, so it carries no hover tooltip.
+    let telegram_line =
         telegram_summary(app_state.telegram_status.get(&active_bot_id), &bot_name);
 
     let setup_rows = setup_rows(
@@ -226,12 +227,6 @@ pub fn render_inspector(
                                 .cursor_pointer()
                                 .hover(|s| s.bg(rush.fill))
                                 .active(|s| s.bg(rush.selection))
-                                .tooltip(move |window, cx| {
-                                    gpui_component::tooltip::Tooltip::new(format!(
-                                        "{telegram_action} Telegram"
-                                    ))
-                                    .build(window, cx)
-                                })
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     crate::views::telegram::open_telegram_dialog(
                                         this.app_state().clone(),
