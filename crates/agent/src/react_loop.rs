@@ -71,6 +71,13 @@ fn tool_assessment_task(messages: &[Message]) -> String {
 
 #[derive(Debug, Clone)]
 pub enum StreamingEvent {
+    TextDelta {
+        text: String,
+    },
+    ThinkingDelta {
+        thinking: String,
+    },
+    DraftReset,
     ToolStart {
         tool_call_id: String,
         tool_name: String,
@@ -96,14 +103,15 @@ pub async fn run_react_loop(
     trace_id: Option<&str>,
     trace: Option<&std::sync::Arc<crate::tracing::TraceContext>>,
 ) -> Result<(ChatResponse, Vec<Message>, Vec<ToolTimingRecord>)> {
+    let tool_events = event_tx.as_ref();
     let turns = ModelTurns {
         provider: &provider,
         exec_ctx,
         trace_id,
         trace,
         total_usage: None,
+        event_tx: tool_events,
     };
-    let tool_events = event_tx.as_ref();
     let (response, messages, timing) = drive(
         &provider,
         registry,
@@ -224,6 +232,9 @@ async fn drive(
                 content.clear();
                 thinking = None;
                 last_sent_user_content = None;
+                if let Some(tx) = tool_events {
+                    let _ = tx.send(StreamingEvent::DraftReset).await;
+                }
                 if let Some(observer) = tool_observer.as_mut() {
                     observer.task = tool_assessment_task(&messages);
                 }
@@ -317,6 +328,9 @@ async fn drive(
         if response.tool_calls.is_empty() {
             if inject_steering(exec_ctx, &mut messages, &archived, true).await? {
                 last_sent_user_content = None;
+                if let Some(tx) = tool_events {
+                    let _ = tx.send(StreamingEvent::DraftReset).await;
+                }
                 continue;
             }
             let response = turns

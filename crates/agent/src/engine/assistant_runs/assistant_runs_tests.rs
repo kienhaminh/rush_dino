@@ -143,6 +143,60 @@ async fn runtime_events_persist_tool_outcomes_without_a_transport_sink() {
     }
 }
 
+#[tokio::test]
+async fn forward_runtime_events_publishes_ephemeral_deltas_and_resets_without_sqlite() {
+    use std::sync::Arc;
+    use tokio::sync::mpsc;
+
+    use crate::{
+        engine::live_stream::LiveStreamBus,
+        react_loop::StreamingEvent,
+        runtime::AgentRuntime,
+    };
+
+    let runtime = Arc::new(AgentRuntime::in_memory().await.0);
+    let bus = Arc::new(LiveStreamBus::new());
+    let (mut rx_bus, _) = bus.subscribe("conv-live");
+    let (tx, rx) = mpsc::channel(16);
+
+    tx.send(StreamingEvent::ThinkingDelta {
+        thinking: "thinking...".to_owned(),
+    })
+    .await
+    .unwrap();
+    tx.send(StreamingEvent::TextDelta {
+        text: "partial answer".to_owned(),
+    })
+    .await
+    .unwrap();
+    tx.send(StreamingEvent::DraftReset).await.unwrap();
+    tx.send(StreamingEvent::TextDelta {
+        text: "final answer".to_owned(),
+    })
+    .await
+    .unwrap();
+    drop(tx);
+
+    super::forward_runtime_events_with_live_stream(
+        runtime,
+        "run-1".to_owned(),
+        Some("conv-live".to_owned()),
+        Some(bus.clone()),
+        rx,
+    )
+    .await;
+
+    let d1 = rx_bus.try_recv().unwrap();
+    assert_eq!(d1.thinking_delta, "thinking...");
+    assert!(!d1.reset);
+    let d2 = rx_bus.try_recv().unwrap();
+    assert_eq!(d2.text_delta, "partial answer");
+    let d3 = rx_bus.try_recv().unwrap();
+    assert!(d3.reset);
+    let d4 = rx_bus.try_recv().unwrap();
+    assert_eq!(d4.text_delta, "final answer");
+}
+
 mod recovery {
     use tokio::sync::oneshot;
 

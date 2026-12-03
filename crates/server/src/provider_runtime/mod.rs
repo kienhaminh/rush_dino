@@ -164,6 +164,7 @@ pub async fn refresh_runtime_from_disk(
                 provider_kind_label(&resolved.provider_kind).to_owned(),
                 auth_method,
             )?;
+            engine_inner.set_live_stream_bus(runtime.live_stream_bus());
             engine_inner.hydrate_bots().await?;
             // Re-register MCP tools into the fresh engine's tool registry.
             if let Some(mgr) = mcp_manager {

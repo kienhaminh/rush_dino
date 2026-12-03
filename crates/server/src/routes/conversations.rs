@@ -129,10 +129,19 @@ pub async fn get_updates(
 }
 
 pub async fn get_events(Path(id): Path<String>, State(state): State<AppState>) -> Result<Response> {
-    let notifications = crate::conversation_updates::owned_notifications(state, id).await?;
-    let mut response = Sse::new(
-        notifications.map(|()| Ok::<_, Infallible>(Event::default().event("changed").data("{}"))),
-    )
+    let events = crate::conversation_updates::owned_events(state, id).await?;
+    let mut response = Sse::new(events.map(|frame| {
+        let event = match frame {
+            crate::conversation_updates::ConversationEventFrame::Changed => {
+                Event::default().event("changed").data("{}")
+            }
+            crate::conversation_updates::ConversationEventFrame::Delta(delta) => {
+                let payload = serde_json::to_string(&delta).unwrap_or_else(|_| "{}".to_owned());
+                Event::default().event("delta").data(payload)
+            }
+        };
+        Ok::<_, Infallible>(event)
+    }))
     .keep_alive(
         KeepAlive::new()
             .interval(Duration::from_secs(15))

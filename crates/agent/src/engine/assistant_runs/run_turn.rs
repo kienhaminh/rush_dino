@@ -9,7 +9,7 @@ use rushdino_common::{
 };
 use rushdino_providers::{types::ChatResponse, Provider};
 
-use super::{forward_runtime_events, AdmissionOrigin, PreparedTurn};
+use super::{forward_runtime_events_with_live_stream, AdmissionOrigin, PreparedTurn};
 use crate::{
     engine::{
         turn_pipeline::{run_and_complete_turn, TurnExecutionInput},
@@ -115,8 +115,17 @@ impl AgentEngine {
         let run_id = run_id.to_owned();
         let conversation_id = conversation_id.to_owned();
         let run_id_for_events = run_id.clone();
+        let conv_id_for_events = conversation_id.clone();
+        let live_stream = self.live_stream_bus();
         let forwarder = tokio::spawn(async move {
-            forward_runtime_events(runtime, run_id_for_events, internal_rx).await;
+            forward_runtime_events_with_live_stream(
+                runtime,
+                run_id_for_events,
+                Some(conv_id_for_events),
+                live_stream,
+                internal_rx,
+            )
+            .await;
         });
 
         let cancellation_token = self.runtime.cancellation_token(&run_id).await;

@@ -48,12 +48,22 @@ impl AgentEngine {
                             // A failed finalization (a reset may have deleted the
                             // run) still releases the lane below.
                             Err(err) => {
+                                if let Some(bus) = self.live_stream_bus() {
+                                    bus.reset(&conversation_id, &run_id);
+                                }
                                 tracing::error!(run_id = %run_id, error = %err, "failed to finalize completed run");
                                 if let Some(tx) = completion_tx {
                                     let _ = tx.send(Err(err.to_string()));
                                 }
                             }
                             Ok(snapshot) => {
+                                if let Some(bus) = self.live_stream_bus() {
+                                    if snapshot.state == crate::runtime::RunState::Completed {
+                                        bus.clear_completed(&conversation_id, &run_id);
+                                    } else {
+                                        bus.reset(&conversation_id, &run_id);
+                                    }
+                                }
                                 if let Some(tx) = completion_tx {
                                     let _ = tx.send(
                                         if snapshot.state == crate::runtime::RunState::Completed {
@@ -70,7 +80,11 @@ impl AgentEngine {
                             }
                         }
                     }
-                    Err(err) => match self.runtime.mark_failed(&run_id, &err.to_string()).await {
+                    Err(err) => {
+                        if let Some(bus) = self.live_stream_bus() {
+                            bus.reset(&conversation_id, &run_id);
+                        }
+                        match self.runtime.mark_failed(&run_id, &err.to_string()).await {
                         Err(persist_err) => {
                             tracing::error!(
                                 run_id = %run_id,
@@ -131,7 +145,8 @@ impl AgentEngine {
                                 let _ = tx.send(Err(message));
                             }
                         }
-                    },
+                        }
+                    }
                 }
 
                 finalize.finish();

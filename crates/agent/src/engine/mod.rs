@@ -24,6 +24,7 @@ pub mod background_processes;
 pub mod bootstrap;
 mod conversations;
 pub mod deps;
+pub mod live_stream;
 pub(crate) mod present_message;
 mod skills;
 pub(crate) mod turn_pipeline;
@@ -109,6 +110,7 @@ pub struct AgentEngine {
     pub(crate) process_launcher: Arc<background_processes::ProcessLauncher>,
     pub(crate) inbox_dispatcher: Arc<crate::inbox_dispatcher::InboxDispatcher>,
     inbox_task: std::sync::Mutex<Option<crate::inbox_dispatcher::InboxTask>>,
+    live_stream: std::sync::RwLock<Option<Arc<live_stream::LiveStreamBus>>>,
 }
 
 pub(crate) struct AssistantRunJob {
@@ -249,6 +251,7 @@ impl AgentEngine {
         Ok(Self {
             inbox_dispatcher,
             inbox_task: Default::default(),
+            live_stream: Default::default(),
             provider,
             pool: deps.pool.clone(),
             conversation: deps.conversation,
@@ -333,6 +336,20 @@ impl AgentEngine {
     /// Wakes the background inter-agent inbox dispatcher so pending bot messages start promptly.
     pub fn notify_inbox(&self) {
         self.inbox_dispatcher.notify();
+    }
+
+    pub fn set_live_stream_bus(&self, bus: Arc<live_stream::LiveStreamBus>) {
+        *self
+            .live_stream
+            .write()
+            .unwrap_or_else(|error| error.into_inner()) = Some(bus);
+    }
+
+    pub fn live_stream_bus(&self) -> Option<Arc<live_stream::LiveStreamBus>> {
+        self.live_stream
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone()
     }
 }
 

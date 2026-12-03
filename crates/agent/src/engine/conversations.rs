@@ -351,6 +351,9 @@ impl super::AgentEngine {
             .await;
         let cleared = self.runtime.delete_session_runs(id).await?;
         self.pending_assistant_runs.clear(&cleared).await;
+        if let Some(bus) = self.live_stream_bus() {
+            bus.reset_conversation(id);
+        }
         Ok(())
     }
 }

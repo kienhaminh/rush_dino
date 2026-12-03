@@ -11,6 +11,7 @@ use gpui::{
 };
 use gpui_component::{Icon, IconName, h_flex, scroll::ScrollableElement as _, text::TextViewStyle, v_flex};
 
+use crate::client::LiveStreamDraft;
 use crate::models::{AgentMood, AgentSummary, ChatMessage, ConversationRun, InputRequest, TeamMessage};
 use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
 use crate::theme::{
@@ -24,8 +25,8 @@ use crate::views::chat::helpers::{
 };
 use crate::views::chat::input_requests::render_pending_input_request;
 use crate::views::chat::turn_cards::{
-    render_active_run_bubble, render_agent_message_note, render_agent_turn,
-    render_direct_bot_reply, render_direct_operator_message, render_failed_run_notice,
+    render_agent_message_note, render_agent_turn, render_direct_bot_reply,
+    render_direct_operator_message, render_failed_run_notice, render_live_stream_bubble,
     render_working_bubble, trace_button, trace_button_id,
 };
 use crate::views::chat::view::ChatView;
@@ -57,6 +58,7 @@ pub(crate) struct TranscriptCacheKey {
     pub activity_version: u64,
     pub direct_messages_version: u64,
     pub conv_state_version: u64,
+    pub live_draft_version: u64,
     pub connection_generation: u64,
     pub has_older_messages: bool,
     pub messages_ptr: usize,
@@ -122,6 +124,9 @@ pub(crate) enum TranscriptRow {
     },
     ActiveRun {
         run: ConversationRun,
+        live_text: Option<SharedString>,
+        live_thinking: Option<SharedString>,
+        live_len: usize,
         trace_id: Option<String>,
         extra_top: Pixels,
     },
@@ -274,6 +279,7 @@ pub(crate) fn build_transcript_plan(
         team_activity,
         agents,
         active_run,
+        None,
         pending_requests,
         visible_turn_limit,
         bot_is_working,
@@ -290,6 +296,7 @@ pub(crate) fn build_transcript_plan_with_older(
     team_activity: &[TeamMessage],
     agents: &[AgentSummary],
     active_run: Option<&ConversationRun>,
+    live_draft: Option<&LiveStreamDraft>,
     pending_requests: &[InputRequest],
     visible_turn_limit: usize,
     bot_is_working: bool,
@@ -494,10 +501,46 @@ pub(crate) fn build_transcript_plan_with_older(
     if let Some(run) = active_run.filter(|_| {
         should_show_active_run_bubble(active_bot.is_main, active_run, has_pending_requests)
     }) {
+        let matching_draft = live_draft.filter(|d| {
+            d.run_id == run.id && (!d.text.is_empty() || !d.thinking.is_empty())
+        });
         keys.push(format!("active-run:{}", run.id));
         rows.push(TranscriptRow::ActiveRun {
             run: run.clone(),
+            live_text: matching_draft
+                .filter(|d| !d.text.is_empty())
+                .map(|d| SharedString::from(d.text.clone())),
+            live_thinking: matching_draft
+                .filter(|d| !d.thinking.is_empty())
+                .map(|d| SharedString::from(d.thinking.clone())),
+            live_len: matching_draft.map_or(0, |d| d.text.len() + d.thinking.len()),
             trace_id: run.trace_id.clone().filter(|_| developer_mode),
+            extra_top: SENDER_CHANGE_EXTRA,
+        });
+    } else if active_bot.is_main
+        && !has_pending_requests
+        && active_run.is_none()
+        && let Some(draft) = live_draft.filter(|d| !d.text.is_empty() || !d.thinking.is_empty())
+    {
+        keys.push(format!("active-run:{}", draft.run_id));
+        rows.push(TranscriptRow::ActiveRun {
+            run: ConversationRun {
+                id: draft.run_id.clone(),
+                state: "running".to_owned(),
+                error: None,
+                title: None,
+                active_tool: None,
+                provider: None,
+                model: None,
+                conversation_id: None,
+                abort_requested: None,
+                trace_id: None,
+            },
+            live_text: (!draft.text.is_empty()).then(|| SharedString::from(draft.text.clone())),
+            live_thinking: (!draft.thinking.is_empty())
+                .then(|| SharedString::from(draft.thinking.clone())),
+            live_len: draft.text.len() + draft.thinking.len(),
+            trace_id: None,
             extra_top: SENDER_CHANGE_EXTRA,
         });
     }
@@ -562,11 +605,17 @@ fn hash_row_tail(row: &TranscriptRow, hasher: &mut DefaultHasher) {
             content_len.hash(hasher);
             trace_id.is_some().hash(hasher);
         }
-        TranscriptRow::ActiveRun { run, trace_id, .. } => {
+        TranscriptRow::ActiveRun {
+            run,
+            live_len,
+            trace_id,
+            ..
+        } => {
             run.id.hash(hasher);
             run.state.hash(hasher);
             run.active_tool.hash(hasher);
             run.title.hash(hasher);
+            live_len.hash(hasher);
             trace_id.is_some().hash(hasher);
         }
         TranscriptRow::FailedRun { error, .. } => {
@@ -695,8 +744,20 @@ fn render_transcript_row(
             md_style,
         ),
         TranscriptRow::PeerWorking { .. } => render_working_bubble(rush),
-        TranscriptRow::ActiveRun { run, trace_id, .. } => {
-            let bubble = render_active_run_bubble(run, rush);
+        TranscriptRow::ActiveRun {
+            run,
+            live_text,
+            live_thinking,
+            trace_id,
+            ..
+        } => {
+            let bubble = render_live_stream_bubble(
+                run,
+                live_text.as_ref(),
+                live_thinking.as_ref(),
+                md_style,
+                rush,
+            );
             match trace_id {
                 Some(trace) => v_flex()
                     .w_full()
@@ -797,6 +858,11 @@ pub fn render_transcript_area(
             .unwrap_or_default();
         let is_live =
             active_bot.is_main && active_run.as_ref().is_some_and(ConversationRun::is_active);
+        let has_live_draft = active_bot.is_main
+            && app_state
+                .live_draft
+                .as_ref()
+                .is_some_and(|d| !d.text.is_empty() || !d.thinking.is_empty());
         let bot_is_working = !active_bot.is_main
             && (active_agent.as_ref().is_some_and(|a| {
                 matches!(
@@ -810,7 +876,10 @@ pub fn render_transcript_area(
                 m.to_agent == active_bot.id && matches!(m.state.as_str(), "pending" | "processing")
             }));
         let is_empty = if active_bot.is_main {
-            app_state.messages.is_empty() && pending_requests.is_empty() && !is_live
+            app_state.messages.is_empty()
+                && pending_requests.is_empty()
+                && !is_live
+                && !has_live_draft
         } else {
             app_state.direct_bot_messages.is_empty()
                 && pending_requests.is_empty()
@@ -826,6 +895,7 @@ pub fn render_transcript_area(
             activity_version: app_state.activity_version,
             direct_messages_version: app_state.direct_messages_version,
             conv_state_version: app_state.conv_state_version,
+            live_draft_version: app_state.live_draft_version,
             connection_generation: app_state.connection_generation,
             has_older_messages: app_state.has_older_messages,
             messages_ptr: Arc::as_ptr(&app_state.messages) as usize,
@@ -905,6 +975,7 @@ pub fn render_transcript_area(
                 &app_state.team_activity,
                 &agents,
                 active_run.as_ref(),
+                app_state.live_draft.as_ref(),
                 &pending_requests,
                 visible_turn_limit,
                 bot_is_working,

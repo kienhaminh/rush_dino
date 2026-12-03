@@ -9,9 +9,9 @@ pub mod pairing;
 pub mod profiles;
 pub mod signer;
 
-pub use api::{ApiClient, ApiError};
+pub use api::{ApiClient, ApiError, ConversationSseEvent, LiveStreamDeltaEvent};
 pub use backend::BackendProcess;
-pub use feed::{ConversationFeed, FeedSnapshot};
+pub use feed::{ConversationFeed, FeedSnapshot, LiveStreamDraft};
 pub use keychain::{SecretStore, default_secret_store};
 pub use pairing::{ActivePairing, PairingPollResult};
 pub use profiles::{SavedServers, ServerKind, ServerProfile};
