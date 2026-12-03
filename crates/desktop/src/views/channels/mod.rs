@@ -51,7 +51,7 @@ use crate::client::ApiError;
 use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
 use crate::state::{AppState, NavSection};
 use crate::theme::{
-    ActiveRushTheme as _, RADIUS_MD, RADIUS_PILL, RADIUS_SM, RushTheme, TYPE_BODY, TYPE_MICRO,
+    ActiveRushTheme as _, RADIUS_MD, RADIUS_PILL, RushTheme, TYPE_BODY, TYPE_MICRO,
     TYPE_SECONDARY, TYPE_TITLE, destructive_button, primary_button, secondary_button,
 };
 use crate::views::routines::model::format_stamp;
@@ -93,6 +93,7 @@ pub struct ChannelsView {
     list_focus: FocusHandle,
     list_scroll: ScrollHandle,
     detail_scroll: ScrollHandle,
+    last_connection_generation: u64,
     _tasks: Vec<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -110,8 +111,24 @@ impl ChannelsView {
                 cx.notify();
             }
         });
+        let initial_gen = app_state.read(cx).connection_generation;
         // Loads as soon as the page is shown and the server is ready.
-        let state_sub = cx.observe(&app_state, |this, _, cx| {
+        let state_sub = cx.observe(&app_state, |this, state, cx| {
+            let next_gen = state.read(cx).connection_generation;
+            if next_gen != this.last_connection_generation {
+                this.last_connection_generation = next_gen;
+                this.channels = None;
+                this.picked = None;
+                this.messages = None;
+                this.loading = false;
+                this.messages_loading = false;
+                this.notes_channel = None;
+                this.notes_draft.clear();
+                this.action_error = None;
+                this.participant_error = None;
+                this.list_generation = this.list_generation.wrapping_add(1);
+                this.messages_generation = this.messages_generation.wrapping_add(1);
+            }
             if this.channels.is_none() && this.visible(cx) {
                 this.reload(cx);
             }
@@ -135,6 +152,7 @@ impl ChannelsView {
             list_focus: cx.focus_handle().tab_stop(true),
             list_scroll: ScrollHandle::new(),
             detail_scroll: ScrollHandle::new(),
+            last_connection_generation: initial_gen,
             _tasks: Vec::new(),
             _subscriptions: vec![notes_sub, state_sub],
         };
@@ -345,7 +363,7 @@ impl ChannelsView {
             return;
         }
         let Some(api) = self.app_state.read(cx).api.clone() else {
-            self.action_error = Some("The local server is not connected.".to_owned());
+            self.action_error = Some("The server is not connected.".to_owned());
             cx.notify();
             return;
         };
@@ -383,7 +401,7 @@ impl ChannelsView {
             return;
         }
         let Some(api) = self.app_state.read(cx).api.clone() else {
-            self.participant_error = Some("The local server is not connected.".to_owned());
+            self.participant_error = Some("The server is not connected.".to_owned());
             cx.notify();
             return;
         };
@@ -927,9 +945,8 @@ impl ChannelsView {
                 .gap_1()
                 .px_3()
                 .py_2()
-                .rounded(RADIUS_SM)
-                .border_1()
-                .border_color(rush.hair)
+                .rounded(RADIUS_MD)
+                .bg(rush.item)
                 .child(
                     h_flex()
                         .w_full()
@@ -944,7 +961,9 @@ impl ChannelsView {
                                 .text_color(rush.text)
                                 .child(author),
                         )
-                        .child(pill(message.role_badge(), rush.text_muted, rush))
+                        .when(role_menu.is_none(), |this| {
+                            this.child(pill(message.role_badge(), rush.text_muted, rush))
+                        })
                         .when_some(message.state_badge(), |this, (label, tone)| {
                             this.child(pill(label, tone_color(tone, rush), rush))
                         })
@@ -980,7 +999,7 @@ impl ChannelsView {
                     .items_center()
                     .child(Spinner::new().small().color(rush.text_muted))
                     .child(line(
-                        if ready { "Loading channels…" } else { "Waiting for the local server…" },
+                        if ready { "Loading channels…" } else { "Waiting for the server…" },
                         TYPE_SECONDARY,
                         rush.text_muted,
                     ))

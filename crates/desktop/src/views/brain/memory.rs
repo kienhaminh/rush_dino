@@ -291,8 +291,8 @@ fn render_list(
             .child(
                 v_flex()
                     .w_full()
-                    .gap(px(18.0))
-                    .px(px(LIST_PAD_X - 10.0))
+                    .gap_4()
+                    .px(px(LIST_PAD_X - 8.0))
                     .pt_1()
                     .pb_5()
                     .children(groups),
@@ -346,8 +346,8 @@ fn memory_row(
         .id(SharedString::from(format!("brain-entry-{}", entry.id)))
         .w_full()
         .gap(px(2.0))
-        .px(px(9.0))
-        .py(px(8.0))
+        .px(px(7.0))
+        .py(px(7.0))
         .rounded(px(8.0))
         .cursor_pointer()
         .when(selected, |this| this.bg(rush.selection))
@@ -369,7 +369,7 @@ fn memory_row(
     .child(
         h_flex()
             .min_w_0()
-            .gap(px(6.0))
+            .gap_1p5()
             .overflow_hidden()
             .whitespace_nowrap()
             .text_size(TYPE_MICRO)
@@ -749,15 +749,7 @@ fn render_inspector(
                 rush,
             ),
         );
-        let mut who = vec![parts::kv_row(
-            "Scope",
-            if record.scope == "global" || record.scope.is_empty() {
-                "Whole team".to_owned()
-            } else {
-                scope_label(&record.scope)
-            },
-            rush,
-        )];
+        let mut who = vec![parts::kv_row("Scope", scope_label(&record.scope), rush)];
         if let Some(target) = record.target.as_ref().filter(|t| !t.is_empty()) {
             who.push(parts::kv_row("Target", actor_label(target), rush));
         }

@@ -103,11 +103,12 @@ pub fn open_routines_dialog(
     app_state: Entity<AppState>,
     agent_id: String,
     name: String,
+    open_create: bool,
     window: &mut Window,
     cx: &mut App,
 ) {
     let title: SharedString = format!("{name} routines").into();
-    let dialog = cx.new(|cx| RoutinesDialog::new(app_state, agent_id, window, cx));
+    let dialog = cx.new(|cx| RoutinesDialog::new(app_state, agent_id, open_create, window, cx));
     window.open_dialog(cx, move |d, _, _| {
         d.title(title.clone())
             .w(px(DIALOG_WIDTH))
@@ -123,6 +124,7 @@ impl RoutinesDialog {
     fn new(
         app_state: Entity<AppState>,
         agent_id: String,
+        open_create: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -190,6 +192,9 @@ impl RoutinesDialog {
                 .map(str::to_owned);
             return dialog;
         }
+        if open_create {
+            dialog.open_form(Form::New, window, cx);
+        }
         dialog.reload(cx);
         dialog._poll = Some(cx.spawn(async move |this, cx| {
             loop {
@@ -238,7 +243,7 @@ impl RoutinesDialog {
     fn reload(&mut self, cx: &mut Context<Self>) {
         let Some(api) = self.app_state.read(cx).api.clone() else {
             if self.routines.is_none() {
-                self.routines = Some(Err("The local server is not connected.".to_owned()));
+                self.routines = Some(Err("The server is not connected.".to_owned()));
             }
             return;
         };
@@ -559,7 +564,7 @@ impl RoutinesDialog {
             .p_3()
             .gap_3()
             .rounded(RADIUS_MD)
-            .bg(rush.fill)
+            .bg(rush.item)
             .child(
                 h_flex()
                     .w_full()
@@ -773,7 +778,7 @@ impl RoutinesDialog {
             .p_3()
             .gap_1()
             .rounded(RADIUS_MD)
-            .bg(rush.fill)
+            .bg(rush.item)
             .child(text(routine.name.clone(), TYPE_SECONDARY, rush.text))
             .child(text(meta.join(" · "), TYPE_MICRO, rush.text_muted))
             .child(text(routine.prompt.clone(), TYPE_MICRO, rush.text_subtle).line_clamp(2))

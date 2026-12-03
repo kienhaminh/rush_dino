@@ -1,8 +1,10 @@
 pub mod api;
 pub mod backend;
 pub mod brain;
+pub mod dictation;
 pub mod feed;
 pub mod keychain;
+pub mod openrouter_oauth;
 pub mod pairing;
 pub mod profiles;
 pub mod signer;

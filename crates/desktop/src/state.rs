@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::{Arc, Mutex};
 
@@ -19,15 +19,15 @@ use crate::models::{
     ConversationState, ConversationSummary, HealthResponse, ProviderProfileSummary, SpaceView, SubscriptionMetrics,
     SystemCapabilitiesResponse, TeamMessage, board_open_task,
 };
-use crate::theme::{ActiveRushTheme, AppearancePreference, apply_appearance};
+use crate::theme::{AppearancePreference, apply_appearance};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SettingsSectionKind {
     #[default]
+    #[serde(alias = "security")]
     General,
     Providers,
-    Security,
     Metrics,
 }
 
@@ -35,8 +35,8 @@ pub enum SettingsSectionKind {
 #[serde(rename_all = "snake_case")]
 pub enum NavSection {
     #[default]
+    #[serde(alias = "team")]
     Chat,
-    Team,
     Brain,
     Board,
     Channels,
@@ -45,20 +45,9 @@ pub enum NavSection {
 }
 
 impl NavSection {
-    pub const ALL: [Self; 7] = [
-        Self::Chat,
-        Self::Team,
-        Self::Brain,
-        Self::Board,
-        Self::Channels,
-        Self::Spaces,
-        Self::Settings,
-    ];
-
     pub fn label(self) -> &'static str {
         match self {
             Self::Chat => "Home",
-            Self::Team => "Team",
             Self::Brain => "Brain",
             Self::Board => "Board",
             Self::Channels => "Channels",
@@ -120,12 +109,10 @@ pub struct AppState {
     pub space_catalog: Vec<BundledSpaceSpec>,
     pub subscriptions: Vec<SubscriptionMetrics>,
     pub capabilities: Option<SystemCapabilitiesResponse>,
-    pub thinking_level: String,
 
     pub messages: Vec<ChatMessage>,
     pub team_activity: Vec<TeamMessage>,
     pub direct_bot_messages: Vec<TeamMessage>,
-    pub direct_bot_cursor: Option<String>,
     pub conversation_state: Option<ConversationState>,
     pub feed_connected: bool,
     pub feed_error: Option<String>,
@@ -147,6 +134,9 @@ pub struct AppState {
     /// Provider profiles and their model catalogs for the inspector's Setup selects.
     pub provider_profiles: Vec<ProviderProfileSummary>,
     pub provider_models: HashMap<String, Vec<AvailableModel>>,
+    pub failed_provider_models: HashSet<String>,
+    /// Incremented on every server connection change so views never rely on pointer addresses.
+    pub connection_generation: u64,
     /// Bot whose Setup change is in flight (its selects are locked meanwhile).
     pub setup_saving: Option<String>,
     inspector_refresh_started: bool,
@@ -237,11 +227,9 @@ impl AppState {
             space_catalog: Vec::new(),
             subscriptions: Vec::new(),
             capabilities: None,
-            thinking_level: "medium".to_owned(),
             messages: Vec::new(),
             team_activity: Vec::new(),
             direct_bot_messages: Vec::new(),
-            direct_bot_cursor: None,
             conversation_state: None,
             feed_connected: false,
             feed_error: None,
@@ -256,6 +244,8 @@ impl AppState {
             telegram_status: HashMap::new(),
             provider_profiles: Vec::new(),
             provider_models: HashMap::new(),
+            failed_provider_models: HashSet::new(),
+            connection_generation: 0,
             setup_saving: None,
             inspector_refresh_started: false,
             board_refresh_started: false,
@@ -381,10 +371,10 @@ impl AppState {
                     } => BackendProcess::connect_remote(&base_url, &secret_hex).await?,
                     BootTarget::Local => BackendProcess::start().await?,
                 };
-                let api = Arc::new(ApiClient::new(
-                    process.base_url.clone(),
-                    &process.secret_hex,
-                ));
+                let api = Arc::new(
+                    ApiClient::new(process.base_url.clone(), &process.secret_hex)
+                        .map_err(|err| anyhow::anyhow!(err.message))?,
+                );
                 if let Ok(mut guard) = backend_slot.lock() {
                     if let Some(mut old) = guard.take() {
                         old.stop();
@@ -395,6 +385,7 @@ impl AppState {
             },
             |state, result, cx| match result {
                 Ok((api, health)) => {
+                    state.connection_generation = state.connection_generation.wrapping_add(1);
                     state.api = Some(api);
                     state.health = Some(health.clone());
                     state.server_status = ServerStatus::Ready(health);
@@ -503,6 +494,7 @@ impl AppState {
         {
             child.stop();
         }
+        self.connection_generation = self.connection_generation.wrapping_add(1);
         self.api = None;
         self.health = None;
         self.conversations.clear();
@@ -516,7 +508,6 @@ impl AppState {
         self.messages.clear();
         self.team_activity.clear();
         self.direct_bot_messages.clear();
-        self.direct_bot_cursor = None;
         self.conversation_state = None;
         self.feed_connected = false;
         self.feed_error = None;
@@ -531,6 +522,7 @@ impl AppState {
         self.telegram_status.clear();
         self.provider_profiles.clear();
         self.provider_models.clear();
+        self.failed_provider_models.clear();
         self.setup_saving = None;
     }
 
@@ -597,15 +589,6 @@ impl AppState {
         }
     }
 
-    pub fn toggle_theme(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
-        let next = if cx.rush_theme().is_dark {
-            AppearancePreference::Light
-        } else {
-            AppearancePreference::Dark
-        };
-        self.set_appearance(next, window, cx);
-    }
-
     pub fn select_conversation(&mut self, id: impl Into<String>, cx: &mut Context<Self>) {
         let next = id.into();
         if self.active_conversation_id == next {
@@ -626,7 +609,6 @@ impl AppState {
             self.persist_dev_state();
             if let Some(bot_id) = id.filter(|id| id != "main") {
                 self.direct_bot_messages.clear();
-                self.direct_bot_cursor = None;
                 self.refresh_direct_bot_messages(bot_id, cx);
             } else {
                 self.refresh_team_activity(cx);
@@ -657,8 +639,8 @@ impl AppState {
         self.refresh_setup_catalog(cx);
     }
 
-    /// Loads provider profiles and each one's model catalog; a catalog that fails to load
-    /// is left out (its models just aren't offered).
+    /// Loads provider profiles and each one's model catalog; failed catalog fetches are
+    /// recorded so the picker shows an error state rather than spinning on "Loading models…".
     pub fn refresh_setup_catalog(&mut self, cx: &mut Context<Self>) {
         let Some(api) = self.api.clone() else {
             return;
@@ -668,17 +650,24 @@ impl AppState {
             async move {
                 let profiles = api.list_profiles().await?;
                 let mut models = HashMap::new();
+                let mut failed = HashSet::new();
                 for profile in &profiles {
-                    if let Ok(list) = api.list_provider_models(&profile.id).await {
-                        models.insert(profile.id.clone(), list);
+                    match api.list_provider_models(&profile.id).await {
+                        Ok(list) => {
+                            models.insert(profile.id.clone(), list);
+                        }
+                        Err(_) => {
+                            failed.insert(profile.id.clone());
+                        }
                     }
                 }
-                Ok::<_, crate::client::ApiError>((profiles, models))
+                Ok::<_, crate::client::ApiError>((profiles, models, failed))
             },
             |state, result, _| {
-                if let Ok((profiles, models)) = result {
+                if let Ok((profiles, models, failed)) = result {
                     state.provider_profiles = profiles;
                     state.provider_models = models;
+                    state.failed_provider_models = failed;
                 }
             },
         );
@@ -768,7 +757,7 @@ impl AppState {
             loop {
                 cx.background_executor().timer(INSPECTOR_REFRESH).await;
                 let alive = this.update(cx, |state, cx| {
-                    if state.server_status.is_ready() {
+                    if state.server_status.is_ready() && state.active_section == NavSection::Chat {
                         state.refresh_work(cx);
                         state.refresh_telegram(cx);
                     }
@@ -832,7 +821,6 @@ impl AppState {
                 if let Ok(mut page) = result {
                     page.items.sort_by(|a, b| a.created_at.cmp(&b.created_at));
                     state.direct_bot_messages = page.items;
-                    state.direct_bot_cursor = page.next_cursor;
                 }
             },
         );
@@ -1000,41 +988,10 @@ impl AppState {
         );
     }
 
-    pub fn abort_active_run(&mut self, cx: &mut Context<Self>) {
-        let Some(api) = self.api.clone() else {
-            return;
-        };
-        let Some(run_id) = self
-            .conversation_state
-            .as_ref()
-            .and_then(|s| s.active_run.as_ref())
-            .map(|r| r.id.clone())
-        else {
-            return;
-        };
-        let feed = self.feed.clone();
-        self.spawn_tokio(
-            cx,
-            async move {
-                let run = api.abort_run(&run_id).await?;
-                if let Some(feed) = feed {
-                    feed.refresh().await;
-                }
-                Ok::<_, crate::client::ApiError>(run)
-            },
-            |state, result, _| {
-                if let Err(err) = result {
-                    state.last_error = Some(err.message);
-                }
-            },
-        );
-    }
-
     pub fn resolve_input_request(
         &mut self,
         request_id: String,
         values: Option<Value>,
-        displayed_command: Option<String>,
         cx: &mut Context<Self>,
     ) {
         let Some(api) = self.api.clone() else {
@@ -1044,9 +1001,7 @@ impl AppState {
         self.spawn_tokio(
             cx,
             async move {
-                let res = api
-                    .answer_chat_input(&request_id, values, displayed_command.as_deref())
-                    .await?;
+                let res = api.answer_chat_input(&request_id, values).await?;
                 if let Some(feed) = feed {
                     feed.refresh().await;
                 }
@@ -1056,45 +1011,6 @@ impl AppState {
                 if let Err(err) = result {
                     state.last_error = Some(err.message);
                 }
-            },
-        );
-    }
-
-    pub fn toggle_space(
-        &mut self,
-        space_id: String,
-        enabled: Option<bool>,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(api) = self.api.clone() else {
-            return;
-        };
-        self.spawn_tokio(
-            cx,
-            async move { api.toggle_space(&space_id, enabled).await },
-            |state, result, cx| match result {
-                Ok(_) => {
-                    state.refresh_spaces(cx);
-                    state.refresh_agents(cx);
-                }
-                Err(err) => state.last_error = Some(err.message),
-            },
-        );
-    }
-
-    pub fn install_space(&mut self, source: String, cx: &mut Context<Self>) {
-        let Some(api) = self.api.clone() else {
-            return;
-        };
-        self.spawn_tokio(
-            cx,
-            async move { api.install_space(&source).await },
-            |state, result, cx| match result {
-                Ok(_) => {
-                    state.refresh_spaces(cx);
-                    state.refresh_agents(cx);
-                }
-                Err(err) => state.last_error = Some(err.message),
             },
         );
     }

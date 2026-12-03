@@ -261,7 +261,7 @@ impl ResearchSpaceView {
             .p(px(10.0))
             .mb_1()
             .rounded(RADIUS_LG)
-            .bg(rush.sunken)
+            .bg(rush.item)
             .child(label("Folder", rush))
             .child(Input::new(&form.path).small())
             .child(label("Name (optional)", rush))

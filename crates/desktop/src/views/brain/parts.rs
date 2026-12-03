@@ -10,7 +10,7 @@ use gpui_component::{
 };
 
 use crate::fonts::MONO_FONT_FAMILY;
-use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
+use crate::shell::WINDOW_HEADER_HEIGHT;
 use crate::theme::{
     RADIUS_MD, RushTheme, TYPE_BODY, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, icon_button,
     secondary_button,
@@ -78,7 +78,7 @@ pub(super) fn mono(text: impl Into<SharedString>) -> gpui::Div {
 pub(super) fn stats(tiles: [(&'static str, String); 3], rush: RushTheme) -> AnyElement {
     h_flex()
         .w_full()
-        .gap(px(6.0))
+        .gap_2()
         .children(tiles.into_iter().map(|(label, value)| {
             v_flex()
                 .flex_1()
@@ -202,20 +202,16 @@ pub(super) fn inline_note(text: impl Into<SharedString>, rush: RushTheme) -> Any
 
 /// Knowledge has no server routes yet; the tab says so and offers nothing to click.
 pub(super) fn knowledge_empty(rush: RushTheme) -> AnyElement {
-    v_flex()
+    div()
         .size_full()
-        .child(
-            window_drag(div().id("brain-knowledge-header"))
-                .h(WINDOW_HEADER_HEIGHT)
-                .flex_shrink_0(),
-        )
-        .child(div().flex_1().min_h_0().child(notice(
+        .pt_4()
+        .child(notice(
             "Knowledge is not built yet",
             "Files and folders you add here will be indexed for the bots to look up. \
              The server cannot store them yet.",
             None,
             rush,
-        )))
+        ))
         .into_any_element()
 }
 

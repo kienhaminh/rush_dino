@@ -59,16 +59,6 @@ impl BackendProcess {
         ))
     }
 
-    /// Connects to `RUSHDINO_URL` + `RUSH_DINO_API_SECRET` if configured, otherwise spawns
-    /// `rushdino start --foreground` on a free `127.0.0.1:0` port and polls `/healthz`.
-    pub async fn connect_or_start() -> Result<(Self, HealthResponse)> {
-        if let Some((base_url, secret_hex)) = Self::env_override() {
-            return Self::connect_remote(&base_url, &secret_hex).await;
-        }
-
-        Self::start().await
-    }
-
     /// Spawns a managed `rushdino start --foreground` child process on a free API port.
     pub async fn start() -> Result<(Self, HealthResponse)> {
         let bin = Self::resolve_server_binary()?;
@@ -157,10 +147,6 @@ impl BackendProcess {
         let _ = child.wait();
     }
 
-    pub fn is_managed(&self) -> bool {
-        self.child.is_some()
-    }
-
     async fn wait_until_remote_healthy(base_url: &str) -> Result<HealthResponse> {
         let client = reqwest::Client::builder()
             .timeout(REMOTE_HEALTH_TIMEOUT)
@@ -206,7 +192,7 @@ impl BackendProcess {
             .timeout(Duration::from_secs(5))
             .build()
             .context("failed to build remote auth HTTP client")?;
-        let key = Signer::decode_hex(secret_hex);
+        let key = Signer::decode_hex(secret_hex).map_err(|err| anyhow::anyhow!(err))?;
         let auth = Signer::authorization(&key, "GET", "/api/config", b"");
         let resp = client
             .get(format!("{base_url}/api/config"))

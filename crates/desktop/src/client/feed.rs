@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
 
 use tokio::sync::{Mutex, mpsc};
@@ -15,7 +15,6 @@ pub struct FeedSnapshot {
     pub conversation_id: String,
     pub messages: Vec<ChatMessage>,
     pub state: Option<ConversationState>,
-    pub cursor: Option<String>,
     pub connected: bool,
     pub error: Option<String>,
     pub failed_runs: Vec<ConversationRun>,
@@ -43,7 +42,6 @@ impl FeedInner {
             conversation_id: self.conversation_id.clone(),
             messages: self.messages.clone(),
             state: self.state.clone(),
-            cursor: self.cursor.clone(),
             connected: self.connected,
             error: self.error.clone(),
             failed_runs,
@@ -72,7 +70,7 @@ impl FeedInner {
 pub struct ConversationFeed {
     inner: Arc<Mutex<FeedInner>>,
     read_lock: Arc<Mutex<()>>,
-    tasks: Mutex<Vec<JoinHandle<()>>>,
+    tasks: StdMutex<Vec<JoinHandle<()>>>,
 }
 
 impl ConversationFeed {
@@ -100,7 +98,7 @@ impl ConversationFeed {
                 updates_tx,
             })),
             read_lock: Arc::new(Mutex::new(())),
-            tasks: Mutex::new(Vec::new()),
+            tasks: StdMutex::new(Vec::with_capacity(3)),
         });
 
         let (conn_tx, mut conn_rx) = mpsc::unbounded_channel::<bool>();
@@ -174,13 +172,15 @@ impl ConversationFeed {
             }
         });
 
-        let feed_init = Arc::clone(&feed);
-        runtime.spawn(async move {
-            let mut tasks = feed_init.tasks.lock().await;
+        if let Ok(mut tasks) = feed.tasks.lock() {
             tasks.push(sse_task);
             tasks.push(dispatch_task);
             tasks.push(poll_task);
-        });
+        } else {
+            sse_task.abort();
+            dispatch_task.abort();
+            poll_task.abort();
+        }
 
         (feed, updates_rx)
     }
@@ -202,9 +202,10 @@ impl ConversationFeed {
             g.stopped = true;
             g.connected = false;
         }
-        let mut tasks = self.tasks.lock().await;
-        for handle in tasks.drain(..) {
-            handle.abort();
+        if let Ok(mut tasks) = self.tasks.lock() {
+            for handle in tasks.drain(..) {
+                handle.abort();
+            }
         }
     }
 
@@ -411,5 +412,34 @@ impl ConversationFeed {
         }
         g.emit(failed_runs);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stop_immediately_after_start_aborts_all_background_tasks() {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("tokio runtime");
+        let api = Arc::new(
+            ApiClient::new(
+                "http://127.0.0.1:9",
+                "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+            )
+            .expect("valid test api client"),
+        );
+
+        let (feed, _rx) = ConversationFeed::start(&rt, api, "desktop");
+        {
+            let tasks = feed.tasks.lock().expect("tasks mutex");
+            assert_eq!(tasks.len(), 3, "start() must register all tasks synchronously");
+        }
+
+        rt.block_on(feed.stop());
+        assert_eq!(feed.tasks.lock().expect("tasks mutex").len(), 0);
     }
 }

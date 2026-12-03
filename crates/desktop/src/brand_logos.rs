@@ -50,7 +50,7 @@ impl BrandLogoKind {
             "antigravity" | "agy" => Some(Self::Antigravity),
             "opencode" => Some(Self::OpenCode),
             "openrouter" | "openrouter_api_key" => Some(Self::OpenRouter),
-            "vercel" => Some(Self::Vercel),
+            "vercel" | "vercel_api_key" => Some(Self::Vercel),
             "typesafe" | "typesafe_api_key" => Some(Self::TypeSafe),
             _ => None,
         }

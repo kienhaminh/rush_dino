@@ -198,50 +198,42 @@ pub(crate) fn render_subscriptions_card(
     if subscriptions.is_empty() {
         return settings_group(
             Some("Subscriptions"),
-            None,
+            Some(refresh_btn.into_any_element()),
             Some("Connect a ChatGPT, Codex or Claude subscription profile to see session and weekly quotas."),
-            [settings_row_empty_subscriptions(refresh_btn.into_any_element(), rush)],
+            [settings_row(
+                "No subscription usage yet.",
+                None,
+                None,
+                std::iter::empty::<AnyElement>(),
+                rush,
+            )
+            .into_any_element()],
             rush,
         );
     }
 
-    let mut rows: Vec<AnyElement> = vec![
-        settings_row(
-            format!(
-                "{} connected",
-                count_noun(subscriptions.len(), "plan", "plans")
-            ),
-            None,
-            None,
-            [refresh_btn.into_any_element()],
-            rush,
-        )
-        .into_any_element(),
-    ];
-
-    for (idx, sub) in subscriptions.iter().enumerate() {
-        rows.push(render_subscription_block(idx, sub, rush, cx));
-    }
-
-    settings_group(Some("Subscriptions"), None, None, rows, rush)
-}
-
-fn settings_row_empty_subscriptions(action: AnyElement, rush: &RushTheme) -> AnyElement {
-    h_flex()
-        .w_full()
-        .min_h(px(52.0))
-        .py_2p5()
+    let trailing = h_flex()
         .items_center()
-        .justify_between()
-        .gap_4()
+        .gap_2()
         .child(
             div()
-                .text_size(TYPE_SECONDARY)
+                .text_size(TYPE_MICRO)
                 .text_color(rush.text_subtle)
-                .child("No subscription usage yet."),
+                .child(format!(
+                    "{} connected",
+                    count_noun(subscriptions.len(), "plan", "plans")
+                )),
         )
-        .child(action)
-        .into_any_element()
+        .child(refresh_btn)
+        .into_any_element();
+
+    let rows: Vec<AnyElement> = subscriptions
+        .iter()
+        .enumerate()
+        .map(|(idx, sub)| render_subscription_block(idx, sub, rush, cx))
+        .collect();
+
+    settings_group(Some("Subscriptions"), Some(trailing), None, rows, rush)
 }
 
 fn render_subscription_block(
@@ -264,12 +256,7 @@ fn render_subscription_block(
     } else if sub.status == "stale" {
         Some(neutral_chip("Out of date", false, rush))
     } else {
-        Some(pill_badge(
-            "Unavailable",
-            rush.danger,
-            rush.danger_surface,
-            Some(rush.danger),
-        ))
+        Some(pill_badge("Unavailable", rush.danger, Some(rush.danger)))
     };
 
     let mut card = v_flex()

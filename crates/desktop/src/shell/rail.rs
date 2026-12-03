@@ -120,7 +120,7 @@ pub fn render_rail(app_state: &Entity<AppState>, _window: &mut Window, cx: &App)
                     KitIcon::House,
                     crate::assets::HOUSE_FILL,
                     "Home".into(),
-                    matches!(active_section, NavSection::Chat | NavSection::Team),
+                    active_section == NavSection::Chat,
                     chat_dot,
                     cx,
                 ))

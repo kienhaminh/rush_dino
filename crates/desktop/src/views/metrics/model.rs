@@ -9,9 +9,8 @@ pub const UNAVAILABLE: &str = "—";
 pub const PRICE_UNAVAILABLE: &str = "Price unavailable";
 pub const NO_SERIES: &str = "Summary available; no time series to show.";
 pub const NO_MEASUREMENTS: &str = "No token or latency measurements in this range.";
-pub const SUBTITLE: &str = "Usage, costs, and performance for the selected time range.";
 pub const LOAD_ERROR_TITLE: &str = "Unable to load metrics";
-pub const SERVER_NOT_READY: &str = "The local server is not ready yet. Try again in a moment.";
+pub const SERVER_NOT_READY: &str = "The server is not ready yet. Try again in a moment.";
 const TOP_MODELS: usize = 8;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

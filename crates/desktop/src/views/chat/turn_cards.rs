@@ -341,7 +341,7 @@ pub fn render_working_bubble(rush: RushTheme) -> AnyElement {
 
 pub fn render_active_run_bubble(run: &ConversationRun, rush: RushTheme) -> AnyElement {
     match run.state.as_str() {
-        "awaiting_approval" => render_waiting_bubble("Waiting for your approval", rush),
+        "awaiting_approval" => render_waiting_bubble("Waiting for input", rush),
         "awaiting_input" => render_waiting_bubble("Waiting for your response", rush),
         _ => render_typing_dots_bubble(rush),
     }

@@ -17,8 +17,8 @@ use crate::models::space_research::{
 };
 use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
 use crate::theme::{
-    RADIUS_LG, RADIUS_MD, RADIUS_PILL, RushTheme, TYPE_BODY, TYPE_HEADLINE, TYPE_MICRO,
-    TYPE_SECONDARY, ghost_button, icon_button, secondary_button,
+    RADIUS_LG, RADIUS_PILL, RushTheme, TYPE_BODY, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY,
+    ghost_button, icon_button, secondary_button,
 };
 
 impl ResearchSpaceView {
@@ -81,13 +81,12 @@ impl ResearchSpaceView {
                 let names = metric_names(&e.metrics, &primary);
                 let series = runs.first().map(|r| r.series.clone()).unwrap_or_default();
                 let from = parent.as_ref().and_then(|p| p.branch_name.clone()).unwrap_or_else(|| e.base_branch.clone());
-                let status_bg = match e.status.as_str() {
+                let status_dot = match e.status.as_str() {
                     "running" => rush.accent,
                     "done" => rush.success,
                     "failed" => rush.danger,
-                    _ => rush.fill,
+                    _ => rush.text_subtle,
                 };
-                let status_fg = if matches!(e.status.as_str(), "running" | "done" | "failed") { rush.on_accent } else { rush.text_muted };
 
                 v_flex()
                     .gap_5()
@@ -99,17 +98,15 @@ impl ResearchSpaceView {
                             .child(
                                 h_flex()
                                     .flex_wrap()
-                                    .gap_1p5()
+                                    .gap_2()
                                     .text_size(TYPE_MICRO)
                                     .text_color(rush.text_subtle)
                                     .child(
                                         h_flex()
-                                            .gap_1()
-                                            .h(px(20.0))
-                                            .px_1p5()
-                                            .rounded(RADIUS_MD)
-                                            .bg(status_bg)
-                                            .text_color(status_fg)
+                                            .gap_1p5()
+                                            .items_center()
+                                            .text_color(rush.text_muted)
+                                            .child(div().size(px(6.0)).flex_shrink_0().rounded(RADIUS_PILL).bg(status_dot))
                                             .when(e.status == "frozen", |this| this.child(Icon::new(KitIcon::Lock).size(px(11.0))))
                                             .child(experiment_status_label(&e.status)),
                                     )
@@ -136,9 +133,9 @@ impl ResearchSpaceView {
                             .px_3()
                             .py(px(10.0))
                             .rounded(RADIUS_LG)
-                            .bg(rush.sunken)
+                            .bg(rush.item)
                             .text_size(TYPE_SECONDARY)
-                            .child(div().text_size(TYPE_MICRO).font_weight(FontWeight::MEDIUM).text_color(rush.text_subtle).child("HYPOTHESIS"))
+                            .child(div().text_size(TYPE_MICRO).font_weight(FontWeight::MEDIUM).text_color(rush.text_subtle).child("Hypothesis"))
                             .child(if e.hypothesis.trim().is_empty() {
                                 div().text_color(rush.text_muted).child("No hypothesis yet. Ask Dino to write one.")
                             } else {
@@ -147,13 +144,12 @@ impl ResearchSpaceView {
                             .when(!e.command.trim().is_empty(), |this| {
                                 this.child(
                                     div()
-                                        .px_2()
-                                        .py_1()
-                                        .rounded(RADIUS_MD)
-                                        .bg(rush.canvas)
+                                        .pt_1()
+                                        .border_t_1()
+                                        .border_color(rush.hair)
                                         .font_family(crate::fonts::MONO_FONT_FAMILY)
                                         .text_size(TYPE_MICRO)
-                                        .text_color(rush.text)
+                                        .text_color(rush.text_muted)
                                         .child(e.command.clone()),
                                 )
                             }),
@@ -168,7 +164,7 @@ impl ResearchSpaceView {
                                 .px(px(10.0))
                                 .py_2()
                                 .rounded(RADIUS_LG)
-                                .bg(rush.sunken)
+                                .bg(rush.item)
                                 .child(div().truncate().text_size(TYPE_MICRO).text_color(rush.text_subtle).child(metric_label(name)))
                                 .child(
                                     div()
@@ -231,7 +227,6 @@ impl ResearchSpaceView {
             _ => v_flex()
                 .gap_1()
                 .p_4()
-                .child(div().text_size(TYPE_HEADLINE).font_weight(FontWeight::MEDIUM).text_color(rush.text).child("Experiment"))
                 .child(
                     div()
                         .text_size(TYPE_SECONDARY)
@@ -265,7 +260,7 @@ fn section(label: String, aside: Option<String>, content: AnyElement, rush: Rush
                 .child(div().flex_1().font_weight(FontWeight::MEDIUM).text_color(rush.text).child(label))
                 .children(aside.map(|a| div().text_size(TYPE_MICRO).text_color(rush.text_subtle).child(a))),
         )
-        .child(v_flex().rounded(RADIUS_LG).bg(rush.sunken).py_1().child(content))
+        .child(v_flex().rounded(RADIUS_LG).bg(rush.item).py_1().child(content))
         .into_any_element()
 }
 
@@ -294,7 +289,7 @@ fn run_row(cells: [String; 4], tone: Option<gpui::Hsla>, rush: RushTheme, header
         .into_any_element()
 }
 
-/// One paper: a `PDF` tag, its title (a link only for `http(s)` URLs), source and quote.
+/// One paper: its title (a link only for `http(s)` URLs), source and quote.
 pub(crate) fn paper_row(paper: &ResearchPaper, scope: &str, rush: RushTheme) -> AnyElement {
     let link = paper.url.clone().filter(|u| paper_link_ok(u));
     let title = div().font_weight(FontWeight::MEDIUM).text_color(rush.text).child(paper.title.clone());
@@ -310,35 +305,19 @@ pub(crate) fn paper_row(paper: &ResearchPaper, scope: &str, rush: RushTheme) -> 
             .into_any_element(),
         None => title.into_any_element(),
     };
-    h_flex()
-        .items_start()
-        .gap_2p5()
+    v_flex()
+        .min_w_0()
+        .gap_0p5()
         .px_3()
         .py_2()
         .text_size(TYPE_SECONDARY)
-        .child(
-            div()
-                .mt(px(2.0))
-                .px_1()
-                .rounded(px(4.0))
-                .bg(rush.canvas)
-                .font_family(crate::fonts::MONO_FONT_FAMILY)
-                .text_size(TYPE_MICRO)
-                .text_color(rush.text_subtle)
-                .child("PDF"),
-        )
-        .child(
-            v_flex()
-                .min_w_0()
-                .gap_0p5()
-                .child(title)
-                .when(!paper.source.is_empty(), |this| {
-                    this.child(div().text_size(TYPE_MICRO).text_color(rush.text_subtle).child(paper.source.clone()))
-                })
-                .when(!paper.quote.is_empty(), |this| {
-                    this.child(div().text_size(TYPE_MICRO).text_color(rush.text_muted).child(format!("“{}”", paper.quote)))
-                }),
-        )
+        .child(title)
+        .when(!paper.source.is_empty(), |this| {
+            this.child(div().text_size(TYPE_MICRO).text_color(rush.text_subtle).child(paper.source.clone()))
+        })
+        .when(!paper.quote.is_empty(), |this| {
+            this.child(div().text_size(TYPE_MICRO).text_color(rush.text_muted).child(format!("“{}”", paper.quote)))
+        })
         .into_any_element()
 }
 

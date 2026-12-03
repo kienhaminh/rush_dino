@@ -2,7 +2,6 @@ mod components;
 mod connectors;
 mod general;
 mod providers;
-mod security;
 #[cfg(feature = "visual-snapshot")]
 pub mod snapshot;
 mod usage;
@@ -10,12 +9,9 @@ mod usage;
 #[cfg(test)]
 mod connectors_tests;
 #[cfg(test)]
-mod security_tests;
-#[cfg(test)]
 mod settings_tests;
 
 use std::collections::HashMap;
-use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
@@ -26,11 +22,11 @@ use gpui_component::{Icon, IconName, h_flex, input::InputState, scroll::Scrollab
 use gpui_kit_assets::IconName as KitIcon;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use crate::client::ApiClient;
-use crate::models::{ProviderKind, ProviderProfileSummary};
-use crate::state::{AppState, SettingsSectionKind};
+use crate::client::openrouter_oauth::OpenRouterCallbackListener;
+use crate::models::{ProviderKind, ProviderProfileSummary, UpdateMode, UpdateStatusSnapshot};
+use crate::state::{AppState, NavSection, SettingsSectionKind};
 use crate::theme::{ActiveRushTheme, RADIUS_MD, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY};
 
 use self::providers::NewProfileAuth;
@@ -97,9 +93,10 @@ pub struct SettingsView {
     pub(crate) connectors: Option<Result<Vec<connectors::Connector>, String>>,
     pub(crate) connectors_loading: bool,
 
-    // Security
-    pub(crate) security_saving: bool,
-    pub(crate) security_error: Option<String>,
+    // General -> Updates
+    pub(crate) update_status: Option<UpdateStatusSnapshot>,
+    pub(crate) update_busy: bool,
+    pub(crate) update_feedback: Option<(String, bool)>,
 
     // General -> Default model
     pub(crate) selected_default_profile_id: Option<String>,
@@ -110,6 +107,8 @@ pub struct SettingsView {
 
     // Providers -> Profiles & Add profile
     pub(crate) profiles_feedback: Option<(String, bool)>,
+    pub(crate) confirm_delete_profile_id: Option<String>,
+    pub(crate) deleting_profile_id: Option<String>,
     pub(crate) new_profile_kind: ProviderKind,
     pub(crate) new_profile_auth: NewProfileAuth,
     pub(crate) new_profile_name_input: Entity<InputState>,
@@ -130,12 +129,15 @@ pub struct SettingsView {
     pub(crate) oauth_redirect_input: Entity<InputState>,
     pub(crate) pending_clear_oauth_redirect: bool,
     pub(crate) oauth_busy: bool,
+    oauth_task: Option<gpui::Task<()>>,
+    oauth_cancel_tx: Option<tokio::sync::oneshot::Sender<()>>,
 
     pub(crate) page_scroll: gpui::ScrollHandle,
     #[cfg(feature = "visual-snapshot")]
     snapshot_scroll_to_bottom: bool,
 
-    last_api_ptr: Option<usize>,
+    last_connection_generation: u64,
+    loaded_for_generation: Option<u64>,
     metrics: Entity<crate::views::metrics::MetricsPanel>,
     _subscriptions: Vec<Subscription>,
 }
@@ -175,19 +177,31 @@ impl SettingsView {
             credential_inputs.insert(field.to_owned(), input);
         }
 
-        let initial_api_ptr = app_state
-            .read(cx)
-            .api
-            .as_ref()
-            .map(|a| Arc::as_ptr(a) as usize);
+        let (initial_gen, initial_ready_settings) = {
+            let s = app_state.read(cx);
+            (
+                s.connection_generation,
+                s.api.is_some() && s.active_section == NavSection::Settings,
+            )
+        };
 
         let sub = cx.observe(&app_state, |this, state, cx| {
-            let next_ptr = state.read(cx).api.as_ref().map(|a| Arc::as_ptr(a) as usize);
-            if next_ptr != this.last_api_ptr {
-                this.last_api_ptr = next_ptr;
-                if next_ptr.is_some() {
-                    this.reload_all(cx);
-                }
+            let (next_gen, api_ready, on_settings) = {
+                let s = state.read(cx);
+                (
+                    s.connection_generation,
+                    s.api.is_some(),
+                    s.active_section == NavSection::Settings,
+                )
+            };
+            if next_gen != this.last_connection_generation {
+                this.last_connection_generation = next_gen;
+                this.loaded_for_generation = None;
+                this.reset_cached_server_data();
+            }
+            if api_ready && on_settings && this.loaded_for_generation != Some(next_gen) {
+                this.loaded_for_generation = Some(next_gen);
+                this.reload_all(cx);
             }
             cx.notify();
         });
@@ -203,14 +217,17 @@ impl SettingsView {
             config_error: None,
             connectors: None,
             connectors_loading: false,
-            security_saving: false,
-            security_error: None,
+            update_status: None,
+            update_busy: false,
+            update_feedback: None,
             selected_default_profile_id: None,
             default_model_input,
             pending_default_model_sync: None,
             saving_config: false,
             config_feedback: None,
             profiles_feedback: None,
+            confirm_delete_profile_id: None,
+            deleting_profile_id: None,
             new_profile_kind: ProviderKind::OpenAI,
             new_profile_auth: NewProfileAuth::for_kind(ProviderKind::OpenAI),
             new_profile_name_input,
@@ -227,15 +244,19 @@ impl SettingsView {
             oauth_redirect_input,
             pending_clear_oauth_redirect: false,
             oauth_busy: false,
+            oauth_task: None,
+            oauth_cancel_tx: None,
             page_scroll: gpui::ScrollHandle::new(),
             #[cfg(feature = "visual-snapshot")]
             snapshot_scroll_to_bottom: false,
-            last_api_ptr: initial_api_ptr,
+            last_connection_generation: initial_gen,
+            loaded_for_generation: None,
             metrics,
             _subscriptions: vec![sub],
         };
 
-        if initial_api_ptr.is_some() {
+        if initial_ready_settings {
+            view.loaded_for_generation = Some(initial_gen);
             view.reload_all(cx);
         }
         view.start_connectors_refresh(cx);
@@ -246,11 +267,13 @@ impl SettingsView {
                 view.apply_loaded_config(config);
             }
             view.config_error = fixture.config_error;
-            view.security_error = fixture.security_error;
             view.snapshot_scroll_to_bottom = fixture.scroll_to_bottom;
             view.connectors = fixture
                 .connectors
                 .map(|loaded| loaded.and_then(|value| connectors::parse_connectors(&value)));
+            if let Some(update_status) = fixture.update_status {
+                view.update_status = Some(update_status);
+            }
         }
 
         view
@@ -279,12 +302,51 @@ impl SettingsView {
         .detach();
     }
 
+    fn cancel_oauth_background(&mut self) {
+        self.oauth_task = None;
+        if let Some(tx) = self.oauth_cancel_tx.take() {
+            let _ = tx.send(());
+        }
+    }
+
+    pub(crate) fn dismiss_oauth_session(&mut self, cx: &mut Context<Self>) {
+        self.cancel_oauth_background();
+        self.oauth_session = None;
+        cx.notify();
+    }
+
+    fn reset_cached_server_data(&mut self) {
+        self.cancel_oauth_background();
+        self.config = None;
+        self.credentials = None;
+        self.profiles.clear();
+        self.loading_data = false;
+        self.config_error = None;
+        self.connectors = None;
+        self.connectors_loading = false;
+        self.update_status = None;
+        self.update_busy = false;
+        self.update_feedback = None;
+        self.selected_default_profile_id = None;
+        self.pending_default_model_sync = None;
+        self.saving_config = false;
+        self.config_feedback = None;
+        self.profiles_feedback = None;
+        self.confirm_delete_profile_id = None;
+        self.deleting_profile_id = None;
+        self.create_profile_feedback = None;
+        self.saving_credentials = false;
+        self.credentials_feedback = None;
+        self.oauth_session = None;
+        self.oauth_busy = false;
+    }
+
     pub(crate) fn reload_all(&mut self, cx: &mut Context<Self>) {
         let Some(api) = self.app_state.read(cx).api.clone() else {
             return;
         };
+        let conn_gen = self.last_connection_generation;
         self.loading_data = true;
-        self.app_state.update(cx, |s, cx| s.refresh_usage(cx));
         self.refresh_connectors(cx);
 
         self.spawn_api(
@@ -293,9 +355,13 @@ impl SettingsView {
                 let config = api.get_config().await;
                 let credentials = api.get_credentials().await;
                 let profiles = api.list_profiles().await;
-                (config, credentials, profiles)
+                let update_status = api.get_version_status().await;
+                (config, credentials, profiles, update_status)
             },
-            |view, (config_res, creds_res, profiles_res), cx| {
+            move |view, (config_res, creds_res, profiles_res, update_res), _| {
+                if view.last_connection_generation != conn_gen {
+                    return;
+                }
                 view.loading_data = false;
                 match config_res {
                     Ok(cfg) => {
@@ -311,9 +377,101 @@ impl SettingsView {
                     view.profiles = profiles;
                     view.reconcile_default_selection();
                 }
-                cx.notify();
+                if let Ok(status) = update_res {
+                    view.update_status = Some(status);
+                }
             },
         );
+    }
+
+    pub(crate) fn set_update_mode(&mut self, mode: UpdateMode, cx: &mut Context<Self>) {
+        let Some(api) = self.app_state.read(cx).api.clone() else {
+            return;
+        };
+        if self.update_busy {
+            return;
+        }
+        self.update_busy = true;
+        self.update_feedback = None;
+        self.spawn_api(
+            cx,
+            async move { api.patch_version_mode(mode).await },
+            |view, res, _| {
+                view.update_busy = false;
+                match res {
+                    Ok(status) => {
+                        view.update_status = Some(status);
+                        view.update_feedback = None;
+                    }
+                    Err(err) => {
+                        view.update_feedback = Some((err.message, true));
+                    }
+                }
+            },
+        );
+        cx.notify();
+    }
+
+    pub(crate) fn check_updates(&mut self, cx: &mut Context<Self>) {
+        let Some(api) = self.app_state.read(cx).api.clone() else {
+            return;
+        };
+        if self.update_busy {
+            return;
+        }
+        self.update_busy = true;
+        self.update_feedback = None;
+        self.spawn_api(
+            cx,
+            async move { api.post_version_check().await },
+            |view, res, _| {
+                view.update_busy = false;
+                match res {
+                    Ok(status) => {
+                        let msg = if let Some(staged) = status.staged.as_ref() {
+                            format!("Update v{} staged and ready.", staged.version)
+                        } else {
+                            "No newer stable release is available.".to_owned()
+                        };
+                        view.update_status = Some(status);
+                        view.update_feedback = Some((msg, false));
+                    }
+                    Err(err) => {
+                        view.update_feedback = Some((err.message, true));
+                    }
+                }
+            },
+        );
+        cx.notify();
+    }
+
+    pub(crate) fn retry_update(&mut self, cx: &mut Context<Self>) {
+        let Some(api) = self.app_state.read(cx).api.clone() else {
+            return;
+        };
+        if self.update_busy {
+            return;
+        }
+        self.update_busy = true;
+        self.update_feedback = None;
+        self.spawn_api(
+            cx,
+            async move { api.post_version_retry().await },
+            |view, res, _| {
+                view.update_busy = false;
+                match res {
+                    Ok(status) => {
+                        view.update_status = Some(status);
+                        view.update_feedback =
+                            Some(("Retry queued for the managed launcher.".to_owned(), false));
+                    }
+                    Err(err) => {
+                        view.update_feedback = Some((err.message, true));
+                    }
+                }
+            },
+        );
+        cx.notify();
     }
 
     pub(crate) fn apply_loaded_config(&mut self, cfg: Value) {
@@ -515,6 +673,8 @@ impl SettingsView {
                     Ok(_) => {
                         view.pending_clear_new_profile = true;
                         view.create_profile_feedback = Some(("Profile added.".to_owned(), false));
+                        view.app_state
+                            .update(cx, |s, cx| s.refresh_setup_catalog(cx));
                         view.reload_all(cx);
                     }
                     Err(err) => {
@@ -525,22 +685,44 @@ impl SettingsView {
         );
     }
 
+    pub(crate) fn request_delete_profile(&mut self, profile_id: &str, cx: &mut Context<Self>) {
+        self.confirm_delete_profile_id = Some(profile_id.to_owned());
+        cx.notify();
+    }
+
+    pub(crate) fn cancel_delete_profile(&mut self, cx: &mut Context<Self>) {
+        if self.confirm_delete_profile_id.take().is_some() {
+            cx.notify();
+        }
+    }
+
     pub(crate) fn delete_profile(&mut self, profile_id: &str, cx: &mut Context<Self>) {
         let Some(api) = self.app_state.read(cx).api.clone() else {
             return;
         };
+        if self.deleting_profile_id.is_some() {
+            return;
+        }
         let id = profile_id.to_owned();
+        self.confirm_delete_profile_id = None;
+        self.deleting_profile_id = Some(id.clone());
         self.profiles_feedback = None;
+        cx.notify();
         self.spawn_api(
             cx,
             async move { api.delete_profile(&id).await },
-            |view, res, cx| match res {
-                Ok(_) => {
-                    view.profiles_feedback = Some(("Profile deleted.".to_owned(), false));
-                    view.reload_all(cx);
-                }
-                Err(err) => {
-                    view.profiles_feedback = Some((err.message, true));
+            |view, res, cx| {
+                view.deleting_profile_id = None;
+                match res {
+                    Ok(_) => {
+                        view.profiles_feedback = Some(("Profile deleted.".to_owned(), false));
+                        view.app_state
+                            .update(cx, |s, cx| s.refresh_setup_catalog(cx));
+                        view.reload_all(cx);
+                    }
+                    Err(err) => {
+                        view.profiles_feedback = Some((err.message, true));
+                    }
                 }
             },
         );
@@ -583,6 +765,7 @@ impl SettingsView {
                 .iter()
                 .find(|p| p.provider_kind == kind)
                 .map(|p| p.id.clone());
+            let existing_or_id_was_none = existing_or_id.is_none();
 
             self.spawn_api(
                 cx,
@@ -618,7 +801,13 @@ impl SettingsView {
                             view.pending_clear_credential_inputs.push(field_owned);
                             view.credentials_feedback =
                                 Some(("Credentials updated.".to_owned(), false));
-                            view.reload_all(cx);
+                            view.app_state.update(cx, |s, cx| {
+                                s.refresh_usage(cx);
+                                s.refresh_setup_catalog(cx);
+                            });
+                            if existing_or_id_was_none {
+                                view.reload_all(cx);
+                            }
                         }
                         Err(err) => {
                             view.credentials_feedback = Some((err.message, true));
@@ -663,6 +852,7 @@ impl SettingsView {
             .map(|p| format!("{} ({})", p.name, p.provider_title()))
             .unwrap_or_else(|| pid.clone());
 
+        self.cancel_oauth_background();
         self.oauth_busy = true;
         self.profiles_feedback = None;
 
@@ -708,7 +898,7 @@ impl SettingsView {
     }
 
     fn poll_profile_oauth_until_done(
-        &self,
+        &mut self,
         profile_id: String,
         session_id: String,
         cx: &mut Context<Self>,
@@ -716,48 +906,61 @@ impl SettingsView {
         let Some(api) = self.app_state.read(cx).api.clone() else {
             return;
         };
-        self.spawn_api(
-            cx,
-            async move {
-                let path = format!(
-                    "/api/providers/{}/connect-oauth/status?session_id={}",
-                    ApiClient::path_segment(&profile_id),
-                    ApiClient::path_segment(&session_id)
-                );
+        let rt = self.app_state.read(cx).runtime().clone();
+        let expected_sid = session_id.clone();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        rt.spawn(async move {
+            let path = format!(
+                "/api/providers/{}/connect-oauth/status?session_id={}",
+                ApiClient::path_segment(&profile_id),
+                ApiClient::path_segment(&session_id)
+            );
+            let res = async {
                 for _ in 0..80 {
                     tokio::time::sleep(Duration::from_millis(1500)).await;
                     let status: ProfileOAuthStatusResponse = api.get(&path).await?;
                     if status.status != "waiting" {
-                        return Ok::<_, crate::client::ApiError>((session_id, status));
+                        return Ok::<_, crate::client::ApiError>(status);
                     }
                 }
-                Ok((
-                    session_id,
-                    ProfileOAuthStatusResponse {
-                        status: "waiting".to_owned(),
-                        message: Some("Still waiting; click Refresh status after signing in.".to_owned()),
-                    },
-                ))
-            },
-            |view, res, cx| match res {
-                Ok((sid, status)) => {
-                    if let Some(active) = view.oauth_session.as_mut()
-                        && active.session_id == sid
-                    {
-                        active.status = status.status.clone();
-                        active.message = status.message;
+                Ok(ProfileOAuthStatusResponse {
+                    status: "waiting".to_owned(),
+                    message: Some("Still waiting; click Refresh status after signing in.".to_owned()),
+                })
+            }
+            .await;
+            let _ = tx.send(res);
+        });
+        self.oauth_task = Some(cx.spawn(async move |this, cx| {
+            if let Ok(res) = rx.await {
+                let _ = this.update(cx, |view, cx| {
+                    view.oauth_task = None;
+                    match res {
+                        Ok(status) => {
+                            if let Some(active) = view.oauth_session.as_mut()
+                                && active.session_id == expected_sid
+                            {
+                                active.status = status.status.clone();
+                                active.message = status.message;
+                            }
+                            if status.status == "connected" {
+                                view.app_state
+                                    .update(cx, |s, cx| s.refresh_setup_catalog(cx));
+                                view.reload_all(cx);
+                            }
+                        }
+                        Err(err) => {
+                            if let Some(active) = view.oauth_session.as_mut()
+                                && active.session_id == expected_sid
+                            {
+                                active.message = Some(err.message);
+                            }
+                        }
                     }
-                    if status.status == "connected" {
-                        view.reload_all(cx);
-                    }
-                }
-                Err(err) => {
-                    if let Some(active) = view.oauth_session.as_mut() {
-                        active.message = Some(err.message);
-                    }
-                }
-            },
-        );
+                    cx.notify();
+                });
+            }
+        }));
     }
 
     pub(crate) fn complete_profile_oauth(&mut self, cx: &mut Context<Self>) {
@@ -771,6 +974,7 @@ impl SettingsView {
             return;
         };
         let session_id = session.session_id.clone();
+        let session_id_done = session_id.clone();
         let redirect_url = self.oauth_redirect_input.read(cx).value().trim().to_owned();
         if redirect_url.is_empty() {
             if let Some(s) = self.oauth_session.as_mut() {
@@ -795,19 +999,26 @@ impl SettingsView {
                 let _: Value = api.post_json(&path, Some(&body)).await?;
                 Ok::<_, crate::client::ApiError>(())
             },
-            |view, res, cx| {
+            move |view, res, cx| {
                 view.oauth_busy = false;
                 match res {
                     Ok(()) => {
+                        view.cancel_oauth_background();
                         view.pending_clear_oauth_redirect = true;
-                        if let Some(active) = view.oauth_session.as_mut() {
+                        if let Some(active) = view.oauth_session.as_mut()
+                            && active.session_id == session_id_done
+                        {
                             active.status = "connected".to_owned();
                             active.message = Some("Signed in successfully.".to_owned());
                         }
+                        view.app_state
+                            .update(cx, |s, cx| s.refresh_setup_catalog(cx));
                         view.reload_all(cx);
                     }
                     Err(err) => {
-                        if let Some(active) = view.oauth_session.as_mut() {
+                        if let Some(active) = view.oauth_session.as_mut()
+                            && active.session_id == session_id_done
+                        {
                             active.status = "failed".to_owned();
                             active.message = Some(err.message);
                         }
@@ -819,7 +1030,6 @@ impl SettingsView {
 
     pub(crate) fn refresh_oauth_status(&mut self, cx: &mut Context<Self>) {
         let Some(api) = self.app_state.read(cx).api.clone() else {
-            self.reload_all(cx);
             return;
         };
         let Some(session) = self.oauth_session.as_ref() else {
@@ -831,6 +1041,7 @@ impl SettingsView {
             return;
         };
         let session_id = session.session_id.clone();
+        let expected_sid = session_id.clone();
 
         self.spawn_api(
             cx,
@@ -842,16 +1053,24 @@ impl SettingsView {
                 );
                 api.get::<ProfileOAuthStatusResponse>(&path).await
             },
-            |view, res, cx| match res {
+            move |view, res, cx| match res {
                 Ok(status) => {
-                    if let Some(active) = view.oauth_session.as_mut() {
+                    if let Some(active) = view.oauth_session.as_mut()
+                        && active.session_id == expected_sid
+                    {
                         active.status = status.status.clone();
                         active.message = status.message;
                     }
-                    view.reload_all(cx);
+                    if status.status == "connected" {
+                        view.app_state
+                            .update(cx, |s, cx| s.refresh_setup_catalog(cx));
+                        view.reload_all(cx);
+                    }
                 }
                 Err(err) => {
-                    if let Some(active) = view.oauth_session.as_mut() {
+                    if let Some(active) = view.oauth_session.as_mut()
+                        && active.session_id == expected_sid
+                    {
                         active.message = Some(err.message);
                     }
                 }
@@ -863,20 +1082,15 @@ impl SettingsView {
         let Some(api) = self.app_state.read(cx).api.clone() else {
             return;
         };
+        self.cancel_oauth_background();
         self.oauth_busy = true;
         self.profiles_feedback = None;
 
         self.spawn_api(
             cx,
             async move {
-                let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-                    .await
-                    .map_err(|e| crate::client::ApiError::new(e.to_string(), None, None))?;
-                let port = listener
-                    .local_addr()
-                    .map_err(|e| crate::client::ApiError::new(e.to_string(), None, None))?
-                    .port();
-                let callback_url = format!("http://localhost:{port}/openrouter/callback");
+                let listener = OpenRouterCallbackListener::bind().await?;
+                let callback_url = listener.callback_url();
                 let state = uuid::Uuid::new_v4().to_string();
 
                 let start_resp: StartOpenRouterResponse = api
@@ -888,12 +1102,12 @@ impl SettingsView {
                         })),
                     )
                     .await?;
-                Ok::<_, crate::client::ApiError>((listener, port, start_resp))
+                Ok::<_, crate::client::ApiError>((listener, start_resp))
             },
-            |view, res, cx| {
+            move |view, res, cx| {
                 view.oauth_busy = false;
                 match res {
-                    Ok((listener, port, start_resp)) => {
+                    Ok((listener, start_resp)) => {
                         let auth_url = start_resp.auth_url.clone();
                         view.app_state
                             .update(cx, |s, _| s.open_external_url(&auth_url));
@@ -908,7 +1122,7 @@ impl SettingsView {
                             status: "waiting".to_owned(),
                             message: None,
                         });
-                        view.wait_openrouter_callback(listener, port, session_id, cx);
+                        view.wait_openrouter_callback(listener, session_id, cx);
                     }
                     Err(err) => {
                         view.profiles_feedback = Some((err.message, true));
@@ -919,50 +1133,24 @@ impl SettingsView {
     }
 
     fn wait_openrouter_callback(
-        &self,
-        listener: tokio::net::TcpListener,
-        port: u16,
+        &mut self,
+        listener: OpenRouterCallbackListener,
         session_id: String,
         cx: &mut Context<Self>,
     ) {
         let Some(api) = self.app_state.read(cx).api.clone() else {
             return;
         };
-        self.spawn_api(
-            cx,
-            async move {
-                let accept = tokio::time::timeout(Duration::from_secs(300), listener.accept())
-                    .await
-                    .map_err(|_| {
-                        crate::client::ApiError::new(
-                            "OpenRouter OAuth timed out waiting for callback.",
-                            None,
-                            None,
-                        )
-                    })?
-                    .map_err(|e| crate::client::ApiError::new(e.to_string(), None, None))?;
-
-                let (mut stream, _) = accept;
-                let mut buf = vec![0u8; 4096];
-                let n = stream
-                    .read(&mut buf)
-                    .await
-                    .map_err(|e| crate::client::ApiError::new(e.to_string(), None, None))?;
-                let req_text = String::from_utf8_lossy(&buf[..n]);
-                let req_path = req_text
-                    .lines()
-                    .next()
-                    .and_then(|line| line.split_whitespace().nth(1))
-                    .unwrap_or("/openrouter/callback");
-
-                let body_html = "<!doctype html><html><body><p>OpenRouter connected. You can close this tab and return to RushDino.</p></body></html>";
-                let http_resp = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body_html}",
-                    body_html.len()
-                );
-                let _ = stream.write_all(http_resp.as_bytes()).await;
-
-                let redirect_url = format!("http://localhost:{port}{req_path}");
+        let rt = self.app_state.read(cx).runtime().clone();
+        let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel();
+        self.oauth_cancel_tx = Some(cancel_tx);
+        let expected_sid = session_id.clone();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        rt.spawn(async move {
+            let res = async {
+                let Some(redirect_url) = listener.wait_for_redirect(cancel_rx).await? else {
+                    return Ok::<_, crate::client::ApiError>(false);
+                };
                 let _: Value = api
                     .post_json(
                         "/api/providers/openrouter/connect/complete",
@@ -972,26 +1160,42 @@ impl SettingsView {
                         })),
                     )
                     .await?;
-                Ok::<_, crate::client::ApiError>(session_id)
-            },
-            |view, res, cx| match res {
-                Ok(sid) => {
-                    if let Some(active) = view.oauth_session.as_mut()
-                        && active.session_id == sid
-                    {
-                        active.status = "connected".to_owned();
-                        active.message = Some("OpenRouter connected.".to_owned());
+                Ok(true)
+            }
+            .await;
+            let _ = tx.send(res);
+        });
+        self.oauth_task = Some(cx.spawn(async move |this, cx| {
+            if let Ok(res) = rx.await {
+                let _ = this.update(cx, |view, cx| {
+                    view.oauth_task = None;
+                    view.oauth_cancel_tx = None;
+                    match res {
+                        Ok(true) => {
+                            if let Some(active) = view.oauth_session.as_mut()
+                                && active.session_id == expected_sid
+                            {
+                                active.status = "connected".to_owned();
+                                active.message = Some("OpenRouter connected.".to_owned());
+                            }
+                            view.app_state
+                                .update(cx, |s, cx| s.refresh_setup_catalog(cx));
+                            view.reload_all(cx);
+                        }
+                        Ok(false) => {}
+                        Err(err) => {
+                            if let Some(active) = view.oauth_session.as_mut()
+                                && active.session_id == expected_sid
+                            {
+                                active.status = "failed".to_owned();
+                                active.message = Some(err.message);
+                            }
+                        }
                     }
-                    view.reload_all(cx);
-                }
-                Err(err) => {
-                    if let Some(active) = view.oauth_session.as_mut() {
-                        active.status = "failed".to_owned();
-                        active.message = Some(err.message);
-                    }
-                }
-            },
-        );
+                    cx.notify();
+                });
+            }
+        }));
     }
 
     fn flush_pending_input_syncs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1061,7 +1265,6 @@ impl Render for SettingsView {
                         match kind {
                             SettingsSectionKind::General => s.refresh_capabilities(cx),
                             SettingsSectionKind::Providers => s.refresh_usage(cx),
-                            SettingsSectionKind::Security => {}
                             SettingsSectionKind::Metrics => {}
                         }
                     });
@@ -1095,7 +1298,6 @@ impl Render for SettingsView {
 
         let general_selected = active_section == SettingsSectionKind::General;
         let providers_selected = active_section == SettingsSectionKind::Providers;
-        let security_selected = active_section == SettingsSectionKind::Security;
         let metrics_selected = active_section == SettingsSectionKind::Metrics;
 
         // Header row, "Settings" title (36px), then a flat list of 34px nav rows.
@@ -1132,20 +1334,6 @@ impl Render for SettingsView {
                     })
                     .into_any_element(),
                 is_using_credits,
-            ))
-            .child(nav_row(
-                "settings-nav-security",
-                SettingsSectionKind::Security,
-                "Security",
-                Icon::new(KitIcon::ShieldCheck)
-                    .size(px(16.0))
-                    .text_color(if security_selected {
-                        rush.text
-                    } else {
-                        rush.icon
-                    })
-                    .into_any_element(),
-                false,
             ))
             .child(nav_row(
                 "settings-nav-metrics",
@@ -1187,7 +1375,6 @@ impl Render for SettingsView {
         let page_content = match active_section {
             SettingsSectionKind::General => general::render_general_section(self, &rush, cx),
             SettingsSectionKind::Providers => providers::render_providers_section(self, &rush, cx),
-            SettingsSectionKind::Security => security::render_security_section(self, &rush, cx),
             SettingsSectionKind::Metrics => self.metrics.clone().into_any_element(),
         };
 

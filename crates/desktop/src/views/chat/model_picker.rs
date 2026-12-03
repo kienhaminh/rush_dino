@@ -14,7 +14,6 @@ use gpui_component::{
     tooltip::Tooltip,
     v_flex,
 };
-use gpui_kit_assets::IconName as KitIcon;
 
 use crate::brand_logos::render_provider_logo;
 use crate::models::{AgentSetupPatch, ProviderProfileSummary, effort_options};
@@ -32,23 +31,24 @@ pub struct ModelPicker {
     /// Provider shown on the right; defaults to the chosen one, then the first.
     browsing: Option<String>,
     search: Entity<InputState>,
-    _search_sub: Subscription,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl ModelPicker {
     pub fn new(app_state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search models…"));
-        let _search_sub = cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
+        let search_sub = cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 cx.notify();
             }
         });
+        let state_sub = cx.observe(&app_state, |_, _, cx| cx.notify());
         Self {
             app_state,
             open: false,
             browsing: None,
             search,
-            _search_sub,
+            _subscriptions: vec![search_sub, state_sub],
         }
     }
 
@@ -132,19 +132,14 @@ impl Render for ModelPicker {
             .as_ref()
             .and_then(|p| state.provider_models.get(&p.id))
             .cloned();
+        let models_failed = profile
+            .as_ref()
+            .is_some_and(|p| state.failed_provider_models.contains(&p.id));
         let query = self.search.read(cx).value().trim().to_owned();
         let query_lower = query.to_lowercase();
 
-        // Left rail: Auto, then one logo tab per provider profile.
-        let auto_selected = chosen_model.is_none();
-        let mut rail = v_flex().flex_shrink_0().items_center().gap_1().child(
-            rail_tab("model-picker-auto", auto_selected, false, rush)
-                .child(Icon::new(KitIcon::Sparkles).size(px(16.0)).text_color(rush.icon))
-                .on_click(cx.listener(|this, _, window, cx| this.pick(None, window, cx))),
-        );
-        if !profiles.is_empty() {
-            rail = rail.child(div().w(px(20.0)).h(px(1.0)).my_0p5().bg(rush.hair));
-        }
+        // Left rail: one logo tab per provider profile.
+        let mut rail = v_flex().flex_shrink_0().items_center().gap_1();
         for (index, p) in profiles.iter().enumerate() {
             let active = profile.as_ref().is_some_and(|cur| cur.id == p.id);
             let current = chosen_profile.as_deref() == Some(p.id.as_str());
@@ -197,6 +192,7 @@ impl Render for ModelPicker {
                 shown += 1;
             }
             let status = match &models {
+                None if models_failed => Some("Unable to load models."),
                 None => Some("Loading models…"),
                 Some(_) if shown == 0 && !query.is_empty() => Some("No matching model."),
                 Some(_) if shown == 0 => Some("No models listed."),
@@ -256,10 +252,7 @@ impl Render for ModelPicker {
                             .text_size(TYPE_MICRO)
                             .line_height(px(16.0))
                             .text_color(rush.text_muted)
-                            .child(
-                                "Applies to the next turn. Auto uses the harness default model \
-                                 and connection.",
-                            ),
+                            .child("Applies to the next turn."),
                     ),
             )
             .child(h_flex().items_start().gap_3().child(rail).children(body))

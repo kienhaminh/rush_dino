@@ -244,8 +244,8 @@ impl FeedHost for ResearchSpaceView {
         &mut self.feed
     }
 
-    fn answer(&mut self, request_id: String, values: Option<serde_json::Value>, command: Option<String>, cx: &mut Context<Self>) {
-        self.app_state.update(cx, |s, cx| s.research_answer(request_id, values, command, cx));
+    fn answer(&mut self, request_id: String, values: Option<serde_json::Value>, cx: &mut Context<Self>) {
+        self.app_state.update(cx, |s, cx| s.research_answer(request_id, values, cx));
     }
 }
 

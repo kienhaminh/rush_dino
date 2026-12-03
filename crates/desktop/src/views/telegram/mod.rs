@@ -207,7 +207,7 @@ impl TelegramDialog {
 
     fn load(&mut self, cx: &mut Context<Self>) {
         let Some(api) = self.app_state.read(cx).api.clone() else {
-            self.load_error = Some("The local server is not connected.".to_owned());
+            self.load_error = Some("The server is not connected.".to_owned());
             return;
         };
         let agent_id = self.agent_id.clone();
@@ -430,7 +430,7 @@ impl Render for TelegramDialog {
                     .items_center()
                     .justify_between()
                     .rounded(RADIUS_MD)
-                    .bg(rush.fill)
+                    .bg(rush.item)
                     .child(
                         h_flex()
                             .gap_2()
@@ -464,7 +464,7 @@ impl Render for TelegramDialog {
                 .py_3()
                 .gap_3()
                 .rounded(RADIUS_MD)
-                .bg(rush.fill)
+                .bg(rush.item)
                 .child(
                     h_flex()
                         .w_full()

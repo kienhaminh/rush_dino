@@ -222,10 +222,6 @@ impl BrainView {
             .border_r_1()
             .border_color(rush.hair)
             .pt_2()
-            // Knowledge has nothing to search yet: it keeps the field's room, so the tabs stay put.
-            .when(self.tab == BrainTab::Knowledge, |this| {
-                this.child(div().h(px(30.0)).mb_3().flex_shrink_0())
-            })
             .when(self.tab != BrainTab::Knowledge, |this| {
                 this.child(
                     div().px(px(10.0)).pb_3().child(
@@ -308,7 +304,7 @@ fn side_row(
     h_flex()
         .id(id)
         .h(px(30.0))
-        .px(px(7.0))
+        .px_2()
         .gap_2()
         .items_center()
         .rounded(RADIUS_SM)

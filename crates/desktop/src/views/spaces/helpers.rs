@@ -9,12 +9,6 @@ pub struct QueryPreset {
     pub default_args: &'static str,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CatalogEntryState<'a> {
-    pub spec: &'a BundledSpaceSpec,
-    pub installed: bool,
-}
-
 pub fn display_space_name(id: &str) -> String {
     let mut chars = id.chars();
     match chars.next() {
@@ -26,30 +20,6 @@ pub fn display_space_name(id: &str) -> String {
 /// Returns whether a catalog entry is already present in `installed_spaces`.
 pub fn is_catalog_item_installed(spec: &BundledSpaceSpec, installed_spaces: &[SpaceView]) -> bool {
     installed_spaces.iter().any(|s| s.id == spec.id)
-}
-
-/// Filters or annotates the Space catalog against installed Spaces (plus optional search query).
-pub fn filter_space_catalog<'a>(
-    catalog: &'a [BundledSpaceSpec],
-    installed_spaces: &[SpaceView],
-    query: &str,
-) -> Vec<CatalogEntryState<'a>> {
-    let q = query.trim().to_ascii_lowercase();
-    catalog
-        .iter()
-        .filter(|spec| {
-            if q.is_empty() {
-                return true;
-            }
-            spec.id.to_ascii_lowercase().contains(&q)
-                || spec.description.to_ascii_lowercase().contains(&q)
-                || spec.source.to_ascii_lowercase().contains(&q)
-        })
-        .map(|spec| CatalogEntryState {
-            spec,
-            installed: is_catalog_item_installed(spec, installed_spaces),
-        })
-        .collect()
 }
 
 /// Returns only catalog entries that are not yet installed.
@@ -276,18 +246,9 @@ mod tests {
     }
 
     #[test]
-    fn catalog_filtering_tracks_installed_and_search_query() {
+    fn available_catalog_excludes_installed_spaces() {
         let catalog = sample_catalog();
         let installed = vec![sample_space("build", true)];
-
-        let all = filter_space_catalog(&catalog, &installed, "");
-        assert_eq!(all.len(), 2);
-        assert!(all[0].installed);
-        assert!(!all[1].installed);
-
-        let filtered = filter_space_catalog(&catalog, &installed, "paper");
-        assert_eq!(filtered.len(), 1);
-        assert_eq!(filtered[0].spec.id, "research");
 
         let available = available_space_catalog(&catalog, &installed);
         assert_eq!(available.len(), 1);

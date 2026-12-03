@@ -10,15 +10,14 @@ use tokio::sync::mpsc;
 
 use crate::client::signer::Signer;
 use crate::models::{
-    AgentListResponse, AgentRuntime, AgentSummary, AttentionResponse, BotTaskListResponse,
-    AgentSetupPatch, AvailableModel, BotTelegramStatus, BundledSpaceSpec, ChatRequest, ChatResponse,
-    ChatSteering, CompactConversationResponse, ConversationDetail, ConversationHistory,
-    ConversationListResponse, ConversationRun, ConversationUpdates, CreateConversationRequest,
-    DeleteAgentResponse, HealthResponse, InputRequestDecision, InputRequestListResponse,
-    InputRequestResponse, InputRequestStatus, InstallSpaceRequest, MetricsResponse,
-    PersistAgentRequest, ProviderProfileSummary, QuerySpaceRequest, RunDetailResponse,
-    RunListResponse, SpaceView, SubscriptionMetrics, SystemCapabilitiesResponse, TeamActivityPage,
-    ThinkingLevelResponse, ToggleSpaceRequest, UninstallSpaceResponse,
+    AgentListResponse, AgentSetupPatch, AgentSummary, AttentionResponse, AvailableModel,
+    BotTaskListResponse, BotTelegramStatus, BundledSpaceSpec, ChatSteering,
+    CompactConversationResponse, ConversationHistory, ConversationListResponse, ConversationRun,
+    ConversationUpdates, CreateConversationRequest, DictationCapabilities, HealthResponse,
+    InputRequestDecision, InputRequestResponse, InputRequestStatus, InstallSpaceRequest,
+    PersistAgentRequest, ProviderProfileSummary, QuerySpaceRequest, RunDetailResponse, SpaceView,
+    SubscriptionMetrics, SystemCapabilitiesResponse, TeamActivityPage, ToggleSpaceRequest,
+    UninstallSpaceResponse, UpdateMode, UpdateStatusSnapshot,
 };
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
@@ -27,6 +26,7 @@ pub struct ApiError {
     pub message: String,
     pub status_code: Option<u16>,
     pub code: Option<String>,
+    pub retryable: bool,
 }
 
 impl ApiError {
@@ -35,7 +35,13 @@ impl ApiError {
             message: message.into(),
             status_code,
             code,
+            retryable: false,
         }
+    }
+
+    pub fn with_retryable(mut self, retryable: bool) -> Self {
+        self.retryable = retryable;
+        self
     }
 
     pub fn is_resync_required(&self) -> bool {
@@ -72,6 +78,14 @@ impl ApiError {
 
     fn parse_error_code(body: &[u8]) -> Option<String> {
         let parsed: Value = serde_json::from_slice(body).ok()?;
+        if let Some(code) = parsed
+            .get("code")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|c| !c.is_empty())
+        {
+            return Some(code.to_owned());
+        }
         let err = parsed.get("error")?.as_str()?;
         let code = err.split(':').next().unwrap_or(err).trim();
         if code.is_empty() || code.contains(' ') {
@@ -79,6 +93,13 @@ impl ApiError {
         } else {
             Some(code.to_owned())
         }
+    }
+
+    pub fn parse_retryable(body: &[u8]) -> bool {
+        serde_json::from_slice::<Value>(body)
+            .ok()
+            .and_then(|parsed| parsed.get("retryable").and_then(Value::as_bool))
+            .unwrap_or(false)
     }
 }
 
@@ -91,16 +112,17 @@ pub struct ApiClient {
 }
 
 impl ApiClient {
-    pub fn new(base_url: impl Into<String>, secret_hex: &str) -> Self {
+    pub fn new(base_url: impl Into<String>, secret_hex: &str) -> Result<Self, ApiError> {
+        let secret = Signer::decode_hex(secret_hex).map_err(|e| ApiError::new(e, None, None))?;
         let client = Client::builder()
             .timeout(Duration::from_secs(30))
             .build()
             .expect("reqwest client construction failed");
-        Self {
+        Ok(Self {
             base_url: base_url.into().trim_end_matches('/').to_owned(),
-            secret: Signer::decode_hex(secret_hex),
+            secret,
             client,
-        }
+        })
     }
 
     pub fn authorization(&self, method: &str, path: &str, body: &[u8]) -> String {
@@ -148,14 +170,20 @@ impl ApiClient {
         let response = req
             .send()
             .await
-            .map_err(|e| ApiError::new(format!("HTTP request failed: {e}"), None, None))?;
+            .map_err(|e| {
+                ApiError::new(format!("HTTP request failed: {e}"), None, None).with_retryable(true)
+            })?;
         let status = response.status();
         let data = response
             .bytes()
             .await
-            .map_err(|e| ApiError::new(format!("Failed reading response body: {e}"), None, None))?;
+            .map_err(|e| {
+                ApiError::new(format!("Failed reading response body: {e}"), None, None)
+                    .with_retryable(true)
+            })?;
 
         if !status.is_success() {
+            let retryable = ApiError::parse_retryable(&data);
             if path.starts_with("/api/commands/v1/")
                 && let Ok(parsed) = serde_json::from_slice::<Value>(&data)
                 && let Some(msg) = parsed.pointer("/error/message").and_then(Value::as_str)
@@ -164,12 +192,14 @@ impl ApiClient {
                     .pointer("/error/code")
                     .and_then(Value::as_str)
                     .map(str::to_owned);
-                return Err(ApiError::new(msg, Some(status.as_u16()), code));
+                return Err(ApiError::new(msg, Some(status.as_u16()), code).with_retryable(retryable));
             }
             let code = ApiError::parse_error_code(&data);
             let message = ApiError::parse_error_message(&data)
                 .unwrap_or_else(|| format!("Server returned HTTP {}", status.as_u16()));
-            return Err(ApiError::new(message, Some(status.as_u16()), code));
+            return Err(
+                ApiError::new(message, Some(status.as_u16()), code).with_retryable(retryable),
+            );
         }
 
         Ok(data.to_vec())
@@ -247,25 +277,6 @@ impl ApiClient {
         self.post_json("/api/conversations", Some(&payload)).await
     }
 
-    pub async fn get_conversation(
-        &self,
-        conversation_id: &str,
-        include_pending: bool,
-    ) -> Result<ConversationDetail, ApiError> {
-        let seg = Self::path_segment(conversation_id);
-        let path = if include_pending {
-            format!("/api/conversations/{seg}?pending=true")
-        } else {
-            format!("/api/conversations/{seg}")
-        };
-        self.get(&path).await
-    }
-
-    pub async fn get_session(&self, session_id: &str) -> Result<ConversationDetail, ApiError> {
-        let seg = Self::path_segment(session_id);
-        self.get(&format!("/api/sessions/{seg}")).await
-    }
-
     pub async fn conversation_updates(
         &self,
         conversation_id: &str,
@@ -307,26 +318,6 @@ impl ApiClient {
         .await
     }
 
-    pub async fn list_runs(
-        &self,
-        conversation_id: Option<&str>,
-        limit: Option<i64>,
-    ) -> Result<RunListResponse, ApiError> {
-        let mut params = Vec::new();
-        if let Some(cid) = conversation_id {
-            params.push(format!("conversationId={}", Self::path_segment(cid)));
-        }
-        if let Some(lim) = limit {
-            params.push(format!("limit={lim}"));
-        }
-        let path = if params.is_empty() {
-            "/api/runs".to_owned()
-        } else {
-            format!("/api/runs?{}", params.join("&"))
-        };
-        self.get(&path).await
-    }
-
     pub async fn get_run(&self, run_id: &str) -> Result<RunDetailResponse, ApiError> {
         self.get(&format!("/api/runs/{}", Self::path_segment(run_id)))
             .await
@@ -363,14 +354,6 @@ impl ApiClient {
         .await
     }
 
-    pub async fn abort_run(&self, run_id: &str) -> Result<ConversationRun, ApiError> {
-        self.post_json(
-            &format!("/api/runs/{}/abort", Self::path_segment(run_id)),
-            None,
-        )
-        .await
-    }
-
     pub async fn submit_chat(
         &self,
         message: &str,
@@ -385,33 +368,7 @@ impl ApiClient {
         }
     }
 
-    // --- Chat & InputRequests ---
-
-    pub async fn send_chat(&self, request: &ChatRequest) -> Result<ChatResponse, ApiError> {
-        let body =
-            serde_json::to_value(request).map_err(|e| ApiError::new(e.to_string(), None, None))?;
-        let bytes =
-            serde_json::to_vec(&body).map_err(|e| ApiError::new(e.to_string(), None, None))?;
-        let resp = self
-            .request_bytes(
-                Method::POST,
-                "/api/chat",
-                Some(bytes),
-                Some(Duration::from_secs(300)),
-            )
-            .await?;
-        serde_json::from_slice(&resp).map_err(|e| {
-            ApiError::new(
-                format!("JSON decode error on POST /api/chat: {e}"),
-                None,
-                None,
-            )
-        })
-    }
-
-    pub async fn list_input_requests(&self) -> Result<InputRequestListResponse, ApiError> {
-        self.get("/api/input-requests").await
-    }
+    // --- InputRequests ---
 
     pub async fn resolve_input_request(
         &self,
@@ -431,32 +388,14 @@ impl ApiClient {
         &self,
         request_id: &str,
         values: Option<Value>,
-        displayed_command: Option<&str>,
     ) -> Result<InputRequestResponse, ApiError> {
         let status = if values.is_some() {
             InputRequestStatus::Submitted
         } else {
             InputRequestStatus::Cancelled
         };
-        let decision = InputRequestDecision {
-            status,
-            displayed_command: if values.is_some() {
-                displayed_command.map(str::to_owned)
-            } else {
-                None
-            },
-            values,
-        };
+        let decision = InputRequestDecision { status, values };
         self.resolve_input_request(request_id, &decision).await
-    }
-
-    pub async fn set_thinking_level(&self, level: &str) -> Result<ThinkingLevelResponse, ApiError> {
-        self.send_json(
-            Method::PATCH,
-            "/api/system/thinking-level",
-            Some(&json!({ "level": level })),
-        )
-        .await
     }
 
     /// Streams SSE `event: changed` notifications from `/api/conversations/:id/events`.
@@ -635,31 +574,6 @@ impl ApiClient {
         self.post_json("/api/agents", Some(&body)).await
     }
 
-    pub async fn delete_agent(&self, agent_id: &str) -> Result<DeleteAgentResponse, ApiError> {
-        self.send_json(
-            Method::DELETE,
-            &format!("/api/agents/{}", Self::path_segment(agent_id)),
-            None,
-        )
-        .await
-    }
-
-    pub async fn get_agent_runtime(&self, agent_id: &str) -> Result<AgentRuntime, ApiError> {
-        self.get(&format!(
-            "/api/agents/{}/runtime",
-            Self::path_segment(agent_id)
-        ))
-        .await
-    }
-
-    pub async fn resume_agent(&self, agent_id: &str) -> Result<AgentSummary, ApiError> {
-        self.post_json(
-            &format!("/api/agents/{}/resume", Self::path_segment(agent_id)),
-            None,
-        )
-        .await
-    }
-
     pub async fn list_team_activity(
         &self,
         agent: Option<&str>,
@@ -774,33 +688,12 @@ impl ApiClient {
         self.post_json("/api/profiles", Some(&payload)).await
     }
 
-    pub async fn update_profile(&self, id: &str, payload: Value) -> Result<Value, ApiError> {
-        self.send_json(
-            Method::PUT,
-            &format!("/api/profiles/{}", Self::path_segment(id)),
-            Some(&payload),
-        )
-        .await
-    }
-
     pub async fn delete_profile(&self, id: &str) -> Result<Value, ApiError> {
         self.send_json(
             Method::DELETE,
             &format!("/api/profiles/{}", Self::path_segment(id)),
             None,
         )
-        .await
-    }
-
-    pub async fn get_metrics(
-        &self,
-        range: &str,
-        tz_offset_minutes: i32,
-    ) -> Result<MetricsResponse, ApiError> {
-        self.get(&format!(
-            "/api/metrics?range={}&tzOffsetMinutes={tz_offset_minutes}",
-            Self::path_segment(range)
-        ))
         .await
     }
 
@@ -811,6 +704,66 @@ impl ApiClient {
     pub async fn get_capabilities(&self) -> Result<SystemCapabilitiesResponse, ApiError> {
         self.get("/api/system/capabilities").await
     }
+
+    pub async fn get_version_status(&self) -> Result<UpdateStatusSnapshot, ApiError> {
+        self.get("/api/version/status").await
+    }
+
+    pub async fn patch_version_mode(
+        &self,
+        mode: UpdateMode,
+    ) -> Result<UpdateStatusSnapshot, ApiError> {
+        let body = json!({ "mode": mode });
+        self.send_json(Method::PATCH, "/api/version/mode", Some(&body))
+            .await
+    }
+
+    pub async fn post_version_check(&self) -> Result<UpdateStatusSnapshot, ApiError> {
+        self.post_json("/api/version/check", None).await
+    }
+
+    pub async fn post_version_retry(&self) -> Result<UpdateStatusSnapshot, ApiError> {
+        self.post_json("/api/version/retry", None).await
+    }
+
+    pub async fn dictation_capabilities(&self) -> Result<DictationCapabilities, ApiError> {
+        self.get("/api/dictation/capabilities").await
+    }
+
+    pub fn dictation_ws_request(
+        &self,
+    ) -> Result<tokio_tungstenite::tungstenite::http::Request<()>, ApiError> {
+        use tokio_tungstenite::tungstenite::{client::IntoClientRequest, http::HeaderValue};
+
+        const PATH: &str = "/api/ws/dictation";
+        let url = websocket_url(&self.base_url, PATH)?;
+        let mut request = url
+            .into_client_request()
+            .map_err(|e| ApiError::new(e.to_string(), None, None))?;
+        let auth = self.authorization("GET", PATH, b"");
+        let value = HeaderValue::from_str(&auth)
+            .map_err(|e| ApiError::new(e.to_string(), None, None))?;
+        request.headers_mut().insert("authorization", value);
+        Ok(request)
+    }
+}
+
+pub(crate) fn websocket_url(base_url: &str, path: &str) -> Result<String, ApiError> {
+    let trimmed = base_url.trim_end_matches('/');
+    let ws_base = if let Some(rest) = trimmed.strip_prefix("http://") {
+        format!("ws://{rest}")
+    } else if let Some(rest) = trimmed.strip_prefix("https://") {
+        format!("wss://{rest}")
+    } else if trimmed.starts_with("ws://") || trimmed.starts_with("wss://") {
+        trimmed.to_owned()
+    } else {
+        return Err(ApiError::new(
+            format!("unsupported server url scheme: {base_url}"),
+            None,
+            None,
+        ));
+    };
+    Ok(format!("{ws_base}{path}"))
 }
 
 #[cfg(test)]

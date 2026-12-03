@@ -76,7 +76,7 @@ impl BuildSpaceView {
                     .overflow_hidden()
                     .gap_2()
                     .when(loaded && error.is_none(), |this| {
-                        this.child(count(need_you, "Need You")).child(count(running, "Running"))
+                        this.child(count(need_you, "Needs you")).child(count(running, "Running"))
                     }),
             )
             .child(

@@ -40,8 +40,9 @@ use gpui::{
     size,
 };
 use gpui_component::{
-    Disableable, IconName, Sizable as _, h_flex, spinner::Spinner, tooltip::Tooltip, v_flex,
+    Disableable, Sizable as _, h_flex, spinner::Spinner, tooltip::Tooltip, v_flex,
 };
+use gpui_kit_assets::IconName as KitIcon;
 
 use crate::state::{AppState, NavSection, SettingsSectionKind};
 use crate::theme::{
@@ -51,7 +52,7 @@ use crate::theme::{
 
 use self::model::{
     Kpi, LOAD_ERROR_TITLE, LoadState, MetricsRange, NO_MEASUREMENTS, NO_SERIES, Overview,
-    SERVER_NOT_READY, SUBTITLE, compact, duration, label, latency_tooltip, metrics_path, nice_max, number,
+    SERVER_NOT_READY, compact, duration, label, latency_tooltip, metrics_path, nice_max, number,
     percent, token_stack, token_tooltip, tz_offset_minutes,
 };
 
@@ -68,13 +69,22 @@ pub struct MetricsPanel {
     needs_load: bool,
     /// The Developer-mode tabs, each loaded only while it is shown.
     tabs: tabs::TabsState,
+    last_connection_generation: u64,
     _subscriptions: Vec<Subscription>,
 }
 
 impl MetricsPanel {
     pub fn new(app_state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
+        let initial_gen = app_state.read(cx).connection_generation;
         // Loads when the section is shown and the server is ready; no polling.
-        let sub = cx.observe(&app_state, |this, _, cx| {
+        let sub = cx.observe(&app_state, |this, state, cx| {
+            let next_gen = state.read(cx).connection_generation;
+            if next_gen != this.last_connection_generation {
+                this.last_connection_generation = next_gen;
+                this.load = LoadState::default();
+                this.needs_load = true;
+                this.tabs = tabs::TabsState::default();
+            }
             if this.needs_load && !this.load.loading && this.visible(cx) {
                 this.reload(cx);
             } else if this.visible(cx) {
@@ -90,6 +100,7 @@ impl MetricsPanel {
             load: LoadState::default(),
             needs_load: true,
             tabs: tabs::TabsState::default(),
+            last_connection_generation: initial_gen,
             _subscriptions: vec![sub],
         };
         #[cfg(feature = "visual-snapshot")]
@@ -605,7 +616,7 @@ impl Render for MetricsPanel {
         )
         .disabled(!ready);
         let refresh = secondary_button("metrics-refresh")
-            .icon(IconName::Redo)
+            .icon(KitIcon::RotateCw)
             .label("Refresh")
             .small()
             .loading(self.load.loading)
@@ -618,22 +629,12 @@ impl Render for MetricsPanel {
             .items_start()
             .gap_4()
             .child(
-                v_flex()
-                    .gap_1()
-                    .child(
-                        div()
-                            .text_size(TYPE_TITLE)
-                            .line_height(px(26.0))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(rush.text)
-                            .child("Metrics"),
-                    )
-                    .child(
-                        div()
-                            .text_size(TYPE_SECONDARY)
-                            .text_color(rush.text_muted)
-                            .child(SUBTITLE),
-                    ),
+                div()
+                    .text_size(TYPE_TITLE)
+                    .line_height(px(26.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rush.text)
+                    .child("Metrics"),
             )
             .child(h_flex().gap_2().items_center().child(range_control).child(refresh));
 
@@ -642,7 +643,7 @@ impl Render for MetricsPanel {
                 .gap_2()
                 .p_3()
                 .rounded(RADIUS_XS)
-                .bg(rush.danger.opacity(0.08))
+                .bg(rush.danger_surface)
                 .child(heading(LOAD_ERROR_TITLE, &rush))
                 .child(muted(message, &rush))
                 .when(retry, |this| {

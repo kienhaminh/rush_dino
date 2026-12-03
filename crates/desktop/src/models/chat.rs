@@ -203,10 +203,6 @@ pub struct HealthResponse {
     pub chat_ready: Option<bool>,
     #[serde(default, alias = "connection_required")]
     pub connection_required: Option<bool>,
-    #[serde(default, alias = "shell_sandbox")]
-    pub shell_sandbox: Option<bool>,
-    #[serde(default, alias = "shell_fence")]
-    pub shell_fence: Option<String>,
     #[serde(default, alias = "uptime_secs")]
     pub uptime_secs: Option<u64>,
     #[serde(default, alias = "effective_profile_id")]
@@ -405,22 +401,10 @@ fn default_spec_columns() -> u8 {
     1
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ShellApprovalDetails {
-    pub command: String,
-    #[serde(default)]
-    pub cwd: Option<String>,
-    #[serde(default)]
-    pub summary: Option<String>,
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InputRequestPayload {
     pub spec: InputRequestSpec,
-    #[serde(default)]
-    pub approval: Option<ShellApprovalDetails>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -438,17 +422,6 @@ pub struct InputRequest {
     pub created_at: Option<String>,
 }
 
-impl InputRequest {
-    pub fn approval_command(&self) -> Option<&str> {
-        self.payload.approval.as_ref().map(|a| a.command.as_str())
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-pub struct InputRequestListResponse {
-    pub items: Vec<InputRequest>,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum InputRequestStatus {
@@ -462,8 +435,6 @@ pub struct InputRequestDecision {
     pub status: InputRequestStatus,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub values: Option<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub displayed_command: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -484,23 +455,6 @@ pub struct ConversationState {
     pub latest_metrics: Option<ConversationMetrics>,
     #[serde(default)]
     pub epoch_id: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ConversationDetail {
-    pub id: String,
-    pub messages: Vec<ChatMessage>,
-    #[serde(default)]
-    pub pending_input_requests: Vec<InputRequest>,
-    #[serde(default)]
-    pub latest_metrics: Option<ConversationMetrics>,
-    #[serde(default)]
-    pub active_run: Option<ConversationRun>,
-    #[serde(default)]
-    pub epoch_id: Option<String>,
-    #[serde(default)]
-    pub pending_changes: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -588,32 +542,6 @@ impl ChatSteering {
 }
 
 #[derive(Debug, Clone, Serialize)]
-pub struct ChatRequest {
-    pub message: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub conversation_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub profile_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub model: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub thinking_mode: Option<String>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct ChatResponse {
-    pub run_id: String,
-    pub conversation_id: String,
-    pub content: String,
-    #[serde(default)]
-    pub rich_content: Option<RichContent>,
-    pub finish_reason: String,
-    #[serde(default)]
-    pub tool_calls: Vec<ToolCall>,
-    pub status: String,
-}
-
-#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateConversationRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -629,21 +557,11 @@ pub struct CompactConversationResponse {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-pub struct RunListResponse {
-    pub items: Vec<ConversationRun>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunDetailResponse {
     pub snapshot: ConversationRun,
     #[serde(default)]
     pub events: Vec<Value>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ThinkingLevelResponse {
-    pub level: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -678,4 +596,81 @@ pub struct TeamActivityPage {
     pub items: Vec<TeamMessage>,
     #[serde(default)]
     pub next_cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DictationCapabilities {
+    pub available: bool,
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UpdateMode {
+    Off,
+    Download,
+    Auto,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct StagedUpdateInfo {
+    pub version: String,
+    pub sha256: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateCheckReceipt {
+    pub at: String,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LastUpdateReceipt {
+    pub version: String,
+    pub status: String,
+    pub at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateFailureReceipt {
+    pub version: String,
+    pub message: String,
+    pub at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InterruptedInstallInfo {
+    pub version: String,
+    pub phase: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateStatusSnapshot {
+    pub current_version: String,
+    pub install_supported: bool,
+    pub managed_service: bool,
+    #[serde(default)]
+    pub mode: Option<UpdateMode>,
+    pub effective_mode: UpdateMode,
+    #[serde(default)]
+    pub held_version: Option<String>,
+    #[serde(default)]
+    pub staged: Option<StagedUpdateInfo>,
+    #[serde(default)]
+    pub last_check: Option<UpdateCheckReceipt>,
+    #[serde(default)]
+    pub last_update: Option<LastUpdateReceipt>,
+    #[serde(default)]
+    pub failure: Option<UpdateFailureReceipt>,
+    #[serde(default)]
+    pub interrupted_install: Option<InterruptedInstallInfo>,
+    #[serde(default)]
+    pub apply_requested: bool,
 }

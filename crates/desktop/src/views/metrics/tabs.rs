@@ -296,7 +296,7 @@ impl MetricsPanel {
                 .gap_2()
                 .p_3()
                 .rounded(RADIUS_XS)
-                .bg(rush.danger.opacity(0.08))
+                .bg(rush.danger_surface)
                 .child(heading(LOAD_ERROR_TITLE, rush))
                 .child(muted(err.clone(), rush))
                 .child(
@@ -523,17 +523,20 @@ impl MetricsPanel {
             div()
                 .id(SharedString::from(format!("metrics-quality-{i}")))
                 .flex()
-                .gap_1()
+                .gap_1p5()
                 .items_center()
                 .px_2()
                 .py_0p5()
                 .rounded(RADIUS_XS)
-                .border_1()
-                .border_color(rush.hair)
+                .bg(rush.item)
                 .cursor_pointer()
-                .when(!on, |this| this.opacity(0.5))
-                .child(div().size(px(8.0)).rounded(px(2.0)).bg(qcolors[i]))
-                .child(muted(*name, rush))
+                .child(div().size(px(8.0)).rounded(px(2.0)).bg(if on { qcolors[i] } else { rush.fill }))
+                .child(
+                    div()
+                        .text_size(TYPE_MICRO)
+                        .text_color(if on { rush.text_muted } else { rush.text_subtle })
+                        .child(*name),
+                )
                 .on_click(cx.listener(move |p, _, _, cx| {
                     p.tabs.quality_hidden[i] = !p.tabs.quality_hidden[i];
                     cx.notify();
@@ -565,9 +568,7 @@ impl MetricsPanel {
             .child(
                 v_flex()
                     .gap_2()
-                    .child(h_flex().gap_2().items_center().child(heading("Quality over time", rush)).child(
-                        div().px_1p5().rounded(RADIUS_XS).bg(rush.fill).child(muted("Estimate", rush)),
-                    ))
+                    .child(heading("Quality over time", rush))
                     .child(muted(QUALITY_NOTE, rush))
                     .child(muted(assessed, rush))
                     .child(toggles)

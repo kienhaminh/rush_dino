@@ -289,16 +289,10 @@ impl AppState {
         true
     }
 
-    /// Rereads the open page's conversation while Main may be working.
-    pub fn office_refresh_thread(&mut self, cx: &mut Context<Self>) {
-        self.office_load_thread(cx);
-    }
-
     pub fn office_answer(
         &mut self,
         request_id: String,
         values: Option<serde_json::Value>,
-        command: Option<String>,
         cx: &mut Context<Self>,
     ) {
         let Some(api) = self.api.clone() else {
@@ -306,7 +300,7 @@ impl AppState {
         };
         self.spawn_tokio(
             cx,
-            async move { api.answer_chat_input(&request_id, values, command.as_deref()).await },
+            async move { api.answer_chat_input(&request_id, values).await },
             |s, result, cx| match result {
                 Ok(_) => s.office_load_thread(cx),
                 Err(err) => s.space_pages.office.action_error = Some(message(err)),

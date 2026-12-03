@@ -1,9 +1,9 @@
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AppContext as _, ClipboardItem, Context, Entity, InteractiveElement, IntoElement, KeyDownEvent,
-    ParentElement, Render, ScrollHandle, StatefulInteractiveElement, Styled, Subscription, Task,
-    Window, div, prelude::FluentBuilder as _, px,
+    AppContext as _, ClipboardItem, Context, Entity, FocusHandle, InteractiveElement, IntoElement,
+    KeyDownEvent, ParentElement, Render, ScrollHandle, StatefulInteractiveElement, Styled,
+    Subscription, Task, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     Disableable, Icon, IconName, Sizable as _, h_flex,
@@ -54,6 +54,7 @@ enum PairPhase {
 
 pub struct ServerConnectView {
     app_state: Entity<AppState>,
+    focus_handle: FocusHandle,
     page_scroll: ScrollHandle,
     url_input: Entity<InputState>,
     device_name_input: Entity<InputState>,
@@ -95,15 +96,25 @@ impl ServerConnectView {
                 }
                 _ => {}
             });
+        let state_sub = cx.observe(&app_state, |this, state, cx| {
+            if !state.read(cx).show_server_connect {
+                this.poll_task = None;
+                if matches!(this.phase, PairPhase::Waiting { .. } | PairPhase::Starting) {
+                    this.phase = PairPhase::Idle;
+                }
+            }
+            cx.notify();
+        });
 
         Self {
             app_state,
+            focus_handle: cx.focus_handle(),
             page_scroll: ScrollHandle::new(),
             url_input,
             device_name_input,
             phase: PairPhase::Idle,
             poll_task: None,
-            _subscriptions: vec![url_sub, device_sub],
+            _subscriptions: vec![url_sub, device_sub, state_sub],
         }
     }
 
@@ -127,7 +138,6 @@ impl ServerConnectView {
         cx.notify();
 
         let runtime = self.app_state.read(cx).runtime().clone();
-        self.app_state.update(cx, |_, _| {});
         cx.spawn(async move |this, cx| {
             let (tx, rx) = tokio::sync::oneshot::channel();
             runtime.spawn(async move {
@@ -283,16 +293,18 @@ impl Render for ServerConnectView {
 
         div()
             .id("server-connect-scroll")
+            .track_focus(&self.focus_handle)
             .size_full()
             .bg(rush.canvas)
             .overflow_y_scroll()
             .track_scroll(&self.page_scroll)
             .vertical_scrollbar(&self.page_scroll)
-            .on_key_down(move |event: &KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" && can_close {
+                    this.cancel_pair(cx);
                     app_for_esc.update(cx, |s, cx| s.close_server_connect(cx));
                 }
-            })
+            }))
             .child(
                 v_flex()
                     .w_full()
@@ -322,10 +334,11 @@ impl Render for ServerConnectView {
                                         this.child(
                                             ghost_button("server-connect-close")
                                                 .label("Close")
-                                                .on_click(move |_, _, cx| {
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.cancel_pair(cx);
                                                     app_for_close
                                                         .update(cx, |s, cx| s.close_server_connect(cx));
-                                                }),
+                                                })),
                                         )
                                     }),
                             )
@@ -524,7 +537,7 @@ fn render_waiting_panel(
                     div()
                         .text_size(TYPE_MICRO)
                         .text_color(rush.text_muted)
-                        .child("Run on your server (or via Railway SSH):"),
+                        .child("Run on your server:"),
                 )
                 .child(
                     div()
@@ -625,8 +638,15 @@ fn render_saved_group(
                     ),
             );
 
-        let mut actions = h_flex().flex_shrink_0().items_center().gap_1p5();
-        if !is_active {
+        let mut actions = h_flex().flex_shrink_0().items_center().gap_2();
+        if is_active {
+            actions = actions.child(
+                div()
+                    .text_size(TYPE_MICRO)
+                    .text_color(rush.success)
+                    .child("Connected"),
+            );
+        } else {
             actions = actions.child(
                 secondary_button(("server-connect", idx))
                     .label("Connect")

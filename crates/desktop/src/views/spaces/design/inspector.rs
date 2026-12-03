@@ -157,7 +157,7 @@ fn sections(props: &LayerProps, rush: RushTheme) -> Vec<AnyElement> {
             "Appearance",
             Some(KitIcon::Eye),
             rush,
-            vec![grid(vec![prop("◐", opacity, rush), prop("⌜", format_value(Some(props.radius.unwrap_or(0.0))), rush)], None)],
+            vec![grid(vec![prop_icon(KitIcon::Contrast, opacity, rush), prop_icon(KitIcon::SquareRoundCorner, format_value(Some(props.radius.unwrap_or(0.0))), rush)], None)],
         ),
         section("Fill", Some(KitIcon::Plus), rush, props.fill.iter().map(|p| paint_row(p, rush)).collect()),
         section("Stroke", Some(KitIcon::Plus), rush, props.stroke.iter().map(|p| paint_row(p, rush)).collect()),
@@ -177,7 +177,7 @@ fn section(title: &'static str, action: Option<KitIcon>, rush: RushTheme, rows: 
                 .h(px(32.0))
                 .mb(px(-4.0))
                 .text_size(TYPE_MICRO)
-                .font_weight(FontWeight::SEMIBOLD)
+                .font_weight(FontWeight::MEDIUM)
                 .text_color(rush.text)
                 .child(title)
                 .children(action.map(|icon| div().ml_auto().size(px(22.0)).flex().items_center().justify_center().child(Icon::new(icon).size(px(13.0)).text_color(rush.icon)))),
@@ -195,6 +195,25 @@ fn grid(cells: Vec<AnyElement>, trailing: Option<AnyElement>) -> AnyElement {
 }
 
 fn prop(glyph: &str, value: String, rush: RushTheme) -> AnyElement {
+    prop_cell(div().w(px(11.0)).flex_shrink_0().text_center().text_color(rush.text_subtle).child(glyph.to_owned()).into_any_element(), value, rush)
+}
+
+fn prop_icon(icon: KitIcon, value: String, rush: RushTheme) -> AnyElement {
+    prop_cell(
+        div()
+            .w(px(11.0))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(Icon::new(icon).size(px(11.0)).text_color(rush.text_subtle))
+            .into_any_element(),
+        value,
+        rush,
+    )
+}
+
+fn prop_cell(leading: AnyElement, value: String, rush: RushTheme) -> AnyElement {
     h_flex()
         .h(px(26.0))
         .px_2()
@@ -203,7 +222,7 @@ fn prop(glyph: &str, value: String, rush: RushTheme) -> AnyElement {
         .bg(rush.item)
         .text_size(TYPE_MICRO)
         .text_color(rush.text)
-        .child(div().w(px(11.0)).flex_shrink_0().text_center().text_color(rush.text_subtle).child(glyph.to_owned()))
+        .child(leading)
         .child(div().min_w_0().truncate().child(value))
         .into_any_element()
 }

@@ -7,7 +7,6 @@ pub mod chat;
 pub mod links;
 pub mod settings;
 pub mod spaces;
-pub mod team;
 pub mod routines;
 pub mod telegram;
 
@@ -18,4 +17,3 @@ pub use chat::ChatView;
 pub use connect::ServerConnectView;
 pub use settings::SettingsView;
 pub use spaces::SpacesView;
-pub use team::TeamView;

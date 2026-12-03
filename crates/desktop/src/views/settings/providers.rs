@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use crate::brand_logos::render_provider_logo;
 use crate::models::{ProviderKind, ProviderProfileSummary};
-use crate::theme::{RushTheme, TYPE_SECONDARY, ghost_button};
+use crate::theme::{RushTheme, TYPE_MICRO, TYPE_SECONDARY, ghost_button};
 
 use super::components::{
     DotTone, destructive_button, inline_feedback, neutral_chip, page_header, primary_button,
@@ -153,25 +153,23 @@ fn render_profiles_group(
             this.start_openrouter_oauth(cx);
         }));
 
-    let count_label = if view.profiles.is_empty() {
-        "No profiles yet".to_owned()
-    } else {
-        count_noun(view.profiles.len(), "profile", "profiles")
-    };
+    let count_label = (!view.profiles.is_empty())
+        .then(|| count_noun(view.profiles.len(), "profile", "profiles"));
 
-    let mut rows: Vec<AnyElement> = vec![
-        settings_row(
-            count_label,
-            None,
-            None,
-            [
-                openrouter_btn.into_any_element(),
-                refresh_btn.into_any_element(),
-            ],
-            rush,
-        )
-        .into_any_element(),
-    ];
+    let mut rows: Vec<AnyElement> = Vec::new();
+
+    if view.profiles.is_empty() && view.profiles_feedback.is_none() {
+        rows.push(
+            settings_row(
+                "No profiles yet",
+                None,
+                None,
+                std::iter::empty::<AnyElement>(),
+                rush,
+            )
+            .into_any_element(),
+        );
+    }
 
     for (idx, profile) in view.profiles.iter().enumerate() {
         rows.push(render_profile_row(
@@ -193,7 +191,22 @@ fn render_profiles_group(
         );
     }
 
-    settings_group(Some("Profiles"), None, None, rows, rush)
+    let trailing = h_flex()
+        .items_center()
+        .gap_2()
+        .when_some(count_label, |this, label| {
+            this.child(
+                div()
+                    .text_size(TYPE_MICRO)
+                    .text_color(rush.text_subtle)
+                    .child(label),
+            )
+        })
+        .child(openrouter_btn)
+        .child(refresh_btn)
+        .into_any_element();
+
+    settings_group(Some("Profiles"), Some(trailing), None, rows, rush)
 }
 
 fn render_profile_row(
@@ -237,6 +250,10 @@ fn render_profile_row(
     }
     let detail_joined = detail_parts.join(" · ");
 
+    let server_ready = view.app_state.read(cx).server_status.is_ready();
+    let deleting_this = view.deleting_profile_id.as_deref() == Some(profile.id.as_str());
+    let confirming_delete = view.confirm_delete_profile_id.as_deref() == Some(profile.id.as_str());
+
     let mut actions: Vec<AnyElement> = Vec::new();
     if is_active {
         // The only marker of the active profile, so it stays — as plain text, not a pill.
@@ -248,6 +265,7 @@ fn render_profile_row(
         actions.push(
             soft_button(("profile-activate", idx), cx, rush)
                 .label("Set active")
+                .disabled(!server_ready || deleting_this)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.activate_profile(&pid, &kind, &default_model, cx);
                 }))
@@ -265,7 +283,7 @@ fn render_profile_row(
                 } else {
                     "Sign in"
                 })
-                .disabled(view.oauth_busy)
+                .disabled(!server_ready || view.oauth_busy || deleting_this)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.start_profile_oauth(&pid, cx);
                 }))
@@ -273,16 +291,39 @@ fn render_profile_row(
         );
     }
 
-    let pid_del = profile.id.clone();
-    actions.push(
-        destructive_button(("profile-delete", idx), cx, rush)
-            .icon(IconName::Delete)
-            .tooltip("Delete profile")
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.delete_profile(&pid_del, cx);
-            }))
-            .into_any_element(),
-    );
+    if confirming_delete {
+        let pid_del = profile.id.clone();
+        actions.push(
+            destructive_button(("profile-delete-confirm", idx), cx, rush)
+                .label(if deleting_this { "Deleting…" } else { "Delete" })
+                .disabled(!server_ready || view.deleting_profile_id.is_some())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.delete_profile(&pid_del, cx);
+                }))
+                .into_any_element(),
+        );
+        actions.push(
+            ghost_button(("profile-delete-cancel", idx))
+                .label("Cancel")
+                .disabled(deleting_this)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.cancel_delete_profile(cx);
+                }))
+                .into_any_element(),
+        );
+    } else {
+        let pid_del = profile.id.clone();
+        actions.push(
+            destructive_button(("profile-delete", idx), cx, rush)
+                .icon(IconName::Delete)
+                .tooltip("Delete profile")
+                .disabled(!server_ready || view.deleting_profile_id.is_some())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.request_delete_profile(&pid_del, cx);
+                }))
+                .into_any_element(),
+        );
+    }
 
     settings_row_with_leading(
         render_provider_logo(&profile.provider_kind, 20.0, cx),
@@ -337,8 +378,7 @@ fn render_oauth_card(
     let dismiss_btn = ghost_button("oauth-dismiss")
         .label("Dismiss")
         .on_click(cx.listener(|this, _, _, cx| {
-            this.oauth_session = None;
-            cx.notify();
+            this.dismiss_oauth_session(cx);
         }));
 
     rows.push(
@@ -562,9 +602,10 @@ fn render_credentials_group(
         let field_save = field.to_owned();
         let field_clear = field.to_owned();
 
+        let server_ready = view.app_state.read(cx).server_status.is_ready();
         let save_btn = soft_button(("cred-save", idx), cx, rush)
             .label("Save")
-            .disabled(view.saving_credentials || !view.app_state.read(cx).server_status.is_ready())
+            .disabled(view.saving_credentials || !server_ready)
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.save_credential_field(&field_save, false, Some(window), cx);
             }));
@@ -581,7 +622,7 @@ fn render_credentials_group(
             trailing.push(
                 destructive_button(("cred-clear", idx), cx, rush)
                     .label("Clear")
-                    .disabled(view.saving_credentials)
+                    .disabled(view.saving_credentials || !server_ready)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.save_credential_field(&field_clear, true, Some(window), cx);
                     }))
@@ -620,7 +661,7 @@ fn render_credentials_group(
     settings_group(
         Some("API keys"),
         None,
-        Some("Keys are saved to credentials.toml on this Mac and stay hidden after saving."),
+        Some("Keys are stored locally and stay hidden after saving."),
         rows,
         rush,
     )

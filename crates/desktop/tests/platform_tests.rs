@@ -11,8 +11,10 @@ use rushdino_desktop::models::{
 
 #[test]
 fn signer_canonical_strips_query_and_matches_expected_hmac() {
-    let secret =
-        Signer::decode_hex("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f");
+    let secret = Signer::decode_hex(
+        "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    )
+    .expect("valid secret hex");
     assert_eq!(secret.len(), 32);
 
     let canonical_with_query = Signer::canonical_message(
@@ -54,6 +56,13 @@ fn signer_canonical_strips_query_and_matches_expected_hmac() {
     assert_eq!(h1, h2);
     assert!(h1.starts_with("HMAC-SHA256 1700000000.nonce123."));
     assert!(!h1.contains('='));
+}
+
+#[test]
+fn signer_decode_hex_rejects_empty_odd_and_non_hex() {
+    assert!(Signer::decode_hex("").is_err());
+    assert!(Signer::decode_hex("abc").is_err());
+    assert!(Signer::decode_hex("zzzz").is_err());
 }
 
 #[test]
@@ -248,17 +257,20 @@ fn conversation_updates_and_space_view_deserialize() {
         "conversationId": "desktop",
         "payload": {
             "spec": {
-                "title": "Approve command",
+                "title": "Choose a target",
                 "fields": []
-            },
-            "approval": {
-                "command": "git status",
-                "cwd": "/tmp"
             }
         }
     }"#;
     let req: InputRequest = serde_json::from_str(input_req_json).expect("valid InputRequest");
-    assert_eq!(req.approval_command(), Some("git status"));
+    assert_eq!(req.request_id, "req-1");
+    assert_eq!(req.payload.spec.title, "Choose a target");
+    let legacy_section: rushdino_desktop::state::SettingsSectionKind =
+        serde_json::from_str("\"security\"").expect("legacy security section alias");
+    assert_eq!(
+        legacy_section,
+        rushdino_desktop::state::SettingsSectionKind::General
+    );
 
     let convs = vec![ConversationSummary {
         id: "desktop".to_owned(),
@@ -511,7 +523,8 @@ fn backend_starts_and_fetches_live_endpoints_with_a_retired_web_section() {
             .expect("managed backend should start with an old [web] section on a busy port");
         assert_eq!(health.status, "ok");
 
-        let api = ApiClient::new(backend.base_url.clone(), &backend.secret_hex);
+        let api = ApiClient::new(backend.base_url.clone(), &backend.secret_hex)
+            .expect("valid backend secret");
         let _agents = api.list_agents().await.expect("GET /api/agents");
         let _spaces = api.list_spaces().await.expect("GET /api/spaces");
         let catalog = api

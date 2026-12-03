@@ -90,7 +90,7 @@ impl RootShell {
 
     fn active_view(&self, section: NavSection) -> AnyElement {
         match section {
-            NavSection::Chat | NavSection::Team => self.chat_view.clone().into_any_element(),
+            NavSection::Chat => self.chat_view.clone().into_any_element(),
             NavSection::Brain => self.brain_view.clone().into_any_element(),
             NavSection::Board => self.board_view.clone().into_any_element(),
             NavSection::Channels => self.channels_view.clone().into_any_element(),
@@ -104,7 +104,7 @@ impl RootShell {
 fn has_page_sidebar(section: NavSection, space_page_open: bool) -> bool {
     matches!(
         section,
-        NavSection::Chat | NavSection::Team | NavSection::Brain | NavSection::Settings
+        NavSection::Chat | NavSection::Brain | NavSection::Settings
     ) || (section == NavSection::Spaces && space_page_open)
 }
 
@@ -192,6 +192,7 @@ impl Render for RootShell {
                                 show_connect || !has_page_sidebar(active_section, space_page_open),
                                 |this| this.bg(rush.canvas),
                             )
+                            .children(status_banner)
                             .child(
                                 div()
                                     .flex_1()
@@ -199,8 +200,7 @@ impl Render for RootShell {
                                     .w_full()
                                     .overflow_hidden()
                                     .child(active_view),
-                            )
-                            .children(status_banner),
+                            ),
                     ),
             )
             .child(window_drag_tracker())

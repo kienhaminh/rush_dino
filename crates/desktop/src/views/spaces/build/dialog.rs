@@ -347,7 +347,7 @@ impl BuildSpaceView {
                     .gap_2()
                     .p(px(10.0))
                     .rounded(RADIUS_LG)
-                    .bg(rush.sunken)
+                    .bg(rush.item)
                     .child(
                         h_flex()
                             .gap_1p5()

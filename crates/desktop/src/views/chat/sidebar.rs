@@ -144,7 +144,8 @@ pub fn render_sidebar(
                     .pb_3()
                     .gap_0p5()
                     .overflow_y_scrollbar()
-                    .child(
+                    .child({
+                        let main_selected = active_bot_id == "main";
                         // Hero Dino block
                         v_flex()
                             .id("home-hero-dino")
@@ -157,7 +158,8 @@ pub fn render_sidebar(
                             .mb(px(14.0))
                             .rounded(RADIUS_LG)
                             .cursor_pointer()
-                            .hover(|s| s.bg(rush.fill))
+                            .when(main_selected, |this| this.bg(rush.selection))
+                            .when(!main_selected, |this| this.hover(|s| s.bg(rush.fill)))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.select_bot("main".to_owned(), cx);
                             }))
@@ -176,8 +178,8 @@ pub fn render_sidebar(
                                     .line_height(px(16.0))
                                     .text_color(rush.text_subtle)
                                     .child("Main"),
-                            ),
-                    )
+                            )
+                    })
                     .when(peers.is_empty(), |this| {
                         this.child(
                             div()
@@ -272,6 +274,7 @@ pub fn render_sidebar(
                                 })
                                 .when(!selected, |this| this.hover(|s| s.bg(rush.fill)))
                                 .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.select_bot("main".to_owned(), cx);
                                     this.select_conversation(conv_id.clone(), cx);
                                 }))
                                 .child(
@@ -325,6 +328,14 @@ pub fn render_bot_editor_overlay(
             .items_center()
             .justify_center()
             .p_6()
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.close_bot_editor(cx);
+            }))
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" {
+                    this.close_bot_editor(cx);
+                }
+            }))
             .child(
                 v_flex()
                     .id("bot-editor-modal")
@@ -335,9 +346,11 @@ pub fn render_bot_editor_overlay(
                     .rounded(RADIUS_LG)
                     .bg(rush.raised)
                     .shadow(rush.shadow_float())
+                    .on_click(|_, _, cx| cx.stop_propagation())
                     .child(
                         h_flex()
                             .w_full()
+                            .flex_shrink_0()
                             .items_center()
                             .justify_between()
                             .child(
@@ -357,7 +370,14 @@ pub fn render_bot_editor_overlay(
                                     .child(Icon::new(IconName::Close).size(px(14.0))),
                             ),
                     )
-                    .when_some(editor.error.clone(), |this, err| {
+                    .child(
+                        v_flex()
+                            .id("bot-editor-body")
+                            .flex_1()
+                            .min_h_0()
+                            .gap_3()
+                            .overflow_y_scrollbar()
+                            .when_some(editor.error.clone(), |this, err| {
                         this.child(
                             h_flex()
                                 .w_full()
@@ -449,10 +469,12 @@ pub fn render_bot_editor_overlay(
                         "System prompt",
                         Textarea::new(&editor.system_prompt_input),
                         rush,
-                    ))
+                    )),
+                    )
                     .child(
                         h_flex()
                             .w_full()
+                            .flex_shrink_0()
                             .items_center()
                             .justify_end()
                             .gap_2()

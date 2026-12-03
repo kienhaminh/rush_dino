@@ -1,31 +1,15 @@
 use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Local, NaiveDate};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::models::{
     AgentSummary, ChatMessage, ChatRole, ConversationSummary, InputFieldSpec, InputFieldType,
-    InputRequest, InputRequestSpec, ShellApprovalDetails, TeamMessage,
+    InputRequest, InputRequestSpec, TeamMessage,
 };
-
-pub const THINKING_LEVELS: [(&str, &str); 4] = [
-    ("off", "Off"),
-    ("low", "Low"),
-    ("medium", "Medium"),
-    ("high", "High"),
-];
 
 pub const INITIAL_VISIBLE_TURNS: usize = 60;
 pub const OLDER_TURNS_PAGE_SIZE: usize = 40;
-
-pub fn normalize_thinking_level(level: &str) -> &'static str {
-    match level.trim().to_ascii_lowercase().as_str() {
-        "off" | "none" => "off",
-        "low" => "low",
-        "high" => "high",
-        _ => "medium",
-    }
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolActivityItem {
@@ -313,7 +297,6 @@ pub fn format_day_label(timestamp: Option<&str>) -> Option<String> {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum InputRequestCategory<'a> {
-    Approval(&'a ShellApprovalDetails),
     Question(&'a InputFieldSpec),
     Form,
 }
@@ -339,34 +322,11 @@ pub fn choice_field_for_request(spec: &InputRequestSpec) -> Option<&InputFieldSp
 }
 
 pub fn classify_input_request(request: &InputRequest) -> InputRequestCategory<'_> {
-    if let Some(approval) = &request.payload.approval {
-        InputRequestCategory::Approval(approval)
-    } else if let Some(field) = choice_field_for_request(&request.payload.spec) {
+    if let Some(field) = choice_field_for_request(&request.payload.spec) {
         InputRequestCategory::Question(field)
     } else {
         InputRequestCategory::Form
     }
-}
-
-pub fn approval_decision_values(request: &InputRequest, decision: &str) -> Value {
-    let field_name = request
-        .payload
-        .spec
-        .fields
-        .first()
-        .map(|f| f.name.as_str())
-        .filter(|name| !name.is_empty())
-        .unwrap_or("decision");
-    json!({ field_name: decision })
-}
-
-pub fn has_session_allow_option(request: &InputRequest) -> bool {
-    request.payload.spec.fields.iter().any(|field| {
-        field
-            .options
-            .iter()
-            .any(|opt| opt.value == "allow_session")
-    })
 }
 
 pub fn question_answer_value(

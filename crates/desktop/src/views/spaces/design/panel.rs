@@ -143,7 +143,7 @@ impl DesignSpaceView {
                                 h_flex()
                                     .gap_1()
                                     .min_w_0()
-                                    .child(div().truncate().text_size(TYPE_SECONDARY).font_weight(FontWeight::SEMIBOLD).text_color(rush.text).child(file.name.clone()))
+                                    .child(div().truncate().text_size(TYPE_SECONDARY).font_weight(FontWeight::MEDIUM).text_color(rush.text).child(file.name.clone()))
                                     .child(Icon::new(KitIcon::ChevronDown).size(px(11.0)).flex_shrink_0().text_color(rush.text_subtle)),
                             )
                             .child(div().max_w(px(170.0)).truncate().text_size(TYPE_MICRO).text_color(rush.text_subtle).child(file.path.clone())),
@@ -284,13 +284,13 @@ fn tab(label: &'static str, selected: bool, rush: RushTheme) -> AnyElement {
         .text_size(TYPE_MICRO)
         .font_weight(FontWeight::MEDIUM)
         .when(selected, |d| d.bg(rush.item).text_color(rush.text))
-        .when(!selected, |d| d.text_color(rush.text_subtle).opacity(0.6))
+        .when(!selected, |d| d.text_color(rush.text_subtle))
         .child(label)
         .into_any_element()
 }
 
 fn section_title(title: &'static str, rush: RushTheme) -> AnyElement {
-    div().h(px(32.0)).pl_1p5().flex().items_center().text_size(TYPE_MICRO).font_weight(FontWeight::SEMIBOLD).text_color(rush.text).child(title).into_any_element()
+    div().h(px(32.0)).pl_1p5().flex().items_center().text_size(TYPE_MICRO).font_weight(FontWeight::MEDIUM).text_color(rush.text).child(title).into_any_element()
 }
 
 fn tree_row(ix: usize, row: Row, rush: RushTheme, cx: &mut Context<DesignSpaceView>) -> AnyElement {
@@ -321,7 +321,7 @@ fn tree_row(ix: usize, row: Row, rush: RushTheme, cx: &mut Context<DesignSpaceVi
         .cursor_pointer()
         .text_size(TYPE_MICRO)
         .text_color(rush.text)
-        .when(row.selected, |d| d.bg(rush.accent_surface))
+        .when(row.selected, |d| d.bg(rush.selection))
         .when(!row.selected, |d| d.hover(|d| d.bg(rush.fill)))
         .on_click(cx.listener(move |this, _, _, cx| {
             this.app_state.update(cx, |s, cx| {
@@ -339,6 +339,6 @@ fn tree_row(ix: usize, row: Row, rush: RushTheme, cx: &mut Context<DesignSpaceVi
                 .flex_shrink_0()
                 .text_color(if row.selected { rush.text } else { rush.text_subtle }),
         )
-        .child(div().flex_1().min_w_0().truncate().when(row.kind.is_none(), |d| d.font_weight(FontWeight::SEMIBOLD)).child(row.label))
+        .child(div().flex_1().min_w_0().truncate().when(row.kind.is_none(), |d| d.font_weight(FontWeight::MEDIUM)).child(row.label))
         .into_any_element()
 }

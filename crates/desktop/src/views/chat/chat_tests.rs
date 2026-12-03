@@ -4,8 +4,8 @@ use serde_json::json;
 
 use crate::models::{
     AgentSummary, ChatMessage, ChatRole, ConversationSummary, InputFieldCondition, InputFieldOption,
-    InputFieldSpec, InputFieldType, InputRequest, InputRequestPayload, InputRequestSpec,
-    RichContent, RichContentBlock, ShellApprovalDetails, TeamMessage, TextFormat, ToolCall,
+    InputFieldSpec, InputFieldType, InputRequestSpec,
+    RichContent, RichContentBlock, TeamMessage, TextFormat, ToolCall,
 };
 
 use super::helpers::*;
@@ -50,10 +50,6 @@ fn make_agent(id: &str, name: &str, space_id: Option<&str>, space_lead: bool) ->
         data_capable: false,
         claim_tags: None,
         temperament: None,
-        owns: None,
-        anti_jobs: None,
-        oversight: None,
-        proof_requirements: None,
         color: None,
         avatar: None,
         space_owner: None,
@@ -68,13 +64,10 @@ fn make_agent(id: &str, name: &str, space_id: Option<&str>, space_lead: bool) ->
         model_source: None,
         mood: Default::default(),
         active_task: None,
-        activity: None,
         pending_inbox_count: 0,
         pending_approval_count: 0,
         last_completed_at: None,
-        last_outcome: None,
         last_outcome_at: None,
-        health: Default::default(),
     }
 }
 
@@ -176,69 +169,6 @@ fn markdown_fallback_uses_rich_content_then_fallback_text_then_content() {
 
     msg.rich_content = None;
     assert_eq!(renderable_message_markdown(&msg), "plain content");
-}
-
-#[test]
-fn input_request_classification_and_approval_values() {
-    let approval_req = InputRequest {
-        request_id: "req-1".to_owned(),
-        session_id: None,
-        conversation_id: None,
-        run_id: None,
-        created_at: None,
-        payload: InputRequestPayload {
-            approval: Some(ShellApprovalDetails {
-                command: "cargo test".to_owned(),
-                cwd: Some("/tmp/repo".to_owned()),
-                summary: Some("Run workspace tests".to_owned()),
-            }),
-            spec: InputRequestSpec {
-                kind: "approval".to_owned(),
-                version: 1,
-                columns: 1,
-                sections: Vec::new(),
-                title: "Approve command".to_owned(),
-                description: None,
-                submit_label: Some("Allow".to_owned()),
-                cancel_label: Some("Deny".to_owned()),
-                fields: vec![InputFieldSpec {
-                    name: "decision".to_owned(),
-                    label: "Decision".to_owned(),
-                    description: None,
-                    field_type: InputFieldType::Radio,
-                    required: true,
-                    placeholder: None,
-                    default_value: None,
-                    options: vec![
-                        InputFieldOption {
-                            label: "Allow".to_owned(),
-                            value: "allow".to_owned(),
-                        },
-                        InputFieldOption {
-                            label: "Allow for session".to_owned(),
-                            value: "allow_session".to_owned(),
-                        },
-                    ],
-                    section: None,
-                    visible_when: None,
-                    min: None,
-                    max: None,
-                    min_length: None,
-                    max_length: None,
-                }],
-            },
-        },
-    };
-
-    assert!(matches!(
-        classify_input_request(&approval_req),
-        InputRequestCategory::Approval(_)
-    ));
-    assert!(has_session_allow_option(&approval_req));
-    assert_eq!(
-        approval_decision_values(&approval_req, "allow"),
-        json!({ "decision": "allow" })
-    );
 }
 
 #[test]
@@ -473,4 +403,79 @@ fn active_run_bubble_hides_while_pending_request_card_is_visible() {
     assert!(!should_show_active_run_bubble(true, Some(&approval), true));
     assert!(!should_show_active_run_bubble(true, Some(&completed), false));
     assert!(!should_show_active_run_bubble(false, Some(&running), false));
+}
+
+#[test]
+fn transcript_plan_sync_preserves_viewport_anchor_on_prepend_and_remeasures_streaming_tail() {
+    use crate::models::ChatRole;
+    use crate::views::chat::transcript::{
+        ListSyncPlan, TranscriptRow, build_transcript_plan, plan_list_sync,
+    };
+
+    let options = build_bot_options(&[]);
+    let main_bot = active_bot_option(&options, None);
+    let history = vec![
+        make_msg("u1", ChatRole::User, "first"),
+        make_msg("a1", ChatRole::Assistant, "reply 1"),
+        make_msg("u2", ChatRole::User, "second"),
+        make_msg("a2", ChatRole::Assistant, "reply 2"),
+    ];
+
+    let initial = build_transcript_plan(
+        main_bot,
+        &history,
+        &[],
+        &[],
+        &[],
+        None,
+        &[],
+        2,
+        false,
+        false,
+    );
+    assert!(matches!(initial.rows[0], TranscriptRow::LoadOlder { hidden_turns: 2 }));
+
+    // Streaming delta updates last assistant message without changing keys -> Remeasure tail.
+    let mut streamed = history.clone();
+    streamed[3].content.push_str(" more streamed tokens");
+    let after_stream = build_transcript_plan(
+        main_bot,
+        &streamed,
+        &[],
+        &[],
+        &[],
+        None,
+        &[],
+        2,
+        false,
+        false,
+    );
+    assert_eq!(initial.keys, after_stream.keys);
+    assert!(matches!(
+        plan_list_sync(&initial.keys, initial.tail_fp, &after_stream.keys, after_stream.tail_fp),
+        ListSyncPlan::Remeasure(_)
+    ));
+
+    // Expanding visible_turn_limit prepends earlier turns -> PrependAndTail keeps anchor aligned.
+    let expanded = build_transcript_plan(
+        main_bot,
+        &streamed,
+        &[],
+        &[],
+        &[],
+        None,
+        &[],
+        10,
+        false,
+        false,
+    );
+    assert_eq!(
+        plan_list_sync(&after_stream.keys, after_stream.tail_fp, &expanded.keys, expanded.tail_fp),
+        ListSyncPlan::PrependAndTail {
+            old_prefix: 2,
+            new_prefix: 3,
+            tail_range: None,
+            remeasure: None,
+        }
+    );
 }

@@ -507,7 +507,7 @@ impl BoardView {
                             .flex_1()
                             .text_size(TYPE_SECONDARY)
                             .text_color(rush.text_subtle)
-                            .child("Board"),
+                            .child("Task"),
                     )
                     .child(
                         icon_button("board-drawer-close")
@@ -589,9 +589,9 @@ impl Render for BoardView {
                 .text_size(TYPE_SECONDARY)
                 .text_color(rush.text_muted)
                 .child(Spinner::new().small().color(rush.text_muted))
-                .child("Loading workspace…")
+                .child("Loading board…")
                 .into_any_element(),
-            BoardLoad::Error(_) => v_flex()
+            BoardLoad::Error(err) => v_flex()
                 .flex_1()
                 .items_center()
                 .justify_center()
@@ -610,7 +610,7 @@ impl Render for BoardView {
                         .text_size(TYPE_SECONDARY)
                         .line_height(px(18.0))
                         .text_color(rush.text_muted)
-                        .child("Check your local server connection and try again."),
+                        .child(err),
                 )
                 .child(
                     div()

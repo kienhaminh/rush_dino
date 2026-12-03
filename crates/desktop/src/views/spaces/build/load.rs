@@ -328,26 +328,11 @@ impl AppState {
         cx.notify();
     }
 
-    pub fn build_bootstrap_team(&mut self, cx: &mut Context<Self>) {
-        let Some(api) = self.api.clone() else {
-            return;
-        };
-        self.spawn_tokio(
-            cx,
-            async move { api.build_bootstrap_team().await },
-            |s, result, cx| match result {
-                Ok(_) => s.refresh_agents(cx),
-                Err(err) => s.space_pages.build.action_error = Some(message(err)),
-            },
-        );
-    }
-
     /// Answers one of Dino's open questions in the thread; `None` skips it.
     pub fn build_answer(
         &mut self,
         request_id: String,
         values: Option<Value>,
-        command: Option<String>,
         cx: &mut Context<Self>,
     ) {
         let Some(api) = self.api.clone() else {
@@ -355,7 +340,7 @@ impl AppState {
         };
         self.spawn_tokio(
             cx,
-            async move { api.answer_chat_input(&request_id, values, command.as_deref()).await },
+            async move { api.answer_chat_input(&request_id, values).await },
             |s, result, cx| match result {
                 Ok(_) => s.load_build(cx),
                 Err(err) => s.space_pages.build.action_error = Some(message(err)),

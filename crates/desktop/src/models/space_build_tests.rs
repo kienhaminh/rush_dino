@@ -200,12 +200,36 @@ fn reads_git_status_variants() {
 
 #[test]
 fn panel_shortcuts_and_tab_steps() {
-    assert_eq!(panel_shortcut("2"), Some(PanelShortcut::Tab(PanelTab::Changes)));
-    assert_eq!(panel_shortcut("@"), Some(PanelShortcut::Tab(PanelTab::Changes)));
+    assert_eq!(panel_shortcut("2"), Some(PanelShortcut::TabIndex(1)));
+    assert_eq!(panel_shortcut("@"), Some(PanelShortcut::TabIndex(1)));
+    assert_eq!(panel_shortcut("9"), Some(PanelShortcut::TabIndex(8)));
+    assert_eq!(panel_shortcut("("), Some(PanelShortcut::TabIndex(8)));
     assert_eq!(panel_shortcut("."), Some(PanelShortcut::TogglePanel));
-    assert_eq!(panel_shortcut("w"), None);
+    assert_eq!(panel_shortcut("w"), Some(PanelShortcut::CloseTab));
+    assert_eq!(panel_shortcut("W"), Some(PanelShortcut::CloseTab));
     assert_eq!(PanelTab::Overview.step(false), PanelTab::Processes);
     assert_eq!(PanelTab::Processes.step(true), PanelTab::Overview);
+
+    let office = vec![
+        OpenOfficeTab { page_id: "p1".into(), title: "Spec".into() },
+        OpenOfficeTab { page_id: "p2".into(), title: "Notes".into() },
+    ];
+    assert_eq!(panel_tab_at(0, &office), Some(ActivePanelTab::Fixed(PanelTab::Overview)));
+    assert_eq!(panel_tab_at(4, &office), Some(ActivePanelTab::OfficePage("p1".into())));
+    assert_eq!(panel_tab_at(5, &office), Some(ActivePanelTab::OfficePage("p2".into())));
+    assert_eq!(panel_tab_at(6, &office), None);
+    assert_eq!(
+        step_panel_tab(&ActivePanelTab::Fixed(PanelTab::Processes), true, &office),
+        ActivePanelTab::OfficePage("p1".into())
+    );
+    assert_eq!(
+        step_panel_tab(&ActivePanelTab::OfficePage("p2".into()), true, &office),
+        ActivePanelTab::Fixed(PanelTab::Overview)
+    );
+    assert_eq!(
+        step_panel_tab(&ActivePanelTab::Fixed(PanelTab::Overview), false, &office),
+        ActivePanelTab::OfficePage("p2".into())
+    );
 }
 
 #[test]
@@ -231,9 +255,39 @@ fn classifies_files_and_languages() {
     assert_eq!(file_kind("a/b.PNG"), FileKind::Image);
     assert_eq!(file_kind("logo.svg"), FileKind::Source);
     assert_eq!(file_kind("README.md"), FileKind::Markdown);
-    assert_eq!(language_for("src/main.rs"), Some("rust"));
-    assert_eq!(language_for("Dockerfile"), Some("dockerfile"));
-    assert_eq!(language_for("LICENSE"), None);
+    for (path, expected) in [
+        ("src/app.ts", Some("typescript")),
+        ("src/app.tsx", Some("tsx")),
+        ("src/app.js", Some("javascript")),
+        ("src/app.jsx", Some("javascript")),
+        ("src/main.rs", Some("rust")),
+        ("script.py", Some("python")),
+        ("cmd/main.go", Some("go")),
+        ("App.swift", Some("swift")),
+        ("Main.kt", Some("kotlin")),
+        ("Main.java", Some("java")),
+        ("lib.c", Some("c")),
+        ("lib.cpp", Some("cpp")),
+        ("app.rb", Some("ruby")),
+        ("schema.sql", Some("sql")),
+        ("styles.css", Some("css")),
+        ("styles.scss", Some("scss")),
+        ("index.html", Some("html")),
+        ("data.xml", Some("html")),
+        ("icon.svg", Some("html")),
+        ("config.json", Some("json")),
+        ("config.yaml", Some("yaml")),
+        ("Cargo.toml", Some("toml")),
+        ("setup.ini", Some("toml")),
+        ("run.sh", Some("bash")),
+        ("Dockerfile", Some("dockerfile")),
+        ("fix.diff", Some("diff")),
+        ("README.md", Some("markdown")),
+        ("notes.markdown", Some("markdown")),
+        ("LICENSE", None),
+    ] {
+        assert_eq!(language_for(path), expected, "{path}");
+    }
 }
 
 #[test]
@@ -299,12 +353,6 @@ fn answers_open_questions_by_shape() {
         "payload": { "spec": { "title": "Name?", "fields": [ { "name": "n", "label": "Name", "type": "text" } ] } }
     })).unwrap();
     assert_eq!(question_values(&text, "Rex"), json!({ "n": "Rex" }));
-    let approval: crate::models::InputRequest = serde_json::from_value(json!({
-        "requestId": "q3",
-        "payload": { "spec": { "title": "Run?", "fields": [] }, "approval": { "command": "rm -rf build" } }
-    })).unwrap();
-    assert!(matches!(question_shape(&approval), QuestionShape::Approval { ref command } if command == "rm -rf build"));
-    assert_eq!(question_values(&approval, "deny"), json!({ "decision": "deny" }));
 }
 
 fn space(installed: bool, enabled: bool) -> crate::models::spaces::SpaceView {

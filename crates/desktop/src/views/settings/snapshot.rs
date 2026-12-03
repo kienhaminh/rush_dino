@@ -5,13 +5,16 @@ use std::cell::RefCell;
 
 use serde_json::Value;
 
+use crate::models::UpdateStatusSnapshot;
+
 #[derive(Debug, Clone, Default)]
 pub struct SettingsFixture {
     pub config: Option<Value>,
     pub config_error: Option<String>,
-    pub security_error: Option<String>,
     /// Raw `/api/mcp/status` body; `Err` stands for a failed load.
     pub connectors: Option<Result<Value, String>>,
+    /// Seeded `/api/version/status` snapshot for `capture_ui`.
+    pub update_status: Option<UpdateStatusSnapshot>,
     /// Keep the page scrolled to its end, to capture what lies below the fold.
     pub scroll_to_bottom: bool,
 }

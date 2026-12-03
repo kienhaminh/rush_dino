@@ -6,24 +6,34 @@ use gpui::{
     Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Disableable as _, Icon, IconName, Sizable as _, h_flex,
+    Disableable as _, Icon, IconName, Sizable as _, button::Button, h_flex,
     input::{Input, InputState, TextareaState},
     v_flex,
 };
 
 use crate::models::{InputFieldSpec, InputFieldType, InputRequest};
 use crate::theme::{
-    ActiveRushTheme as _, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RADIUS_XS, RushTheme, TYPE_BODY,
-    TYPE_SECONDARY, ghost_button,
-};
-use crate::views::chat::approval_card::{
-    CALLOUT_MAX_WIDTH, render_approval_card, request_action_button,
+    RADIUS_LG, RADIUS_MD, RADIUS_PILL, RADIUS_XS, RushTheme, TYPE_BODY, TYPE_SECONDARY,
+    ghost_button, primary_button, secondary_button,
 };
 use crate::views::chat::form_card::render_form_card;
 use crate::views::chat::helpers::{
     InputRequestCategory, classify_input_request, question_answer_value,
 };
 use crate::views::chat::view::ChatView;
+
+/// Max width of the boxed decision callouts and ask boxes in the transcript.
+pub const CALLOUT_MAX_WIDTH: gpui::Pixels = px(560.0);
+
+/// Main action of a pending request: Primary only on the first pending request, so a
+/// transcript never shows two Primary buttons; later requests use Secondary.
+pub fn request_action_button(id: impl Into<gpui::ElementId>, primary: bool) -> Button {
+    if primary {
+        primary_button(id)
+    } else {
+        secondary_button(id)
+    }
+}
 
 /// Local interactive state for a pending question or form request.
 pub struct RequestDraft {
@@ -169,32 +179,19 @@ impl RequestDraft {
 
 use serde_json::Value;
 
-pub fn render_pending_input_requests(
-    view: &mut ChatView,
-    requests: &[InputRequest],
-    window: &mut Window,
+pub fn render_pending_input_request(
+    view: &ChatView,
+    req: &InputRequest,
+    primary: bool,
+    rush: RushTheme,
     cx: &mut Context<ChatView>,
-) -> Vec<AnyElement> {
-    for req in requests {
-        view.ensure_request_draft(req, window, cx);
+) -> AnyElement {
+    match classify_input_request(req) {
+        InputRequestCategory::Question(field) => {
+            render_question_card(view, req, field, primary, rush, cx)
+        }
+        InputRequestCategory::Form => render_form_card(view, req, primary, rush, cx),
     }
-
-    let rush = *cx.rush_theme();
-    requests
-        .iter()
-        .enumerate()
-        .map(|(ix, req)| {
-            // Only the first pending request carries the view's single Primary button.
-            let primary = ix == 0;
-            match classify_input_request(req) {
-                InputRequestCategory::Approval(_) => render_approval_card(req, primary, rush, cx),
-                InputRequestCategory::Question(field) => {
-                    render_question_card(view, req, field, primary, rush, cx)
-                }
-                InputRequestCategory::Form => render_form_card(view, req, primary, rush, cx),
-            }
-        })
-        .collect()
 }
 
 fn render_question_card(
@@ -324,7 +321,7 @@ fn render_question_card(
                     )))
                     .label(req.payload.spec.cancel_label.as_deref().unwrap_or("Skip"))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.resolve_input_request(req_id_skip.clone(), None, None, cx);
+                        this.resolve_input_request(req_id_skip.clone(), None, cx);
                     })),
                 )
                 .child(
@@ -346,7 +343,6 @@ fn render_question_card(
                         this.resolve_input_request(
                             req_id_submit.clone(),
                             Some(Value::Object(obj)),
-                            None,
                             cx,
                         );
                     })),

@@ -21,7 +21,7 @@ use serde_json::json;
 
 use rushdino_desktop::models::{
     AgentMood, AgentSummary, AvailableModel, BotTask, BotTelegramStatus, BundledSpaceSpec, ChatMessage, ChatRole, ConversationRun,
-    ConversationState, ConversationSummary, HealthResponse, InputRequest, ItemHealth,
+    ConversationState, ConversationSummary, HealthResponse, InputRequest,
     LocalCliSummary, ProviderProfileSummary, QuotaCredits, QuotaWindow, SpaceBotSummary, SpaceScreenSpec, SpaceView,
     SubscriptionMetrics, SystemCapabilitiesResponse, TeamMessage, ToolCall,
 };
@@ -129,7 +129,6 @@ fn scenes() -> Vec<Scene> {
         scene("home_tools", setup_home_tools, false),
         scene("home_running", setup_home_running, false),
         scene("home_failed", setup_home_failed, false),
-        scene("home_approval", setup_home_approval, false),
         scene("home_question", setup_home_question, false),
         scene("home_form", setup_home_form, false),
         scene("home_bot", setup_home_bot, false),
@@ -160,7 +159,7 @@ fn scenes() -> Vec<Scene> {
         // Inspector Work row opens that task's drawer on the Board.
         click_scene("home_work_board", setup_home, |w, _| (w - 160.0, 192.0)),
         // Inspector Setup "Model" select opens its popup menu.
-        click_scene("home_setup_model", setup_home, |w, _| (w - 80.0, 713.0)),
+        click_scene("home_setup_model", setup_home, |w, _| (w - 80.0, 680.0)),
         // Board: columns, drawer, empty, loading and error; the small window scrolls sideways.
         scene("board", setup_board, true),
         scene("board_task", setup_board_task, true),
@@ -212,10 +211,10 @@ fn scenes() -> Vec<Scene> {
         scene("spaces", setup_spaces, true),
         // Header "Install from package" (right edge of the centred 960px column).
         click_scene("spaces_install", setup_spaces, |w, _| {
-            ((w / 2.0 + 472.0).min(w - 32.0) - 78.0, 54.0)
+            ((w / 2.0 + 472.0).min(w - 32.0) - 78.0, 37.0)
         }),
-        // "Query" on the first installed space card.
-        click_scene("spaces_query", setup_spaces, |_, _| (313.0, 246.0)),
+        // "Query" on the first installed space card (Developer mode).
+        click_scene("spaces_query", setup_spaces_query, |_, _| (310.0, 230.0)),
         // Space · Build (data seeded into `space_pages.build`; the panel is 480px on the right).
         scene("space_build", setup_space_build, true),
         scene("space_build_new", setup_space_build_new, true),
@@ -313,7 +312,6 @@ fn scenes() -> Vec<Scene> {
         scene("settings_general_devmode", setup_settings_general_devmode, true),
         scene("settings_general_devmode_end", setup_settings_general_devmode_end, true),
         scene("settings_general_connectors_error", setup_settings_general_connectors_error, false),
-        scene("settings_security", setup_settings_security, true),
         scene("settings_metrics", setup_metrics, true),
         scene("settings_metrics_sparse", setup_metrics_sparse, false),
         scene("settings_metrics_empty", setup_metrics_empty, false),
@@ -330,18 +328,6 @@ fn scenes() -> Vec<Scene> {
         scene("settings_metrics_bottlenecks", setup_metrics_bottlenecks, true),
         scene("settings_metrics_bottlenecks_error", setup_metrics_bottlenecks_error, false),
         scene("settings_metrics_devmode_off", setup_metrics_devmode_off, false),
-        scene("settings_security_full_access", setup_settings_security_full_access, false),
-        scene("settings_security_unavailable", setup_settings_security_unavailable, false),
-        // Server not ready: both controls dimmed, a click on Full Access opens nothing.
-        click_scene("settings_security_disabled", setup_settings_security_starting, SECURITY_FULL_ACCESS),
-        click_scene("settings_security_confirm_full_access", setup_settings_security, SECURITY_FULL_ACCESS),
-        steps_scene("settings_security_confirm_escape", setup_settings_security, Some(SECURITY_FULL_ACCESS), &[], Some("escape")),
-        steps_scene("settings_security_confirm_enter", setup_settings_security, Some(SECURITY_FULL_ACCESS), &[], Some("enter")),
-        click_scene("settings_security_confirm_sandbox", setup_settings_security, SECURITY_SANDBOX),
-        // Clicking the chosen segment only focuses the control; arrows then move the choice.
-        click_scene("settings_security_keyboard_focus", setup_settings_security_no_typesafe, SECURITY_STANDARD),
-        steps_scene("settings_security_keyboard_right", setup_settings_security_no_typesafe, Some(SECURITY_STANDARD), &[], Some("right")),
-        steps_scene("settings_security_keyboard_end", setup_settings_security, Some(SECURITY_STANDARD), &[], Some("end")),
         // Add provider form (OpenAI by default: sign-in only).
         click_scene("settings_providers_add", setup_settings_providers, |w, _| {
             (280.0 + (w - 280.0) / 2.0 + 263.0, 36.0)
@@ -745,43 +731,6 @@ fn setup_home_failed(state: &mut AppState) {
     );
 }
 
-fn setup_home_approval(state: &mut AppState) {
-    short_transcript(state);
-    set_run(state, run("awaiting_approval", None, Some("shell")));
-    set_requests(
-        state,
-        json!({
-            "requestId": "req-approval",
-            "conversationId": "desktop",
-            "runId": "run-1",
-            "payload": {
-                "spec": {
-                    "kind": "approval",
-                    "title": "Run a shell command",
-                    "description": "Removes the stale worktree left by session 3e8379.",
-                    "fields": [{
-                        "name": "decision",
-                        "label": "Decision",
-                        "type": "radio",
-                        "required": true,
-                        "options": [
-                            { "label": "Allow once", "value": "allow" },
-                            { "label": "Allow for this session", "value": "allow_session" },
-                            { "label": "Deny", "value": "deny" }
-                        ]
-                    }]
-                },
-                "approval": {
-                    "command": "git worktree remove ../RushDino-bots --force",
-                    "cwd": "/Users/dino/Code/RushDino",
-                    "summary": "Removes the stale worktree left by session 3e8379."
-                }
-            },
-            "createdAt": "2026-11-29T18:02:00Z"
-        }),
-    );
-}
-
 fn setup_home_question(state: &mut AppState) {
     short_transcript(state);
     set_run(state, run("awaiting_input", None, None));
@@ -1045,6 +994,11 @@ fn setup_spaces(state: &mut AppState) {
     state.active_section = NavSection::Spaces;
 }
 
+fn setup_spaces_query(state: &mut AppState) {
+    setup_spaces(state);
+    state.developer_mode = true;
+}
+
 fn setup_settings_general(state: &mut AppState) {
     state.active_section = NavSection::Settings;
     state.active_settings_section = SettingsSectionKind::General;
@@ -1056,19 +1010,19 @@ fn setup_settings_providers(state: &mut AppState) {
 }
 
 /// The Bot Info panel's Telegram "Connect" button and "Create a routine" row (right-anchored).
-const TELEGRAM_CONNECT: ClickAt = |w, _| (w - 63.0, 630.0);
+const TELEGRAM_CONNECT: ClickAt = |w, _| (w - 63.0, 592.0);
 const CREATE_ROUTINE: ClickAt = |w, _| (w - 195.0, 497.0);
 
 fn setup_telegram_disconnected(_: &mut AppState) {
     telegram_snapshot::set(Some(json!({
-        "agentId": "main", "connected": false, "state": "disconnected",
+        "botId": "main", "connected": false, "state": "disconnected",
         "paired": false, "tokenConfigured": false,
     })));
 }
 
 fn setup_telegram_pairing(_: &mut AppState) {
     telegram_snapshot::set(Some(json!({
-        "agentId": "main", "connected": false, "state": "pairing",
+        "botId": "main", "connected": false, "state": "pairing",
         "botUsername": "rushdino_dino_bot", "paired": false,
         "pairingCode": "K7Q2MX", "tokenConfigured": true,
     })));
@@ -1079,7 +1033,7 @@ const TELEGRAM_DISCONNECT: ClickAt = |w, _| (w / 2.0 + 78.0, 300.0);
 
 fn setup_telegram_busy(_: &mut AppState) {
     telegram_snapshot::set(Some(json!({
-        "agentId": "main", "state": "disconnected", "tokenConfigured": false, "busy": true,
+        "botId": "main", "state": "disconnected", "tokenConfigured": false, "busy": true,
     })));
 }
 
@@ -1097,7 +1051,7 @@ fn setup_telegram_connected(state: &mut AppState) {
         },
     );
     telegram_snapshot::set(Some(json!({
-        "agentId": "main", "connected": true, "state": "connected",
+        "botId": "main", "connected": true, "state": "connected",
         "botUsername": "rushdino_dino_bot", "paired": true,
         "allowedUsername": "operator", "tokenConfigured": true,
     })));
@@ -1224,13 +1178,12 @@ fn setup_routines_empty(_: &mut AppState) {
     routines_snapshot::set(Some(json!({ "items": [] })));
 }
 
-fn settings_config_fixture(policy: &str, sandbox: bool) -> serde_json::Value {
+fn settings_config_fixture() -> serde_json::Value {
     json!({
         "host": "127.0.0.1",
         "port": 4100,
         "data_dir": "/Users/operator/.rushdino",
         "log_level": "info",
-        "security": { "permission_policy": policy, "sandbox": sandbox },
         "limits": { "consecutive_failures_before_pause": 3 },
         "agent": { "typesafe_key_set": true },
     })
@@ -1244,12 +1197,38 @@ fn connectors_fixture() -> serde_json::Value {
     ])
 }
 
+fn update_status_fixture() -> rushdino_desktop::models::UpdateStatusSnapshot {
+    serde_json::from_value(json!({
+        "currentVersion": "0.1.3",
+        "installSupported": true,
+        "managedService": true,
+        "mode": "auto",
+        "effectiveMode": "auto",
+        "staged": {
+            "version": "0.1.4",
+            "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        },
+        "lastCheck": {
+            "at": "2026-12-02T10:00:00Z",
+            "error": null
+        },
+        "lastUpdate": {
+            "version": "0.1.3",
+            "status": "active",
+            "at": "2026-11-28T09:00:00Z"
+        },
+        "applyRequested": false
+    }))
+    .unwrap()
+}
+
 fn setup_settings_general_devmode(state: &mut AppState) {
     setup_settings_general(state);
     state.developer_mode = true;
     settings_snapshot::set(Some(SettingsFixture {
-        config: Some(settings_config_fixture("standard", true)),
+        config: Some(settings_config_fixture()),
         connectors: Some(Ok(connectors_fixture())),
+        update_status: Some(update_status_fixture()),
         ..Default::default()
     }));
 }
@@ -1258,8 +1237,9 @@ fn setup_settings_general_devmode_end(state: &mut AppState) {
     setup_settings_general(state);
     state.developer_mode = true;
     settings_snapshot::set(Some(SettingsFixture {
-        config: Some(settings_config_fixture("standard", true)),
+        config: Some(settings_config_fixture()),
         connectors: Some(Ok(connectors_fixture())),
+        update_status: Some(update_status_fixture()),
         scroll_to_bottom: true,
         ..Default::default()
     }));
@@ -1268,7 +1248,7 @@ fn setup_settings_general_devmode_end(state: &mut AppState) {
 fn setup_settings_general_connectors_error(state: &mut AppState) {
     setup_settings_general(state);
     settings_snapshot::set(Some(SettingsFixture {
-        config: Some(settings_config_fixture("standard", true)),
+        config: Some(settings_config_fixture()),
         connectors: Some(Err("Server returned HTTP 502".to_owned())),
         ..Default::default()
     }));
@@ -1466,8 +1446,8 @@ fn setup_metrics_bottlenecks(state: &mut AppState) {
         ],
         "tools": [{ "name": "bash", "calls": 620, "resultTokens": 910_000, "meanResultTokens": 1_468, "carriedTokens": 2_400_000, "traceIds": ["t3"] }],
         "skills": { "note": "Index cost is per call; body cost is when a skill is opened.", "items": [] },
-        "cacheBreaks": [{ "conversationId": "conversation-0123456789", "agentId": "main", "breaks": 3, "cacheWriteTokensAfter": 54_000 }],
-        "loops": [{ "traceId": "t1", "conversationId": "conversation-9876543210", "agentId": "research", "llmCalls": 42, "toolCalls": 41, "totalTokens": 1_300_000 }]
+        "cacheBreaks": [{ "conversationId": "conversation-0123456789", "botId": "main", "breaks": 3, "cacheWriteTokensAfter": 54_000 }],
+        "loops": [{ "traceId": "t1", "conversationId": "conversation-9876543210", "botId": "research", "llmCalls": 42, "toolCalls": 41, "totalTokens": 1_300_000 }]
     } }));
 }
 
@@ -1479,52 +1459,6 @@ fn setup_metrics_bottlenecks_error(state: &mut AppState) {
 fn setup_metrics_devmode_off(state: &mut AppState) {
     metrics_tab(state, "Compare", json!({}));
     state.developer_mode = false;
-}
-
-fn setup_settings_security(state: &mut AppState) {
-    state.active_section = NavSection::Settings;
-    state.active_settings_section = SettingsSectionKind::Security;
-    settings_snapshot::set(Some(SettingsFixture {
-        config: Some(settings_config_fixture("standard", true)),
-        ..Default::default()
-    }));
-}
-
-/// Settings content is a 640 px column centred right of the 280 px sidebar.
-const SECURITY_FULL_ACCESS: ClickAt = |w, _| (397.0 + w / 2.0, 136.0);
-const SECURITY_STANDARD: ClickAt = |w, _| (213.0 + w / 2.0, 136.0);
-const SECURITY_SANDBOX: ClickAt = |w, _| (430.0 + w / 2.0, 271.0);
-
-fn setup_settings_security_starting(state: &mut AppState) {
-    setup_settings_security(state);
-    state.server_status = ServerStatus::Starting;
-}
-
-fn setup_settings_security_no_typesafe(state: &mut AppState) {
-    setup_settings_security(state);
-    let mut config = settings_config_fixture("standard", true);
-    config["agent"]["typesafe_key_set"] = json!(false);
-    settings_snapshot::set(Some(SettingsFixture {
-        config: Some(config),
-        ..Default::default()
-    }));
-}
-
-fn setup_settings_security_full_access(state: &mut AppState) {
-    setup_settings_security(state);
-    settings_snapshot::set(Some(SettingsFixture {
-        config: Some(settings_config_fixture("full_access", false)),
-        security_error: Some("Could not reach the local server.".to_owned()),
-        ..Default::default()
-    }));
-}
-
-fn setup_settings_security_unavailable(state: &mut AppState) {
-    setup_settings_security(state);
-    settings_snapshot::set(Some(SettingsFixture {
-        config_error: Some("Server returned HTTP 502".to_owned()),
-        ..Default::default()
-    }));
 }
 
 fn brain_fixture() -> BrainData {
@@ -1758,7 +1692,6 @@ fn apply_base_fixture(state: &mut AppState) {
     state.team_activity.clear();
     state.space_pages = Default::default();
     state.direct_bot_messages.clear();
-    state.direct_bot_cursor = None;
     state.feed_error = None;
     state.last_error = None;
     state.active_settings_section = SettingsSectionKind::General;
@@ -1768,8 +1701,6 @@ fn apply_base_fixture(state: &mut AppState) {
         provider: Some("openai".to_owned()),
         chat_ready: Some(true),
         connection_required: Some(false),
-        shell_sandbox: Some(true),
-        shell_fence: Some("seatbelt".to_owned()),
         uptime_secs: Some(120),
         effective_profile_id: Some("codex-prolite".to_owned()),
         runtime_unavailable_error: None,
@@ -2133,10 +2064,6 @@ fn fixture_agent(
         data_capable: false,
         claim_tags: None,
         temperament: None,
-        owns: None,
-        anti_jobs: None,
-        oversight: None,
-        proof_requirements: None,
         color: None,
         avatar: None,
         space_owner: None,
@@ -2151,13 +2078,10 @@ fn fixture_agent(
         model_source: resolved_model.map(|_| "default".to_owned()),
         mood: AgentMood::Idle,
         active_task: None,
-        activity: None,
         pending_inbox_count: 0,
         pending_approval_count: 0,
         last_completed_at: None,
-        last_outcome: None,
         last_outcome_at: None,
-        health: ItemHealth::default(),
     }
 }
 

@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use gpui::{
     AnyElement, App, BoxShadow, Div, ElementId, Global, Hsla, InteractiveElement, IntoElement,
     ParentElement, Pixels, SharedString, StatefulInteractiveElement, Styled, Window,
@@ -42,7 +44,6 @@ pub const RADIUS_LG: Pixels = px(14.0);
 pub const RADIUS_PILL: Pixels = px(999.0);
 
 /// Type scale in points/pixels (`DESIGN.md` §4).
-pub const TYPE_DISPLAY: Pixels = px(32.0);
 pub const TYPE_HEADING: Pixels = px(24.0);
 pub const TYPE_TITLE: Pixels = px(20.0);
 pub const TYPE_HEADLINE: Pixels = px(15.0);
@@ -610,6 +611,7 @@ pub fn apply_appearance(
 
     ComponentTheme::update(cx, |theme| {
         rush.apply_to_component_colors(&mut theme.colors);
+        theme.highlight_theme = Arc::new(build_highlight_theme(&rush, is_dark));
         theme.font_family = UI_FONT_FAMILY.into();
         theme.mono_font_family = MONO_FONT_FAMILY.into();
         // `gpui_component::Root` sets `window.set_rem_size(theme.font_size)`; keep the standard
@@ -621,6 +623,90 @@ pub fn apply_appearance(
         theme.window_radius = px(16.0);
         theme.shadow = false;
     });
+}
+
+fn build_highlight_theme(
+    rush: &RushTheme,
+    dark: bool,
+) -> gpui_component::highlighter::HighlightTheme {
+    use gpui_component::highlighter::{HighlightTheme, ThemeStyle};
+
+    let mut ht = if dark {
+        (*HighlightTheme::default_dark()).clone()
+    } else {
+        (*HighlightTheme::default_light()).clone()
+    };
+    ht.name = if dark {
+        "RushDino Dark".to_owned()
+    } else {
+        "RushDino Light".to_owned()
+    };
+    ht.style.editor_background = Some(rush.sunken);
+    ht.style.editor_foreground = Some(rush.text);
+    ht.style.editor_gutter_background = Some(rush.sunken);
+    ht.style.editor_active_line = Some(rush.fill);
+    ht.style.editor_line_number = Some(rush.text_subtle);
+    ht.style.editor_active_line_number = Some(rush.text_muted);
+
+    let set_color = |slot: &mut Option<ThemeStyle>, color: Hsla| {
+        if let Some(style) = slot.as_mut() {
+            style.color = Some(color);
+        }
+    };
+    let s = &mut ht.style.syntax;
+    for slot in [
+        &mut s.keyword,
+        &mut s.preproc,
+        &mut s.tag,
+        &mut s.variable_special,
+    ] {
+        set_color(slot, rush.syntax_keyword);
+    }
+    for slot in [
+        &mut s.string,
+        &mut s.string_escape,
+        &mut s.string_regex,
+        &mut s.string_special,
+        &mut s.string_special_symbol,
+    ] {
+        set_color(slot, rush.syntax_string);
+    }
+    for slot in [&mut s.number, &mut s.boolean, &mut s.constant] {
+        set_color(slot, rush.syntax_number);
+    }
+    for slot in [&mut s.comment, &mut s.comment_doc] {
+        set_color(slot, rush.text_subtle);
+    }
+    for slot in [
+        &mut s.function,
+        &mut s.title,
+        &mut s.link_uri,
+        &mut s.link_text,
+    ] {
+        set_color(slot, rush.accent_text);
+    }
+    for slot in [
+        &mut s.type_,
+        &mut s.constructor,
+        &mut s.enum_,
+        &mut s.attribute,
+        &mut s.label,
+    ] {
+        set_color(slot, rush.series.indigo);
+    }
+    for slot in [&mut s.property, &mut s.variable, &mut s.primary] {
+        set_color(slot, rush.text);
+    }
+    for slot in [
+        &mut s.operator,
+        &mut s.punctuation,
+        &mut s.punctuation_bracket,
+        &mut s.punctuation_delimiter,
+        &mut s.punctuation_list_marker,
+    ] {
+        set_color(slot, rush.text_muted);
+    }
+    ht
 }
 
 /// Re-applies the theme when the OS appearance changes while preference is `System`.

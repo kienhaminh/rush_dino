@@ -394,6 +394,7 @@ fn suggested_section(
                         this.app_state().clone(),
                         bot_id.clone(),
                         bot_name.clone(),
+                        true,
                         window,
                         cx,
                     );
@@ -423,10 +424,7 @@ fn suggested_section(
         )
         .when(!hidden, |this| {
             this.child(inspector_box(
-                [
-                    row("inspector-suggest-routine", KitIcon::Clock, "Create a routine", true),
-                    row("inspector-suggest-board", KitIcon::Columns3, "Add to Board", false),
-                ],
+                [row("inspector-suggest-routine", KitIcon::Clock, "Create a routine", true)],
                 rush,
             ))
         })
@@ -477,10 +475,7 @@ fn setup_rows(
             .and_then(|models| models.iter().find(|m| &m.id == id))
             .map(|m| m.label().to_owned())
             .unwrap_or_else(|| id.clone()),
-        None => match &resolved {
-            Some(r) => format!("Auto ({r})"),
-            None => "Auto".to_owned(),
-        },
+        None => resolved.unwrap_or_else(|| "Default model".to_owned()),
     };
     let current_effort = if effort_unsupported {
         "Not supported"

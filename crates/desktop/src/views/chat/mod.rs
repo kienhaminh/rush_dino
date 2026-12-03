@@ -1,5 +1,5 @@
-mod approval_card;
 pub(crate) mod avatar;
+mod bot_form;
 mod composer;
 pub mod dev;
 mod form_card;

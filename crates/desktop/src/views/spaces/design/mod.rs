@@ -227,7 +227,7 @@ impl DesignSpaceView {
             return Some(
                 message(
                     "No design files yet",
-                    Some("A design file is a folder on this Mac. Its subfolders are pages and its .svg and .html files are frames. Main's turns on it can write only there.".to_owned()),
+                    Some("A design file is a folder on this computer. Its subfolders are pages and its .svg and .html files are frames. Main's turns on it can write only there.".to_owned()),
                     rush,
                 )
                 .child(div().w(px(320.0)).child(self.render_register_form(false, registering, cx)))
@@ -263,7 +263,7 @@ fn message(title: &str, body: Option<String>, rush: RushTheme) -> gpui::Div {
         .gap_2()
         .p_6()
         .bg(rush.canvas)
-        .child(div().text_size(TYPE_HEADLINE).font_weight(gpui::FontWeight::SEMIBOLD).text_color(rush.text).child(title.to_owned()))
+        .child(div().text_size(TYPE_HEADLINE).font_weight(gpui::FontWeight::MEDIUM).text_color(rush.text).child(title.to_owned()))
         .children(body.map(|b| div().max_w(px(420.0)).text_center().text_size(TYPE_SECONDARY).text_color(rush.text_subtle).child(b)))
 }
 
@@ -324,8 +324,8 @@ impl FeedHost for DesignSpaceView {
         &mut self.feed
     }
 
-    fn answer(&mut self, request_id: String, values: Option<serde_json::Value>, command: Option<String>, cx: &mut Context<Self>) {
-        self.app_state.update(cx, |s, cx| s.design_answer(request_id, values, command, cx));
+    fn answer(&mut self, request_id: String, values: Option<serde_json::Value>, cx: &mut Context<Self>) {
+        self.app_state.update(cx, |s, cx| s.design_answer(request_id, values, cx));
     }
 }
 

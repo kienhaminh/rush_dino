@@ -51,20 +51,13 @@ impl Signer {
         format!("{timestamp}:{nonce}:{method}:{path_without_query}:{body_hash}")
     }
 
-    /// Decode a hex string; invalid byte pairs are skipped.
-    pub fn decode_hex(hex_str: &str) -> Vec<u8> {
-        let bytes = hex_str.as_bytes();
-        let mut out = Vec::with_capacity(bytes.len() / 2);
-        let mut idx = 0;
-        while idx + 1 < bytes.len() {
-            if let Ok(pair) = std::str::from_utf8(&bytes[idx..idx + 2])
-                && let Ok(val) = u8::from_str_radix(pair, 16)
-            {
-                out.push(val);
-            }
-            idx += 2;
+    /// Decode a non-empty hexadecimal secret string; rejects malformed or odd-length input.
+    pub fn decode_hex(hex_str: &str) -> Result<Vec<u8>, String> {
+        let trimmed = hex_str.trim();
+        if trimmed.is_empty() {
+            return Err("API secret hex cannot be empty".to_owned());
         }
-        out
+        hex::decode(trimmed).map_err(|err| format!("Invalid API secret hex: {err}"))
     }
 
     pub fn random_secret_hex() -> String {
