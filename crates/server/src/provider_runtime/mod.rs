@@ -19,12 +19,15 @@ use crate::{
     runtime_state::{RuntimeState, RuntimeStatus},
 };
 
-pub(crate) use config::provider_config_from_profile;
-pub use config::provider_kind_label;
-pub(crate) use resolve::resolve_selected_provider_with_catalogs;
+pub(crate) use config::{provider_config_from_profile_with_cache, provider_kind_label, TokenSourceCache};
+#[cfg(test)]
+pub(crate) use resolve::resolve_default_provider;
 #[cfg(test)]
 pub use resolve::resolve_selected_provider;
-pub(crate) use resolve::{resolve_default_provider, DEFAULT_MAIN_MODEL};
+pub(crate) use resolve::{
+    resolve_default_provider_with_deps, resolve_selected_provider_with_deps, ProviderResolveDeps,
+    DEFAULT_MAIN_MODEL,
+};
 
 #[derive(Debug)]
 pub struct ResolvedRuntimeProvider {
@@ -45,17 +48,27 @@ pub async fn refresh_runtime_from_disk(
     drop(guard);
     runtime.update_redactor(&credentials);
     let mut status = RuntimeStatus::default();
-    let resolve_res =
-        crate::background_choice::resolve(config.as_ref(), runtime.credentials_path()).await;
+    let resolve_res = resolve_default_provider_with_deps(
+        config.as_ref(),
+        &credentials,
+        runtime.credentials_path(),
+        ProviderResolveDeps {
+            catalogs: Some(runtime.catalogs()),
+            cli_providers: Some(runtime.cli_providers()),
+            token_sources: Some(runtime.token_sources()),
+        },
+    )
+    .await;
 
     match resolve_res {
         Ok(resolved) => {
             // Re-read credentials after `resolve` in case OAuth token rotation persisted new secrets.
             let credentials = runtime
                 .config_store()
-                .load_credentials_with_env()
+                .load_credentials_with_env_cached()
+                .map(|c| (*c).clone())
                 .unwrap_or(credentials);
-            runtime.update_redactor(&credentials);
+            runtime.update_redactor_from_env_credentials(&credentials);
             let pool = runtime.pool();
             let service_usage = Arc::new(ServiceUsageStore::new(pool.clone()));
             let provider = Arc::new(ProviderService::from_config(&resolved.provider_config)?);

@@ -16,7 +16,8 @@ use super::{
     records,
 };
 
-const TICK: Duration = Duration::from_millis(750);
+const SAFETY_TICK: Duration = Duration::from_secs(30);
+const POST_COMMIT_RECHECK: Duration = Duration::from_millis(50);
 const BATCH: i64 = 50;
 const MAX_OUTBOX_ATTEMPTS: i64 = 3;
 const MAX_RETRY_BACKOFF: Duration = Duration::from_secs(30);
@@ -46,34 +47,85 @@ pub(crate) async fn run_outbox_worker(
     if let Err(error) = recover_interrupted_sends(rt.pool().as_ref()).await {
         tracing::warn!(%error, "failed to recover interrupted channel sends");
     }
+    let mut commit_rx = rt.conversation_commit_notifier().subscribe();
     drop(rt);
+    let mut pending_recheck: Option<Duration> = None;
     loop {
         let (Some(rt), Some(registry)) = (runtime.upgrade(), platforms.upgrade()) else {
             break;
         };
+        let notify = rt.channel_outbox_notify().clone();
+        let mut wait_duration = pending_recheck.take().unwrap_or(SAFETY_TICK);
         tokio::select! {
             _ = cancel.cancelled() => break,
             res = tick(&rt, &registry) => {
-                if let Err(error) = res {
-                    tracing::warn!(%error, "channel outbox tick failed");
+                match res {
+                    Ok(Some(delay)) => {
+                        wait_duration = wait_duration.min(delay);
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        tracing::warn!(%error, "channel outbox tick failed");
+                    }
                 }
             }
         }
+        let has_channels = rt.has_channels();
         drop(rt);
         drop(registry);
-        tokio::select! {
-            _ = cancel.cancelled() => break,
-            _ = tokio::time::sleep(TICK) => {}
+        let sleep = tokio::time::sleep(wait_duration);
+        tokio::pin!(sleep);
+        loop {
+            tokio::select! {
+                _ = cancel.cancelled() => return,
+                _ = notify.notified() => break,
+                _ = &mut sleep => break,
+                recv = commit_rx.recv() => {
+                    if matches!(recv, Err(tokio::sync::broadcast::error::RecvError::Closed)) {
+                        tokio::select! {
+                            _ = cancel.cancelled() => return,
+                            _ = notify.notified() => break,
+                            _ = &mut sleep => break,
+                        }
+                    }
+                    if has_channels {
+                        // A run completion notification can land slightly before `inbox_dispatcher`
+                        // inserts the channel reply row in `agent_messages`, so re-check once after 50ms.
+                        pending_recheck = Some(POST_COMMIT_RECHECK);
+                        break;
+                    }
+                }
+            }
         }
     }
 }
 
-/// One pass: queue what bots said, then send what is queued.
-async fn tick(runtime: &RuntimeState, platforms: &ChannelPlatformRegistry) -> Result<()> {
+/// One pass: short-circuit if no channels exist, otherwise queue what bots said and send what is queued.
+async fn tick(
+    runtime: &RuntimeState,
+    platforms: &ChannelPlatformRegistry,
+) -> Result<Option<Duration>> {
     let pool = runtime.pool();
+    let has_channels: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM channels LIMIT 1)")
+            .fetch_one(pool.as_ref())
+            .await?;
+    runtime.set_has_channels(has_channels);
+    if !has_channels {
+        return Ok(None);
+    }
     queue_main_notifications(pool.as_ref()).await?;
     queue_replies(pool.as_ref()).await?;
-    send_pending(pool.as_ref(), platforms).await
+    send_pending(pool.as_ref(), platforms).await?;
+    let now_unix = Utc::now().timestamp();
+    let next_attempt: Option<i64> = sqlx::query_scalar(
+        "SELECT MIN(next_attempt_at) FROM channel_messages \
+         WHERE direction = 'out' AND state = 'pending' AND next_attempt_at > ?1",
+    )
+    .bind(now_unix)
+    .fetch_one(pool.as_ref())
+    .await?;
+    Ok(next_attempt.map(|ts| Duration::from_secs(ts.saturating_sub(now_unix).max(1) as u64)))
 }
 
 /// Main speaks in a channel conversation through `send_user` and its run outcome.

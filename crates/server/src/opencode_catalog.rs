@@ -4,6 +4,7 @@
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
+    sync::{Arc, OnceLock},
     time::Duration,
 };
 
@@ -21,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::gateway_catalog::{
-    read_snapshot, CachedCatalog, CatalogResult, CatalogSource, SnapshotMeta,
+    cache_path, CachedCatalog, CatalogResult, CatalogSource, DiskCatalogCache, SnapshotMeta,
 };
 
 const CACHE_PREFIX: &str = "opencode";
@@ -68,15 +69,39 @@ pub(crate) fn catalog(data_dir: PathBuf, metadata_url: String) -> OpenCodeCatalo
     )
 }
 
-fn cached_entries(data_dir: &Path, profile: &ProviderProfile) -> Option<Vec<Entry>> {
+#[derive(Clone)]
+struct CachedOpenCodeSnapshot {
+    models: Vec<ModelInfo>,
+    routes: BTreeMap<String, OpenCodeApi>,
+}
+
+fn opencode_disk_cache() -> &'static DiskCatalogCache<Arc<CachedOpenCodeSnapshot>> {
+    static CACHE: OnceLock<DiskCatalogCache<Arc<CachedOpenCodeSnapshot>>> = OnceLock::new();
+    CACHE.get_or_init(DiskCatalogCache::default)
+}
+
+fn cached_snapshot(data_dir: &Path, profile: &ProviderProfile) -> Option<Arc<CachedOpenCodeSnapshot>> {
     let (base, _) = opencode::resolve_base_url(profile.base_url.as_deref()).ok()?;
-    read_snapshot::<OpenCodeSnapshot>(data_dir, CACHE_PREFIX, &base).map(|snapshot| snapshot.models)
+    let path = cache_path(data_dir, CACHE_PREFIX, &base);
+    opencode_disk_cache().get_or_load(&path, |bytes| {
+        let snapshot: OpenCodeSnapshot = serde_json::from_slice(bytes).ok()?;
+        if snapshot.base_url() != base || snapshot.is_empty() {
+            return None;
+        }
+        let mut models = Vec::with_capacity(snapshot.models.len());
+        let mut routes = BTreeMap::new();
+        for entry in snapshot.models {
+            routes.insert(entry.model.id.clone(), entry.api);
+            models.push(entry.model);
+        }
+        Some(Arc::new(CachedOpenCodeSnapshot { models, routes }))
+    })
 }
 
 /// The last synced list, or the bundled snapshot before the first sync.
 pub(crate) fn cached_models(data_dir: &Path, profile: &ProviderProfile) -> Vec<ModelInfo> {
-    cached_entries(data_dir, profile)
-        .map(|entries| entries.into_iter().map(|entry| entry.model).collect())
+    cached_snapshot(data_dir, profile)
+        .map(|snapshot| snapshot.models.clone())
         .unwrap_or_else(|| opencode::catalog(profile.base_url.as_deref()))
 }
 
@@ -85,11 +110,9 @@ pub(crate) fn cached_routes(
     data_dir: &Path,
     profile: &ProviderProfile,
 ) -> BTreeMap<String, OpenCodeApi> {
-    cached_entries(data_dir, profile)
+    cached_snapshot(data_dir, profile)
+        .map(|snapshot| snapshot.routes.clone())
         .unwrap_or_default()
-        .into_iter()
-        .map(|entry| (entry.model.id, entry.api))
-        .collect()
 }
 
 /// Seeds live OpenCode prices from any cached snapshots already on disk.

@@ -84,7 +84,13 @@ pub async fn run_dream_for_tests(state: &AppState) -> Result<rushdino_agent::dre
 }
 
 use tokio::net::TcpListener;
-use tower_http::trace::TraceLayer;
+use tower_http::{
+    compression::{
+        predicate::{DefaultPredicate, NotForContentType, Predicate},
+        CompressionLayer,
+    },
+    trace::TraceLayer,
+};
 
 use rushdino_common::{db, init, AppConfig, AppError, CredentialsConfig, Result};
 
@@ -168,6 +174,9 @@ async fn build_app_with_endpoint(
         startup::ServerServices::new(config.clone(), credentials, paths, pool, safety, operator)?
             .with_spaces(spaces);
     let state = prepare_state(services.start().await?);
+    let compression = CompressionLayer::new().compress_when(
+        DefaultPredicate::new().and(NotForContentType::new("text/event-stream")),
+    );
     let app = api_routes::router(state.clone())
         .layer(axum_middleware::from_fn_with_state(
             state.clone(),
@@ -177,6 +186,7 @@ async fn build_app_with_endpoint(
             state.clone(),
             rate_limit_middleware,
         ))
+        .layer(compression)
         .layer(TraceLayer::new_for_http())
         .with_state(state.clone());
 

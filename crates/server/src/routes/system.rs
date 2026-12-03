@@ -130,13 +130,17 @@ pub async fn get_capabilities(
     State(state): State<AppState>,
 ) -> Result<Json<crate::capabilities_service::SystemCapabilitiesResponse>> {
     let runtime = state.runtime_status();
-    crate::capabilities_service::build_capabilities_response(
-        state.config_path(),
-        state.credentials_path(),
-        runtime.effective_profile_id.as_deref(),
-        runtime.effective_provider_kind.as_ref(),
-    )
-    .map(Json)
+    let config = state.config();
+    let credentials = state.config_store().load_credentials_cached()?;
+    Ok(Json(
+        crate::capabilities_service::build_capabilities_response_cached(
+            config.as_ref(),
+            credentials.as_ref(),
+            state.runtime.local_cli_cache(),
+            runtime.effective_profile_id.as_deref(),
+            runtime.effective_provider_kind.as_ref(),
+        ),
+    ))
 }
 
 pub async fn healthz(State(state): State<AppState>) -> Json<serde_json::Value> {

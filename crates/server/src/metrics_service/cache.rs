@@ -6,7 +6,7 @@ use rushdino_common::Result;
 use serde::Serialize;
 use sqlx::{Row, SqliteConnection};
 
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Default, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CacheUsage {
     pub calls: i64,
@@ -26,7 +26,7 @@ impl CacheUsage {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentCacheUsage {
     /// `None` for the main conversation.
@@ -35,7 +35,7 @@ pub struct AgentCacheUsage {
     pub usage: CacheUsage,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelCacheUsage {
     pub model: String,
@@ -43,7 +43,7 @@ pub struct ModelCacheUsage {
     pub usage: CacheUsage,
 }
 
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Default, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CacheMetrics {
     #[serde(flatten)]

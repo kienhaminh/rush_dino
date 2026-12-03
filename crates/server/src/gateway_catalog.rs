@@ -4,7 +4,7 @@ use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     sync::{Arc, Weak},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 use async_trait::async_trait;
@@ -119,6 +119,58 @@ pub(crate) trait SnapshotMeta {
     }
 }
 
+pub(crate) type FileStamp = (SystemTime, u64);
+type StampedCacheMap<V> = HashMap<PathBuf, (FileStamp, V)>;
+
+pub(crate) fn file_stamp(path: &Path) -> Option<FileStamp> {
+    let meta = std::fs::metadata(path).ok()?;
+    let mtime = meta.modified().ok()?;
+    Some((mtime, meta.len()))
+}
+
+pub(crate) struct DiskCatalogCache<V> {
+    entries: std::sync::RwLock<StampedCacheMap<V>>,
+}
+
+impl<V> Default for DiskCatalogCache<V> {
+    fn default() -> Self {
+        Self {
+            entries: std::sync::RwLock::new(HashMap::new()),
+        }
+    }
+}
+
+impl<V: Clone> DiskCatalogCache<V> {
+    pub(crate) fn get_or_load(
+        &self,
+        path: &Path,
+        parse: impl FnOnce(&[u8]) -> Option<V>,
+    ) -> Option<V> {
+        let Some(stamp) = file_stamp(path) else {
+            self.entries
+                .write()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(path);
+            return None;
+        };
+        {
+            let guard = self.entries.read().unwrap_or_else(|e| e.into_inner());
+            if let Some((cached_stamp, value)) = guard.get(path) {
+                if *cached_stamp == stamp {
+                    return Some(value.clone());
+                }
+            }
+        }
+        let bytes = std::fs::read(path).ok()?;
+        let value = parse(&bytes)?;
+        self.entries
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(path.to_path_buf(), (stamp, value.clone()));
+        Some(value)
+    }
+}
+
 pub(crate) fn read_snapshot<S: DeserializeOwned + SnapshotMeta>(
     data_dir: &Path,
     prefix: &str,
@@ -159,6 +211,7 @@ pub(crate) struct CachedCatalog<S: CatalogSource> {
     source: S,
     data_dir: PathBuf,
     pub(crate) locks: EndpointLocks,
+    snapshot_cache: std::sync::RwLock<StampedCacheMap<Arc<S::Snapshot>>>,
 }
 
 impl<S: CatalogSource> CachedCatalog<S> {
@@ -167,7 +220,33 @@ impl<S: CatalogSource> CachedCatalog<S> {
             source,
             data_dir,
             locks: EndpointLocks::new(timeout),
+            snapshot_cache: std::sync::RwLock::new(HashMap::new()),
         }
+    }
+
+    fn load_cached_snapshot(&self, prefix: &str, base: &str) -> Option<Arc<S::Snapshot>> {
+        let path = cache_path(&self.data_dir, prefix, base);
+        let Some(stamp) = file_stamp(&path) else {
+            self.snapshot_cache
+                .write()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&path);
+            return None;
+        };
+        {
+            let guard = self.snapshot_cache.read().unwrap_or_else(|e| e.into_inner());
+            if let Some((cached_stamp, snapshot)) = guard.get(&path) {
+                if *cached_stamp == stamp {
+                    return Some(snapshot.clone());
+                }
+            }
+        }
+        let snapshot = Arc::new(read_snapshot::<S::Snapshot>(&self.data_dir, prefix, base)?);
+        self.snapshot_cache
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(path, (stamp, snapshot.clone()));
+        Some(snapshot)
     }
 
     /// Returns cached models when fresh (or during retry backoff), otherwise fetches and persists atomically.
@@ -176,8 +255,8 @@ impl<S: CatalogSource> CachedCatalog<S> {
         let endpoint = self.locks.lock_for(&base).await;
         let mut status = endpoint.lock().await;
         let prefix = self.source.cache_prefix();
-        let cached: Option<S::Snapshot> = read_snapshot(&self.data_dir, prefix, &base);
-        let fresh = cached.as_ref().is_some_and(|s| self.source.is_fresh(s));
+        let cached: Option<Arc<S::Snapshot>> = self.load_cached_snapshot(prefix, &base);
+        let fresh = cached.as_deref().is_some_and(|s| self.source.is_fresh(s));
         let retry_pending = status.retry_pending();
 
         if !force && ((fresh && !status.failed) || (retry_pending && status.failed)) {
@@ -203,14 +282,14 @@ impl<S: CatalogSource> CachedCatalog<S> {
         status.attempted_at = Some(Instant::now());
         let snapshot = match self
             .source
-            .fetch_snapshot(&self.locks.client, &base, cached.as_ref())
+            .fetch_snapshot(&self.locks.client, &base, cached.as_deref())
             .await
         {
             Ok(snapshot) => snapshot,
             Err(error) => {
                 status.failed = true;
                 tracing::warn!(%error, profile_id = %profile.id, label = self.source.label(), "catalog sync failed");
-                return self.fallback_or_err(&base, cached, error);
+                return self.fallback_or_err(&base, cached.as_deref(), error);
             }
         };
 
@@ -222,7 +301,7 @@ impl<S: CatalogSource> CachedCatalog<S> {
             tracing::warn!(%error, label = self.source.label(), "unable to save model catalog");
             return self.fallback_or_err(
                 &base,
-                cached,
+                cached.as_deref(),
                 AppError::Provider(format!(
                     "Unable to save {} catalog: {error}",
                     self.source.label()
@@ -230,6 +309,13 @@ impl<S: CatalogSource> CachedCatalog<S> {
             );
         }
 
+        let snapshot = Arc::new(snapshot);
+        if let Some(stamp) = file_stamp(&path) {
+            self.snapshot_cache
+                .write()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(path, (stamp, snapshot.clone()));
+        }
         status.failed = false;
         Ok(CatalogResult {
             models: self.source.models_from_snapshot(&snapshot),
@@ -240,12 +326,12 @@ impl<S: CatalogSource> CachedCatalog<S> {
     fn fallback_or_err(
         &self,
         base: &str,
-        cached: Option<S::Snapshot>,
+        cached: Option<&S::Snapshot>,
         error: AppError,
     ) -> Result<CatalogResult> {
         if let Some(snapshot) = cached {
             return Ok(CatalogResult {
-                models: self.source.models_from_snapshot(&snapshot),
+                models: self.source.models_from_snapshot(snapshot),
                 source: "cached_catalog",
             });
         }

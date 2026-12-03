@@ -47,18 +47,18 @@ pub async fn update(
     State(state): State<AppState>,
     Json(body): Json<UpdateChannelRequest>,
 ) -> Result<Json<ChannelView>> {
-    Ok(Json(
-        update_channel(
-            state.pool().as_ref(),
-            &state.channel_platforms,
-            &id,
-            ChannelUpdate {
-                state: body.state,
-                notes: body.notes,
-            },
-        )
-        .await?,
-    ))
+    let view = update_channel(
+        state.pool().as_ref(),
+        &state.channel_platforms,
+        &id,
+        ChannelUpdate {
+            state: body.state,
+            notes: body.notes,
+        },
+    )
+    .await?;
+    state.runtime.notify_channel_outbox();
+    Ok(Json(view))
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]

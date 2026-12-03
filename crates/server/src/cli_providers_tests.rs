@@ -289,3 +289,66 @@ fn synthesizes_virtual_cli_profiles_and_deduplicates_subscription_oauth() {
     assert_eq!(agy_models.len(), 1);
     assert_eq!(agy_models[0].id, "gemini-4-neon-high");
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn resolve_cli_provider_probes_only_target_cli_and_reuses_cache() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let bin_dir = dir.path().join("bin");
+    std::fs::create_dir_all(&bin_dir).unwrap();
+    let claude_calls = dir.path().join("claude-calls.log");
+    let codex_calls = dir.path().join("codex-calls.log");
+
+    let claude_shim = bin_dir.join("claude");
+    std::fs::write(
+        &claude_shim,
+        format!(
+            "#!/bin/sh\necho \"$*\" >> \"{}\"\nif [ \"$1\" = \"--version\" ]; then echo \"claude 2.0\"; exit 0; fi\nif [ \"$1\" = \"auth\" ]; then echo '{{\"loggedIn\":true,\"authMethod\":\"claude.ai\"}}'; exit 0; fi\nexit 0\n",
+            claude_calls.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&claude_shim, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let codex_shim = bin_dir.join("codex");
+    std::fs::write(
+        &codex_shim,
+        format!(
+            "#!/bin/sh\necho \"$*\" >> \"{}\"\nexit 1\n",
+            codex_calls.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&codex_shim, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let mut config = AppConfig::default();
+    config.local_clis.bin_dirs = vec![bin_dir];
+    config.local_clis.home = Some(dir.path().to_path_buf());
+    config.local_clis.discover_system_paths = false;
+
+    let cache = CliProvidersCache::default();
+    let first = resolve_cli_provider(&config, Some(&cache), "cli:claude", None)
+        .await
+        .expect("resolve cli:claude");
+    assert_eq!(first.profile_id, "cli:claude");
+    assert!(
+        !codex_calls.exists(),
+        "resolving cli:claude must never spawn codex"
+    );
+    let first_log = std::fs::read_to_string(&claude_calls).unwrap();
+    let first_lines = first_log.lines().count();
+    assert!(first_lines >= 1);
+
+    let second = resolve_cli_provider(&config, Some(&cache), "cli:claude", None)
+        .await
+        .expect("cached resolve cli:claude");
+    assert_eq!(second.profile_id, "cli:claude");
+    let second_log = std::fs::read_to_string(&claude_calls).unwrap();
+    assert_eq!(
+        second_log.lines().count(),
+        first_lines,
+        "second resolution must reuse CliProvidersCache without spawning claude"
+    );
+}

@@ -6,7 +6,7 @@ use sqlx::{Row, SqliteConnection};
 
 use super::{LabelCount, Window, JUDGE_LOW_THRESHOLD};
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolQualityMetrics {
     pub recorded_calls: i64,
@@ -24,7 +24,7 @@ pub struct ToolQualityMetrics {
     pub recent_calls: Vec<CallQuality>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QualityGroup {
     pub label: String,
@@ -40,7 +40,7 @@ pub struct QualityGroup {
     pub likely_unhelpful: i64,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CallQuality {
     pub id: String,

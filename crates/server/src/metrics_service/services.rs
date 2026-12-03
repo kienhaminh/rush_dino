@@ -6,7 +6,7 @@ use sqlx::{Row, SqliteConnection};
 
 use super::{MetricsBucket, MetricsTotals, Window};
 
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Default, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ServiceMetrics {
     pub service: String,

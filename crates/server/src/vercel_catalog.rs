@@ -4,6 +4,7 @@
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
+    sync::{Arc, OnceLock},
     time::Duration,
 };
 
@@ -14,7 +15,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::gateway_catalog::{
-    read_snapshot, validate_gateway_base_url, CachedCatalog, CatalogSource, SnapshotMeta,
+    cache_path, validate_gateway_base_url, CachedCatalog, CatalogSource, DiskCatalogCache,
+    SnapshotMeta,
 };
 
 const CACHE_PREFIX: &str = "vercel";
@@ -100,11 +102,22 @@ pub(crate) fn base_url(profile: &ProviderProfile) -> Result<String> {
     validate_gateway_base_url(profile, VERCEL_BASE_URL, "Vercel AI Gateway")
 }
 
+fn vercel_disk_cache() -> &'static DiskCatalogCache<Arc<Vec<ModelInfo>>> {
+    static CACHE: OnceLock<DiskCatalogCache<Arc<Vec<ModelInfo>>>> = OnceLock::new();
+    CACHE.get_or_init(DiskCatalogCache::default)
+}
+
 pub(crate) fn cached_models(data_dir: &Path, profile: &ProviderProfile) -> Vec<ModelInfo> {
-    base_url(profile)
-        .ok()
-        .and_then(|base| read_snapshot::<VercelSnapshot>(data_dir, CACHE_PREFIX, &base))
-        .map(|snapshot| snapshot.models)
+    let Ok(base) = base_url(profile) else {
+        return Vec::new();
+    };
+    let path = cache_path(data_dir, CACHE_PREFIX, &base);
+    vercel_disk_cache()
+        .get_or_load(&path, |bytes| {
+            let snapshot: VercelSnapshot = serde_json::from_slice(bytes).ok()?;
+            (snapshot.base_url() == base && !snapshot.is_empty()).then(|| Arc::new(snapshot.models))
+        })
+        .map(|models| (*models).clone())
         .unwrap_or_default()
 }
 

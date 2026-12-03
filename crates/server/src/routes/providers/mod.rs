@@ -28,7 +28,7 @@ pub use subscription_oauth::{
 
 pub async fn list_cli_providers(State(state): State<AppState>) -> Json<Vec<CliProviderStatus>> {
     let config = state.config();
-    let probe = LocalCliProbe::from_config(&config.local_clis);
+    let probe = state.runtime.local_cli_cache().probe(&config.local_clis);
     Json(state.runtime.cli_providers().cached_or_probe(&probe).await)
 }
 
@@ -57,7 +57,7 @@ pub async fn list_provider_models(
 ) -> Result<Response> {
     let config = state.config();
     if rushdino_common::config::is_cli_profile_id(&profile_id) {
-        let probe = LocalCliProbe::from_config(&config.local_clis);
+        let probe = state.runtime.local_cli_cache().probe(&config.local_clis);
         let statuses = if query.refresh {
             state.runtime.cli_providers().force_refresh(&probe).await
         } else {

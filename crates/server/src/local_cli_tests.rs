@@ -166,3 +166,39 @@ fn discover_system_paths_false_searches_only_configured_bin_dirs() {
     );
     assert!(probe.locate_opencode().is_none());
 }
+
+#[test]
+fn local_cli_cache_hits_within_ttl_and_invalidates_on_config_change() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let dir_a = temp.path().join("bin-a");
+    let dir_b = temp.path().join("bin-b");
+    std::fs::create_dir_all(&dir_a).unwrap();
+    std::fs::create_dir_all(&dir_b).unwrap();
+    write_shim(&dir_a, "codex", true);
+    write_shim(&dir_b, "claude", true);
+
+    let cache = super::LocalCliCache::default();
+    let cfg_a = LocalClisConfig {
+        bin_dirs: vec![dir_a.clone()],
+        home: Some(temp.path().to_path_buf()),
+        discover_system_paths: false,
+    };
+    let first = cache.detect_all(&cfg_a);
+    assert!(first.iter().find(|c| c.id == "codex").unwrap().available);
+    assert!(!first.iter().find(|c| c.id == "claude").unwrap().available);
+
+    // Removing the binary inside TTL still serves cached capabilities for the same config.
+    std::fs::remove_file(dir_a.join("codex")).unwrap();
+    let cached = cache.detect_all(&cfg_a);
+    assert!(cached.iter().find(|c| c.id == "codex").unwrap().available);
+
+    // Changing LocalClisConfig immediately misses and re-probes.
+    let cfg_b = LocalClisConfig {
+        bin_dirs: vec![dir_b],
+        home: Some(temp.path().to_path_buf()),
+        discover_system_paths: false,
+    };
+    let refreshed = cache.detect_all(&cfg_b);
+    assert!(!refreshed.iter().find(|c| c.id == "codex").unwrap().available);
+    assert!(refreshed.iter().find(|c| c.id == "claude").unwrap().available);
+}

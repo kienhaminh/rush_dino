@@ -1,4 +1,8 @@
-use std::{path::Path, sync::Arc};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::{Arc, RwLock},
+};
 
 use rushdino_common::{
     config::{ProfileSecrets, Provider, ProviderProfile},
@@ -16,17 +20,65 @@ impl TokenProvider for ProfileTokenProvider {
     }
 }
 
-fn token_provider(profile: &ProviderProfile, credentials_path: &Path) -> Arc<dyn TokenProvider> {
-    Arc::new(ProfileTokenProvider(rushdino_auth::CachedTokenSource::new(
-        profile.clone(),
-        credentials_path.to_owned(),
-    )))
+type TokenSourceKey = (String, PathBuf);
+type TokenSourceEntry = (ProviderProfile, Arc<ProfileTokenProvider>);
+
+/// Process-wide cache of `CachedTokenSource` per `(profile_id, credentials_path)` so turns
+/// reuse warm OAuth token caches instead of constructing cold sources and taking OS `flock`s.
+#[derive(Debug, Default)]
+pub(crate) struct TokenSourceCache {
+    sources: RwLock<HashMap<TokenSourceKey, TokenSourceEntry>>,
 }
 
-pub(crate) async fn provider_config_from_profile(
-    config: &AppConfig,
-    credentials: &mut CredentialsConfig,
+impl TokenSourceCache {
+    pub(crate) fn get_or_insert(
+        &self,
+        profile: &ProviderProfile,
+        credentials_path: &Path,
+    ) -> Arc<dyn TokenProvider> {
+        let key = (profile.id.clone(), credentials_path.to_path_buf());
+        {
+            let guard = self.sources.read().unwrap_or_else(|e| e.into_inner());
+            if let Some((cached_profile, provider)) = guard.get(&key) {
+                if cached_profile == profile {
+                    return provider.clone();
+                }
+            }
+        }
+        let mut guard = self.sources.write().unwrap_or_else(|e| e.into_inner());
+        if let Some((cached_profile, provider)) = guard.get(&key) {
+            if cached_profile == profile {
+                return provider.clone();
+            }
+        }
+        let provider = Arc::new(ProfileTokenProvider(rushdino_auth::CachedTokenSource::new(
+            profile.clone(),
+            credentials_path.to_owned(),
+        )));
+        guard.insert(key, (profile.clone(), provider.clone()));
+        provider
+    }
+}
+
+fn token_provider(
+    profile: &ProviderProfile,
     credentials_path: &Path,
+    token_sources: Option<&TokenSourceCache>,
+) -> Arc<dyn TokenProvider> {
+    match token_sources {
+        Some(cache) => cache.get_or_insert(profile, credentials_path),
+        None => Arc::new(ProfileTokenProvider(rushdino_auth::CachedTokenSource::new(
+            profile.clone(),
+            credentials_path.to_owned(),
+        ))),
+    }
+}
+
+pub(crate) async fn provider_config_from_profile_with_cache(
+    config: &AppConfig,
+    credentials: &CredentialsConfig,
+    credentials_path: &Path,
+    token_sources: Option<&TokenSourceCache>,
     profile: &ProviderProfile,
     model: &str,
 ) -> Result<ProviderConfig> {
@@ -64,22 +116,20 @@ pub(crate) async fn provider_config_from_profile(
         ))),
         // `require_usable` has passed, so these are subscription sign-in profiles.
         Provider::OpenAI => {
-            rushdino_auth::valid_access_token(profile, credentials, credentials_path).await?;
+            let token_provider = token_provider(profile, credentials_path, token_sources);
+            token_provider.valid_token().await?;
             Ok(ProviderConfig::OpenAI {
-                auth: OpenAIAuth::CodexProfile {
-                    token_provider: token_provider(profile, credentials_path),
-                },
+                auth: OpenAIAuth::CodexProfile { token_provider },
                 model: model.clone(),
                 // The official endpoint, or a test build's loopback mock.
                 base_url: profile.sign_in_endpoint().map_err(AppError::Provider)?,
             })
         }
         Provider::Anthropic => {
-            rushdino_auth::valid_access_token(profile, credentials, credentials_path).await?;
+            let token_provider = token_provider(profile, credentials_path, token_sources);
+            token_provider.valid_token().await?;
             Ok(ProviderConfig::Anthropic {
-                auth: AnthropicAuth::OAuthProfile {
-                    token_provider: token_provider(profile, credentials_path),
-                },
+                auth: AnthropicAuth::OAuthProfile { token_provider },
                 model: model.clone(),
                 base_url: profile.sign_in_endpoint().map_err(AppError::Provider)?,
             })
@@ -117,5 +167,32 @@ pub fn provider_kind_label(kind: &Provider) -> &'static str {
         Provider::OpenRouter => "openrouter",
         Provider::OpenCode => "opencode",
         Provider::Vercel => "vercel",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rushdino_common::config::AuthMethod;
+
+    use super::*;
+
+    #[test]
+    fn token_source_cache_reuses_entry_until_profile_changes() {
+        let cache = TokenSourceCache::default();
+        let path = PathBuf::from("/tmp/nonexistent-creds.toml");
+        let mut profile = ProviderProfile {
+            id: "openai".to_owned(),
+            name: "OpenAI".to_owned(),
+            provider_kind: Provider::OpenAI,
+            auth_method: AuthMethod::OAuth,
+            base_url: None,
+        };
+        let a = cache.get_or_insert(&profile, &path);
+        let b = cache.get_or_insert(&profile, &path);
+        assert!(Arc::ptr_eq(&a, &b));
+
+        profile.base_url = Some("https://example.test/v1".to_owned());
+        let c = cache.get_or_insert(&profile, &path);
+        assert!(!Arc::ptr_eq(&a, &c));
     }
 }

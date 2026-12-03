@@ -85,6 +85,7 @@ pub async fn ingest(
     let pool = runtime.pool();
     let pool = pool.as_ref();
     let channel = records::upsert_channel(pool, &inbound).await?;
+    runtime.set_has_channels(true);
     records::ensure_seat(pool, &channel.id, &inbound.bot_id).await?;
     let role = records::upsert_participant(pool, &inbound).await?;
     let role = if inbound.sender_is_operator {
@@ -164,6 +165,7 @@ pub async fn ingest(
         None,
     )
     .await?;
+    runtime.notify_channel_outbox();
     Ok(IngestOutcome::Routed {
         bot_id: chosen.bot_id.clone(),
         agent_message_id,

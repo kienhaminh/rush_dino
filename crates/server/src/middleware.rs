@@ -20,8 +20,23 @@ const BODY_DRAIN_MAX_BYTES: usize = 16 * BODY_MAX_BYTES;
 
 /// Buffers bodies up to [`BODY_MAX_BYTES`]; oversized bodies drain up to [`BODY_DRAIN_MAX_BYTES`] before returning 413.
 pub(crate) async fn read_bounded_body(body: Body) -> Result<Bytes, Response> {
+    use axum::body::HttpBody;
+    let hint = body.size_hint();
+    if hint.exact() == Some(0) {
+        return Ok(Bytes::new());
+    }
+    let initial_cap = usize::try_from(
+        hint.exact()
+            .or_else(|| {
+                let lower = hint.lower();
+                (lower > 0).then_some(lower)
+            })
+            .unwrap_or(0)
+            .min(BODY_MAX_BYTES as u64),
+    )
+    .unwrap_or(BODY_MAX_BYTES);
     let mut stream = body.into_data_stream();
-    let mut buffered = Vec::new();
+    let mut buffered = Vec::with_capacity(initial_cap);
     let mut seen = 0usize;
     while let Some(chunk) = stream.next().await {
         let Ok(chunk) = chunk else {
@@ -60,24 +75,27 @@ pub async fn rate_limit_middleware(
         None => return next.run(request).await,
     };
 
-    let path = request.uri().path().to_owned();
+    let path = request.uri().path();
+    let method = request.method();
+    let limiter = match path {
+        "/api/chat" => Some(&limiters.chat),
+        "/api/runs" if *method == axum::http::Method::POST => Some(&limiters.chat),
+        "/api/pair/start" if *method == axum::http::Method::POST => Some(&limiters.pair_start),
+        "/api/pair/complete" if *method == axum::http::Method::POST => {
+            Some(&limiters.pair_complete)
+        }
+        p if p.starts_with("/api/conversations") => Some(&limiters.conversations),
+        _ => None,
+    };
+
+    let Some(limiter) = limiter else {
+        return next.run(request).await;
+    };
+
     let trusted = state.runtime.trusted_proxies();
     let ip = extract_ip(&request, &trusted);
 
-    let result = match path.as_str() {
-        "/api/chat" => limiters.chat.check(ip),
-        "/api/runs" if request.method() == axum::http::Method::POST => limiters.chat.check(ip),
-        "/api/pair/start" if request.method() == axum::http::Method::POST => {
-            limiters.pair_start.check(ip)
-        }
-        "/api/pair/complete" if request.method() == axum::http::Method::POST => {
-            limiters.pair_complete.check(ip)
-        }
-        p if p.starts_with("/api/conversations") => limiters.conversations.check(ip),
-        _ => Ok(()),
-    };
-
-    match result {
+    match limiter.check(ip) {
         Ok(()) => next.run(request).await,
         Err(e) => {
             let retry_after_secs = match e {
@@ -122,4 +140,26 @@ fn extract_ip(request: &Request, trusted_proxies: &[IpNet]) -> IpAddr {
     }
 
     peer_ip
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn read_bounded_body_handles_empty_and_bounded_payloads() {
+        let empty = read_bounded_body(Body::empty()).await.expect("empty body");
+        assert!(empty.is_empty());
+
+        let small = read_bounded_body(Body::from("hello world"))
+            .await
+            .expect("small body");
+        assert_eq!(small.as_ref(), b"hello world");
+
+        let oversized = vec![b'x'; BODY_MAX_BYTES + 1];
+        let err = read_bounded_body(Body::from(oversized))
+            .await
+            .expect_err("oversized body should fail");
+        assert_eq!(err.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    }
 }

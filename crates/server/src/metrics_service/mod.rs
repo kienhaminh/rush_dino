@@ -8,7 +8,11 @@ pub mod tool_activity;
 pub mod tool_optimization;
 pub mod tool_quality;
 
-use std::collections::{BTreeMap, HashMap};
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::RwLock,
+    time::{Duration as StdDuration, Instant, SystemTime},
+};
 
 use chrono::{DateTime, Duration, FixedOffset, NaiveTime, SecondsFormat, TimeZone, Timelike, Utc};
 use rushdino_common::{AppError, Result};
@@ -31,7 +35,7 @@ pub struct MetricsQuery {
     pub tool_name: Option<String>,
 }
 
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Default, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MetricsTotals {
     pub conversations: i64,
@@ -53,7 +57,7 @@ pub struct MetricsTotals {
     pub log_errors: i64,
 }
 
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Default, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MetricsBucket {
     pub bucket: String,
@@ -72,7 +76,7 @@ pub struct MetricsBucket {
     latency: Averages,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelMetrics {
     pub provider: String,
@@ -84,7 +88,7 @@ pub struct ModelMetrics {
     pub cost_usd: f64,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolMetrics {
     pub name: String,
@@ -93,13 +97,13 @@ pub struct ToolMetrics {
     pub avg_duration_ms: Option<f64>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct LabelCount {
     pub label: String,
     pub count: i64,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MetricsResponse {
     pub range: String,
@@ -229,6 +233,90 @@ pub(crate) fn window_start(range: &str, offset_minutes: i32, now: DateTime<Utc>)
     Window::new(range, offset_minutes, now).map(|window| window.since)
 }
 
+const METRICS_CACHE_TTL: StdDuration = StdDuration::from_secs(5);
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct MetricsCacheKey {
+    range: String,
+    tz_offset_minutes: i32,
+    tool_name: Option<String>,
+}
+
+type DbWatermark = (i64, i64, i64, i64, i64);
+
+struct CachedMetricsEntry {
+    cached_at: Instant,
+    metrics_epoch: u64,
+    credentials_stamp: Option<(SystemTime, u64)>,
+    db_watermark: DbWatermark,
+    response: MetricsResponse,
+}
+
+async fn read_db_watermark(pool: &sqlx::SqlitePool) -> Result<DbWatermark> {
+    let row: DbWatermark = sqlx::query_as(
+        "SELECT \
+           COALESCE((SELECT head FROM conversation_change_meta WHERE id = 1), 0), \
+           COALESCE((SELECT MAX(rowid) FROM tool_invocations), 0), \
+           COALESCE((SELECT MAX(rowid) FROM runtime_logs), 0), \
+           COALESCE((SELECT MAX(rowid) FROM service_usage), 0), \
+           COALESCE((SELECT MAX(rowid) FROM trace_spans), 0)",
+    )
+    .fetch_one(pool)
+    .await?;
+    Ok(row)
+}
+
+/// 5s TTL in-memory cache for `GET /api/metrics` keyed by `(range, tz_offset, tool_name)`,
+/// invalidated immediately when quotas refresh, `credentials.toml` changes, or DB watermarks advance.
+#[derive(Default)]
+pub struct MetricsCache {
+    entries: RwLock<HashMap<MetricsCacheKey, CachedMetricsEntry>>,
+}
+
+impl MetricsCache {
+    fn get(
+        &self,
+        key: &MetricsCacheKey,
+        metrics_epoch: u64,
+        credentials_stamp: Option<(SystemTime, u64)>,
+        db_watermark: DbWatermark,
+    ) -> Option<MetricsResponse> {
+        let guard = self.entries.read().unwrap_or_else(|e| e.into_inner());
+        let entry = guard.get(key)?;
+        if entry.cached_at.elapsed() < METRICS_CACHE_TTL
+            && entry.metrics_epoch == metrics_epoch
+            && entry.credentials_stamp == credentials_stamp
+            && entry.db_watermark == db_watermark
+        {
+            Some(entry.response.clone())
+        } else {
+            None
+        }
+    }
+
+    fn insert(
+        &self,
+        key: MetricsCacheKey,
+        metrics_epoch: u64,
+        credentials_stamp: Option<(SystemTime, u64)>,
+        db_watermark: DbWatermark,
+        response: MetricsResponse,
+    ) {
+        let mut guard = self.entries.write().unwrap_or_else(|e| e.into_inner());
+        guard.retain(|_, entry| entry.cached_at.elapsed() < METRICS_CACHE_TTL);
+        guard.insert(
+            key,
+            CachedMetricsEntry {
+                cached_at: Instant::now(),
+                metrics_epoch,
+                credentials_stamp,
+                db_watermark,
+                response,
+            },
+        );
+    }
+}
+
 pub(crate) async fn collect_metrics(
     state: &AppState,
     query: MetricsQuery,
@@ -238,11 +326,27 @@ pub(crate) async fn collect_metrics(
         .tz_offset_minutes
         .unwrap_or(0)
         .clamp(-14 * 60, 14 * 60);
+    let cache_key = MetricsCacheKey {
+        range: range.clone(),
+        tz_offset_minutes: offset,
+        tool_name: query.tool_name.clone(),
+    };
+    let pool = state.pool();
+    let pool = pool.as_ref();
+    let metrics_epoch = state.runtime.metrics_epoch();
+    let credentials_stamp = state.config_store().credentials_stamp();
+    let db_watermark = read_db_watermark(pool).await?;
+    if let Some(cached) = state.metrics_cache.get(
+        &cache_key,
+        metrics_epoch,
+        credentials_stamp,
+        db_watermark,
+    ) {
+        return Ok(cached);
+    }
     let now = Utc::now();
     let window = Window::new(&range, offset, now)?;
     let unit = window.unit;
-    let pool = state.pool();
-    let pool = pool.as_ref();
 
     let mut buckets: BTreeMap<String, MetricsBucket> = window
         .keys
@@ -308,7 +412,7 @@ pub(crate) async fn collect_metrics(
         })
         .collect();
 
-    Ok(MetricsResponse {
+    let response = MetricsResponse {
         range,
         bucket_unit: unit.as_str().to_owned(),
         since: window.since.clone(),
@@ -325,7 +429,15 @@ pub(crate) async fn collect_metrics(
         run_kinds,
         log_levels,
         cache,
-    })
+    };
+    state.metrics_cache.insert(
+        cache_key,
+        metrics_epoch,
+        credentials_stamp,
+        db_watermark,
+        response.clone(),
+    );
+    Ok(response)
 }
 
 fn fold_usage(

@@ -60,8 +60,14 @@ pub struct RuntimeState {
     snapshot: Arc<ArcSwap<RuntimeSnapshot>>,
     config_store: Arc<ConfigStore>,
     redactor: Arc<SecretRedactor>,
+    redactor_secrets: Arc<std::sync::Mutex<Option<Vec<String>>>>,
     catalogs: Arc<GatewayCatalogs>,
     cli_providers: Arc<crate::cli_providers::CliProvidersCache>,
+    local_cli_cache: Arc<crate::local_cli::LocalCliCache>,
+    token_sources: Arc<crate::provider_runtime::TokenSourceCache>,
+    channel_outbox_notify: Arc<tokio::sync::Notify>,
+    has_channels: Arc<std::sync::atomic::AtomicBool>,
+    metrics_epoch: Arc<std::sync::atomic::AtomicU64>,
     pool: Arc<SqlitePool>,
     runtime: Arc<AgentRuntime>,
     system_broker: SharedSystemBroker,
@@ -136,8 +142,14 @@ impl RuntimeState {
             snapshot,
             config_store: Arc::new(ConfigStore::new(paths.config, paths.credentials)),
             redactor: Arc::new(SecretRedactor::new(Vec::new())),
+            redactor_secrets: Arc::new(std::sync::Mutex::new(None)),
             catalogs,
             cli_providers: Arc::new(crate::cli_providers::CliProvidersCache::default()),
+            local_cli_cache: Arc::new(crate::local_cli::LocalCliCache::default()),
+            token_sources: Arc::new(crate::provider_runtime::TokenSourceCache::default()),
+            channel_outbox_notify: Arc::new(tokio::sync::Notify::new()),
+            has_channels: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            metrics_epoch: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             pool,
             runtime,
             system_broker,
@@ -183,7 +195,10 @@ impl RuntimeState {
             snapshot: self.snapshot.clone(),
             config_store: self.config_store.clone(),
             catalogs: self.catalogs.clone(),
+            cli_providers: self.cli_providers.clone(),
+            token_sources: self.token_sources.clone(),
             redactor: self.redactor.clone(),
+            redactor_secrets: self.redactor_secrets.clone(),
         }
     }
 
@@ -193,6 +208,41 @@ impl RuntimeState {
 
     pub(crate) fn cli_providers(&self) -> &crate::cli_providers::CliProvidersCache {
         &self.cli_providers
+    }
+
+    pub(crate) fn local_cli_cache(&self) -> &crate::local_cli::LocalCliCache {
+        &self.local_cli_cache
+    }
+
+    pub(crate) fn token_sources(&self) -> &crate::provider_runtime::TokenSourceCache {
+        &self.token_sources
+    }
+
+    pub(crate) fn channel_outbox_notify(&self) -> &Arc<tokio::sync::Notify> {
+        &self.channel_outbox_notify
+    }
+
+    pub(crate) fn notify_channel_outbox(&self) {
+        self.channel_outbox_notify.notify_one();
+    }
+
+    pub(crate) fn has_channels(&self) -> bool {
+        self.has_channels.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    pub(crate) fn set_has_channels(&self, present: bool) {
+        self.has_channels
+            .store(present, std::sync::atomic::Ordering::Release);
+    }
+
+    pub(crate) fn metrics_epoch(&self) -> u64 {
+        self.metrics_epoch
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    pub(crate) fn bump_metrics_epoch(&self) {
+        self.metrics_epoch
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
     }
 
     pub fn status(&self) -> RuntimeStatus {
@@ -238,7 +288,19 @@ impl RuntimeState {
     }
 
     pub(crate) fn update_redactor(&self, credentials: &CredentialsConfig) {
-        update_redactor_secrets(&self.redactor, credentials);
+        update_redactor_secrets_if_changed(
+            &self.redactor,
+            &self.redactor_secrets,
+            credentials.clone().with_env_fallbacks().secret_values(),
+        );
+    }
+
+    pub(crate) fn update_redactor_from_env_credentials(&self, credentials: &CredentialsConfig) {
+        update_redactor_secrets_if_changed(
+            &self.redactor,
+            &self.redactor_secrets,
+            credentials.secret_values(),
+        );
     }
 
     pub(crate) fn sync_thinking_level(&self, config: &AppConfig) {
@@ -294,6 +356,20 @@ impl RuntimeState {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn update_redactor_secrets(redactor: &SecretRedactor, credentials: &CredentialsConfig) {
     redactor.update_secrets(credentials.clone().with_env_fallbacks().secret_values());
+}
+
+pub(crate) fn update_redactor_secrets_if_changed(
+    redactor: &SecretRedactor,
+    last_secrets: &std::sync::Mutex<Option<Vec<String>>>,
+    secrets: Vec<String>,
+) {
+    let mut guard = last_secrets.lock().unwrap_or_else(|e| e.into_inner());
+    if guard.as_ref() == Some(&secrets) {
+        return;
+    }
+    redactor.update_secrets(secrets.clone());
+    *guard = Some(secrets);
 }

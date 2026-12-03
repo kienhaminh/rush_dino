@@ -6,7 +6,7 @@ use sqlx::{Row, SqliteConnection};
 
 use super::{BucketUnit, Window};
 
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Default, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolActivityMetrics {
     pub timeline: Vec<ToolActivityBucket>,
@@ -17,7 +17,7 @@ pub struct ToolActivityMetrics {
     pub until: String,
 }
 
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Default, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolActivityBucket {
     pub bucket: String,
@@ -27,7 +27,7 @@ pub struct ToolActivityBucket {
     pub running: i64,
 }
 
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Default, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolActivityHour {
     pub date: String,
@@ -59,14 +59,39 @@ pub(crate) async fn collect(
     .fetch_all(&mut *conn)
     .await?;
 
-    // Use unixepoch(..., 'subsec') so mixed non-UTC offsets (e.g. +02:00) still sort chronologically.
-    let first_recorded_at = sqlx::query_scalar::<_, String>(
-        "SELECT created_at FROM tool_invocations \
-         WHERE unixepoch(created_at, 'subsec') IS NOT NULL \
-         ORDER BY unixepoch(created_at, 'subsec'), id LIMIT 1",
+    // Probe MIN(created_at) in O(1) via idx_tool_invocations_created, then bound the
+    // unixepoch(..., 'subsec') scan to the earliest 48h window so mixed non-UTC offsets
+    // still sort chronologically without scanning all-time history.
+    let first_recorded_at = match sqlx::query_scalar::<_, Option<String>>(
+        "SELECT MIN(created_at) FROM tool_invocations",
     )
-    .fetch_optional(&mut *conn)
-    .await?;
+    .fetch_one(&mut *conn)
+    .await?
+    {
+        Some(min_created) => {
+            if let Ok(parsed) = chrono::DateTime::parse_from_rfc3339(&min_created) {
+                let upper_bound = (parsed.with_timezone(&chrono::Utc) + chrono::Duration::hours(48))
+                    .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+                sqlx::query_scalar::<_, String>(
+                    "SELECT created_at FROM tool_invocations \
+                     WHERE created_at <= ?1 AND unixepoch(created_at, 'subsec') IS NOT NULL \
+                     ORDER BY unixepoch(created_at, 'subsec'), id LIMIT 1",
+                )
+                .bind(&upper_bound)
+                .fetch_optional(&mut *conn)
+                .await?
+            } else {
+                sqlx::query_scalar::<_, String>(
+                    "SELECT created_at FROM tool_invocations \
+                     WHERE unixepoch(created_at, 'subsec') IS NOT NULL \
+                     ORDER BY unixepoch(created_at, 'subsec'), id LIMIT 1",
+                )
+                .fetch_optional(&mut *conn)
+                .await?
+            }
+        }
+        None => None,
+    };
 
     let mut timeline: BTreeMap<String, ToolActivityBucket> = window
         .keys

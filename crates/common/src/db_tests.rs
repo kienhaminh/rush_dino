@@ -1423,3 +1423,92 @@ async fn dropping_dream_scope_preserves_rows_foreign_keys_and_fts() {
     .unwrap();
     assert_eq!(fts_hits, ["rec-1"]);
 }
+
+#[tokio::test]
+async fn performance_indexes_and_pragmas_are_applied() {
+    let home = tempfile::tempdir().unwrap();
+    let db_path = home.path().join("data.db");
+    let pool = open_and_migrate(&db_path).await.unwrap();
+
+    assert_eq!(pool.options().get_max_connections(), 12);
+    let cache_size: i64 = sqlx::query_scalar("PRAGMA cache_size")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(cache_size, -32000);
+    let mmap_size: i64 = sqlx::query_scalar("PRAGMA mmap_size")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(mmap_size, 134_217_728);
+    let busy_timeout: i64 = sqlx::query_scalar("PRAGMA busy_timeout")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(busy_timeout, 10_000);
+
+    let redundant_exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_observations_sequence')",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(!redundant_exists, "redundant idx_observations_sequence should be dropped");
+
+    let expected_indexes = [
+        "idx_agent_messages_created_id",
+        "idx_agent_messages_active_state",
+        "idx_agent_messages_state_created",
+        "idx_agent_messages_attention",
+        "idx_agent_messages_reply_to",
+        "idx_agent_messages_root_conv",
+        "idx_agent_messages_from_to_created",
+        "idx_runtime_runs_active",
+        "idx_runtime_runs_updated",
+        "idx_runtime_runs_completed",
+        "idx_trace_spans_kind_started",
+        "idx_trace_spans_roots_created",
+        "idx_usage_metrics_created",
+        "idx_messages_created",
+        "idx_conversations_owner_kind_updated",
+        "idx_conversations_created",
+        "idx_derived_records_kind_status_target",
+        "idx_dream_changes_status_gate",
+        "idx_dream_changes_record",
+        "idx_dream_regression_cases_record_created",
+        "idx_agent_loop_runs_message",
+        "idx_tool_logs_created",
+        "idx_tool_invocations_created_status",
+        "idx_bot_tasks_pos_updated",
+        "idx_channels_state_created",
+        "idx_agent_loops_last_status_updated",
+        "idx_observations_kind_created",
+    ];
+    for name in expected_indexes {
+        let exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='index' AND name=?)",
+        )
+        .bind(name)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert!(exists, "missing performance index {name}");
+    }
+
+    // Verify key queries plan via indexes rather than full table scans.
+    let plan: Vec<(i64, i64, i64, String)> = sqlx::query_as(
+        "EXPLAIN QUERY PLAN SELECT id FROM agent_messages WHERE state IN ('pending', 'processing') ORDER BY created_at DESC",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert!(
+        plan.iter().any(|(_, _, _, detail)| {
+            detail.contains("idx_agent_messages_active_state")
+                || detail.contains("idx_agent_messages_state_created")
+        }) && !plan
+            .iter()
+            .any(|(_, _, _, detail)| detail.contains("SCAN agent_messages")),
+        "unexpected query plan: {plan:?}"
+    );
+}

@@ -57,7 +57,7 @@ pub(crate) async fn patch_config(state: &AppState, patch: Value) -> Result<Value
                 ));
             }
             if rushdino_common::config::is_cli_profile_id(&choice.profile_id) {
-                let probe = crate::local_cli::LocalCliProbe::from_config(&updated.local_clis);
+                let probe = state.runtime.local_cli_cache().probe(&updated.local_clis);
                 let statuses = state.runtime.cli_providers().cached_or_probe(&probe).await;
                 let Some((_profile, models)) =
                     crate::cli_providers::cli_profile_models(&statuses, &choice.profile_id)

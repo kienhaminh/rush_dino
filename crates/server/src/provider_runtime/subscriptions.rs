@@ -1,4 +1,7 @@
-use std::path::{Path, PathBuf};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
 
 use chrono::Utc;
 use futures::{stream, StreamExt};
@@ -17,12 +20,12 @@ use sqlx::{Row, SqlitePool};
 use crate::{
     cli_providers::{check_ready_for_quota, fetch_antigravity_quota, fetch_claude_quota, fetch_codex_quota},
     local_cli::LocalCliProbe,
-    provider_runtime::provider_config_from_profile,
+    provider_runtime::provider_config_from_profile_with_cache,
     runtime_state::RuntimeState,
     state::AppState,
 };
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SubscriptionMetrics {
     profile_id: String,
@@ -86,25 +89,21 @@ fn non_empty_access_token<'a>(
         .filter(|token| !token.is_empty())
 }
 
-async fn populate_from_cache(
-    pool: &SqlitePool,
-    entry: &mut SubscriptionMetrics,
-    fingerprint: &str,
-) -> Result<()> {
-    let row = sqlx::query(
-        "SELECT snapshot, observed_at, last_error FROM subscription_quota_cache WHERE profile_id=? AND fingerprint=?",
-    )
-    .bind(&entry.profile_id)
-    .bind(fingerprint)
-    .fetch_optional(pool)
-    .await?;
+struct CachedQuotaRow {
+    snapshot: Option<String>,
+    observed_at: Option<String>,
+    last_error: Option<String>,
+}
+
+fn apply_cached_row(entry: &mut SubscriptionMetrics, row: Option<&CachedQuotaRow>) {
     entry.status = "unavailable".into();
     if let Some(row) = row {
-        entry.error = row.try_get("last_error")?;
-        entry.observed_at = row.try_get("observed_at")?;
-        let snapshot: Option<String> = row.try_get("snapshot")?;
-        if let Some(snapshot) =
-            snapshot.and_then(|json| serde_json::from_str::<SubscriptionQuotaSnapshot>(&json).ok())
+        entry.error = row.last_error.clone();
+        entry.observed_at = row.observed_at.clone();
+        if let Some(snapshot) = row
+            .snapshot
+            .as_deref()
+            .and_then(|json| serde_json::from_str::<SubscriptionQuotaSnapshot>(json).ok())
         {
             entry.plan_type = snapshot.plan_type;
             entry.windows = snapshot.windows;
@@ -117,6 +116,53 @@ async fn populate_from_cache(
             .into();
         }
     }
+}
+
+async fn load_all_cached_quotas(
+    pool: &SqlitePool,
+) -> Result<HashMap<(String, String), CachedQuotaRow>> {
+    let rows = sqlx::query(
+        "SELECT profile_id, fingerprint, snapshot, observed_at, last_error FROM subscription_quota_cache",
+    )
+    .fetch_all(pool)
+    .await?;
+    let mut cached = HashMap::with_capacity(rows.len());
+    for row in rows {
+        let profile_id: String = row.get("profile_id");
+        let fingerprint: String = row.get("fingerprint");
+        cached.insert(
+            (profile_id, fingerprint),
+            CachedQuotaRow {
+                snapshot: row.try_get("snapshot")?,
+                observed_at: row.try_get("observed_at")?,
+                last_error: row.try_get("last_error")?,
+            },
+        );
+    }
+    Ok(cached)
+}
+
+async fn populate_from_cache(
+    pool: &SqlitePool,
+    entry: &mut SubscriptionMetrics,
+    fingerprint: &str,
+) -> Result<()> {
+    let row = sqlx::query(
+        "SELECT snapshot, observed_at, last_error FROM subscription_quota_cache WHERE profile_id=? AND fingerprint=?",
+    )
+    .bind(&entry.profile_id)
+    .bind(fingerprint)
+    .fetch_optional(pool)
+    .await?;
+    let cached_row = match row {
+        Some(row) => Some(CachedQuotaRow {
+            snapshot: row.try_get("snapshot")?,
+            observed_at: row.try_get("observed_at")?,
+            last_error: row.try_get("last_error")?,
+        }),
+        None => None,
+    };
+    apply_cached_row(entry, cached_row.as_ref());
     Ok(())
 }
 
@@ -124,8 +170,20 @@ async fn populate_from_cache(
 /// upstream quota HTTP or OAuth token refresh, while still rejecting stale account snapshots.
 pub(crate) async fn read_cached(runtime: &RuntimeState) -> Result<Vec<SubscriptionMetrics>> {
     let config = runtime.config();
-    let credentials = runtime.config_store().load_credentials()?;
+    let credentials = runtime.config_store().load_credentials_cached()?;
     let pool = runtime.pool();
+    let probe = runtime.local_cli_cache().probe(&config.local_clis);
+    let candidates = cli_quota_candidates(&config.profiles, &probe);
+    let has_oauth = config
+        .profiles
+        .iter()
+        .any(|p| p.auth_method == AuthMethod::OAuth);
+    let cached_quotas = if has_oauth || !candidates.is_empty() {
+        load_all_cached_quotas(pool.as_ref()).await?
+    } else {
+        HashMap::new()
+    };
+
     let mut output = Vec::new();
     for profile in &config.profiles {
         if profile.auth_method != AuthMethod::OAuth {
@@ -142,15 +200,16 @@ pub(crate) async fn read_cached(runtime: &RuntimeState) -> Result<Vec<Subscripti
             .flatten()
             .unwrap_or_default();
         let fingerprint = sha256_null_delimited(&[entry.provider.as_str(), token, &endpoint]);
-        populate_from_cache(pool.as_ref(), &mut entry, &fingerprint).await?;
+        let row = cached_quotas.get(&(entry.profile_id.clone(), fingerprint));
+        apply_cached_row(&mut entry, row);
         output.push(entry);
     }
 
-    let probe = LocalCliProbe::from_config(&config.local_clis);
-    for (profile_id, profile_name, provider, bin) in cli_quota_candidates(&config.profiles, &probe) {
+    for (profile_id, profile_name, provider, bin) in candidates {
         let mut entry = cli_entry(profile_id, profile_name, provider);
         let fingerprint = cli_fingerprint(profile_id, &bin);
-        populate_from_cache(pool.as_ref(), &mut entry, &fingerprint).await?;
+        let row = cached_quotas.get(&(entry.profile_id.clone(), fingerprint));
+        apply_cached_row(&mut entry, row);
         if entry.status != "unavailable" || entry.error.is_some() {
             output.push(entry);
         }
@@ -171,7 +230,7 @@ pub(crate) async fn force_refresh_cli_quotas(runtime: &RuntimeState) -> Result<(
 pub(crate) async fn collect_for_runtime(runtime: &RuntimeState) -> Result<Vec<SubscriptionMetrics>> {
     let config = runtime.config();
     let credentials_path = runtime.credentials_path();
-    let mut credentials = runtime.config_store().load_credentials()?;
+    let credentials = runtime.config_store().load_credentials_cached()?;
     let pool = runtime.pool();
     let mut pending = Vec::new();
     let mut output = Vec::new();
@@ -190,10 +249,11 @@ pub(crate) async fn collect_for_runtime(runtime: &RuntimeState) -> Result<Vec<Su
         }
         // A quota request runs no model, so any id fills the provider config's slot.
         let model = config.chat_model_for(&profile.id).unwrap_or("quota");
-        match provider_config_from_profile(
+        match provider_config_from_profile_with_cache(
             &config,
-            &mut credentials,
+            credentials.as_ref(),
             credentials_path,
+            Some(runtime.token_sources()),
             profile,
             model,
         )
@@ -220,7 +280,7 @@ pub(crate) async fn collect_for_runtime(runtime: &RuntimeState) -> Result<Vec<Su
         output.push(result?);
     }
 
-    let probe = LocalCliProbe::from_config(&config.local_clis);
+    let probe = runtime.local_cli_cache().probe(&config.local_clis);
     let candidates = cli_quota_candidates(&config.profiles, &probe);
     if !candidates.is_empty() {
         let (codex_ready, claude_ready, agy_ready) = check_ready_for_quota(&probe).await;
@@ -252,6 +312,7 @@ pub(crate) async fn collect_for_runtime(runtime: &RuntimeState) -> Result<Vec<Su
         }
     }
 
+    runtime.bump_metrics_epoch();
     output.sort_by(|a, b| a.profile_id.cmp(&b.profile_id));
     Ok(output)
 }

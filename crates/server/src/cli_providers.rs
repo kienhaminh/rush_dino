@@ -70,20 +70,76 @@ pub struct CliProviderStatus {
     pub observed_at: String,
 }
 
+#[derive(Clone, PartialEq, Eq)]
+struct ProbeKey {
+    home: PathBuf,
+    search_dirs: Vec<PathBuf>,
+}
+
+impl ProbeKey {
+    fn from_probe(probe: &LocalCliProbe) -> Self {
+        Self {
+            home: probe.home.clone(),
+            search_dirs: probe.search_dirs.clone(),
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct CliProvidersCache {
-    entries: RwLock<Option<(Instant, Vec<CliProviderStatus>)>>,
+    entries: RwLock<Option<(Instant, ProbeKey, Vec<CliProviderStatus>)>>,
+    single_entries: RwLock<HashMap<String, (Instant, ProbeKey, CliProviderStatus)>>,
     refresh_lock: Mutex<()>,
 }
 
 impl CliProvidersCache {
     pub(crate) async fn cached_or_probe(&self, probe: &LocalCliProbe) -> Vec<CliProviderStatus> {
-        if let Some((observed, cached)) = self.entries.read().await.as_ref() {
-            if observed.elapsed() < PROBE_TTL {
+        let key = ProbeKey::from_probe(probe);
+        if let Some((observed, cached_key, cached)) = self.entries.read().await.as_ref() {
+            if observed.elapsed() < PROBE_TTL && *cached_key == key {
                 return cached.clone();
             }
         }
         self.refresh(probe, false).await
+    }
+
+    pub(crate) async fn cached_or_probe_one(
+        &self,
+        probe: &LocalCliProbe,
+        cli_id: &str,
+    ) -> Option<CliProviderStatus> {
+        let key = ProbeKey::from_probe(probe);
+        if let Some((observed, cached_key, cached)) = self.entries.read().await.as_ref() {
+            if observed.elapsed() < PROBE_TTL && *cached_key == key {
+                return cached.iter().find(|s| s.id == cli_id).cloned();
+            }
+        }
+        if let Some((observed, cached_key, cached)) =
+            self.single_entries.read().await.get(cli_id)
+        {
+            if observed.elapsed() < PROBE_TTL && *cached_key == key {
+                return Some(cached.clone());
+            }
+        }
+        let _guard = self.refresh_lock.lock().await;
+        if let Some((observed, cached_key, cached)) = self.entries.read().await.as_ref() {
+            if observed.elapsed() < PROBE_TTL && *cached_key == key {
+                return cached.iter().find(|s| s.id == cli_id).cloned();
+            }
+        }
+        if let Some((observed, cached_key, cached)) =
+            self.single_entries.read().await.get(cli_id)
+        {
+            if observed.elapsed() < PROBE_TTL && *cached_key == key {
+                return Some(cached.clone());
+            }
+        }
+        let fresh = detect_provider(probe, cli_id).await?;
+        self.single_entries
+            .write()
+            .await
+            .insert(cli_id.to_owned(), (Instant::now(), key, fresh.clone()));
+        Some(fresh)
     }
 
     pub(crate) async fn force_refresh(&self, probe: &LocalCliProbe) -> Vec<CliProviderStatus> {
@@ -92,15 +148,24 @@ impl CliProvidersCache {
 
     async fn refresh(&self, probe: &LocalCliProbe, force: bool) -> Vec<CliProviderStatus> {
         let _guard = self.refresh_lock.lock().await;
+        let key = ProbeKey::from_probe(probe);
         if !force {
-            if let Some((observed, cached)) = self.entries.read().await.as_ref() {
-                if observed.elapsed() < PROBE_TTL {
+            if let Some((observed, cached_key, cached)) = self.entries.read().await.as_ref() {
+                if observed.elapsed() < PROBE_TTL && *cached_key == key {
                     return cached.clone();
                 }
             }
         }
         let fresh = detect_all_providers(probe).await;
-        *self.entries.write().await = Some((Instant::now(), fresh.clone()));
+        let now = Instant::now();
+        {
+            let mut single = self.single_entries.write().await;
+            single.clear();
+            for item in &fresh {
+                single.insert(item.id.clone(), (now, key.clone(), item.clone()));
+            }
+        }
+        *self.entries.write().await = Some((now, key, fresh.clone()));
         fresh
     }
 }
@@ -165,6 +230,19 @@ fn extract_json_object(bytes: &[u8]) -> Option<Value> {
     (start < end)
         .then(|| serde_json::from_str::<Value>(&text[start..=end]).ok())
         .flatten()
+}
+
+pub(crate) async fn detect_provider(
+    probe: &LocalCliProbe,
+    cli_id: &str,
+) -> Option<CliProviderStatus> {
+    match cli_id {
+        "codex" => Some(probe_codex(probe.locate_codex(), &probe.home).await),
+        "claude" => Some(probe_claude(probe.locate_claude(), &probe.home).await),
+        "antigravity" => Some(probe_antigravity(probe.locate_antigravity(), &probe.home).await),
+        "opencode" => Some(probe_opencode(probe.locate_opencode(), &probe.home).await),
+        _ => None,
+    }
 }
 
 pub(crate) async fn detect_all_providers(probe: &LocalCliProbe) -> Vec<CliProviderStatus> {
@@ -1383,6 +1461,13 @@ pub(crate) fn cli_profile_models(
 ) -> Option<(ProviderProfile, Vec<ModelInfo>)> {
     let cli_id = cli_id_from_profile_id(profile_id)?;
     let status = statuses.iter().find(|s| s.id == cli_id)?;
+    cli_profile_models_for_status(status, cli_id)
+}
+
+fn cli_profile_models_for_status(
+    status: &CliProviderStatus,
+    cli_id: &str,
+) -> Option<(ProviderProfile, Vec<ModelInfo>)> {
     let profile = virtual_cli_profile(status)?;
     let mut models: Vec<ModelInfo> = status
         .models
@@ -1434,20 +1519,14 @@ fn default_model_for_cli(cli_id: &str, models: &[ModelInfo]) -> Option<String> {
     }
 }
 
-fn resolve_from_statuses(
+fn resolve_from_status(
     config: &AppConfig,
     probe: &LocalCliProbe,
-    statuses: &[CliProviderStatus],
+    status: &CliProviderStatus,
+    cli_id: &str,
     profile_id: &str,
     requested_model: Option<&str>,
 ) -> Result<crate::provider_runtime::ResolvedRuntimeProvider> {
-    let cli_id = cli_id_from_profile_id(profile_id)
-        .ok_or_else(|| AppError::Provider(format!("Unknown CLI provider '{profile_id}'")))?;
-    let status = statuses
-        .iter()
-        .find(|s| s.id == cli_id)
-        .ok_or_else(|| AppError::Provider(format!("CLI provider '{profile_id}' was not detected")))?;
-
     if !status.installed {
         return Err(AppError::Provider(format!(
             "{} CLI (`{}`) is not installed",
@@ -1471,7 +1550,7 @@ fn resolve_from_statuses(
     let backend = backend_for_cli_id(cli_id)
         .ok_or_else(|| AppError::Provider(format!("Unsupported CLI backend '{cli_id}'")))?;
 
-    let (_, catalog) = cli_profile_models(statuses, profile_id)
+    let (_, catalog) = cli_profile_models_for_status(status, cli_id)
         .ok_or_else(|| AppError::Provider(format!("No model catalog for '{profile_id}'")))?;
 
     let effective_model = match requested_model.map(str::trim).filter(|m| !m.is_empty()) {
@@ -1507,18 +1586,37 @@ fn resolve_from_statuses(
     })
 }
 
+fn resolve_from_statuses(
+    config: &AppConfig,
+    probe: &LocalCliProbe,
+    statuses: &[CliProviderStatus],
+    profile_id: &str,
+    requested_model: Option<&str>,
+) -> Result<crate::provider_runtime::ResolvedRuntimeProvider> {
+    let cli_id = cli_id_from_profile_id(profile_id)
+        .ok_or_else(|| AppError::Provider(format!("Unknown CLI provider '{profile_id}'")))?;
+    let status = statuses
+        .iter()
+        .find(|s| s.id == cli_id)
+        .ok_or_else(|| AppError::Provider(format!("CLI provider '{profile_id}' was not detected")))?;
+    resolve_from_status(config, probe, status, cli_id, profile_id, requested_model)
+}
+
 pub(crate) async fn resolve_cli_provider(
     config: &AppConfig,
     cache: Option<&CliProvidersCache>,
     profile_id: &str,
     model: Option<&str>,
 ) -> Result<crate::provider_runtime::ResolvedRuntimeProvider> {
+    let cli_id = cli_id_from_profile_id(profile_id)
+        .ok_or_else(|| AppError::Provider(format!("Unknown CLI provider '{profile_id}'")))?;
     let probe = LocalCliProbe::from_config(&config.local_clis);
-    let statuses = match cache {
-        Some(cache) => cache.cached_or_probe(&probe).await,
-        None => detect_all_providers(&probe).await,
-    };
-    resolve_from_statuses(config, &probe, &statuses, profile_id, model)
+    let status = match cache {
+        Some(cache) => cache.cached_or_probe_one(&probe, cli_id).await,
+        None => detect_provider(&probe, cli_id).await,
+    }
+    .ok_or_else(|| AppError::Provider(format!("CLI provider '{profile_id}' was not detected")))?;
+    resolve_from_status(config, &probe, &status, cli_id, profile_id, model)
 }
 
 pub(crate) async fn resolve_first_ready_cli(

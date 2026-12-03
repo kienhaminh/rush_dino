@@ -7,13 +7,13 @@ use sqlx::{Row, SqliteConnection};
 
 use super::{Window, JUDGE_LOW_THRESHOLD};
 
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Default, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolOptimizationMetrics {
     pub tools: Vec<ToolOptimization>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolOptimization {
     pub name: String,
@@ -28,7 +28,7 @@ pub struct ToolOptimization {
     pub quality: Vec<ToolOptimizationQualityBucket>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolOptimizationQualityBucket {
     pub bucket: String,

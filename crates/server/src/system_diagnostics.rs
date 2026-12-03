@@ -2,15 +2,14 @@
 
 use chrono::{Duration, Utc};
 use serde::Serialize;
+use sqlx::Row;
 
-use rushdino_agent::{RunCounts, RunListFilter};
-use rushdino_common::{AppConfig, Result};
+use rushdino_common::{models::LOCAL_CONVERSATION_OWNER_ID, AppConfig, Result};
 use rushdino_providers::types::ThinkingLevel;
 
 use crate::{provider_runtime::provider_kind_label, runtime_state::RuntimeStatus, state::AppState};
 
-const RECENT_LOG_LIMIT: i64 = 100;
-const INCIDENT_PREVIEW_LIMIT: usize = 6;
+const INCIDENT_PREVIEW_LIMIT: i64 = 6;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -98,47 +97,96 @@ pub struct DoctorFindingView {
 pub(crate) async fn system_summary(state: &AppState) -> Result<SystemSummaryResponse> {
     let config = state.config();
     let runtime = state.runtime_status();
-    let (conversations, run_counts, recent_runs) = if let Some(engine) = state.engine_opt() {
-        let conversations = engine.list_conversations().await?;
-        let run_counts = engine.run_counts().await?;
-        let recent_runs = engine
-            .list_runs(
-                RunListFilter {
-                    limit: 20,
-                    ..RunListFilter::default()
-                },
-                None,
-            )
-            .await?;
-        (conversations, run_counts, recent_runs)
+    let now = Utc::now();
+    let engine = state.engine_opt();
+    let (runs_summary, conversations_summary) = if engine.is_some() {
+        let pool = state.pool();
+        let cutoff = (now - Duration::hours(1)).to_rfc3339();
+        let mut tx = pool.begin().await?;
+
+        let state_rows =
+            sqlx::query("SELECT state, COUNT(*) AS cnt FROM runtime_runs GROUP BY state")
+                .fetch_all(&mut *tx)
+                .await?;
+        let mut total_count = 0usize;
+        let mut active_count = 0usize;
+        let mut queued_count = 0usize;
+        let mut blocked_count = 0usize;
+        let mut failed_count = 0usize;
+        for row in state_rows {
+            let run_state: String = row.get("state");
+            let count = usize::try_from(row.get::<i64, _>("cnt")).unwrap_or(0);
+            total_count += count;
+            match run_state.as_str() {
+                "running" | "awaiting_approval" | "awaiting_input" => active_count += count,
+                "queued" => queued_count += count,
+                "blocked" => blocked_count += count,
+                "failed" => failed_count += count,
+                _ => {}
+            }
+        }
+        let most_recent_run_id: Option<String> =
+            sqlx::query_scalar("SELECT id FROM runtime_runs ORDER BY created_at DESC LIMIT 1")
+                .fetch_optional(&mut *tx)
+                .await?;
+
+        let (conv_total, updated_last_hour): (i64, i64) = sqlx::query_as(
+            "SELECT COUNT(*), COALESCE(SUM(CASE WHEN julianday(updated_at) >= julianday(?2) THEN 1 ELSE 0 END), 0) \
+             FROM conversations WHERE owner_id = ?1 AND kind = 'user'",
+        )
+        .bind(LOCAL_CONVERSATION_OWNER_ID)
+        .bind(&cutoff)
+        .fetch_one(&mut *tx)
+        .await?;
+        let most_recent_conv: Option<(String, String)> = sqlx::query_as(
+            "SELECT id, title FROM conversations \
+             WHERE owner_id = ?1 AND kind = 'user' \
+             ORDER BY updated_at DESC LIMIT 1",
+        )
+        .bind(LOCAL_CONVERSATION_OWNER_ID)
+        .fetch_optional(&mut *tx)
+        .await?;
+        tx.commit().await?;
+
+        (
+            RunSummaryView {
+                total_count,
+                active_count,
+                queued_count,
+                blocked_count,
+                failed_count,
+                most_recent_id: most_recent_run_id,
+            },
+            ConversationSummaryView {
+                total_count: usize::try_from(conv_total).unwrap_or(0),
+                updated_last_hour: usize::try_from(updated_last_hour).unwrap_or(0),
+                most_recent_id: most_recent_conv.as_ref().map(|(id, _)| id.clone()),
+                most_recent_title: most_recent_conv.map(|(_, title)| title),
+            },
+        )
     } else {
         (
-            Vec::new(),
-            RunCounts {
-                total: 0,
-                active: 0,
-                queued: 0,
-                blocked: 0,
-                failed: 0,
+            RunSummaryView {
+                total_count: 0,
+                active_count: 0,
+                queued_count: 0,
+                blocked_count: 0,
+                failed_count: 0,
+                most_recent_id: None,
             },
-            Vec::new(),
+            ConversationSummaryView {
+                total_count: 0,
+                updated_last_hour: 0,
+                most_recent_id: None,
+                most_recent_title: None,
+            },
         )
     };
-    let logs = state
+    let incidents = state
         .runtime_logs
-        .list(None, None, None, None, RECENT_LOG_LIMIT)
-        .await?;
-
-    let now = Utc::now();
-    let updated_last_hour = conversations
-        .iter()
-        .filter(|conversation| now - conversation.updated_at <= Duration::hours(1))
-        .count();
-    let most_recent = conversations.first();
-    let incidents = logs
+        .list_incidents(INCIDENT_PREVIEW_LIMIT)
+        .await?
         .into_iter()
-        .filter(|log| matches!(log.level.as_str(), "warn" | "error" | "fatal"))
-        .take(INCIDENT_PREVIEW_LIMIT)
         .map(|log| IncidentView {
             id: log.id,
             level: log.level,
@@ -148,8 +196,8 @@ pub(crate) async fn system_summary(state: &AppState) -> Result<SystemSummaryResp
         })
         .collect::<Vec<_>>();
 
-    let degraded = run_counts.blocked > 0
-        || run_counts.failed > 0
+    let degraded = runs_summary.blocked_count > 0
+        || runs_summary.failed_count > 0
         || incidents
             .iter()
             .any(|incident| matches!(incident.level.as_str(), "error" | "fatal"));
@@ -172,22 +220,10 @@ pub(crate) async fn system_summary(state: &AppState) -> Result<SystemSummaryResp
         runtime_unavailable_error: runtime.unavailable_error.clone(),
         profiles_count: config.profiles.len(),
         fallback_profile_ids: config.fallback_profile_ids.clone(),
-        runs: RunSummaryView {
-            total_count: run_counts.total,
-            active_count: run_counts.active,
-            queued_count: run_counts.queued,
-            blocked_count: run_counts.blocked,
-            failed_count: run_counts.failed,
-            most_recent_id: recent_runs.first().map(|run| run.id.clone()),
-        },
-        conversations: ConversationSummaryView {
-            total_count: conversations.len(),
-            updated_last_hour,
-            most_recent_id: most_recent.map(|conversation| conversation.id.clone()),
-            most_recent_title: most_recent.map(|conversation| conversation.title.clone()),
-        },
+        runs: runs_summary,
+        conversations: conversations_summary,
         incidents,
-        agent_config: state.engine_opt().map(|engine| {
+        agent_config: engine.map(|engine| {
             let cfg = engine.config();
             AgentConfigView {
                 thinking_level: engine.effective_thinking_level(),
