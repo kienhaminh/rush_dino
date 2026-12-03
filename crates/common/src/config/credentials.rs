@@ -49,6 +49,7 @@ impl CredentialsConfig {
                 non_empty(match method {
                     AuthMethod::ApiKey => secrets.api_key.as_ref(),
                     AuthMethod::OAuth => secrets.access_token.as_ref(),
+                    AuthMethod::Cli => None,
                 })
             })
     }

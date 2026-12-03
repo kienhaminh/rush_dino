@@ -71,6 +71,7 @@ async fn openrouter_uses_chat_completions_and_openrouter_compatible_fields() {
         thinking_level: Some(ThinkingLevel::High),
         prompt_cache_key: None,
         system_layers: Some(vec!["Use the lookup tool when helpful.".to_owned()]),
+        mcp_bridge: None,
     };
 
     let mut stream = provider

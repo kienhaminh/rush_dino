@@ -20,7 +20,7 @@ use rushdino_desktop::assets::RushAssets;
 use serde_json::json;
 
 use rushdino_desktop::models::{
-    AgentMood, AgentSummary, AvailableModel, BotTask, BotTelegramStatus, BundledSpaceSpec, ChatMessage, ChatRole, ConversationRun,
+    AgentMood, AgentSummary, AvailableModel, BotTask, BotTelegramStatus, BundledSpaceSpec, ChatMessage, ChatRole, CliModelEntry, CliProviderStatus, ConversationRun,
     ConversationState, ConversationSummary, HealthResponse, InputRequest,
     LocalCliSummary, ProviderProfileSummary, QuotaCredits, QuotaWindow, SpaceBotSummary, SpaceScreenSpec, SpaceView,
     SubscriptionMetrics, SystemCapabilitiesResponse, TeamMessage, ToolCall,
@@ -328,10 +328,6 @@ fn scenes() -> Vec<Scene> {
         scene("settings_metrics_bottlenecks", setup_metrics_bottlenecks, true),
         scene("settings_metrics_bottlenecks_error", setup_metrics_bottlenecks_error, false),
         scene("settings_metrics_devmode_off", setup_metrics_devmode_off, false),
-        // Add provider form (OpenAI by default: sign-in only).
-        click_scene("settings_providers_add", setup_settings_providers, |w, _| {
-            (280.0 + (w - 280.0) / 2.0 + 263.0, 36.0)
-        }),
     ]
 }
 
@@ -1004,9 +1000,112 @@ fn setup_settings_general(state: &mut AppState) {
     state.active_settings_section = SettingsSectionKind::General;
 }
 
+fn cli_providers_fixture() -> Vec<CliProviderStatus> {
+    let model = |id: &str| CliModelEntry {
+        id: id.to_owned(),
+        label: None,
+    };
+    vec![
+        CliProviderStatus {
+            id: "codex".to_owned(),
+            name: "OpenAI Codex".to_owned(),
+            binary: "codex".to_owned(),
+            installed: true,
+            path: Some("/Users/operator/.local/bin/codex".to_owned()),
+            version: Some("codex-cli 0.166.0".to_owned()),
+            auth_state: "ready".to_owned(),
+            auth_method: Some("oauth".to_owned()),
+            account: Some("ChatGPT".to_owned()),
+            plan: None,
+            login_command: "codex login".to_owned(),
+            note: None,
+            models: vec![model("gpt-6.2-sol"), model("gpt-6.2-astra")],
+            observed_at: "2026-12-03T06:00:00Z".to_owned(),
+        },
+        CliProviderStatus {
+            id: "claude".to_owned(),
+            name: "Claude Code".to_owned(),
+            binary: "claude".to_owned(),
+            installed: true,
+            path: Some("/Users/operator/.local/bin/claude".to_owned()),
+            version: Some("2.1.250".to_owned()),
+            auth_state: "ready".to_owned(),
+            auth_method: Some("oauth".to_owned()),
+            account: Some("operator@example.com".to_owned()),
+            plan: Some("Max (5x)".to_owned()),
+            login_command: "claude auth login".to_owned(),
+            note: None,
+            models: vec![model("claude-opus-5-5")],
+            observed_at: "2026-12-03T06:00:00Z".to_owned(),
+        },
+        CliProviderStatus {
+            id: "antigravity".to_owned(),
+            name: "Google Antigravity".to_owned(),
+            binary: "agy".to_owned(),
+            installed: true,
+            path: Some("/Users/operator/.local/bin/agy".to_owned()),
+            version: Some("antigravity 2.0.0".to_owned()),
+            auth_state: "ready".to_owned(),
+            auth_method: Some("oauth".to_owned()),
+            account: None,
+            plan: None,
+            login_command: "agy".to_owned(),
+            note: None,
+            models: (0..20).map(|i| model(&format!("gemini-model-{i}"))).collect(),
+            observed_at: "2026-12-03T06:00:00Z".to_owned(),
+        },
+        CliProviderStatus {
+            id: "opencode".to_owned(),
+            name: "OpenCode".to_owned(),
+            binary: "opencode".to_owned(),
+            installed: true,
+            path: Some("/Users/operator/.opencode/bin/opencode".to_owned()),
+            version: Some("opencode v2.1.1".to_owned()),
+            auth_state: "needs_login".to_owned(),
+            auth_method: None,
+            account: None,
+            plan: None,
+            login_command: "opencode auth login".to_owned(),
+            note: None,
+            models: Vec::new(),
+            observed_at: "2026-12-03T06:00:00Z".to_owned(),
+        },
+    ]
+}
+
 fn setup_settings_providers(state: &mut AppState) {
     state.active_section = NavSection::Settings;
     state.active_settings_section = SettingsSectionKind::Providers;
+    state.subscriptions.push(SubscriptionMetrics {
+        profile_id: "cli:antigravity".to_owned(),
+        profile_name: "Google Antigravity".to_owned(),
+        provider: "antigravity".to_owned(),
+        plan_type: None,
+        status: "available".to_owned(),
+        observed_at: None,
+        error: None,
+        windows: vec![
+            QuotaWindow {
+                id: "agy.gemini-5h".to_owned(),
+                label: "Gemini · 5-hour".to_owned(),
+                used_percent: 4.0,
+                window_duration_mins: Some(300),
+                resets_at: Some("2026-12-03T11:02:34Z".to_owned()),
+            },
+            QuotaWindow {
+                id: "agy.gemini-weekly".to_owned(),
+                label: "Gemini · Weekly".to_owned(),
+                used_percent: 52.0,
+                window_duration_mins: Some(10080),
+                resets_at: Some("2026-12-08T06:04:44Z".to_owned()),
+            },
+        ],
+        credits: None,
+    });
+    settings_snapshot::set(Some(SettingsFixture {
+        cli_providers: Some(Ok(cli_providers_fixture())),
+        ..Default::default()
+    }));
 }
 
 /// The Bot Info panel's Telegram "Connect" button and "Create a routine" row (right-anchored).

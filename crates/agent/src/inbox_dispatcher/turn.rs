@@ -281,6 +281,7 @@ impl InboxDispatcher {
             auth_method: match provider.kind_and_auth().1 {
                 rushdino_common::config::AuthMethod::ApiKey => "apikey",
                 rushdino_common::config::AuthMethod::OAuth => "oauth",
+                rushdino_common::config::AuthMethod::Cli => "cli",
             }
             .to_owned(),
         });

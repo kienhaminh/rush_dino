@@ -17,6 +17,7 @@ mod build_session_worktree;
 mod build_space;
 mod bundled_skills;
 mod capabilities;
+mod cli_providers;
 #[cfg(target_os = "macos")]
 mod codex_images;
 mod config_concurrency;

@@ -1,17 +1,18 @@
 use serde_json::json;
 
-use crate::models::{ProviderKind, QuotaCredits, QuotaWindow, SubscriptionMetrics};
+use crate::models::{CliModelEntry, CliProviderStatus, QuotaCredits, QuotaWindow, SubscriptionMetrics};
 
+use super::components::DotTone;
 use super::count_noun;
 use super::profile_key_provider;
 use super::general::extract_port_from_url;
 use super::providers::{
-    NewProfileAuth, credential_is_set, oauth_status_label, profile_api_key_set,
-    profile_oauth_connected, provider_supports_oauth,
+    cli_provider_status_copy, credential_is_set, oauth_status_label, profile_api_key_set,
 };
 use super::usage::{
-    QuotaTone, format_credits_summary, format_remaining_percent, format_reset_timestamp,
-    is_using_credits_active, quota_bar_tone, quota_window_label,
+    QuotaTone, format_credits_summary, format_remaining_percent, format_remaining_whole,
+    format_reset_relative, format_reset_timestamp, group_quota_windows, is_using_credits_active,
+    quota_bar_tone, quota_window_label,
 };
 
 fn make_window(id: &str, label: &str, used_percent: f64, duration_mins: Option<i64>) -> QuotaWindow {
@@ -185,27 +186,59 @@ fn reset_timestamp_and_credential_helpers_handle_valid_and_empty_inputs() {
     });
     assert!(credential_is_set(Some(&creds), "tinyfish_api_key"));
     assert!(!credential_is_set(Some(&creds), "gemini_api_key"));
-    assert!(profile_oauth_connected(Some(&creds), "p-oauth"));
-    assert!(!profile_oauth_connected(Some(&creds), "p-or"));
     assert!(profile_api_key_set(Some(&creds), "p-or"));
-    assert_eq!(
-        NewProfileAuth::for_kind(ProviderKind::Anthropic),
-        NewProfileAuth::OAuth
-    );
-    assert_eq!(
-        NewProfileAuth::for_kind(ProviderKind::Vercel),
-        NewProfileAuth::ApiKey
-    );
+    assert!(!profile_api_key_set(Some(&creds), "p-oauth"));
 
     assert_eq!(
         extract_port_from_url("http://127.0.0.1:28847"),
         Some(28847)
     );
     assert_eq!(extract_port_from_url("http://localhost"), None);
+}
 
-    assert!(provider_supports_oauth(ProviderKind::OpenAI));
-    assert!(provider_supports_oauth(ProviderKind::Anthropic));
-    assert!(!provider_supports_oauth(ProviderKind::OpenRouter));
+#[test]
+fn cli_provider_status_copy_covers_all_auth_states() {
+    let base = |id: &str, binary: &str, auth_state: &str, login_command: &str| CliProviderStatus {
+        id: id.to_owned(),
+        name: id.to_owned(),
+        binary: binary.to_owned(),
+        installed: auth_state != "not_installed",
+        path: Some(format!("/usr/local/bin/{binary}")),
+        version: Some("1.0.0".to_owned()),
+        auth_state: auth_state.to_owned(),
+        auth_method: None,
+        account: Some("op@example.com".to_owned()),
+        plan: Some("Max (5x)".to_owned()),
+        login_command: login_command.to_owned(),
+        note: None,
+        models: vec![CliModelEntry {
+            id: "m1".to_owned(),
+            label: None,
+        }],
+        observed_at: "2026-12-03T06:00:00Z".to_owned(),
+    };
+
+    let (tone, label, detail) = cli_provider_status_copy(&base("claude", "claude", "ready", "claude auth login"));
+    assert!(matches!(tone, DotTone::Ok));
+    assert_eq!(label, "Connected");
+    assert_eq!(detail.as_deref(), Some("Max (5x) · 1.0.0"));
+
+    let (tone, label, detail) = cli_provider_status_copy(&base("opencode", "opencode", "needs_login", "opencode auth login"));
+    assert!(matches!(tone, DotTone::Live));
+    assert_eq!(label, "Sign in required");
+    assert_eq!(detail.as_deref(), Some("Run `opencode auth login` in your terminal"));
+
+    let (tone, label, detail) = cli_provider_status_copy(&base("codex", "codex", "not_installed", "codex login"));
+    assert!(matches!(tone, DotTone::Idle));
+    assert_eq!(label, "Not installed");
+    assert_eq!(detail.as_deref(), Some("codex not found on PATH"));
+
+    let mut failed = base("antigravity", "agy", "unknown", "agy");
+    failed.note = Some("CLI timed out".to_owned());
+    let (tone, label, detail) = cli_provider_status_copy(&failed);
+    assert!(matches!(tone, DotTone::Bad));
+    assert_eq!(label, "Check failed");
+    assert_eq!(detail.as_deref(), Some("CLI timed out"));
 }
 
 #[test]
@@ -236,4 +269,51 @@ fn model_key_rows_save_on_their_providers_profile() {
     for tool_key in ["tinyfish_api_key", "typesafe_api_key"] {
         assert_eq!(profile_key_provider(tool_key), None, "{tool_key}");
     }
+}
+
+#[test]
+fn family_quota_windows_group_under_one_heading() {
+    let windows = vec![
+        make_window("agy.g5", "Gemini · 5-hour", 23.5, Some(300)),
+        make_window("agy.gw", "Gemini · Weekly", 57.5, Some(10080)),
+        make_window("agy.c5", "Claude & GPT · 5-hour", 0.0, Some(300)),
+    ];
+    let groups = group_quota_windows(&windows);
+    assert_eq!(groups.len(), 2);
+    assert_eq!(groups[0].name, Some("Gemini"));
+    let labels: Vec<&str> = groups[0].windows.iter().map(|(l, _)| l.as_str()).collect();
+    assert_eq!(labels, ["Current session", "Weekly"]);
+    assert_eq!(groups[1].name, Some("Claude & GPT"));
+    assert!(groups.iter().flat_map(|g| &g.windows).all(|(l, _)| !l.contains('·')));
+
+    let plain = vec![make_window("anthropic.five_hour", "5-hour", 10.0, Some(300))];
+    let groups = group_quota_windows(&plain);
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0].name, None);
+    assert_eq!(groups[0].windows[0].0, "Current session");
+}
+
+#[test]
+fn compact_remaining_is_whole_without_hiding_a_sliver_or_a_used_window() {
+    assert_eq!(format_remaining_whole(76.5), "77%");
+    assert_eq!(format_remaining_whole(100.0), "100%");
+    assert_eq!(format_remaining_whole(99.8), "99%");
+    assert_eq!(format_remaining_whole(0.3), "1%");
+    assert_eq!(format_remaining_whole(0.0), "0%");
+    assert_eq!(format_remaining_whole(f64::NAN), "0%");
+}
+
+#[test]
+fn reset_reads_as_time_today_weekday_this_week_and_date_beyond() {
+    use chrono::{Duration, Local, TimeZone};
+    let now = Local.with_ymd_and_hms(2026, 12, 3, 9, 0, 0).unwrap();
+    let at = |d: Duration| (now + d).to_rfc3339();
+    assert_eq!(format_reset_relative(Some(&at(Duration::hours(11))), now).unwrap(), "Resets 20:00");
+    let in_five_days = now + Duration::days(5);
+    assert_eq!(
+        format_reset_relative(Some(&at(Duration::days(5))), now).unwrap(),
+        format!("Resets {}", in_five_days.format("%a 09:00"))
+    );
+    assert_eq!(format_reset_relative(Some(&at(Duration::days(9))), now).unwrap(), "Resets Dec 12");
+    assert_eq!(format_reset_relative(Some("soon"), now).unwrap(), "Resets soon");
 }

@@ -207,6 +207,7 @@ impl Proposer<'_> {
             thinking_level: Some(ThinkingLevel::Off),
             prompt_cache_key: None,
             system_layers: None,
+            mcp_bridge: None,
         };
         let response = traced::chat(provider, request, Purpose::Dreaming, None).await?;
         let mut accounting = lines.clone();

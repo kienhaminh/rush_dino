@@ -5,7 +5,7 @@ use std::cell::RefCell;
 
 use serde_json::Value;
 
-use crate::models::UpdateStatusSnapshot;
+use crate::models::{CliProviderStatus, UpdateStatusSnapshot};
 
 #[derive(Debug, Clone, Default)]
 pub struct SettingsFixture {
@@ -13,6 +13,8 @@ pub struct SettingsFixture {
     pub config_error: Option<String>,
     /// Raw `/api/mcp/status` body; `Err` stands for a failed load.
     pub connectors: Option<Result<Value, String>>,
+    /// Seeded `/api/providers/clis` result for `capture_ui`.
+    pub cli_providers: Option<Result<Vec<CliProviderStatus>, String>>,
     /// Seeded `/api/version/status` snapshot for `capture_ui`.
     pub update_status: Option<UpdateStatusSnapshot>,
     /// Keep the page scrolled to its end, to capture what lies below the fold.

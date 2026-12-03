@@ -377,6 +377,7 @@ async fn summarize_history(provider: &Provider, messages: &[Message]) -> Result<
             thinking_level: Some(ThinkingLevel::Off),
             prompt_cache_key: None,
             system_layers: None,
+            mcp_bridge: None,
         },
         crate::tracing::Purpose::Compaction,
         None,

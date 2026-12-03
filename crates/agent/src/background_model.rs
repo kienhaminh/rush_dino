@@ -44,6 +44,7 @@ fn trace_identity(provider: &Provider, name: &str, model: &str) -> crate::tracin
         auth_method: match provider.kind_and_auth().1 {
             AuthMethod::ApiKey => "apikey",
             AuthMethod::OAuth => "oauth",
+            AuthMethod::Cli => "cli",
         }
         .to_owned(),
     }

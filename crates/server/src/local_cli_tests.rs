@@ -120,6 +120,7 @@ fn from_config_prefers_configured_bin_dirs_and_home_local_bin() {
     let probe = LocalCliProbe::from_config(&LocalClisConfig {
         bin_dirs: vec![custom_bin],
         home: Some(fake_home),
+        discover_system_paths: true,
     });
 
     assert_eq!(
@@ -138,4 +139,30 @@ fn from_config_prefers_configured_bin_dirs_and_home_local_bin() {
         );
     }
     assert!(agy_entry.available);
+}
+
+#[test]
+fn discover_system_paths_false_searches_only_configured_bin_dirs() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let custom_bin = temp.path().join("only-here");
+    let fake_home = temp.path().join("home");
+    let home_local_bin = fake_home.join(".local/bin");
+    std::fs::create_dir_all(&custom_bin).expect("create custom bin");
+    std::fs::create_dir_all(&home_local_bin).expect("create home local bin");
+
+    let custom_codex = write_shim(&custom_bin, "codex", true);
+    let _home_claude = write_shim(&home_local_bin, "claude", true);
+
+    let probe = LocalCliProbe::from_config(&LocalClisConfig {
+        bin_dirs: vec![custom_bin],
+        home: Some(fake_home),
+        discover_system_paths: false,
+    });
+
+    assert_eq!(probe.locate_codex().as_deref(), Some(custom_codex.as_path()));
+    assert!(
+        probe.locate_claude().is_none(),
+        "HOME_BIN_DIRS must not be searched when discover_system_paths is false"
+    );
+    assert!(probe.locate_opencode().is_none());
 }

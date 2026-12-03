@@ -11,7 +11,7 @@ use tokio::sync::mpsc;
 use crate::client::signer::Signer;
 use crate::models::{
     AgentListResponse, AgentSetupPatch, AgentSummary, AttentionResponse, AvailableModel,
-    BotTaskListResponse, BotTelegramStatus, BundledSpaceSpec, ChatSteering,
+    BotTaskListResponse, BotTelegramStatus, BundledSpaceSpec, ChatSteering, CliProviderStatus,
     CompactConversationResponse, ConversationHistory, ConversationListResponse, ConversationRun,
     ConversationUpdates, CreateConversationRequest, DictationCapabilities, HealthResponse,
     InputRequestDecision, InputRequestResponse, InputRequestStatus, InstallSpaceRequest,
@@ -688,17 +688,16 @@ impl ApiClient {
         self.post_json("/api/profiles", Some(&payload)).await
     }
 
-    pub async fn delete_profile(&self, id: &str) -> Result<Value, ApiError> {
-        self.send_json(
-            Method::DELETE,
-            &format!("/api/profiles/{}", Self::path_segment(id)),
-            None,
-        )
-        .await
-    }
-
     pub async fn get_provider_usage(&self) -> Result<Vec<SubscriptionMetrics>, ApiError> {
         self.get("/api/providers/usage").await
+    }
+
+    pub async fn get_cli_providers(&self) -> Result<Vec<CliProviderStatus>, ApiError> {
+        self.get("/api/providers/clis").await
+    }
+
+    pub async fn refresh_cli_providers(&self) -> Result<Vec<CliProviderStatus>, ApiError> {
+        self.post_json("/api/providers/clis/refresh", None).await
     }
 
     pub async fn get_capabilities(&self) -> Result<SystemCapabilitiesResponse, ApiError> {

@@ -122,8 +122,8 @@ impl Default for TracingConfig {
     }
 }
 
-/// Where to find the local CLIs RushDino drives as backends (Codex, Antigravity).
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+/// Where to find the local CLIs RushDino drives as backends (Codex, Antigravity, Claude, OpenCode).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct LocalClisConfig {
     /// Searched before `PATH` and the usual install directories.
     #[serde(default)]
@@ -132,6 +132,23 @@ pub struct LocalClisConfig {
     /// whose hidden folders a shell may not write. Default the user's home.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub home: Option<PathBuf>,
+    /// Also search `PATH` and standard system/home install directories (default `true`).
+    #[serde(default = "default_true")]
+    pub discover_system_paths: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+impl Default for LocalClisConfig {
+    fn default() -> Self {
+        Self {
+            bin_dirs: Vec::new(),
+            home: None,
+            discover_system_paths: true,
+        }
+    }
 }
 
 /// Failure limits and loop guards for autonomous work.

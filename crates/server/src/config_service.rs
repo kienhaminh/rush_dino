@@ -50,26 +50,42 @@ pub(crate) async fn patch_config(state: &AppState, patch: Value) -> Result<Value
     let credentials = guard.load_credentials()?;
     if changes_chat_choice {
         if let Some(choice) = updated.chat_model_choice.as_mut() {
-            let Some(profile) = updated
-                .profiles
-                .iter()
-                .find(|profile| profile.id == choice.profile_id)
-            else {
-                return Err(AppError::Validation("Chat profile no longer exists".into()));
-            };
             choice.model = choice.model.trim().to_owned();
             if choice.model.is_empty() || choice.model.len() > 512 {
                 return Err(AppError::Validation(
                     "Chat model must contain 1 to 512 bytes".into(),
                 ));
             }
-            if !rushdino_providers::catalog::is_choosable(&profile.provider_kind, &choice.model)
-                && !profile.is_test_mock()
-            {
-                return Err(AppError::Validation(format!(
-                    "Model '{}' is unavailable for this provider",
-                    choice.model
-                )));
+            if rushdino_common::config::is_cli_profile_id(&choice.profile_id) {
+                let probe = crate::local_cli::LocalCliProbe::from_config(&updated.local_clis);
+                let statuses = state.runtime.cli_providers().cached_or_probe(&probe).await;
+                let Some((_profile, models)) =
+                    crate::cli_providers::cli_profile_models(&statuses, &choice.profile_id)
+                else {
+                    return Err(AppError::Validation("Chat profile no longer exists".into()));
+                };
+                if !models.is_empty() && !models.iter().any(|m| m.id == choice.model) {
+                    return Err(AppError::Validation(format!(
+                        "Model '{}' is unavailable for this provider",
+                        choice.model
+                    )));
+                }
+            } else {
+                let Some(profile) = updated
+                    .profiles
+                    .iter()
+                    .find(|profile| profile.id == choice.profile_id)
+                else {
+                    return Err(AppError::Validation("Chat profile no longer exists".into()));
+                };
+                if !rushdino_providers::catalog::is_choosable(&profile.provider_kind, &choice.model)
+                    && !profile.is_test_mock()
+                {
+                    return Err(AppError::Validation(format!(
+                        "Model '{}' is unavailable for this provider",
+                        choice.model
+                    )));
+                }
             }
         }
     }

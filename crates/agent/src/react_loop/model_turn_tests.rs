@@ -95,6 +95,7 @@ async fn stop_closes_provider_transport_before_headers_and_during_idle_streams()
                 thinking_level: None,
                 prompt_cache_key: None,
                 system_layers: None,
+                mcp_bridge: None,
             };
             let call = crate::tracing::LlmCall::start(&request, crate::tracing::Purpose::Chat);
             let mut turns = ModelTurns {

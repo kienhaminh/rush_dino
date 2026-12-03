@@ -151,6 +151,21 @@ async fn drive(
         config.context_window_lookup.as_ref(),
     );
 
+    if provider.is_cli_headless() {
+        return drive_cli_headless(
+            provider,
+            registry,
+            session_ctx,
+            exec_ctx,
+            messages,
+            config,
+            tool_events,
+            tool_observer.as_ref(),
+            &mut turns,
+        )
+        .await;
+    }
+
     // A compaction whose summary call failed is not retried this turn.
     let mut compaction_stuck = false;
     let mut output_continuations = 0;
@@ -373,6 +388,57 @@ async fn drive(
     Err(AppError::Agent(reason.to_owned()))
 }
 
+#[allow(clippy::too_many_arguments)]
+async fn drive_cli_headless(
+    provider: &Arc<Provider>,
+    registry: Arc<ToolRegistry>,
+    session_ctx: Arc<SessionToolContext>,
+    exec_ctx: &ToolExecutionContext,
+    mut messages: Vec<Message>,
+    config: &AgentConfig,
+    tool_events: Option<&mpsc::Sender<StreamingEvent>>,
+    tool_observer: Option<&crate::tool_call_metrics::ToolCallObserver>,
+    turns: &mut ModelTurns<'_>,
+) -> Result<(ChatResponse, Vec<Message>, Vec<ToolTimingRecord>)> {
+    let prepare = rushdino_common::timing::Stage::new("provider", "prepare");
+    let guard = TurnGuard::new(config.repeated_tool_calls);
+    let mut request = build_chat_request(messages.clone(), &session_ctx, config, &guard, exec_ctx);
+    let allowed_tools = request.tools.take().unwrap_or_default();
+    let bridge = if allowed_tools.is_empty() {
+        None
+    } else {
+        Some(
+            crate::mcp_bridge::McpToolBridge::start(
+                registry,
+                exec_ctx.clone(),
+                compute_base_taint(&messages),
+                tool_events.cloned(),
+                turns.trace.cloned(),
+                tool_observer.cloned(),
+                provider.clone(),
+                allowed_tools,
+            )
+            .await?,
+        )
+    };
+    if let Some(bridge) = &bridge {
+        request.mcp_bridge = Some(bridge.endpoint());
+    }
+    let call = crate::tracing::LlmCall::start(&request, crate::tracing::purpose::of_iteration(0))
+        .with_context(&request, turns.trace);
+    prepare.finish();
+
+    let call_result = turns.call(request, &call).await;
+    let (timing, presented) = match bridge {
+        Some(bridge) => bridge.close().await,
+        None => (Vec::new(), None),
+    };
+    let response = call_result?;
+    crate::runtime::check_active_execution(Some(exec_ctx)).await?;
+    let response = turns.conclude(response, presented, &mut messages).await?;
+    Ok((response, messages, timing))
+}
+
 async fn inject_steering(
     context: &ToolExecutionContext,
     messages: &mut Vec<Message>,
@@ -454,6 +520,7 @@ fn build_chat_request(
         thinking_level: Some(config.thinking_level.clone()),
         prompt_cache_key: None,
         system_layers: None,
+        mcp_bridge: None,
     };
     crate::prompt_cache::prepare_chat_request(&mut req, Some(exec_ctx));
     req

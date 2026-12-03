@@ -32,6 +32,7 @@ pub mod images;
 mod inbox_dispatcher;
 pub mod input_validation;
 pub mod jev;
+pub(crate) mod mcp_bridge;
 pub mod memory;
 pub mod memory_import;
 pub mod memory_scope;

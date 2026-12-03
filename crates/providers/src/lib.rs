@@ -1,5 +1,6 @@
 mod anthropic;
 pub mod catalog;
+pub mod cli_headless;
 mod http;
 mod openai;
 pub mod opencode;
@@ -13,6 +14,7 @@ use rushdino_common::Result;
 use types::{ChatChunk, ChatRequest, ChatResponse, ProviderConfig};
 
 pub use anthropic::AnthropicProvider;
+pub use cli_headless::CliHeadlessProvider;
 pub use openai::completions::CompletionsProvider;
 pub use openai::OpenAIHybridProvider;
 pub use opencode::OpenCodeProvider;
@@ -40,6 +42,7 @@ pub enum ProviderService {
     Anthropic(AnthropicProvider),
     OpenCode(OpenCodeProvider),
     Vercel(CompletionsProvider),
+    CliHeadless(CliHeadlessProvider),
 }
 
 impl ProviderService {
@@ -110,6 +113,17 @@ impl ProviderService {
                 api_key.clone(),
                 routes.clone(),
             )?)),
+            ProviderConfig::CliHeadless {
+                backend,
+                binary,
+                home,
+                model,
+            } => Ok(Self::CliHeadless(CliHeadlessProvider::new(
+                backend.clone(),
+                binary.clone(),
+                home.clone(),
+                model.clone(),
+            ))),
         }
     }
 
@@ -133,6 +147,7 @@ impl ProviderService {
             Self::OpenRouter(p) | Self::Vercel(p) => p.chat(request).await,
             Self::Anthropic(p) => p.chat(request).await,
             Self::OpenCode(p) => p.chat(request).await,
+            Self::CliHeadless(p) => p.chat(request).await,
         }?;
 
         tracing::debug!(
@@ -162,7 +177,13 @@ impl ProviderService {
             }
             Self::Anthropic(p) => p.stream_chat(request).await,
             Self::OpenCode(p) => p.stream_chat(request).await,
+            Self::CliHeadless(p) => p.stream_chat(request).await,
         }
+    }
+
+    /// Whether this provider runs through an external headless CLI subprocess rather than direct HTTP.
+    pub fn is_cli_headless(&self) -> bool {
+        matches!(self, Self::CliHeadless(_))
     }
 
     /// Stable provider name recorded with traces, usage and run snapshots.
@@ -173,6 +194,7 @@ impl ProviderService {
             Self::Vercel(_) => "vercel",
             Self::Anthropic(_) => "anthropic",
             Self::OpenCode(_) => "opencode",
+            Self::CliHeadless(p) => p.backend.label(),
         }
     }
 
@@ -197,6 +219,7 @@ impl ProviderService {
                 },
             ),
             Self::OpenCode(_) => (Kind::OpenCode, AuthMethod::ApiKey),
+            Self::CliHeadless(p) => (p.backend.provider_kind(), AuthMethod::Cli),
         }
     }
 
@@ -247,6 +270,7 @@ impl ProviderService {
                     .eq_ignore_ascii_case("https://api.anthropic.com")
             }),
             Self::OpenCode(p) => p.has_custom_endpoint(),
+            Self::CliHeadless(_) => false,
         }
     }
 
@@ -256,6 +280,7 @@ impl ProviderService {
             Self::OpenRouter(p) | Self::Vercel(p) => &p.model,
             Self::Anthropic(p) => &p.model,
             Self::OpenCode(p) => p.model(),
+            Self::CliHeadless(p) => &p.model,
         }
     }
 }

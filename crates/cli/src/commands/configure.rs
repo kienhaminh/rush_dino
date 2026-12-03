@@ -48,6 +48,7 @@ fn parse_provider(value: &str) -> std::result::Result<Provider, String> {
     match value.to_ascii_lowercase().as_str() {
         "openai" => Ok(Provider::OpenAI),
         "anthropic" => Ok(Provider::Anthropic),
+        "antigravity" => Ok(Provider::Antigravity),
         "openrouter" => Ok(Provider::OpenRouter),
         "opencode" => Ok(Provider::OpenCode),
         "vercel" => Ok(Provider::Vercel),

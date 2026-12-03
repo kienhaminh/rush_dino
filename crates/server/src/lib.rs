@@ -12,6 +12,7 @@ mod background_workers;
 mod broker;
 mod capabilities_service;
 mod channels;
+mod cli_providers;
 #[cfg(target_os = "macos")]
 mod codex_app_server;
 mod codex_dictation;

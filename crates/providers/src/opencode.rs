@@ -299,6 +299,7 @@ mod tests {
                 thinking_level: Some(ThinkingLevel::High),
                 prompt_cache_key: None,
                 system_layers: None,
+                mcp_bridge: None,
             })
             .await
             .unwrap();

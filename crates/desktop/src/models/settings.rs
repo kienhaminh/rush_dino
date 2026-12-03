@@ -50,6 +50,7 @@ impl ProviderProfileSummary {
         match self.provider_kind.as_str() {
             "anthropic" => "Anthropic".to_owned(),
             "openai" => "OpenAI".to_owned(),
+            "antigravity" => "Antigravity".to_owned(),
             "openrouter" => "OpenRouter".to_owned(),
             "opencode" => "OpenCode".to_owned(),
             "vercel" => "Vercel AI Gateway".to_owned(),
@@ -223,4 +224,38 @@ pub struct SystemCapabilitiesResponse {
     pub effective_profile_id: Option<String>,
     #[serde(default)]
     pub local_clis: Vec<LocalCliSummary>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CliModelEntry {
+    pub id: String,
+    #[serde(default)]
+    pub label: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CliProviderStatus {
+    pub id: String,
+    pub name: String,
+    pub binary: String,
+    pub installed: bool,
+    #[serde(default)]
+    pub path: Option<String>,
+    #[serde(default)]
+    pub version: Option<String>,
+    pub auth_state: String,
+    #[serde(default)]
+    pub auth_method: Option<String>,
+    #[serde(default)]
+    pub account: Option<String>,
+    #[serde(default)]
+    pub plan: Option<String>,
+    pub login_command: String,
+    #[serde(default)]
+    pub note: Option<String>,
+    #[serde(default)]
+    pub models: Vec<CliModelEntry>,
+    pub observed_at: String,
 }

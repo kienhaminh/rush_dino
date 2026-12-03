@@ -116,7 +116,7 @@ async fn subscriptions_report_remote_quota_cache_failures_and_account_changes() 
         auth_method,
         base_url: Some(remote.clone()),
     };
-    let config = AppConfig {
+    let mut config = AppConfig {
         profiles: vec![
             profile("codex-plan", Provider::OpenAI, AuthMethod::OAuth),
             profile("claude-plan", Provider::Anthropic, AuthMethod::OAuth),
@@ -125,6 +125,7 @@ async fn subscriptions_report_remote_quota_cache_failures_and_account_changes() 
         ],
         ..Default::default()
     };
+    config.local_clis.discover_system_paths = false;
     let mut credentials = CredentialsConfig::default();
     credentials.profiles.insert(
         "codex-plan".into(),

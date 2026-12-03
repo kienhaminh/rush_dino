@@ -177,6 +177,9 @@ pub async fn build_test_app_with_spaces(
 ) -> (axum::Router, rushdino_server::AppState) {
     init::ensure_rushdino_dir_at(home).expect("create rushdino home");
     config.data_dir = home.to_path_buf();
+    if config.local_clis.bin_dirs.is_empty() && config.local_clis.home.is_none() {
+        config.local_clis.discover_system_paths = false;
+    }
     let config_path = home.join("config.toml");
     let credentials_path = home.join("credentials.toml");
     config.save_to_path(&config_path).expect("save config");

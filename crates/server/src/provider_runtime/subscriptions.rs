@@ -1,3 +1,5 @@
+use std::path::{Path, PathBuf};
+
 use chrono::Utc;
 use futures::{stream, StreamExt};
 use rushdino_common::{
@@ -13,6 +15,8 @@ use serde::Serialize;
 use sqlx::{Row, SqlitePool};
 
 use crate::{
+    cli_providers::{check_ready_for_quota, fetch_antigravity_quota, fetch_claude_quota, fetch_codex_quota},
+    local_cli::LocalCliProbe,
     provider_runtime::provider_config_from_profile,
     runtime_state::RuntimeState,
     state::AppState,
@@ -141,8 +145,27 @@ pub(crate) async fn read_cached(runtime: &RuntimeState) -> Result<Vec<Subscripti
         populate_from_cache(pool.as_ref(), &mut entry, &fingerprint).await?;
         output.push(entry);
     }
+
+    let probe = LocalCliProbe::from_config(&config.local_clis);
+    for (profile_id, profile_name, provider, bin) in cli_quota_candidates(&config.profiles, &probe) {
+        let mut entry = cli_entry(profile_id, profile_name, provider);
+        let fingerprint = cli_fingerprint(profile_id, &bin);
+        populate_from_cache(pool.as_ref(), &mut entry, &fingerprint).await?;
+        if entry.status != "unavailable" || entry.error.is_some() {
+            output.push(entry);
+        }
+    }
+
     output.sort_by(|a, b| a.profile_id.cmp(&b.profile_id));
     Ok(output)
+}
+
+pub(crate) async fn force_refresh_cli_quotas(runtime: &RuntimeState) -> Result<()> {
+    sqlx::query("UPDATE subscription_quota_cache SET attempted_at = 0 WHERE profile_id LIKE 'cli:%'")
+        .execute(runtime.pool().as_ref())
+        .await?;
+    let _ = collect_for_runtime(runtime).await?;
+    Ok(())
 }
 
 pub(crate) async fn collect_for_runtime(runtime: &RuntimeState) -> Result<Vec<SubscriptionMetrics>> {
@@ -196,8 +219,121 @@ pub(crate) async fn collect_for_runtime(runtime: &RuntimeState) -> Result<Vec<Su
     for result in results {
         output.push(result?);
     }
+
+    let probe = LocalCliProbe::from_config(&config.local_clis);
+    let candidates = cli_quota_candidates(&config.profiles, &probe);
+    if !candidates.is_empty() {
+        let (codex_ready, claude_ready, agy_ready) = check_ready_for_quota(&probe).await;
+        let mut cli_pending = Vec::new();
+        for (profile_id, profile_name, provider, bin) in candidates {
+            let ready = match profile_id {
+                "cli:codex" => codex_ready,
+                "cli:claude" => claude_ready,
+                "cli:antigravity" => agy_ready,
+                _ => false,
+            };
+            if !ready {
+                sqlx::query("DELETE FROM subscription_quota_cache WHERE profile_id = ?")
+                    .bind(profile_id)
+                    .execute(pool.as_ref())
+                    .await?;
+                continue;
+            }
+            cli_pending.push((cli_entry(profile_id, profile_name, provider), bin));
+        }
+        let home = probe.home.clone();
+        let cli_results = stream::iter(cli_pending)
+            .map(|(entry, bin)| refresh_cli_quota(pool.as_ref(), entry, bin, home.clone()))
+            .buffered(3)
+            .collect::<Vec<_>>()
+            .await;
+        for result in cli_results {
+            output.push(result?);
+        }
+    }
+
     output.sort_by(|a, b| a.profile_id.cmp(&b.profile_id));
     Ok(output)
+}
+
+fn cli_quota_candidates(
+    profiles: &[ProviderProfile],
+    probe: &LocalCliProbe,
+) -> Vec<(&'static str, &'static str, &'static str, PathBuf)> {
+    let has_openai_oauth = profiles
+        .iter()
+        .any(|p| p.provider_kind == Provider::OpenAI && p.auth_method == AuthMethod::OAuth);
+    let has_anthropic_oauth = profiles
+        .iter()
+        .any(|p| p.provider_kind == Provider::Anthropic && p.auth_method == AuthMethod::OAuth);
+
+    let mut out = Vec::new();
+    if !has_openai_oauth {
+        if let Some(bin) = probe.locate_codex() {
+            out.push(("cli:codex", "OpenAI Codex", "openai", bin));
+        }
+    }
+    if !has_anthropic_oauth {
+        if let Some(bin) = probe.locate_claude() {
+            out.push(("cli:claude", "Claude Code", "anthropic", bin));
+        }
+    }
+    if let Some(bin) = probe.locate_antigravity() {
+        out.push(("cli:antigravity", "Google Antigravity", "antigravity", bin));
+    }
+    out
+}
+
+fn cli_entry(profile_id: &str, profile_name: &str, provider: &str) -> SubscriptionMetrics {
+    SubscriptionMetrics {
+        profile_id: profile_id.to_owned(),
+        profile_name: profile_name.to_owned(),
+        provider: provider.to_owned(),
+        plan_type: None,
+        status: "disconnected".into(),
+        observed_at: None,
+        error: None,
+        windows: Vec::new(),
+        credits: None,
+    }
+}
+
+fn cli_fingerprint(profile_id: &str, bin: &Path) -> String {
+    let bin_str = bin.to_string_lossy();
+    sha256_null_delimited(&["cli", profile_id, bin_str.as_ref()])
+}
+
+async fn refresh_cli_quota(
+    pool: &SqlitePool,
+    mut entry: SubscriptionMetrics,
+    bin: PathBuf,
+    home: PathBuf,
+) -> Result<SubscriptionMetrics> {
+    let fingerprint = cli_fingerprint(&entry.profile_id, &bin);
+    let now = Utc::now().timestamp();
+    let claimed = sqlx::query("INSERT INTO subscription_quota_cache (profile_id, fingerprint, attempted_at) VALUES (?, ?, ?) ON CONFLICT(profile_id) DO UPDATE SET fingerprint=excluded.fingerprint, attempted_at=excluded.attempted_at, snapshot=CASE WHEN fingerprint=excluded.fingerprint THEN snapshot ELSE NULL END, observed_at=CASE WHEN fingerprint=excluded.fingerprint THEN observed_at ELSE NULL END, last_error=CASE WHEN fingerprint=excluded.fingerprint THEN last_error ELSE NULL END WHERE fingerprint != excluded.fingerprint OR attempted_at <= ?")
+        .bind(&entry.profile_id).bind(&fingerprint).bind(now).bind(now - 60).execute(pool).await?.rows_affected() > 0;
+    if claimed {
+        let fetched = match entry.profile_id.as_str() {
+            "cli:codex" => fetch_codex_quota(&bin, &home).await,
+            "cli:claude" => fetch_claude_quota(&bin, &home).await,
+            "cli:antigravity" => fetch_antigravity_quota(&bin, &home).await,
+            other => Err(AppError::Provider(format!("Unsupported CLI quota target: {other}"))),
+        };
+        let (snapshot, error) = match fetched {
+            Ok(snapshot) => (
+                Some(serde_json::to_string(&snapshot).map_err(|_| {
+                    AppError::Provider("Unable to cache subscription quota".into())
+                })?),
+                None,
+            ),
+            Err(error) => (None, Some(error.to_string())),
+        };
+        sqlx::query("UPDATE subscription_quota_cache SET snapshot=COALESCE(?, snapshot), observed_at=CASE WHEN ? IS NOT NULL THEN ? ELSE observed_at END, last_error=? WHERE profile_id=? AND fingerprint=? AND attempted_at=?")
+            .bind(&snapshot).bind(&snapshot).bind(Utc::now().to_rfc3339()).bind(error).bind(&entry.profile_id).bind(&fingerprint).bind(now).execute(pool).await?;
+    }
+    populate_from_cache(pool, &mut entry, &fingerprint).await?;
+    Ok(entry)
 }
 
 async fn refresh(

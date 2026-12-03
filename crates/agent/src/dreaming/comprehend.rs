@@ -309,6 +309,7 @@ impl Consolidator<'_> {
             thinking_level: Some(ThinkingLevel::Off),
             prompt_cache_key: None,
             system_layers: None,
+            mcp_bridge: None,
         };
         let response = traced::chat(self.provider, request, Purpose::Dreaming, None).await?;
         plan.tokens += tokens_of(&response, &prompt);

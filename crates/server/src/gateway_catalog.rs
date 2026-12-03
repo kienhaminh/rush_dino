@@ -302,7 +302,7 @@ impl GatewayCatalogs {
             Provider::OpenRouter => self.openrouter.models(profile, force).await.map(Some)?,
             Provider::OpenCode => self.opencode.models(profile, force).await.map(Some)?,
             Provider::Vercel => self.vercel.models(profile, force).await.map(Some)?,
-            Provider::OpenAI | Provider::Anthropic => None,
+            Provider::OpenAI | Provider::Anthropic | Provider::Antigravity => None,
         };
         if let Some(catalog) = &result {
             record_windows(&self.context_windows, &catalog.models);

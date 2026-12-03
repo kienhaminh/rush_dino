@@ -369,6 +369,12 @@ api_routes! {
     "/api/providers/usage" {
         GET routes::metrics::get_usage => "Read provider subscription usage",
     }
+    "/api/providers/clis" {
+        GET routes::providers::list_cli_providers => "Inspect auto-detected local provider CLIs",
+    }
+    "/api/providers/clis/refresh" {
+        POST routes::providers::refresh_cli_providers => "Re-probe local provider CLIs and refresh their subscription quotas",
+    }
     "/api/providers/:profile_id/connect-oauth/start" {
         POST routes::providers::connect_profile_oauth_start => "Start OAuth for a provider profile",
     }

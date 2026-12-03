@@ -19,6 +19,9 @@ pub(crate) async fn resolve_default_provider(
         .chat_model_choice
         .as_ref()
         .map(|choice| choice.profile_id.as_str());
+    if let Some(cli_id) = saved_profile.filter(|id| rushdino_common::config::is_cli_profile_id(id)) {
+        return crate::cli_providers::resolve_cli_provider(config, None, cli_id, None).await;
+    }
     if let Some(saved) = config.profiles.iter().find(|profile| {
         Some(profile.id.as_str()) == saved_profile && profile.provider_kind == Provider::OpenAI
     }) {
@@ -95,8 +98,12 @@ pub(crate) async fn resolve_default_provider(
     {
         return Ok(resolved);
     }
+    if let Some(resolved) = crate::cli_providers::resolve_first_ready_cli(config, None).await {
+        return Ok(resolved);
+    }
     Err(AppError::Provider(
-        "Connect an OpenAI provider to use the default model".to_owned(),
+        "Connect an OpenAI provider or sign in to a local CLI to use the default model"
+            .to_owned(),
     ))
 }
 
@@ -127,6 +134,9 @@ pub(crate) async fn resolve_selected_provider_with_catalogs(
     profile_id: &str,
     model: Option<&str>,
 ) -> Result<ResolvedRuntimeProvider> {
+    if rushdino_common::config::is_cli_profile_id(profile_id) {
+        return crate::cli_providers::resolve_cli_provider(config, None, profile_id, model).await;
+    }
     let Some(model) = model.map(str::trim).filter(|model| !model.is_empty()) else {
         return resolve_profile(config, credentials, credentials_path, profile_id, None).await;
     };

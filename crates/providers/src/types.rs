@@ -119,7 +119,45 @@ impl ThinkingLevel {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CliBackendKind {
+    Claude,
+    Antigravity,
+    Codex,
+    OpenCode,
+}
+
+impl CliBackendKind {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Claude => "anthropic",
+            Self::Antigravity => "antigravity",
+            Self::Codex => "openai",
+            Self::OpenCode => "opencode",
+        }
+    }
+
+    pub fn provider_kind(&self) -> rushdino_common::config::Provider {
+        match self {
+            Self::Claude => rushdino_common::config::Provider::Anthropic,
+            Self::Antigravity => rushdino_common::config::Provider::Antigravity,
+            Self::Codex => rushdino_common::config::Provider::OpenAI,
+            Self::OpenCode => rushdino_common::config::Provider::OpenCode,
+        }
+    }
+}
+
+/// Loopback MCP bridge exposed by `rushdino-agent` to a single headless CLI turn.
+#[derive(Debug, Clone)]
+pub struct McpBridgeEndpoint {
+    pub url: String,
+    pub bearer_token: String,
+    pub server_name: String,
+    pub tool_names: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ChatRequest {
     pub messages: Vec<Message>,
     pub tools: Option<Vec<ToolDefinition>>,
@@ -131,6 +169,8 @@ pub struct ChatRequest {
     pub prompt_cache_key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub system_layers: Option<Vec<String>>,
+    #[serde(skip)]
+    pub mcp_bridge: Option<McpBridgeEndpoint>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -395,5 +435,13 @@ pub enum ProviderConfig {
         api_key: String,
         base_url: Option<String>,
         routes: BTreeMap<String, crate::opencode::OpenCodeApi>,
+    },
+    /// Headless local CLI backend (`claude`, `agy`, `codex`, `opencode`) authenticated by the
+    /// operator's own CLI login without extracting credentials.
+    CliHeadless {
+        backend: CliBackendKind,
+        binary: std::path::PathBuf,
+        home: std::path::PathBuf,
+        model: String,
     },
 }

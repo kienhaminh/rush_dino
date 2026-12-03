@@ -26,6 +26,7 @@ async fn streaming_gpt6_sends_effort_to_responses_and_default_omits_it() {
             thinking_level: effort.clone(),
             prompt_cache_key: None,
             system_layers: None,
+            mcp_bridge: None,
         };
         let mut stream = provider.stream_chat(request).await.unwrap();
         let raw = tokio::time::timeout(Duration::from_secs(5), received)

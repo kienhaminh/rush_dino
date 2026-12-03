@@ -173,10 +173,11 @@ async fn default_uses_a_connected_openai_profile_and_ignores_old_choice() {
 async fn default_without_openai_explains_how_to_connect() {
     let mut only_profile = profile("anthropic");
     only_profile.provider_kind = Provider::Anthropic;
-    let config = AppConfig {
+    let mut config = AppConfig {
         profiles: vec![only_profile],
         ..AppConfig::default()
     };
+    config.local_clis.discover_system_paths = false;
     let error = crate::provider_runtime::resolve_default_provider(
         &config,
         &mut CredentialsConfig::default(),

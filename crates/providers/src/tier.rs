@@ -70,6 +70,7 @@ fn row(kind: &ProviderKind, auth: &AuthMethod) -> Option<[&'static str; 3]> {
         (ProviderKind::OpenRouter, _) => None,
         (ProviderKind::OpenCode, _) => None,
         (ProviderKind::Vercel, _) => None,
+        (ProviderKind::Antigravity, _) => None,
     }
 }
 

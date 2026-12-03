@@ -54,6 +54,7 @@ async fn claude_oauth_supports_current_models_on_chat_and_streaming() {
                     "Keep all safety rules.".into(),
                     "Keep AGENTS instructions.".into(),
                 ]),
+                mcp_bridge: None,
             };
             let text = if streaming {
                 let mut stream = provider.stream_chat(request).await.unwrap();
@@ -204,6 +205,7 @@ async fn tool_round_preserves_native_blocks_and_result_ids() {
                 thinking_level: Some(ThinkingLevel::Low),
                 prompt_cache_key: None,
                 system_layers: None,
+                mcp_bridge: None,
             })
             .await
             .unwrap();

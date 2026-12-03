@@ -13,6 +13,8 @@ async fn core_startup_and_provider_refresh_leave_background_work_pending() {
     let config_path = home.path().join("config.toml");
     let credentials_path = home.path().join("credentials.toml");
     let mut config = AppConfig::load_from_path(&config_path).unwrap();
+    config.local_clis.discover_system_paths = false;
+    config.save_to_path(&config_path).unwrap();
     let credentials = CredentialsConfig::default();
     credentials.save_to_path(&credentials_path).unwrap();
     let pool = Arc::new(

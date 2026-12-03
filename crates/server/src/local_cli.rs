@@ -10,6 +10,9 @@ use serde::Serialize;
 const SYSTEM_BIN_DIRS: &[&str] = &["/opt/homebrew/bin", "/usr/local/bin"];
 const HOME_BIN_DIRS: &[&str] = &[
     ".local/bin",
+    ".opencode/bin",
+    ".gemini/bin",
+    ".gemini/antigravity-cli/bin",
     ".npm-global/bin",
     ".bun/bin",
     ".volta/bin",
@@ -95,12 +98,14 @@ impl LocalCliProbe {
             .or_else(dirs::home_dir)
             .unwrap_or_default();
         let mut search_dirs = config.bin_dirs.clone();
-        if let Some(path) = std::env::var_os("PATH") {
-            search_dirs.extend(std::env::split_paths(&path));
+        if config.discover_system_paths {
+            if let Some(path) = std::env::var_os("PATH") {
+                search_dirs.extend(std::env::split_paths(&path));
+            }
+            search_dirs.extend(SYSTEM_BIN_DIRS.iter().map(PathBuf::from));
+            search_dirs.extend(HOME_BIN_DIRS.iter().map(|dir| home.join(dir)));
+            search_dirs.extend(nvm_bin_dirs(&home));
         }
-        search_dirs.extend(SYSTEM_BIN_DIRS.iter().map(PathBuf::from));
-        search_dirs.extend(HOME_BIN_DIRS.iter().map(|dir| home.join(dir)));
-        search_dirs.extend(nvm_bin_dirs(&home));
         let mut seen = std::collections::HashSet::new();
         search_dirs.retain(|dir| seen.insert(dir.clone()));
         Self { home, search_dirs }
@@ -111,9 +116,19 @@ impl LocalCliProbe {
         self.find_binary("codex")
     }
 
-    /// The Antigravity CLI, used for image generation.
+    /// The Claude Code CLI.
+    pub fn locate_claude(&self) -> Option<PathBuf> {
+        self.find_binary("claude")
+    }
+
+    /// The Antigravity CLI, used for image generation and headless `acp` runs.
     pub fn locate_antigravity(&self) -> Option<PathBuf> {
         self.find_binary("agy")
+    }
+
+    /// The OpenCode CLI.
+    pub fn locate_opencode(&self) -> Option<PathBuf> {
+        self.find_binary("opencode")
     }
 
     /// Probe all supported local CLIs and return their structured capability metadata.

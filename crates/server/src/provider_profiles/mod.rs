@@ -31,6 +31,7 @@ pub(crate) fn validate_base_url(profile: &ProviderProfile) -> Result<()> {
             .sign_in_endpoint()
             .map(drop)
             .map_err(AppError::Validation),
+        Provider::Antigravity => Ok(()),
     }
 }
 
@@ -87,7 +88,7 @@ pub(crate) fn require_gateway_api_key_auth(
         Provider::OpenRouter => Some("OpenRouter"),
         Provider::OpenCode => Some("OpenCode"),
         Provider::Vercel => Some("Vercel AI Gateway"),
-        Provider::OpenAI | Provider::Anthropic => None,
+        Provider::OpenAI | Provider::Anthropic | Provider::Antigravity => None,
     };
     if let Some(name) = key_only.filter(|_| *auth_method != AuthMethod::ApiKey) {
         return Err(AppError::Validation(format!(

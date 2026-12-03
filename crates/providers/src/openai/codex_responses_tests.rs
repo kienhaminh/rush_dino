@@ -57,6 +57,7 @@ async fn sent(prompt_cache_key: Option<&str>) -> String {
         thinking_level: None,
         prompt_cache_key: prompt_cache_key.map(str::to_owned),
         system_layers: None,
+        mcp_bridge: None,
     };
     let _ = provider.chat(request).await;
     server.await.unwrap()
@@ -88,6 +89,7 @@ fn request_body_prefers_system_layers_over_system_message() {
         thinking_level: None,
         prompt_cache_key: None,
         system_layers: Some(vec!["layer one".into(), "layer two".into()]),
+        mcp_bridge: None,
     });
     assert_eq!(body["instructions"], "layer one\n\nlayer two");
 }
@@ -132,6 +134,7 @@ async fn codex_profile_resolves_token_from_token_provider() {
             thinking_level: None,
             prompt_cache_key: None,
             system_layers: None,
+            mcp_bridge: None,
         })
         .await;
     let raw = server.await.unwrap();

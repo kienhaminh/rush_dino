@@ -221,6 +221,7 @@ impl AgentEngine {
                 auth_method: match auth_method {
                     AuthMethod::ApiKey => "apikey",
                     AuthMethod::OAuth => "oauth",
+                    AuthMethod::Cli => "cli",
                 }
                 .to_owned(),
             },

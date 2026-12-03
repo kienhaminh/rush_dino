@@ -80,10 +80,17 @@ pub async fn refresh_runtime_from_disk(
                 None
             };
 
-            let auth_method = match resolved.provider_kind {
-                // OpenAI and Anthropic connect only by subscription sign-in.
-                Provider::OpenAI | Provider::Anthropic => AuthMethod::OAuth,
-                Provider::OpenRouter | Provider::OpenCode | Provider::Vercel => AuthMethod::ApiKey,
+            let auth_method = if provider.is_cli_headless() {
+                AuthMethod::Cli
+            } else {
+                match resolved.provider_kind {
+                    // OpenAI and Anthropic connect only by subscription sign-in (or CLI handled above).
+                    Provider::OpenAI | Provider::Anthropic => AuthMethod::OAuth,
+                    Provider::Antigravity => AuthMethod::Cli,
+                    Provider::OpenRouter | Provider::OpenCode | Provider::Vercel => {
+                        AuthMethod::ApiKey
+                    }
+                }
             };
             let agent_config = AgentConfig {
                 tool_evaluation: config.agent.tool_evaluation,

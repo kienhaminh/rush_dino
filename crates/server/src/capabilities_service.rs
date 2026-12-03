@@ -182,6 +182,13 @@ fn summarize_provider(
                     "Authenticated via operator-configured API key in RushDino's provider transport.",
                 )
             }
+            AuthMethod::Cli => (
+                "local_cli",
+                "headless_cli_transport",
+                true,
+                true,
+                "Auto-detected local CLI executing in official headless mode.",
+            ),
         };
 
     ProviderCapabilitySummary {

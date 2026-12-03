@@ -61,6 +61,7 @@ pub struct RuntimeState {
     config_store: Arc<ConfigStore>,
     redactor: Arc<SecretRedactor>,
     catalogs: Arc<GatewayCatalogs>,
+    cli_providers: Arc<crate::cli_providers::CliProvidersCache>,
     pool: Arc<SqlitePool>,
     runtime: Arc<AgentRuntime>,
     system_broker: SharedSystemBroker,
@@ -136,6 +137,7 @@ impl RuntimeState {
             config_store: Arc::new(ConfigStore::new(paths.config, paths.credentials)),
             redactor: Arc::new(SecretRedactor::new(Vec::new())),
             catalogs,
+            cli_providers: Arc::new(crate::cli_providers::CliProvidersCache::default()),
             pool,
             runtime,
             system_broker,
@@ -187,6 +189,10 @@ impl RuntimeState {
 
     pub(crate) fn catalogs(&self) -> &Arc<GatewayCatalogs> {
         &self.catalogs
+    }
+
+    pub(crate) fn cli_providers(&self) -> &crate::cli_providers::CliProvidersCache {
+        &self.cli_providers
     }
 
     pub fn status(&self) -> RuntimeStatus {

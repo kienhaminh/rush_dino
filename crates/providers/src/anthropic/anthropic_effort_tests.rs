@@ -26,6 +26,7 @@ fn current_claude_models_send_native_effort_instead_of_a_token_budget() {
                 thinking_level: Some(level),
                 prompt_cache_key: None,
                 system_layers: None,
+                mcp_bridge: None,
             };
             let body = to_anthropic_body(request, model.into(), true, false);
             assert_eq!(body["thinking"]["type"], "adaptive");
@@ -46,6 +47,7 @@ fn legacy_adaptive_models_keep_the_existing_xhigh_mapping() {
         thinking_level: Some(ThinkingLevel::Xhigh),
         prompt_cache_key: None,
         system_layers: None,
+        mcp_bridge: None,
     };
     let body = to_anthropic_body(request, "claude-opus-4-6".into(), true, false);
     assert_eq!(body["output_config"]["effort"], "high");

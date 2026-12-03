@@ -58,6 +58,10 @@ pub(crate) async fn provider_config_from_profile(
             model: model.clone(),
             base_url: Some(crate::vercel_catalog::base_url(profile)?),
         }),
+        Provider::Antigravity => Err(AppError::Provider(format!(
+            "Antigravity profile '{}' must resolve through the local `agy` CLI",
+            profile.id
+        ))),
         // `require_usable` has passed, so these are subscription sign-in profiles.
         Provider::OpenAI => {
             rushdino_auth::valid_access_token(profile, credentials, credentials_path).await?;
@@ -109,6 +113,7 @@ pub fn provider_kind_label(kind: &Provider) -> &'static str {
     match kind {
         Provider::OpenAI => "openai",
         Provider::Anthropic => "anthropic",
+        Provider::Antigravity => "antigravity",
         Provider::OpenRouter => "openrouter",
         Provider::OpenCode => "opencode",
         Provider::Vercel => "vercel",

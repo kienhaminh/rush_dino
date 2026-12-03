@@ -12,7 +12,12 @@ use crate::state::AppState;
 pub use rushdino_common::config::NewProfile as CreateProfileRequest;
 
 pub async fn list_profiles(State(state): State<AppState>) -> Result<Json<Vec<ProviderProfile>>> {
-    Ok(Json(provider_profiles::list_profiles(&state)?))
+    let config = state.config();
+    let mut profiles = provider_profiles::list_profiles(&state)?;
+    let probe = crate::local_cli::LocalCliProbe::from_config(&config.local_clis);
+    let statuses = state.runtime.cli_providers().cached_or_probe(&probe).await;
+    profiles.extend(crate::cli_providers::virtual_cli_profiles(&statuses, &profiles));
+    Ok(Json(profiles))
 }
 
 pub async fn create_profile(

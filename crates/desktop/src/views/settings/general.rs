@@ -395,7 +395,7 @@ fn render_default_model_group(
         div()
             .text_size(TYPE_MICRO)
             .text_color(rush.text_subtle)
-            .child("No provider profiles yet. Add one in Providers.")
+            .child("No provider profiles configured yet.")
             .into_any_element()
     } else {
         h_flex()
