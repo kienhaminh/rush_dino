@@ -68,6 +68,8 @@ pub fn render_inspector(
     let work = work_items(&app_state.bot_tasks, &app_state.attention_items, &active_bot_id);
     let work_total = work.len();
     let work_visible = view.work_visible();
+    let has_more_work = work_total > work_visible;
+    let last_work_row = work_total.min(work_visible).saturating_sub(1);
     let work_rows: Vec<AnyElement> = work
         .into_iter()
         .take(work_visible)
@@ -91,7 +93,8 @@ pub fn render_inspector(
             };
             // A task opens its Board drawer; an attention item is no task, so just the Board.
             let task_id = matches!(item.target, WorkTarget::Task { .. }).then(|| item.id.clone());
-            work_row(index, item.mark, item.title, meta, rush)
+            let last = index == last_work_row && !has_more_work;
+            work_row(index, last, item.mark, item.title, meta, rush)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let task_id = task_id.clone();
                     this.app_state()
@@ -173,21 +176,21 @@ pub fn render_inspector(
                                 this.child(
                                     h_flex()
                                         .h(px(INSPECTOR_ROW_HEIGHT))
-                                        .px_2()
+                                        .px(px(INSPECTOR_ROW_PAD_X))
                                         .text_size(TYPE_SECONDARY)
                                         .text_color(rush.text_muted)
                                         .child(text),
                                 )
                             })
-                            .when(work_total > work_visible, |this| {
+                            .when(has_more_work, |this| {
                                 this.child(
                                     h_flex()
                                         .id("inspector-work-more")
                                         .w_full()
-                                        .h(px(32.0))
+                                        .h(px(36.0))
                                         .justify_center()
                                         .items_center()
-                                        .rounded(RADIUS_MD)
+                                        .rounded_b(px(INSPECTOR_ROW_RADIUS))
                                         .cursor_pointer()
                                         .text_size(TYPE_SECONDARY)
                                         .text_color(rush.text_muted)
@@ -323,7 +326,12 @@ const INSPECTOR_WIDTH: f32 = 340.0;
 /// Inspector box corner radius (mock `.box`).
 const INSPECTOR_BOX_RADIUS: f32 = 10.0;
 /// Row height inside an inspector box (mock `.kv2` / `.sg`).
-const INSPECTOR_ROW_HEIGHT: f32 = 36.0;
+const INSPECTOR_ROW_HEIGHT: f32 = 40.0;
+/// Rows fill their box edge to edge, like the Telegram row: their hover fill rounds only the
+/// corners it shares with the box (its inner radius, inside the 1px ring), and their side
+/// padding keeps content 11px in.
+const INSPECTOR_ROW_RADIUS: f32 = INSPECTOR_BOX_RADIUS - 1.0;
+const INSPECTOR_ROW_PAD_X: f32 = 11.0;
 
 /// Section label (13/18 `textSubtle`, 2px inset) above its body, 6px apart.
 fn inspector_section(label: &'static str, body: impl IntoElement, rush: RushTheme) -> AnyElement {
@@ -335,13 +343,20 @@ fn inspector_section(label: &'static str, body: impl IntoElement, rush: RushThem
         .into_any_element()
 }
 
-/// Inspector box: rows on `canvas` inside a 1px `hair` ring, 10px corners and a 4px inset
-/// (ring included); rows are separated by space and their own `md` hover fill, not
-/// dividers (mock `.box`, a DESIGN_RULES exception).
+/// Rounds a box row's hover fill only at the box corners it touches: the top pair on the
+/// first row, the bottom pair on the last.
+fn box_row_corners<E: gpui::Styled>(row: E, first: bool, last: bool) -> E {
+    let radius = px(INSPECTOR_ROW_RADIUS);
+    let row = if first { row.rounded_t(radius) } else { row };
+    if last { row.rounded_b(radius) } else { row }
+}
+
+/// Inspector box: rows on `canvas` inside a 1px `hair` ring with 10px corners; rows run
+/// edge to edge and show their own hover fill, not dividers (mock `.box`, a DESIGN_RULES
+/// exception).
 fn inspector_box(rows: impl IntoIterator<Item = AnyElement>, rush: RushTheme) -> Div {
     v_flex()
         .w_full()
-        .p(px(3.0))
         .rounded(px(INSPECTOR_BOX_RADIUS))
         .border_1()
         .border_color(rush.hair)
@@ -376,10 +391,10 @@ fn suggested_section(
             .id(id)
             .w_full()
             .h(px(INSPECTOR_ROW_HEIGHT))
-            .px_2()
+            .px(px(INSPECTOR_ROW_PAD_X))
             .gap(px(10.0))
             .items_center()
-            .rounded(RADIUS_MD)
+            .rounded(px(INSPECTOR_ROW_RADIUS))
             .cursor_pointer()
             .text_size(TYPE_SECONDARY)
             .text_color(rush.text)
@@ -439,7 +454,7 @@ fn setup_rows(
         return vec![
             h_flex()
                 .h(px(INSPECTOR_ROW_HEIGHT))
-                .px_2()
+                .px(px(INSPECTOR_ROW_PAD_X))
                 .text_size(TYPE_SECONDARY)
                 .text_color(rush.text_muted)
                 .child("Loading bot setup…")
@@ -563,7 +578,8 @@ fn setup_select(
 
 fn setup_note(text: impl Into<gpui::SharedString>, rush: RushTheme) -> AnyElement {
     div()
-        .p_2()
+        .px(px(INSPECTOR_ROW_PAD_X))
+        .py_2()
         .text_size(TYPE_MICRO)
         .line_height(px(16.0))
         .text_color(rush.text_muted)
@@ -571,17 +587,16 @@ fn setup_note(text: impl Into<gpui::SharedString>, rush: RushTheme) -> AnyElemen
         .into_any_element()
 }
 
-/// 36px label/value row: label `text`, value `textMuted`, 13px.
+/// Label/value row: label `text`, value `textMuted`, 13px.
 fn setup_row(label: &'static str, value: impl IntoElement, rush: RushTheme) -> Div {
     h_flex()
         .w_full()
         .h(px(INSPECTOR_ROW_HEIGHT))
-        .pl_2()
-        .pr_1()
+        .pl(px(INSPECTOR_ROW_PAD_X))
+        .pr(px(7.0))
         .gap_2()
         .items_center()
         .justify_between()
-        .rounded(RADIUS_MD)
         .text_size(TYPE_SECONDARY)
         .child(div().flex_shrink_0().text_color(rush.text).child(label))
         // No `truncate` here: the selects truncate their own label, and a popover body
@@ -592,19 +607,20 @@ fn setup_row(label: &'static str, value: impl IntoElement, rush: RushTheme) -> D
 /// Work row (mock `.wk`): status mark, title over `textSubtle` meta, trailing chevron.
 fn work_row(
     index: usize,
+    last: bool,
     mark: WorkMark,
     title: String,
     meta: String,
     rush: RushTheme,
 ) -> gpui::Stateful<Div> {
-    h_flex()
+    let row = h_flex()
         .id(("inspector-work", index))
         .w_full()
         .gap(px(10.0))
-        .py(px(6.0))
-        .px_2()
-        .items_center()
-        .rounded(RADIUS_MD)
+        .py(px(8.0))
+        .px(px(INSPECTOR_ROW_PAD_X))
+        .items_center();
+    box_row_corners(row, index == 0, last)
         .cursor_pointer()
         .hover(|s| s.bg(rush.fill))
         .active(|s| s.bg(rush.selection))
