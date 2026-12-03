@@ -7,12 +7,11 @@ use axum::{
     extract::{ConnectInfo, Request},
     http::{HeaderValue, StatusCode},
     middleware::Next,
-    response::{IntoResponse, Response},
-    Json,
+    response::Response,
 };
 use futures::StreamExt;
 
-use rushdino_common::commands::{CommandError, CommandResult, ErrorCode};
+use rushdino_common::error::ApiErrorEnvelope;
 
 use crate::state::AppState;
 
@@ -26,7 +25,12 @@ pub(crate) async fn read_bounded_body(body: Body) -> Result<Bytes, Response> {
     let mut seen = 0usize;
     while let Some(chunk) = stream.next().await {
         let Ok(chunk) = chunk else {
-            return Err((StatusCode::BAD_REQUEST, "failed to read request body").into_response());
+            return Err(ApiErrorEnvelope::new(
+                "bad_request",
+                "failed to read request body",
+                false,
+            )
+            .into_response(StatusCode::BAD_REQUEST));
         };
         seen += chunk.len();
         if seen <= BODY_MAX_BYTES {
@@ -36,16 +40,12 @@ pub(crate) async fn read_bounded_body(body: Body) -> Result<Bytes, Response> {
         }
     }
     if seen > BODY_MAX_BYTES {
-        let error = CommandError::new(
-            ErrorCode::PayloadTooLarge,
+        return Err(ApiErrorEnvelope::new(
+            "payload_too_large",
             format!("request body exceeds {BODY_MAX_BYTES} bytes"),
+            false,
         )
-        .with_details(serde_json::json!({"limitBytes": BODY_MAX_BYTES}));
-        return Err((
-            StatusCode::PAYLOAD_TOO_LARGE,
-            Json(CommandResult::failed(None, None, None, error)),
-        )
-            .into_response());
+        .into_response(StatusCode::PAYLOAD_TOO_LARGE));
     }
     Ok(Bytes::from(buffered))
 }
@@ -88,7 +88,8 @@ pub async fn rate_limit_middleware(
             tracing::debug!(
                 "rate limit exceeded for {ip} on {path}; retry after {retry_after_secs}s"
             );
-            let mut resp = (StatusCode::TOO_MANY_REQUESTS, "rate limit exceeded").into_response();
+            let mut resp = ApiErrorEnvelope::new("rate_limited", "rate limit exceeded", true)
+                .into_response(StatusCode::TOO_MANY_REQUESTS);
             if let Ok(v) = HeaderValue::from_str(&retry_after_secs.to_string()) {
                 resp.headers_mut().insert("Retry-After", v);
             }

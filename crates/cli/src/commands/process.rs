@@ -1,4 +1,6 @@
 //! `rushdino process`: background processes kept by the server (ADR 0060).
+use std::time::Duration;
+
 use clap::Subcommand;
 use colored::Colorize;
 use serde_json::{json, Value};
@@ -115,7 +117,7 @@ pub async fn run(args: ProcessArgs) -> Result<()> {
                 "maxLifetimeSecs": max_lifetime,
                 "idleTimeoutSecs": idle_timeout,
             });
-            let started = client.post_retry_transport(ROUTE, body).await?;
+            let started = client.post(ROUTE, body).await?;
             if json {
                 return print_json(&started);
             }
@@ -186,7 +188,14 @@ pub async fn run(args: ProcessArgs) -> Result<()> {
                 query.push(("stream", stream));
             }
             let path = with_query(&format!("{ROUTE}/{}/logs", segment(&id)), &query);
-            let page = client.get(&path).await?;
+            let page = match follow_for {
+                Some(secs) => {
+                    client
+                        .get_with_timeout(&path, Duration::from_secs(secs.saturating_add(15).max(30)))
+                        .await?
+                }
+                None => client.get(&path).await?,
+            };
             if json {
                 return print_json(&page);
             }
@@ -214,7 +223,11 @@ pub async fn run(args: ProcessArgs) -> Result<()> {
                 "since": since,
             });
             let outcome = client
-                .post(&format!("{ROUTE}/{}/wait", segment(&id)), body)
+                .post_with_timeout(
+                    &format!("{ROUTE}/{}/wait", segment(&id)),
+                    body,
+                    Duration::from_secs(timeout.saturating_add(15).max(30)),
+                )
                 .await?;
             let process = &outcome["process"];
             let succeeded = match outcome["outcome"].as_str() {

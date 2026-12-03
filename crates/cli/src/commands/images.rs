@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use clap::Subcommand;
 use colored::Colorize;
 use serde_json::json;
@@ -75,7 +77,7 @@ pub async fn run(args: ImageArgs) -> Result<()> {
             json,
         } => {
             let data = client
-                .post(
+                .post_with_timeout(
                     "/api/images",
                     json!({
                         "provider": backend.provider(),
@@ -84,6 +86,7 @@ pub async fn run(args: ImageArgs) -> Result<()> {
                         "resolution": resolution,
                         "aspectRatio": aspect_ratio,
                     }),
+                    Duration::from_secs(300),
                 )
                 .await?;
             if json {

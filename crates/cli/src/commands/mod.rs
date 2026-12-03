@@ -1,8 +1,10 @@
 pub mod agents;
 pub mod build;
 pub mod capabilities;
+pub mod channels;
 pub mod config;
 pub mod configure;
+pub mod design;
 pub mod doctor;
 pub mod downgrade;
 pub mod health;
@@ -12,11 +14,12 @@ pub mod inspect;
 pub mod office;
 pub mod pair;
 pub mod process;
+pub mod profiles;
 pub mod release_updater;
 pub mod research;
 pub mod reset;
+pub mod routines;
 pub mod runs;
-pub mod scoped;
 pub mod search;
 pub mod sessions;
 pub mod skills;
@@ -28,18 +31,43 @@ pub mod tasks;
 pub mod uninstall;
 pub mod upgrade;
 
+use std::io::IsTerminal;
+
 use colored::Colorize;
 use serde_json::Value;
+
+use rushdino_common::{AppError, Result};
 
 use crate::api_client::ApiClient;
 
 /// A client for the local server, or the reason it cannot be built printed to stderr.
-pub(crate) fn client() -> rushdino_common::Result<ApiClient> {
+pub(crate) fn client() -> Result<ApiClient> {
     ApiClient::try_new().inspect_err(|e| eprintln!("{} Cannot connect: {e}", "✖".red()))
 }
 
-pub(crate) fn print_json(value: &Value) -> rushdino_common::Result<()> {
+pub(crate) fn print_json(value: &Value) -> Result<()> {
     println!("{}", serde_json::to_string(value).unwrap_or_default());
+    Ok(())
+}
+
+/// Requires `--yes` when non-interactive, or confirms with the user on a TTY.
+pub(crate) fn confirm_destructive(prompt: &str, yes: bool) -> Result<()> {
+    if yes {
+        return Ok(());
+    }
+    if !std::io::stdin().is_terminal() {
+        return Err(AppError::Validation(
+            "destructive command requires `--yes` in non-interactive mode".into(),
+        ));
+    }
+    let confirmed = dialoguer::Confirm::new()
+        .with_prompt(prompt)
+        .default(false)
+        .interact()
+        .map_err(|e| AppError::Validation(format!("failed to read confirmation: {e}")))?;
+    if !confirmed {
+        return Err(AppError::Validation("aborted by operator".into()));
+    }
     Ok(())
 }
 

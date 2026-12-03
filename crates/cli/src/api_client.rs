@@ -85,37 +85,66 @@ impl ApiClient {
     }
 
     pub async fn get(&self, path: &str) -> Result<Value> {
-        self.request(Method::GET, path, None).await
+        self.request(Method::GET, path, None, None).await
+    }
+
+    pub async fn get_with_timeout(&self, path: &str, timeout: Duration) -> Result<Value> {
+        self.request(Method::GET, path, None, Some(timeout)).await
     }
 
     pub async fn post(&self, path: &str, body: Value) -> Result<Value> {
-        self.request(Method::POST, path, Some(body)).await
+        self.request(Method::POST, path, Some(body), None).await
     }
 
-    /// Retry hook preserved for CLI callers; operator requests execute directly.
-    pub async fn post_retry_transport(&self, path: &str, body: Value) -> Result<Value> {
-        self.post(path, body).await
+    pub async fn post_with_timeout(
+        &self,
+        path: &str,
+        body: Value,
+        timeout: Duration,
+    ) -> Result<Value> {
+        self.request(Method::POST, path, Some(body), Some(timeout))
+            .await
     }
 
     pub async fn patch(&self, path: &str, body: Value) -> Result<Value> {
-        self.request(Method::PATCH, path, Some(body)).await
+        self.request(Method::PATCH, path, Some(body), None).await
     }
 
     pub async fn delete(&self, path: &str) -> Result<Value> {
-        self.request(Method::DELETE, path, None).await
+        self.request(Method::DELETE, path, None, None).await
     }
 
-    async fn request(&self, method: Method, path: &str, body: Option<Value>) -> Result<Value> {
+    async fn request(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+        timeout: Option<Duration>,
+    ) -> Result<Value> {
         let bytes = body
             .as_ref()
             .map(serde_json::to_vec)
             .transpose()
             .map_err(|_| AppError::Validation("Cannot serialize request".into()))?;
-        self.request_raw(method, path, bytes).await
+        self.request_raw(method, path, bytes, timeout).await
     }
 
-    /// Sends `body` as JSON and returns the status and body text whatever the
-    /// status; `Err` means nothing usable came back.
+    async fn request_raw(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Vec<u8>>,
+        timeout: Option<Duration>,
+    ) -> Result<Value> {
+        let response = self
+            .signed(method, path, body, timeout)
+            .send()
+            .await
+            .map_err(|e| AppError::Agent(format!("Request failed: {e}")))?;
+        self.parse_response(response).await
+    }
+
+    /// Sends `body` without failing on non-2xx HTTP status; returns `(status, text)`.
     pub async fn send(
         &self,
         method: Method,
@@ -123,7 +152,7 @@ impl ApiClient {
         body: Option<Vec<u8>>,
     ) -> Result<(u16, String)> {
         let response = self
-            .signed(method, path, body)
+            .signed(method, path, body, None)
             .send()
             .await
             .map_err(|e| AppError::Agent(format!("Request failed: {e}")))?;
@@ -135,24 +164,19 @@ impl ApiClient {
         Ok((status, text))
     }
 
-    async fn request_raw(
+    fn signed(
         &self,
         method: Method,
         path: &str,
         body: Option<Vec<u8>>,
-    ) -> Result<Value> {
-        let response = self
-            .signed(method, path, body)
-            .send()
-            .await
-            .map_err(|e| AppError::Agent(format!("Request failed: {e}")))?;
-        self.parse_response(response).await
-    }
-
-    fn signed(&self, method: Method, path: &str, body: Option<Vec<u8>>) -> reqwest::RequestBuilder {
+        timeout: Option<Duration>,
+    ) -> reqwest::RequestBuilder {
         let url = format!("{}{}", self.base_url, path);
         let bytes = body.as_deref().unwrap_or_default();
         let mut request = self.client.request(method.clone(), &url);
+        if let Some(timeout) = timeout {
+            request = request.timeout(timeout);
+        }
         if let Some(secret) = &self.signing_secret {
             let now = rushdino_common::time::unix_secs();
             let nonce = format!("{:032x}", rand::rng().random::<u128>());

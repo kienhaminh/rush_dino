@@ -18,7 +18,6 @@ mod codex_app_server;
 mod codex_dictation;
 mod codex_images;
 mod codex_oauth;
-mod commands;
 mod config_service;
 mod config_store;
 mod conversation_updates;

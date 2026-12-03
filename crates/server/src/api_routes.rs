@@ -4,7 +4,7 @@ use axum::{
     Router,
 };
 
-use crate::{commands, routes, AppState};
+use crate::{routes, AppState};
 
 /// One method on one path.
 #[derive(Debug, Clone, Copy)]
@@ -69,9 +69,6 @@ api_routes! {
     "/healthz" {
         GET routes::system::healthz => "Liveness probe",
     }
-    "/api/commands/v1/invoke" {
-        POST commands::http::invoke => "Invoke a command by envelope",
-    }
     "/api/chat" {
         POST routes::chat::chat => "Send a chat message to Main and wait for the reply",
     }
@@ -92,7 +89,7 @@ api_routes! {
         GET routes::runs::get_session => "Get a session with its messages",
     }
     "/api/sessions/:id/reset" {
-        POST routes::runs::reset_session => "Clear a session's history",
+        POST routes::runs::reset_session [body crate::routes::common::EmptyBody] => "Clear a session's history",
     }
     "/api/sessions/:id/runs" {
         GET routes::runs::list_session_runs => "List a session's runs",
@@ -123,7 +120,7 @@ api_routes! {
     }
     "/api/runs" {
         GET routes::runs::list_runs => "List runs",
-        POST routes::runs::create_run => "Start a run",
+        POST routes::runs::create_run [body crate::routes::runs::CreateRunRequest] => "Start a run",
     }
     "/api/background-runs" {
         GET routes::runs::list_background_runs => "List background runs",
@@ -132,10 +129,10 @@ api_routes! {
         GET routes::runs::get_run => "Get a run",
     }
     "/api/runs/:id/abort" {
-        POST routes::runs::abort_run => "Abort a run",
+        POST routes::runs::abort_run [body crate::routes::common::EmptyBody] => "Abort a run",
     }
     "/api/runs/:id/steer" {
-        POST routes::runs::steer_run => "Steer the active Main run",
+        POST routes::runs::steer_run [body crate::routes::runs::SteerRunRequest] => "Steer the active Main run",
     }
     "/api/runs/:id/wait" {
         GET routes::runs::wait_for_run => "Wait for a run to finish",
@@ -195,19 +192,22 @@ api_routes! {
     }
     "/api/agent-loops" {
         GET routes::agent_loops::list_loops => "List recurring agent loops",
-        POST routes::agent_loops::create_loop => "Create a recurring agent loop",
+        POST routes::agent_loops::create_loop [body crate::routes::agent_loops::CreateAgentLoopBody] => "Create a recurring agent loop",
     }
     "/api/agent-loops/:id" {
-        PATCH routes::agent_loops::update_loop => "Update a recurring agent loop",
+        GET routes::agent_loops::get_loop => "Get a recurring agent loop",
+        PATCH routes::agent_loops::update_loop [body crate::routes::agent_loops::UpdateAgentLoopBody] => "Update a recurring agent loop",
         DELETE routes::agent_loops::delete_loop => "Delete a recurring agent loop",
     }
     "/api/agent-loops/:id/run" {
-        POST routes::agent_loops::run_loop => "Trigger a recurring agent loop immediately",
+        POST routes::agent_loops::run_loop [body crate::routes::common::EmptyBody] => "Trigger a recurring agent loop immediately",
     }
     "/api/agent-loops/:id/runs" {
         GET routes::agent_loops::list_loop_runs => "List execution history of a recurring agent loop",
     }
     "/api/agents/:id" {
+        GET routes::agents::get_agent => "Get a single agent",
+        PATCH routes::agents::update_agent [body crate::routes::agents::UpdateAgentRequest] => "Update an existing agent",
         DELETE routes::agents::delete_agent => "Delete an agent",
     }
     "/api/agents/:id/assign" {
@@ -244,16 +244,16 @@ api_routes! {
     }
     "/api/channels/:id" {
         GET routes::channels::get => "Read one outside chat with its seats",
-        PATCH routes::channels::update => "Set an outside chat's state or notes",
+        PATCH routes::channels::update [body crate::routes::channels::UpdateChannelRequest] => "Set an outside chat's state or notes",
     }
     "/api/channels/:id/seats/:bot" {
-        PUT routes::channels::put_seat => "Set a seated bot's role in an outside chat",
+        PUT routes::channels::put_seat [body crate::routes::channels::RoleRequest] => "Set a seated bot's role in an outside chat",
     }
     "/api/channels/:id/messages" {
         GET routes::channels::messages => "Read an outside chat's recent messages in and out",
     }
     "/api/channel-participants/:platform/:user" {
-        PUT routes::channels::put_participant => "Set a person's role on an outside platform",
+        PUT routes::channels::put_participant [body crate::routes::channels::RoleRequest] => "Set a person's role on an outside platform",
     }
     "/api/background-processes" {
         GET routes::background_processes::list => "List the background processes the caller sees",
@@ -269,7 +269,7 @@ api_routes! {
         POST routes::background_processes::wait [body rushdino_agent::background_processes::WaitQuery] => "Wait for a background process's output line or exit",
     }
     "/api/background-processes/:id/stop" {
-        POST routes::background_processes::stop => "Stop a background process and its process group",
+        POST routes::background_processes::stop [body crate::routes::common::EmptyBody] => "Stop a background process and its process group",
     }
     "/api/conversations/:id" {
         GET routes::conversations::get_conversation => "Get a conversation",
@@ -318,15 +318,15 @@ api_routes! {
     }
     "/api/config" {
         GET routes::config::get_config => "Read config.toml",
-        PATCH routes::config::patch_config => "Merge-patch config.toml",
+        PATCH routes::config::patch_config [body crate::routes::config::ConfigPatchBody] => "Merge-patch config.toml",
     }
     "/api/credentials" {
         GET routes::config::get_credentials => "Read credentials, masked",
-        PATCH routes::config::patch_credentials => "Merge-patch credentials.toml",
+        PATCH routes::config::patch_credentials [body crate::routes::config::ConfigPatchBody] => "Merge-patch credentials.toml",
     }
     "/api/profiles" {
         GET routes::providers::list_profiles => "List provider profiles",
-        POST routes::providers::create_profile => "Create a provider profile",
+        POST routes::providers::create_profile [body crate::routes::providers::CreateProfileBody] => "Create a provider profile",
     }
     "/api/skills" {
         GET routes::skills::list_skills => "List installed skills",
@@ -357,10 +357,10 @@ api_routes! {
         POST routes::spaces::query_space => "Execute a read-only query function on an enabled Space",
     }
     "/api/spaces/:id/uninstall" {
-        POST routes::spaces::uninstall_space_route => "Uninstall a Space that is off, after a backup",
+        POST routes::spaces::uninstall_space_route [body crate::routes::common::EmptyBody] => "Uninstall a Space that is off, after a backup",
     }
     "/api/profiles/:id" {
-        PUT routes::providers::update_profile => "Update a provider profile",
+        PUT routes::providers::update_profile [body crate::routes::providers::UpdateProfileBody] => "Update a provider profile",
         DELETE routes::providers::delete_profile => "Delete a provider profile",
     }
     "/api/providers/:profile_id/models" {
@@ -397,22 +397,22 @@ api_routes! {
         PATCH routes::version::set_mode_handler [body crate::routes::version::UpdateModeRequest] => "Persist automatic update mode while preserving any pinned version hold",
     }
     "/api/version/check" {
-        POST routes::version::check_handler => "Check GitHub releases and stage a newer update if available",
+        POST routes::version::check_handler [body crate::routes::common::EmptyBody] => "Check GitHub releases and stage a newer update if available",
     }
     "/api/version/retry" {
-        POST routes::version::retry_handler => "Clear a recorded update failure and queue an apply request",
+        POST routes::version::retry_handler [body crate::routes::common::EmptyBody] => "Clear a recorded update failure and queue an apply request",
     }
     "/api/version/readiness" {
         GET routes::version::readiness_handler => "Check whether the server is idle before update preflight",
     }
     "/api/version/prepare" {
-        POST routes::version::prepare_handler => "Prepare an idle server for an update",
+        POST routes::version::prepare_handler [body crate::routes::common::EmptyBody] => "Prepare an idle server for an update",
     }
     "/api/version/cancel" {
-        POST routes::version::cancel_handler => "Release update maintenance",
+        POST routes::version::cancel_handler [body crate::routes::common::EmptyBody] => "Release update maintenance",
     }
     "/api/version/upgrade" {
-        POST routes::version::trigger_upgrade => "Upgrade to the newest release",
+        POST routes::version::trigger_upgrade [body crate::routes::common::EmptyBody] => "Upgrade to the newest release",
     }
     space "build" {
         "/api/spaces/build/repos" {

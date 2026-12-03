@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 
 use rushdino_common::Result;
 
-use super::{client, print_json};
+use super::{client, print_json, segment};
 
 #[derive(clap::Args, Debug)]
 pub struct SpaceArgs {
@@ -78,7 +78,7 @@ pub async fn run(args: SpaceArgs) -> Result<()> {
         SpaceAction::Enable { id, json } => {
             let data = client
                 .post(
-                    &format!("/api/spaces/{id}/toggle"),
+                    &format!("/api/spaces/{}/toggle", segment(&id)),
                     json!({ "enabled": true }),
                 )
                 .await?;
@@ -95,7 +95,7 @@ pub async fn run(args: SpaceArgs) -> Result<()> {
         SpaceAction::Disable { id, json } => {
             let data = client
                 .post(
-                    &format!("/api/spaces/{id}/toggle"),
+                    &format!("/api/spaces/{}/toggle", segment(&id)),
                     json!({ "enabled": false }),
                 )
                 .await?;
@@ -106,7 +106,10 @@ pub async fn run(args: SpaceArgs) -> Result<()> {
         }
         SpaceAction::Uninstall { id, json } => {
             let data = client
-                .post(&format!("/api/spaces/{id}/uninstall"), json!({}))
+                .post(
+                    &format!("/api/spaces/{}/uninstall", segment(&id)),
+                    json!({}),
+                )
                 .await?;
             if json {
                 return print_json(&data);

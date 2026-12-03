@@ -24,7 +24,6 @@ use sqlx::SqlitePool;
 pub(crate) struct ServerServices {
     config: Arc<AppConfig>,
     operator: Arc<crate::operator::OperatorIdentity>,
-    commands: Arc<crate::commands::CommandService>,
     credentials: Arc<CredentialsConfig>,
     runtime_state: Arc<RuntimeState>,
     runtime_logs: Arc<RuntimeLogStore>,
@@ -87,21 +86,11 @@ impl ServerServices {
         }
         let runtime_state = Arc::new(runtime_state);
         runtime_state.update_redactor(&credentials);
-        let commands = Arc::new(crate::commands::CommandService::new(
-            crate::commands::RuntimeFacts {
-                started_at: chrono::Utc::now().to_rfc3339(),
-                listen: format!("{}:{}", config.host, config.port),
-            },
-            runtime_state.clone(),
-            operator.clone(),
-            runtime_state.redactor().clone(),
-        )?);
 
         let pending_oauth = PendingOAuthStore::new();
         let mcp_manager = McpManager::new();
         Ok(Self {
             operator,
-            commands,
             config,
             credentials,
             runtime_state,
@@ -124,7 +113,6 @@ impl ServerServices {
     pub(crate) async fn start(self) -> Result<AppState> {
         let Self {
             operator,
-            commands,
             config,
             credentials,
             runtime_state,
@@ -211,7 +199,6 @@ impl ServerServices {
             operator,
             input_gate,
             hmac_auth,
-            commands,
             rate_limiters,
             runtime_logs: runtime_logs.clone(),
             pending_oauth,

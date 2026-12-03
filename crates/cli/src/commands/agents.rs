@@ -1,10 +1,10 @@
 use clap::Subcommand;
 use colored::Colorize;
-use serde_json::json;
+use serde_json::{json, Map, Value};
 
 use rushdino_common::{AppError, Result};
 
-use crate::api_client::ApiClient;
+use super::{client, print_json, segment};
 
 #[derive(clap::Args, Debug)]
 pub struct AgentsArgs {
@@ -27,6 +27,9 @@ pub enum AgentsAction {
     },
     /// Persist a new or edited teammate on this machine
     Create(Box<CreateAgentArgs>),
+    /// Update an existing bot (rename, edit prompt, tools, skills, model, or settings)
+    #[command(aliases = ["edit", "rename"])]
+    Update(Box<UpdateAgentArgs>),
     /// Assign work to a named teammate
     Assign {
         id: String,
@@ -85,36 +88,75 @@ pub struct CreateAgentArgs {
     pub json: bool,
 }
 
+#[derive(clap::Args, Debug)]
+pub struct UpdateAgentArgs {
+    pub id: String,
+    #[arg(long)]
+    pub display_name: Option<String>,
+    #[arg(long)]
+    pub description: Option<String>,
+    #[arg(long = "system-prompt", alias = "prompt")]
+    pub system_prompt: Option<String>,
+    #[arg(long)]
+    pub rules: Option<String>,
+    #[arg(long)]
+    pub skills: Option<String>,
+    #[arg(long)]
+    pub tools: Option<String>,
+    #[arg(long)]
+    pub icon: Option<String>,
+    #[arg(long)]
+    pub color: Option<String>,
+    #[arg(long)]
+    pub claim_tags: Option<String>,
+    /// fast, balanced or deep
+    #[arg(long)]
+    pub model_tier: Option<String>,
+    /// Provider profile id to pair with `--model`
+    #[arg(long = "profile-id", alias = "profile")]
+    pub profile_id: Option<String>,
+    #[arg(long)]
+    pub model: Option<String>,
+    /// Reasoning effort: off, minimal, low, medium, high, xhigh, max, adaptive
+    #[arg(long)]
+    pub effort: Option<String>,
+    #[arg(long)]
+    pub inbox_enabled: Option<bool>,
+    #[arg(long)]
+    pub json: bool,
+}
+
 pub async fn run(args: AgentsArgs) -> Result<()> {
-    let client = ApiClient::try_new().map_err(|e| {
-        eprintln!("{} Cannot connect: {e}", "✖".red());
-        e
-    })?;
+    let client = client()?;
 
     match args.action {
         AgentsAction::List { json } => {
             let data = client.get("/api/agents").await?;
             if json {
-                println!("{}", serde_json::to_string(&data).unwrap_or_default());
+                return print_json(&data);
+            }
+            let items = data["items"].as_array().cloned().unwrap_or_default();
+            println!("{} {}", "🤖".bold(), "Agents".blue().bold());
+            println!("{}", "========================================".dimmed());
+            if items.is_empty() {
+                println!("{} No agents found.", "i".yellow());
             } else {
-                let items = data["items"].as_array().cloned().unwrap_or_default();
-                println!("{} {}", "🤖".bold(), "Agents".blue().bold());
-                println!("{}", "========================================".dimmed());
-                if items.is_empty() {
-                    println!("{} No agents found.", "i".yellow());
-                } else {
-                    for item in &items {
-                        let id = item["id"].as_str().unwrap_or("-");
-                        let name = item["name"].as_str().unwrap_or("-");
-                        let emoji = item["emoji"].as_str().unwrap_or("🤖");
-                        let role = item["description"].as_str().unwrap_or("");
-                        println!("  {} {} {}", emoji, name.bold(), id.dimmed());
-                        if !role.is_empty() {
-                            println!("      {}", role.dimmed());
-                        }
+                for item in &items {
+                    let id = item["id"].as_str().unwrap_or("-");
+                    let display_name = item["name"].as_str().unwrap_or("-");
+                    let emoji = item["emoji"].as_str().unwrap_or("🤖");
+                    let role = item["description"].as_str().unwrap_or("");
+                    println!(
+                        "  {} {} ({})",
+                        emoji,
+                        display_name.bold(),
+                        id.dimmed()
+                    );
+                    if !role.is_empty() {
+                        println!("      {}", role.dimmed());
                     }
-                    println!("\n{} {} agents", "✔".green(), items.len());
                 }
+                println!("\n{} {} agents", "✔".green(), items.len());
             }
         }
         AgentsAction::Create(create) => {
@@ -167,77 +209,128 @@ pub async fn run(args: AgentsArgs) -> Result<()> {
             }
             let data = client.post("/api/agents", body).await?;
             if json {
-                println!("{}", serde_json::to_string(&data).unwrap_or_default());
-            } else {
-                let id = data["id"].as_str().unwrap_or(&name);
-                println!("{} saved bot {}", "✔".green(), id.bold());
+                return print_json(&data);
             }
+            let id = data["id"].as_str().unwrap_or(&name);
+            let display_name = data["name"].as_str().unwrap_or(id);
+            println!("{} saved bot {} ({})", "✔".green(), display_name.bold(), id.dimmed());
+        }
+        AgentsAction::Update(update) => {
+            let UpdateAgentArgs {
+                id,
+                display_name,
+                description,
+                system_prompt,
+                rules,
+                skills,
+                tools,
+                icon,
+                color,
+                claim_tags,
+                model_tier,
+                profile_id,
+                model,
+                effort,
+                inbox_enabled,
+                json,
+            } = *update;
+            let mut body = Map::new();
+            for (key, value) in [
+                ("displayName", display_name),
+                ("description", description),
+                ("systemPrompt", system_prompt),
+                ("rules", rules),
+                ("skills", skills),
+                ("tools", tools),
+                ("icon", icon),
+                ("color", color),
+                ("claimTags", claim_tags),
+                ("modelTier", model_tier),
+                ("profileId", profile_id),
+                ("model", model),
+                ("effort", effort),
+            ] {
+                if let Some(value) = value {
+                    body.insert(key.into(), json!(value));
+                }
+            }
+            if let Some(inbox_enabled) = inbox_enabled {
+                body.insert("inboxEnabled".into(), json!(inbox_enabled));
+            }
+            if body.is_empty() {
+                return Err(AppError::Validation("no fields to update".into()));
+            }
+            let data = client
+                .patch(&format!("/api/agents/{}", segment(&id)), Value::Object(body))
+                .await?;
+            if json {
+                return print_json(&data);
+            }
+            let saved_id = data["id"].as_str().unwrap_or(&id);
+            let display = data["name"].as_str().unwrap_or(saved_id);
+            println!(
+                "{} updated bot {} ({})",
+                "✔".green(),
+                display.bold(),
+                saved_id.dimmed()
+            );
         }
         AgentsAction::Assign { id, message, json } => {
             let data = client
                 .post(
-                    &format!("/api/agents/{id}/assign"),
+                    &format!("/api/agents/{}/assign", segment(&id)),
                     json!({ "message": message }),
                 )
                 .await?;
             if json {
-                println!("{}", serde_json::to_string(&data).unwrap_or_default());
-            } else {
-                let agent = data["agentId"].as_str().unwrap_or(&id);
-                let assignment = data["assignmentId"].as_str().unwrap_or("-");
-                println!(
-                    "{} assigned to {} ({})",
-                    "✔".green(),
-                    agent.bold(),
-                    assignment.dimmed()
-                );
+                return print_json(&data);
             }
+            let agent = data["agentId"].as_str().unwrap_or(&id);
+            let assignment = data["assignmentId"].as_str().unwrap_or("-");
+            println!(
+                "{} assigned to {} ({})",
+                "✔".green(),
+                agent.bold(),
+                assignment.dimmed()
+            );
         }
         AgentsAction::Get { id, json } => {
-            let bot = if id == "main" {
-                client.get("/api/agents/main").await?
-            } else {
-                let data = client.get("/api/agents").await?;
-                data["items"]
-                    .as_array()
-                    .and_then(|items| items.iter().find(|item| item["id"].as_str() == Some(id.as_str())))
-                    .cloned()
-                    .ok_or_else(|| AppError::NotFound(format!("bot {id} not found")))?
-            };
+            let bot = client
+                .get(&format!("/api/agents/{}", segment(&id)))
+                .await?;
             if json {
-                println!("{}", serde_json::to_string(&bot).unwrap_or_default());
-            } else {
-                let name = bot["name"].as_str().unwrap_or("-");
-                let emoji = bot["emoji"].as_str().unwrap_or("🤖");
-                let agent_id = bot["id"].as_str().unwrap_or("-");
-                println!("{} {}", "🤖".bold(), "Bot".blue().bold());
-                println!("{}", "========================================".dimmed());
-                println!("  {} {} {}", emoji, name.bold(), agent_id.dimmed());
-                for (label, key) in [
-                    ("Description", "description"),
-                    ("Rules", "rules"),
-                ] {
-                    if let Some(val) = bot[key].as_str().map(str::trim).filter(|s| !s.is_empty()) {
-                        println!("  {}: {}", label.dimmed(), val);
-                    }
+                return print_json(&bot);
+            }
+            let display_name = bot["name"].as_str().unwrap_or("-");
+            let emoji = bot["emoji"].as_str().unwrap_or("🤖");
+            let agent_id = bot["id"].as_str().unwrap_or("-");
+            println!("{} {}", "🤖".bold(), "Bot".blue().bold());
+            println!("{}", "========================================".dimmed());
+            println!("  {} {} ({})", emoji, display_name.bold(), agent_id.dimmed());
+            println!("  {}: {}", "Display Name".dimmed(), display_name);
+            println!("  {}: {}", "ID".dimmed(), agent_id);
+            for (label, key) in [("Description", "description"), ("Rules", "rules")] {
+                if let Some(val) = bot[key].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                    println!("  {}: {}", label.dimmed(), val);
                 }
-                if let Some(model) = bot["resolvedModel"]
-                    .as_str()
-                    .or_else(|| bot["model"].as_str())
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                {
-                    println!("  {}: {}", "Model".dimmed(), model);
-                }
+            }
+            if let Some(model) = bot["resolvedModel"]
+                .as_str()
+                .or_else(|| bot["model"].as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                println!("  {}: {}", "Model".dimmed(), model);
             }
         }
         AgentsAction::Delete { id, json } => {
-            let data = client.delete(&format!("/api/agents/{id}")).await?;
+            let data = client
+                .delete(&format!("/api/agents/{}", segment(&id)))
+                .await?;
             if json {
-                println!("{}", serde_json::to_string(&data).unwrap_or_default());
-            } else {
-                println!("{} Deleted agent {id}", "✓".green());
+                return print_json(&data);
             }
+            println!("{} Deleted agent {id}", "✓".green());
         }
     }
     Ok(())

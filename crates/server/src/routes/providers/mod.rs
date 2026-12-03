@@ -18,7 +18,10 @@ use crate::provider_profiles::{build_catalog_models, MODEL_SOURCE_HEADER, REMOTE
 use crate::provider_runtime::subscriptions;
 use crate::state::AppState;
 
-pub use profiles::{create_profile, delete_profile, list_profiles, update_profile};
+pub use profiles::{
+    create_profile, delete_profile, list_profiles, update_profile, CreateProfileBody,
+    UpdateProfileBody,
+};
 pub use subscription_oauth::{
     connect_profile_oauth_complete, connect_profile_oauth_start, connect_profile_oauth_status,
 };

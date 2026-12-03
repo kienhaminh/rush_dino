@@ -8,9 +8,9 @@ use axum::{
     extract::{Request, State},
     http::{header, Method, StatusCode},
     middleware::Next,
-    response::{IntoResponse, Response},
+    response::Response,
 };
-use rushdino_common::{CredentialsConfig, Result};
+use rushdino_common::{error::ApiErrorEnvelope, CredentialsConfig, Result};
 use rushdino_security::auth_hmac::{verify_request, AuthError, NonceCache};
 
 use crate::{middleware::read_bounded_body, state::AppState};
@@ -68,7 +68,12 @@ pub async fn auth_middleware(
     next: Next,
 ) -> Response {
     if request.headers().contains_key(TAILSCALE_FUNNEL_HEADER) {
-        return (StatusCode::FORBIDDEN, "tailscale funnel requests are forbidden").into_response();
+        return ApiErrorEnvelope::new(
+            "forbidden",
+            "tailscale funnel requests are forbidden",
+            false,
+        )
+        .into_response(StatusCode::FORBIDDEN);
     }
 
     let path = request.uri().path().to_owned();
@@ -92,7 +97,12 @@ pub async fn auth_middleware(
         .and_then(|v| v.to_str().ok())
         .map(str::to_owned)
     else {
-        return (StatusCode::UNAUTHORIZED, "missing Authorization header").into_response();
+        return ApiErrorEnvelope::new(
+            "unauthenticated",
+            "missing Authorization header",
+            false,
+        )
+        .into_response(StatusCode::UNAUTHORIZED);
     };
     let method = request.method().as_str().to_owned();
     let (mut parts, body) = request.into_parts();
@@ -126,7 +136,8 @@ pub async fn auth_middleware(
                 AuthError::InvalidSignature => "invalid signature",
                 _ => "unauthorized",
             };
-            (StatusCode::UNAUTHORIZED, msg).into_response()
+            ApiErrorEnvelope::new("unauthenticated", msg, false)
+                .into_response(StatusCode::UNAUTHORIZED)
         }
     }
 }

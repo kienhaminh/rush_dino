@@ -1,5 +1,5 @@
 use colored::Colorize;
-use rushdino_common::{asset_sync, init, AppConfig, Result};
+use rushdino_common::{asset_sync, init, AppConfig, AppError, Result};
 
 #[derive(clap::Args, Debug)]
 pub struct InitArgs {
@@ -63,22 +63,21 @@ pub async fn run(args: InitArgs) -> Result<()> {
 }
 
 fn configure_remote(args: &InitArgs, config_path: &std::path::Path) -> Result<Option<String>> {
+    if !args.tailnet {
+        return Err(AppError::Validation(
+            "`init --remote` requires `--tailnet` to publish the API over Tailscale HTTPS \
+             (for a custom reverse proxy, configure `host` and `[security] tls_mode = \"proxy\"` in config.toml)"
+                .into(),
+        ));
+    }
+
     // Network checks must not hold the config lock.
-    let name = if args.tailnet {
-        Some(crate::tailscale::dns_name()?)
-    } else {
-        None
-    };
+    let name = crate::tailscale::dns_name()?;
 
     let lock = rushdino_common::config::lock_config(config_path)?;
     let config = AppConfig::load_from_path(config_path)?;
     let api_port = config.port;
     drop(lock);
-
-    let Some(name) = name else {
-        println!("{} Configured as remote server", "✔".green());
-        return Ok(None);
-    };
 
     match crate::tailscale::serve(api_port) {
         Ok(()) => println!(

@@ -1,26 +1,53 @@
-use std::time::Duration;
-
 use axum::{
     extract::{Path, Query, State},
     Json,
 };
+use rushdino_providers::types::ThinkingLevel;
 use serde::{Deserialize, Serialize};
 
 use rushdino_agent::{
     sessions::{SessionDetail, SessionSummary},
     RunKind, RunListFilter, RunSnapshot, RunState,
 };
-use rushdino_common::Result;
+use rushdino_common::{AppError, Result};
 
 use crate::{
     run_operations::{
-        abort_http_run, list_background_runs as list_background, list_runs as list_run_items,
-        start_http_run, StartRunInput,
+        self, abort_http_run, list_background_runs as list_background, list_runs as list_run_items,
+        start_run, GetRunInput, RunOperationStatus, StartRunInput, WaitRunInput, WaitUntil,
     },
     state::AppState,
 };
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Copy, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ApiThinkingLevel {
+    Off,
+    Minimal,
+    Low,
+    Medium,
+    High,
+    Xhigh,
+    Max,
+    Adaptive,
+}
+
+impl From<ApiThinkingLevel> for ThinkingLevel {
+    fn from(value: ApiThinkingLevel) -> Self {
+        match value {
+            ApiThinkingLevel::Off => Self::Off,
+            ApiThinkingLevel::Minimal => Self::Minimal,
+            ApiThinkingLevel::Low => Self::Low,
+            ApiThinkingLevel::Medium => Self::Medium,
+            ApiThinkingLevel::High => Self::High,
+            ApiThinkingLevel::Xhigh => Self::Xhigh,
+            ApiThinkingLevel::Max => Self::Max,
+            ApiThinkingLevel::Adaptive => Self::Adaptive,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreateRunRequest {
     pub message: String,
@@ -32,7 +59,9 @@ pub struct CreateRunRequest {
     pub profile_id: Option<String>,
     pub model: Option<String>,
     #[serde(alias = "thinking_mode")]
-    pub thinking_mode: Option<rushdino_providers::types::ThinkingLevel>,
+    pub thinking_mode: Option<ApiThinkingLevel>,
+    #[serde(alias = "request_id")]
+    pub request_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -53,7 +82,7 @@ pub struct WaitQuery {
     pub require_terminal: Option<bool>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SteerRunRequest {
     pub message: String,
@@ -86,15 +115,16 @@ pub async fn create_run(
         .into_iter()
         .filter(|name| seen_skills.insert(name.clone()))
         .collect();
-    let run = start_http_run(
+    let run = start_run(
         &state,
+        payload.request_id,
         StartRunInput {
             message: payload.message,
             conversation_id: payload.conversation_id,
             session_id: payload.session_id,
             profile_id: payload.profile_id,
             model: payload.model,
-            thinking_mode: payload.thinking_mode,
+            thinking_mode: payload.thinking_mode.map(Into::into),
             skill_names,
         },
         None,
@@ -126,6 +156,10 @@ pub async fn get_run(
     Path(run_id): Path<String>,
     State(state): State<AppState>,
 ) -> Result<Json<rushdino_agent::RunDetail>> {
+    let op = run_operations::get(&state.runtime, None, GetRunInput { id: run_id.clone() }).await?;
+    if op.status == RunOperationStatus::Unknown {
+        return Err(AppError::Agent("run observation outcome is unknown".into()));
+    }
     let engine = state.engine()?;
     let detail = engine.get_run_detail(&run_id, 100, None).await?;
     Ok(Json(detail))
@@ -143,15 +177,24 @@ pub async fn wait_for_run(
     Query(query): Query<WaitQuery>,
     State(state): State<AppState>,
 ) -> Result<Json<RunSnapshot>> {
-    let engine = state.engine()?;
-    let snapshot = engine
-        .wait_for_run(
-            &run_id,
-            Duration::from_millis(query.timeout_ms.unwrap_or(25_000)),
-            query.require_terminal.unwrap_or(false),
-            None,
-        )
-        .await?;
+    let until = if query.require_terminal.unwrap_or(false) {
+        WaitUntil::Terminal
+    } else {
+        WaitUntil::Actionable
+    };
+    let op = run_operations::wait(
+        &state.runtime,
+        None,
+        WaitRunInput {
+            id: run_id,
+            until,
+            timeout_ms: query.timeout_ms.unwrap_or(25_000),
+        },
+    )
+    .await?;
+    let snapshot = op
+        .snapshot
+        .ok_or_else(|| AppError::Agent("run wait outcome is unknown".into()))?;
     Ok(Json(snapshot))
 }
 

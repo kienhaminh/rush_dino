@@ -28,7 +28,6 @@ pub struct AppState {
     /// The operator's HMAC secret; operator authentication is always on (ADR 0063).
     pub(crate) hmac_auth: Arc<HmacAuthState>,
     pub(crate) operator: Arc<crate::operator::OperatorIdentity>,
-    pub(crate) commands: Arc<crate::commands::CommandService>,
     /// Per-endpoint rate limiters — `None` when rate limiting is disabled.
     pub(crate) rate_limiters: Option<Arc<EndpointLimiters>>,
     /// SQLite-backed runtime logs store.
@@ -59,7 +58,6 @@ pub(crate) struct AppStateConfig {
     pub operator: Arc<crate::operator::OperatorIdentity>,
     pub input_gate: Arc<InputRequestGate>,
     pub hmac_auth: Arc<HmacAuthState>,
-    pub commands: Arc<crate::commands::CommandService>,
     pub rate_limiters: Option<Arc<EndpointLimiters>>,
     pub runtime_logs: Arc<RuntimeLogStore>,
     pub pending_oauth: Arc<PendingOAuthStore>,
@@ -85,7 +83,6 @@ impl AppState {
             dictation_slots: Arc::new(tokio::sync::Semaphore::new(2)),
             input_gate: cfg.input_gate,
             hmac_auth: cfg.hmac_auth,
-            commands: cfg.commands,
             rate_limiters: cfg.rate_limiters,
             runtime_logs: cfg.runtime_logs,
             pending_oauth: cfg.pending_oauth,
