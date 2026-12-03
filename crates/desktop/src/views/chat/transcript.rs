@@ -13,8 +13,8 @@ use gpui_component::{Icon, IconName, h_flex, scroll::ScrollableElement as _, v_f
 use crate::models::{AgentMood, AgentSummary, ChatMessage, ConversationRun, InputRequest, TeamMessage};
 use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
 use crate::theme::{
-    ActiveRushTheme as _, COLUMN_MAX_WIDTH, RADIUS_CONTROL_SM, RADIUS_PILL, RushTheme,
-    TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, ghost_button, secondary_button,
+    ActiveRushTheme as _, COLUMN_MAX_WIDTH, RADIUS_PILL, RushTheme,
+    TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, ghost_button,
 };
 use crate::views::chat::avatar::render_bot_avatar;
 use crate::views::chat::helpers::{
@@ -800,29 +800,77 @@ pub fn render_transcript_area(
                             .flex()
                             .justify_center()
                             .child(
-                                // Floating layer: `shadowFloat`, no border.
-                                div()
-                                    .rounded(RADIUS_CONTROL_SM)
-                                    .shadow(rush.shadow_float())
+                                // Same frosted pill as the bot header pill, so the two
+                                // floating controls over the transcript read as one family.
+                                h_flex()
+                                    .id("chat-jump-latest")
+                                    .h(px(32.0))
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .pl(px(10.0))
+                                    .pr(px(14.0))
+                                    .rounded(RADIUS_PILL)
+                                    .bg(rush.surface.opacity(0.86))
+                                    .border_1()
+                                    .border_color(rush.hair)
+                                    .shadow(rush.shadow_control())
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(rush.surface))
+                                    .active(|s| s.bg(rush.selection))
                                     .child(
-                                        secondary_button("chat-jump-latest")
-                                            .icon(IconName::ArrowDown)
-                                            .label("Jump to latest")
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.scroll_to_bottom(cx);
-                                            })),
-                                    ),
+                                        Icon::new(IconName::ArrowDown)
+                                            .size(px(14.0))
+                                            .text_color(rush.icon),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(TYPE_SECONDARY)
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .text_color(rush.text)
+                                            .child("Jump to latest"),
+                                    )
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.scroll_to_bottom(cx);
+                                    })),
                             ),
                     )
                 }),
         )
         // The bot pill floats over the transcript (mock `.who`), so messages scroll under it
-        // instead of being cut at a fixed header edge.
-        .child(div().absolute().top_0().left_0().right_0().child(header))
+        // instead of being cut at a fixed header edge. A short `canvas` fade behind it softens
+        // what scrolls under (GPUI has no backdrop blur).
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .h(px(HEADER_FADE_HEIGHT))
+                        // Keeps the work area's rounded top-left corner.
+                        .rounded_tl(crate::theme::RADIUS_WORK)
+                        .bg(gpui::linear_gradient(
+                            180.0,
+                            gpui::linear_color_stop(rush.canvas.opacity(0.92), 0.0),
+                            gpui::linear_color_stop(rush.canvas.opacity(0.0), 1.0),
+                        )),
+                )
+                .child(header),
+        )
         .into_any_element()
 }
 
-/// Centred bot header (mock `.who`): avatar + name on a 44px `item` pill that toggles the
+/// Height of the fade behind the floating header: the header row plus a short tail.
+const HEADER_FADE_HEIGHT: f32 = 72.0;
+/// Room above the bot pill so it does not sit against the window's top edge.
+pub(super) const HEADER_PILL_TOP: f32 = 10.0;
+
+/// Centred bot header (mock `.who`): avatar + name on a 44px frosted `surface` pill that toggles the
 /// "About bot" inspector, so the pill is a real control rather than a decorative chip. While
 /// the inspector is hidden, hovering the pill reveals a › chevron.
 fn render_transcript_header(
@@ -845,8 +893,9 @@ fn render_transcript_header(
     // centre line.
     window_drag(h_flex().id("chat-header"))
         .w_full()
-        .h(WINDOW_HEADER_HEIGHT)
+        .h(WINDOW_HEADER_HEIGHT + px(HEADER_PILL_TOP))
         .flex_shrink_0()
+        .pt(px(HEADER_PILL_TOP))
         .px_4()
         .items_center()
         .justify_center()
@@ -861,9 +910,14 @@ fn render_transcript_header(
                 .pl(px(6.0))
                 .pr_4()
                 .rounded(RADIUS_PILL)
-                .bg(rush.item)
+                // Frosted pill: a slightly see-through `surface` with a `hair` ring and the
+                // control shadow, so text scrolling under it shows through softly.
+                .bg(rush.surface.opacity(0.86))
+                .border_1()
+                .border_color(rush.hair)
+                .shadow(rush.shadow_control())
                 .cursor_pointer()
-                .hover(|s| s.bg(rush.fill))
+                .hover(|s| s.bg(rush.surface))
                 .active(|s| s.bg(rush.selection))
                 .tooltip(move |window, cx| {
                     gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)

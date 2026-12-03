@@ -4,8 +4,8 @@ Read before creating, editing, or reviewing any UI (the GPUI desktop app). Follo
 
 ## Never
 
-- **No gradients, no surface glow** (soft blue focus/live halos only).
-- **No glass or blur** except desktop macOS vibrancy on the `chrome` frame (header, rail, page sidebars); content and floating layers stay opaque.
+- **No gradients, no surface glow** (soft blue focus/live halos only). *Exception:* the chat's floating header fades `canvas` to transparent behind it so messages soften as they scroll under.
+- **No glass or blur** except desktop macOS vibrancy on the `chrome` frame (rail, page sidebars); content and floating layers stay opaque. *Exception:* the chat's floating bot pill is frosted: a slightly see-through `surface` with a `hair` ring and the control shadow (GPUI has no backdrop blur).
 - **No card borders, no resting shadows, no nested cards** — separate items by fill, regions by `hair`, floating layers by `shadowFloat`.
 - **No raw colors or arbitrary values** outside the token file (`crates/desktop/src/theme.rs`).
 - **No duplicate primitives or call-site restyling** — compose from `gpui_component` and the shared views in `crates/desktop/src/views/`.

@@ -682,6 +682,9 @@ impl AppState {
             return;
         }
         self.setup_saving = Some(patch.name.clone());
+        if let Some(agent) = self.agents.iter_mut().find(|a| a.id == patch.name) {
+            patch.apply_to(agent);
+        }
         cx.notify();
         self.spawn_tokio(
             cx,

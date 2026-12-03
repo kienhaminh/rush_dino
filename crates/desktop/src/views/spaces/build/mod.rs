@@ -48,7 +48,7 @@ const BUILD_GATE: GateCopy = GateCopy {
     ),
 };
 
-pub(crate) const SIDEBAR_WIDTH: f32 = 268.0;
+pub(crate) const SIDEBAR_WIDTH: f32 = crate::theme::PAGE_SIDEBAR_WIDTH;
 pub(crate) const PANEL_WIDTH: f32 = 480.0;
 /// Below this window width the session panel floats over the thread.
 pub(crate) const PANEL_DOCK_MIN: f32 = 1100.0;
@@ -560,6 +560,7 @@ impl Render for BuildSpaceView {
             .min_w_0()
             .h_full()
             .bg(rush.canvas)
+            .rounded_tl(crate::theme::RADIUS_WORK).rounded_bl(crate::theme::RADIUS_WORK)
             .child(center);
         let mut docked = None;
         if floating {

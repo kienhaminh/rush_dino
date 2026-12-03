@@ -4,7 +4,6 @@ use gpui::{
 };
 use gpui_component::{
     Disableable as _, Icon, IconName, Sizable as _, h_flex,
-    menu::{DropdownMenu as _, PopupMenuItem},
     popover::Popover,
     scroll::ScrollableElement as _,
     spinner::Spinner,
@@ -13,8 +12,8 @@ use gpui_component::{
 use gpui_kit_assets::IconName as KitIcon;
 
 use crate::models::{
-    AgentSetupPatch, AgentSummary, ConversationRun, DEFAULT_EFFORT, WorkMark, WorkTarget,
-    effort_label, effort_options, task_status_label, telegram_summary, work_items,
+    AgentSummary, ConversationRun, WorkMark, WorkTarget, task_status_label, telegram_summary,
+    work_items,
 };
 use crate::theme::{
     ActiveRushTheme as _, RADIUS_MD, RADIUS_PILL, RushTheme, TYPE_HEADLINE, TYPE_MICRO,
@@ -300,8 +299,8 @@ pub fn render_inspector(
             )
             .child(
                 // Round close control floating top-right: `canvas` with a `hair` ring (mock `.ins .x`).
-                // Centred on the window header row (46px): top = (46 - 28) / 2.
-                div().absolute().top(px(9.0)).right(px(22.0)).child(
+                // Same inset from the top and the right, centred on the chat's bot pill.
+                div().absolute().top(px(CLOSE_INSET)).right(px(CLOSE_INSET)).child(
                     icon_button("chat-inspector-close")
                         .icon(IconName::Close)
                         .w(px(28.0))
@@ -320,8 +319,12 @@ pub fn render_inspector(
     )
 }
 
+/// Top and right inset of the close control: centres the 28px button on the bot pill's row
+/// (the header's top room plus half of the 46px row, less half the button).
+const CLOSE_INSET: f32 = super::transcript::HEADER_PILL_TOP + (46.0 - 28.0) / 2.0;
+
 /// Inspector column width (mock `.ins`, web Bot Info panel).
-const INSPECTOR_WIDTH: f32 = 300.0;
+const INSPECTOR_WIDTH: f32 = 340.0;
 /// Inspector box corner radius (mock `.box`).
 const INSPECTOR_BOX_RADIUS: f32 = 10.0;
 /// Row height inside an inspector box (mock `.kv2` / `.sg`).
@@ -455,15 +458,9 @@ fn setup_rows(
         .or_else(|| profiles.first().map(|p| p.id.clone()));
     let model = non_empty(&agent.model);
     let resolved = non_empty(&agent.resolved_model);
-    let effort = non_empty(&agent.effort);
     let catalog = active_profile
         .as_ref()
         .and_then(|id| state.provider_models.get(id));
-    let (efforts, effort_unsupported) = effort_options(
-        catalog.map(Vec::as_slice),
-        model.as_deref().or(resolved.as_deref()),
-        effort.as_deref(),
-    );
     let model_label = match &model {
         Some(id) => catalog
             .and_then(|models| models.iter().find(|m| &m.id == id))
@@ -477,11 +474,6 @@ fn setup_rows(
             None => "Default model".to_owned(),
         },
     };
-    let current_effort = if effort_unsupported {
-        "Not supported"
-    } else {
-        effort_label(effort.as_deref().unwrap_or(DEFAULT_EFFORT))
-    };
     let turn_running = agent_id == "main"
         && state
             .conversation_state
@@ -489,7 +481,9 @@ fn setup_rows(
             .and_then(|c| c.active_run.as_ref())
             .is_some_and(ConversationRun::is_active);
     let space_owner = non_empty(&agent.space_owner);
-    let locked = space_owner.is_some() || turn_running || state.setup_saving.is_some();
+    // A save in flight does not lock Setup: locking would close the open model picker (where
+    // effort is picked too) for a moment, a flicker on every pick.
+    let locked = space_owner.is_some() || turn_running;
 
     // Model: the shared two-column picker popover (web `ModelPicker`).
     let model_menu = {
@@ -497,6 +491,7 @@ fn setup_rows(
         let open = picker.read(cx).is_open() && !locked;
         Popover::new("inspector-setup-model-popover")
             .anchor(Anchor::TopRight)
+            .appearance(false)
             .open(open)
             .on_open_change({
                 let picker = picker.clone();
@@ -508,36 +503,8 @@ fn setup_rows(
             .content(move |_, _, _| picker.clone())
     };
 
-    let effort_menu = {
-        let app_state = app_state.clone();
-        let agent_id = agent_id.to_owned();
-        let selected = effort.clone().unwrap_or_else(|| DEFAULT_EFFORT.to_owned());
-        setup_select(
-            "inspector-setup-effort",
-            current_effort.to_owned(),
-            locked || effort_unsupported,
-            rush,
-        )
-        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
-            efforts.iter().fold(menu.min_w(px(160.0)), |menu, value| {
-                let app_state = app_state.clone();
-                let agent_id = agent_id.clone();
-                let value_owned = value.clone();
-                menu.item(
-                    PopupMenuItem::new(effort_label(value))
-                        .checked(*value == selected)
-                        .on_click(move |_, _, cx| {
-                            let patch = AgentSetupPatch::effort(&agent_id, &value_owned);
-                            app_state.update(cx, |s, cx| s.update_bot_setup(patch, cx));
-                        }),
-                )
-            })
-        })
-    };
-
     let mut rows = vec![
         setup_row("Model", model_menu, rush).into_any_element(),
-        setup_row("Effort", effort_menu, rush).into_any_element(),
     ];
     if turn_running {
         rows.push(setup_note("Finish the current turn to change setup.", rush));

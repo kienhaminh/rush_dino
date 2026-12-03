@@ -10,8 +10,7 @@ use crate::dev_state::{self, SavedWindowBounds};
 
 use crate::fonts::UI_FONT_FAMILY;
 use crate::shell::{
-    TRAFFIC_LIGHTS_ORIGIN, TRAFFIC_LIGHTS_REACH, TrafficLightsGuide, WINDOW_HEADER_HEIGHT,
-    window_drag, window_drag_tracker,
+    TRAFFIC_LIGHTS_ORIGIN, TRAFFIC_LIGHTS_REACH, TrafficLightsGuide, window_drag_tracker,
 };
 use crate::shell::{rail, status};
 use crate::state::{AppState, NavSection, ServerStatus};
@@ -163,16 +162,8 @@ impl Render for RootShell {
             .text_color(rush.text)
             .font_family(UI_FONT_FAMILY)
             .text_size(TYPE_BODY)
-            // Window header row: the traffic lights sit in it and it drags the window. In full
-            // screen macOS hides the lights, so the row goes too.
-            .when(!window.is_fullscreen(), |this| {
-                this.child(
-                    window_drag(div().id("window-header"))
-                        .w_full()
-                        .h(WINDOW_HEADER_HEIGHT)
-                        .flex_shrink_0(),
-                )
-            })
+            // No window header row: pages run to the top and their own header rows (which
+            // drag the window) share the traffic lights' centre line.
             .child(
                 h_flex()
                     .w_full()
@@ -190,9 +181,8 @@ impl Render for RootShell {
                             .h_full()
                             .when(
                                 show_connect || !has_page_sidebar(active_section, space_page_open),
-                                |this| this.bg(rush.canvas),
+                                |this| this.bg(rush.canvas).rounded_tl(crate::theme::RADIUS_WORK).rounded_bl(crate::theme::RADIUS_WORK),
                             )
-                            .children(status_banner)
                             .child(
                                 div()
                                     .flex_1()
@@ -204,6 +194,9 @@ impl Render for RootShell {
                     ),
             )
             .child(window_drag_tracker())
+            // The status card floats over the bottom-left of the work area.
+            .relative()
+            .children(status_banner)
             .when(cx.has_global::<TrafficLightsGuide>(), |this| {
                 this.relative().child(
                     div()

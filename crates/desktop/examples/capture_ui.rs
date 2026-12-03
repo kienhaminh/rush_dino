@@ -47,16 +47,14 @@ const LARGE: (f32, f32) = (1240.0, 820.0);
 const TALL: (f32, f32) = (1240.0, 1200.0);
 const SMALL: (f32, f32) = (960.0, 680.0);
 
-/// A click target expressed against the window size, so right-anchored controls stay hit.
-/// A click point in page coordinates: from the top-left of the area under the window header
-/// row, given that area's width and height. [`window_point`] places it in the window.
+/// A click point in window coordinates, given the window's width and height, so
+/// right- and bottom-anchored controls stay hit. (Pages run to the window's top edge.)
 type ClickAt = fn(f32, f32) -> (f32, f32);
 
-/// The window point of a scene's page-coordinate click.
+/// The window point of a scene's click.
 fn window_point(click: ClickAt, width: f32, height: f32) -> gpui::Point<gpui::Pixels> {
-    let header = f32::from(rushdino_desktop::shell::WINDOW_HEADER_HEIGHT);
-    let (x, y) = click(width, height - header);
-    point(px(x), px(y + header))
+    let (x, y) = click(width, height);
+    point(px(x), px(y))
 }
 
 /// Scenes whose last step must change nothing (a blocked key), so no "no visible effect"
@@ -151,9 +149,9 @@ fn scenes() -> Vec<Scene> {
         scene("home_dev_context_raw", setup_home_dev_context_raw, false),
         scene("home_dev_context_missing", setup_home_dev_context_missing, false),
         // Sidebar search toggle (magnifier, left of "+").
-        click_scene("home_search", setup_home, |_, _| (263.0, 23.0)),
+        click_scene("home_search", setup_home, |_, _| (283.0, 23.0)),
         // Sidebar "+" opens the new-bot editor overlay.
-        click_scene("home_bot_editor", setup_home, |_, _| (293.0, 23.0)),
+        click_scene("home_bot_editor", setup_home, |_, _| (313.0, 23.0)),
         // Inspector close button (top right).
         click_scene("home_inspector_closed", setup_home, |w, _| (w - 36.0, 23.0)),
         // Inspector Work row opens that task's drawer on the Board.
@@ -199,9 +197,9 @@ fn scenes() -> Vec<Scene> {
         steps_scene("brain_search", setup_brain, None, &[], Some("/ b u n")),
         click_scene("brain_history", setup_brain, |w, _| (w - 40.0, 23.0)),
         click_scene("brain_history_undo_failed", setup_brain_undo_failed, |w, _| (w - 40.0, 23.0)),
-        click_scene("brain_skills", setup_brain, |_, _| (140.0, 125.0)),
-        click_scene("brain_knowledge", setup_brain, |_, _| (140.0, 94.0)),
-        steps_scene("brain_skill_inspector", setup_brain, Some(|_, _| (140.0, 125.0)), &[|_, _| (472.0, 98.0)], None),
+        click_scene("brain_skills", setup_brain, |_, _| (140.0, 164.0)),
+        click_scene("brain_knowledge", setup_brain, |_, _| (140.0, 133.0)),
+        steps_scene("brain_skill_inspector", setup_brain, Some(|_, _| (140.0, 164.0)), &[|_, _| (536.0, 98.0)], None),
         steps_scene("brain_undo_menu", setup_brain, Some(|w, _| (w - 40.0, 23.0)), &[|w, _| (w - 40.0, 135.0)], None),
         scene("brain_loading", setup_brain_loading, false),
         scene("brain_error", setup_brain_error, false),
@@ -249,7 +247,7 @@ fn scenes() -> Vec<Scene> {
         scene("space_office_gate_off", setup_space_office_off, false),
         scene("space_design", setup_space_design, true),
         scene("space_design_layer", setup_space_design_layer, false),
-        click_scene("space_design_files_menu", setup_space_design, |_, _| (90.0, 13.0)),
+        click_scene("space_design_files_menu", setup_space_design, |_, _| (110.0, 13.0)),
         click_scene("space_design_zoom_menu", setup_space_design, |w, _| (w - 40.0, 69.0)),
         // A frame's name selects it; a layer row selects the layer; a page row shows that page.
         click_scene("space_design_click_label", setup_space_design, |_, _| (364.0, 477.0)),
@@ -271,7 +269,7 @@ fn scenes() -> Vec<Scene> {
         scene("space_design_file_error", setup_space_design_file_error, false),
         scene("space_design_gate_install", setup_space_design_not_installed, false),
         scene("space_design_gate_off", setup_space_design_off, false),
-        click_scene("space_research_add_project", setup_space_research, |_, _| (48.0 + 268.0 - 22.0, 46.0 + 8.0 + 14.0)),
+        click_scene("space_research_add_project", setup_space_research, |_, _| (48.0 + 288.0 - 22.0, 46.0 + 8.0 + 14.0)),
         click_scene("space_build_changes", setup_space_build, |w, _| (w - 480.0 + 140.0, 23.0)),
         click_scene("space_build_files", setup_space_build, |w, _| (w - 480.0 + 220.0, 23.0)),
         click_scene("space_build_processes", setup_space_build, |w, _| (w - 480.0 + 300.0, 23.0)),
@@ -1354,7 +1352,7 @@ fn setup_settings_general_connectors_error(state: &mut AppState) {
 }
 
 // 7d segment: 169 px left of the 688 px page column's right padding edge.
-const METRICS_RANGE_7D: ClickAt = |w, _| (280.0 + (w - 280.0 + 688.0) / 2.0 - 24.0 - 169.0, 37.0);
+const METRICS_RANGE_7D: ClickAt = |w, _| (336.0 + (w - 336.0 + 688.0) / 2.0 - 24.0 - 169.0, 37.0);
 
 fn metrics_fixture() -> serde_json::Value {
     let days = ["2026-11-24", "2026-11-25", "2026-11-26", "2026-11-27", "2026-11-28", "2026-11-29", "2026-11-30"];

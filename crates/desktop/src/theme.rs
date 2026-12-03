@@ -41,6 +41,10 @@ pub const RADIUS_SM: Pixels = px(6.0);
 pub const RADIUS_TRACK: Pixels = px(7.0);
 pub const RADIUS_MD: Pixels = px(10.0);
 pub const RADIUS_LG: Pixels = px(14.0);
+/// Width of every page sidebar (Home, Brain, Settings, Space sidebars) on the `chrome` frame.
+pub const PAGE_SIDEBAR_WIDTH: f32 = 288.0;
+/// Left corners of the `canvas` work area where it meets `chrome` (rail or page sidebar).
+pub const RADIUS_WORK: Pixels = px(12.0);
 pub const RADIUS_PILL: Pixels = px(999.0);
 
 /// Type scale in points/pixels (`DESIGN.md` §4).
@@ -346,15 +350,25 @@ impl RushTheme {
 
     /// `shadowFloat` (web `--elevation-float`): menus, popovers, dialogs, palette.
     pub fn shadow_float(&self) -> Vec<BoxShadow> {
-        let (drop, ring) = if self.is_dark {
-            (gpui::black().opacity(0.5), gpui::white().opacity(0.07))
+        let drop = if self.is_dark {
+            gpui::black().opacity(0.5)
         } else {
-            (gpui::black().opacity(0.12), gpui::black().opacity(0.06))
+            gpui::black().opacity(0.12)
         };
         vec![
             BoxShadow::new(px(0.0), px(16.0), drop).blur_radius(px(40.0)),
-            BoxShadow::new(px(0.0), px(0.0), ring).spread_radius(px(1.0)),
+            BoxShadow::new(px(0.0), px(0.0), self.float_ring()).spread_radius(px(1.0)),
         ]
+    }
+
+    /// The 1px ring `shadowFloat` draws around a floating layer, for shapes that must continue
+    /// it (a popover's pointer).
+    pub fn float_ring(&self) -> Hsla {
+        if self.is_dark {
+            gpui::white().opacity(0.07)
+        } else {
+            gpui::black().opacity(0.06)
+        }
     }
 
     /// Fill of the window frame (header row, rail, page sidebars): `chrome`, or its tint when
@@ -759,6 +773,18 @@ pub fn destructive_button(id: impl Into<ElementId>) -> Button {
     sm_button(Button::new(id).danger())
 }
 
+/// Square destructive icon button (`sm`, 24px). [`sm_button`]'s side padding would squeeze an
+/// icon-only face to nothing, so this one has none. Add `.icon(..)` and `.tooltip(..)`.
+pub fn destructive_icon_button(id: impl Into<ElementId>) -> Button {
+    Button::new(id)
+        .danger()
+        .xsmall()
+        .w(px(24.0))
+        .h(px(24.0))
+        .px_0()
+        .rounded(RADIUS_CONTROL_SM)
+}
+
 /// Square ghost icon button, 24px with 5px corners and a 14px icon. Add `.icon(..)` and,
 /// since it has no label, `.tooltip(..)`.
 pub fn icon_button(id: impl Into<ElementId>) -> Button {
@@ -867,6 +893,7 @@ pub fn segmented<T: Copy + PartialEq + 'static>(
         selected,
         rush: *rush,
         disabled: false,
+        fill: false,
         on_select: std::rc::Rc::new(on_select),
     }
 }
@@ -897,6 +924,7 @@ pub struct SegmentedControl<T: Copy + PartialEq + 'static> {
     selected: T,
     rush: RushTheme,
     disabled: bool,
+    fill: bool,
     on_select: SegmentHandler<T>,
 }
 
@@ -904,6 +932,12 @@ impl<T: Copy + PartialEq + 'static> SegmentedControl<T> {
     /// Dimmed, not focusable, and clicks and keys do nothing.
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    /// Spans the full width, splitting it evenly between the segments.
+    pub fn fill(mut self, fill: bool) -> Self {
+        self.fill = fill;
         self
     }
 }
@@ -914,6 +948,7 @@ impl<T: Copy + PartialEq + 'static> gpui::RenderOnce for SegmentedControl<T> {
 
         let rush = self.rush;
         let disabled = self.disabled;
+        let fill = self.fill;
         let focus = window
             .use_keyed_state(ElementId::from(self.id_prefix), cx, |_, cx| cx.focus_handle())
             .read(cx)
@@ -929,6 +964,7 @@ impl<T: Copy + PartialEq + 'static> gpui::RenderOnce for SegmentedControl<T> {
             .gap(px(2.0))
             .rounded(RADIUS_TRACK)
             .bg(rush.fill)
+            .when(fill, |this| this.w_full())
             .when(disabled, |this| this.opacity(0.5))
             .when(!disabled, |this| {
                 let on_select = self.on_select.clone();
@@ -955,6 +991,7 @@ impl<T: Copy + PartialEq + 'static> gpui::RenderOnce for SegmentedControl<T> {
                     .justify_center()
                     .h(px(24.0))
                     .px_2p5()
+                    .when(fill, |this| this.flex_1())
                     .rounded(RADIUS_CONTROL_SM)
                     .border_1()
                     .border_color(gpui::transparent_black())

@@ -8,7 +8,7 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Icon, IconName, Sizable as _, h_flex,
+    Icon, IconName, h_flex,
     input::{Input, InputEvent, InputState},
     scroll::ScrollableElement as _,
     tooltip::Tooltip,
@@ -18,16 +18,18 @@ use gpui_component::{
 use crate::brand_logos::render_provider_logo;
 use crate::models::{
     AgentSetupPatch, DEFAULT_EFFORT, ProviderProfileSummary, effort_label, effort_options,
+    saved_effort,
 };
 use crate::state::{AppState, SettingsSectionKind};
 use crate::theme::{
-    ActiveRushTheme as _, RADIUS_MD, RADIUS_SM, RushTheme, TYPE_MICRO, TYPE_SECONDARY,
-    segmented_control,
+    ActiveRushTheme as _, RADIUS_LG, RADIUS_MD, RushTheme, TYPE_MICRO, TYPE_SECONDARY,
+    segmented,
 };
 
-/// Wide enough for the full effort row (Default, Off, Low … Max) on one line.
-const PICKER_WIDTH: f32 = 440.0;
-const LIST_HEIGHT: f32 = 320.0;
+/// Compact width: the 48px rail plus the list column.
+const PICKER_WIDTH: f32 = 340.0;
+/// About six model rows before the list scrolls.
+const LIST_HEIGHT: f32 = 216.0;
 
 pub struct ModelPicker {
     app_state: Entity<AppState>,
@@ -88,8 +90,7 @@ impl ModelPicker {
             .agents
             .iter()
             .find(|a| a.id == agent_id)
-            .and_then(|a| a.effort.clone())
-            .filter(|e| !e.is_empty());
+            .and_then(|a| saved_effort(a.effort.as_deref()).map(str::to_owned));
         let (profile_id, model) = &choice;
         let mut patch = AgentSetupPatch::model(&agent_id, profile_id, model);
         if let Some(effort) = &saved_effort {
@@ -153,14 +154,18 @@ impl Render for ModelPicker {
         let query = self.search.read(cx).value().trim().to_owned();
         let query_lower = query.to_lowercase();
 
-        // Left rail: one logo tab per provider profile.
-        let mut rail = v_flex().flex_shrink_0().items_center().gap_1();
+        // Left rail (mock `.mp-rail`): one logo tab per provider profile on the `item` shell.
+        let mut rail = v_flex()
+            .flex_shrink_0()
+            .w(px(48.0))
+            .py_2()
+            .items_center()
+            .gap_1();
         for (index, p) in profiles.iter().enumerate() {
             let active = profile.as_ref().is_some_and(|cur| cur.id == p.id);
-            let current = chosen_profile.as_deref() == Some(p.id.as_str());
             let id = p.id.clone();
             rail = rail.child(
-                rail_tab(("model-picker-provider", index), current, active, rush)
+                rail_tab(("model-picker-provider", index), active, rush)
                     .tooltip({
                         let name = p.name.clone();
                         move |window, cx| Tooltip::new(name.clone()).build(window, cx)
@@ -179,7 +184,7 @@ impl Render for ModelPicker {
             );
         }
 
-        // Right: provider name, search, then the filtered model list.
+        // Right: search, the browsed provider's name, then the filtered model list.
         let body = profile.map(|profile| {
             let mut list = v_flex().w_full().gap_0p5();
             let mut shown = 0usize;
@@ -214,20 +219,39 @@ impl Render for ModelPicker {
                 _ => None,
             };
             v_flex()
-                .flex_1()
-                .min_w_0()
-                .gap_1()
+                .w_full()
+                // Search field (mock `.mp-q`): a `canvas` well with a `hair` edge and no
+                // hover or focus outline.
+                .child(
+                    h_flex()
+                        .w_full()
+                        .h(px(32.0))
+                        .pl(px(10.0))
+                        .gap_1p5()
+                        .items_center()
+                        .rounded(px(10.0))
+                        .bg(rush.canvas)
+                        .border_1()
+                        .border_color(rush.hair)
+                        .child(Icon::new(IconName::Search).size(px(14.0)).text_color(rush.icon))
+                        .child(
+                            div().flex_1().min_w_0().child(
+                                Input::new(&self.search).appearance(false).cleanable(true),
+                            ),
+                        ),
+                )
                 .child(
                     div()
+                        .flex_shrink_0()
                         .truncate()
+                        .px_2()
+                        .pt(px(10.0))
                         .pb_1()
                         .text_size(TYPE_MICRO)
                         .line_height(px(16.0))
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(rush.text_muted)
+                        .text_color(rush.text_subtle)
                         .child(profile.name.clone()),
                 )
-                .child(Input::new(&self.search).small().cleanable(true))
                 .child(
                     div()
                         .id("model-picker-list")
@@ -246,59 +270,58 @@ impl Render for ModelPicker {
                 )
         });
 
-        v_flex()
+        // Two layers (mock `.mp`): the rail sits on the `item` shell, and search, list, effort
+        // and "Manage providers" sit on a `raised` panel inset into it.
+        let has_effort = effort_row.is_some();
+        h_flex()
             .w(px(PICKER_WIDTH))
-            .gap_3()
+            .items_stretch()
+            .rounded(RADIUS_LG)
+            .bg(rush.item)
+            .shadow(rush.shadow_float())
+            .overflow_hidden()
+            .child(rail)
             .child(
                 v_flex()
-                    .gap_0p5()
+                    .flex_1()
+                    .min_w_0()
+                    .p_2()
+                    .rounded(px(12.0))
+                    .bg(rush.raised)
+                    .children(body)
+                    .children(effort_row)
                     .child(
-                        div()
-                            .text_size(TYPE_SECONDARY)
-                            .line_height(px(18.0))
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .text_color(rush.text)
-                            .child("Choose model"),
-                    )
-                    .child(
-                        div()
+                        h_flex()
+                            .id("model-picker-manage")
                             .w_full()
-                            .whitespace_normal()
-                            .text_size(TYPE_MICRO)
-                            .line_height(px(16.0))
+                            .h(px(32.0))
+                            .px_2()
+                            .gap_2()
+                            .items_center()
+                            .when(!has_effort, |this| {
+                                this.mt_1().border_t_1().border_color(rush.hair)
+                            })
+                            .cursor_pointer()
+                            .text_size(TYPE_SECONDARY)
                             .text_color(rush.text_muted)
-                            .child("Applies to the next turn."),
+                            .hover(|s| s.text_color(rush.text))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.app_state.update(cx, |s, cx| {
+                                    s.navigate_settings(SettingsSectionKind::Providers, cx)
+                                });
+                                this.set_open(false, window, cx);
+                            }))
+                            .child(Icon::new(IconName::Settings).size(px(14.0)).text_color(rush.icon))
+                            .child("Manage providers"),
                     ),
-            )
-            .child(h_flex().items_start().gap_3().child(rail).children(body))
-            .children(effort_row)
-            .child(div().w_full().h(px(1.0)).bg(rush.hair))
-            .child(
-                div()
-                    .id("model-picker-manage")
-                    .cursor_pointer()
-                    .text_size(TYPE_MICRO)
-                    .line_height(px(16.0))
-                    .text_color(rush.text_muted)
-                    .underline()
-                    .hover(|s| s.text_color(rush.text))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.app_state.update(cx, |s, cx| {
-                            s.navigate_settings(SettingsSectionKind::Providers, cx)
-                        });
-                        this.set_open(false, window, cx);
-                    }))
-                    .child("Manage providers"),
             )
     }
 }
 
 /// 32px rail tab holding a 20px provider logo (mock `.mp-pv`); `active` is the browsed
-/// provider (`selection`), `current` adds the check
-/// mark of the saved choice.
+/// provider (`selection`). The saved choice is marked by its model row's check, not here.
 fn rail_tab(
     id: impl Into<gpui::ElementId>,
-    current: bool,
     active: bool,
     rush: RushTheme,
 ) -> gpui::Stateful<gpui::Div> {
@@ -314,15 +337,6 @@ fn rail_tab(
         .when(active, |this| this.bg(rush.selection))
         .when(!active, |this| this.hover(|s| s.bg(rush.fill)))
         .active(|s| s.bg(rush.selection))
-        .when(current, |this| {
-            this.child(
-                div()
-                    .absolute()
-                    .top(px(-2.0))
-                    .right(px(-2.0))
-                    .child(Icon::new(IconName::Check).size(px(12.0)).text_color(rush.text)),
-            )
-        })
 }
 
 /// One model in the list: readable name, check when it is the saved choice.
@@ -335,19 +349,20 @@ fn model_row(
     h_flex()
         .id(id)
         .w_full()
-        .h(px(32.0))
+        .h(px(36.0))
         .px_2()
         .gap_2()
         .items_center()
-        .rounded(RADIUS_SM)
+        .rounded(px(6.0))
         .cursor_pointer()
         .text_size(TYPE_SECONDARY)
+        .font_weight(gpui::FontWeight::MEDIUM)
         .text_color(rush.text)
         .hover(|s| s.bg(rush.fill))
         .active(|s| s.bg(rush.selection))
         .child(div().flex_1().min_w_0().truncate().child(label))
         .when(checked, |this| {
-            this.child(Icon::new(IconName::Check).size(px(14.0)).text_color(rush.text))
+            this.child(Icon::new(IconName::Check).size(px(16.0)).text_color(rush.text))
         })
 }
 
@@ -372,7 +387,7 @@ fn effort_row(
     if unsupported {
         return None;
     }
-    let current = saved.as_deref().unwrap_or(DEFAULT_EFFORT);
+    let current = saved_effort(saved.as_deref()).unwrap_or(DEFAULT_EFFORT);
     let selected = efforts.iter().position(|e| e == current).unwrap_or(0);
     let options: Vec<(usize, &'static str)> = efforts
         .iter()
@@ -388,6 +403,12 @@ fn effort_row(
         v_flex()
             .w_full()
             .gap_1p5()
+            .mt_1p5()
+            .pt(px(10.0))
+            .px_2()
+            .pb_2()
+            .border_t_1()
+            .border_color(rush.hair)
             .child(
                 h_flex()
                     .w_full()
@@ -412,16 +433,13 @@ fn effort_row(
                             .child(format!("for {model_label}")),
                     ),
             )
-            .child(segmented_control(
-                "model-picker-effort",
-                &options,
-                selected,
-                &rush,
-                move |index, _, cx| {
+            .child(
+                segmented("model-picker-effort", &options, selected, &rush, move |index, _, cx| {
                     let patch = AgentSetupPatch::effort(&agent_id, &efforts[index]);
                     app_state.update(cx, |s, cx| s.update_bot_setup(patch, cx));
-                },
-            ))
+                })
+                .fill(true),
+            )
             .into_any_element(),
     )
 }

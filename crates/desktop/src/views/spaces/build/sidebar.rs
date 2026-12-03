@@ -62,7 +62,7 @@ impl BuildSpaceView {
         let header = window_drag(div().id("build-side-header"))
             .h(WINDOW_HEADER_HEIGHT)
             .flex_shrink_0()
-            .pl(px(16.0))
+            .pl(crate::shell::LIGHTS_INSET)
             .pr(px(8.0))
             .flex()
             .items_center()
@@ -224,8 +224,6 @@ impl BuildSpaceView {
             .w(px(SIDEBAR_WIDTH))
             .h_full()
             .flex_shrink_0()
-            .border_r_1()
-            .border_color(rush.hair)
             .child(header)
             .when(self.search_open, |this| {
                 this.child(

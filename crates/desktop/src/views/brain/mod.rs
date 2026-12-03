@@ -25,7 +25,7 @@ use crate::state::{AppState, NavSection};
 use crate::theme::{ActiveRushTheme as _, RADIUS_SM, RushTheme, TYPE_MICRO, TYPE_SECONDARY};
 
 /// Left column width (mock `.br-top`).
-const SIDE_WIDTH: f32 = 224.0;
+const SIDE_WIDTH: f32 = crate::theme::PAGE_SIDEBAR_WIDTH;
 /// Inspector width (mock `.br-ins`).
 pub(super) const INSPECTOR_WIDTH: f32 = 324.0;
 /// Below this window width the inspector floats over the list instead of taking a column.
@@ -219,9 +219,13 @@ impl BrainView {
             .w(px(SIDE_WIDTH))
             .h_full()
             .flex_shrink_0()
-            .border_r_1()
-            .border_color(rush.hair)
-            .pt_2()
+            // Top band under the traffic lights: drags the window, the search sits below it.
+            .child(
+                crate::shell::window_drag(div().id("brain-side-header"))
+                    .w_full()
+                    .h(crate::shell::WINDOW_HEADER_HEIGHT)
+                    .flex_shrink_0(),
+            )
             .when(self.tab != BrainTab::Knowledge, |this| {
                 this.child(
                     div().px(px(10.0)).pb_3().child(
@@ -359,6 +363,7 @@ impl Render for BrainView {
                     .min_w_0()
                     .h_full()
                     .bg(rush.canvas)
+                    .rounded_tl(crate::theme::RADIUS_WORK).rounded_bl(crate::theme::RADIUS_WORK)
                     .child(content),
             )
     }

@@ -90,7 +90,7 @@ impl ResearchSpaceView {
         let header = window_drag(div().id("research-nav-header"))
             .h(WINDOW_HEADER_HEIGHT)
             .flex_shrink_0()
-            .pl(px(16.0))
+            .pl(crate::shell::LIGHTS_INSET)
             .pr(px(8.0))
             .flex()
             .items_center()
@@ -237,8 +237,6 @@ impl ResearchSpaceView {
             .w(px(NAV_WIDTH))
             .h_full()
             .flex_shrink_0()
-            .border_r_1()
-            .border_color(rush.hair)
             .child(header)
             .child(
                 v_flex()

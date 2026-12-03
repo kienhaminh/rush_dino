@@ -21,7 +21,7 @@ impl AvailableModel {
 }
 
 /// Partial bot update sent as `POST /api/agents` with `create: false`; empty strings clear
-/// a field (`effort: ""` returns the bot to Default). There is no Auto model.
+/// a field (`effort: ""` returns the bot to the Medium default). There is no Auto model.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentSetupPatch {
@@ -46,10 +46,25 @@ impl AgentSetupPatch {
         }
     }
 
-    /// Also returns effort to Default (the new model does not offer the saved one).
+    /// Also returns effort to the Medium default (the new model does not offer the saved one).
     pub fn clearing_effort(mut self) -> Self {
         self.effort = Some(String::new());
         self
+    }
+
+    /// Shows the patch on the local bot at once, so the Setup controls do not wait on the
+    /// save; the agents refresh after it brings back the server's view.
+    pub fn apply_to(&self, agent: &mut crate::models::AgentSummary) {
+        let set = |value: &String| Some(value.clone()).filter(|v| !v.is_empty());
+        if let Some(profile_id) = &self.profile_id {
+            agent.profile_id = set(profile_id);
+        }
+        if let Some(model) = &self.model {
+            agent.model = set(model);
+        }
+        if let Some(effort) = &self.effort {
+            agent.effort = set(effort);
+        }
     }
 
     pub fn effort(agent_id: &str, effort: &str) -> Self {
@@ -58,7 +73,7 @@ impl AgentSetupPatch {
             create: false,
             profile_id: None,
             model: None,
-            effort: Some(if effort == DEFAULT_EFFORT { String::new() } else { effort.to_owned() }),
+            effort: Some(effort.to_owned()),
         }
     }
 }
@@ -128,8 +143,15 @@ pub fn model_display_name(id: &str, name: Option<&str>) -> String {
     }
 }
 
-pub const DEFAULT_EFFORT: &str = "default";
-const FALLBACK_EFFORTS: [&str; 6] = ["off", "low", "medium", "high", "xhigh", "max"];
+/// What a bot with no saved effort runs at (the harness default), so the picker shows it.
+pub const DEFAULT_EFFORT: &str = "medium";
+/// A bot's saved effort, or `None` when it is unset or not a level (a legacy `default`).
+pub fn saved_effort(raw: Option<&str>) -> Option<&str> {
+    raw.filter(|e| effort_label(e) != "Default")
+}
+
+/// The only efforts the picker offers, in order.
+const PICKER_EFFORTS: [&str; 3] = ["low", "medium", "high"];
 
 pub fn effort_label(effort: &str) -> &'static str {
     match effort {
@@ -145,9 +167,9 @@ pub fn effort_label(effort: &str) -> &'static str {
     }
 }
 
-/// Effort choices for the bot's model: `Default`, then `Off` plus the catalog's efforts (or
-/// a fallback list when the catalog is silent). A model without efforts offers only
-/// `Default` (`unsupported`). A saved effort outside the list stays selectable.
+/// Effort choices for the bot's model: Low, Medium and High, limited to those its catalog
+/// lists (all three when the catalog is silent). A model offering none of them has no choice
+/// (`unsupported`). A saved effort outside the list stays shown so the current state is visible.
 pub fn effort_options(
     models: Option<&[AvailableModel]>,
     model_id: Option<&str>,
@@ -157,20 +179,15 @@ pub fn effort_options(
         .zip(model_id)
         .and_then(|(models, id)| models.iter().find(|m| m.id == id))
         .and_then(|m| m.reasoning_efforts.as_ref());
-    let unsupported = catalog.is_some_and(|e| e.is_empty());
-    let mut options = vec![DEFAULT_EFFORT.to_owned()];
-    if !unsupported {
-        match catalog {
-            Some(efforts) => {
-                options.push("off".to_owned());
-                options.extend(efforts.iter().cloned());
-            }
-            None => options.extend(FALLBACK_EFFORTS.iter().map(|e| (*e).to_owned())),
-        }
-    }
-    if let Some(current) = current.filter(|c| !c.is_empty())
+    let mut options: Vec<String> = PICKER_EFFORTS
+        .iter()
+        .filter(|e| catalog.is_none_or(|listed| listed.iter().any(|l| l == *e)))
+        .map(|e| (*e).to_owned())
+        .collect();
+    let unsupported = options.is_empty();
+    if !unsupported
+        && let Some(current) = saved_effort(current)
         && !options.iter().any(|o| o == current)
-        && effort_label(current) != "Default"
     {
         options.push(current.to_owned());
     }
@@ -190,6 +207,21 @@ mod tests {
     }
 
     #[test]
+    fn effort_patch_keeps_the_local_model() {
+        let mut agent: crate::models::AgentSummary = serde_json::from_value(serde_json::json!({
+            "id": "main", "name": "Dino", "profileId": "codex", "model": "gpt", "effort": "low"
+        }))
+        .unwrap();
+        AgentSetupPatch::effort("main", "high").apply_to(&mut agent);
+        assert_eq!(
+            (agent.profile_id.as_deref(), agent.model.as_deref(), agent.effort.as_deref()),
+            (Some("codex"), Some("gpt"), Some("high"))
+        );
+        AgentSetupPatch::model("main", "codex", "gpt").clearing_effort().apply_to(&mut agent);
+        assert_eq!(agent.effort, None);
+    }
+
+    #[test]
     fn model_display_name_matches_the_web_rules() {
         assert_eq!(model_display_name("claude-sonnet-4-5-20250929", None), "Claude Sonnet 4.5");
         assert_eq!(model_display_name("openai/gpt-5-mini", None), "GPT 5 Mini");
@@ -199,16 +231,32 @@ mod tests {
     }
 
     #[test]
-    fn effort_options_follow_the_model_catalog() {
-        let models = [model("gpt", Some(&["low", "high"])), model("plain", Some(&[])), model("quiet", None)];
+    fn effort_options_are_low_medium_high_within_the_model_catalog() {
+        let models = [
+            model("gpt", Some(&["minimal", "low", "high", "xhigh"])),
+            model("plain", Some(&[])),
+            model("adaptive", Some(&["adaptive"])),
+            model("quiet", None),
+        ];
         assert_eq!(
             effort_options(Some(&models), Some("gpt"), None),
-            (vec!["default".into(), "off".into(), "low".into(), "high".into()], false)
+            (vec!["low".into(), "high".into()], false)
         );
-        assert_eq!(effort_options(Some(&models), Some("plain"), None), (vec!["default".into()], true));
-        let (fallback, unsupported) = effort_options(Some(&models), Some("quiet"), None);
-        assert_eq!(fallback.len(), 1 + FALLBACK_EFFORTS.len());
-        assert!(!unsupported);
+        assert_eq!(effort_options(Some(&models), Some("plain"), None), (vec![], true));
+        assert_eq!(effort_options(Some(&models), Some("adaptive"), None), (vec![], true));
+        assert_eq!(
+            effort_options(Some(&models), Some("quiet"), None),
+            (vec!["low".into(), "medium".into(), "high".into()], false)
+        );
+    }
+
+    #[test]
+    fn unsaved_effort_shows_as_medium() {
+        assert_eq!(DEFAULT_EFFORT, "medium");
+        assert_eq!(effort_label(DEFAULT_EFFORT), "Medium");
+        assert_eq!(saved_effort(Some("default")), None);
+        assert_eq!(saved_effort(Some("")), None);
+        assert_eq!(saved_effort(Some("high")), Some("high"));
     }
 
     #[test]
@@ -223,6 +271,8 @@ mod tests {
         let pinned = serde_json::to_value(AgentSetupPatch::model("main", "claude", "claude-opus-5-5")).unwrap();
         assert_eq!(pinned, serde_json::json!({"name": "main", "create": false, "profileId": "claude", "model": "claude-opus-5-5"}));
         let effort = serde_json::to_value(AgentSetupPatch::effort("builder", DEFAULT_EFFORT)).unwrap();
-        assert_eq!(effort, serde_json::json!({"name": "builder", "create": false, "effort": ""}));
+        assert_eq!(effort, serde_json::json!({"name": "builder", "create": false, "effort": "medium"}));
+        let cleared = serde_json::to_value(AgentSetupPatch::model("main", "c", "m").clearing_effort()).unwrap();
+        assert_eq!(cleared["effort"], "");
     }
 }

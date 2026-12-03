@@ -279,7 +279,7 @@ pub(crate) fn render_blocks<V: PageEditorHost>(
                         .invisible()
                         .group_hover("office-block", |s| s.visible())
                         .child(
-                            gutter_button(format!("office-add-{}", block.id), IconName::Plus, rush)
+                            gutter_button(format!("office-add-{}", block.id), Icon::new(IconName::Plus), rush)
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     let blocks = shown_blocks(this, cx);
                                     let (next, focus) = insert_after(&blocks, Some(&add));
@@ -289,7 +289,7 @@ pub(crate) fn render_blocks<V: PageEditorHost>(
                         .child(
                             gutter_button(
                                 format!("office-remove-{}", block.id),
-                                IconName::Delete,
+                                Icon::new(KitIcon::Trash),
                                 rush,
                             )
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -812,7 +812,7 @@ fn new_button(id: String, disabled: bool, rush: RushTheme) -> gpui::Stateful<gpu
         .child("New")
 }
 
-fn gutter_button(id: String, icon: IconName, rush: RushTheme) -> gpui::Stateful<gpui::Div> {
+fn gutter_button(id: String, icon: Icon, rush: RushTheme) -> gpui::Stateful<gpui::Div> {
     div()
         .id(ElementId::Name(id.into()))
         .w(px(20.0))
@@ -824,5 +824,5 @@ fn gutter_button(id: String, icon: IconName, rush: RushTheme) -> gpui::Stateful<
         .cursor_pointer()
         .text_color(rush.text_subtle)
         .hover(|s| s.bg(rush.fill))
-        .child(Icon::new(icon).size(px(14.0)))
+        .child(icon.size(px(14.0)))
 }

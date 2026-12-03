@@ -9,13 +9,13 @@ use gpui::{
 
 pub use root::RootShell;
 
-/// Height of the full-width window header row, which holds the macOS traffic lights, and of
-/// the page header rows under it (page titles, sidebar actions, transcript pill, inspector
-/// close), which share one centre line.
+/// Height of the page header rows at the window's top edge (page titles, sidebar actions,
+/// transcript pill, inspector close), which drag the window and share the macOS traffic
+/// lights' centre line. There is no separate window header row.
 pub const WINDOW_HEADER_HEIGHT: gpui::Pixels = gpui::px(46.0);
 
 /// Where the macOS traffic lights sit: the close light's top-left corner in the window,
-/// centred in the window header row; the close light's centre lies on the rail icons'
+/// centred in the top header band; the close light's centre lies on the rail icons'
 /// centre line (48px rail: x = 24 - 7).
 pub const TRAFFIC_LIGHTS_ORIGIN: gpui::Point<gpui::Pixels> = gpui::Point {
     x: px(17.0),
@@ -25,6 +25,10 @@ pub const TRAFFIC_LIGHTS_ORIGIN: gpui::Point<gpui::Pixels> = gpui::Point {
 /// How far the three traffic lights reach into the window, measured on macOS 26 (the
 /// zoom light ends at about 77pt).
 pub const TRAFFIC_LIGHTS_REACH: gpui::Pixels = px(78.0);
+
+/// Left inset, from a page's left edge beside the rail, that a header row at the window top
+/// keeps so its first item clears the traffic lights (mock `.side .lh{padding-left:44px}`).
+pub const LIGHTS_INSET: gpui::Pixels = px(44.0);
 
 /// Set by snapshot captures: the shell paints where the traffic lights sit, since snapshot
 /// windows have none, so a page header running under them shows in review.
@@ -290,8 +294,13 @@ mod tests {
         );
     }
 
-    // Failure case: the traffic lights reach out of the window header row onto the pages
-    // under it.
+    // Failure case: a page header row's first item runs under the traffic lights.
+    #[test]
+    fn the_lights_inset_clears_the_traffic_lights() {
+        assert!(rail::RAIL_WIDTH + LIGHTS_INSET >= TRAFFIC_LIGHTS_REACH + px(12.0));
+    }
+
+    // Failure case: the traffic lights fall off the page header rows' centre line.
     #[test]
     fn the_traffic_lights_sit_inside_the_window_header_row() {
         let light = px(14.0);

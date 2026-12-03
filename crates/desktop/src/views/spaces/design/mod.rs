@@ -263,6 +263,7 @@ fn message(title: &str, body: Option<String>, rush: RushTheme) -> gpui::Div {
         .gap_2()
         .p_6()
         .bg(rush.canvas)
+        .rounded_tl(crate::theme::RADIUS_WORK).rounded_bl(crate::theme::RADIUS_WORK)
         .child(div().text_size(TYPE_HEADLINE).font_weight(gpui::FontWeight::MEDIUM).text_color(rush.text).child(title.to_owned()))
         .children(body.map(|b| div().max_w(px(420.0)).text_center().text_size(TYPE_SECONDARY).text_color(rush.text_subtle).child(b)))
 }

@@ -28,8 +28,11 @@ fn conversation_source_label(source: &str) -> String {
     display_space_name(&source.replace(['_', '-'], " "))
 }
 
-/// Left `268px` Bots & Conversations sidebar:
+/// Left page-sidebar-width Bots & Conversations sidebar:
 /// top-right Search + New Bot buttons, hero blue Dino avatar, and flat scrollable peer bots list.
+/// Home sidebar width.
+const SIDEBAR_WIDTH: f32 = crate::theme::PAGE_SIDEBAR_WIDTH;
+
 pub fn render_sidebar(
     view: &ChatView,
     _window: &mut Window,
@@ -82,12 +85,11 @@ pub fn render_sidebar(
         Vec::new()
     };
 
+    // Mock `.side`: a page sidebar on the chrome ground, flush with the rail and no divider.
     v_flex()
-        .w(px(288.0))
+        .w(px(SIDEBAR_WIDTH))
         .h_full()
         .flex_shrink_0()
-        .border_r_1()
-        .border_color(rush.hair)
         .child(
             // Window header row (traffic lights on the left): Search & New Bot on the right.
             window_drag(h_flex().id("home-sidebar-header"))
@@ -135,51 +137,53 @@ pub fn render_sidebar(
                 ),
             )
         })
+        .child({
+            let main_selected = active_bot_id == "main";
+            // Hero Dino block (mock `.main`): fixed above the scrolling bot list.
+            v_flex()
+                .id("home-hero-dino")
+                .flex_shrink_0()
+                .mx_2()
+                .mb_3()
+                .items_center()
+                .justify_center()
+                .gap_1()
+                .px_2()
+                .py_1()
+                .rounded(RADIUS_LG)
+                .cursor_pointer()
+                .when(main_selected, |this| this.bg(rush.selection))
+                .when(!main_selected, |this| this.hover(|s| s.bg(rush.fill)))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.select_bot("main".to_owned(), cx);
+                }))
+                .child(render_bot_avatar(main_agent.as_ref(), "main", 56.0, cx))
+                .child(
+                    div()
+                        .text_size(TYPE_BODY)
+                        .line_height(px(20.0))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(rush.text)
+                        .child(main_name),
+                )
+                .child(
+                    div()
+                        .text_size(TYPE_MICRO)
+                        .line_height(px(16.0))
+                        .text_color(rush.text_subtle)
+                        .child("Main"),
+                )
+        })
         .child(
             div().flex_1().min_h_0().w_full().child(
                 v_flex()
                     .id("home-bots-scroll")
                     .w_full()
                     .px_2()
+                    .pt_1()
                     .pb_3()
                     .gap_0p5()
                     .overflow_y_scrollbar()
-                    .child({
-                        let main_selected = active_bot_id == "main";
-                        // Hero Dino block
-                        v_flex()
-                            .id("home-hero-dino")
-                            .w_full()
-                            .items_center()
-                            .justify_center()
-                            .gap_1()
-                            .px_2()
-                            .py_1()
-                            .mb(px(14.0))
-                            .rounded(RADIUS_LG)
-                            .cursor_pointer()
-                            .when(main_selected, |this| this.bg(rush.selection))
-                            .when(!main_selected, |this| this.hover(|s| s.bg(rush.fill)))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.select_bot("main".to_owned(), cx);
-                            }))
-                            .child(render_bot_avatar(main_agent.as_ref(), "main", 56.0, cx))
-                            .child(
-                                div()
-                                    .text_size(TYPE_BODY)
-                                    .line_height(px(20.0))
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(rush.text)
-                                    .child(main_name),
-                            )
-                            .child(
-                                div()
-                                    .text_size(TYPE_MICRO)
-                                    .line_height(px(16.0))
-                                    .text_color(rush.text_subtle)
-                                    .child("Main"),
-                            )
-                    })
                     .when(peers.is_empty(), |this| {
                         this.child(
                             div()

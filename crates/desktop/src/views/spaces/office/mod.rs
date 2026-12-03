@@ -30,7 +30,7 @@ use crate::views::spaces::gate::{GateCopy, GateHost, GateState, render_gate};
 use crate::views::spaces::mission_feed::{FeedHost, FeedState};
 use editor::{PageEditorHost, PageEditorState, schedule_editor_save, wire_editor_subscriptions};
 
-pub(crate) const TREE_WIDTH: f32 = 244.0;
+pub(crate) const TREE_WIDTH: f32 = crate::theme::PAGE_SIDEBAR_WIDTH;
 pub(crate) const BOT_WIDTH: f32 = 300.0;
 /// Narrower than this, Dino's panel is left out (docs: no layout below about 1000 px yet).
 pub(crate) const BOT_MIN_WINDOW: f32 = 1000.0;
@@ -268,7 +268,7 @@ impl Render for OfficeSpaceView {
             .capture_key_down(cx.listener(Self::on_key))
             .size_full()
             .child(tree)
-            .child(div().flex_1().min_w_0().h_full().bg(rush.canvas).child(center))
+            .child(div().flex_1().min_w_0().h_full().bg(rush.canvas).rounded_tl(crate::theme::RADIUS_WORK).rounded_bl(crate::theme::RADIUS_WORK).child(center))
             .children(bot.map(|b| div().w(px(BOT_WIDTH)).flex_shrink_0().h_full().child(b)))
             .into_any_element()
     }

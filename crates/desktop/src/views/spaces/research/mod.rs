@@ -26,7 +26,7 @@ use crate::theme::ActiveRushTheme;
 use crate::views::spaces::gate::{GateCopy, GateHost, GateState, render_gate};
 use crate::views::spaces::mission_feed::{FeedHost, FeedState};
 
-pub(crate) const NAV_WIDTH: f32 = 268.0;
+pub(crate) const NAV_WIDTH: f32 = crate::theme::PAGE_SIDEBAR_WIDTH;
 pub(crate) const INSPECTOR_WIDTH: f32 = 340.0;
 /// Narrower than this, the inspector floats over the feed instead of taking a column.
 pub(crate) const INSPECTOR_DOCK_MIN: f32 = 1100.0;
@@ -214,7 +214,7 @@ impl Render for ResearchSpaceView {
         let center = self.render_center(rush, floating, window, cx);
         let inspector = self.inspector_shown(window).then(|| self.render_inspector(rush, floating, cx));
 
-        let mut center_box = div().relative().flex_1().min_w_0().h_full().bg(rush.canvas).child(center);
+        let mut center_box = div().relative().flex_1().min_w_0().h_full().bg(rush.canvas).rounded_tl(crate::theme::RADIUS_WORK).rounded_bl(crate::theme::RADIUS_WORK).child(center);
         let mut docked = None;
         if floating {
             center_box = center_box.children(inspector);

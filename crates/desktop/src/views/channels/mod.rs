@@ -1094,11 +1094,12 @@ impl Render for ChannelsView {
             .id("channels")
             .size_full()
             .bg(rush.canvas)
+            .rounded_tl(crate::theme::RADIUS_WORK).rounded_bl(crate::theme::RADIUS_WORK)
             .child(
                 window_drag(h_flex().id("channels-header"))
             .h(WINDOW_HEADER_HEIGHT)
             .flex_shrink_0()
-            .pl(px(PAGE_PAD_X))
+            .pl(crate::shell::LIGHTS_INSET)
                     .pr(px(PAGE_PAD_X))
                     .items_center()
                     .child(

@@ -245,7 +245,7 @@ impl OfficeSpaceView {
                                 .child(Icon::new(IconName::Ellipsis).size(px(15.0)))
                                 .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
                                     let (view, id) = (view.clone(), trash_id.clone());
-                                    menu.item(PopupMenuItem::new("Move to Trash").icon(IconName::Delete).on_click(move |_, _, cx| {
+                                    menu.item(PopupMenuItem::new("Move to Trash").icon(Icon::new(KitIcon::Trash)).on_click(move |_, _, cx| {
                                         let id = id.clone();
                                         let _ = view.update(cx, |v, cx| v.app_state.update(cx, |s, cx| s.office_set_trashed(id, true, cx)));
                                     }))
