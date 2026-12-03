@@ -1,14 +1,14 @@
 use rushdino_common::{AppError, Result};
 use uuid::Uuid;
 
-use crate::agent_manager::{validate_avatar, AgentManager, AgentTemplate, OversightLevel};
+use crate::agent_manager::{validate_avatar, AgentManager, AgentTemplate};
 
 use super::{
     validation::{
-        assign_temperament, default_temperament, normalize_agent_name, validate_effort,
-        validate_model_tier, validate_oversight,
+        assign_temperament, default_temperament, normalize_agent_name, resolve_configured_tools,
+        validate_effort, validate_model_tier,
     },
-    PersistTeammateInput, DEFAULT_DATA_TOOLS, DEFAULT_TEAM_TOOLS,
+    PersistTeammateInput,
 };
 
 /// Create a brand-new teammate on disk, refusing duplicates with `409 Conflict`.
@@ -35,7 +35,6 @@ fn build_teammate_template(
         ("model", &input.model),
         ("model_tier", &input.model_tier),
         ("effort", &input.effort),
-        ("oversight", &input.oversight),
         ("space_id", &input.space_id),
     ] {
         if value
@@ -121,24 +120,10 @@ fn build_teammate_template(
         input.system_prompt.trim().to_owned()
     };
 
-    let tools = if is_main {
-        input
-            .tools
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-            .or_else(|| existing.as_ref().and_then(|t| t.tools.clone()))
-    } else {
-        match input.tools {
-            Some(ref raw) if !raw.trim().is_empty() => Some(raw.trim().to_owned()),
-            _ if input.data_capable => Some(DEFAULT_DATA_TOOLS.to_owned()),
-            _ => existing
-                .as_ref()
-                .and_then(|teammate| teammate.tools.clone())
-                .or_else(|| Some(DEFAULT_TEAM_TOOLS.to_owned())),
-        }
-    };
+    let tools = resolve_configured_tools(
+        input.tools.as_deref(),
+        existing.as_ref().and_then(|teammate| teammate.tools.as_deref()),
+    );
 
     let model_tier = match input.model_tier.as_deref() {
         Some(raw) => Some(validate_model_tier(raw)?),
@@ -212,13 +197,6 @@ fn build_teammate_template(
         }
     };
 
-    let oversight = match input.oversight.as_deref() {
-        Some(raw) if !raw.trim().is_empty() => Some(validate_oversight(raw)?),
-        _ => existing
-            .as_ref()
-            .and_then(|teammate| teammate.oversight)
-            .or_else(|| existing.is_none().then_some(OversightLevel::HandOver)),
-    };
     let clearable = |incoming: &Option<String>, fallback: Option<String>| -> Option<String> {
         match incoming.as_deref() {
             Some(raw) => {
@@ -229,17 +207,6 @@ fn build_teammate_template(
         }
     };
     let rules = clearable(&input.rules, existing.as_ref().and_then(|t| t.rules.clone()));
-    let owns = clearable(&input.owns, existing.as_ref().and_then(|t| t.owns.clone()));
-    let anti_jobs = clearable(
-        &input.anti_jobs,
-        existing.as_ref().and_then(|t| t.anti_jobs.clone()),
-    );
-    let proof_requirements = clearable(
-        &input.proof_requirements,
-        existing
-            .as_ref()
-            .and_then(|t| t.proof_requirements.clone()),
-    );
     let color = clearable(&input.color, existing.as_ref().and_then(|t| t.color.clone()));
     let space_id = clearable(
         &input.space_id,
@@ -283,14 +250,9 @@ fn build_teammate_template(
             .claim_tags
             .or_else(|| existing.as_ref().and_then(|t| t.claim_tags.clone())),
         temperament,
-        owns,
-        anti_jobs,
-        oversight,
-        proof_requirements,
         space_owner: None,
         space_id,
         space_lead,
-        sandbox_policy: existing.as_ref().and_then(|t| t.sandbox_policy.clone()),
     })
 }
 

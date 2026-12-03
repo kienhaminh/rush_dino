@@ -150,6 +150,7 @@ impl ConversationManager {
             .await?;
         body.finish();
         timing::measure("completion_write", "commit", tx.commit()).await?;
+        self.notify_commit(conversation_id);
         Ok(stored)
     }
 }

@@ -51,16 +51,6 @@ impl RecallScopes {
             project,
         }
     }
-
-    /// The scopes of the running tool call's turn; General only outside a turn.
-    pub async fn current(pool: &SqlitePool) -> Self {
-        match crate::runtime_context::current_tool_execution_context() {
-            Some(context) => {
-                Self::for_turn(pool, &context.actor_id, context.mission_id.as_deref()).await
-            }
-            None => Self::default(),
-        }
-    }
 }
 
 /// The Build project `mission` works on, if the server recorded one.
@@ -89,71 +79,6 @@ pub async fn set_project(
         .execute(pool)
         .await?;
     Ok(())
-}
-
-/// Checks that `scope` is `general`, `project:<id>` or `bot:<id>`.
-pub fn parse_scope(scope: &str) -> Result<&str> {
-    let valid = scope == GENERAL
-        || scope
-            .strip_prefix("project:")
-            .is_some_and(|id| !id.trim().is_empty() && !id.chars().any(char::is_control))
-        || scope
-            .strip_prefix("bot:")
-            .is_some_and(|id| crate::agent_task_memory::AgentTaskMemory::validate_name(id).is_ok());
-    if valid {
-        Ok(scope)
-    } else {
-        Err(rushdino_common::AppError::Validation(format!(
-            "scope must be general, project:<id> or bot:<id>, not {scope:?}"
-        )))
-    }
-}
-
-/// The active Memory records of one scope as Markdown, newest first, with a bot's seat notes
-/// first under bot scope. Read-only: nothing ever reads it back.
-pub async fn export_markdown(pool: &SqlitePool, scope: &str) -> Result<String> {
-    use sqlx::Row;
-    let scope = parse_scope(scope)?;
-    let mut out = format!("# Memory: {scope}\n");
-    if let Some(bot) = scope.strip_prefix("bot:") {
-        let notes: Option<String> = sqlx::query_scalar(
-            "SELECT text FROM bot_seat_notes WHERE bot_id = ?1 ORDER BY version DESC LIMIT 1",
-        )
-        .bind(bot)
-        .fetch_optional(pool)
-        .await?;
-        if let Some(notes) = notes.filter(|text| !text.trim().is_empty()) {
-            out.push_str(&format!("\n## Seat notes\n\n{}\n", notes.trim()));
-        }
-    }
-    let rows = sqlx::query(
-        "SELECT text, subject, attribute, evidence_json, updated_at FROM derived_records \
-         WHERE memory_scope = ?1 AND kind = 'memory' AND status = 'active' \
-         ORDER BY updated_at DESC, id",
-    )
-    .bind(scope)
-    .fetch_all(pool)
-    .await?;
-    if !rows.is_empty() {
-        out.push_str("\n## Records\n");
-    }
-    for row in rows {
-        let evidence: Vec<String> =
-            serde_json::from_str(&row.get::<String, _>("evidence_json")).unwrap_or_default();
-        out.push_str(&format!(
-            "\n- {}\n  - {} · {} · updated {}{}\n",
-            row.get::<String, _>("text").trim().replace('\n', "\n  "),
-            row.get::<String, _>("subject"),
-            row.get::<String, _>("attribute"),
-            row.get::<String, _>("updated_at"),
-            if evidence.is_empty() {
-                String::new()
-            } else {
-                format!(" · evidence: {}", evidence.join(", "))
-            },
-        ));
-    }
-    Ok(out)
 }
 
 /// `?n` placeholders for an `IN (...)` list of `count` values starting at `first`.

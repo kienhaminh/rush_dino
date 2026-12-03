@@ -98,9 +98,19 @@ fn expired(refresh: &str) -> ProfileSecrets {
 async fn claude_provider_reloads_the_pinned_connection_before_each_call() {
     use rushdino_common::models::{Message, Role};
     use rushdino_providers::{
-        types::{AnthropicAuth, ChatRequest, ProviderConfig},
+        types::{AnthropicAuth, ChatRequest, ProviderConfig, TokenProvider},
         ProviderService,
     };
+
+    #[derive(Debug)]
+    struct TestTokenProvider(rushdino_auth::CachedTokenSource);
+
+    #[async_trait::async_trait]
+    impl TokenProvider for TestTokenProvider {
+        async fn valid_token(&self) -> rushdino_common::Result<String> {
+            self.0.valid_token().await
+        }
+    }
 
     async fn reply(headers: axum::http::HeaderMap) -> String {
         assert!(!headers.contains_key("x-api-key"));
@@ -115,8 +125,9 @@ async fn claude_provider_reloads_the_pinned_connection_before_each_call() {
     let profile = oauth_profile("claude", Provider::Anthropic);
     let provider = ProviderService::from_config(&ProviderConfig::Anthropic {
         auth: AnthropicAuth::OAuthProfile {
-            profile: profile.clone(),
-            credentials_path: path.clone(),
+            token_provider: std::sync::Arc::new(TestTokenProvider(
+                rushdino_auth::CachedTokenSource::new(profile.clone(), path.clone()),
+            )),
         },
         model: "claude-opus-5-5".into(),
         base_url: Some(mock.base.clone()),

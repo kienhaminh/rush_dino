@@ -78,7 +78,6 @@ async fn sent_bubbles_keep_their_identity_when_the_run_completes() {
     let effect = home.path().join("chat-effect.txt");
     std::fs::write(&notes, "Local reference: 37 blue widgets, 12 red widgets.").unwrap();
     let h = ToolHarness::start(home.path(), |config| {
-        config.security.permission_policy = rushdino_common::config::PermissionPolicy::FullAccess;
         config.agent.max_iterations = Some(3);
     })
     .await;
@@ -162,8 +161,6 @@ async fn last_budgeted_send_can_complete_but_cannot_authorize_more_tools() {
         let h = ToolHarness::start(home.path(), |config| {
             config.agent.max_iterations = Some(1);
             config.agent.auto_recovery = false;
-            config.security.permission_policy =
-                rushdino_common::config::PermissionPolicy::FullAccess;
         })
         .await;
         let mut steps = vec![json!([{"tool":"send_user","args":{"text":"Delivered result."}}])];
@@ -354,10 +351,7 @@ async fn stop_interrupts_a_provider_without_waiting_for_its_reply() {
 async fn stop_during_provider_call_does_not_dispatch_its_late_tools() {
     let home = tempfile::tempdir().unwrap();
     let effect = home.path().join("late-effect");
-    let h = ToolHarness::start(home.path(), |config| {
-        config.security.permission_policy = rushdino_common::config::PermissionPolicy::FullAccess;
-    })
-    .await;
+    let h = ToolHarness::start(home.path(), |_| {}).await;
     let barrier = h.llm.pause_request_containing("stop-late-tools");
     let message = json!({"calls":[
         {"tool":"send_user","args":{"text":"stop-late-tools"}},

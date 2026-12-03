@@ -4,19 +4,18 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use rushdino_common::{
-    models::DESKTOP_CONVERSATION_ID,
     timing::{self, Stage},
     Result,
 };
 use rushdino_providers::{types::ChatResponse, Provider};
 
-use super::{forward_runtime_events, history_ids, PreparedTurn, RecoveryMetadata};
+use super::{forward_runtime_events, AdmissionOrigin, PreparedTurn};
 use crate::{
-    caller::Turn,
-    conversation_completion::{TranscriptPolicy, TurnCompletion},
-    engine::{persist_usage_metric_from_execution, AgentConfig, AgentEngine},
-    react_loop::run_react_loop,
-    runtime_context::{with_tool_execution_context, ToolExecutionContext},
+    engine::{
+        turn_pipeline::{run_and_complete_turn, TurnExecutionInput},
+        AgentConfig, AgentEngine,
+    },
+    runtime_context::ToolExecutionContext,
 };
 
 impl AgentEngine {
@@ -27,16 +26,13 @@ impl AgentEngine {
         session_id: &str,
         conversation_id: &str,
         user_input: &str,
+        origin: AdmissionOrigin,
         provider_override: Option<Arc<Provider>>,
         provider_name: &str,
         model: &str,
         thinking_level_override: Option<rushdino_providers::types::ThinkingLevel>,
-        permission_policy: crate::caller::PermissionPolicy,
-        permission_task: Option<String>,
-        permission_verified: bool,
         mission_id: Option<String>,
-        oversight_override: Option<crate::agent_manager::OversightLevel>,
-        recoverable: bool,
+        _recoverable: bool,
         persist_user_message: bool,
     ) -> Result<ChatResponse> {
         let setup = Stage::new("prepare", "setup");
@@ -67,62 +63,28 @@ impl AgentEngine {
             identity.auth_method.clone(),
             Some(user_input),
         );
-        let store = crate::approval_checkpoint::ApprovalCheckpointStore::new(self.pool.clone());
-        let recovered_chain = store.chain_for_run(run_id).await?;
-        let open = store.open_approvals(run_id).await?;
-        let recovered_checkpoint = if let Some(mut chain) = recovered_chain {
-            crate::approval_checkpoint::stamp_approvals(&mut chain, &open);
-            Some(chain)
-        } else {
-            store
-                .for_run(run_id)
-                .await?
-                .map(|(checkpoint, _)| checkpoint)
-        };
         setup.finish();
         let prepare = Stage::new("prepare", "context");
-        let (prepared, recovered_verified, recovered_mission) =
-            if let Some(checkpoint) = &recovered_checkpoint {
-                let metadata: RecoveryMetadata =
-                    serde_json::from_value(checkpoint.get("engine").cloned().unwrap_or_default())
-                        .map_err(|error| {
-                        rushdino_common::AppError::Agent(format!(
-                            "invalid approval recovery: {error}"
-                        ))
-                    })?;
-                (
-                    Ok(PreparedTurn {
-                        messages: metadata.messages,
-                        user_msg_id: metadata.user_msg_id,
-                        background: None,
-                        turn: metadata.turn,
-                    }),
-                    metadata.permission_verified,
-                    metadata.mission_id,
-                )
-            } else {
-                let prepared = crate::tracing::scope::within(Some(&trace), async {
-                    let selected_skills = self.runtime.get_selected_skills(run_id).await?;
-                    self.prepare_assistant_turn(
-                        run_id,
-                        conversation_id,
-                        user_input,
-                        provider_name,
-                        model,
-                        &selected_skills,
-                        persist_user_message,
-                        mission_id.as_deref(),
-                    )
-                    .await
-                })
-                .await;
-                (prepared, permission_verified, mission_id)
-            };
-        let permission_verified = recovered_verified;
-        let mission_id = recovered_mission;
+        let prepared = crate::tracing::scope::within(Some(&trace), async {
+            let selected_skills = self.runtime.get_selected_skills(run_id).await?;
+            self.prepare_assistant_turn(
+                run_id,
+                conversation_id,
+                user_input,
+                origin,
+                provider_name,
+                model,
+                &selected_skills,
+                persist_user_message,
+                mission_id.as_deref(),
+            )
+            .await
+        })
+        .await;
         prepare.finish();
         let PreparedTurn {
             messages,
+            opening_ids,
             user_msg_id,
             background,
             turn,
@@ -133,38 +95,7 @@ impl AgentEngine {
                 return Err(err);
             }
         };
-        let checkpoint = if let Some(mut checkpoint) = recovered_checkpoint {
-            checkpoint["run_id"] = serde_json::json!(run_id);
-            if open.len() == 1 && open[0].call_path.is_empty() {
-                checkpoint["resume_request"] = serde_json::to_value(&open[0].request)
-                    .map_err(|error| rushdino_common::AppError::Agent(error.to_string()))?;
-            }
-            Some(checkpoint)
-        } else if recoverable
-            && turn == Turn::Main
-            && background.is_none()
-            && permission_policy != crate::caller::PermissionPolicy::FullAccess
-        {
-            let metadata = RecoveryMetadata {
-                messages: messages.clone(),
-                user_msg_id: user_msg_id.clone(),
-                turn,
-                session_id: session_id.to_owned(),
-                conversation_id: conversation_id.to_owned(),
-                user_input: user_input.to_owned(),
-                provider_name: provider_name.to_owned(),
-                model: model.to_owned(),
-                thinking_level: thinking_level_override.clone(),
-                permission_task: permission_task.clone(),
-                permission_verified,
-                mission_id: mission_id.clone(),
-            };
-            Some(serde_json::json!({"engine": metadata, "run_id": run_id}))
-        } else {
-            None
-        };
-        let opening_ids = history_ids(&messages);
-        // A turn on a Build Session's mission works in, and writes only to, the project folder.
+        // A turn on a Space mission works in its pinned project folder (`mission_folders`).
         let project_folder =
             match crate::mission_folders::folder_for(self.pool.as_ref(), mission_id.as_deref())
                 .await
@@ -187,7 +118,7 @@ impl AgentEngine {
             forward_runtime_events(runtime, run_id_for_events, internal_rx).await;
         });
 
-        let _ = oversight_override;
+        let cancellation_token = self.runtime.cancellation_token(&run_id).await;
         let tool_context = ToolExecutionContext {
             actor_id: "main".to_owned(),
             session_id: Some(session_id.to_owned()),
@@ -195,8 +126,6 @@ impl AgentEngine {
             run_id: Some(run_id.clone()),
             delegation_depth: 0,
             turn,
-            permission_policy,
-            permission_task,
             workspace_fenced: project_folder.is_some(),
             workspace_override: project_folder,
             root_run_id: None,
@@ -204,8 +133,9 @@ impl AgentEngine {
             parent_context: None,
             mission_id: mission_id.or_else(|| Some(run_id.clone())),
             hop_count: 0,
-            permission_verified,
-            oversight: None,
+            turn_provider: Some(provider.clone()),
+            run_pool: Some(self.pool.clone()),
+            cancellation_token: Some(cancellation_token),
         };
 
         let effective_config = AgentConfig {
@@ -223,88 +153,31 @@ impl AgentEngine {
                 self.tool_registry.clone(),
                 Arc::new(self.background_tooling(kind)),
             )
-        } else if conversation_id == DESKTOP_CONVERSATION_ID {
-            (
-                self.tool_registry.clone(),
-                Arc::new(self.session_ctx.for_main_chat()),
-            )
         } else {
             (self.tool_registry.clone(), self.main_tooling())
         };
-        let model_call = crate::model_choice::with_provider(Some(provider.clone()), async {
-            with_tool_execution_context(
-                tool_context,
-                Box::pin(run_react_loop(
-                    provider,
-                    tool_registry,
-                    session_ctx,
-                    messages,
-                    &effective_config,
-                    Some(internal_tx),
-                    Some(run_id.as_str()),
-                    Some(&trace),
-                )),
-            )
-            .await
-        });
-        let model_call = async {
-            let pooled = crate::approval_checkpoint::bind_pool(self.pool.clone(), async {
-                crate::approval_checkpoint::flush().await?;
-                model_call.await
-            });
-            if let Some(checkpoint) = checkpoint {
-                crate::approval_checkpoint::scope(checkpoint, pooled).await
-            } else {
-                crate::managed_commands::scope(&run_id, self.pool.clone(), pooled).await
-            }
-        };
-        let result = timing::measure("model_loop", "total", model_call).await;
-
-        if let Err(error) = &result {
-            trace.finish_error(Some(&error.to_string()));
-        }
-        if persist_user_message {
-            self.tracer
-                .link_message(&trace.trace_id, &user_msg_id, &conversation_id)
-                .await;
-        }
-        let (response, all_messages, _timing) = result?;
-        let _ = timing::measure("events", "drain", forwarder).await;
-        let completion = Stage::new("completion", "total");
-        let stored = self
-            .conversation
-            .complete_turn(
-                &conversation_id,
-                TurnCompletion {
-                    notification_run: Some(&run_id),
-                    run_output: Some(&response.content),
-                    opening_ids: &opening_ids,
-                    messages: &all_messages,
-                    transcript: TranscriptPolicy::Preserve,
-                },
-            )
-            .await;
-        let stored = match stored {
-            Ok(stored) => stored,
-            Err(error) => {
-                trace.finish_error(Some(&error.to_string()));
-                return Err(error);
-            }
-        };
-        for message in &stored {
-            self.tracer
-                .link_message(&trace.trace_id, &message.id, &conversation_id)
-                .await;
-        }
-        persist_usage_metric_from_execution(
-            &self.usage_metrics,
-            &conversation_id,
-            &response,
-            &identity,
-        )
-        .await;
-        completion.finish();
-        trace.finish_ok(Some(&response.content));
-        Ok(response)
+        run_and_complete_turn(TurnExecutionInput {
+            provider,
+            tool_registry,
+            session_ctx,
+            tool_context: &tool_context,
+            messages,
+            config: &effective_config,
+            event_tx: Some(internal_tx),
+            forwarder: Some(forwarder),
+            effective_run_id: &run_id,
+            tracked_run_id: Some(&run_id),
+            publish_run_output: true,
+            conversation: &self.conversation,
+            conversation_id: &conversation_id,
+            opening_ids: &opening_ids,
+            usage_metrics: &self.usage_metrics,
+            metrics_identity: &identity,
+            tracer: Some(&self.tracer),
+            trace: &trace,
+            trace_purpose: None,
+            user_msg_id_to_link: persist_user_message.then_some(user_msg_id.as_str()),
+        })
+        .await
     }
 }

@@ -43,4 +43,37 @@ pub(crate) fn print_json(value: &Value) -> rushdino_common::Result<()> {
     Ok(())
 }
 
+pub(crate) fn with_query(path: &str, query: &[(&str, String)]) -> String {
+    if query.is_empty() {
+        return path.to_owned();
+    }
+    let mut url = reqwest::Url::parse("http://localhost").expect("static URL");
+    url.query_pairs_mut()
+        .extend_pairs(query.iter().map(|(k, v)| (*k, v.as_str())));
+    format!("{path}?{}", url.query().unwrap_or_default())
+}
+
+pub(crate) fn segment(raw: &str) -> String {
+    let mut url = reqwest::Url::parse("http://localhost/").expect("static URL");
+    if let Ok(mut segments) = url.path_segments_mut() {
+        segments.push(raw);
+    }
+    url.path().trim_start_matches('/').to_owned()
+}
+
 pub mod updates;
+
+#[cfg(test)]
+mod tests {
+    use super::{segment, with_query};
+
+    #[test]
+    fn url_helpers_encode_path_segments_and_query_pairs() {
+        assert_eq!(segment("a/b?c#d"), "a%2Fb%3Fc%23d");
+        assert_eq!(with_query("/api/tasks", &[]), "/api/tasks");
+        assert_eq!(
+            with_query("/api/tasks", &[("q", "a b&c".into()), ("limit", "10".into())]),
+            "/api/tasks?q=a+b%26c&limit=10"
+        );
+    }
+}

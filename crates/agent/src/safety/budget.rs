@@ -32,8 +32,8 @@ impl Safety {
             .and_hms_opt(0, 0, 0)
             .expect("midnight UTC is always valid")
             .and_utc()
-            .to_rfc3339_opts(SecondsFormat::Secs, true);
-        let week_start = (now - Duration::days(7)).to_rfc3339_opts(SecondsFormat::Secs, true);
+            .to_rfc3339_opts(SecondsFormat::Secs, false);
+        let week_start = (now - Duration::days(7)).to_rfc3339_opts(SecondsFormat::Secs, false);
 
         let (daily_spent_usd, weekly_spent_usd) = if limits.daily_budget_usd.is_some()
             || limits.weekly_budget_usd.is_some()
@@ -110,7 +110,7 @@ async fn spend_since(pool: &SqlitePool, since: &str) -> Result<f64> {
     let trace_micro: i64 = sqlx::query_scalar(
         "SELECT COALESCE( \
            (SELECT SUM(COALESCE(cost_micro_usd, 0)) FROM trace_spans \
-            WHERE kind = 'llm_call' AND julianday(started_at) >= julianday(?1)), \
+            WHERE kind = 'llm_call' AND started_at >= ?1), \
            0 \
          ) + COALESCE( \
            (SELECT SUM(COALESCE(cost_micro_usd, 0)) FROM trace_purpose_rollups \
@@ -130,7 +130,7 @@ async fn spend_since(pool: &SqlitePool, since: &str) -> Result<f64> {
             "SELECT provider, model, prompt_tokens, completion_tokens, \
                     COALESCE(cache_read_tokens, 0) AS cache_read_tokens, \
                     COALESCE(cache_write_tokens, 0) AS cache_write_tokens \
-             FROM usage_metrics WHERE julianday(created_at) >= julianday(?1)",
+             FROM usage_metrics WHERE created_at >= ?1",
         )
         .bind(since)
         .fetch_all(pool)
@@ -153,7 +153,7 @@ async fn spend_since(pool: &SqlitePool, since: &str) -> Result<f64> {
 
     let service_usd: f64 = sqlx::query_scalar(
         "SELECT COALESCE(SUM(estimated_cost_usd), 0.0) FROM service_usage \
-         WHERE julianday(created_at) >= julianday(?1)",
+         WHERE created_at >= ?1",
     )
     .bind(since)
     .fetch_one(pool)

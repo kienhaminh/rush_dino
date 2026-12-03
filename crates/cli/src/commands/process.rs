@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 
 use rushdino_common::Result;
 
-use super::{client, print_json};
+use super::{client, print_json, segment, with_query};
 
 #[derive(clap::Args, Debug)]
 pub struct ProcessArgs {
@@ -28,6 +28,9 @@ pub enum ProcessAction {
         /// Stop it after this many seconds (default 4 hours, at most 24)
         #[arg(long, value_name = "SECS")]
         max_lifetime: Option<u64>,
+        /// Stop it if stdout/stderr stay silent for this many seconds
+        #[arg(long, value_name = "SECS")]
+        idle_timeout: Option<u64>,
         #[arg(long)]
         json: bool,
         /// The command, after `--`; one word runs as a shell command line
@@ -96,6 +99,7 @@ pub async fn run(args: ProcessArgs) -> Result<()> {
             dir,
             name,
             max_lifetime,
+            idle_timeout,
             json,
             command,
         } => {
@@ -109,6 +113,7 @@ pub async fn run(args: ProcessArgs) -> Result<()> {
                 "cwd": dir,
                 "name": name,
                 "maxLifetimeSecs": max_lifetime,
+                "idleTimeoutSecs": idle_timeout,
             });
             let started = client.post_retry_transport(ROUTE, body).await?;
             if json {
@@ -303,23 +308,4 @@ fn print_lines(lines: &Value) {
     for line in lines.as_array().into_iter().flatten() {
         println!("{}", line["text"].as_str().unwrap_or_default());
     }
-}
-
-fn with_query(path: &str, query: &[(&str, String)]) -> String {
-    if query.is_empty() {
-        return path.to_owned();
-    }
-    let mut url = reqwest::Url::parse("http://localhost").expect("static URL");
-    url.query_pairs_mut()
-        .extend_pairs(query.iter().map(|(k, v)| (*k, v.as_str())));
-    format!("{path}?{}", url.query().unwrap_or_default())
-}
-
-/// `id` as one path segment.
-fn segment(id: &str) -> String {
-    let mut url = reqwest::Url::parse("http://localhost/").expect("static URL");
-    url.path_segments_mut()
-        .expect("base URL has segments")
-        .push(id);
-    url.path().trim_start_matches('/').to_owned()
 }

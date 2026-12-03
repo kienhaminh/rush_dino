@@ -9,7 +9,22 @@ use tokio::time::Instant;
 
 use rushdino_common::{models::ToolCall, ProviderFailure};
 
-use crate::types::{ChatChunk, ToolDefinition, Usage};
+use crate::types::{ChatChunk, ChatRequest, ToolDefinition, Usage};
+
+pub(super) fn extract_system_prompt(request: &ChatRequest) -> Option<String> {
+    request
+        .system_layers
+        .as_ref()
+        .filter(|layers| !layers.is_empty())
+        .map(|layers| layers.join("\n\n"))
+        .or_else(|| {
+            request
+                .messages
+                .iter()
+                .find(|m| m.role == rushdino_common::models::Role::System)
+                .map(|m| m.content.clone())
+        })
+}
 
 pub fn normalize_responses_tool_call_id(id: &str, allowed: bool) -> String {
     if !allowed || !id.contains('|') {

@@ -44,13 +44,30 @@ pub(crate) fn estimate_message_tokens(message: &Message) -> usize {
     content_tokens + tool_tokens
 }
 
-/// Returns `true` when total estimated tokens exceed the threshold fraction of `max_tokens`.
-pub fn needs_compaction(
+/// Estimates tokens across active tool schemas presented to the model.
+pub fn estimate_tool_definitions_tokens(
+    tools: &[rushdino_providers::types::ToolDefinition],
+) -> usize {
+    tools
+        .iter()
+        .map(|tool| {
+            let params = serde_json::to_string(&tool.parameters).unwrap_or_default();
+            estimate_tokens(&tool.name)
+                + estimate_tokens(&tool.description)
+                + estimate_tokens(&params)
+        })
+        .sum()
+}
+
+/// Returns `true` when estimated message and active tool-schema tokens exceed the threshold.
+pub fn needs_compaction_with_tools(
     messages: &[Message],
+    tools: &[rushdino_providers::types::ToolDefinition],
     max_tokens: usize,
     ratios: &CompactionConfig,
 ) -> bool {
-    let total: usize = messages.iter().map(estimate_message_tokens).sum();
+    let total: usize = messages.iter().map(estimate_message_tokens).sum::<usize>()
+        + estimate_tool_definitions_tokens(tools);
     (total as f64) > (max_tokens as f64 * ratios.threshold)
 }
 

@@ -10,7 +10,7 @@ The pages in this group are for people and coding agents who change the RushDino
 
 | | The repository layer | The product layer |
 | --- | --- | --- |
-| Who | You: the coding agent the user talks to | Main (Dino), teammates, Jev, the Dreamer: agents RushDino runs for its operator |
+| Who | You: the coding agent the user talks to | Main (Dino), teammates, the Dreamer (with Jev feedback scoring): agents RushDino runs for its operator |
 | Where it is defined | `AGENTS.md` at the root, this group of pages | Rust code under `crates/`, the product's own skills in `crates/common/src/skills/` |
 | Their docs | Engineering pages, [coding standards](../coding-standards.md) | Features, [glossary](../glossary.md), [architecture](../architecture.md) |
 | How it is checked | `cargo`, `bun`, CI, code review | tests and real-model evals of the product |
@@ -27,8 +27,8 @@ Rules for crossing them:
 | --- | --- | --- |
 | agent | coding agent | Main, teammate, agent (glossary) |
 | skill | repo skill | skill, bundled skill |
-| review | code review | command review, Jev, Auto Review |
-| approval | the user's go-ahead to push or publish | approval of a shell command |
+| review | code review | Space/PR review, skill proposal review |
+| approval | the user's go-ahead to push or publish | operator confirmation of high-risk improvements or pairing |
 | eval | running the product's eval suite | — |
 | workspace | the checkout, a worktree | an agent's working folder |
 

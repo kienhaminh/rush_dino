@@ -14,10 +14,9 @@ pub(crate) async fn insert_record(
 ) -> Result<()> {
     sqlx::query(&format!(
         "INSERT INTO derived_records ({RECORD_COLUMNS}) \
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)"
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)"
     ))
     .bind(&record.id)
-    .bind(&record.scope)
     .bind(&record.kind)
     .bind(&record.subject)
     .bind(&record.attribute)
@@ -45,11 +44,10 @@ pub(crate) async fn insert_change(
 ) -> Result<()> {
     sqlx::query(&format!(
         "INSERT INTO dream_changes ({CHANGE_COLUMNS}) \
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,NULL,NULL,?17)"
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,NULL,NULL,?16)"
     ))
     .bind(&change.id)
     .bind(&change.dream_id)
-    .bind(&change.scope)
     .bind(&change.operation)
     .bind(&change.record_id)
     .bind(to_json(&change.inputs))

@@ -158,3 +158,50 @@ fn anthropic_body_haiku_threshold_2048() {
     let body_haiku = to_anthropic_body(req, "claude-3-5-haiku".into(), false, false);
     assert!(body_haiku["system"][0].get("cache_control").is_none());
 }
+
+#[tokio::test]
+async fn stream_chat_emits_http_errors_as_failed_stream_chunk() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut request = [0; 4096];
+        let _ = socket.read(&mut request).await;
+        socket
+            .write_all(b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 12\r\nConnection: close\r\n\r\nunauthorized")
+            .await
+            .unwrap();
+    });
+
+    let provider = AnthropicProvider::new(
+        "claude-sonnet-4-6".into(),
+        AnthropicAuth::ApiKey {
+            api_key: "bad".into(),
+        },
+    )
+    .with_base_url(Some(format!("http://{address}")));
+
+    let mut rx = provider
+        .stream_chat(ChatRequest {
+            messages: vec![rushdino_common::models::Message::new(
+                "u1",
+                rushdino_common::models::Role::User,
+                "hi",
+            )],
+            tools: None,
+            temperature: None,
+            max_tokens: None,
+            model: None,
+            thinking_level: None,
+            prompt_cache_key: None,
+            system_layers: None,
+        })
+        .await
+        .expect("stream_chat should return receiver and emit HTTP error on stream");
+    let chunk = rx.recv().await.expect("expected error chunk");
+    assert!(chunk.done);
+    assert!(chunk.error.is_some());
+    server.await.unwrap();
+}

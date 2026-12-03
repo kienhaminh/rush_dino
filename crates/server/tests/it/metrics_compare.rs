@@ -422,7 +422,7 @@ async fn an_empty_cohort_returns_zero_counts_and_null_rates() {
     let home = tempfile::tempdir().expect("temp home");
     let api = start(home.path(), Usage::PerModel).await;
     let response = api
-        .get("/api/metrics/compare?a.model=no-such-model&b.agentId=no-such-agent&from=2026-01-01&to=2026-01-02")
+        .get("/api/metrics/compare?a.model=no-such-model&b.botId=no-such-agent&from=2026-01-01&to=2026-01-02")
         .await;
     for side in ["a", "b"] {
         let figures = &response[side]["figures"];

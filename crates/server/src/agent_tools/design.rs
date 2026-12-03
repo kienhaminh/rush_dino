@@ -1,81 +1,77 @@
 //! Operational tool for the Design Space (`builtin:design`).
 
-use std::{path::PathBuf, sync::Arc};
-
 use async_trait::async_trait;
+use schemars::JsonSchema;
+use serde::Deserialize;
 use serde_json::{json, Value};
-use sqlx::SqlitePool;
 
-use rushdino_agent::tool_registry::Tool;
-use rushdino_common::{AppError, Result};
+use rushdino_agent::{ToolContext, ToolMetadata, TypedTool};
+use rushdino_common::Result;
 
-use super::{required_str, to_pretty_json};
-use crate::spaces::design::{get_file_detail, get_frame_detail, list_files_rows};
+use super::require_non_empty;
+use crate::spaces::design::DesignStore;
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DesignAction {
+    ListFiles,
+    GetFile,
+    GetFrame,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct DesignSpaceArgs {
+    /// Design Space operation to run
+    pub action: DesignAction,
+    /// Design file identifier
+    pub id: Option<String>,
+    /// Design frame relative path
+    pub path: Option<String>,
+}
 
 pub struct DesignSpaceTool {
-    pool: Arc<SqlitePool>,
-    data_dir: PathBuf,
+    store: DesignStore,
 }
 
 impl DesignSpaceTool {
-    pub fn new(pool: Arc<SqlitePool>, data_dir: PathBuf) -> Self {
-        Self { pool, data_dir }
+    pub(crate) fn new(store: DesignStore) -> Self {
+        Self { store }
     }
 }
 
 #[async_trait]
-impl Tool for DesignSpaceTool {
+impl TypedTool for DesignSpaceTool {
+    type Args = DesignSpaceArgs;
+    type Output = Value;
+
     fn name(&self) -> &str {
         "design_space"
-    }
-
-    fn concurrency_safe(&self) -> bool {
-        true
     }
 
     fn description(&self) -> &str {
         "List Design Space files, inspect pages/frames, and read frame contents."
     }
 
-    fn parameters(&self) -> Value {
-        json!({
-            "type": "object",
-            "properties": {
-                "action": {
-                    "type": "string",
-                    "enum": ["list_files", "get_file", "get_frame"],
-                    "description": "Design Space operation to run"
-                },
-                "id": { "type": "string", "description": "Design file identifier" },
-                "path": { "type": "string", "description": "Design frame relative path" }
-            },
-            "required": ["action"]
-        })
+    fn metadata(&self) -> ToolMetadata {
+        ToolMetadata::space("design", "design_space").with_concurrency_safe(true)
     }
 
-    async fn execute(&self, args: Value) -> Result<String> {
-        let action = required_str(&args, "action")?;
-        let out = match action.as_str() {
-            "list_files" => {
-                let items = list_files_rows(self.pool.as_ref()).await?;
-                json!({ "items": items })
+    async fn call(&self, _ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
+        match args.action {
+            DesignAction::ListFiles => {
+                let items = self.store.list_files().await?;
+                Ok(json!({ "items": items }))
             }
-            "get_file" => {
-                let id = required_str(&args, "id")?;
-                get_file_detail(self.pool.as_ref(), &self.data_dir, &id).await?
+            DesignAction::GetFile => {
+                let id = require_non_empty(args.id, "id")?;
+                self.store.get_file(&id).await
             }
-            "get_frame" => {
-                let id = required_str(&args, "id")?;
-                let path = required_str(&args, "path")?;
-                get_frame_detail(self.pool.as_ref(), &self.data_dir, &id, &path).await?
+            DesignAction::GetFrame => {
+                let id = require_non_empty(args.id, "id")?;
+                let path = require_non_empty(args.path, "path")?;
+                self.store.get_frame(&id, &path).await
             }
-            other => {
-                return Err(AppError::Validation(format!(
-                    "unknown design action: {other}"
-                )));
-            }
-        };
-        to_pretty_json(&out)
+        }
     }
 }
 

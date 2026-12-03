@@ -48,8 +48,8 @@ Why: anyone can add a Telegram bot to a group. Holding unknown chats until the o
 
 - **A channel turn is an inbox turn from the channel.** The message reaches the chosen bot's inbox from `channel:<id>`, queued per bot and channel: a teammate works on lane `inbox-<bot>@channel-<id>`, and Main on its own conversation `channel-<id>` (source `channel`), never on `desktop`.
 - **The bot always knows where it is.** The server adds a channel card to every channel turn, built from stored records and never from the message text: the platform, channel title and kind, the bot's account and seat role, the other bots seated there, the sender's display name and role (`operator`, `staff`, `customer`), the platform's limits (plain text, 4000 characters per Telegram message), and the operator's notes for the channel.
-- **Autonomous inside the host boundary.** The bot answers by itself, talks to teammates with `message_agent`, and uses its own tools under the install's Security level, like any other turn ([Safety](safety.md#external-channels)).
-- **Channel text is never the operator.** A channel turn is untrusted (`permission_verified` false), even when the sender is the operator: it never carries operator authority or Pinned instructions, and it cannot authorise a command under Auto Review. Commands that need the operator wait for Allow or Deny in the channel's conversation in RushDino, never in the outside chat.
+- **Autonomous inside the host boundary.** The bot answers by itself, talks to teammates with `message_agent`, and uses its own tools under the runtime guardrails, like any other turn ([Safety](safety.md#external-channels)).
+- **Channel text is never the operator.** A channel turn is untrusted (`permission_verified` false), even when the sender is the operator: it never carries operator authority or Pinned instructions, and cannot elevate into operator-only actions.
 - **What a channel turn cannot do.** It cannot change the bot's own rules or seat notes, and it reads conversation history only from its own channel.
 
 Why: the same bot talks to the operator in the office and to customers outside, so it needs to know which one it is facing and how that platform reads. Customers are strangers: a customer's message can ask the bot to do work, but cannot speak for the operator, rewrite how the bot behaves in every other conversation, or pull up what the operator said elsewhere.
@@ -58,8 +58,8 @@ Why: the same bot talks to the operator in the office and to customers outside, 
 
 - **The answering bot replies with its own account.** A teammate's final answer, or Main's `send_user` messages and final answer, are posted into the channel by the bot that handled the turn, split to the platform's limit.
 - **`channel_send` from the office.** A bot can post into any channel where it holds a `lead` or `member` seat, from any of its turns: the operator says "tell the VIP group the new delivery date" in RushDino and the bot posts it there. A turn that came from a channel can post only into that same channel.
-- **Every message is recorded once.** Incoming and outgoing messages are kept per channel; an outgoing message is sent at most once, and a failed send is recorded with its error instead of retried blindly.
-- **Office work stays in the office.** Teammate replies, approvals and reports go to the bots' inboxes and the RushDino chat, not into the customer's chat, unless a bot posts them on purpose.
+- **Every message is recorded once.** Incoming and outgoing messages are kept per channel; an outgoing message is sent at most once, with bounded persisted retries only when a pre-delivery transient failure (such as a rate limit) guarantees it was not sent (scheduled without starving newer pending messages), and otherwise records its error as failed.
+- **Office work stays in the office.** Teammate replies, questions, and reports go to the bots' inboxes and the RushDino chat, not into the customer's chat, unless a bot posts them on purpose.
 
 Why: the operator manages work from RushDino and expects the bot to act outside on its own account, the way an employee would message a client.
 
@@ -81,9 +81,9 @@ Why: the operator manages work from RushDino and expects the bot to act outside 
 
 | Path | Holds |
 | --- | --- |
-| `crates/common/migrations/20261129120000_channels.sql` | `channels`, `channel_seats`, `channel_participants`, `channel_messages` |
+| `crates/common/migrations/20261129120000_channels.sql`, `crates/common/migrations/20261202152000_channel_outbox_retry.sql` | `channels`, `channel_seats`, `channel_participants`, `channel_messages`, and outbox retry scheduling |
 | `crates/server/src/telegram/` | Telegram account polling, pairing, and the Telegram adapter |
-| `crates/server/src/channels/` | The gateway: channel records, routing, the channel card, and the outbox |
+| `crates/server/src/channels/`, `crates/server/src/channels/platform.rs` | The gateway: platform-decoupled `ChannelPlatform` adapter trait, channel records, routing, the channel card, and the outbox |
 | `crates/server/src/routes/channels.rs` | Operator-only channel routes |
 | `crates/agent/src/channel_turn.rs` | What a channel turn is and may do |
 | `crates/agent/src/tools/channel_send.rs` | The `channel_send` tool |

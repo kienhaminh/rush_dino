@@ -2,12 +2,11 @@
 use std::{collections::HashMap, sync::Arc};
 
 use async_trait::async_trait;
-use rushdino_common::commands::{
-    Catalog, CommandContract, CommandError, CommandRequest, CommandResult, Declared, ErrorCode,
-};
+use rushdino_common::commands::{Catalog, CommandContract, CommandError, CommandRequest, Declared};
 use serde_json::Value;
 
-use super::{Caller, RuntimeFacts};
+use super::RuntimeFacts;
+use crate::run_operations::RunOperationResult;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Availability {
@@ -31,65 +30,27 @@ impl Availability {
     }
 }
 
+pub(crate) enum CommandOutcome {
+    Inline(Value),
+    OwnerRun(RunOperationResult),
+}
+
 #[derive(Clone, Copy)]
 pub struct Invocation<'a> {
     pub(crate) service: &'a super::CommandService,
-    pub(crate) wait_execution: crate::run_operations::WaitExecution,
-    pub caller: &'a Caller,
-    pub request_id: &'a str,
     pub registry: &'a Registry,
     pub runtime: &'a RuntimeFacts,
 }
 
-impl Invocation<'_> {
-    pub(super) fn sees(&self, contract: &CommandContract) -> bool {
-        self.caller.sees(contract)
-    }
-
-    /// The operator.
-    pub(crate) fn is_administrator(&self) -> bool {
-        matches!(self.caller, Caller::Operator)
-    }
-
-    pub(super) fn trace(&self) -> Option<Value> {
-        match self.caller {
-            Caller::AgentRun {
-                run_id,
-                tool_call_id,
-                ..
-            } => Some(serde_json::json!({
-                "runId": run_id,
-                "toolCallId": tool_call_id,
-                "principal": self.caller.label(),
-            })),
-            Caller::Operator => None,
-        }
-    }
-}
-
 #[async_trait]
-pub trait CommandHandler: Send + Sync {
+pub(crate) trait CommandHandler: Send + Sync {
     fn command_id(&self) -> &'static str;
     fn contract_version(&self) -> u32;
-    async fn run(&self, _call: &Invocation<'_>, _arguments: Value) -> Result<Value, CommandError> {
-        Err(CommandError::new(
-            ErrorCode::CommandUnavailable,
-            "this handler returns an owner result",
-        ))
-    }
-
-    /// The result of one invocation; owners with their own admission override it.
-    async fn invoke(&self, call: &Invocation<'_>, request: &CommandRequest) -> CommandResult {
-        match self.run(call, request.arguments.clone()).await {
-            Ok(data) => super::pipeline::bounded(request, data),
-            Err(error) => CommandResult::failed(
-                Some(request.command_id.clone()),
-                Some(request.contract_version),
-                Some(request.request_id.clone()),
-                error,
-            ),
-        }
-    }
+    async fn execute(
+        &self,
+        call: &Invocation<'_>,
+        request: &CommandRequest,
+    ) -> Result<CommandOutcome, CommandError>;
 }
 
 /// Compiled contracts paired with their handlers.
@@ -149,16 +110,6 @@ impl Registry {
         }
         Availability::Available
     }
-
-    pub fn visible<'a>(
-        &'a self,
-        call: &'a Invocation<'_>,
-    ) -> impl Iterator<Item = &'a CommandContract> + 'a {
-        self.catalog
-            .commands
-            .iter()
-            .filter(move |contract| call.sees(contract))
-    }
 }
 
 /// Closed arguments: unknown fields and wrong types are invalid input.
@@ -167,6 +118,18 @@ pub(super) fn parse_arguments<T: serde::de::DeserializeOwned>(
 ) -> Result<T, CommandError> {
     serde_json::from_value(arguments)
         .map_err(|error| CommandError::invalid(format!("invalid arguments: {error}")))
+}
+
+pub(super) fn parse_empty_arguments(
+    arguments: &Value,
+    command_id: &str,
+) -> Result<(), CommandError> {
+    if arguments.as_object().is_none_or(|a| !a.is_empty()) {
+        return Err(CommandError::invalid(format!(
+            "{command_id} takes no arguments"
+        )));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

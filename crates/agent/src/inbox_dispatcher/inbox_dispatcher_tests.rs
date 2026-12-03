@@ -22,16 +22,15 @@ async fn turn_ctx(
     provider: Arc<Provider>,
     registry: std::sync::Weak<ToolRegistry>,
     session_ctx: std::sync::Weak<SessionToolContext>,
-) -> crate::tools::agent_turn::AgentTurnCtx {
+) -> crate::engine::turn_runner::AgentTurnCtx {
     let agent_manager = Arc::new(AgentManager::with_pool(pool.clone(), dir.to_owned()));
     agent_manager.hydrate().await.unwrap();
-    crate::tools::agent_turn::AgentTurnCtx {
+    crate::engine::turn_runner::AgentTurnCtx {
         agent_manager,
         conversation: Arc::new(ConversationManager::new(pool.clone())),
         provider,
         registry,
         session_ctx,
-        memory: Arc::new(crate::memory::MemoryManager::new(dir.to_owned())),
         skill_manager: Arc::new(crate::skill_manager::SkillManager::new(dir.join("skills"))),
         config: AgentConfig::default(),
         spans: crate::tracing::SpanOpener::new(
@@ -107,14 +106,9 @@ async fn seed_agent(
             inbox_enabled,
             claim_tags: None,
             temperament: None,
-            owns: None,
-            anti_jobs: None,
-            oversight: None,
-            proof_requirements: None,
             space_owner: None,
             space_id: None,
             space_lead: false,
-            sandbox_policy: None,
         })
         .await
         .unwrap();
@@ -425,8 +419,8 @@ async fn operator_direct_turn_uses_unified_prompt_recall_hint_and_usage_metrics(
     fs::create_dir_all(&temp_dir).unwrap();
     seed_agent(&pool, &temp_dir, "writer", true).await;
     sqlx::query(
-        "INSERT INTO derived_records (id,scope,kind,subject,attribute,claim_scope,polarity,text,status,created_at,updated_at) \
-         VALUES ('m1','global','memory','zephyr','convention','global','positive','zephyr_protocol uses cargo test','active','now','now')",
+        "INSERT INTO derived_records (id,kind,subject,attribute,claim_scope,polarity,text,status,created_at,updated_at) \
+         VALUES ('m1','memory','zephyr','convention','global','positive','zephyr_protocol uses cargo test','active','now','now')",
     )
     .execute(pool.as_ref())
     .await
@@ -507,6 +501,579 @@ async fn operator_direct_turn_uses_unified_prompt_recall_hint_and_usage_metrics(
     .await
     .unwrap();
     assert_eq!(metric_count, 1);
+
+    let _ = fs::remove_dir_all(&temp_dir);
+}
+
+#[tokio::test]
+async fn delegation_turn_stops_own_background_processes_without_touching_main() {
+    let pool = make_pool().await;
+    let temp_dir = std::env::temp_dir().join(format!(
+        "rushdino-inbox-bg-cleanup-{}",
+        uuid::Uuid::new_v4()
+    ));
+    fs::create_dir_all(&temp_dir).unwrap();
+    seed_agent(&pool, &temp_dir, "writer", true).await;
+
+    let processes = crate::background_processes::BackgroundProcesses::new(temp_dir.join("bg"));
+    let provider = spawn_sse_provider("delegation finished").await;
+    let store = Arc::new(AgentMessageStore::new(pool.clone()));
+    let registry = Arc::new(ToolRegistry::new());
+    let session_ctx = Arc::new(SessionToolContext::new(vec![]));
+    let dispatcher = InboxDispatcher::new(
+        turn_ctx(
+            &pool,
+            &temp_dir,
+            provider,
+            Arc::downgrade(&registry),
+            Arc::downgrade(&session_ctx),
+        )
+        .await,
+        store.clone(),
+        Arc::new(AgentTaskMemory::new(pool.clone())),
+        temp_dir.clone(),
+        Arc::new(tokio::sync::Notify::new()),
+        crate::safety::test_safety().await,
+    )
+    .with_processes(processes.clone());
+
+    let msg = store
+        .send(
+            "main",
+            "writer",
+            "Run background check",
+            AgentMessageState::Pending,
+            None,
+        )
+        .await
+        .unwrap();
+
+    let delegate_proc = processes
+        .start(crate::background_processes::Launch {
+            command: "sleep 30".to_owned(),
+            cwd: temp_dir.clone(),
+            env: Vec::new(),
+            name: Some("delegate-worker".to_owned()),
+            lifetime: None,
+            idle_timeout: None,
+            owner: Some(crate::caller::Caller {
+                actor: "writer".to_owned(),
+                run: Some(format!("inbox:{}", msg.id)),
+                ..Default::default()
+            }),
+            tracer: None,
+        })
+        .unwrap();
+
+    let main_proc = processes
+        .start(crate::background_processes::Launch {
+            command: "sleep 30".to_owned(),
+            cwd: temp_dir.clone(),
+            env: Vec::new(),
+            name: Some("main-server".to_owned()),
+            lifetime: None,
+            idle_timeout: None,
+            owner: Some(crate::caller::Caller {
+                actor: "main".to_owned(),
+                run: Some("main-root-run".to_owned()),
+                ..Default::default()
+            }),
+            tracer: None,
+        })
+        .unwrap();
+
+    dispatcher.poll_once().await.unwrap();
+
+    let delegate_view = processes.get(None, &delegate_proc.id).unwrap();
+    assert_eq!(delegate_view.state, crate::background_processes::State::Killed);
+    assert_eq!(
+        delegate_view.stop_reason.as_deref(),
+        Some(crate::background_processes::reason::DELEGATION_ENDED)
+    );
+
+    let main_view = processes.get(None, &main_proc.id).unwrap();
+    assert_eq!(main_view.state, crate::background_processes::State::Running);
+
+    processes.shutdown().await;
+    let _ = fs::remove_dir_all(&temp_dir);
+}
+
+#[tokio::test]
+async fn process_main_message_without_engine_requeues_and_does_not_mark_done() {
+    let pool = make_pool().await;
+    let temp_dir =
+        std::env::temp_dir().join(format!("inbox-no-engine-{}", uuid::Uuid::new_v4()));
+    fs::create_dir_all(&temp_dir).unwrap();
+
+    let store = Arc::new(AgentMessageStore::new(pool.clone()));
+    let message = store
+        .send_structured(crate::agent_message_store::SendMessageOptions {
+            from: "channel:tg-1".to_owned(),
+            to: "main".to_owned(),
+            content: "Hello Dino".to_owned(),
+            state: AgentMessageState::Pending,
+            root_chat_conversation_id: Some("channel-tg-1".to_owned()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+
+    let tasks = crate::bot_tasks::BotTaskStore::new(pool.clone());
+    let task = tasks
+        .create(crate::bot_tasks::CreateBotTaskInput {
+            title: "Reply to channel".to_owned(),
+            assigned_agent: Some("main".to_owned()),
+            created_by: Some("channel:tg-1".to_owned()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    tasks
+        .mark_dispatched(&task.id, "main", &message.id)
+        .await
+        .unwrap();
+
+    let registry = Arc::new(ToolRegistry::new());
+    let session_ctx = Arc::new(SessionToolContext::new(vec![]));
+    let dispatcher = InboxDispatcher::new(
+        turn_ctx(
+            &pool,
+            &temp_dir,
+            spawn_sse_provider("unused").await,
+            Arc::downgrade(&registry),
+            Arc::downgrade(&session_ctx),
+        )
+        .await,
+        store.clone(),
+        Arc::new(AgentTaskMemory::new(pool.clone())),
+        temp_dir.clone(),
+        Arc::new(tokio::sync::Notify::new()),
+        crate::safety::test_safety().await,
+    );
+
+    // Direct call to process_main_message returns Err and requeues without Done/Processed.
+    let err = dispatcher
+        .process_main_message(message.clone())
+        .await
+        .expect_err("missing engine must error");
+    assert!(err.to_string().contains("unavailable"));
+    let kept = store.get(&message.id).await.unwrap().unwrap();
+    assert_eq!(kept.state, AgentMessageState::Pending);
+    let task_after = tasks.get(&task.id).await.unwrap().unwrap();
+    assert_ne!(task_after.status, crate::bot_tasks::BotTaskStatus::Done);
+
+    // poll_once also leaves it Pending without spinning or marking Done.
+    dispatcher.poll_once().await.unwrap();
+    let kept_after_poll = store.get(&message.id).await.unwrap().unwrap();
+    assert_eq!(kept_after_poll.state, AgentMessageState::Pending);
+    assert_eq!(store.list_all(10).await.unwrap().len(), 1);
+
+    let _ = fs::remove_dir_all(&temp_dir);
+}
+
+#[tokio::test]
+async fn teammate_inbox_turn_populates_run_pool_and_aborts_via_cancellation_token() {
+    let pool = make_pool().await;
+    let temp_dir =
+        std::env::temp_dir().join(format!("inbox-abort-{}", uuid::Uuid::new_v4()));
+    fs::create_dir_all(&temp_dir).unwrap();
+    seed_agent(&pool, &temp_dir, "writer", true).await;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (arrived_tx, arrived_rx) = tokio::sync::oneshot::channel();
+    let (closed_tx, closed_rx) = tokio::sync::oneshot::channel();
+    tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut buf = vec![0u8; 8192];
+        let _ = stream.read(&mut buf).await;
+        let _ = arrived_tx.send(());
+        let mut rest = [0u8; 64];
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(3), stream.read(&mut rest)).await;
+        let _ = closed_tx.send(());
+    });
+
+    let provider = Arc::new(Provider::OpenRouter(CompletionsProvider::new(
+        format!("http://127.0.0.1:{port}"),
+        "mock-model".to_owned(),
+        Some("fixture-key".to_owned()),
+        Some("openrouter".to_owned()),
+    )));
+    let runtime = Arc::new(crate::runtime::AgentRuntime::new(pool.clone()));
+    let store = Arc::new(AgentMessageStore::new(pool.clone()));
+    let registry = Arc::new(ToolRegistry::new());
+    let session_ctx = Arc::new(SessionToolContext::new(vec![]));
+    let dispatcher = Arc::new(
+        InboxDispatcher::new(
+            turn_ctx(
+                &pool,
+                &temp_dir,
+                provider,
+                Arc::downgrade(&registry),
+                Arc::downgrade(&session_ctx),
+            )
+            .await,
+            store.clone(),
+            Arc::new(AgentTaskMemory::new(pool.clone())),
+            temp_dir.clone(),
+            Arc::new(tokio::sync::Notify::new()),
+            crate::safety::test_safety().await,
+        )
+        .with_runtime(runtime.clone()),
+    );
+
+    let msg = store
+        .send("main", "writer", "Long running work", AgentMessageState::Pending, None)
+        .await
+        .unwrap();
+
+    let worker = {
+        let dispatcher = dispatcher.clone();
+        tokio::spawn(async move { dispatcher.poll_once().await })
+    };
+    arrived_rx.await.unwrap();
+
+    let runs = runtime
+        .list_runs(crate::runtime::RunListFilter {
+            conversation_id: Some("inbox-writer".to_owned()),
+            limit: 5,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(runs.len(), 1);
+    runtime.abort_run(&runs[0].id).await.unwrap();
+
+    tokio::time::timeout(std::time::Duration::from_millis(500), closed_rx)
+        .await
+        .expect("teammate abort must drop provider socket immediately")
+        .unwrap();
+    worker.await.unwrap().unwrap();
+
+    let updated = runtime.get_run(&runs[0].id).await.unwrap();
+    assert_eq!(updated.state, crate::runtime::RunState::Aborted);
+    let msg_after = store.get(&msg.id).await.unwrap().unwrap();
+    assert_eq!(msg_after.state, AgentMessageState::Failed);
+
+    let _ = fs::remove_dir_all(&temp_dir);
+}
+
+#[tokio::test]
+async fn main_inbox_worker_does_not_consume_teammate_semaphore_permits() {
+    let pool = make_pool().await;
+    let temp_dir =
+        std::env::temp_dir().join(format!("inbox-semaphore-{}", uuid::Uuid::new_v4()));
+    fs::create_dir_all(&temp_dir).unwrap();
+    for i in 1..=4 {
+        seed_agent(&pool, &temp_dir, &format!("worker-{i}"), true).await;
+    }
+
+    // Occupy all 4 teammate worker slots on slow hanging provider sockets.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (release_tx, release_rx) = tokio::sync::watch::channel(false);
+    let reached = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let reached_srv = reached.clone();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let mut rx = release_rx.clone();
+            let reached = reached_srv.clone();
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 8192];
+                let _ = stream.read(&mut buf).await;
+                reached.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                while !*rx.borrow() {
+                    if rx.changed().await.is_err() {
+                        break;
+                    }
+                }
+                let sse_body = concat!(
+                    "data: {\"id\":\"x\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":null}]}\n\n",
+                    "data: {\"id\":\"x\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1,\"total_tokens\":2}}\n\n",
+                    "data: [DONE]\n\n"
+                );
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    sse_body.len(),
+                    sse_body
+                );
+                let _ = stream.write_all(resp.as_bytes()).await;
+            });
+        }
+    });
+
+    let provider = Arc::new(Provider::OpenRouter(CompletionsProvider::new(
+        format!("http://127.0.0.1:{port}"),
+        "mock-model".to_owned(),
+        Some("fixture-key".to_owned()),
+        Some("openrouter".to_owned()),
+    )));
+    let store = Arc::new(AgentMessageStore::new(pool.clone()));
+    let registry = Arc::new(ToolRegistry::new());
+    let session_ctx = Arc::new(SessionToolContext::new(vec![]));
+    let notify = Arc::new(tokio::sync::Notify::new());
+    let dispatcher = Arc::new(InboxDispatcher::new(
+        turn_ctx(
+            &pool,
+            &temp_dir,
+            provider,
+            Arc::downgrade(&registry),
+            Arc::downgrade(&session_ctx),
+        )
+        .await,
+        store.clone(),
+        Arc::new(AgentTaskMemory::new(pool.clone())),
+        temp_dir.clone(),
+        notify.clone(),
+        crate::safety::test_safety().await,
+    ));
+
+    for i in 1..=4 {
+        store
+            .send(
+                "main",
+                &format!("worker-{i}"),
+                "Hold slot",
+                AgentMessageState::Pending,
+                None,
+            )
+            .await
+            .unwrap();
+    }
+
+    let task = dispatcher.clone().start();
+    notify.notify_one();
+    tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        while reached.load(std::sync::atomic::Ordering::SeqCst) < 4 {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("all 4 teammate permits should be occupied");
+
+    // While all 4 teammate Semaphore(4) permits are held, send a message to `main` and
+    // verify `main`'s inbox worker wakes without waiting for any teammate permit.
+    struct TestBroker;
+    #[async_trait::async_trait]
+    impl crate::system_broker::ShellExecutor for TestBroker {
+        async fn execute_shell(
+            &self,
+            _request: crate::system_broker::ShellExecRequest,
+        ) -> rushdino_common::Result<crate::system_broker::ShellExecResult> {
+            Err(rushdino_common::AppError::Agent("unused".into()))
+        }
+    }
+    #[async_trait::async_trait]
+    impl crate::system_broker::UserInputBroker for TestBroker {
+        async fn request_user_input(
+            &self,
+            _request: crate::system_broker::InputRequest,
+        ) -> rushdino_common::Result<crate::system_broker::InputRequestResult> {
+            Err(rushdino_common::AppError::Agent("unused".into()))
+        }
+    }
+    impl crate::system_broker::ImageGenerator for TestBroker {}
+
+    let main_provider = spawn_sse_provider("main-woke-immediately").await;
+    let engine_home = temp_dir.join("engine");
+    fs::create_dir_all(&engine_home).unwrap();
+    rushdino_common::init::ensure_rushdino_dir_at(&engine_home).unwrap();
+    crate::conversation::ConversationManager::new(pool.clone())
+        .create_user_conversation_with_id("desktop", "Desktop", "local", "desktop")
+        .await
+        .unwrap();
+    let engine = Arc::new(
+        crate::engine::AgentEngine::new(
+            crate::engine::deps::EngineBuildInput {
+                provider: main_provider,
+                pool: pool.clone(),
+                home_dir: engine_home,
+                brave_api_key: None,
+                brave_search_endpoint: "https://example.invalid".to_owned(),
+                allowed_external_hosts: Vec::new(),
+                gemini_api_key: None,
+                config: AgentConfig::default(),
+                thinking_level_override: None,
+                runtime: Arc::new(crate::runtime::AgentRuntime::new(pool.clone())),
+                system_broker: Arc::new(TestBroker),
+                jev: None,
+                tracing_config: rushdino_common::config::TracingConfig::default(),
+                trace_secrets: Vec::new(),
+                shared_redactor: None,
+                safety: crate::safety::test_safety().await,
+                capabilities: rushdino_common::config::CapabilitiesConfig::default(),
+                background: None,
+                background_processes: crate::background_processes::BackgroundProcesses::new(
+                    temp_dir.join("engine-bg"),
+                ),
+                tool_contributors: Vec::new(),
+            },
+            "openrouter".to_owned(),
+            rushdino_common::config::AuthMethod::ApiKey,
+        )
+        .unwrap(),
+    );
+    dispatcher.set_engine(Arc::downgrade(&engine));
+
+    let main_msg = store
+        .send_structured(crate::agent_message_store::SendMessageOptions {
+            from: "worker-1".to_owned(),
+            to: "main".to_owned(),
+            content: "Need main while teammates are busy".to_owned(),
+            state: AgentMessageState::Pending,
+            root_chat_conversation_id: Some("desktop".to_owned()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    notify.notify_one();
+
+    tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        loop {
+            let current = store.get(&main_msg.id).await.unwrap().unwrap();
+            if current.state == AgentMessageState::Processed {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("main inbox message must complete while all 4 teammate permits remain occupied");
+    assert_eq!(reached.load(std::sync::atomic::Ordering::SeqCst), 4);
+
+    let _ = release_tx.send(true);
+    let _ = task.stop.send(true);
+    let _ = task.task.await;
+    let _ = fs::remove_dir_all(&temp_dir);
+}
+
+#[tokio::test]
+async fn inbox_retry_deduplicates_user_message_and_uses_provider_label() {
+    let pool = make_pool().await;
+    let temp_dir =
+        std::env::temp_dir().join(format!("inbox-retry-dedup-{}", uuid::Uuid::new_v4()));
+    fs::create_dir_all(&temp_dir).unwrap();
+    seed_agent(&pool, &temp_dir, "writer", true).await;
+
+    let captured_requests = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let attempt = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let reqs_clone = captured_requests.clone();
+    let attempt_clone = attempt.clone();
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                break;
+            };
+            let reqs = reqs_clone.clone();
+            let attempt = attempt_clone.clone();
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 16384];
+                let n = stream.read(&mut buf).await.unwrap_or(0);
+                let raw = String::from_utf8_lossy(&buf[..n]).to_string();
+                let body = raw.split("\r\n\r\n").nth(1).unwrap_or("").to_string();
+                reqs.lock().unwrap().push(body);
+                let n_attempt = attempt.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let response = if n_attempt == 0 {
+                    "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 4\r\nConnection: close\r\n\r\nfail".to_owned()
+                } else {
+                    let sse = concat!(
+                        "data: {\"id\":\"x\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"recovered\"},\"finish_reason\":null}]}\n\n",
+                        "data: {\"id\":\"x\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+                        "data: [DONE]\n\n"
+                    );
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        sse.len(),
+                        sse
+                    )
+                };
+                let _ = stream.write_all(response.as_bytes()).await;
+            });
+        }
+    });
+
+    // CompletionsProvider with explicit gateway name: Provider::label() returns "openrouter"
+    // consistently (whereas earlier inbox code used Debug formatting of ProviderKind).
+    let provider = Arc::new(Provider::OpenRouter(CompletionsProvider::new(
+        format!("http://127.0.0.1:{port}"),
+        "mock-model".to_owned(),
+        Some("fixture-key".to_owned()),
+        Some("openrouter".to_owned()),
+    )));
+    let expected_label = provider.label().to_owned();
+    assert_eq!(expected_label, "openrouter");
+
+    let store = Arc::new(AgentMessageStore::new(pool.clone()));
+    let original = store
+        .send(
+            "main",
+            "writer",
+            "Do the task cleanly.",
+            AgentMessageState::Pending,
+            None,
+        )
+        .await
+        .unwrap();
+
+    let runtime = Arc::new(crate::runtime::AgentRuntime::new(pool.clone()));
+    let registry = Arc::new(ToolRegistry::new());
+    let session_ctx = Arc::new(SessionToolContext::new(vec![]));
+    let dispatcher = InboxDispatcher::new(
+        turn_ctx(
+            &pool,
+            &temp_dir,
+            provider,
+            Arc::downgrade(&registry),
+            Arc::downgrade(&session_ctx),
+        )
+        .await,
+        store.clone(),
+        Arc::new(AgentTaskMemory::new(pool.clone())),
+        temp_dir.clone(),
+        Arc::new(tokio::sync::Notify::new()),
+        crate::safety::test_safety().await,
+    )
+    .with_runtime(runtime);
+
+    // Attempt 1 fails -> message is failed; requeue for attempt 2.
+    dispatcher.poll_once().await.unwrap();
+    store.requeue(&original.id).await.unwrap();
+    dispatcher.poll_once().await.unwrap();
+
+    let conv_id = crate::agent_message_store::inbox_conversation_id("writer", "main");
+    let user_rows: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM messages WHERE conversation_id = ?1 AND role = 'user'",
+    )
+    .bind(&conv_id)
+    .fetch_one(pool.as_ref())
+    .await
+    .unwrap();
+    assert_eq!(user_rows, 1, "retry must not persist duplicate Role::User");
+
+    let run_provider: String = sqlx::query_scalar(
+        "SELECT provider FROM runtime_runs WHERE conversation_id = ?1 ORDER BY created_at DESC LIMIT 1",
+    )
+    .bind(&conv_id)
+    .fetch_one(pool.as_ref())
+    .await
+    .unwrap();
+    assert_eq!(run_provider, expected_label);
+
+    let reqs = captured_requests.lock().unwrap();
+    assert_eq!(reqs.len(), 2);
+    let second_req: serde_json::Value = serde_json::from_str(&reqs[1]).unwrap();
+    let msg_items = second_req["messages"].as_array().unwrap();
+    let user_turns = msg_items
+        .iter()
+        .filter(|item| item["role"] == "user")
+        .count();
+    assert_eq!(
+        user_turns, 1,
+        "retry request must contain exactly 1 user turn: {second_req}"
+    );
 
     let _ = fs::remove_dir_all(&temp_dir);
 }

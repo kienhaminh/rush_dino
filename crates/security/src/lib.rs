@@ -3,8 +3,8 @@ pub mod confinement;
 pub mod glob;
 pub mod guardrail;
 pub mod pairing;
-pub mod policy;
 pub mod rate_limit;
-pub mod shell_danger;
 pub mod taint;
 pub mod validation;
+
+pub use guardrail::secret_redactor::SecretRedactor;

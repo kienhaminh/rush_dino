@@ -362,3 +362,148 @@ fn cancelled_caller_still_persists_rotated_tokens() {
         );
     }
 }
+
+#[tokio::test]
+async fn openrouter_sign_in_validates_urls_and_exchanges_code() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use rushdino_common::config::Provider;
+
+    assert!(!crate::supports_sign_in(&Provider::OpenRouter));
+
+    assert!(crate::start_openrouter("https://evil.example/openrouter/callback", "st").is_err());
+    assert!(crate::start_openrouter("http://localhost:8080/openrouter/callback", "   ").is_err());
+
+    let callback = "http://localhost:43210/openrouter/callback";
+    let pending = crate::start_openrouter(callback, "state-123").unwrap();
+    assert!(pending.auth_url.starts_with("https://openrouter.ai/auth"));
+
+    assert!(
+        crate::complete_openrouter(
+            &pending,
+            callback,
+            "http://localhost:43210/openrouter/callback?code=abc&state=wrong",
+            None,
+        )
+        .await
+        .is_err()
+    );
+    assert!(
+        crate::complete_openrouter(
+            &pending,
+            callback,
+            "http://localhost:9999/openrouter/callback?code=abc&state=state-123",
+            None,
+        )
+        .await
+        .is_err()
+    );
+    let denied = crate::complete_openrouter(
+        &pending,
+        callback,
+        "http://localhost:43210/openrouter/callback?error=access_denied&error_description=User%20denied%20access&state=state-123",
+        None,
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(denied.contains("cancelled or denied"), "{denied}");
+    assert!(denied.contains("User denied access"), "{denied}");
+    let mismatched_error = crate::complete_openrouter(
+        &pending,
+        callback,
+        "http://localhost:43210/openrouter/callback?error=access_denied&state=wrong-state",
+        None,
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(mismatched_error.contains("state mismatch"), "{mismatched_error}");
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let expected_verifier = pending.verifier.clone();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut buf = [0u8; 4096];
+        let n = stream.read(&mut buf).unwrap();
+        let req = String::from_utf8_lossy(&buf[..n]);
+        assert!(req.contains("code-xyz"));
+        assert!(req.contains(&expected_verifier));
+        let body = r#"{"key":"sk-or-v1-test"}"#;
+        let resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        stream.write_all(resp.as_bytes()).unwrap();
+    });
+
+    let key = crate::complete_openrouter(
+        &pending,
+        callback,
+        &format!("{callback}?code=code-xyz&state=state-123"),
+        Some(&format!("http://{addr}/api/v1/auth/keys")),
+    )
+    .await
+    .unwrap();
+    server.join().unwrap();
+    assert_eq!(key, "sk-or-v1-test");
+}
+
+#[tokio::test]
+async fn cached_token_source_caches_valid_token_and_invalidates_on_credential_change_or_disconnect() {
+    use rushdino_common::config::{AuthMethod, Provider, ProviderProfile};
+
+    let home = std::env::temp_dir().join(format!(
+        "rushdino-cached-token-{}-{}",
+        std::process::id(),
+        rand::random::<u64>()
+    ));
+    std::fs::create_dir_all(&home).unwrap();
+    let path = home.join("credentials.toml");
+    let profile = ProviderProfile {
+        id: "primary".into(),
+        name: "Primary".into(),
+        provider_kind: Provider::OpenAI,
+        auth_method: AuthMethod::OAuth,
+        base_url: None,
+    };
+
+    let mut credentials = CredentialsConfig::default();
+    credentials.profiles.insert(
+        "primary".into(),
+        ProfileSecrets {
+            access_token: Some("token-v1".into()),
+            refresh_token: Some("refresh-1".into()),
+            token_expires_at: Some(i64::MAX),
+            ..Default::default()
+        },
+    );
+    credentials.save_to_path(&path).unwrap();
+
+    let source = crate::CachedTokenSource::new(profile, path.clone());
+    assert_eq!(source.valid_token().await.unwrap(), "token-v1");
+    // Second call hits in-memory cache with unchanged (mtime, len).
+    assert_eq!(source.valid_token().await.unwrap(), "token-v1");
+
+    // Overwriting credentials.toml with a different-length token invalidates immediately.
+    let mut updated = CredentialsConfig::default();
+    updated.profiles.insert(
+        "primary".into(),
+        ProfileSecrets {
+            access_token: Some("token-v2-longer".into()),
+            refresh_token: Some("refresh-2".into()),
+            token_expires_at: Some(i64::MAX),
+            ..Default::default()
+        },
+    );
+    updated.save_to_path(&path).unwrap();
+    assert_eq!(source.valid_token().await.unwrap(), "token-v2-longer");
+
+    // Disconnecting (removing profile) fails the very next call instead of serving stale cache.
+    CredentialsConfig::default().save_to_path(&path).unwrap();
+    let err = source.valid_token().await.unwrap_err().to_string();
+    assert!(err.contains("not signed in"), "{err}");
+
+    std::fs::remove_dir_all(home).unwrap();
+}

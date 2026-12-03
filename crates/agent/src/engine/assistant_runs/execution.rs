@@ -24,15 +24,12 @@ impl AgentEngine {
                     &session_id,
                     &conversation_id,
                     &user_input,
+                    job.origin,
                     provider_override.clone(),
                     &job.provider_name,
                     &model,
                     thinking_level_override.clone(),
-                    job.permission_policy,
-                    job.permission_task.clone(),
-                    job.permission_verified,
                     job.mission_id.clone(),
-                    job.oversight,
                     true,
                     persist_user_message,
                 ))
@@ -57,11 +54,6 @@ impl AgentEngine {
                                 }
                             }
                             Ok(snapshot) => {
-                                let _ = crate::approval_checkpoint::ApprovalCheckpointStore::new(
-                                    self.pool.clone(),
-                                )
-                                .delete_chain(&run_id)
-                                .await;
                                 if let Some(tx) = completion_tx {
                                     let _ = tx.send(
                                         if snapshot.state == crate::runtime::RunState::Completed {
@@ -90,11 +82,6 @@ impl AgentEngine {
                             }
                         }
                         Ok(snapshot) => {
-                            let _ = crate::approval_checkpoint::ApprovalCheckpointStore::new(
-                                self.pool.clone(),
-                            )
-                            .delete_chain(&run_id)
-                            .await;
                             let aborted = snapshot.state == crate::runtime::RunState::Aborted
                                 || snapshot.abort_requested;
                             let conv_source: Option<String> =
@@ -125,10 +112,7 @@ impl AgentEngine {
                                         provider_name: job.provider_name.clone(),
                                         model: model.clone(),
                                         thinking_level_override: thinking_level_override.clone(),
-                                        permission_policy: job.permission_policy,
-                                        permission_task: job.permission_task.clone(),
                                         mission_id: job.mission_id.clone(),
-                                        oversight: job.oversight,
                                         next_attempt: job.recovery_attempt.saturating_add(1),
                                     });
                                 }

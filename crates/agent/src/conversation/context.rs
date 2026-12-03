@@ -21,30 +21,14 @@ impl ConversationManager {
         model: &str,
         preserve: bool,
     ) -> Result<Vec<Message>> {
-        let row = sqlx::query(
-            "SELECT context_model, context_start_id, context_summary FROM conversations WHERE id = ?1",
-        )
-        .bind(id)
-        .fetch_optional(self.pool.as_ref())
-        .await?
-        .ok_or_else(|| AppError::NotFound(format!("conversation {id} not found")))?;
-        let previous_model: Option<String> = row.get("context_model");
-        let mut start_id: Option<String> = row.get("context_start_id");
-        let mut summary: Option<String> = row.get("context_summary");
+        let (previous_model, mut start_id, mut summary) = self.load_context_state(id).await?;
         if previous_model.as_deref() != Some(model) {
-            let mut tx = self.pool.begin().await?;
+            let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
             if !preserve
                 && previous_model.is_some()
                 && !legacy_model_alias(previous_model.as_deref(), model)
             {
-                start_id = sqlx::query_scalar(
-                    "SELECT id FROM messages WHERE conversation_id = ?1 AND role = 'user' \
-                     ORDER BY created_at DESC LIMIT 1 OFFSET ?2",
-                )
-                .bind(id)
-                .bind((SWITCH_CONTEXT_EXCHANGES - 1) as i64)
-                .fetch_optional(&mut *tx)
-                .await?;
+                start_id = self.switch_context_start_id(&mut *tx, id).await?;
                 summary = None;
             }
             sqlx::query(
@@ -59,24 +43,8 @@ impl ConversationManager {
             tx.commit().await?;
         }
 
-        let mut messages = match start_id.as_deref() {
-            Some(start) => match self.messages_from(id, start).await? {
-                Some(tail) => {
-                    let mut context: Vec<Message> = summary
-                        .as_deref()
-                        .map(|summary| crate::compaction::summary_pair(summary).to_vec())
-                        .unwrap_or_default();
-                    context.extend(tail);
-                    context
-                }
-                None => self.get_messages(id).await?,
-            },
-            None => self.get_messages(id).await?,
-        };
-        if id == rushdino_common::models::DESKTOP_CONVERSATION_ID {
-            messages = crate::context::completed_tool_history(&messages);
-        }
-        Ok(messages)
+        self.load_context_tail(id, start_id.as_deref(), summary.as_deref())
+            .await
     }
 
     /// The context a future turn with `model` would see, without changing the
@@ -95,6 +63,25 @@ impl ConversationManager {
         id: &str,
         model: Option<&str>,
     ) -> Result<Vec<Message>> {
+        let (previous_model, mut start_id, mut summary) = self.load_context_state(id).await?;
+        if model.is_some_and(|model| {
+            previous_model.as_deref() != Some(model)
+                && previous_model.is_some()
+                && !legacy_model_alias(previous_model.as_deref(), model)
+        }) {
+            let pool = self.pool.as_ref();
+            start_id = self.switch_context_start_id(pool, id).await?;
+            summary = None;
+        }
+
+        self.load_context_tail(id, start_id.as_deref(), summary.as_deref())
+            .await
+    }
+
+    async fn load_context_state(
+        &self,
+        id: &str,
+    ) -> Result<(Option<String>, Option<String>, Option<String>)> {
         let row = sqlx::query(
             "SELECT context_model, context_start_id, context_summary FROM conversations WHERE id = ?1",
         )
@@ -102,30 +89,38 @@ impl ConversationManager {
         .fetch_optional(self.pool.as_ref())
         .await?
         .ok_or_else(|| AppError::NotFound(format!("conversation {id} not found")))?;
-        let previous_model: Option<String> = row.get("context_model");
-        let mut start_id: Option<String> = row.get("context_start_id");
-        let mut summary: Option<String> = row.get("context_summary");
-        if model.is_some_and(|model| {
-            previous_model.as_deref() != Some(model)
-                && previous_model.is_some()
-                && !legacy_model_alias(previous_model.as_deref(), model)
-        }) {
-            start_id = sqlx::query_scalar(
-                "SELECT id FROM messages WHERE conversation_id = ?1 AND role = 'user' \
-                 ORDER BY created_at DESC LIMIT 1 OFFSET ?2",
-            )
-            .bind(id)
-            .bind((SWITCH_CONTEXT_EXCHANGES - 1) as i64)
-            .fetch_optional(self.pool.as_ref())
-            .await?;
-            summary = None;
-        }
+        Ok((
+            row.get("context_model"),
+            row.get("context_start_id"),
+            row.get("context_summary"),
+        ))
+    }
 
-        let mut messages = match start_id.as_deref() {
+    async fn switch_context_start_id<'e, E: sqlx::Executor<'e, Database = sqlx::Sqlite>>(
+        &self,
+        executor: E,
+        id: &str,
+    ) -> Result<Option<String>> {
+        Ok(sqlx::query_scalar(
+            "SELECT id FROM messages WHERE conversation_id = ?1 AND role = 'user' \
+             ORDER BY created_at DESC LIMIT 1 OFFSET ?2",
+        )
+        .bind(id)
+        .bind((SWITCH_CONTEXT_EXCHANGES - 1) as i64)
+        .fetch_optional(executor)
+        .await?)
+    }
+
+    async fn load_context_tail(
+        &self,
+        id: &str,
+        start_id: Option<&str>,
+        summary: Option<&str>,
+    ) -> Result<Vec<Message>> {
+        let mut messages = match start_id {
             Some(start) => match self.messages_from(id, start).await? {
                 Some(tail) => {
                     let mut context: Vec<Message> = summary
-                        .as_deref()
                         .map(crate::compaction::summary_pair)
                         .map(|pair| pair.to_vec())
                         .unwrap_or_default();
@@ -207,6 +202,7 @@ impl ConversationManager {
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
+        self.notify_commit(conversation_id);
         Ok(true)
     }
 }

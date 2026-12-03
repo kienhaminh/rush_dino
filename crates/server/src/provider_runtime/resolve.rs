@@ -100,6 +100,7 @@ pub(crate) async fn resolve_default_provider(
     ))
 }
 
+#[cfg(test)]
 pub async fn resolve_selected_provider(
     config: &AppConfig,
     credentials: &mut CredentialsConfig,
@@ -107,8 +108,27 @@ pub async fn resolve_selected_provider(
     profile_id: &str,
     model: Option<&str>,
 ) -> Result<ResolvedRuntimeProvider> {
+    resolve_selected_provider_with_catalogs(
+        config,
+        credentials,
+        credentials_path,
+        None,
+        profile_id,
+        model,
+    )
+    .await
+}
+
+pub(crate) async fn resolve_selected_provider_with_catalogs(
+    config: &AppConfig,
+    credentials: &mut CredentialsConfig,
+    credentials_path: &Path,
+    catalogs: Option<&crate::gateway_catalog::GatewayCatalogs>,
+    profile_id: &str,
+    model: Option<&str>,
+) -> Result<ResolvedRuntimeProvider> {
     let Some(model) = model.map(str::trim).filter(|model| !model.is_empty()) else {
-        return resolve_profile_provider(config, credentials, credentials_path, profile_id).await;
+        return resolve_profile(config, credentials, credentials_path, profile_id, None).await;
     };
     let (profile, mut catalog) =
         crate::provider_profiles::load_profile_catalog(config, profile_id)?;
@@ -116,57 +136,23 @@ pub async fn resolve_selected_provider(
         catalog.iter().any(|entry| entry.id == model)
     };
     if !listed(&catalog) {
-        catalog = match profile.provider_kind {
-            Provider::OpenRouter => {
-                crate::openrouter_catalog::OpenRouterCatalog::new(config.data_dir.clone())
-                    .models(&profile, false)
-                    .await?
-                    .models
+        let fallback_catalogs;
+        let catalogs = match catalogs {
+            Some(catalogs) => catalogs,
+            None => {
+                fallback_catalogs = crate::gateway_catalog::GatewayCatalogs::new(config);
+                &fallback_catalogs
             }
-            Provider::Vercel => {
-                crate::vercel_catalog::VercelCatalog::new(config.data_dir.clone())
-                    .models(&profile, false)
-                    .await?
-                    .models
-            }
-            Provider::OpenCode => {
-                crate::opencode_catalog::OpenCodeCatalog::new(
-                    config.data_dir.clone(),
-                    config.opencode_metadata_url.clone(),
-                )
-                .models(&profile, false)
-                .await?
-                .models
-            }
-            _ => catalog,
         };
+        if let Some(fetched) = catalogs.models(&profile, false).await? {
+            catalog = fetched.models;
+        }
     }
     if !listed(&catalog) && !profile.is_test_mock() {
         return Err(AppError::Validation(format!(
             "Model '{model}' is unavailable for this provider"
         )));
     }
-    resolve_profile_model(config, credentials, credentials_path, profile_id, model).await
-}
-
-/// The provider `profile_id` names, running the model Main chat picked for it.
-async fn resolve_profile_provider(
-    config: &AppConfig,
-    credentials: &mut CredentialsConfig,
-    credentials_path: &Path,
-    profile_id: &str,
-) -> Result<ResolvedRuntimeProvider> {
-    resolve_profile(config, credentials, credentials_path, profile_id, None).await
-}
-
-/// The provider `profile_id` names, running `model`; the caller has checked the catalog.
-async fn resolve_profile_model(
-    config: &AppConfig,
-    credentials: &mut CredentialsConfig,
-    credentials_path: &Path,
-    profile_id: &str,
-    model: &str,
-) -> Result<ResolvedRuntimeProvider> {
     resolve_profile(
         config,
         credentials,
@@ -184,22 +170,6 @@ async fn resolve_profile(
     profile_id: &str,
     model: Option<&str>,
 ) -> Result<ResolvedRuntimeProvider> {
-    if let Some(kind) = crate::provider_profiles::legacy_profile_kind(profile_id) {
-        // The requested model, else a saved legacy choice's, runs on whichever account it falls to.
-        let saved_model = model.or(config.chat_model_for(profile_id));
-        if let Some(resolved) = first_signed_in(
-            config,
-            credentials,
-            credentials_path,
-            kind,
-            model,
-            saved_model,
-        )
-        .await
-        {
-            return Ok(resolved);
-        }
-    }
     let profile = require_profile(config, profile_id)?;
     let model = match model {
         Some(model) => model,
@@ -255,8 +225,8 @@ fn is_official_openai_endpoint(base_url: Option<&str>) -> bool {
 }
 
 /// The first signed-in `kind` account with a Main chat model (its own, else `saved_model`),
-/// running `model` or that one: what a legacy `openai` or `anthropic` id, and the default model
-/// when no profile qualifies, fall to. API-key profiles are never used.
+/// running `model` or that one: what the default model when no profile qualifies falls to. API-key
+/// profiles are never used.
 async fn first_signed_in(
     config: &AppConfig,
     credentials: &mut CredentialsConfig,

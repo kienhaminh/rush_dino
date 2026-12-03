@@ -4,20 +4,26 @@ use axum::{
     extract::{Path, Query, State},
     Json,
 };
-use serde::Deserialize;
-use uuid::Uuid;
+use serde::{Deserialize, Serialize};
 
-use rushdino_agent::{InputRequestResult, RunKind, RunListFilter, RunSnapshot, RunState};
-use rushdino_common::{commands::CommandStatus, error::RefusalKind, AppError, Result};
+use rushdino_agent::{
+    sessions::{SessionDetail, SessionSummary},
+    RunKind, RunListFilter, RunSnapshot, RunState,
+};
+use rushdino_common::Result;
 
-use crate::state::AppState;
+use crate::{
+    run_operations::{
+        abort_http_run, list_background_runs as list_background, list_runs as list_run_items,
+        start_http_run, StartRunInput,
+    },
+    state::AppState,
+};
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreateRunRequest {
     pub message: String,
-    #[serde(default, rename = "permissionPolicy", alias = "permission_policy")]
-    pub _permission_policy: rushdino_agent::caller::PermissionPolicy,
     #[serde(default)]
     pub skill_names: Vec<String>,
     pub session_id: Option<String>,
@@ -59,6 +65,7 @@ pub async fn steer_run(
     State(state): State<AppState>,
     Json(payload): Json<SteerRunRequest>,
 ) -> Result<Json<RunSnapshot>> {
+    crate::input_guard::validate_inbound_text(&payload.message)?;
     Ok(Json(
         state
             .engine()?
@@ -79,18 +86,9 @@ pub async fn create_run(
         .into_iter()
         .filter(|name| seen_skills.insert(name.clone()))
         .collect();
-    let owner = state.operator.principal().id;
-    let logical_owner = rushdino_common::digest::sha256_hex(
-        serde_json::json!([owner, Option::<serde_json::Value>::None]).to_string(),
-    );
-    // Legacy HTTP has no retry key: each request is a new admission, not a retry promise.
-    let request_id = Uuid::new_v4().to_string();
-    let admission = crate::run_operations::start(
-        state.runtime.as_ref(),
-        &logical_owner,
-        None,
-        &request_id,
-        crate::run_operations::StartRunInput {
+    let run = start_http_run(
+        &state,
+        StartRunInput {
             message: payload.message,
             conversation_id: payload.conversation_id,
             session_id: payload.session_id,
@@ -99,38 +97,11 @@ pub async fn create_run(
             thinking_mode: payload.thinking_mode,
             skill_names,
         },
+        None,
     )
     .await?;
-    let data = match (admission.status, admission.data) {
-        (CommandStatus::Accepted | CommandStatus::Succeeded, Some(data)) => data,
-        _ => {
-            return Err(AppError::Refused {
-                kind: RefusalKind::Conflict,
-                code: "run_admission_unknown",
-                message: format!(
-                    "Run admission outcome is unknown for request {request_id}. Inspect existing runs before submitting new work; this request was not retried."
-                ),
-            });
-        }
-    };
-    tracing::info!(target: "rushdino_latency", run_id = %data.run.id,
+    tracing::info!(target: "rushdino_latency", run_id = %run.id,
         elapsed_us = started.elapsed().as_micros() as u64, "http_run_admission_latency");
-    let run = state
-        .runtime
-        .agent_runtime()
-        .get_run(&data.run.id)
-        .await
-        .map_err(|error| {
-            tracing::warn!(%error, run_id=%data.run.id, "admitted HTTP run snapshot is unavailable");
-            AppError::Refused {
-                kind: RefusalKind::Conflict,
-                code: "run_snapshot_unavailable",
-                message: format!(
-                    "Run {} was admitted, but its current snapshot could not be read. Inspect this run; do not resubmit the work.",
-                    data.run.id
-                ),
-            }
-        })?;
     Ok(Json(run))
 }
 
@@ -147,10 +118,7 @@ pub async fn list_runs(
         reach: Some(rushdino_agent::caller::SessionReach::of(None)),
         limit: query.limit.unwrap_or(50),
     };
-    let items = match state.engine_opt() {
-        Some(engine) => engine.list_runs(filter, None).await?,
-        None => state.runtime.agent_runtime().list_runs(filter).await?,
-    };
+    let items = list_run_items(&state, filter).await?;
     Ok(Json(serde_json::json!({ "items": items })))
 }
 
@@ -163,32 +131,11 @@ pub async fn get_run(
     Ok(Json(detail))
 }
 
-/// Titles a completed run in a few words, once, and returns the title.
-pub async fn summarize_run(
-    Path(run_id): Path<String>,
-    State(state): State<AppState>,
-) -> Result<Json<serde_json::Value>> {
-    let summary = state.engine()?.summarize_run(&run_id).await?;
-    Ok(Json(serde_json::json!({ "summary": summary })))
-}
-
 pub async fn abort_run(
     Path(run_id): Path<String>,
     State(state): State<AppState>,
 ) -> Result<Json<RunSnapshot>> {
-    let engine = state.engine()?;
-    engine.ensure_sees_run(&run_id, None).await?;
-    let snapshot = engine.abort_run(&run_id).await?;
-
-    if let Some(request) = state.input_gate.find_pending_for_run(&run_id).await {
-        let _ = state
-            .input_gate
-            .resolve(&request.request_id, InputRequestResult::cancelled())
-            .await;
-    }
-
-    let refreshed = engine.get_run(&run_id).await.unwrap_or(snapshot);
-    Ok(Json(refreshed))
+    Ok(Json(abort_http_run(&state.runtime, &run_id).await?))
 }
 
 pub async fn wait_for_run(
@@ -218,4 +165,42 @@ pub async fn list_session_runs(
         .session_runs(&session_id, None, query.limit.unwrap_or(20))
         .await?;
     Ok(Json(serde_json::json!({ "items": items })))
+}
+
+// ---- Background Runs ------------------------------------------------------------------------
+
+pub async fn list_background_runs(
+    State(state): State<AppState>,
+) -> Result<Json<serde_json::Value>> {
+    let items = list_background(&state).await?;
+    Ok(Json(serde_json::json!({"items": items})))
+}
+
+// ---- Sessions -------------------------------------------------------------------------------
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionsResponse {
+    pub items: Vec<SessionSummary>,
+}
+
+pub async fn list_sessions(State(state): State<AppState>) -> Result<Json<SessionsResponse>> {
+    let items = state.engine()?.list_sessions(None).await?;
+    Ok(Json(SessionsResponse { items }))
+}
+
+pub async fn get_session(
+    Path(id): Path<String>,
+    State(state): State<AppState>,
+) -> Result<Json<SessionDetail>> {
+    Ok(Json(state.engine()?.session_detail(&id, None).await?))
+}
+
+pub async fn reset_session(
+    Path(id): Path<String>,
+    State(state): State<AppState>,
+) -> Result<Json<SessionSummary>> {
+    Ok(Json(
+        state.engine()?.reset_session_summary(&id, None).await?,
+    ))
 }

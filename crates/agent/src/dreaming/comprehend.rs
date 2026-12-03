@@ -67,7 +67,7 @@ impl Consolidator<'_> {
         let Some(episode) = self.episode(newest).await? else {
             return Ok(Comprehended::Waiting);
         };
-        let others: Vec<String> = records::active_guidance(self.pool, self.scope)
+        let others: Vec<String> = records::active_guidance(self.pool)
             .await?
             .into_iter()
             .filter(|item| !candidate.excluded_ids.contains(&item.id))
@@ -109,8 +109,8 @@ impl Consolidator<'_> {
     /// with whether they passed. An item that fails one is retired, with undo, unless such a
     /// retire was undone.
     pub(super) async fn rerun_regressions(&self) -> Result<()> {
-        let items = records::active_guidance(self.pool, self.scope).await?;
-        let pending = records::pending_edits(self.pool, self.scope).await?;
+        let items = records::active_guidance(self.pool).await?;
+        let pending = records::pending_edits(self.pool).await?;
         for item in &items {
             let cases = records::cases(self.pool, &item.id).await?;
             let Some(newest) = cases.last().filter(|newest| newest.model != self.model) else {
@@ -146,7 +146,6 @@ impl Consolidator<'_> {
                 .is_some_and(|key| pending.contains(&key))
                 || records::turned_down_edit(
                     self.pool,
-                    self.scope,
                     "retire",
                     std::slice::from_ref(&item.id),
                 )

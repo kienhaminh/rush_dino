@@ -13,7 +13,7 @@ use crate::state::AppState;
 #[serde(rename_all = "camelCase")]
 pub struct AttentionSummary {
     pub total: usize,
-    pub approvals: usize,
+    pub questions: usize,
     pub paused: usize,
     pub blockers: usize,
     pub failed_routines: usize,
@@ -50,21 +50,16 @@ pub struct AttentionResponse {
 
 pub(crate) async fn collect_attention(state: &AppState) -> Result<AttentionResponse> {
     let mut items = Vec::new();
-    let mut approvals = 0usize;
+    let mut questions = 0usize;
     let mut paused = 0usize;
     let mut blockers = 0usize;
     let mut failed_routines = 0usize;
     let mut budget_alerts = 0usize;
     let mut pending_channels = 0usize;
 
-    // 1. Pending approval / question input requests.
-    for req in state.input_gate.list_pending().await {
-        approvals += 1;
-        let kind = if req.payload.approval.is_some() {
-            "approval"
-        } else {
-            "question"
-        };
+    // 1. Pending question input requests.
+    for req in state.input_gate.list_pending() {
+        questions += 1;
         let detail = req
             .payload
             .spec
@@ -73,7 +68,7 @@ pub(crate) async fn collect_attention(state: &AppState) -> Result<AttentionRespo
             .unwrap_or_else(|| "Waiting for operator input".to_owned());
         items.push(AttentionItem {
             id: format!("input:{}", req.request_id),
-            kind: kind.to_owned(),
+            kind: "question".to_owned(),
             severity: "high".to_owned(),
             title: req.payload.spec.title.clone(),
             detail,
@@ -268,7 +263,7 @@ pub(crate) async fn collect_attention(state: &AppState) -> Result<AttentionRespo
 
     let summary = AttentionSummary {
         total: items.len(),
-        approvals,
+        questions,
         paused,
         blockers,
         failed_routines,

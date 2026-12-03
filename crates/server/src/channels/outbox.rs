@@ -1,25 +1,31 @@
 //! Outgoing channel messages: bots' answers, Main's `send_user` messages in a channel
 //! conversation, and `channel_send`, each sent at most once (docs/features/channels.md#speaking-out).
 
-use std::time::Duration;
+use std::{sync::Weak, time::Duration};
 
 use chrono::Utc;
 use sqlx::{Row, SqlitePool};
-use uuid::Uuid;
 
 use rushdino_agent::{agent_manager::MAIN_BOT_ID, channel_turn};
 use rushdino_common::Result;
 
-use crate::state::AppState;
+use crate::runtime_state::RuntimeState;
+
+use super::{
+    platform::{ChannelPlatformRegistry, DeliveryError},
+    records,
+};
 
 const TICK: Duration = Duration::from_millis(750);
 const BATCH: i64 = 50;
+const MAX_OUTBOX_ATTEMPTS: i64 = 3;
+const MAX_RETRY_BACKOFF: Duration = Duration::from_secs(30);
 
 /// Marks sends a crash interrupted as failed instead of sending them again.
 pub async fn recover_interrupted_sends(pool: &SqlitePool) -> Result<()> {
     sqlx::query(
         "UPDATE channel_messages SET state = 'failed', \
-         error = 'interrupted before delivery was confirmed', updated_at = ?1 \
+         error = 'interrupted before delivery was confirmed', next_attempt_at = NULL, updated_at = ?1 \
          WHERE direction = 'out' AND state = 'sending'",
     )
     .bind(Utc::now().to_rfc3339())
@@ -28,55 +34,46 @@ pub async fn recover_interrupted_sends(pool: &SqlitePool) -> Result<()> {
     Ok(())
 }
 
-/// Starts the outbox loop once per app.
-pub fn spawn_outbox_worker(state: AppState) {
-    tokio::spawn(async move {
-        if let Err(error) = recover_interrupted_sends(state.pool().as_ref()).await {
-            tracing::warn!(%error, "failed to recover interrupted channel sends");
-        }
-        loop {
-            if let Err(error) = tick(&state).await {
-                tracing::warn!(%error, "channel outbox tick failed");
+/// Runs the cancellable outbox loop once per app using weak references to break reference cycles.
+pub(crate) async fn run_outbox_worker(
+    runtime: Weak<RuntimeState>,
+    platforms: Weak<ChannelPlatformRegistry>,
+    cancel: tokio_util::sync::CancellationToken,
+) {
+    let Some(rt) = runtime.upgrade() else {
+        return;
+    };
+    if let Err(error) = recover_interrupted_sends(rt.pool().as_ref()).await {
+        tracing::warn!(%error, "failed to recover interrupted channel sends");
+    }
+    drop(rt);
+    loop {
+        let (Some(rt), Some(registry)) = (runtime.upgrade(), platforms.upgrade()) else {
+            break;
+        };
+        tokio::select! {
+            _ = cancel.cancelled() => break,
+            res = tick(&rt, &registry) => {
+                if let Err(error) = res {
+                    tracing::warn!(%error, "channel outbox tick failed");
+                }
             }
-            tokio::time::sleep(TICK).await;
         }
-    });
+        drop(rt);
+        drop(registry);
+        tokio::select! {
+            _ = cancel.cancelled() => break,
+            _ = tokio::time::sleep(TICK) => {}
+        }
+    }
 }
 
 /// One pass: queue what bots said, then send what is queued.
-pub async fn tick(state: &AppState) -> Result<()> {
-    let pool = state.pool();
+async fn tick(runtime: &RuntimeState, platforms: &ChannelPlatformRegistry) -> Result<()> {
+    let pool = runtime.pool();
     queue_main_notifications(pool.as_ref()).await?;
     queue_replies(pool.as_ref()).await?;
-    send_pending(state).await
-}
-
-async fn insert_out(
-    pool: &SqlitePool,
-    channel_id: &str,
-    bot_id: &str,
-    text: &str,
-    reply_to: Option<&str>,
-    source_ref: &str,
-    state: &str,
-) -> Result<()> {
-    let now = Utc::now().to_rfc3339();
-    sqlx::query(
-        "INSERT OR IGNORE INTO channel_messages \
-         (id, channel_id, direction, bot_id, reply_to_platform_message_id, text, state, source_ref, created_at, updated_at) \
-         VALUES (?1, ?2, 'out', ?3, ?4, ?5, ?6, ?7, ?8, ?8)",
-    )
-    .bind(Uuid::new_v4().to_string())
-    .bind(channel_id)
-    .bind(bot_id)
-    .bind(reply_to)
-    .bind(text.trim())
-    .bind(state)
-    .bind(source_ref)
-    .bind(&now)
-    .execute(pool)
-    .await?;
-    Ok(())
+    send_pending(pool.as_ref(), platforms).await
 }
 
 /// Main speaks in a channel conversation through `send_user` and its run outcome.
@@ -104,7 +101,7 @@ async fn queue_main_notifications(pool: &SqlitePool) -> Result<()> {
         } else {
             "pending"
         };
-        insert_out(
+        records::insert_outbound(
             pool,
             &channel_id,
             MAIN_BOT_ID,
@@ -155,7 +152,7 @@ async fn queue_replies(pool: &SqlitePool) -> Result<()> {
         } else {
             "pending"
         };
-        insert_out(
+        records::insert_outbound(
             pool,
             &channel_id,
             &bot_id,
@@ -169,16 +166,22 @@ async fn queue_replies(pool: &SqlitePool) -> Result<()> {
     Ok(())
 }
 
-async fn send_pending(state: &AppState) -> Result<()> {
-    let pool = state.pool();
+pub(super) async fn send_pending(
+    pool: &SqlitePool,
+    platforms: &ChannelPlatformRegistry,
+) -> Result<()> {
+    let now_unix = Utc::now().timestamp();
     let rows = sqlx::query(
-        "SELECT m.id, m.bot_id, m.text, m.reply_to_platform_message_id, \
+        "SELECT m.id, m.bot_id, m.text, m.reply_to_platform_message_id, m.attempts, \
                 c.platform, c.external_chat_id, c.external_thread_id, c.state AS channel_state \
          FROM channel_messages m JOIN channels c ON c.id = m.channel_id \
-         WHERE m.direction = 'out' AND m.state = 'pending' ORDER BY m.created_at LIMIT ?1",
+         WHERE m.direction = 'out' AND m.state = 'pending' \
+           AND (m.next_attempt_at IS NULL OR m.next_attempt_at <= ?1) \
+         ORDER BY m.created_at LIMIT ?2",
     )
+    .bind(now_unix)
     .bind(BATCH)
-    .fetch_all(pool.as_ref())
+    .fetch_all(pool)
     .await?;
     for row in rows {
         let id: String = row.get("id");
@@ -187,7 +190,7 @@ async fn send_pending(state: &AppState) -> Result<()> {
         )
         .bind(&id)
         .bind(Utc::now().to_rfc3339())
-        .execute(pool.as_ref())
+        .execute(pool)
         .await?
         .rows_affected();
         if claimed == 0 {
@@ -195,49 +198,104 @@ async fn send_pending(state: &AppState) -> Result<()> {
         }
         let channel_state: String = row.get("channel_state");
         let result = if channel_state != "active" {
-            Err(format!("channel is {channel_state}"))
+            Err(DeliveryError::Permanent(format!(
+                "channel is {channel_state}"
+            )))
         } else {
             let bot_id: Option<String> = row.get("bot_id");
             let platform: String = row.get("platform");
-            match (bot_id, platform.as_str()) {
-                (Some(bot_id), "telegram") => state
-                    .telegram
-                    .deliver(
-                        state,
-                        &bot_id,
-                        &row.get::<String, _>("external_chat_id"),
-                        &row.get::<String, _>("external_thread_id"),
-                        row.get::<Option<String>, _>("reply_to_platform_message_id")
-                            .as_deref(),
-                        &row.get::<String, _>("text"),
-                    )
-                    .await
-                    .map_err(|error| error.to_string()),
-                (None, _) => Err("the sending bot no longer exists".to_owned()),
-                (_, other) => Err(format!("no adapter for platform {other}")),
+            match (bot_id, platforms.get(platform.as_str())) {
+                (Some(bot_id), Some(adapter)) => {
+                    adapter
+                        .deliver(
+                            &bot_id,
+                            &row.get::<String, _>("external_chat_id"),
+                            &row.get::<String, _>("external_thread_id"),
+                            row.get::<Option<String>, _>("reply_to_platform_message_id")
+                                .as_deref(),
+                            &row.get::<String, _>("text"),
+                        )
+                        .await
+                }
+                (None, _) => Err(DeliveryError::Permanent(
+                    "the sending bot no longer exists".to_owned(),
+                )),
+                (_, None) => Err(DeliveryError::Permanent(format!(
+                    "no adapter for platform {platform}"
+                ))),
             }
         };
         let now = Utc::now().to_rfc3339();
         match result {
             Ok(platform_id) => {
                 sqlx::query(
-                    "UPDATE channel_messages SET state = 'sent', platform_message_id = ?2, error = NULL, updated_at = ?3 WHERE id = ?1",
+                    "UPDATE channel_messages SET state = 'sent', platform_message_id = ?2, error = NULL, next_attempt_at = NULL, updated_at = ?3 WHERE id = ?1",
                 )
                 .bind(&id)
-                .bind(platform_id.map(|id| id.to_string()))
+                .bind(platform_id)
                 .bind(&now)
-                .execute(pool.as_ref())
+                .execute(pool)
                 .await?;
             }
-            Err(error) => {
+            Err(DeliveryError::Transient {
+                message,
+                retry_after,
+            }) => {
+                let current_attempts: i64 = row.get("attempts");
+                let attempts = current_attempts.saturating_add(1);
+                if attempts < MAX_OUTBOX_ATTEMPTS {
+                    let delay = retry_after
+                        .unwrap_or_else(|| {
+                            Duration::from_secs(
+                                2u64.saturating_pow(attempts.try_into().unwrap_or(1)),
+                            )
+                        })
+                        .min(MAX_RETRY_BACKOFF);
+                    let delay_secs = if delay.is_zero() {
+                        0
+                    } else {
+                        i64::try_from(delay.as_secs().max(1)).unwrap_or(i64::MAX)
+                    };
+                    let next_attempt_at = Utc::now().timestamp().saturating_add(delay_secs);
+                    tracing::warn!(
+                        message = %id,
+                        attempt = attempts,
+                        delay_secs = delay_secs,
+                        error = %message,
+                        "transient channel delivery failure — scheduling bounded retry"
+                    );
+                    sqlx::query(
+                        "UPDATE channel_messages SET state = 'pending', attempts = ?2, next_attempt_at = ?3, error = ?4, updated_at = ?5 WHERE id = ?1",
+                    )
+                    .bind(&id)
+                    .bind(attempts)
+                    .bind(next_attempt_at)
+                    .bind(&message)
+                    .bind(&now)
+                    .execute(pool)
+                    .await?;
+                } else {
+                    tracing::warn!(message = %id, error = %message, "channel message not delivered after retries");
+                    sqlx::query(
+                        "UPDATE channel_messages SET state = 'failed', attempts = ?2, next_attempt_at = NULL, error = ?3, updated_at = ?4 WHERE id = ?1",
+                    )
+                    .bind(&id)
+                    .bind(attempts)
+                    .bind(&message)
+                    .bind(&now)
+                    .execute(pool)
+                    .await?;
+                }
+            }
+            Err(DeliveryError::Permanent(error)) => {
                 tracing::warn!(message = %id, %error, "channel message not delivered");
                 sqlx::query(
-                    "UPDATE channel_messages SET state = 'failed', error = ?2, updated_at = ?3 WHERE id = ?1",
+                    "UPDATE channel_messages SET state = 'failed', next_attempt_at = NULL, error = ?2, updated_at = ?3 WHERE id = ?1",
                 )
                 .bind(&id)
                 .bind(&error)
                 .bind(&now)
-                .execute(pool.as_ref())
+                .execute(pool)
                 .await?;
             }
         }

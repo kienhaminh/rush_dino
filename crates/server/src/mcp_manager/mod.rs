@@ -26,10 +26,10 @@ use serde::Serialize;
 use serde_json::Value;
 use tracing::{error, info};
 
-use rushdino_agent::tool_registry::ToolRegistry;
+use rushdino_agent::tool_registry::{ToolRegistry, ToolSource};
 use rushdino_common::McpServerConfig;
 
-use protocol::{discover_tools, McpDiscoveredTool};
+use protocol::{discover_tools, McpDiscoveredTool, McpSession};
 use sse::SseReader;
 use tools::mcp_tools;
 
@@ -58,6 +58,7 @@ struct McpServerState {
     status: McpConnectionStatus,
     tools: Vec<McpDiscoveredTool>,
     last_seen_at: Option<Instant>,
+    session: Option<Arc<McpSession>>,
 }
 
 /// Manages connections to all configured external MCP servers.
@@ -86,17 +87,22 @@ impl McpManager {
     }
 
     fn http_client(&self) -> &reqwest::Client {
-        self.http.get_or_init(reqwest::Client::new)
+        self.http.get_or_init(|| {
+            reqwest::Client::builder()
+                .connect_timeout(Duration::from_secs(15))
+                .build()
+                .unwrap_or_else(|_| reqwest::Client::new())
+        })
     }
 
     /// Replace the server list and (re)connect to every configured server.
     /// Servers that were removed are dropped.
-    pub async fn reconcile(&self, servers: &[McpServerConfig]) {
+    pub fn reconcile(&self, servers: &[McpServerConfig]) {
         self.reconcile_inner(servers, None);
     }
 
     /// Like `reconcile`, and publishes discovered tools into `registry`.
-    pub async fn reconcile_and_register(
+    pub fn reconcile_and_register(
         &self,
         servers: &[McpServerConfig],
         registry: Arc<ToolRegistry>,
@@ -106,12 +112,15 @@ impl McpManager {
 
     fn reconcile_inner(&self, servers: &[McpServerConfig], registry: Option<Arc<ToolRegistry>>) {
         if let Some(registry) = &registry {
-            *self.registry.write().expect("mcp registry lock poisoned") = Arc::downgrade(registry);
+            *self
+                .registry
+                .write()
+                .unwrap_or_else(|e| e.into_inner()) = Arc::downgrade(registry);
         }
         let new_names: std::collections::HashSet<String> =
             servers.iter().map(|s| s.name.clone()).collect();
 
-        let mut watchers = self.watchers.lock().expect("mcp watchers lock poisoned");
+        let mut watchers = self.watchers.lock().unwrap_or_else(|e| e.into_inner());
         watchers.retain(|name, watcher| {
             let keep = new_names.contains(name);
             if !keep {
@@ -120,38 +129,67 @@ impl McpManager {
             keep
         });
         {
-            let mut map = self.state.write().expect("mcp state lock poisoned");
+            let mut map = self.state.write().unwrap_or_else(|e| e.into_inner());
             map.retain(|k, _| new_names.contains(k));
         }
         if let Some(registry) = self.current_registry() {
             let names: Vec<&str> = new_names.iter().map(String::as_str).collect();
-            registry.retain_external(&names);
+            registry.retain_mcp_sources(&names);
         }
 
         for cfg in servers {
-            {
-                let mut map = self.state.write().expect("mcp state lock poisoned");
-                let entry = map
-                    .entry(cfg.name.clone())
-                    .or_insert_with(|| McpServerState {
-                        config: cfg.clone(),
-                        status: McpConnectionStatus::Connecting,
-                        tools: vec![],
-                        last_seen_at: None,
-                    });
-                if entry.config != *cfg {
-                    entry.status = McpConnectionStatus::Connecting;
-                    entry.config = cfg.clone();
+            let needs_spawn = {
+                let mut map = self.state.write().unwrap_or_else(|e| e.into_inner());
+                match map.get_mut(&cfg.name) {
+                    Some(entry) if entry.config == *cfg => {
+                        if let Some(reg) = &registry {
+                            if !entry.tools.is_empty() {
+                                reg.replace_source(
+                                    ToolSource::Mcp(cfg.name.clone()),
+                                    mcp_tools(
+                                        &cfg.name,
+                                        &entry.tools,
+                                        self.http_client(),
+                                        &self.state,
+                                    ),
+                                );
+                            }
+                        }
+                        watchers
+                            .get(&cfg.name)
+                            .is_none_or(tokio::task::JoinHandle::is_finished)
+                    }
+                    Some(entry) => {
+                        entry.status = McpConnectionStatus::Connecting;
+                        entry.config = cfg.clone();
+                        entry.session = None;
+                        true
+                    }
+                    None => {
+                        map.insert(
+                            cfg.name.clone(),
+                            McpServerState {
+                                config: cfg.clone(),
+                                status: McpConnectionStatus::Connecting,
+                                tools: vec![],
+                                last_seen_at: None,
+                                session: None,
+                            },
+                        );
+                        true
+                    }
                 }
-            }
-            let watcher = tokio::spawn(watch_server(
-                cfg.clone(),
-                self.http_client().clone(),
-                self.state.clone(),
-                self.registry.clone(),
-            ));
-            if let Some(previous) = watchers.insert(cfg.name.clone(), watcher) {
-                previous.abort();
+            };
+            if needs_spawn {
+                let watcher = tokio::spawn(watch_server(
+                    cfg.clone(),
+                    self.http_client().clone(),
+                    self.state.clone(),
+                    self.registry.clone(),
+                ));
+                if let Some(previous) = watchers.insert(cfg.name.clone(), watcher) {
+                    previous.abort();
+                }
             }
         }
     }
@@ -159,23 +197,26 @@ impl McpManager {
     fn current_registry(&self) -> Option<Arc<ToolRegistry>> {
         self.registry
             .read()
-            .expect("mcp registry lock poisoned")
+            .unwrap_or_else(|e| e.into_inner())
             .upgrade()
     }
 
     /// Publishes every discovered tool into `registry` and keeps it as the
     /// target for later discoveries. Each tool is named `{server_name}__{tool_name}`.
     pub fn register_into(&self, registry: &Arc<ToolRegistry>) {
-        *self.registry.write().expect("mcp registry lock poisoned") = Arc::downgrade(registry);
-        let map = self.state.read().expect("mcp state lock poisoned");
+        *self
+            .registry
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = Arc::downgrade(registry);
+        let map = self.state.read().unwrap_or_else(|e| e.into_inner());
         for (server_name, server) in map.iter() {
-            registry.set_external(
-                server_name,
+            registry.replace_source(
+                ToolSource::Mcp(server_name.clone()),
                 mcp_tools(
                     server_name,
-                    &server.config,
                     &server.tools,
                     self.http_client(),
+                    &self.state,
                 ),
             );
         }
@@ -183,7 +224,7 @@ impl McpManager {
 
     /// Return a snapshot of all server statuses, sorted by name for stable UI ordering.
     pub fn status_snapshot(&self) -> Vec<McpServerStatus> {
-        let map = self.state.read().expect("mcp state lock poisoned");
+        let map = self.state.read().unwrap_or_else(|e| e.into_inner());
         let mut result: Vec<McpServerStatus> = map
             .values()
             .map(|s| McpServerStatus {
@@ -195,6 +236,27 @@ impl McpManager {
             .collect();
         result.sort_by(|a, b| a.name.cmp(&b.name));
         result
+    }
+
+    /// Stops all MCP server watchers and drops active sessions on server shutdown.
+    pub async fn shutdown(&self) {
+        let handles: Vec<tokio::task::JoinHandle<()>> = self
+            .watchers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .drain()
+            .map(|(_, handle)| handle)
+            .collect();
+        for handle in &handles {
+            handle.abort();
+        }
+        for handle in handles {
+            let _ = handle.await;
+        }
+        self.state
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
     }
 }
 
@@ -225,26 +287,35 @@ async fn watch_server(
     loop {
         info!(server = %name, "mcp: discovering tools");
         let outcome = match discover_tools(&http, &cfg).await {
-            Ok((tools, mut sse)) => {
+            Ok((tools, mut sse, session)) => {
                 retry = MIN_RETRY;
                 info!(server = %name, tools = tools.len(), "mcp: tools discovered");
                 if let Some(entry) = state
                     .write()
-                    .expect("mcp state lock poisoned")
+                    .unwrap_or_else(|e| e.into_inner())
                     .get_mut(&name)
                 {
                     entry.status = McpConnectionStatus::Connected;
                     entry.tools = tools.clone();
                     entry.last_seen_at = Some(Instant::now());
+                    entry.session = Some(Arc::clone(&session));
                 }
+                let _session_guard = SessionGuard {
+                    state: Arc::clone(&state),
+                    name: name.clone(),
+                    session: Arc::clone(&session),
+                };
                 if let Some(reg) = registry
                     .read()
-                    .expect("mcp registry lock poisoned")
+                    .unwrap_or_else(|e| e.into_inner())
                     .upgrade()
                 {
-                    reg.set_external(&name, mcp_tools(&name, &cfg, &tools, &http));
+                    reg.replace_source(
+                        ToolSource::Mcp(name.clone()),
+                        mcp_tools(&name, &tools, &http, &state),
+                    );
                 }
-                wait_for_list_change(&mut sse).await
+                drive_session(&session, &mut sse).await
             }
             Err(err) => Err(err),
         };
@@ -254,7 +325,7 @@ async fn watch_server(
                 error!(server = %name, error = %err, "mcp: server unavailable");
                 if let Some(entry) = state
                     .write()
-                    .expect("mcp state lock poisoned")
+                    .unwrap_or_else(|e| e.into_inner())
                     .get_mut(&name)
                 {
                     entry.status = McpConnectionStatus::Error {
@@ -268,15 +339,44 @@ async fn watch_server(
     }
 }
 
-/// Returns once the server reports a tool-set change; errors when the session ends.
-async fn wait_for_list_change(sse: &mut SseReader) -> anyhow::Result<()> {
+struct SessionGuard {
+    state: Arc<RwLock<HashMap<String, McpServerState>>>,
+    name: String,
+    session: Arc<McpSession>,
+}
+
+impl Drop for SessionGuard {
+    fn drop(&mut self) {
+        if let Ok(mut map) = self.state.write() {
+            if let Some(entry) = map.get_mut(&self.name) {
+                if entry
+                    .session
+                    .as_ref()
+                    .is_some_and(|current| Arc::ptr_eq(current, &self.session))
+                {
+                    entry.session = None;
+                }
+            }
+        }
+        self.session.fail_all_pending("MCP session closed");
+    }
+}
+
+/// Dispatches JSON-RPC responses on the persistent session and returns when the server
+/// reports a tool-set change; errors when the stream ends.
+async fn drive_session(session: &McpSession, sse: &mut SseReader) -> anyhow::Result<()> {
     loop {
         let Some((_, data)) = sse.next_event().await? else {
             return Err(anyhow::anyhow!("MCP session closed"));
         };
-        let changed = serde_json::from_str::<Value>(&data)
-            .is_ok_and(|message| message["method"] == "notifications/tools/list_changed");
-        if changed {
+        let Ok(message) = serde_json::from_str::<Value>(&data) else {
+            continue;
+        };
+        if let Some(id) = message.get("id").and_then(Value::as_u64) {
+            session.resolve_pending(id, message);
+            continue;
+        }
+        if message["method"] == "notifications/tools/list_changed" {
             return Ok(());
         }
     }

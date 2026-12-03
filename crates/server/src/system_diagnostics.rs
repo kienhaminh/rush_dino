@@ -1,0 +1,284 @@
+//! Domain logic for system summary and doctor diagnostic reports.
+
+use chrono::{Duration, Utc};
+use serde::Serialize;
+
+use rushdino_agent::{RunCounts, RunListFilter};
+use rushdino_common::{AppConfig, Result};
+use rushdino_providers::types::ThinkingLevel;
+
+use crate::{provider_runtime::provider_kind_label, runtime_state::RuntimeStatus, state::AppState};
+
+const RECENT_LOG_LIMIT: i64 = 100;
+const INCIDENT_PREVIEW_LIMIT: usize = 6;
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentConfigView {
+    pub thinking_level: ThinkingLevel,
+    pub max_iterations: usize,
+    pub max_context_tokens: usize,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemSummaryResponse {
+    pub generated_at: String,
+    pub status: String,
+    pub uptime_secs: u64,
+    pub active_provider: String,
+    pub effective_profile_id: Option<String>,
+    pub runtime_unavailable_error: Option<String>,
+    pub profiles_count: usize,
+    pub fallback_profile_ids: Vec<String>,
+    pub runs: RunSummaryView,
+    pub conversations: ConversationSummaryView,
+    pub incidents: Vec<IncidentView>,
+    pub agent_config: Option<AgentConfigView>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunSummaryView {
+    pub total_count: usize,
+    pub active_count: usize,
+    pub queued_count: usize,
+    pub blocked_count: usize,
+    pub failed_count: usize,
+    pub most_recent_id: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConversationSummaryView {
+    pub total_count: usize,
+    pub updated_last_hour: usize,
+    pub most_recent_id: Option<String>,
+    pub most_recent_title: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IncidentView {
+    pub id: String,
+    pub level: String,
+    pub target: String,
+    pub message: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DoctorReportResponse {
+    pub generated_at: String,
+    pub status: String,
+    pub summary: DoctorSummaryView,
+    pub findings: Vec<DoctorFindingView>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DoctorSummaryView {
+    pub error_count: usize,
+    pub warn_count: usize,
+    pub info_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DoctorFindingView {
+    pub code: String,
+    pub severity: String,
+    pub title: String,
+    pub detail: String,
+    pub action: String,
+    pub fixable: bool,
+}
+
+pub(crate) async fn system_summary(state: &AppState) -> Result<SystemSummaryResponse> {
+    let config = state.config();
+    let runtime = state.runtime_status();
+    let (conversations, run_counts, recent_runs) = if let Some(engine) = state.engine_opt() {
+        let conversations = engine.list_conversations().await?;
+        let run_counts = engine.run_counts().await?;
+        let recent_runs = engine
+            .list_runs(
+                RunListFilter {
+                    limit: 20,
+                    ..RunListFilter::default()
+                },
+                None,
+            )
+            .await?;
+        (conversations, run_counts, recent_runs)
+    } else {
+        (
+            Vec::new(),
+            RunCounts {
+                total: 0,
+                active: 0,
+                queued: 0,
+                blocked: 0,
+                failed: 0,
+            },
+            Vec::new(),
+        )
+    };
+    let logs = state
+        .runtime_logs
+        .list(None, None, None, None, RECENT_LOG_LIMIT)
+        .await?;
+
+    let now = Utc::now();
+    let updated_last_hour = conversations
+        .iter()
+        .filter(|conversation| now - conversation.updated_at <= Duration::hours(1))
+        .count();
+    let most_recent = conversations.first();
+    let incidents = logs
+        .into_iter()
+        .filter(|log| matches!(log.level.as_str(), "warn" | "error" | "fatal"))
+        .take(INCIDENT_PREVIEW_LIMIT)
+        .map(|log| IncidentView {
+            id: log.id,
+            level: log.level,
+            target: log.target,
+            message: log.message,
+            created_at: log.created_at,
+        })
+        .collect::<Vec<_>>();
+
+    let degraded = run_counts.blocked > 0
+        || run_counts.failed > 0
+        || incidents
+            .iter()
+            .any(|incident| matches!(incident.level.as_str(), "error" | "fatal"));
+
+    Ok(SystemSummaryResponse {
+        generated_at: now.to_rfc3339(),
+        status: if degraded {
+            "degraded".to_owned()
+        } else {
+            "healthy".to_owned()
+        },
+        uptime_secs: state.start_time.elapsed().as_secs(),
+        active_provider: runtime
+            .effective_provider_kind
+            .as_ref()
+            .map(provider_kind_label)
+            .unwrap_or("unavailable")
+            .to_owned(),
+        effective_profile_id: runtime.effective_profile_id.clone(),
+        runtime_unavailable_error: runtime.unavailable_error.clone(),
+        profiles_count: config.profiles.len(),
+        fallback_profile_ids: config.fallback_profile_ids.clone(),
+        runs: RunSummaryView {
+            total_count: run_counts.total,
+            active_count: run_counts.active,
+            queued_count: run_counts.queued,
+            blocked_count: run_counts.blocked,
+            failed_count: run_counts.failed,
+            most_recent_id: recent_runs.first().map(|run| run.id.clone()),
+        },
+        conversations: ConversationSummaryView {
+            total_count: conversations.len(),
+            updated_last_hour,
+            most_recent_id: most_recent.map(|conversation| conversation.id.clone()),
+            most_recent_title: most_recent.map(|conversation| conversation.title.clone()),
+        },
+        incidents,
+        agent_config: state.engine_opt().map(|engine| {
+            let cfg = engine.config();
+            AgentConfigView {
+                thinking_level: engine.effective_thinking_level(),
+                max_iterations: cfg.max_iterations,
+                max_context_tokens: cfg.max_context_tokens,
+            }
+        }),
+    })
+}
+
+pub(crate) fn doctor_report(state: &AppState) -> DoctorReportResponse {
+    let config = state.config();
+    let findings = build_doctor_findings(config.as_ref(), &state.runtime_status());
+
+    let error_count = findings
+        .iter()
+        .filter(|finding| finding.severity == "error")
+        .count();
+    let warn_count = findings
+        .iter()
+        .filter(|finding| finding.severity == "warn")
+        .count();
+    let info_count = findings
+        .iter()
+        .filter(|finding| finding.severity == "info")
+        .count();
+
+    DoctorReportResponse {
+        generated_at: Utc::now().to_rfc3339(),
+        status: if error_count > 0 {
+            "degraded".to_owned()
+        } else if warn_count > 0 {
+            "attention".to_owned()
+        } else {
+            "healthy".to_owned()
+        },
+        summary: DoctorSummaryView {
+            error_count,
+            warn_count,
+            info_count,
+        },
+        findings,
+    }
+}
+
+fn build_doctor_findings(
+    config: &AppConfig,
+    runtime_status: &RuntimeStatus,
+) -> Vec<DoctorFindingView> {
+    let mut findings = Vec::new();
+
+    if !runtime_status.chat_ready {
+        findings.push(DoctorFindingView {
+            code: "ai_credentials_missing".into(),
+            severity: "info".into(),
+            title: "Connect a provider to start".into(),
+            detail: "The server is running; no AI provider is connected".into(),
+            action: "Connect a provider in Settings → Providers".into(),
+            fixable: true,
+        });
+    }
+
+    for fallback_profile_id in &config.fallback_profile_ids {
+        if !config
+            .profiles
+            .iter()
+            .any(|profile| profile.id == *fallback_profile_id)
+        {
+            findings.push(DoctorFindingView {
+                code: format!("fallback_profile_missing:{fallback_profile_id}"),
+                severity: "error".to_owned(),
+                title: "Fallback profile reference is invalid".to_owned(),
+                detail: format!(
+                    "fallback_profile_ids contains '{fallback_profile_id}', but that profile does not exist."
+                ),
+                action: "Remove the missing fallback profile id or recreate the profile.".to_owned(),
+                fixable: true,
+            });
+        }
+    }
+
+    if let Some(error) = runtime_status.unavailable_error.as_ref() {
+        findings.push(DoctorFindingView {
+            code: "runtime_execution_unavailable".to_owned(),
+            severity: "info".to_owned(),
+            title: "Connect a provider to start".to_owned(),
+            detail: error.clone(),
+            action: "Connect a provider in Settings → Providers.".to_owned(),
+            fixable: true,
+        });
+    }
+
+    findings
+}

@@ -13,12 +13,15 @@ use crate::{
         get_channel, list_channel_messages, list_channels, set_participant_role, set_seat_role,
         update_channel, ChannelMessageView, ChannelUpdate, ChannelView, ParticipantView,
     },
+    routes::common::LimitQuery,
     state::AppState,
 };
 
 /// GET /api/channels — every channel, pending ones first.
 pub async fn list(State(state): State<AppState>) -> Result<Json<Vec<ChannelView>>> {
-    Ok(Json(list_channels(state.pool().as_ref()).await?))
+    Ok(Json(
+        list_channels(state.pool().as_ref(), &state.channel_platforms).await?,
+    ))
 }
 
 /// GET /api/channels/:id — one channel with its seats.
@@ -26,7 +29,9 @@ pub async fn get(
     Path(id): Path<String>,
     State(state): State<AppState>,
 ) -> Result<Json<ChannelView>> {
-    Ok(Json(get_channel(state.pool().as_ref(), &id).await?))
+    Ok(Json(
+        get_channel(state.pool().as_ref(), &state.channel_platforms, &id).await?,
+    ))
 }
 
 #[derive(Debug, Deserialize)]
@@ -45,6 +50,7 @@ pub async fn update(
     Ok(Json(
         update_channel(
             state.pool().as_ref(),
+            &state.channel_platforms,
             &id,
             ChannelUpdate {
                 state: body.state,
@@ -68,23 +74,31 @@ pub async fn put_seat(
     Json(body): Json<RoleRequest>,
 ) -> Result<Json<ChannelView>> {
     Ok(Json(
-        set_seat_role(state.pool().as_ref(), &id, &bot, body.role.trim()).await?,
+        set_seat_role(
+            state.pool().as_ref(),
+            &state.channel_platforms,
+            &id,
+            &bot,
+            body.role.trim(),
+        )
+        .await?,
     ))
-}
-
-#[derive(Debug, Deserialize)]
-pub struct MessagesQuery {
-    pub limit: Option<i64>,
 }
 
 /// GET /api/channels/:id/messages — the newest messages in and out, oldest first.
 pub async fn messages(
     Path(id): Path<String>,
-    Query(query): Query<MessagesQuery>,
+    Query(query): Query<LimitQuery>,
     State(state): State<AppState>,
 ) -> Result<Json<Vec<ChannelMessageView>>> {
     Ok(Json(
-        list_channel_messages(state.pool().as_ref(), &id, query.limit.unwrap_or(100)).await?,
+        list_channel_messages(
+            state.pool().as_ref(),
+            &state.channel_platforms,
+            &id,
+            query.limit.unwrap_or(100),
+        )
+        .await?,
     ))
 }
 

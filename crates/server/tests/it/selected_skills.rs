@@ -183,10 +183,34 @@ async fn selected_skill_admission_rejects_missing_disabled_and_too_many_skills()
         .iter()
         .all(|item| { item.get("instructions").is_none() && item.get("evals").is_none() }));
 
-    // Discovery must not reserve a formerly valid skill name.
-    h.api.post("/api/skills", json!({
-        "name": "catalog", "description": "A valid user skill", "instructions": "Keep the skill namespace open."
+    // Discovery must not reserve a formerly valid skill name, and updating a skill
+    // preserves its attached bot references in `usedBy`.
+    let created = h.api.post("/api/skills", json!({
+        "name": "catalog",
+        "description": "A valid user skill",
+        "instructions": "Keep the skill namespace open."
     })).await;
+    assert_eq!(created["usedBy"], json!([]), "{created}");
+    let (status, _) = h
+        .api
+        .call(
+            Method::POST,
+            "/api/agents",
+            Some(json!({
+                "name": "catalog-user",
+                "description": "Uses the catalog skill",
+                "skills": "catalog",
+                "create": true
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let saved = h.api.post("/api/skills", json!({
+        "name": "catalog",
+        "description": "A valid user skill",
+        "instructions": "Keep the skill namespace open and updated."
+    })).await;
+    assert_eq!(saved["usedBy"][0]["id"], "catalog-user", "{saved}");
     let (status, _) = h
         .api
         .call(Method::DELETE, "/api/skills/catalog", None)

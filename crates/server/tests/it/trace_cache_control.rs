@@ -236,7 +236,7 @@ async fn run(home: &Path) -> Value {
     let rate_of = |agent: Value| {
         agents
             .iter()
-            .find(|entry| entry["agentId"] == agent)
+            .find(|entry| entry["botId"] == agent)
             .unwrap_or_else(|| panic!("no cache entry for {agent}: {cache}"))
             .clone()
     };

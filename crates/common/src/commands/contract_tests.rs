@@ -1,22 +1,29 @@
-//! The shipped `machine` contracts. Failure modes:
-//! 1. a cleanup shares the read capability, so whoever may read the host's status may also
-//!    empty its caches;
-//! 2. a cleanup is documented as an observation;
-//! 3. an agent can see an operator-only command in `catalog.list`.
+//! The shipped command contracts. Failure modes:
+//! 1. an operator-only command leaks as task-visible;
+//! 2. a delivered command accepts open-ended unknown parameters;
+//! 3. retired `machine.*` contracts reappear in the catalog.
 use super::*;
 
 #[test]
-fn machine_cleanup_is_an_operator_only_administration_not_a_read() {
+fn delivered_contracts_reject_unknown_inputs_and_exclude_machine_commands() {
     let catalog = Catalog::compiled();
-    let status = catalog.command("machine.status").expect("machine.status");
-    let cleanup = catalog.command("machine.cleanup").expect("machine.cleanup");
-    assert_eq!(status.effects, [Effect::Observation]);
-    assert_eq!(status.audience, Audience::Task);
-    assert_ne!(cleanup.effects, [Effect::Observation]);
-    assert_eq!(cleanup.audience, Audience::Operator);
-    assert_ne!(cleanup.required_capabilities, status.required_capabilities);
-    for contract in [status, cleanup] {
-        assert_eq!(contract.declared, Declared::Delivered, "{}", contract.id);
+    for id in [
+        "machine.status",
+        "machine.cleanup",
+        "machine.usage",
+        "machine.scan",
+    ] {
+        assert!(catalog.command(id).is_none(), "retired command {id} still present");
+    }
+    assert!(
+        catalog.scopes.iter().all(|scope| scope.id != "machine"),
+        "retired scope `machine` still present"
+    );
+    for contract in catalog
+        .commands
+        .iter()
+        .filter(|contract| contract.declared == Declared::Delivered)
+    {
         assert_eq!(
             contract.input_schema["additionalProperties"],
             Value::Bool(false),

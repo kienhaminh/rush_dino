@@ -1,14 +1,14 @@
-use std::collections::HashMap;
 use std::path::Path;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sqlx::Row;
 use uuid::Uuid;
 
 use rushdino_common::{AppError, Result};
 
-use super::{measure, now_iso, sessions::session_worktree_in, worktrees};
+use super::{detect_default_branch, measure, now_iso, sessions::session_worktree_in};
+use crate::spaces::{project_source, shared::mission_lifecycle::retire_mission};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -26,6 +26,17 @@ pub struct BuildRepo {
     pub updated_at: String,
 }
 
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RegisterRepoRequest {
+    /// An existing local folder; or
+    pub path: Option<String>,
+    /// a GitHub repository URL, cloned into `clone_into` (default `~/RushDino/<repo>`).
+    pub url: Option<String>,
+    pub clone_into: Option<String>,
+    pub name: Option<String>,
+}
+
 pub async fn load_repos_with_meta(
     pool: &sqlx::SqlitePool,
     repo_id: Option<&str>,
@@ -38,20 +49,21 @@ pub async fn load_repos_with_meta(
     .bind(repo_id)
     .fetch_all(pool)
     .await?;
-    Ok(rows
-        .into_iter()
-        .map(|row| BuildRepo {
-            id: row.get("id"),
-            name: row.get("name"),
-            path: row.get("path"),
-            default_branch: row.get("default_branch"),
-            source_url: row.get("source_url"),
-            pinned_at: row.get("pinned_at"),
-            session_count: row.get::<i64, _>("session_count") as usize,
-            created_at: row.get("created_at"),
-            updated_at: row.get("updated_at"),
+    rows.into_iter()
+        .map(|row| {
+            Ok(BuildRepo {
+                id: row.try_get("id")?,
+                name: row.try_get("name")?,
+                path: row.try_get("path")?,
+                default_branch: row.try_get("default_branch")?,
+                source_url: row.try_get("source_url")?,
+                pinned_at: row.try_get("pinned_at")?,
+                session_count: usize::try_from(row.try_get::<i64, _>("session_count")?).unwrap_or(0),
+                created_at: row.try_get("created_at")?,
+                updated_at: row.try_get("updated_at")?,
+            })
         })
-        .collect())
+        .collect::<Result<Vec<_>>>()
 }
 
 pub(crate) async fn load_repo_by_id(pool: &sqlx::SqlitePool, id: &str) -> Result<BuildRepo> {
@@ -62,32 +74,95 @@ pub(crate) async fn load_repo_by_id(pool: &sqlx::SqlitePool, id: &str) -> Result
         .ok_or_else(|| AppError::NotFound(format!("unknown build repo: {id}")))
 }
 
-pub(crate) async fn project_name_map(pool: &sqlx::SqlitePool) -> Result<HashMap<String, String>> {
-    let rows = sqlx::query("SELECT id, name FROM build_repos")
-        .fetch_all(pool)
-        .await?;
-    Ok(rows
-        .into_iter()
-        .map(|row| (row.get::<String, _>("id"), row.get::<String, _>("name")))
-        .collect())
+pub(crate) async fn browse_folders_in(
+    runtime_home: &Path,
+    path: Option<String>,
+    show_hidden: bool,
+) -> Result<project_source::FolderBrowseResult> {
+    let runtime_home = runtime_home.to_path_buf();
+    let user_home = dirs::home_dir();
+    tokio::task::spawn_blocking(move || {
+        project_source::browse_folders(
+            path.as_deref(),
+            &runtime_home,
+            user_home.as_deref(),
+            show_hidden,
+        )
+    })
+    .await
+    .map_err(|err| AppError::Agent(format!("folder browse task failed: {err}")))?
 }
 
-pub(crate) fn detect_default_branch(repo: &Path) -> String {
-    let Ok(output) = worktrees::git(repo)
-        .args(["rev-parse", "--abbrev-ref", "HEAD"])
-        .output()
-    else {
-        return "main".to_owned();
+pub(crate) async fn register_repo_from_request(
+    pool: &sqlx::SqlitePool,
+    runtime_home: &Path,
+    payload: RegisterRepoRequest,
+) -> Result<BuildRepo> {
+    let user_home = dirs::home_dir();
+    let path = payload
+        .path
+        .as_deref()
+        .map(str::trim)
+        .filter(|p| !p.is_empty());
+    let url = payload
+        .url
+        .as_deref()
+        .map(str::trim)
+        .filter(|u| !u.is_empty());
+    let (canonical, source_url) = match (path, url) {
+        (Some(path), None) => (
+            project_source::validate_folder(path, runtime_home, user_home.as_deref())?,
+            None,
+        ),
+        (None, Some(url)) => {
+            let repo = project_source::parse_github_url(url)?;
+            let dest = project_source::clone_target(
+                &repo,
+                payload.clone_into.as_deref(),
+                runtime_home,
+                user_home.as_deref(),
+            )?;
+            project_source::clone_into(&repo, &dest).await?;
+            let folder = project_source::validate_folder(
+                &dest.to_string_lossy(),
+                runtime_home,
+                user_home.as_deref(),
+            )?;
+            (folder, Some(repo.url))
+        }
+        _ => {
+            return Err(AppError::Validation(
+                "give either a project folder `path` or a GitHub `url`".into(),
+            ))
+        }
     };
-    if !output.status.success() {
-        return "main".to_owned();
+    let path = canonical.to_string_lossy().into_owned();
+    let canonical_for_branch = canonical.clone();
+    let default_branch = tokio::task::spawn_blocking(move || detect_default_branch(&canonical_for_branch))
+        .await
+        .map_err(|err| AppError::Agent(format!("git branch detection failed: {err}")))?;
+    let name = payload
+        .name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| canonical.file_name().and_then(|name| name.to_str()))
+        .unwrap_or("repo");
+
+    register_repo_row(pool, name, &path, &default_branch, source_url.as_deref()).await
+}
+
+pub(crate) async fn review_repo_by_id(pool: &sqlx::SqlitePool, id: &str) -> Result<Value> {
+    let repo = load_repo_by_id(pool, id).await?;
+    let folder = Path::new(&repo.path);
+    if folder.canonicalize().ok().as_deref() != Some(folder) {
+        return Err(AppError::Validation(format!(
+            "project folder `{}` is missing or now leads elsewhere",
+            repo.path
+        )));
     }
-    let text = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-    if text.is_empty() || text == "HEAD" {
-        "main".to_owned()
-    } else {
-        text
-    }
+    rushdino_agent::mission_folders::mark_reviewed(pool, folder).await?;
+    Ok(json!({ "reviewed": true, "id": id }))
 }
 
 pub(crate) async fn register_repo_row(
@@ -173,8 +248,7 @@ pub(crate) async fn delete_repo_row(
             .fetch_all(pool)
             .await?;
     for mission in missions {
-        rushdino_agent::mission_folders::retire_and_stop(pool, background_processes, &mission)
-            .await?;
+        retire_mission(pool, background_processes, &mission).await?;
     }
     let res = sqlx::query("DELETE FROM build_repos WHERE id = ?1")
         .bind(id)

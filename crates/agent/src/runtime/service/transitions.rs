@@ -24,7 +24,7 @@ impl AgentRuntime {
                 },
             )
             .await?;
-        self.notify_run(run_id).await;
+        self.notify_run_snapshot(&snapshot).await;
         Ok(snapshot)
     }
 
@@ -47,7 +47,7 @@ impl AgentRuntime {
                 },
             )
             .await?;
-        self.notify_run(run_id).await;
+        self.notify_run_snapshot(&snapshot).await;
         Ok(snapshot)
     }
 
@@ -75,7 +75,7 @@ impl AgentRuntime {
                 },
             )
             .await?;
-        self.notify_run(run_id).await;
+        self.notify_run_snapshot(&snapshot).await;
         Ok(snapshot)
     }
 
@@ -96,7 +96,7 @@ impl AgentRuntime {
                 },
             )
             .await?;
-        self.notify_run(run_id).await;
+        self.notify_run_snapshot(&snapshot).await;
         Ok(snapshot)
     }
 
@@ -147,7 +147,7 @@ impl AgentRuntime {
                 },
             )
             .await?;
-        self.notify_run(run_id).await;
+        self.notify_run_snapshot(&snapshot).await;
         Ok(snapshot)
     }
 
@@ -184,7 +184,8 @@ impl AgentRuntime {
                 },
             )
             .await?;
-        self.notify_run(run_id).await;
+        self.retire_run_token(run_id, snapshot.state == RunState::Aborted);
+        self.notify_run_snapshot(&snapshot).await;
         Ok(snapshot)
     }
 
@@ -217,7 +218,8 @@ impl AgentRuntime {
                 },
             )
             .await?;
-        self.notify_run(run_id).await;
+        self.retire_run_token(run_id, snapshot.state == RunState::Aborted);
+        self.notify_run_snapshot(&snapshot).await;
         Ok(snapshot)
     }
 }

@@ -5,26 +5,28 @@ use std::sync::Arc;
 
 use tokio::sync::{mpsc, Mutex};
 
-use rushdino_common::{
-    models::{Message, Role},
-    Result,
-};
+use rushdino_common::models::{Message, Role};
+#[cfg(test)]
+use rushdino_common::Result;
 use rushdino_providers::Provider;
 
 use crate::{
     engine::AssistantRunJob,
     react_loop::StreamingEvent,
-    runtime::{AgentRuntime, RunSnapshot},
+    runtime::AgentRuntime,
 };
+#[cfg(test)]
+use crate::runtime::RunSnapshot;
 
 mod admission;
+pub use admission::AtomicRunAdmission;
 mod execution;
 mod prepare;
 mod recovery;
 mod run_turn;
 
-#[derive(Clone, Copy)]
-pub(super) enum AdmissionOrigin {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AdmissionOrigin {
     DirectOperator,
     Untrusted,
     Background,
@@ -46,6 +48,7 @@ impl PendingAssistantRuns {
     /// Holds `job` before its run enters the lane, so whoever moves the lane
     /// to it, or a reset that takes it out of the queue, finds the job; the
     /// job is taken back if the run is not admitted.
+    #[cfg(test)]
     pub(crate) async fn admit(
         &self,
         runtime: &AgentRuntime,
@@ -113,27 +116,10 @@ pub struct RunStart<'a> {
 
 pub(super) struct PreparedTurn {
     pub(super) messages: Vec<Message>,
+    pub(super) opening_ids: Vec<String>,
     pub(super) user_msg_id: String,
     pub(super) background: Option<crate::background_scope::BackgroundKind>,
     pub(super) turn: crate::caller::Turn,
-}
-
-#[derive(serde::Serialize, serde::Deserialize)]
-pub(super) struct RecoveryMetadata {
-    pub(super) messages: Vec<Message>,
-    pub(super) user_msg_id: String,
-    pub(super) turn: crate::caller::Turn,
-    pub(super) session_id: String,
-    pub(super) conversation_id: String,
-    pub(super) user_input: String,
-    pub(super) provider_name: String,
-    pub(super) model: String,
-    pub(super) thinking_level: Option<rushdino_providers::types::ThinkingLevel>,
-    pub(super) permission_task: Option<String>,
-    #[serde(default)]
-    pub(super) permission_verified: bool,
-    #[serde(default)]
-    pub(super) mission_id: Option<String>,
 }
 
 pub(super) struct PendingMainRecovery {
@@ -147,10 +133,7 @@ pub(super) struct PendingMainRecovery {
     pub(super) provider_name: String,
     pub(super) model: String,
     pub(super) thinking_level_override: Option<rushdino_providers::types::ThinkingLevel>,
-    pub(super) permission_policy: crate::caller::PermissionPolicy,
-    pub(super) permission_task: Option<String>,
     pub(super) mission_id: Option<String>,
-    pub(super) oversight: Option<crate::agent_manager::OversightLevel>,
     pub(super) next_attempt: u8,
 }
 

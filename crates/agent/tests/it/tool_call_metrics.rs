@@ -20,6 +20,7 @@ use axum::{
     Json, Router,
 };
 use rushdino_agent::{
+    jev::JevClient,
     react_loop::run_react_loop,
     tool_call_metrics::ToolCallMetricsStore,
     tool_registry::{SessionToolContext, Tool, ToolRegistry},
@@ -27,7 +28,6 @@ use rushdino_agent::{
 };
 use rushdino_common::{
     db,
-    jev::JevClient,
     models::{Message, Role},
     AppError, Result,
 };
@@ -58,7 +58,11 @@ impl Tool for FixtureTool {
         json!({"type":"object", "properties":{"note":{"type":"string"}}})
     }
 
-    async fn execute(&self, arguments: Value) -> Result<String> {
+    async fn execute_with_context(
+        &self,
+        _ctx: &rushdino_agent::ToolContext,
+        arguments: Value,
+    ) -> Result<String> {
         if self.fail {
             return Err(AppError::Provider(
                 "controlled execution failure".to_owned(),
@@ -192,10 +196,12 @@ async fn run_turn(
         turn_delay_ms: 0,
         ..AgentConfig::default()
     };
+    let exec_ctx = rushdino_agent::ToolExecutionContext::default();
     run_react_loop(
         provider,
         registry,
         Arc::new(session),
+        &exec_ctx,
         vec![Message::new("user", Role::User, task)],
         &config,
         None,
@@ -547,10 +553,12 @@ async fn missing_jev_key_marks_estimates_unavailable_without_fabricating_scores(
         turn_delay_ms: 0,
         ..AgentConfig::default()
     };
+    let exec_ctx = rushdino_agent::ToolExecutionContext::default();
     run_react_loop(
         provider,
         registry.clone(),
         Arc::new(session(&registry, store)),
+        &exec_ctx,
         vec![
             Message::new(
                 "previous-user",

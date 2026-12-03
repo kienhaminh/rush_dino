@@ -29,12 +29,14 @@ fn build_chat_request_keeps_cross_turn_prefix_byte_identical() {
     let asst_1 = Message::new("asst-1", Role::Assistant, "calling tool");
     let tool_1 = Message::new("tool-1", Role::Tool, "large tool output");
 
+    let exec_ctx = ToolExecutionContext::default();
     // Turn 1 Call 2: sys, user-1, asst-1, tool-1.
     let turn_1_call_2 = build_chat_request(
         vec![sys.clone(), user_1.clone(), asst_1.clone(), tool_1.clone()],
         &session_ctx,
         &config,
         &guard,
+        &exec_ctx,
     );
 
     // Turn 2 Call 1: persisted Turn 1 messages + new user-2 (no ephemeral clock removed).
@@ -47,6 +49,7 @@ fn build_chat_request_keeps_cross_turn_prefix_byte_identical() {
         &session_ctx,
         &config,
         &guard,
+        &exec_ctx,
     );
 
     assert!(turn_1_call_2.messages[1].content.starts_with("[sent "));

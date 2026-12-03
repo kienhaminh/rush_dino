@@ -1,5 +1,6 @@
 use async_trait::async_trait;
 use chrono::Utc;
+use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -10,80 +11,96 @@ use crate::{
     input_validation::{validate_field_definition, validate_input_spec, MAX_TITLE_CHARS},
     system_broker::{
         InputFieldCondition, InputFieldOption, InputFieldSpec, InputFieldType, InputFormSection,
-        InputRequest, InputRequestKind, InputRequestPayload, InputRequestSpec, SharedSystemBroker,
+        InputRequest, InputRequestKind, InputRequestPayload, InputRequestSpec,
+        SharedUserInputBroker,
     },
-    tool_registry::Tool,
-    runtime_context::current_tool_execution_context,
+    tool_contract::{ToolAvailability, ToolCategory, ToolContext, ToolMetadata, TypedTool},
 };
 
 pub struct RequestUserInputTool {
-    broker: SharedSystemBroker,
+    broker: SharedUserInputBroker,
 }
 
 impl RequestUserInputTool {
-    pub fn new(broker: SharedSystemBroker) -> Self {
+    pub fn new(broker: SharedUserInputBroker) -> Self {
         Self { broker }
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-struct RequestUserInputArgs {
-    kind: InputRequestKind,
-    version: Option<u32>,
-    columns: Option<u8>,
-    prompt: Option<String>,
-    title: Option<String>,
-    description: Option<String>,
-    submit_label: Option<String>,
-    cancel_label: Option<String>,
-    name: Option<String>,
-    label: Option<String>,
+#[serde(deny_unknown_fields)]
+pub struct RequestUserInputArgs {
+    pub kind: InputRequestKind,
+    #[schemars(range(min = 1))]
+    pub version: Option<u32>,
+    #[schemars(range(min = 1, max = 2))]
+    pub columns: Option<u8>,
+    /// Question prompt for `kind=question`
+    pub prompt: Option<String>,
+    /// Form title for `kind=form`
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub submit_label: Option<String>,
+    pub cancel_label: Option<String>,
+    /// Optional field name for `kind=question`; defaults to `answer`
+    pub name: Option<String>,
+    /// Optional field label for `kind=question`
+    pub label: Option<String>,
+    /// Field type for `kind=question`
     #[serde(rename = "type")]
-    field_type: Option<InputFieldType>,
+    pub field_type: Option<InputFieldType>,
     #[serde(default)]
-    required: bool,
-    placeholder: Option<String>,
-    default_value: Option<Value>,
-    min: Option<i64>,
-    max: Option<i64>,
-    min_length: Option<usize>,
-    max_length: Option<usize>,
+    pub required: bool,
+    pub placeholder: Option<String>,
+    pub default_value: Option<Value>,
+    pub min: Option<i64>,
+    pub max: Option<i64>,
+    pub min_length: Option<usize>,
+    pub max_length: Option<usize>,
+    /// For select/multiselect questions: strings or `{label, value}` objects
     #[serde(default, alias = "options")]
-    choices: Vec<ChoiceInput>,
-    section: Option<String>,
-    visible_when: Option<InputFieldCondition>,
+    pub choices: Vec<ChoiceInput>,
+    pub section: Option<String>,
+    pub visible_when: Option<InputFieldCondition>,
     #[serde(default)]
-    sections: Vec<InputFormSection>,
+    pub sections: Vec<InputFormSection>,
+    /// For `kind=form`: array of field specs with name, label, type, and optional validation
     #[serde(default)]
-    fields: Vec<InputFieldArgs>,
+    pub fields: Vec<InputFieldArgs>,
+    #[serde(default)]
+    #[schemars(skip)]
+    pub secret: Option<Value>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-struct InputFieldArgs {
-    name: String,
-    label: String,
-    description: Option<String>,
+pub struct InputFieldArgs {
+    pub name: String,
+    pub label: String,
+    pub description: Option<String>,
     #[serde(rename = "type")]
-    field_type: InputFieldType,
+    pub field_type: InputFieldType,
     #[serde(default)]
-    required: bool,
-    placeholder: Option<String>,
-    default_value: Option<Value>,
-    min: Option<i64>,
-    max: Option<i64>,
-    min_length: Option<usize>,
-    max_length: Option<usize>,
+    pub required: bool,
+    pub placeholder: Option<String>,
+    pub default_value: Option<Value>,
+    pub min: Option<i64>,
+    pub max: Option<i64>,
+    pub min_length: Option<usize>,
+    pub max_length: Option<usize>,
     #[serde(default, alias = "options")]
-    choices: Vec<ChoiceInput>,
-    section: Option<String>,
-    visible_when: Option<InputFieldCondition>,
+    pub choices: Vec<ChoiceInput>,
+    pub section: Option<String>,
+    pub visible_when: Option<InputFieldCondition>,
+    #[serde(default)]
+    #[schemars(skip)]
+    pub secret: Option<Value>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(untagged)]
-enum ChoiceInput {
+pub enum ChoiceInput {
     Value(String),
     Labeled { label: String, value: String },
 }
@@ -118,122 +135,27 @@ impl ChoiceInput {
 }
 
 #[async_trait]
-impl Tool for RequestUserInputTool {
+impl TypedTool for RequestUserInputTool {
+    type Args = RequestUserInputArgs;
+    type Output = Value;
+
     fn name(&self) -> &str {
         "request_user_input"
+    }
+
+    fn metadata(&self) -> ToolMetadata {
+        ToolMetadata::builtin(
+            "request_user_input",
+            ToolCategory::Registered,
+            ToolAvailability::BaseBot,
+        )
     }
 
     fn description(&self) -> &str {
         "Ask the workspace user for informational input through a question or form, pause the current run, and resume when they respond. Forms collect data only and do not grant permissions."
     }
 
-    fn parameters(&self) -> Value {
-        let choice_items = json!({
-            "oneOf": [
-                {"type": "string"},
-                {
-                    "type": "object",
-                    "properties": {
-                        "label": {"type": "string"},
-                        "value": {"type": "string"}
-                    },
-                    "required": ["label", "value"]
-                }
-            ]
-        });
-        let field_type_enum = json!({
-            "type": "string",
-            "enum": ["text", "textarea", "select", "radio", "multiselect", "boolean", "checkbox", "number", "date"]
-        });
-        let field_properties = json!({
-            "name": {"type": "string", "maxLength": 64},
-            "label": {"type": "string", "maxLength": 160},
-            "description": {"type": "string", "maxLength": 1024},
-            "type": field_type_enum,
-            "required": {"type": "boolean"},
-            "placeholder": {"type": "string", "maxLength": 256},
-            "defaultValue": {},
-            "min": {"type": "integer"},
-            "max": {"type": "integer"},
-            "minLength": {"type": "integer", "maximum": 4096},
-            "maxLength": {"type": "integer", "maximum": 4096},
-            "choices": {"type": "array", "maxItems": 64, "items": choice_items.clone()},
-            "options": {"type": "array", "maxItems": 64, "items": choice_items.clone()},
-            "section": {"type": "string", "maxLength": 64},
-            "visibleWhen": {
-                "type": "object",
-                "required": ["field", "equals"],
-                "properties": {
-                    "field": {"type": "string"},
-                    "equals": {}
-                }
-            }
-        });
-        let fields_items = json!({
-            "type": "object",
-            "required": ["name", "label", "type"],
-            "properties": field_properties.clone()
-        });
-        json!({
-            "type": "object",
-            "required": ["kind"],
-            "additionalProperties": false,
-            "properties": {
-                "kind": {"type": "string", "enum": ["question", "form"]},
-                "version": {"type": "integer", "minimum": 1},
-                "columns": {"type": "integer", "enum": [1, 2]},
-                "prompt": {"type": "string", "description": "Question prompt for kind=question"},
-                "title": {"type": "string", "description": "Form title for kind=form"},
-                "description": {"type": "string", "maxLength": 1024},
-                "submitLabel": {"type": "string", "maxLength": 160},
-                "cancelLabel": {"type": "string", "maxLength": 160},
-                "name": {"type": "string", "description": "Optional field name for kind=question; defaults to answer"},
-                "label": {"type": "string", "description": "Optional field label for kind=question"},
-                "type": {"type": "string", "enum": ["text", "textarea", "select", "radio", "multiselect", "boolean", "checkbox", "number", "date"], "description": "Field type for kind=question"},
-                "required": {"type": "boolean"},
-                "placeholder": {"type": "string", "maxLength": 256},
-                "defaultValue": {},
-                "min": {"type": "integer"},
-                "max": {"type": "integer"},
-                "minLength": {"type": "integer", "maximum": 4096},
-                "maxLength": {"type": "integer", "maximum": 4096},
-                "choices": {
-                    "type": "array",
-                    "description": "For select/multiselect questions: strings or {label, value} objects",
-                    "maxItems": 64,
-                    "items": choice_items
-                },
-                "options": {"type": "array", "maxItems": 64, "items": choice_items.clone()},
-                "section": {"type": "string", "maxLength": 64},
-                "visibleWhen": {
-                    "type": "object",
-                    "required": ["field", "equals"],
-                    "properties": {"field": {"type": "string"}, "equals": {}}
-                },
-                "sections": {
-                    "type": "array",
-                    "maxItems": 8,
-                    "items": {
-                        "type": "object",
-                        "required": ["id", "title"],
-                        "properties": {
-                            "id": {"type": "string", "maxLength": 64},
-                            "title": {"type": "string", "maxLength": 160},
-                            "description": {"type": "string", "maxLength": 1024}
-                        }
-                    }
-                },
-                "fields": {
-                    "type": "array",
-                    "description": "For kind=form: array of field specs with name, label, type, and optional validation",
-                    "maxItems": 32,
-                    "items": fields_items
-                }
-            }
-        })
-    }
-
-    async fn execute(&self, args: Value) -> Result<String> {
+    async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
         if asks_for_secret(&args) {
             return Err(AppError::Validation(
                 "secret input is not supported: a value typed into a field reaches the model. \
@@ -241,16 +163,9 @@ impl Tool for RequestUserInputTool {
                     .to_owned(),
             ));
         }
-        let args: RequestUserInputArgs =
-            serde_json::from_value(args).map_err(|err| AppError::Validation(err.to_string()))?;
-        let context = current_tool_execution_context().ok_or_else(|| {
-            AppError::Agent(
-                "request_user_input requires a workspace chat execution context".to_owned(),
-            )
-        })?;
-        let (session_id, conversation_id) = match context.root_chat {
-            Some(root) => (root.session_id, Some(root.conversation_id)),
-            None => (context.session_id, context.conversation_id),
+        let (session_id, conversation_id) = match &ctx.root_chat {
+            Some(root) => (root.session_id.clone(), Some(root.conversation_id.clone())),
+            None => (ctx.session_id.clone(), ctx.conversation_id.clone()),
         };
         let session_id = session_id.ok_or_else(|| {
             AppError::Agent("request_user_input requires a websocket session".to_owned())
@@ -258,7 +173,7 @@ impl Tool for RequestUserInputTool {
         let conversation_id = conversation_id.ok_or_else(|| {
             AppError::Agent("request_user_input requires a conversation context".to_owned())
         })?;
-        let run_id = context.run_id.ok_or_else(|| {
+        let run_id = ctx.run_id.clone().ok_or_else(|| {
             AppError::Agent("request_user_input requires an active run context".to_owned())
         })?;
 
@@ -270,30 +185,22 @@ impl Tool for RequestUserInputTool {
                 session_id,
                 conversation_id,
                 run_id: Some(run_id),
-                payload: InputRequestPayload {
-                    spec,
-                    approval: None,
-                },
+                payload: InputRequestPayload { spec },
                 created_at: Utc::now().to_rfc3339(),
             })
             .await?;
 
-        serde_json::to_string_pretty(&result)
-            .map_err(|err| AppError::Agent(format!("failed to serialize input result: {err}")))
+        Ok(json!(result))
     }
 }
 
-fn asks_for_secret(args: &Value) -> bool {
-    let flagged = |value: &Value| {
-        value
-            .get("secret")
+fn asks_for_secret(args: &RequestUserInputArgs) -> bool {
+    let flagged = |secret: &Option<Value>| {
+        secret
+            .as_ref()
             .is_some_and(|flag| flag != &Value::Bool(false))
     };
-    flagged(args)
-        || args
-            .get("fields")
-            .and_then(Value::as_array)
-            .is_some_and(|fields| fields.iter().any(flagged))
+    flagged(&args.secret) || args.fields.iter().any(|field| flagged(&field.secret))
 }
 
 fn normalize_spec(args: RequestUserInputArgs) -> Result<InputRequestSpec> {
@@ -325,6 +232,7 @@ fn normalize_spec(args: RequestUserInputArgs) -> Result<InputRequestSpec> {
                 choices: args.choices,
                 section: args.section,
                 visible_when: args.visible_when,
+                secret: None,
             })?;
             let (title, description) = question_title(prompt, optional_trimmed(args.description));
             InputRequestSpec {

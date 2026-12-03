@@ -32,7 +32,11 @@ impl Tool for Count {
     fn parameters(&self) -> Value {
         json!({ "type": "object", "properties": {} })
     }
-    async fn execute(&self, _args: Value) -> rushdino_common::Result<String> {
+    async fn execute_with_context(
+        &self,
+        _ctx: &rushdino_agent::ToolContext,
+        _args: Value,
+    ) -> rushdino_common::Result<String> {
         let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM notes_items")
             .fetch_one(self.0.pool())
             .await?;
@@ -230,6 +234,145 @@ async fn a_space_switched_through_config_reaches_main_and_uninstalls_only_when_o
     assert_eq!(
         view(&api.get("/api/spaces").await, "notes")["installed"],
         false
+    );
+}
+
+#[tokio::test]
+async fn uninstalling_failed_space_clears_enabled_config_and_error() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    static FLAKY_MIGRATIONS: [SpaceMigration; 1] = [SpaceMigration::static_new(
+        1,
+        "items",
+        "CREATE TABLE flaky_items (body TEXT);",
+    )];
+
+    struct FlakySpace {
+        fail_tool: Arc<AtomicBool>,
+    }
+
+    impl Space for FlakySpace {
+        fn id(&self) -> &str {
+            "flaky"
+        }
+        fn description(&self) -> &str {
+            "flaky"
+        }
+        fn migrations(&self) -> &[SpaceMigration] {
+            &FLAKY_MIGRATIONS
+        }
+        fn main_tools(&self, reader: SpaceReader) -> Vec<Arc<dyn Tool>> {
+            let name = if self.fail_tool.load(Ordering::SeqCst) {
+                "bad_tool"
+            } else {
+                "flaky_count"
+            };
+            vec![Arc::new(Count(reader, name))]
+        }
+    }
+
+    let fail_tool = Arc::new(AtomicBool::new(false));
+    let home = tempfile::tempdir().unwrap();
+    let (api, state) = start_with_spaces(
+        home.path(),
+        vec![Arc::new(FlakySpace {
+            fail_tool: fail_tool.clone(),
+        })],
+    )
+    .await;
+
+    // 1. Install cleanly once so it exists in the ledger.
+    switch(&api, &["flaky"]).await;
+    assert_eq!(view(&api.get("/api/spaces").await, "flaky")["installed"], true);
+
+    // 2. Turn off, then break its startup and re-enable so it stays installed+errored in config.spaces.enabled.
+    switch(&api, &[]).await;
+    fail_tool.store(true, Ordering::SeqCst);
+    switch(&api, &["flaky"]).await;
+    let spaces = api.get("/api/spaces").await;
+    let flaky = view(&spaces, "flaky");
+    assert_eq!(flaky["installed"], true, "{spaces}");
+    assert_eq!(flaky["enabled"], false, "{spaces}");
+    assert!(flaky["error"].as_str().is_some(), "{spaces}");
+    assert!(
+        AppConfig::load_from_path(&home.path().join("config.toml"))
+            .unwrap()
+            .spaces
+            .enabled
+            .contains(&"flaky".to_owned())
+    );
+
+    // 3. Uninstalling the failed Space must remove it from config.spaces.enabled and clear its error.
+    let (status, body) = api
+        .call(Method::POST, "/api/spaces/flaky/uninstall", None)
+        .await;
+    assert!(status.is_success(), "{status}: {body}");
+
+    let spaces_after = api.get("/api/spaces").await;
+    let flaky_after = view(&spaces_after, "flaky");
+    assert_eq!(flaky_after["installed"], false, "{spaces_after}");
+    assert_eq!(flaky_after["enabled"], false, "{spaces_after}");
+    assert!(flaky_after["error"].is_null(), "{spaces_after}");
+    assert!(
+        !AppConfig::load_from_path(&home.path().join("config.toml"))
+            .unwrap()
+            .spaces
+            .enabled
+            .contains(&"flaky".to_owned()),
+        "failed Space must be removed from config.spaces.enabled on uninstall"
+    );
+    assert!(
+        !state.config().spaces.enabled.contains(&"flaky".to_owned()),
+        "live runtime config must reflect cleared spaces.enabled"
+    );
+}
+
+#[tokio::test]
+async fn toggle_enable_seeds_starter_bots_on_first_enable() {
+    struct NotesWithBots;
+
+    impl Space for NotesWithBots {
+        fn id(&self) -> &str {
+            "notes"
+        }
+        fn description(&self) -> &str {
+            "notes with bots"
+        }
+        fn migrations(&self) -> &[SpaceMigration] {
+            &MIGRATIONS
+        }
+        fn main_tools(&self, _reader: SpaceReader) -> Vec<Arc<dyn Tool>> {
+            Vec::new()
+        }
+        fn starter_bots(&self) -> Vec<rushdino_space::SpaceTeammateSpec> {
+            vec![rushdino_space::SpaceTeammateSpec {
+                name: "notes-scribe".to_owned(),
+                display_name: Some("Notes Scribe".to_owned()),
+                description: "Scribe".to_owned(),
+                system_prompt: "Take notes.".to_owned(),
+                ..Default::default()
+            }]
+        }
+    }
+
+    let home = tempfile::tempdir().unwrap();
+    let (api, state) = start_with_spaces(home.path(), vec![Arc::new(NotesWithBots)]).await;
+    let bots_before = state.engine_opt().unwrap().agent_manager().list();
+    assert!(!bots_before.iter().any(|b| b.name == "notes-scribe"));
+
+    let (status, body) = api
+        .call(
+            Method::POST,
+            "/api/spaces/notes/toggle",
+            Some(json!({ "enabled": true })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let bots_after = state.engine_opt().unwrap().agent_manager().list();
+    assert!(
+        bots_after.iter().any(|b| b.name == "notes-scribe"),
+        "toggling an un-installed Space on for the first time must seed its starter bots"
     );
 }
 
@@ -461,20 +604,6 @@ async fn builtin_build_space_installs_enforces_skill_screens_and_rejects_routes_
         .await;
     assert_eq!(status, StatusCode::OK, "{custom_build_bot}");
     assert_eq!(custom_build_bot["spaceId"], "build");
-
-    let (status, team) = api
-        .call(
-            Method::POST,
-            "/api/spaces/build/bootstrap-team",
-            Some(json!({})),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK, "{team}");
-    assert_eq!(team["created"], json!(["build-architect"]));
-    assert_eq!(
-        team["existing"],
-        json!(["build-engineer", "build-reviewer"])
-    );
 
     let (status, off) = api
         .call(

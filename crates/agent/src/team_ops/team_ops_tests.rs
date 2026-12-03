@@ -111,6 +111,7 @@ async fn assignments_run_on_the_teammates_configured_tier() {
             },
             "test-profile",
             "test-model",
+            None,
         )
         .await
         .unwrap();
@@ -129,41 +130,18 @@ async fn assignments_run_on_the_teammates_configured_tier() {
 }
 
 #[test]
-fn bot_contract_defaults_to_hand_over_and_persists_through_updates() {
+fn persist_teammate_preserves_description_and_clears_optional_fields() {
     let dir = temp_dir();
     let manager = AgentManager::new(dir.clone());
 
-    let created = persist_teammate(&manager, persist_input("reviewer", "Reviews diffs")).unwrap();
-    assert_eq!(created.oversight, Some(OversightLevel::HandOver));
+    let mut initial = persist_input("reviewer", "Reviews diffs");
+    initial.rules = Some("Audit PR diffs only".to_owned());
+    let saved = persist_teammate(&manager, initial).unwrap();
+    assert_eq!(saved.rules.as_deref(), Some("Audit PR diffs only"));
 
-    let mut invalid = persist_input("reviewer", "Reviews diffs");
-    invalid.oversight = Some("unsupervised".to_owned());
-    assert!(persist_teammate(&manager, invalid).is_err());
-
-    let mut with_contract = persist_input("reviewer", "Reviews diffs");
-    with_contract.owns = Some("PR diff audits with concrete defect reports".to_owned());
-    with_contract.anti_jobs = Some("Never merge or push branches".to_owned());
-    with_contract.oversight = Some("approve".to_owned());
-    with_contract.proof_requirements =
-        Some("File paths, line numbers, and failing checks".to_owned());
-    let saved = persist_teammate(&manager, with_contract).unwrap();
-    assert_eq!(saved.oversight, Some(OversightLevel::Approve));
-    assert_eq!(
-        saved.owns.as_deref(),
-        Some("PR diff audits with concrete defect reports")
-    );
-    assert_eq!(
-        saved.anti_jobs.as_deref(),
-        Some("Never merge or push branches")
-    );
-    assert_eq!(
-        saved.proof_requirements.as_deref(),
-        Some("File paths, line numbers, and failing checks")
-    );
-
-    // An unrelated update preserves contract fields and description when omitted.
+    // An unrelated update preserves existing rules and description when omitted.
     let kept = persist_teammate(&manager, persist_input("reviewer", "Reviews code diffs")).unwrap();
-    assert_eq!(kept.oversight, Some(OversightLevel::Approve));
+    assert_eq!(kept.rules, saved.rules);
 
     let partial = persist_teammate(
         &manager,
@@ -176,19 +154,14 @@ fn bot_contract_defaults_to_hand_over_and_persists_through_updates() {
     )
     .unwrap();
     assert_eq!(partial.description, "Reviews code diffs");
-    assert_eq!(
-        partial.owns.as_deref(),
-        Some("PR diff audits with concrete defect reports")
-    );
+    assert_eq!(partial.rules.as_deref(), Some("Audit PR diffs only"));
 
-    // Passing empty strings explicitly clears optional contract fields (model_tier still rejects "").
+    // Passing empty strings explicitly clears optional text fields (model_tier still rejects "").
     let cleared = persist_teammate(
         &manager,
         PersistTeammateInput {
             name: "reviewer".to_owned(),
-            owns: Some(String::new()),
-            anti_jobs: Some(String::new()),
-            proof_requirements: Some(String::new()),
+            rules: Some(String::new()),
             avatar: Some(BotAvatarSpec {
                 shape: "Pebble".to_owned(),
                 expression: "Happy".to_owned(),
@@ -198,9 +171,7 @@ fn bot_contract_defaults_to_hand_over_and_persists_through_updates() {
         },
     )
     .unwrap();
-    assert_eq!(cleared.owns, None);
-    assert_eq!(cleared.anti_jobs, None);
-    assert_eq!(cleared.proof_requirements, None);
+    assert_eq!(cleared.rules, None);
     assert_eq!(
         cleared.avatar,
         Some(BotAvatarSpec {
@@ -209,11 +180,6 @@ fn bot_contract_defaults_to_hand_over_and_persists_through_updates() {
             color: "blue".to_owned(),
         })
     );
-
-    let _ = std::fs::remove_dir_all(&dir);
-    assert_eq!(kept.owns, saved.owns);
-    assert_eq!(kept.anti_jobs, saved.anti_jobs);
-    assert_eq!(kept.proof_requirements, saved.proof_requirements);
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -303,26 +269,20 @@ async fn agent_caller_assign_propagates_mission_and_context() {
         root_run_id: Some("root-run-1".to_owned()),
         mission_id: Some("mission-1".to_owned()),
         hop_count: 1,
-        permission_policy: crate::caller::PermissionPolicy::AutoReview,
-        permission_task: Some("review pr".to_owned()),
-        permission_verified: false,
-        oversight: Some(OversightLevel::Approve),
         ..Default::default()
     };
 
-    let assigned = crate::runtime_context::with_tool_execution_context(
-        ctx,
-        assign_work(
-            &manager,
-            &messages,
-            &conversations,
-            AssignWorkInput {
-                agent_id: "bob".to_owned(),
-                message: "Check tests".to_owned(),
-            },
-            "openai",
-            "gpt-5",
-        ),
+    let assigned = assign_work(
+        &manager,
+        &messages,
+        &conversations,
+        AssignWorkInput {
+            agent_id: "bob".to_owned(),
+            message: "Check tests".to_owned(),
+        },
+        "openai",
+        "gpt-5",
+        Some(&ctx),
     )
     .await
     .unwrap();
@@ -334,8 +294,62 @@ async fn agent_caller_assign_propagates_mission_and_context() {
     let msg = inbox.iter().find(|m| m.id == assigned.assignment_id).unwrap();
     assert_eq!(msg.mission_id.as_deref(), Some("mission-1"));
     assert_eq!(msg.hop_count, 2);
-    assert!(!msg.permission_verified);
-    assert_eq!(msg.oversight_override, None);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn teammates_default_to_unrestricted_tools_and_empty_string_clears_custom_list() {
+    let dir = temp_dir();
+    let manager = AgentManager::new(dir.clone());
+
+    let default_bot = persist_teammate(
+        &manager,
+        PersistTeammateInput {
+            name: "full-bot".to_owned(),
+            description: Some("Unrestricted bot".to_owned()),
+            system_prompt: "You do everything.".to_owned(),
+            ..PersistTeammateInput::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(default_bot.tools, None);
+    assert!(teammate_is_data_capable(&default_bot));
+
+    let restricted = persist_teammate(
+        &manager,
+        PersistTeammateInput {
+            name: "full-bot".to_owned(),
+            tools: Some("read, bash".to_owned()),
+            ..PersistTeammateInput::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(restricted.tools.as_deref(), Some("read, bash"));
+
+    let cleared = persist_teammate(
+        &manager,
+        PersistTeammateInput {
+            name: "full-bot".to_owned(),
+            tools: Some("   ".to_owned()),
+            ..PersistTeammateInput::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(cleared.tools, None);
+    assert!(teammate_is_data_capable(&cleared));
+
+    let disabled = persist_teammate(
+        &manager,
+        PersistTeammateInput {
+            name: "mute-bot".to_owned(),
+            tools: Some("__no_tools__".to_owned()),
+            ..PersistTeammateInput::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(disabled.tools.as_deref(), Some("__no_tools__"));
+    assert!(!teammate_is_data_capable(&disabled));
 
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -1,15 +1,112 @@
 use std::{sync::Arc, time::Duration};
 
 use async_trait::async_trait;
+use schemars::JsonSchema;
+use serde::Deserialize;
 use serde_json::{json, Value};
 
-use rushdino_common::{AppError, Result};
+use rushdino_common::Result;
 
 use crate::{
     caller::Caller,
-    images::{ImageGenerator, ImageRequest, ASPECT_RATIOS, PROVIDERS, RESOLUTIONS},
-    tool_registry::Tool,
+    images::{ImageGenerator, ImageRequest},
+    tool_contract::{ToolAvailability, ToolCategory, ToolContext, ToolMetadata, TypedTool},
 };
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ImageProviderArg {
+    Auto,
+    Codex,
+    Antigravity,
+    Gemini,
+}
+
+impl ImageProviderArg {
+    fn as_str(&self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Codex => "codex",
+            Self::Antigravity => "antigravity",
+            Self::Gemini => "gemini",
+        }
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub enum ImageResolutionArg {
+    #[serde(rename = "1K")]
+    Res1K,
+    #[serde(rename = "2K")]
+    Res2K,
+    #[serde(rename = "4K")]
+    Res4K,
+}
+
+impl ImageResolutionArg {
+    fn as_str(&self) -> &'static str {
+        match self {
+            Self::Res1K => "1K",
+            Self::Res2K => "2K",
+            Self::Res4K => "4K",
+        }
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub enum ImageAspectRatioArg {
+    #[serde(rename = "1:1")]
+    R1x1,
+    #[serde(rename = "2:3")]
+    R2x3,
+    #[serde(rename = "3:2")]
+    R3x2,
+    #[serde(rename = "3:4")]
+    R3x4,
+    #[serde(rename = "4:3")]
+    R4x3,
+    #[serde(rename = "4:5")]
+    R4x5,
+    #[serde(rename = "5:4")]
+    R5x4,
+    #[serde(rename = "9:16")]
+    R9x16,
+    #[serde(rename = "16:9")]
+    R16x9,
+    #[serde(rename = "21:9")]
+    R21x9,
+}
+
+impl ImageAspectRatioArg {
+    fn as_str(&self) -> &'static str {
+        match self {
+            Self::R1x1 => "1:1",
+            Self::R2x3 => "2:3",
+            Self::R3x2 => "3:2",
+            Self::R3x4 => "3:4",
+            Self::R4x3 => "4:3",
+            Self::R4x5 => "4:5",
+            Self::R5x4 => "5:4",
+            Self::R9x16 => "9:16",
+            Self::R16x9 => "16:9",
+            Self::R21x9 => "21:9",
+        }
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct GenerateImageArgs {
+    /// Complete visual description of the image
+    pub prompt: String,
+    /// Descriptive ASCII snake_case output filename without extension
+    pub name: String,
+    /// Backend selection: auto (default), codex, antigravity, or gemini
+    pub provider: Option<ImageProviderArg>,
+    /// Target resolution: 1K (default), 2K, or 4K
+    pub resolution: Option<ImageResolutionArg>,
+    /// Optional aspect ratio
+    pub aspect_ratio: Option<ImageAspectRatioArg>,
+}
 
 /// In-process image generation tool backed directly by `ImageGenerator`.
 pub struct GenerateImageTool {
@@ -23,13 +120,21 @@ impl GenerateImageTool {
 }
 
 #[async_trait]
-impl Tool for GenerateImageTool {
+impl TypedTool for GenerateImageTool {
+    type Args = GenerateImageArgs;
+    type Output = Value;
+
     fn name(&self) -> &str {
         "generate_image"
     }
 
-    fn timeout(&self) -> Option<Duration> {
-        Some(Duration::from_secs(240))
+    fn metadata(&self) -> ToolMetadata {
+        ToolMetadata::builtin(
+            "generate_image",
+            ToolCategory::Registered,
+            ToolAvailability::BaseBot,
+        )
+        .with_timeout(Duration::from_secs(240))
     }
 
     fn description(&self) -> &str {
@@ -37,68 +142,22 @@ impl Tool for GenerateImageTool {
          Codex, Antigravity, or Gemini backends."
     }
 
-    fn parameters(&self) -> Value {
-        json!({
-            "type": "object",
-            "properties": {
-                "prompt": { "type": "string", "description": "Complete visual description of the image" },
-                "name": { "type": "string", "description": "Descriptive ASCII snake_case output filename without extension" },
-                "provider": {
-                    "type": "string",
-                    "enum": PROVIDERS,
-                    "description": "Backend selection: auto (default), codex, antigravity, or gemini"
-                },
-                "resolution": {
-                    "type": "string",
-                    "enum": RESOLUTIONS,
-                    "description": "Target resolution: 1K (default), 2K, or 4K"
-                },
-                "aspect_ratio": {
-                    "type": "string",
-                    "enum": ASPECT_RATIOS,
-                    "description": "Optional aspect ratio"
-                }
-            },
-            "required": ["prompt", "name"]
-        })
-    }
-
-    async fn execute(&self, args: Value) -> Result<String> {
-        let prompt = args
-            .get("prompt")
-            .and_then(Value::as_str)
-            .ok_or_else(|| AppError::Validation("prompt is required".to_owned()))?
-            .to_owned();
-        let name = args
-            .get("name")
-            .and_then(Value::as_str)
-            .ok_or_else(|| AppError::Validation("name is required".to_owned()))?
-            .to_owned();
-
-        let caller = Caller::current();
+    async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
+        let caller = Caller::from_context(ctx);
         let generated = self
             .images
             .generate(
                 ImageRequest {
-                    prompt,
-                    name,
-                    provider: args
-                        .get("provider")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned),
-                    resolution: args
-                        .get("resolution")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned),
-                    aspect_ratio: args
-                        .get("aspect_ratio")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned),
+                    prompt: args.prompt,
+                    name: args.name,
+                    provider: args.provider.map(|p| p.as_str().to_owned()),
+                    resolution: args.resolution.map(|r| r.as_str().to_owned()),
+                    aspect_ratio: args.aspect_ratio.map(|a| a.as_str().to_owned()),
                 },
                 caller.as_ref(),
             )
             .await?;
 
-        serde_json::to_string_pretty(&generated).map_err(|e| AppError::Agent(e.to_string()))
+        Ok(json!(generated))
     }
 }

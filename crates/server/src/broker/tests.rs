@@ -1,0 +1,264 @@
+//! Runtime broker guardrails: absence of caller-token env vars and mission folder checks.
+use std::{path::Path, sync::Arc};
+
+use rushdino_agent::{caller::Caller, ShellExecRequest, ShellExecutor};
+
+use super::LocalSystemBroker;
+
+async fn broker(home: &Path) -> (Arc<sqlx::SqlitePool>, LocalSystemBroker) {
+    let pool = Arc::new(
+        rushdino_common::test_db::file_pool(&home.join("data.db"))
+            .await
+            .expect("open db"),
+    );
+    let runtime = Arc::new(rushdino_agent::AgentRuntime::new(pool.clone()));
+    (
+        pool,
+        LocalSystemBroker::new(crate::input_request_gate::InputRequestGate::for_tests(), runtime),
+    )
+}
+
+fn request(
+    home: &Path,
+    command: &str,
+    caller: Option<Caller>,
+    timeout_secs: u64,
+) -> ShellExecRequest {
+    ShellExecRequest {
+        workspace_fenced: false,
+        command: command.to_owned(),
+        workspace: home.to_path_buf(),
+        runtime_home: home.join("runtime"),
+        host_cwd: None,
+        timeout_secs,
+        session_id: None,
+        conversation_id: caller.as_ref().and_then(|c| c.conversation.clone()),
+        run_id: None,
+        caller,
+    }
+}
+
+fn bronto() -> Caller {
+    Caller {
+        actor: "bronto".into(),
+        conversation: Some("desktop".into()),
+        ..Default::default()
+    }
+}
+
+#[tokio::test]
+async fn agent_and_operator_shells_never_receive_caller_token_or_endpoint_env() {
+    let home = tempfile::tempdir().unwrap();
+    let (_, broker) = broker(home.path()).await;
+    for caller in [Some(bronto()), None] {
+        let req = request(
+            home.path(),
+            "printf '%s:%s:%s' \"${RUSHDINO_CALLER_TOKEN:-none}\" \"${RUSHDINO_HOST:-none}\" \"${RUSHDINO_PORT:-none}\"",
+            caller,
+            10,
+        );
+        let result = broker.execute_shell(req).await.unwrap();
+        assert_eq!(result.stdout, "none:none:none");
+    }
+}
+
+#[tokio::test]
+async fn prepare_shell_rejects_symlink_swapped_mission_folder_and_retired_mission() {
+    let home = tempfile::tempdir().unwrap();
+    let (pool, broker) = broker(home.path()).await;
+
+    let target = home.path().join("target");
+    std::fs::create_dir(&target).unwrap();
+    let linked = home.path().join("linked");
+    std::os::unix::fs::symlink(&target, &linked).unwrap();
+
+    let mut swapped = request(&linked, "true", None, 10);
+    swapped.workspace_fenced = true;
+    let err = broker.prepare_shell(&swapped).await.unwrap_err();
+    assert!(err.to_string().contains("now leads to"), "{err}");
+
+    let real = home.path().join("project");
+    std::fs::create_dir(&real).unwrap();
+    let canonical = real.canonicalize().unwrap();
+    let mission_id = format!("mission-{}", uuid::Uuid::new_v4());
+    rushdino_agent::mission_folders::retire(pool.as_ref(), &mission_id)
+        .await
+        .unwrap();
+    let mut retired = request(
+        &canonical,
+        "true",
+        Some(Caller {
+            mission_id: Some(mission_id),
+            ..bronto()
+        }),
+        10,
+    );
+    retired.workspace_fenced = true;
+    let err = broker.prepare_shell(&retired).await.unwrap_err();
+    assert!(err.to_string().contains("was removed"), "{err}");
+}
+
+#[tokio::test]
+async fn prepare_shell_rejects_fenced_cwd_outside_workspace() {
+    let home = tempfile::tempdir().unwrap();
+    let (_, broker) = broker(home.path()).await;
+
+    let workspace = home.path().join("workspace");
+    let nested = workspace.join("sub");
+    let outside = home.path().join("outside");
+    std::fs::create_dir_all(&nested).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    let canonical_workspace = workspace.canonicalize().unwrap();
+    let canonical_outside = outside.canonicalize().unwrap();
+
+    // Absolute outside host_cwd must be rejected when fenced.
+    let mut abs_escape = request(&canonical_workspace, "true", None, 10);
+    abs_escape.workspace_fenced = true;
+    abs_escape.host_cwd = Some(canonical_outside.clone());
+    let err = broker.prepare_shell(&abs_escape).await.unwrap_err();
+    assert!(err.to_string().contains("escapes fenced workspace"), "{err}");
+
+    // Relative parent traversal outside workspace must also be rejected when fenced.
+    let mut rel_escape = request(&canonical_workspace, "true", None, 10);
+    rel_escape.workspace_fenced = true;
+    rel_escape.host_cwd = Some(std::path::PathBuf::from("../outside"));
+    let err = broker.prepare_shell(&rel_escape).await.unwrap_err();
+    assert!(err.to_string().contains("escapes fenced workspace"), "{err}");
+
+    // Subdirectory inside fenced workspace is allowed.
+    let mut inside = request(&canonical_workspace, "true", None, 10);
+    inside.workspace_fenced = true;
+    inside.host_cwd = Some(std::path::PathBuf::from("sub"));
+    let launch = broker.prepare_shell(&inside).await.unwrap();
+    assert_eq!(launch.cwd, nested.canonicalize().unwrap());
+
+    // Unfenced runs keep allowing outside host_cwd.
+    let mut unfenced = request(&canonical_workspace, "true", None, 10);
+    unfenced.workspace_fenced = false;
+    unfenced.host_cwd = Some(canonical_outside.clone());
+    let launch = broker.prepare_shell(&unfenced).await.unwrap();
+    assert_eq!(launch.cwd, canonical_outside);
+}
+
+#[tokio::test]
+async fn live_local_clis_reads_updated_config_store_and_discard_run_decisions_is_resilient() {
+    use rushdino_agent::{
+        InputFieldSpec, InputFieldType, InputRequest, InputRequestKind, InputRequestPayload,
+        InputRequestResult, InputRequestSpec, UserInputBroker,
+    };
+
+    let home = tempfile::tempdir().unwrap();
+    let config_path = home.path().join("config.toml");
+    let credentials_path = home.path().join("credentials.toml");
+    let initial = rushdino_common::AppConfig::default();
+    initial.save_to_path(&config_path).unwrap();
+    rushdino_common::CredentialsConfig::default()
+        .save_to_path(&credentials_path)
+        .unwrap();
+    let store = Arc::new(crate::config_store::ConfigStore::new(
+        config_path.clone(),
+        credentials_path,
+    ));
+
+    let pool = Arc::new(
+        rushdino_common::test_db::file_pool(&home.path().join("data.db"))
+            .await
+            .expect("open db"),
+    );
+    let runtime = Arc::new(rushdino_agent::AgentRuntime::new(pool));
+    let gate = crate::input_request_gate::InputRequestGate::for_tests_with_timeout(
+        std::time::Duration::from_secs(2),
+    );
+    let broker = Arc::new(
+        LocalSystemBroker::new(gate.clone(), runtime).with_config_store(store.clone()),
+    );
+
+    // Updating local_clis in config_store is observed immediately by live_local_clis().
+    let bin_dir = home.path().join("bin");
+    std::fs::create_dir_all(&bin_dir).unwrap();
+    let codex_bin = bin_dir.join("codex");
+    std::fs::write(&codex_bin, "#!/bin/sh\nexit 0\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&codex_bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let guard = store.lock_write().await.unwrap();
+    let mut updated = guard.load_config().unwrap();
+    updated.local_clis.bin_dirs = vec![bin_dir];
+    guard.save_config(&updated).unwrap();
+    drop(guard);
+    assert_eq!(broker.live_local_clis().unwrap().locate_codex(), Some(codex_bin));
+
+    // discard_run_decisions cancels pending requests for the run even if another was resolved.
+    let spec = InputRequestSpec {
+        version: 1,
+        columns: 1,
+        kind: InputRequestKind::Form,
+        title: "Test".into(),
+        description: None,
+        submit_label: None,
+        cancel_label: None,
+        fields: vec![InputFieldSpec {
+            name: "ok".into(),
+            label: "Ok".into(),
+            description: None,
+            field_type: InputFieldType::Text,
+            required: true,
+            placeholder: None,
+            default_value: None,
+            min: None,
+            max: None,
+            min_length: None,
+            max_length: None,
+            options: Vec::new(),
+            section: None,
+            visible_when: None,
+        }],
+        sections: Vec::new(),
+    };
+    let req_a = tokio::spawn({
+        let broker = broker.clone();
+        let spec = spec.clone();
+        async move {
+            broker
+                .request_user_input(InputRequest {
+                    request_id: "r1".into(),
+                    session_id: "s1".into(),
+                    conversation_id: "c1".into(),
+                    run_id: Some("run-x".into()),
+                    payload: InputRequestPayload { spec },
+                    created_at: chrono::Utc::now().to_rfc3339(),
+                })
+                .await
+        }
+    });
+    let req_b = tokio::spawn({
+        let broker = broker.clone();
+        async move {
+            broker
+                .request_user_input(InputRequest {
+                    request_id: "r2".into(),
+                    session_id: "s1".into(),
+                    conversation_id: "c1".into(),
+                    run_id: Some("run-x".into()),
+                    payload: InputRequestPayload { spec },
+                    created_at: chrono::Utc::now().to_rfc3339(),
+                })
+                .await
+        }
+    });
+    for id in ["r1", "r2"] {
+        while !gate.has_pending(id) {
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        }
+    }
+    let submitted = InputRequestResult::submitted(serde_json::json!({"ok": "yes"}));
+    gate.resolve("r1", submitted.clone()).unwrap();
+    assert_eq!(req_a.await.unwrap().unwrap(), submitted);
+    broker.discard_run_decisions("run-x").await.unwrap();
+    assert_eq!(
+        req_b.await.unwrap().unwrap(),
+        InputRequestResult::cancelled()
+    );
+}

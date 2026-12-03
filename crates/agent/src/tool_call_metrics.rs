@@ -5,13 +5,13 @@ use std::{
 };
 
 use chrono::Utc;
-use rushdino_common::{jev::JevClient, models::ToolCall, AppError, Result};
+use rushdino_common::{models::ToolCall, AppError, Result};
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
 use tokio::sync::Semaphore;
 use uuid::Uuid;
 
-use crate::tracing::redact::ExcerptRedactor;
+use crate::{jev::JevClient, tracing::redact::ExcerptRedactor};
 
 pub struct ToolCallMetricsStore {
     pool: Arc<SqlitePool>,
@@ -62,14 +62,6 @@ impl ToolFailure {
             } => Self {
                 kind: NOT_CONFIGURED,
                 code: None,
-                blocked: true,
-            },
-            AppError::Refused {
-                code: crate::danger::REVIEW_FAILED,
-                ..
-            } => Self {
-                kind: "review_failed",
-                code: Some(crate::danger::REVIEW_FAILED.to_owned()),
                 blocked: true,
             },
             AppError::Refused { code, .. } => Self {
@@ -166,12 +158,28 @@ pub(crate) fn next_step(kind: &str) -> Option<&'static str> {
 
 impl ToolCallMetricsStore {
     pub fn new(pool: Arc<SqlitePool>, jev: Option<Arc<JevClient>>, secrets: Vec<String>) -> Self {
+        Self::with_redactor(
+            pool,
+            jev,
+            Arc::new(rushdino_security::SecretRedactor::new(secrets)),
+        )
+    }
+
+    pub fn with_redactor(
+        pool: Arc<SqlitePool>,
+        jev: Option<Arc<JevClient>>,
+        redactor: Arc<rushdino_security::SecretRedactor>,
+    ) -> Self {
         Self {
             pool,
             jev,
-            redactor: ExcerptRedactor::new(secrets, 4000),
+            redactor: ExcerptRedactor::from_shared(redactor, 4000),
             judges: Arc::new(Semaphore::new(4)),
         }
+    }
+
+    pub(crate) fn secret_redactor(&self) -> Arc<rushdino_security::SecretRedactor> {
+        self.redactor.secret_redactor()
     }
 
     async fn start(

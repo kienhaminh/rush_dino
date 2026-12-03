@@ -1,6 +1,6 @@
 //! Conversation history recall: read-only and source-attributed. It never changes the current
-//! transcript. The caller is the running tool execution context.
-use crate::runtime_context::{current_tool_execution_context, ToolExecutionContext};
+//! transcript.
+use crate::runtime_context::ToolExecutionContext;
 use rushdino_common::{models::DESKTOP_CONVERSATION_ID, AppError, Result};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -69,8 +69,8 @@ struct HistoryCursor {
 }
 
 impl HistoryRecall {
-    /// Runs one `search`, `read` or `get` as the running tool execution context.
-    pub async fn run(&self, args: Value) -> Result<String> {
+    /// Runs one `search`, `read` or `get` for `context`.
+    pub async fn run(&self, context: &ToolExecutionContext, args: Value) -> Result<String> {
         let query: Query = serde_json::from_value(args)
             .map_err(|e| AppError::Validation(format!("invalid history query: {e}")))?;
         if !matches!(query.action.as_str(), "read" | "search" | "get")
@@ -126,11 +126,9 @@ impl HistoryRecall {
             ));
         }
 
-        let context = current_tool_execution_context()
-            .ok_or_else(|| AppError::Validation("history requires conversation context".into()))?;
         // Memory is shared by every member of the workspace (ADR 0047): a teammate recalls from
         // the user conversation it works for, as Main would there.
-        let current = self.recall_conversation(&context).await?;
+        let current = self.recall_conversation(context).await?;
         let current_row = sqlx::query(
             "SELECT source FROM conversations \
              WHERE id=? AND owner_id='local' AND kind='user'",

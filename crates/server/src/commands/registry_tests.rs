@@ -15,10 +15,10 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use rushdino_common::commands::{Catalog, CommandError};
+use rushdino_common::commands::{Catalog, CommandError, CommandRequest};
 use serde_json::{json, Value};
 
-use super::{CommandHandler, Invocation, Registry};
+use super::{CommandHandler, CommandOutcome, Invocation, Registry};
 
 struct Fake(&'static str, u32);
 
@@ -30,8 +30,12 @@ impl CommandHandler for Fake {
     fn contract_version(&self) -> u32 {
         self.1
     }
-    async fn run(&self, _: &Invocation<'_>, _: Value) -> Result<Value, CommandError> {
-        Ok(json!({}))
+    async fn execute(
+        &self,
+        _: &Invocation<'_>,
+        _: &CommandRequest,
+    ) -> Result<CommandOutcome, CommandError> {
+        Ok(CommandOutcome::Inline(json!({})))
     }
 }
 
@@ -57,10 +61,6 @@ fn shipped_handlers() -> Vec<Arc<dyn CommandHandler>> {
         "run.start",
         "run.get",
         "run.wait",
-        "machine.status",
-        "machine.cleanup",
-        "machine.usage",
-        "machine.scan",
     ]
     .into_iter()
     .map(|id| Arc::new(Fake(id, 1)) as Arc<dyn CommandHandler>)
@@ -80,8 +80,8 @@ fn handlers_must_match_the_catalog_one_to_one() {
         (Some("system.status"), None, &["system.status"][..]),
         (
             None,
-            Some(("machine.teleport", 1)),
-            &["machine.teleport"][..],
+            Some(("system.teleport", 1)),
+            &["system.teleport"][..],
         ),
         (
             Some("system.health"),

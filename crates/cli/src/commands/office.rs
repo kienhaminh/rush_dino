@@ -7,7 +7,7 @@ use serde_json::{Map, Value};
 
 use rushdino_common::{AppError, Result};
 
-use super::{client, print_json};
+use super::{client, print_json, segment};
 
 #[derive(clap::Args, Debug)]
 pub struct OfficeArgs {
@@ -78,14 +78,6 @@ pub enum OfficeAction {
         #[arg(long)]
         json: bool,
     },
-}
-
-fn segment(raw: &str) -> String {
-    let mut url = reqwest::Url::parse("http://localhost/").expect("static URL");
-    if let Ok(mut segments) = url.path_segments_mut() {
-        segments.push(raw);
-    }
-    url.path().trim_start_matches('/').to_owned()
 }
 
 fn title_of(page: &Value) -> &str {

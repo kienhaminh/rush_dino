@@ -14,18 +14,19 @@ pub mod skill_proposals;
 
 use std::sync::Arc;
 
-use rushdino_common::{config::DreamingConfig, jev::JevClient, Result};
+use rushdino_common::{config::DreamingConfig, Result};
 use serde_json::json;
 use sqlx::SqlitePool;
 use uuid::Uuid;
 
 use crate::{
     background_model::BackgroundModels,
+    jev::JevClient,
     tracing::{scope, Purpose, SpanKind, SpanStart, TraceContext, TraceStore},
 };
 use consolidate::{Consolidated, Consolidator};
 use gather::{Gathered, Gatherer};
-pub use runs::{Checkpoint, DreamRun, DreamScope, DreamStatus};
+pub use runs::{Checkpoint, DreamRun, DreamStatus};
 
 #[derive(Clone)]
 pub struct Dreamer {
@@ -41,39 +42,44 @@ pub struct Dreamer {
     pin_max_chars: usize,
 }
 
-impl crate::engine::AgentEngine {
-    /// A Dreamer; comprehension reads Main's ordinary prompt.
-    pub async fn dreamer(&self) -> Result<Dreamer> {
-        let base_prompt = self.build_main_base_prompt_without_guidance().await?;
-        Ok(Dreamer {
-            pool: self.pool.clone(),
-            jev: self.jev.clone(),
-            tracer: self.tracer.clone(),
-            background: self.background.clone(),
-            base_prompt: Arc::new(base_prompt),
-            home: self.memory.root().clone(),
-            pin_max_chars: self.config.pinned_instructions_max_chars,
-        })
-    }
-}
-
 /// Why a dream ended, when it did not complete.
 type Outcome = (DreamStatus, Option<String>);
 
 impl Dreamer {
-    /// Dreams `scope` to its end and returns the finished run; refuses while one is running.
-    pub async fn run(&self, scope: DreamScope, settings: DreamingConfig) -> Result<DreamRun> {
-        let run = runs::begin(&self.pool, &scope).await?;
-        self.execute(&scope, &run.id, &settings).await;
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn new(
+        pool: Arc<SqlitePool>,
+        jev: Option<Arc<JevClient>>,
+        tracer: Arc<TraceStore>,
+        background: BackgroundModels,
+        base_prompt: Arc<String>,
+        home: std::path::PathBuf,
+        pin_max_chars: usize,
+    ) -> Self {
+        Self {
+            pool,
+            jev,
+            tracer,
+            background,
+            base_prompt,
+            home,
+            pin_max_chars,
+        }
+    }
+
+    /// Dreams to completion and returns the finished run; refuses while one is running.
+    pub async fn run(&self, settings: DreamingConfig) -> Result<DreamRun> {
+        let run = runs::begin(&self.pool).await?;
+        self.execute(&run.id, &settings).await;
         runs::get(&self.pool, &run.id).await
     }
 
-    async fn execute(&self, scope: &DreamScope, id: &str, settings: &DreamingConfig) {
-        let dreamed = Box::pin(self.dream(scope, id, settings)).await;
+    async fn execute(&self, id: &str, settings: &DreamingConfig) {
+        let dreamed = Box::pin(self.dream(id, settings)).await;
         let (_status, detail) = match dreamed {
             Ok(outcome) => outcome,
             Err(error) => {
-                tracing::warn!(scope = scope.as_str(), %error, "dream failed");
+                tracing::warn!(%error, "dream failed");
                 (DreamStatus::Failed, Some(error.to_string()))
             }
         };
@@ -82,39 +88,33 @@ impl Dreamer {
         }
     }
 
-    async fn dream(
-        &self,
-        scope: &DreamScope,
-        id: &str,
-        settings: &DreamingConfig,
-    ) -> Result<Outcome> {
-        let checkpoint = runs::checkpoint(&self.pool, scope).await?;
+    async fn dream(&self, id: &str, settings: &DreamingConfig) -> Result<Outcome> {
+        let checkpoint = runs::checkpoint(&self.pool).await?;
         let latest = latest(&self.pool).await?;
         let runtime = self.background.runtime().await;
         if !latest.is_beyond(&checkpoint)
             && !skill_proposals::has_ready(
                 &self.pool,
-                scope,
                 &self.home,
                 settings.token_budget,
                 settings.max_operations,
             )
             .await?
-            && !records::stale_regressions(&self.pool, scope, &runtime.model).await?
+            && !records::stale_regressions(&self.pool, &runtime.model).await?
         {
             return Ok((
                 DreamStatus::Skipped,
                 Some("nothing new since the checkpoint".to_owned()),
             ));
         }
-        let name = format!("dream: {}", scope.as_str());
+        let name = "dream";
         let trace = TraceContext::root(
             self.tracer.clone(),
             Uuid::new_v4().to_string(),
             runtime.trace_identity(),
             SpanStart {
                 attributes: Some(json!({"purpose": Purpose::Dreaming.as_str(), "dreamId": id})),
-                ..SpanStart::new(SpanKind::Request, &name)
+                ..SpanStart::new(SpanKind::Request, name)
             },
         );
         runs::set_trace(&self.pool, id, &trace.trace_id).await?;
@@ -124,7 +124,6 @@ impl Dreamer {
             provider: &runtime.provider,
             model: &runtime.model,
             dream_id: id,
-            scope,
             token_budget: settings.token_budget,
         };
         let outcome: Result<Outcome> = scope::within(Some(&trace), async {
@@ -140,7 +139,6 @@ impl Dreamer {
                 provider: &runtime.provider,
                 model: &runtime.model,
                 dream_id: id,
-                scope,
                 budget: settings.token_budget.saturating_sub(spent),
                 max_operations: settings.max_operations,
             })
@@ -156,7 +154,6 @@ impl Dreamer {
                 pool: &self.pool,
                 jev: self.jev.as_deref(),
                 dream_id: id,
-                scope,
                 settings,
             };
             if let measure::Measured::Deferred(reason) = measurer.run().await? {
@@ -170,15 +167,12 @@ impl Dreamer {
                 model: &runtime.model,
                 base_prompt: &self.base_prompt,
                 dream_id: id,
-                scope,
                 max_operations: settings.max_operations,
                 token_budget: settings.token_budget.saturating_sub(spent),
                 pin_max_chars: self.pin_max_chars,
             };
             consolidator.rerun_regressions().await?;
-            let after = runs::checkpoint(&self.pool, scope)
-                .await?
-                .observation_sequence;
+            let after = runs::checkpoint(&self.pool).await?.observation_sequence;
             let outcome = match consolidator.run(after).await? {
                 Consolidated::Done => (DreamStatus::Completed, None),
                 Consolidated::Bounded => bounded(settings),

@@ -131,7 +131,7 @@ async fn gateway_profile_lists_language_models_and_chats_through_completions() {
         .unwrap();
     let id = created["id"].as_str().unwrap();
     let models_url = format!("{base}/api/providers/{id}/models");
-    let verify_url = format!("{base}/api/providers/{id}/verify");
+    let refresh_url = format!("{models_url}?refresh=true");
 
     let (source, live) = listed(&client, &models_url).await;
     assert_eq!(source, "vercel_api");
@@ -157,14 +157,7 @@ async fn gateway_profile_lists_language_models_and_chats_through_completions() {
     assert_eq!(reply["content"], "completions:alibaba/qwen-free");
 
     *status.lock().unwrap() = StatusCode::SERVICE_UNAVAILABLE;
-    client
-        .get(&verify_url)
-        .send()
-        .await
-        .unwrap()
-        .error_for_status()
-        .unwrap();
-    let (source, cached) = listed(&client, &models_url).await;
+    let (source, cached) = listed(&client, &refresh_url).await;
     assert_eq!(source, "cached_catalog");
     assert_eq!(cached.len(), 2);
 

@@ -69,7 +69,7 @@ async fn create_test_app(home: &Path) -> (axum::Router, rushdino_server::AppStat
     .await
     .expect("build app");
     (
-        crate::support::signed::sign_as_operator(app, state.hmac_auth.secret.clone()),
+        crate::support::signed::sign_as_operator(app, state.hmac_secret_for_tests().to_vec()),
         state,
     )
 }
@@ -110,13 +110,13 @@ async fn live_roster_and_progress_derive_all_six_working_moods() {
     let pool = state.pool();
 
     // Create 6 teammates so all 6 working moods are observable simultaneously.
-    for (name, desc, oversight) in [
-        ("scout", "Research specialist", "hand_over"),
-        ("pocket-rex", "Tactical helper", "review"),
-        ("forge", "Code builder", "review"),
-        ("scribe", "Doc writer", "review"),
-        ("warden", "Security auditor", "approve"),
-        ("archivist", "Keeps quiet archives", "review"),
+    for (name, desc) in [
+        ("scout", "Research specialist"),
+        ("pocket-rex", "Tactical helper"),
+        ("forge", "Code builder"),
+        ("scribe", "Doc writer"),
+        ("warden", "Security auditor"),
+        ("archivist", "Keeps quiet archives"),
     ] {
         let (status, body) = send_json(
             &app,
@@ -126,7 +126,6 @@ async fn live_roster_and_progress_derive_all_six_working_moods() {
                 "name": name,
                 "description": desc,
                 "systemPrompt": format!("You are {name}."),
-                "oversight": oversight,
                 "create": true
             })),
         )
@@ -171,38 +170,66 @@ async fn live_roster_and_progress_derive_all_six_working_moods() {
     .await
     .unwrap();
 
-    // 4. waiting_approval: warden has a pending approval_requests row linked to an awaiting_approval run.
+    // 4. waiting_approval: warden has a live pending input request linked to an awaiting_input run.
     sqlx::query(
         "INSERT INTO runtime_runs (id, kind, state, session_id, conversation_id, title, provider, model, created_at, updated_at) \
-         VALUES ('run-warden', 'assistant', 'awaiting_approval', 'desktop', 'desktop', 'Warden approval check', 'openai', 'gpt-6.1-terra', '2026-11-25T01:00:00Z', '2026-11-25T01:00:00Z')",
+         VALUES ('run-warden', 'assistant', 'awaiting_input', 'inbox-warden@desktop', 'inbox-warden@desktop', 'Warden approval check', 'openai', 'gpt-6.1-terra', '2026-11-25T01:00:00Z', '2026-11-25T01:00:00Z')",
     )
     .execute(pool.as_ref())
     .await
     .unwrap();
-    let req_json = json!({
-        "requestId": "req-warden",
-        "sessionId": "desktop",
-        "conversationId": "desktop",
-        "runId": "run-warden",
-        "payload": {
-            "spec": {
-                "version": 1,
-                "columns": 1,
-                "kind": "question",
-                "title": "Warden wants to run a risky command",
-                "fields": []
-            }
-        },
-        "createdAt": "2026-11-25T01:00:00Z"
+    let warden_gate = state.input_gate.clone();
+    let warden_waiter = tokio::spawn(async move {
+        let res = warden_gate
+            .request_input_as(
+                "req-warden".to_owned(),
+                "inbox-warden@desktop",
+                "inbox-warden@desktop",
+                Some("run-warden"),
+                rushdino_agent::InputRequestPayload {
+                    spec: rushdino_agent::InputRequestSpec {
+                        version: 1,
+                        columns: 1,
+                        kind: rushdino_agent::InputRequestKind::Question,
+                        title: "Warden asks for clarification".to_owned(),
+                        description: None,
+                        submit_label: None,
+                        cancel_label: None,
+                        fields: vec![rushdino_agent::InputFieldSpec {
+                            name: "answer".to_owned(),
+                            label: "Answer".to_owned(),
+                            description: None,
+                            field_type: rushdino_agent::InputFieldType::Text,
+                            required: true,
+                            placeholder: None,
+                            default_value: None,
+                            min: None,
+                            max: None,
+                            min_length: None,
+                            max_length: None,
+                            options: vec![],
+                            section: None,
+                            visible_when: None,
+                        }],
+                        sections: vec![],
+                    },
+                },
+            )
+            .await;
+        if let Err(err) = res {
+            panic!("warden input request failed: {err}");
+        }
     });
-    sqlx::query(
-        "INSERT INTO approval_requests (request_id, run_id, request_json, checkpoint_json, call_path, state) \
-         VALUES ('req-warden', 'run-warden', ?, '{}', '', 'pending')",
-    )
-    .bind(req_json.to_string())
-    .execute(pool.as_ref())
-    .await
-    .unwrap();
+    for _ in 0..200 {
+        if state.input_gate.has_pending("req-warden") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    assert!(
+        state.input_gate.has_pending("req-warden"),
+        "req-warden did not register in input_gate"
+    );
 
     // 5. blocked: pocket-rex is auto-paused after failures.
     AutoPause::new(pool.as_ref().clone(), 1)
@@ -210,14 +237,10 @@ async fn live_roster_and_progress_derive_all_six_working_moods() {
         .await
         .unwrap();
 
-    // Verify GET /api/agents and GET /api/agents/progress both expose the 6 moods.
+    // Verify GET /api/agents exposes all 6 moods.
     let (status, list_body) = send_json(&app, Method::GET, "/api/agents", None).await;
     assert_eq!(status, StatusCode::OK);
     let list_items = list_body["items"].as_array().unwrap();
-
-    let (status, progress_body) = send_json(&app, Method::GET, "/api/agents/progress", None).await;
-    assert_eq!(status, StatusCode::OK);
-    let lanes = progress_body["lanes"].as_array().unwrap();
 
     for (agent_id, expected_mood, expected_pending, expected_task) in [
         ("archivist", "idle", 0, None),
@@ -233,7 +256,7 @@ async fn live_roster_and_progress_derive_all_six_working_moods() {
             "warden",
             "waiting_approval",
             1,
-            Some("Warden wants to run a risky command"),
+            Some("Warden asks for clarification"),
         ),
         ("pocket-rex", "blocked", 0, Some("auto_paused_failures")),
     ] {
@@ -249,17 +272,8 @@ async fn live_roster_and_progress_derive_all_six_working_moods() {
         if let Some(task) = expected_task {
             assert_eq!(item["activeTask"], task, "{agent_id}");
         }
-
-        let lane = lanes
-            .iter()
-            .find(|l| l["agentId"] == agent_id)
-            .unwrap_or_else(|| panic!("missing {agent_id} in /api/agents/progress"));
-        assert_eq!(
-            lane["mood"], expected_mood,
-            "{agent_id} /api/agents/progress: {lane}"
-        );
-        assert_eq!(lane["pendingInboxCount"], expected_pending, "{agent_id}");
     }
+    warden_waiter.abort();
 
     // Resuming pocket-rex clears blocked -> idle.
     let (status, resumed) = send_json(
@@ -474,7 +488,7 @@ async fn disconnected_provider_allows_read_routes() {
     .await
     .expect("build app without provider");
     assert!(state.engine_opt().is_none());
-    let app = crate::support::signed::sign_as_operator(app, state.hmac_auth.secret.clone());
+    let app = crate::support::signed::sign_as_operator(app, state.hmac_secret_for_tests().to_vec());
 
     let manager = rushdino_agent::AgentManager::with_pool(pool, home.join("agents"));
     manager
@@ -493,14 +507,9 @@ async fn disconnected_provider_allows_read_routes() {
             inbox_enabled: true,
             claim_tags: None,
             temperament: None,
-            owns: Some("Research".to_owned()),
-            anti_jobs: None,
-            oversight: None,
-            proof_requirements: None,
             space_owner: None,
             space_id: None,
             space_lead: false,
-            sandbox_policy: None,
             avatar: None,
             profile_id: None,
             effort: None,
@@ -728,40 +737,43 @@ async fn kanban_board_tasks_crud_and_dispatch_work_end_to_end() {
         run_id: Some("run-board-1".to_owned()),
         ..Default::default()
     };
-    let bot_created_raw = rushdino_agent::runtime_context::with_tool_execution_context(
-        ctx.clone(),
-        team_tasks.execute(json!({
-            "action": "create",
-            "title": "Peer bot self-created task",
-            "assigned_agent": "main"
-        })),
-    )
-    .await
-    .expect("team_tasks create");
+    let bot_created_raw = team_tasks
+        .execute_with_context(
+            &ctx,
+            json!({
+                "action": "create",
+                "title": "Peer bot self-created task",
+                "assigned_agent": "main"
+            }),
+        )
+        .await
+        .expect("team_tasks create");
     let bot_created: Value = serde_json::from_str(&bot_created_raw).expect("created json");
     assert_eq!(bot_created["createdBy"], "scout");
     let bot_task_id = bot_created["id"].as_str().unwrap().to_owned();
-    let bot_patched_raw = rushdino_agent::runtime_context::with_tool_execution_context(
-        ctx.clone(),
-        team_tasks.execute(json!({
-            "action": "update",
-            "id": bot_task_id,
-            "status": "done"
-        })),
-    )
-    .await
-    .expect("team_tasks update");
+    let bot_patched_raw = team_tasks
+        .execute_with_context(
+            &ctx,
+            json!({
+                "action": "update",
+                "id": bot_task_id,
+                "status": "done"
+            }),
+        )
+        .await
+        .expect("team_tasks update");
     let bot_patched: Value = serde_json::from_str(&bot_patched_raw).expect("patched json");
     assert_eq!(bot_patched["status"], "done");
-    let bot_deleted_raw = rushdino_agent::runtime_context::with_tool_execution_context(
-        ctx,
-        team_tasks.execute(json!({
-            "action": "delete",
-            "id": bot_task_id
-        })),
-    )
-    .await
-    .expect("team_tasks delete");
+    let bot_deleted_raw = team_tasks
+        .execute_with_context(
+            &ctx,
+            json!({
+                "action": "delete",
+                "id": bot_task_id
+            }),
+        )
+        .await
+        .expect("team_tasks delete");
     let bot_deleted: Value = serde_json::from_str(&bot_deleted_raw).expect("deleted json");
     assert_eq!(bot_deleted["deleted"], true);
 

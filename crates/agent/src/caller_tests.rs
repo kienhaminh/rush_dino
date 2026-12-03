@@ -17,31 +17,18 @@ async fn a_caller_round_trips_from_the_turn_to_a_tool_context() {
         }),
         parent_context: None,
         turn: Turn::Agent,
-        permission_policy: PermissionPolicy::FullAccess,
-        permission_task: Some("operator task".into()),
         mission_id: Some("mission-1".into()),
         hop_count: 1,
-        permission_verified: true,
-        oversight: None,
+        ..Default::default()
     };
-    let caller =
-        crate::runtime_context::with_tool_execution_context(context, async { Caller::current() })
-            .await
-            .unwrap();
+    let caller = Caller::from_context(&context).unwrap();
     let back = caller.context();
-    assert_eq!(back.permission_policy, PermissionPolicy::FullAccess);
-    assert_eq!(back.permission_task.as_deref(), Some("operator task"));
+    assert_eq!(back.mission_id.as_deref(), Some("mission-1"));
     let serialized = serde_json::to_string(&caller).unwrap();
     let restored: Caller = serde_json::from_str(&serialized).unwrap();
-    assert_eq!(restored.permission_policy, PermissionPolicy::FullAccess);
-    assert_eq!(restored.permission_task.as_deref(), Some("operator task"));
+    assert_eq!(restored.mission_id.as_deref(), Some("mission-1"));
     let legacy: Caller = serde_json::from_str(r#"{"actor":"bronto"}"#).unwrap();
-    assert_eq!(legacy.permission_policy, PermissionPolicy::Standard);
-    assert_eq!(legacy.permission_task, None);
-    assert!(serde_json::from_str::<Caller>(
-        r#"{"actor":"bronto","permissionPolicy":"unknown"}"#
-    )
-    .is_err());
+    assert_eq!(legacy.actor, "bronto");
     assert_eq!(back.actor_id, "bronto");
     assert_eq!(back.root_chat.unwrap().conversation_id, "desktop");
 }

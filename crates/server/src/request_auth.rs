@@ -1,7 +1,6 @@
-//! Who a request comes from (ADR 0053, 0061, 0063, 0064). The operator authenticates with an HMAC
-//! signature, an agent with the caller token of its shell, a command task with its task
-//! credential. Every admission decision
-//! lives here; routes read only the outcome (`AuthenticatedOperator`, `routes::RequestCaller`).
+//! Who a request comes from (ADR 0053, 0061, 0063, 0064). Every admission decision lives here:
+//! routes admit only authenticated operators (`AuthenticatedOperator`) via HMAC signature and
+//! refuse `tailscale-funnel-request` headers on every route.
 
 use std::{path::Path, sync::Arc};
 
@@ -14,20 +13,24 @@ use axum::{
 use rushdino_common::{CredentialsConfig, Result};
 use rushdino_security::auth_hmac::{verify_request, AuthError, NonceCache};
 
-use crate::{middleware::BODY_MAX_BYTES, state::AppState};
+use crate::{middleware::read_bounded_body, state::AppState};
 
 /// The operator's HMAC secret and the nonces it has seen.
-pub struct HmacAuthState {
-    pub secret: Vec<u8>,
-    pub nonce_cache: Arc<NonceCache>,
+pub(crate) struct HmacAuthState {
+    secret: Vec<u8>,
+    pub(crate) nonce_cache: Arc<NonceCache>,
 }
 
 impl HmacAuthState {
-    pub fn new(secret: Vec<u8>) -> Self {
+    pub(crate) fn new(secret: Vec<u8>) -> Self {
         Self {
             secret,
             nonce_cache: Arc::new(NonceCache::new()),
         }
+    }
+
+    pub(crate) fn secret(&self) -> &[u8] {
+        &self.secret
     }
 }
 
@@ -73,7 +76,14 @@ pub async fn auth_middleware(
         || (*request.method() == Method::POST
             && matches!(path.as_str(), "/api/pair/start" | "/api/pair/complete"))
     {
-        return next.run(request).await;
+        let (parts, body) = request.into_parts();
+        let body_bytes = match read_bounded_body(body).await {
+            Ok(bytes) => bytes,
+            Err(response) => return response,
+        };
+        return next
+            .run(Request::from_parts(parts, axum::body::Body::from(body_bytes)))
+            .await;
     }
 
     let Some(auth_value) = request
@@ -85,11 +95,10 @@ pub async fn auth_middleware(
         return (StatusCode::UNAUTHORIZED, "missing Authorization header").into_response();
     };
     let method = request.method().as_str().to_owned();
-    // Buffer the body so we can hash it, then reconstruct the request.
     let (mut parts, body) = request.into_parts();
-    let body_bytes = match axum::body::to_bytes(body, BODY_MAX_BYTES).await {
-        Ok(b) => b,
-        Err(_) => return (StatusCode::BAD_REQUEST, "failed to read request body").into_response(),
+    let body_bytes = match read_bounded_body(body).await {
+        Ok(bytes) => bytes,
+        Err(response) => return response,
     };
     let result = verify_request(
         &auth_value,
@@ -97,7 +106,7 @@ pub async fn auth_middleware(
         &method,
         &path,
         &body_bytes,
-        &state.hmac_auth.secret,
+        state.hmac_auth.secret(),
         &state.hmac_auth.nonce_cache,
     );
     match result {

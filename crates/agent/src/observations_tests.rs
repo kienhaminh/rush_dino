@@ -78,8 +78,12 @@ async fn search_matches_literal_terms_unicode_and_whole_short_words() {
         ("Go", &["go"]),
         ("CI CD", &["both", "ci"]),
     ];
+    let scopes = crate::memory_scope::RecallScopes::default();
     for (query, expected) in cases {
-        let found = store.search_unconsolidated(query, 10).await.unwrap();
+        let found = store
+            .search_unconsolidated(query, 10, &scopes)
+            .await
+            .unwrap();
         assert_eq!(
             found
                 .iter()
@@ -105,7 +109,11 @@ async fn an_older_record_matching_every_term_outranks_many_newer_partial_matches
             .unwrap();
     }
     let found = store
-        .search_unconsolidated("staging release checklist", 5)
+        .search_unconsolidated(
+            "staging release checklist",
+            5,
+            &crate::memory_scope::RecallScopes::default(),
+        )
         .await
         .unwrap();
     assert_eq!(
@@ -128,7 +136,14 @@ async fn a_full_match_in_non_ascii_capitals_outranks_newer_partial_matches() {
             .await
             .unwrap();
     }
-    let found = store.search_unconsolidated("école cache", 5).await.unwrap();
+    let found = store
+        .search_unconsolidated(
+            "école cache",
+            5,
+            &crate::memory_scope::RecallScopes::default(),
+        )
+        .await
+        .unwrap();
     assert_eq!(
         found.first().map(|hit| hit.id.as_str()),
         Some(full.id.as_str())
@@ -144,7 +159,14 @@ async fn among_equal_matches_the_newest_records_are_kept() {
             .await
             .unwrap();
     }
-    let found = store.search_unconsolidated("deploy", 2).await.unwrap();
+    let found = store
+        .search_unconsolidated(
+            "deploy",
+            2,
+            &crate::memory_scope::RecallScopes::default(),
+        )
+        .await
+        .unwrap();
     assert_eq!(
         found
             .iter()
@@ -152,4 +174,101 @@ async fn among_equal_matches_the_newest_records_are_kept() {
             .collect::<Vec<_>>(),
         ["new", "mid"]
     );
+}
+
+#[tokio::test]
+async fn search_unconsolidated_filters_past_checkpoint_and_respects_scopes() {
+    let store = store().await;
+    let pool = store.pool().clone();
+
+    let consolidated = store
+        .append(note("old-consolidated", "deploy consolidated checklist"))
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO dream_checkpoints (singleton, message_rowid, tool_rowid, observation_sequence, updated_at) \
+         VALUES (1, 0, 0, ?1, 'now') \
+         ON CONFLICT(singleton) DO UPDATE SET observation_sequence = excluded.observation_sequence",
+    )
+    .bind(consolidated.sequence)
+    .execute(pool.as_ref())
+    .await
+    .unwrap();
+
+    store
+        .append(note("unconsolidated-general", "deploy unconsolidated general"))
+        .await
+        .unwrap();
+    store
+        .append(NewObservation {
+            source_id: "scout-obs".to_owned(),
+            provenance: Provenance::Agent,
+            kind: ObservationKind::AgentNote,
+            signal: None,
+            content: "deploy scout private".to_owned(),
+            evidence: Evidence {
+                conversation_id: Some("inbox-scout@desktop".to_owned()),
+                ..Evidence::default()
+            },
+        })
+        .await
+        .unwrap();
+    store
+        .append(NewObservation {
+            source_id: "builder-agent-id".to_owned(),
+            provenance: Provenance::Agent,
+            kind: ObservationKind::AgentNote,
+            signal: None,
+            content: "deploy builder private".to_owned(),
+            evidence: Evidence {
+                agent_id: Some("builder".to_owned()),
+                ..Evidence::default()
+            },
+        })
+        .await
+        .unwrap();
+    store
+        .append(NewObservation {
+            source_id: "channel-obs".to_owned(),
+            provenance: Provenance::ThirdParty,
+            kind: ObservationKind::Feedback,
+            signal: None,
+            content: "deploy channel outside".to_owned(),
+            evidence: Evidence {
+                conversation_id: Some("channel-tg1".to_owned()),
+                ..Evidence::default()
+            },
+        })
+        .await
+        .unwrap();
+
+    let default_hits: Vec<String> = store
+        .search_unconsolidated(
+            "deploy",
+            10,
+            &crate::memory_scope::RecallScopes::default(),
+        )
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|o| o.source_id)
+        .collect();
+    assert_eq!(default_hits, ["unconsolidated-general"]);
+
+    let mut scout_hits: Vec<String> = store
+        .search_unconsolidated(
+            "deploy",
+            10,
+            &crate::memory_scope::RecallScopes {
+                bot: Some("scout".to_owned()),
+                project: None,
+            },
+        )
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|o| o.source_id)
+        .collect();
+    scout_hits.sort();
+    assert_eq!(scout_hits, ["scout-obs", "unconsolidated-general"]);
 }

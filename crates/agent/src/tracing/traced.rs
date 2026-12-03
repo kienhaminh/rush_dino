@@ -22,6 +22,17 @@ pub async fn chat(
     purpose: Purpose,
     background: Option<&SpanOpener>,
 ) -> Result<ChatResponse> {
+    chat_with_context(provider, request, purpose, background, None).await
+}
+
+/// Like [`chat`], cancelling the in-flight provider call when `exec_ctx`'s run stops.
+pub async fn chat_with_context(
+    provider: &Provider,
+    request: ChatRequest,
+    purpose: Purpose,
+    background: Option<&SpanOpener>,
+    exec_ctx: Option<&crate::runtime_context::ToolExecutionContext>,
+) -> Result<ChatResponse> {
     let (parent, owned) = match (scope::current(), background) {
         (Some(parent), _) => (Some(parent), false),
         (None, Some(opener)) => (
@@ -34,7 +45,7 @@ pub async fn chat(
         (None, None) => (None, false),
     };
     let call = LlmCall::start(&request, purpose).with_context(&request, parent.as_ref());
-    let result = crate::runtime::interrupt_on_abort(provider.chat(request)).await;
+    let result = crate::runtime::interrupt_on_abort(exec_ctx, provider.chat(request)).await;
     note_llm_call(parent.as_ref(), &call, &result);
     if let (Some(root), true) = (parent, owned) {
         match &result {

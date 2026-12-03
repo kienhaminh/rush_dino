@@ -23,10 +23,7 @@ pub async fn run(args: InitArgs) -> Result<()> {
     println!("{}", "System Check...".blue().bold());
     let home = init::ensure_rushdino_dir()?;
     println!("{} Created directories at {}", "✔".green(), home.display());
-    {
-        let _lock = rushdino_common::config::lock_config(&home.join("config.toml"))?;
-        rushdino_common::CredentialsConfig::ensure_api_secret_at(&home.join("credentials.toml"))?;
-    }
+    rushdino_common::CredentialsConfig::ensure_api_secret_at(&home.join("credentials.toml"))?;
     println!("{} Operator API secret in credentials.toml", "✔".green());
 
     asset_sync::ensure_bundled_core_skills(&home)?;

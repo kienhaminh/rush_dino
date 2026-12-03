@@ -1,0 +1,260 @@
+//! Tool router (Layer 3): turns model tool calls into typed [`ToolInvocation`]s, enforces
+//! per-turn call limits via [`TurnGuard`], schedules concurrency-safe batches vs ordered
+//! sequential calls, and records traces/metrics via [`crate::tool_orchestrator`].
+
+use std::sync::Arc;
+
+use futures::future::join_all;
+use rushdino_common::{
+    models::{Message, Role, ToolCall},
+    RichContent,
+};
+use rushdino_providers::Provider;
+use rushdino_security::taint::TaintLevel;
+use tokio::sync::mpsc;
+
+use crate::{
+    react_loop::StreamingEvent,
+    react_loop_guard::TurnGuard,
+    runtime_context::ToolExecutionContext,
+    tool_contract::ToolInvocation,
+    tool_orchestrator::execute_invocation,
+    tool_registry::ToolRegistry,
+};
+
+/// Timing data for a single tool execution, returned from the react loop for persistence.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct ToolTimingRecord {
+    /// The tool call ID, matching the Tool role message ID.
+    pub tool_call_id: String,
+    pub tool_name: String,
+    pub arguments: serde_json::Value,
+    pub result: String,
+    pub is_error: bool,
+    pub duration_ms: i64,
+    pub span_id: Option<String>,
+}
+
+/// Compute the minimum taint level for tool arguments based on the conversation messages.
+///
+/// Any user message makes the baseline at least `UserInput`, because the LLM's tool calls
+/// are influenced by whatever the user sent.
+pub(crate) fn compute_base_taint(messages: &[Message]) -> TaintLevel {
+    if messages.iter().any(|m| m.role == Role::User) {
+        TaintLevel::UserInput
+    } else {
+        TaintLevel::Clean
+    }
+}
+
+pub(crate) struct DispatchContext<'a> {
+    pub registry: Arc<ToolRegistry>,
+    pub base_taint: TaintLevel,
+    pub events: Option<&'a mpsc::Sender<StreamingEvent>>,
+    pub guard: &'a mut TurnGuard,
+    pub trace: Option<&'a Arc<crate::tracing::TraceContext>>,
+    pub observer: Option<&'a crate::tool_call_metrics::ToolCallObserver>,
+    pub provider: Option<Arc<Provider>>,
+    pub exec_ctx: &'a ToolExecutionContext,
+}
+
+pub(crate) struct DispatchOutcome {
+    /// One `Role::Tool` message per call: refusals first, then executed calls in call order.
+    pub messages: Vec<Message>,
+    /// The last successful `send_user` payload in this batch.
+    pub presented: Option<RichContent>,
+    pub timing: Vec<ToolTimingRecord>,
+}
+
+pub(crate) async fn dispatch_tool_calls(
+    calls: Vec<ToolCall>,
+    ctx: DispatchContext<'_>,
+) -> DispatchOutcome {
+    let DispatchContext {
+        registry,
+        base_taint,
+        events: event_tx,
+        guard,
+        trace,
+        observer,
+        provider,
+        exec_ctx,
+    } = ctx;
+    let mut messages = Vec::new();
+    let mut refused: Vec<(ToolCall, crate::react_loop_guard::Refusal)> = Vec::new();
+    let mut allowed: Vec<ToolCall> = Vec::new();
+
+    for call in calls {
+        let max_per_turn = registry
+            .get(&call.name)
+            .and_then(|tool| tool.max_calls_per_turn());
+        match guard.refusal(&call, max_per_turn) {
+            Some(refusal) => refused.push((call, refusal)),
+            None => allowed.push(call),
+        }
+    }
+
+    let redactor = trace
+        .map(|trace| trace.store.secret_redactor())
+        .or_else(|| observer.map(|observer| observer.store.secret_redactor()));
+    let concurrency_safe: Vec<bool> = allowed
+        .iter()
+        .map(|call| {
+            registry
+                .get(&call.name)
+                .is_some_and(|tool| tool.concurrency_safe())
+        })
+        .collect();
+    let futures = allowed.into_iter().map(|call| {
+        let mut context = exec_ctx.clone();
+        if context.turn_provider.is_none() {
+            context.turn_provider = provider.clone();
+        }
+        let invocation = ToolInvocation {
+            call_id: call.id,
+            tool_name: call.name,
+            arguments: call.arguments,
+            context,
+        };
+        execute_invocation(
+            invocation,
+            registry.clone(),
+            base_taint.clone(),
+            event_tx.cloned(),
+            observer.cloned(),
+            redactor.clone(),
+        )
+    });
+
+    let mut presented_content = None;
+    let mut timing_records: Vec<ToolTimingRecord> = Vec::new();
+
+    // Append refused tool results first.
+    for (call, refusal) in &refused {
+        let msg = &refusal.message;
+        let failure =
+            crate::tool_call_metrics::ToolFailure::new(refusal.kind, refusal.kind != "loop_stall");
+        let invocation_id = if let Some(observer) = observer {
+            let invocation = observer.start(call).await;
+            observer.finish(invocation, msg, 0, Some(&failure)).await
+        } else {
+            None
+        };
+        tracing::info!(tool = %call.name, kind = failure.kind, "tool call refused");
+        if let Some(tx) = event_tx {
+            let _ = tx
+                .send(StreamingEvent::ToolStart {
+                    tool_call_id: call.id.clone(),
+                    tool_name: call.name.clone(),
+                    args: call.arguments.clone(),
+                })
+                .await;
+            let _ = tx
+                .send(StreamingEvent::ToolEnd {
+                    tool_call_id: call.id.clone(),
+                    tool_name: call.name.clone(),
+                    result: msg.clone(),
+                    is_error: true,
+                })
+                .await;
+        }
+        let error_payload = format!("[tool_error:{}] {msg}", call.name);
+        let span_id = crate::tracing::hooks::note_tool_call(
+            trace,
+            &call.name,
+            &call.arguments,
+            &error_payload,
+            0,
+            Some(refusal.kind),
+        );
+        if let (Some(observer), Some(id)) = (observer, invocation_id) {
+            observer.store.link_span(&id, span_id.as_deref()).await;
+        }
+        timing_records.push(ToolTimingRecord {
+            tool_call_id: call.id.clone(),
+            tool_name: call.name.clone(),
+            arguments: call.arguments.clone(),
+            result: error_payload.clone(),
+            is_error: true,
+            duration_ms: 0,
+            span_id,
+        });
+        messages.push(Message::new(call.id.clone(), Role::Tool, error_payload));
+    }
+
+    // Append normally executed tool results.
+    for outcome in crate::tracing::scope::within(trace, run_in_call_order(futures, concurrency_safe)).await {
+        let call_id = outcome.invocation.call_id;
+        let tool_name = outcome.invocation.tool_name;
+        let arguments = outcome.invocation.arguments;
+        let kind = outcome.failure_kind.filter(|_| outcome.is_error);
+        if !outcome.is_error && tool_name == "send_user" {
+            if let Some(rich_content) = outcome.presented {
+                presented_content = Some(rich_content);
+            }
+        }
+        let span_id = crate::tracing::hooks::note_tool_call(
+            trace,
+            &tool_name,
+            &arguments,
+            &outcome.output,
+            outcome.duration_ms,
+            kind.as_deref(),
+        );
+        if let (Some(observer), Some(id)) = (observer, outcome.observer_id) {
+            observer.store.link_span(&id, span_id.as_deref()).await;
+        }
+        let payload = match kind.as_deref() {
+            Some(kind) => {
+                guard.record_failure(&tool_name, kind);
+                match crate::tool_call_metrics::next_step(kind) {
+                    Some(step) => {
+                        format!("[tool_error:{tool_name}] {kind}: {}\nNext: {step}", outcome.output)
+                    }
+                    None => format!("[tool_error:{tool_name}] {}", outcome.output),
+                }
+            }
+            None if outcome.is_error => format!("[tool_error:{tool_name}] {}", outcome.output),
+            None => outcome.output,
+        };
+        timing_records.push(ToolTimingRecord {
+            tool_call_id: call_id.clone(),
+            tool_name,
+            arguments,
+            result: payload.clone(),
+            is_error: outcome.is_error,
+            duration_ms: outcome.duration_ms,
+            span_id,
+        });
+        messages.push(Message::new(call_id, Role::Tool, payload));
+    }
+
+    DispatchOutcome {
+        messages,
+        presented: presented_content,
+        timing: timing_records,
+    }
+}
+
+/// Runs adjacent concurrency-safe calls together and every other call alone, in order.
+async fn run_in_call_order<F: std::future::Future>(
+    futures: impl IntoIterator<Item = F>,
+    concurrency_safe: Vec<bool>,
+) -> Vec<F::Output> {
+    let mut outputs = Vec::new();
+    let mut batch = Vec::new();
+    for (future, safe) in futures.into_iter().zip(concurrency_safe) {
+        if safe {
+            batch.push(future);
+            continue;
+        }
+        outputs.extend(join_all(std::mem::take(&mut batch)).await);
+        outputs.push(future.await);
+    }
+    outputs.extend(join_all(batch).await);
+    outputs
+}
+
+#[cfg(test)]
+#[path = "tool_dispatch_tests.rs"]
+mod tests;

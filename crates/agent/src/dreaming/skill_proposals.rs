@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqlitePool};
 use uuid::Uuid;
 
-use super::{runs, DreamScope};
+use super::runs;
 use crate::{
     observations::ObservationStore,
     tracing::{traced, Purpose},
@@ -38,7 +38,6 @@ struct Draft {
 pub struct SkillProposal {
     id: String,
     dream_id: String,
-    scope: String,
     skill: String,
     base_hash: String,
     candidate: String,
@@ -56,14 +55,23 @@ fn skill_path(home: &Path) -> std::path::PathBuf {
 
 async fn evidence(
     pool: &SqlitePool,
-    scope: &DreamScope,
     max_content: usize,
 ) -> Result<Vec<crate::observations::Observation>> {
-    let pending: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM dream_skill_proposals WHERE scope=?1 AND skill=?2 AND status='proposed')").bind(scope.as_str()).bind(SKILL).fetch_one(pool).await?;
+    let pending: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM dream_skill_proposals WHERE skill=?1 AND status='proposed')",
+    )
+    .bind(SKILL)
+    .fetch_one(pool)
+    .await?;
     if pending {
         return Ok(Vec::new());
     }
-    let after: i64 = sqlx::query_scalar("SELECT COALESCE((SELECT through_sequence FROM dream_skill_checkpoints WHERE scope=?1 AND skill=?2), 0)").bind(scope.as_str()).bind(SKILL).fetch_one(pool).await?;
+    let after: i64 = sqlx::query_scalar(
+        "SELECT COALESCE((SELECT through_sequence FROM dream_skill_checkpoints WHERE skill=?1), 0)",
+    )
+    .bind(SKILL)
+    .fetch_one(pool)
+    .await?;
     let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM observations WHERE sequence>?1 AND provenance IN ('user','system') AND instr(lower(content),'skill:handoff')>0 AND length(CAST(content AS BLOB))<=?2 ORDER BY sequence LIMIT 20").bind(after).bind(i64::try_from(max_content).unwrap_or(i64::MAX)).fetch_all(pool).await?;
     ObservationStore::new(Arc::new(pool.clone()))
         .by_ids(&ids)
@@ -124,7 +132,6 @@ fn input(
 /// A restored skill or increased budget makes previously deferred evidence eligible again.
 pub(super) async fn has_ready(
     pool: &SqlitePool,
-    scope: &DreamScope,
     home: &Path,
     budget: u64,
     max_operations: usize,
@@ -135,13 +142,7 @@ pub(super) async fn has_ready(
     let Some((base, max_content)) = skill_base(home, budget) else {
         return Ok(false);
     };
-    Ok(input(
-        base,
-        evidence(pool, scope, max_content).await?,
-        budget,
-        max_content,
-    )
-    .is_some())
+    Ok(input(base, evidence(pool, max_content).await?, budget, max_content).is_some())
 }
 
 pub(super) struct Proposer<'a> {
@@ -150,7 +151,6 @@ pub(super) struct Proposer<'a> {
     pub provider: &'a Provider,
     pub model: &'a str,
     pub dream_id: &'a str,
-    pub scope: &'a DreamScope,
     pub budget: u64,
     pub max_operations: usize,
 }
@@ -164,7 +164,6 @@ impl Proposer<'_> {
             provider,
             model,
             dream_id,
-            scope,
             budget,
             max_operations,
         } = *self;
@@ -182,7 +181,7 @@ impl Proposer<'_> {
             max_content,
         }) = input(
             base,
-            evidence(pool, scope, max_content).await?,
+            evidence(pool, max_content).await?,
             budget,
             max_content,
         )
@@ -257,19 +256,19 @@ impl Proposer<'_> {
         }
         let through = observations.iter().map(|o| o.sequence).max().unwrap_or(0);
         let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-        sqlx::query("INSERT OR IGNORE INTO dream_skill_skipped_observations (scope,skill,observation_id,reason,created_at) SELECT ?1,?2,id,'exceeds the per-observation proposal limit',?3 FROM observations WHERE sequence > COALESCE((SELECT through_sequence FROM dream_skill_checkpoints WHERE scope=?1 AND skill=?2),0) AND sequence<=?4 AND provenance IN ('user','system') AND instr(lower(content),'skill:handoff')>0 AND length(CAST(content AS BLOB))>?5")
-            .bind(scope.as_str()).bind(SKILL).bind(Utc::now().to_rfc3339()).bind(through).bind(i64::try_from(max_content).unwrap_or(i64::MAX)).execute(&mut *tx).await?;
+        sqlx::query("INSERT OR IGNORE INTO dream_skill_skipped_observations (skill,observation_id,reason,created_at) SELECT ?1,id,'exceeds the per-observation proposal limit',?2 FROM observations WHERE sequence > COALESCE((SELECT through_sequence FROM dream_skill_checkpoints WHERE skill=?1),0) AND sequence<=?3 AND provenance IN ('user','system') AND instr(lower(content),'skill:handoff')>0 AND length(CAST(content AS BLOB))>?4")
+            .bind(SKILL).bind(Utc::now().to_rfc3339()).bind(through).bind(i64::try_from(max_content).unwrap_or(i64::MAX)).execute(&mut *tx).await?;
         let mut inserted = 0;
         if valid {
             let diff = similar::TextDiff::from_lines(&base, &draft.candidate)
                 .unified_diff()
                 .header("a/skills/handoff/SKILL.md", "b/skills/handoff/SKILL.md")
                 .to_string();
-            inserted = sqlx::query("INSERT OR IGNORE INTO dream_skill_proposals (id,dream_id,scope,skill,base_hash,candidate,diff,rationale,evidence_json,through_sequence,status,created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,'proposed',?11)")
-            .bind(Uuid::new_v4().to_string()).bind(dream_id).bind(scope.as_str()).bind(SKILL).bind(sha256_hex(base.as_bytes())).bind(&draft.candidate).bind(diff).bind(&draft.rationale).bind(serde_json::to_string(&evidence).unwrap()).bind(through).bind(Utc::now().to_rfc3339()).execute(&mut *tx).await?.rows_affected() as i64;
+            inserted = sqlx::query("INSERT OR IGNORE INTO dream_skill_proposals (id,dream_id,skill,base_hash,candidate,diff,rationale,evidence_json,through_sequence,status,created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,'proposed',?10)")
+            .bind(Uuid::new_v4().to_string()).bind(dream_id).bind(SKILL).bind(sha256_hex(base.as_bytes())).bind(&draft.candidate).bind(diff).bind(&draft.rationale).bind(serde_json::to_string(&evidence).unwrap()).bind(through).bind(Utc::now().to_rfc3339()).execute(&mut *tx).await?.rows_affected() as i64;
         }
-        sqlx::query("INSERT INTO dream_skill_checkpoints (scope,skill,through_sequence) VALUES (?1,?2,?3) ON CONFLICT(scope,skill) DO UPDATE SET through_sequence=excluded.through_sequence")
-        .bind(scope.as_str()).bind(SKILL).bind(through).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO dream_skill_checkpoints (skill,through_sequence) VALUES (?1,?2) ON CONFLICT(skill) DO UPDATE SET through_sequence=excluded.through_sequence")
+        .bind(SKILL).bind(through).execute(&mut *tx).await?;
         runs::count_operations(&mut tx, dream_id, inserted, 0).await?;
         tx.commit().await?;
         Ok(())
@@ -281,7 +280,6 @@ fn map(row: &sqlx::sqlite::SqliteRow) -> Result<SkillProposal> {
     Ok(SkillProposal {
         id: row.try_get("id")?,
         dream_id: row.try_get("dream_id")?,
-        scope: row.try_get("scope")?,
         skill: row.try_get("skill")?,
         base_hash: row.try_get("base_hash")?,
         candidate: row.try_get("candidate")?,
@@ -309,11 +307,10 @@ pub struct SkillProposalList {
     skipped_observations: Vec<crate::observations::Observation>,
 }
 
-pub async fn list(pool: &SqlitePool, scope: &DreamScope) -> Result<SkillProposalList> {
+pub async fn list(pool: &SqlitePool) -> Result<SkillProposalList> {
     let rows = sqlx::query(
-        "SELECT * FROM dream_skill_proposals WHERE scope=?1 ORDER BY created_at DESC LIMIT 100",
+        "SELECT * FROM dream_skill_proposals ORDER BY created_at DESC LIMIT 100",
     )
-    .bind(scope.as_str())
     .fetch_all(pool)
     .await?;
     let store = ObservationStore::new(Arc::new(pool.clone()));
@@ -326,8 +323,8 @@ pub async fn list(pool: &SqlitePool, scope: &DreamScope) -> Result<SkillProposal
             observations,
         });
     }
-    let skipped: Vec<String> = sqlx::query_scalar("SELECT observation_id FROM dream_skill_skipped_observations WHERE scope=?1 AND skill=?2 ORDER BY created_at DESC LIMIT 100")
-        .bind(scope.as_str()).bind(SKILL).fetch_all(pool).await?;
+    let skipped: Vec<String> = sqlx::query_scalar("SELECT observation_id FROM dream_skill_skipped_observations WHERE skill=?1 ORDER BY created_at DESC LIMIT 100")
+        .bind(SKILL).fetch_all(pool).await?;
     Ok(SkillProposalList {
         proposals,
         skipped_observations: store.by_ids(&skipped).await?,

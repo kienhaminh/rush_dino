@@ -1,9 +1,9 @@
 use super::SendUserTool;
 use crate::{
-    caller::{PermissionPolicy, Turn},
-    runtime_context::{with_tool_execution_context, ToolExecutionContext},
+    caller::Turn,
+    runtime_context::ToolExecutionContext,
     tool_registry::Tool,
-    tools::present_message::PresentMessageResult,
+    engine::present_message::PresentMessageResult,
 };
 use serde_json::json;
 use std::sync::Arc;
@@ -21,8 +21,6 @@ fn context() -> ToolExecutionContext {
         root_chat: None,
         parent_context: None,
         turn: Turn::Main,
-        permission_policy: PermissionPolicy::default(),
-        permission_task: None,
         ..Default::default()
     }
 }
@@ -40,12 +38,10 @@ async fn send_user_records_notification_and_returns_presentation_envelope() {
         run_id: Some("run-desktop-1".into()),
         ..context()
     };
-    let encoded = with_tool_execution_context(
-        ctx.clone(),
-        tool.execute(json!({"text": "  Đã kiểm tra xong cấu hình.  "})),
-    )
-    .await
-    .unwrap();
+    let encoded = tool
+        .execute_with_context(&ctx, json!({"text": "  Đã kiểm tra xong cấu hình.  "}))
+        .await
+        .unwrap();
 
     let decoded = PresentMessageResult::decode(&encoded)
         .unwrap()
@@ -68,7 +64,7 @@ async fn send_user_records_notification_and_returns_presentation_envelope() {
         .await
         .unwrap();
     assert!(
-        with_tool_execution_context(ctx, tool.execute(json!({"text":"too late"})))
+        tool.execute_with_context(&ctx, json!({"text":"too late"}))
             .await
             .is_err()
     );
@@ -81,4 +77,55 @@ async fn send_user_records_notification_and_returns_presentation_envelope() {
         count, 1,
         "delivered progress remains, late progress is refused"
     );
+}
+
+#[tokio::test]
+async fn send_user_works_for_peer_bots_and_rejects_background_turns() {
+    let pool = sqlx::SqlitePool::connect(":memory:").await.unwrap();
+    rushdino_common::db::run_migrations(&pool).await.unwrap();
+    let pool = Arc::new(pool);
+    sqlx::query("INSERT INTO conversations(id,title,kind,source,created_at,updated_at) VALUES('inbox:writer:op','writer: inbox','agent','inbox','now','now')")
+        .execute(&*pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO runtime_runs(id,kind,state,conversation_id,title,provider,model,created_at,updated_at) VALUES('run-peer-1','assistant','running','inbox:writer:op','test','p','m','now','now')")
+        .execute(&*pool)
+        .await
+        .unwrap();
+
+    let tool = SendUserTool::new(pool.clone());
+    let peer_ctx = ToolExecutionContext {
+        actor_id: "writer".into(),
+        conversation_id: Some("inbox:writer:op".into()),
+        run_id: Some("run-peer-1".into()),
+        turn: Turn::Agent,
+        ..context()
+    };
+    let encoded = tool
+        .execute_with_context(&peer_ctx, json!({"text": "Peer progress update."}))
+        .await
+        .unwrap();
+    let decoded = PresentMessageResult::decode(&encoded)
+        .unwrap()
+        .expect("peer send_user returns a PresentMessageResult envelope");
+    assert_eq!(decoded.rich_content.fallback_text, "Peer progress update.");
+
+    let stored: Vec<String> = sqlx::query_scalar(
+        "SELECT text FROM user_notifications WHERE conversation_id='inbox:writer:op' AND run_id='run-peer-1'",
+    )
+    .fetch_all(pool.as_ref())
+    .await
+    .unwrap();
+    assert_eq!(stored, vec!["Peer progress update."]);
+
+    let bg_ctx = ToolExecutionContext {
+        turn: Turn::Background,
+        ..context()
+    };
+    let err = tool
+        .execute_with_context(&bg_ctx, json!({"text": "No"}))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("background"), "{err}");
 }

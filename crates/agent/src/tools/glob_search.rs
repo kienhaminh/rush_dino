@@ -1,6 +1,8 @@
 use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
+use schemars::JsonSchema;
+use serde::Deserialize;
 use serde_json::{json, Value};
 use walkdir::WalkDir;
 
@@ -8,7 +10,21 @@ use rushdino_common::{AppError, Result};
 
 use rushdino_security::glob::glob_matches;
 
-use crate::{file_edit_ops, tool_registry::Tool, runtime_context::current_tool_execution_context};
+use crate::{
+    file_edit_ops,
+    tool_contract::{ToolAvailability, ToolCategory, ToolContext, ToolMetadata, TypedTool},
+};
+
+#[derive(Deserialize, JsonSchema)]
+pub struct GlobSearchArgs {
+    /// Glob pattern to match files (e.g., `**/*.rs`, `src/**/*.ts`, `*.{js,jsx}`)
+    pub pattern: String,
+    /// Directory to search in. Defaults to workspace root. Supports absolute paths.
+    pub path: Option<String>,
+    /// Maximum number of results to return (default 100)
+    #[schemars(range(min = 1))]
+    pub limit: Option<u64>,
+}
 
 pub struct GlobSearchTool {
     workspace: PathBuf,
@@ -29,13 +45,21 @@ fn should_skip(name: &str) -> bool {
 }
 
 #[async_trait]
-impl Tool for GlobSearchTool {
+impl TypedTool for GlobSearchTool {
+    type Args = GlobSearchArgs;
+    type Output = Value;
+
     fn name(&self) -> &str {
         "glob"
     }
 
-    fn concurrency_safe(&self) -> bool {
-        true
+    fn metadata(&self) -> ToolMetadata {
+        ToolMetadata::builtin(
+            "glob",
+            ToolCategory::Registered,
+            ToolAvailability::FullWorkspace,
+        )
+        .with_concurrency_safe(true)
     }
 
     fn description(&self) -> &str {
@@ -44,41 +68,15 @@ impl Tool for GlobSearchTool {
          `{a,b}` (alternation), `[abc]` (character class)."
     }
 
-    fn parameters(&self) -> Value {
-        json!({
-            "type": "object",
-            "properties": {
-                "pattern": {
-                    "type": "string",
-                    "description": "Glob pattern to match files (e.g., `**/*.rs`, `src/**/*.ts`, `*.{js,jsx}`)"
-                },
-                "path": {
-                    "type": "string",
-                    "description": "Directory to search in. Defaults to workspace root. Supports absolute paths."
-                },
-                "limit": {
-                    "type": "integer",
-                    "description": "Maximum number of results to return (default 100)",
-                    "minimum": 1
-                }
-            },
-            "required": ["pattern"]
-        })
-    }
+    async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
+        let limit = args.limit.unwrap_or(100) as usize;
 
-    async fn execute(&self, args: Value) -> Result<String> {
-        let pattern = args
-            .get("pattern")
-            .and_then(Value::as_str)
-            .ok_or_else(|| AppError::Validation("pattern is required".to_owned()))?;
-
-        let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(100) as usize;
-
-        let effective_workspace = current_tool_execution_context()
-            .and_then(|ctx| ctx.workspace_override)
+        let effective_workspace = ctx
+            .workspace_override
+            .clone()
             .unwrap_or_else(|| self.workspace.clone());
 
-        let search_root = match args.get("path").and_then(Value::as_str) {
+        let search_root = match args.path.as_deref() {
             Some(p) if Path::new(p).is_absolute() => PathBuf::from(p),
             Some(p) => effective_workspace.join(p),
             None => effective_workspace,
@@ -117,7 +115,7 @@ impl Tool for GlobSearchTool {
             };
 
             let rel_str = rel_path.to_string_lossy();
-            if glob_matches(pattern, &rel_str) {
+            if glob_matches(&args.pattern, &rel_str) {
                 let mtime = entry
                     .metadata()
                     .ok()
@@ -148,8 +146,7 @@ impl Tool for GlobSearchTool {
             output["showing"] = json!(limit);
         }
 
-        serde_json::to_string_pretty(&output)
-            .map_err(|e| AppError::Agent(format!("json serialization failed: {e}")))
+        Ok(output)
     }
 }
 

@@ -11,10 +11,9 @@ use axum::{
 };
 use futures::StreamExt;
 use serde::{Deserialize, Serialize};
-use tracing::debug;
 
 use crate::state::AppState;
-use rushdino_agent::{InputRequest, RunSnapshot, RunState};
+use rushdino_agent::{InputRequest, RunSnapshot};
 use rushdino_common::{
     models::{Conversation, LOCAL_CONVERSATION_OWNER_ID},
     AppError, Result,
@@ -89,7 +88,9 @@ pub async fn compact_conversation(
     engine
         .get_owned_conversation(LOCAL_CONVERSATION_OWNER_ID, &id)
         .await?;
-    let overrides = crate::run_overrides::resolve_run_overrides(&state, None, None, None).await?;
+    let overrides =
+        crate::run_overrides::resolve_runtime_run_overrides(&state.runtime, None, None, None)
+            .await?;
     let provider = overrides.provider.ok_or_else(|| {
         AppError::Provider("A chat provider is required to compact this conversation.".to_owned())
     })?;
@@ -172,44 +173,33 @@ pub async fn get_conversation(
         .get_owned_conversation(LOCAL_CONVERSATION_OWNER_ID, &id)
         .await?;
     let messages = engine.display_conversation_messages(&id).await?;
-    let pending_input_requests = state.input_gate.list_pending_for_conversation(&id).await;
-    let latest_metrics = build_latest_metrics(&engine, &id).await.ok().flatten();
-    let active_run = engine
-        .list_session_runs(&id, 10)
-        .await?
-        .into_iter()
-        .find(|run| {
-            matches!(
-                run.state,
-                RunState::Running | RunState::AwaitingApproval | RunState::AwaitingInput
-            )
-        });
+    let update_state = crate::conversation_updates::read_owned_state(&state, &id).await?;
     Ok(Json(ConversationDetail {
         id,
         messages,
-        pending_input_requests,
-        latest_metrics,
-        active_run,
+        pending_input_requests: update_state.pending_input_requests,
+        latest_metrics: update_state.latest_metrics,
+        active_run: update_state.active_run,
     }))
 }
 
-async fn build_latest_metrics(
-    engine: &rushdino_agent::AgentEngine,
-    conversation_id: &str,
-) -> Result<Option<ConversationMetrics>> {
-    let Some(usage) = engine.latest_usage_metric(conversation_id).await? else {
-        return Ok(None);
-    };
-    let response_time_ms = engine
-        .latest_run_timing_for_conversation(conversation_id)
-        .await
-        .unwrap_or_else(|err| {
-            debug!("Could not fetch run timing for conversation {conversation_id}: {err}");
-            None
-        });
-    Ok(Some(ConversationMetrics::from_usage(
-        usage,
-        response_time_ms,
-        engine.config().max_context_tokens,
-    )))
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchRequest {
+    pub args: serde_json::Value,
+}
+
+/// `POST /api/search/:kind`: operator-only search across memory and conversation history.
+pub async fn run_search(
+    Path(kind): Path<String>,
+    State(state): State<AppState>,
+    Json(request): Json<SearchRequest>,
+) -> Result<Json<serde_json::Value>> {
+    let output = state
+        .engine()?
+        .run_operator_search(&kind, request.args)
+        .await?;
+    Ok(Json(
+        serde_json::from_str(&output).unwrap_or(serde_json::Value::String(output)),
+    ))
 }

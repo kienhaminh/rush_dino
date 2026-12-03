@@ -14,7 +14,7 @@ pub struct ConfigArgs {
 
 #[derive(Subcommand, Debug)]
 pub enum ConfigAction {
-    /// Print config.toml, or one value by dotted key such as `web.enabled`
+    /// Print config.toml, or one value by dotted key such as `server.port`
     Get { key: Option<String> },
     /// Change one value by dotted key; VALUE is read as JSON, else as text
     Set { key: String, value: String },

@@ -10,14 +10,17 @@ use rushdino_common::{
 use super::InboxDispatcher;
 use crate::{
     agent_message_store::{AgentMessage, AgentMessageState, SendMessageOptions},
-    conversation_completion::{TranscriptPolicy, TurnCompletion},
+    background_processes::{reason, BackgroundProcesses},
     engine::{
-        assistant_runs::{forward_runtime_events, history_ids},
+        assistant_runs::forward_runtime_events,
         bootstrap::{bot_system_prompt_params, resolve_skills_for_prompt, title_from},
-        persist_usage_metric_from_execution, AgentConfig,
+        turn_pipeline::{
+            assemble_turn_messages, build_recall_hint, prepare_prior_history,
+            run_and_complete_turn, TurnExecutionInput,
+        },
+        AgentConfig,
     },
-    react_loop::run_react_loop,
-    runtime_context::{with_tool_execution_context, RootChat, ToolExecutionContext},
+    runtime_context::{RootChat, ToolExecutionContext},
     system_prompt::build_system_prompt,
     team_inbox::MAX_MISSION_HOPS,
     tool_registry::parse_tool_list,
@@ -91,6 +94,8 @@ impl InboxDispatcher {
             .conversation
             .create_agent_conversation_with_id(&conv_id, &format!("{agent_name}: inbox"))
             .await?;
+        let from_channel = crate::channel_turn::channel_of_sender(&message.from_agent).is_some()
+            || crate::channel_turn::channel_of_conversation(&conv_id).is_some();
         let agent_guidance = crate::dreaming::records::agent_guidance_section(
             self.turn.conversation.pool().as_ref(),
             agent_name,
@@ -98,12 +103,16 @@ impl InboxDispatcher {
         )
         .await?;
 
-        let pins = crate::pinned_instructions::PinnedInstructions::new(
-            self.turn.conversation.pool().clone(),
-            self.turn.config.pinned_instructions_max_chars,
-        )
-        .brief()
-        .await;
+        let pins = if from_channel {
+            None
+        } else {
+            crate::pinned_instructions::PinnedInstructions::new(
+                self.turn.conversation.pool().clone(),
+                self.turn.config.pinned_instructions_max_chars,
+            )
+            .brief()
+            .await
+        };
         let loaded_skills: Vec<_> = template
             .skills
             .as_deref()
@@ -121,21 +130,20 @@ impl InboxDispatcher {
                 .join("\n\n")
         });
 
-        let provider_kind = format!("{:?}", provider.kind_and_auth().0).to_ascii_lowercase();
+        let provider_label = provider.label().to_owned();
         let active_model = child_config
             .model_override
             .as_deref()
             .unwrap_or_else(|| provider.model());
-        let model_key = format!("{provider_kind}/{active_model}");
-        let mut prior_history = self
-            .turn
-            .conversation
-            .context_messages_with_policy(&conv_id, &model_key, false)
-            .await?;
-        prior_history = crate::context::completed_tool_history(&prior_history);
-        if let Some(last) = prior_history.last_mut() {
-            last.cache_breakpoint = Some(true);
-        }
+        let model_key = format!("{provider_label}/{active_model}");
+        let user_msg_id = format!("inbox-user:{}", message.id);
+        let prior_history = prepare_prior_history(
+            &self.turn.conversation,
+            &conv_id,
+            &model_key,
+            std::slice::from_ref(&user_msg_id),
+        )
+        .await?;
 
         let prompt_skills = resolve_skills_for_prompt(self.turn.skill_manager.as_ref()).await;
         let mut peers = vec![self.turn.agent_manager.get_main()];
@@ -160,16 +168,6 @@ impl InboxDispatcher {
         if let Some(body) = pins {
             params.pinned_instructions = Some(crate::pinned_instructions::titled(&body));
         }
-        if let Some(engine) = self.upgrade_engine() {
-            params.security_mode = Some(
-                match engine.process_launcher.guard.policy() {
-                    crate::caller::PermissionPolicy::Standard => "Standard",
-                    crate::caller::PermissionPolicy::AutoReview => "Auto Review",
-                    crate::caller::PermissionPolicy::FullAccess => "Full Access",
-                }
-                .to_owned(),
-            );
-        }
         let mut system_msg = Message::new(
             Uuid::new_v4().to_string(),
             Role::System,
@@ -178,7 +176,6 @@ impl InboxDispatcher {
         system_msg.cache_breakpoint = Some(true);
 
         let is_operator_direct = matches!(message.from_agent.as_str(), "operator" | "user");
-        let from_channel = crate::channel_turn::channel_of_sender(&message.from_agent).is_some();
         let user_content = if is_operator_direct {
             message.content.clone()
         } else if from_channel {
@@ -252,44 +249,22 @@ impl InboxDispatcher {
                 reply_hint
             )
         };
-        let user_msg = Message::new(
-            Uuid::new_v4().to_string(),
-            Role::User,
-            user_content.clone(),
-        );
+        let user_msg = Message::new(user_msg_id, Role::User, user_content.clone());
         self.turn
             .conversation
-            .save_message(&conv_id, &user_msg)
+            .save_message_idempotent(&conv_id, &user_msg)
             .await?;
 
         let pool_arc = self.turn.conversation.pool();
-        let pool = pool_arc.as_ref();
-        let recall_sources = crate::recall_hint::RecallSources {
-            pool,
-            scopes: crate::memory_scope::RecallScopes::for_turn(
-                pool,
-                agent_name,
-                message.mission_id.as_deref(),
-            )
-            .await,
-        };
-        let recall_hint = crate::recall_hint::hint(&recall_sources, &user_content)
-            .await
-            .map(|hint| {
-                let mut msg = Message::new(Uuid::new_v4().to_string(), Role::User, hint);
-                msg.is_ephemeral = Some(true);
-                msg
-            });
-
-        let mut messages =
-            Vec::with_capacity(1 + prior_history.len() + usize::from(recall_hint.is_some()) + 1);
-        messages.push(system_msg);
-        messages.extend(prior_history);
-        if let Some(hint_msg) = recall_hint {
-            messages.push(hint_msg);
-        }
-        messages.push(user_msg);
-        let opening = history_ids(&messages);
+        let recall_hint = build_recall_hint(
+            pool_arc.as_ref(),
+            agent_name,
+            message.mission_id.as_deref(),
+            &user_content,
+        )
+        .await;
+        let (messages, opening) =
+            assemble_turn_messages(system_msg, prior_history, recall_hint, user_msg);
 
         let root_chat = message
             .root_chat_conversation_id
@@ -301,7 +276,7 @@ impl InboxDispatcher {
             });
         let span_name = format!("inbox: {agent_name}");
         let metrics_identity = identity.clone().unwrap_or_else(|| ModelIdentity {
-            provider: provider_kind.clone(),
+            provider: provider_label.clone(),
             model: active_model.to_owned(),
             auth_method: match provider.kind_and_auth().1 {
                 rushdino_common::config::AuthMethod::ApiKey => "apikey",
@@ -344,7 +319,7 @@ impl InboxDispatcher {
                         conversation_id: &conv_id,
                         title: &format!("{agent_name}: {}", title_from(&message.content)),
                         input_text: &message.content,
-                        provider: &provider_kind,
+                        provider: &provider_label,
                         model: active_model,
                         fallback_profile_id: template
                             .profile_id
@@ -378,18 +353,24 @@ impl InboxDispatcher {
             (None, None, None)
         };
 
+        let effective_run_id = tracked_run_id
+            .clone()
+            .unwrap_or_else(|| format!("inbox:{}", message.id));
+        let run_pool = tracked_run_id
+            .as_ref()
+            .and(self.runtime.as_ref())
+            .map(|runtime| runtime.database_pool());
+        let cancellation_token = match (self.runtime.as_ref(), tracked_run_id.as_deref()) {
+            (Some(runtime), Some(rid)) => Some(runtime.cancellation_token(rid).await),
+            _ => None,
+        };
         let child_ctx = ToolExecutionContext {
             actor_id: agent_name.to_owned(),
             session_id: Some(conv_id.clone()),
             conversation_id: Some(conv_id.clone()),
-            run_id: tracked_run_id.clone(),
+            run_id: Some(effective_run_id.clone()),
             delegation_depth: 0,
             turn: crate::caller::Turn::Agent,
-            permission_policy: message.permission_policy,
-            permission_task: message
-                .permission_verified
-                .then(|| message.permission_task.clone())
-                .flatten(),
             workspace_override: Some(agent_workspace),
             workspace_fenced,
             root_run_id: message.root_run_id.clone(),
@@ -400,61 +381,52 @@ impl InboxDispatcher {
             )),
             mission_id: message.mission_id.clone(),
             hop_count: message.hop_count,
-            permission_verified: message.permission_verified,
-            oversight: None,
+            turn_provider: Some(provider.clone()),
+            run_pool,
+            cancellation_token,
         };
 
-        let run = crate::model_choice::with_provider(
-            Some(provider.clone()),
-            with_tool_execution_context(
-                child_ctx,
-                Box::pin(run_react_loop(
-                    provider,
-                    registry,
-                    scoped_ctx,
-                    messages,
-                    &child_config,
-                    event_tx,
-                    None,
-                    Some(&trace),
-                )),
-            ),
-        );
-        let result =
-            crate::tracing::purpose::within(crate::tracing::Purpose::Inbox, Box::pin(run)).await;
-        if let Some(handle) = forwarder {
-            let _ = handle.await;
-        }
-        if let Err(error) = &result {
-            let msg = error.to_string();
-            trace.finish_error(Some(&msg));
-            if let (Some(runtime), Some(rid)) = (self.runtime.as_ref(), tracked_run_id.as_deref()) {
-                let _ = runtime.mark_failed(rid, &msg).await;
+        let mut process_guard =
+            DelegationProcessGuard::new(self.processes.clone(), effective_run_id.clone());
+        let usage_metrics = UsageMetricsStore::new(self.turn.conversation.pool().clone());
+        let result = run_and_complete_turn(TurnExecutionInput {
+            provider,
+            tool_registry: registry,
+            session_ctx: scoped_ctx,
+            tool_context: &child_ctx,
+            messages,
+            config: &child_config,
+            event_tx,
+            forwarder,
+            effective_run_id: &effective_run_id,
+            tracked_run_id: tracked_run_id.as_deref(),
+            publish_run_output: tracked_run_id.is_some(),
+            conversation: &self.turn.conversation,
+            conversation_id: &conv_id,
+            opening_ids: &opening,
+            usage_metrics: &usage_metrics,
+            metrics_identity: &metrics_identity,
+            tracer: None,
+            trace: &trace,
+            trace_purpose: Some(crate::tracing::Purpose::Inbox),
+            user_msg_id_to_link: None,
+        })
+        .await;
+        process_guard.finish().await;
+        let response = match result {
+            Ok(response) => response,
+            Err(error) => {
+                if let (Some(runtime), Some(rid)) =
+                    (self.runtime.as_ref(), tracked_run_id.as_deref())
+                {
+                    let _ = runtime.mark_failed(rid, &error.to_string()).await;
+                }
+                return Err(error);
             }
-        }
-        let (response, all_messages, _timing) = result?;
+        };
         if let (Some(runtime), Some(rid)) = (self.runtime.as_ref(), tracked_run_id.as_deref()) {
             let _ = runtime.mark_completed(rid, &response.content).await;
         }
-
-        self.turn
-            .conversation
-            .complete_turn(
-                &conv_id,
-                TurnCompletion {
-                    notification_run: None,
-                    run_output: None,
-                    opening_ids: &opening,
-                    messages: &all_messages,
-                    transcript: TranscriptPolicy::Preserve,
-                },
-            )
-            .await
-            .inspect_err(|error| trace.finish_error(Some(&error.to_string())))?;
-        let usage_metrics = UsageMetricsStore::new(self.turn.conversation.pool().clone());
-        persist_usage_metric_from_execution(&usage_metrics, &conv_id, &response, &metrics_identity)
-            .await;
-        trace.finish_ok(Some(&response.content));
 
         self.store.mark_processed(&message.id).await?;
         let mut quiet_routine = false;
@@ -524,9 +496,6 @@ impl InboxDispatcher {
             root_run_id: message.root_run_id.clone(),
             kind: Some("deliverable".to_owned()),
             hop_count: Some(message.hop_count.saturating_add(1)),
-            permission_policy: Some(message.permission_policy),
-            permission_task: message.permission_task.clone(),
-            permission_verified: Some(message.permission_verified),
             ..Default::default()
         };
         self.store.send_structured(reply_opts).await?;
@@ -550,13 +519,14 @@ impl InboxDispatcher {
         Ok(())
     }
 
-    async fn process_main_message(&self, message: AgentMessage) -> Result<()> {
-        let engine = self.upgrade_engine();
-        let reply = if let Some(engine) = engine {
-            engine.wake_main_from_inbox(&message).await?
-        } else {
-            String::new()
+    pub(super) async fn process_main_message(&self, message: AgentMessage) -> Result<()> {
+        let Some(engine) = self.upgrade_engine() else {
+            self.store.requeue(&message.id).await?;
+            return Err(AppError::Agent(
+                "main engine unavailable; message requeued".to_owned(),
+            ));
         };
+        let reply = engine.wake_main_from_inbox(&message).await?;
         // Main's answer to an outside chat goes back to it, like a teammate's (channels.md).
         if crate::channel_turn::channel_of_sender(&message.from_agent).is_some() {
             self.store
@@ -571,8 +541,6 @@ impl InboxDispatcher {
                     root_run_id: message.root_run_id.clone(),
                     kind: Some("deliverable".to_owned()),
                     hop_count: Some(message.hop_count.saturating_add(1)),
-                    permission_policy: Some(message.permission_policy),
-                    permission_verified: Some(false),
                     ..Default::default()
                 })
                 .await?;
@@ -611,5 +579,50 @@ impl InboxDispatcher {
             .sync_from_message(&message.id, crate::bot_tasks::BotTaskStatus::Done)
             .await;
         Ok(())
+    }
+}
+
+struct DelegationProcessGuard {
+    processes: Option<Arc<BackgroundProcesses>>,
+    run_id: String,
+    cleaned: bool,
+}
+
+impl DelegationProcessGuard {
+    fn new(processes: Option<Arc<BackgroundProcesses>>, run_id: String) -> Self {
+        Self {
+            processes,
+            run_id,
+            cleaned: false,
+        }
+    }
+
+    async fn finish(&mut self) {
+        if self.cleaned {
+            return;
+        }
+        self.cleaned = true;
+        if let Some(processes) = self.processes.take() {
+            processes
+                .stop_run(&self.run_id, reason::DELEGATION_ENDED)
+                .await;
+        }
+    }
+}
+
+impl Drop for DelegationProcessGuard {
+    fn drop(&mut self) {
+        if self.cleaned {
+            return;
+        }
+        self.cleaned = true;
+        if let Some(processes) = self.processes.take() {
+            let run_id = std::mem::take(&mut self.run_id);
+            if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                handle.spawn(async move {
+                    processes.stop_run(&run_id, reason::DELEGATION_ENDED).await;
+                });
+            }
+        }
     }
 }

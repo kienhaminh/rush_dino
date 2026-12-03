@@ -1,13 +1,12 @@
 use uuid::Uuid;
 
-use rushdino_common::models::{Message, Role, DESKTOP_CONVERSATION_ID};
+use rushdino_common::models::{Message, Role};
 use rushdino_common::Result;
 use rushdino_providers::types::ToolDefinition;
 
 use crate::{
     agent_manager::AgentTemplate,
     engine::AgentConfig,
-    memory::MemoryManager,
     skill_manager::{LoadedSkill, SkillManager},
     system_prompt::{build_system_prompt, SkillEntry, SystemPromptParams},
     tool_registry::SessionToolContext,
@@ -96,13 +95,12 @@ pub fn bot_system_prompt_params(
         user_preference_summary: None,
         guidance: None,
         pinned_instructions: None,
-        security_mode: None,
     }
 }
 
 pub fn system_prompt_params(
     config: &AgentConfig,
-    memory: &MemoryManager,
+    home_dir: &std::path::Path,
     skills: Vec<SkillEntry>,
     tool_defs: Vec<ToolDefinition>,
     main_bot: Option<&AgentTemplate>,
@@ -110,7 +108,7 @@ pub fn system_prompt_params(
 ) -> SystemPromptParams {
     bot_system_prompt_params(
         &config.system_prompt,
-        memory.root(),
+        home_dir,
         skills,
         tool_defs,
         main_bot,
@@ -120,7 +118,7 @@ pub fn system_prompt_params(
 
 pub fn system_message(
     config: &AgentConfig,
-    memory: &MemoryManager,
+    home_dir: &std::path::Path,
     skills: Vec<SkillEntry>,
     session_ctx: &SessionToolContext,
     main_bot: Option<&AgentTemplate>,
@@ -128,7 +126,7 @@ pub fn system_message(
 ) -> Message {
     let params = system_prompt_params(
         config,
-        memory,
+        home_dir,
         skills,
         session_ctx.active_definitions(),
         main_bot,
@@ -159,7 +157,7 @@ impl super::AgentEngine {
         let tools = self.main_tooling();
         let params = system_prompt_params(
             &self.config,
-            self.memory.as_ref(),
+            &self.home_dir,
             skills,
             tools.active_definitions(),
             Some(&main_bot),
@@ -169,10 +167,10 @@ impl super::AgentEngine {
     }
 
     /// Builds a deterministic flat system prompt directly from live SQLite bots, skills,
-    /// guidance, pinned instructions, reply surface, host security mode, and selected run skills.
+    /// guidance, pinned instructions, reply surface, and selected run skills.
     pub(crate) async fn build_conversation_system_prompt(
         &self,
-        conversation_id: &str,
+        _conversation_id: &str,
         selected_skills: &[LoadedSkill],
         background: Option<crate::background_scope::BackgroundKind>,
         source: Option<&str>,
@@ -182,12 +180,11 @@ impl super::AgentEngine {
         let agents = self.agent_manager.list();
         let tools = match background {
             Some(kind) => self.background_tooling(kind),
-            None if conversation_id == DESKTOP_CONVERSATION_ID => self.session_ctx.for_main_chat(),
             None => self.session_ctx.for_main(),
         };
         let mut params = system_prompt_params(
             &self.config,
-            self.memory.as_ref(),
+            &self.home_dir,
             skills,
             tools.active_definitions(),
             Some(&main_bot),
@@ -197,21 +194,15 @@ impl super::AgentEngine {
         if !guidance.trim().is_empty() {
             params.guidance = Some(guidance);
         }
-        if let Some(body) = self.pinned_instructions().section().await? {
-            params.pinned_instructions = Some(crate::pinned_instructions::titled(&body));
+        if source != Some("channel") {
+            if let Some(body) = self.pinned_instructions().section().await? {
+                params.pinned_instructions = Some(crate::pinned_instructions::titled(&body));
+            }
         }
         params.self_notes =
             crate::agent_task_memory::AgentTaskMemory::new(self.pool.clone())
                 .load_bot_memory("main")
                 .await;
-        params.security_mode = Some(
-            match self.process_launcher.guard.policy() {
-                crate::caller::PermissionPolicy::Standard => "Standard",
-                crate::caller::PermissionPolicy::AutoReview => "Auto Review",
-                crate::caller::PermissionPolicy::FullAccess => "Full Access",
-            }
-            .to_owned(),
-        );
 
         let mut content = build_system_prompt(params);
         if source == Some("background") {

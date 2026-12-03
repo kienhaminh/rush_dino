@@ -1,8 +1,5 @@
 use super::*;
-use crate::{
-    caller::{PermissionPolicy, Turn},
-    runtime_context::{with_tool_execution_context, ToolExecutionContext},
-};
+use crate::{caller::Turn, runtime_context::ToolExecutionContext};
 use rushdino_providers::{types::ProviderConfig, ProviderService};
 
 #[tokio::test]
@@ -72,6 +69,7 @@ async fn stop_closes_provider_transport_before_headers_and_during_idle_streams()
                 base_url: Some(format!("http://{address}/v1")),
             })
             .unwrap();
+            let cancellation_token = runtime.cancellation_token(&run.id).await;
             let context = ToolExecutionContext {
                 actor_id: "main".into(),
                 session_id: None,
@@ -84,8 +82,8 @@ async fn stop_closes_provider_transport_before_headers_and_during_idle_streams()
                 root_chat: None,
                 parent_context: None,
                 turn: Turn::Main,
-                permission_policy: PermissionPolicy::Standard,
-                permission_task: None,
+                run_pool: Some(pool),
+                cancellation_token: Some(cancellation_token),
                 ..Default::default()
             };
             let request = ChatRequest {
@@ -101,14 +99,12 @@ async fn stop_closes_provider_transport_before_headers_and_during_idle_streams()
             let call = crate::tracing::LlmCall::start(&request, crate::tracing::Purpose::Chat);
             let mut turns = ModelTurns {
                 provider: &provider,
+                exec_ctx: &context,
                 trace_id: None,
                 trace: None,
                 total_usage: None,
             };
-            let work = crate::approval_checkpoint::bind_pool(
-                pool,
-                with_tool_execution_context(context, turns.call(request, &call)),
-            );
+            let work = turns.call(request, &call);
             let stop = async {
                 arrived.await.unwrap();
                 runtime

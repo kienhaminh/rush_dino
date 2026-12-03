@@ -41,7 +41,9 @@ pub async fn read_file(
         )
     })?;
     let canonical = fs::canonicalize(path).await?;
-    states.record(session, &canonical, &bytes, modified(&canonical).await);
+    states
+        .record_async(session, &canonical, &bytes, modified(&canonical).await)
+        .await;
     Ok(paginate(&file.text, offset, limit))
 }
 
@@ -95,7 +97,8 @@ pub async fn edit_file(
     let secret = is_credentials_file(&canonical);
     if !secret {
         states
-            .check(session, &canonical, &bytes, Purpose::Edit)
+            .check_async(session, &canonical, &bytes, Purpose::Edit)
+            .await
             .map_err(AppError::Conflict)?;
     }
     let edits: Vec<Edit> = edits
@@ -109,7 +112,9 @@ pub async fn edit_file(
     let applied = apply(&file.text, &edits, !secret).map_err(AppError::Validation)?;
     let out = file.encode(&applied.text);
     fs::write(&canonical, &out).await?;
-    states.record(session, &canonical, &out, modified(&canonical).await);
+    states
+        .record_async(session, &canonical, &out, modified(&canonical).await)
+        .await;
     Ok(Changed {
         diff: if secret {
             WITHHELD.to_owned()
@@ -144,12 +149,14 @@ pub async fn write_file(
         }
         fs::write(path, content).await?;
         let canonical = fs::canonicalize(path).await?;
-        states.record(
-            session,
-            &canonical,
-            content.as_bytes(),
-            modified(&canonical).await,
-        );
+        states
+            .record_async(
+                session,
+                &canonical,
+                content.as_bytes(),
+                modified(&canonical).await,
+            )
+            .await;
         return Ok(Changed {
             path: canonical,
             created: true,
@@ -168,12 +175,15 @@ pub async fn write_file(
     let secret = is_credentials_file(&canonical);
     if !secret {
         states
-            .check(session, &canonical, &bytes, Purpose::Overwrite)
+            .check_async(session, &canonical, &bytes, Purpose::Overwrite)
+            .await
             .map_err(AppError::Conflict)?;
     }
     let out = prepare_write(Some(&file), content);
     fs::write(&canonical, &out).await?;
-    states.record(session, &canonical, &out, modified(&canonical).await);
+    states
+        .record_async(session, &canonical, &out, modified(&canonical).await)
+        .await;
     let new_text = TextFile::decode(&out).map(|f| f.text).unwrap_or_default();
     Ok(Changed {
         diff: if secret {

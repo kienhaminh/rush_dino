@@ -4,8 +4,8 @@ use super::{admit, boundary};
 use crate::conversation::ConversationManager;
 
 async fn seed(pool: &sqlx::SqlitePool, run: &str) {
-    sqlx::query("INSERT INTO runtime_runs(id,kind,state,session_id,conversation_id,title,input_text,provider,model,created_at,updated_at,review_reference_json) VALUES(?,'assistant','running','desktop','desktop','test','original grant','provider','frozen-model','now','now',?)")
-        .bind(run).bind(serde_json::json!({"status":"available","reference_only":true,"omitted_older":false,"messages":[]}).to_string())
+    sqlx::query("INSERT INTO runtime_runs(id,kind,state,session_id,conversation_id,title,input_text,provider,model,created_at,updated_at) VALUES(?,'assistant','running','desktop','desktop','test','original grant','provider','frozen-model','now','now')")
+        .bind(run)
         .execute(pool).await.unwrap();
 }
 
@@ -51,11 +51,6 @@ async fn only_writable_direct_operator_runs_admit_steering_and_waits_remain_wait
             false,
         ),
         (
-            "untrusted",
-            "UPDATE runtime_runs SET review_reference_json=NULL",
-            false,
-        ),
-        (
             "background-run",
             "UPDATE runtime_runs SET source='ui_action'",
             false,
@@ -86,8 +81,7 @@ async fn only_writable_direct_operator_runs_admit_steering_and_waits_remain_wait
             false,
         ),
     ] {
-        sqlx::query("UPDATE runtime_runs SET state='running',abort_requested=0,steering_closed=0,parent_run_id=NULL,source=NULL,review_reference_json=?")
-            .bind(serde_json::json!({"status":"available","reference_only":true,"omitted_older":false,"messages":[]}).to_string())
+        sqlx::query("UPDATE runtime_runs SET state='running',abort_requested=0,steering_closed=0,parent_run_id=NULL,source=NULL")
             .execute(&*pool).await.unwrap();
         sqlx::query("UPDATE conversations SET source='desktop',kind='user',owner_id='local',parent_id=NULL,archived_at=NULL WHERE id='desktop'")
             .execute(&*pool).await.unwrap();
@@ -113,17 +107,6 @@ async fn only_writable_direct_operator_runs_admit_steering_and_waits_remain_wait
             state_after, state_before,
             "{label}: steering never resolves a wait"
         );
-        if accepted {
-            let reference =
-                crate::approval_reference::load(&pool, Some("scope"), "original grant", "main")
-                    .await
-                    .unwrap()
-                    .unwrap();
-            assert_eq!(
-                reference["steering"].as_array().unwrap().last().unwrap()["reference_only"],
-                true
-            );
-        }
     }
     let model: String = sqlx::query_scalar("SELECT model FROM runtime_runs WHERE id='scope'")
         .fetch_one(&*pool)

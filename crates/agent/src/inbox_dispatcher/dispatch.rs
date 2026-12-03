@@ -43,6 +43,15 @@ impl InboxDispatcher {
                 self.store
                     .sync_failed_dependents(&id, loop_id.as_deref(), REASON)
                     .await;
+                if let Some(processes) = self.processes.as_ref() {
+                    let fallback_run_id = format!("inbox:{id}");
+                    processes
+                        .stop_run(
+                            &fallback_run_id,
+                            crate::background_processes::reason::DELEGATION_ENDED,
+                        )
+                        .await;
+                }
                 to_agents.insert(to_agent);
             }
             if let Some(runtime) = self.runtime.as_ref() {
@@ -64,6 +73,14 @@ impl InboxDispatcher {
                     };
                     for run_id in run_ids {
                         let _ = runtime.mark_failed(&run_id, REASON).await;
+                        if let Some(processes) = self.processes.as_ref() {
+                            processes
+                                .stop_run(
+                                    &run_id,
+                                    crate::background_processes::reason::DELEGATION_ENDED,
+                                )
+                                .await;
+                        }
                     }
                 }
             }
@@ -129,7 +146,7 @@ impl InboxDispatcher {
             .into_iter()
             .filter_map(|row| {
                 let agent_id: String = row.get("to_agent");
-                (agent_id == "main" || enabled.contains(&agent_id))
+                ((agent_id == "main" && self.has_engine()) || enabled.contains(&agent_id))
                     .then(|| row.get::<String, _>("queue_key"))
             })
             .collect::<Vec<_>>();
@@ -144,6 +161,10 @@ impl InboxDispatcher {
                 break;
             };
             let agent_id = message.to_agent.clone();
+            if agent_id == crate::agent_manager::MAIN_BOT_ID && !self.has_engine() {
+                self.store.requeue(&message.id).await?;
+                break;
+            }
             if agent_id != "main"
                 && self
                     .safety
@@ -179,6 +200,9 @@ impl InboxDispatcher {
                     .await;
             }
             if let Err(err) = processed {
+                if agent_id == crate::agent_manager::MAIN_BOT_ID && !self.has_engine() {
+                    break;
+                }
                 let err_text = err.to_string();
                 self.fail_message(&message.id, &err_text).await?;
                 let _ = crate::bot_tasks::BotTaskStore::new(self.turn.conversation.pool().clone())
@@ -233,9 +257,6 @@ impl InboxDispatcher {
             root_run_id: message.root_run_id.clone(),
             mission_id: message.mission_id.clone(),
             hop_count: Some(message.hop_count.saturating_add(1)),
-            permission_policy: Some(message.permission_policy),
-            permission_task: message.permission_task.clone(),
-            permission_verified: Some(false),
             ..Default::default()
         };
         match self.store.send_structured(options).await {

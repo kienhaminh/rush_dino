@@ -44,7 +44,7 @@ pub const BOT_AVATAR_COLORS: [&str; 12] = [
 ];
 
 /// Procedural face configuration stored per bot in `bots.avatar_json`.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct BotAvatarSpec {
     pub shape: String,
@@ -107,70 +107,14 @@ pub fn default_main_template() -> AgentTemplate {
         inbox_enabled: true,
         claim_tags: None,
         temperament: None,
-        owns: None,
-        anti_jobs: None,
-        oversight: Some(OversightLevel::HandOver),
-        proof_requirements: None,
         space_owner: None,
         space_id: None,
         space_lead: false,
-        sandbox_policy: None,
     }
 }
 
 fn default_inbox_enabled() -> bool {
     true
-}
-
-/// A bot's behavioral autonomy tier, bounded by and never widening the install-wide Security level.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum OversightLevel {
-    HandOver,
-    #[default]
-    Review,
-    Approve,
-}
-
-impl OversightLevel {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::HandOver => "hand_over",
-            Self::Review => "review",
-            Self::Approve => "approve",
-        }
-    }
-
-    pub fn parse(raw: &str) -> Option<Self> {
-        match raw.trim().to_ascii_lowercase().as_str() {
-            "hand_over" | "hand-over" => Some(Self::HandOver),
-            "review" => Some(Self::Review),
-            "approve" => Some(Self::Approve),
-            _ => None,
-        }
-    }
-
-    pub fn strictness_rank(self) -> u8 {
-        match self {
-            Self::HandOver => 0,
-            Self::Review => 1,
-            Self::Approve => 2,
-        }
-    }
-
-    pub fn is_stricter_or_equal(self, baseline: Self) -> bool {
-        self.strictness_rank() >= baseline.strictness_rank()
-    }
-
-    /// Tighten-only combination: returns the stricter of `baseline` and `requested`.
-    pub fn effective(baseline: Option<Self>, requested: Option<Self>) -> Option<Self> {
-        match (baseline, requested) {
-            (Some(base), Some(req)) if req.is_stricter_or_equal(base) => Some(req),
-            (Some(base), Some(_)) | (Some(base), None) => Some(base),
-            (None, Some(req)) => Some(req),
-            (None, None) => None,
-        }
-    }
 }
 
 /// Represents a named bot definition stored in SQLite (`bots` table).
@@ -217,18 +161,6 @@ pub struct AgentTemplate {
     /// Permanent personality trait(s).
     #[serde(default)]
     pub temperament: Option<String>,
-    /// What this bot owns (deliverables and definition of done).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub owns: Option<String>,
-    /// Actions prohibited without explicit approval.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub anti_jobs: Option<String>,
-    /// Behavioral autonomy tier (`hand_over`, `review`, `approve`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub oversight: Option<OversightLevel>,
-    /// Required proof of work before reporting completion.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub proof_requirements: Option<String>,
     /// Space id that owns this bot while that Space is enabled; `None` for DB-managed bots.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub space_owner: Option<String>,
@@ -238,7 +170,4 @@ pub struct AgentTemplate {
     /// True when this bot is the designated Lead for its Space.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub space_lead: bool,
-    /// Optional sandbox policy loaded from `{agents_dir}/{name}/sandbox.yaml`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sandbox_policy: Option<rushdino_security::policy::types::SandboxPolicy>,
 }

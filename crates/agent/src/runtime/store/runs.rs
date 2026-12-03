@@ -11,7 +11,7 @@ use super::{events::event_insert, FieldUpdate, NewRunRecord, RunPatch, RunStore}
 
 impl RunStore {
     pub async fn insert_run(&self, new_run: NewRunRecord) -> Result<RunSnapshot> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         Self::insert_run_in(&mut tx, &new_run).await?;
         tx.commit().await?;
         self.get_run(&new_run.id).await
@@ -107,8 +107,9 @@ impl RunStore {
             "#,
         )
         .bind(run_id)
-        .fetch_one(&mut *connection)
-        .await?;
+        .fetch_optional(&mut *connection)
+        .await?
+        .ok_or_else(|| rushdino_common::AppError::NotFound(format!("run {run_id} not found")))?;
         execute.finish();
         drop(connection);
         map_run_row(row)

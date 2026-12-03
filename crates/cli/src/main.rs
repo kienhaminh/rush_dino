@@ -110,8 +110,6 @@ enum Command {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    // The server's durable shells re-run this executable as their worker.
-    let worker = args.len() == 4 && args[1] == "--durable-shell-worker";
     // A foreground server takes the operator secret the macOS app hands it out of the
     // environment before any thread starts, so no child (an agent's shell above all) inherits it.
     // Client commands keep it: they read it to sign their requests.
@@ -129,11 +127,7 @@ fn main() {
     let parent_lifeline = is_foreground_start(&args)
         && std::env::var_os(rushdino_server::parent_lifeline::PARENT_LIFELINE_ENV).is_some();
     std::env::remove_var(rushdino_server::parent_lifeline::PARENT_LIFELINE_ENV);
-    let mut builder = if worker {
-        tokio::runtime::Builder::new_current_thread()
-    } else {
-        tokio::runtime::Builder::new_multi_thread()
-    };
+    let mut builder = tokio::runtime::Builder::new_multi_thread();
     let runtime = match builder.enable_all().build() {
         Ok(runtime) => runtime,
         Err(err) => {
@@ -141,16 +135,6 @@ fn main() {
             std::process::exit(1);
         }
     };
-    if worker {
-        if let Err(err) = runtime.block_on(rushdino_agent::durable_shell::run_worker(
-            &args[2],
-            args[3].clone().into(),
-        )) {
-            eprintln!("rushdino error: {err}");
-            std::process::exit(1);
-        }
-        return;
-    }
     if commands::scoped::handles(&args) {
         std::process::exit(runtime.block_on(commands::scoped::run(args)));
     }

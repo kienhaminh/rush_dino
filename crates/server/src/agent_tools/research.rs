@@ -3,32 +3,100 @@
 use std::{collections::BTreeMap, sync::Arc};
 
 use async_trait::async_trait;
-use serde_json::{json, Value};
-use sqlx::SqlitePool;
+use schemars::JsonSchema;
+use serde::Deserialize;
+use serde_json::{json, Map, Value};
 
-use rushdino_agent::{tool_registry::Tool, AgentRuntime};
+use rushdino_agent::{AgentRuntime, ToolContext, ToolMetadata, TypedTool};
 use rushdino_common::{AppError, Result};
 
-use super::{opt_str, required_str, to_pretty_json};
+use super::require_non_empty;
 use crate::spaces::research::{
-    create_paper_row, create_run_row, delete_experiment_row, delete_paper_row,
-    get_experiment_detail, get_project_detail, list_experiment_rows_from, load_projects,
-    update_experiment_row, update_run_row, CreatePaperRequest, RunInput, UpdateExperimentRequest,
+    CreatePaperRequest, ResearchStore, RunInput, UpdateExperimentRequest,
 };
 
+#[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ResearchAction {
+    ListProjects,
+    GetProject,
+    ListExperiments,
+    GetExperiment,
+    UpdateExperiment,
+    DeleteExperiment,
+    CreateRun,
+    UpdateRun,
+    CreatePaper,
+    DeletePaper,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct ResearchSpaceArgs {
+    /// Research Space operation to run
+    pub action: ResearchAction,
+    /// Project, experiment, or run identifier
+    pub id: Option<String>,
+    /// Research project id
+    pub project_id: Option<String>,
+    /// Research experiment id
+    pub experiment_id: Option<String>,
+    /// Filter or next status
+    pub status: Option<String>,
+    /// Title
+    pub title: Option<String>,
+    /// Summary text
+    pub summary: Option<String>,
+    /// Research experiment hypothesis
+    pub hypothesis: Option<String>,
+    /// Research experiment command
+    pub command: Option<String>,
+    /// Research run label
+    pub label: Option<String>,
+    /// Research run backend
+    pub backend: Option<String>,
+    /// Completed sessions count (`create_run`/`update_run`)
+    #[serde(alias = "sessionsDone")]
+    pub done: Option<i64>,
+    /// Total sessions count (`create_run`/`update_run`)
+    #[serde(alias = "sessionsTotal")]
+    pub total: Option<i64>,
+    /// Map of metric name -> float or null (`create_run`/`update_run`)
+    pub metrics: Option<Map<String, Value>>,
+    /// Metric series points
+    pub series: Option<Vec<f64>>,
+    /// Paper source
+    pub source: Option<String>,
+    /// Paper link
+    pub url: Option<String>,
+    /// Paper excerpt
+    pub quote: Option<String>,
+}
+
 pub struct ResearchSpaceTool {
-    pool: Arc<SqlitePool>,
+    store: ResearchStore,
     runtime: Arc<AgentRuntime>,
+    background_processes: Arc<rushdino_agent::background_processes::BackgroundProcesses>,
 }
 
 impl ResearchSpaceTool {
-    pub fn new(pool: Arc<SqlitePool>, runtime: Arc<AgentRuntime>) -> Self {
-        Self { pool, runtime }
+    pub(crate) fn new(
+        store: ResearchStore,
+        runtime: Arc<AgentRuntime>,
+        background_processes: Arc<rushdino_agent::background_processes::BackgroundProcesses>,
+    ) -> Self {
+        Self {
+            store,
+            runtime,
+            background_processes,
+        }
     }
 }
 
 #[async_trait]
-impl Tool for ResearchSpaceTool {
+impl TypedTool for ResearchSpaceTool {
+    type Args = ResearchSpaceArgs;
+    type Output = Value;
+
     fn name(&self) -> &str {
         "research_space"
     }
@@ -37,187 +105,151 @@ impl Tool for ResearchSpaceTool {
         "Inspect, update, and clean up Research Space projects, experiments, runs, and papers."
     }
 
-    fn parameters(&self) -> Value {
-        json!({
-            "type": "object",
-            "properties": {
-                "action": {
-                    "type": "string",
-                    "enum": [
-                        "list_projects",
-                        "get_project",
-                        "list_experiments",
-                        "get_experiment",
-                        "update_experiment",
-                        "delete_experiment",
-                        "create_run",
-                        "update_run",
-                        "create_paper",
-                        "delete_paper"
-                    ],
-                    "description": "Research Space operation to run"
-                },
-                "id": { "type": "string", "description": "Project, experiment, or run identifier" },
-                "project_id": { "type": "string", "description": "Research project id" },
-                "experiment_id": { "type": "string", "description": "Research experiment id" },
-                "status": { "type": "string", "description": "Filter or next status" },
-                "title": { "type": "string", "description": "Title" },
-                "summary": { "type": "string", "description": "Summary text" },
-                "hypothesis": { "type": "string", "description": "Research experiment hypothesis" },
-                "command": { "type": "string", "description": "Research experiment command" },
-                "label": { "type": "string", "description": "Research run label" },
-                "backend": { "type": "string", "description": "Research run backend" },
-                "done": { "type": "integer", "description": "Completed sessions count (create_run/update_run)" },
-                "total": { "type": "integer", "description": "Total sessions count (create_run/update_run)" },
-                "metrics": { "type": "object", "description": "Map of metric name -> float or null (create_run/update_run)" },
-                "series": { "type": "array", "items": { "type": "number" }, "description": "Metric series points" },
-                "source": { "type": "string", "description": "Paper source" },
-                "url": { "type": "string", "description": "Paper link" },
-                "quote": { "type": "string", "description": "Paper excerpt" }
-            },
-            "required": ["action"]
-        })
+    fn metadata(&self) -> ToolMetadata {
+        ToolMetadata::space("research", "research_space")
     }
 
-    async fn execute(&self, args: Value) -> Result<String> {
-        let action = required_str(&args, "action")?;
-        let out = match action.as_str() {
-            "list_projects" => {
-                let items = load_projects(self.pool.as_ref(), None).await?;
-                json!({ "items": items })
+    async fn call(&self, _ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
+        match args.action {
+            ResearchAction::ListProjects => {
+                let items = self.store.list_projects().await?;
+                Ok(json!({ "items": items }))
             }
-            "get_project" => {
-                let id = required_str(&args, "id")?;
-                get_project_detail(self.pool.as_ref(), self.runtime.as_ref(), &id).await?
+            ResearchAction::GetProject => {
+                let id = require_non_empty(args.id, "id")?;
+                self.store.get_project(self.runtime.as_ref(), &id).await
             }
-            "list_experiments" => {
-                let items = list_experiment_rows_from(
-                    self.pool.as_ref(),
-                    self.runtime.as_ref(),
-                    args.get("project_id").and_then(Value::as_str),
-                    args.get("status").and_then(Value::as_str),
-                )
-                .await?;
-                json!({ "items": items })
+            ResearchAction::ListExperiments => {
+                let items = self
+                    .store
+                    .list_experiments(
+                        self.runtime.as_ref(),
+                        args.project_id.as_deref(),
+                        args.status.as_deref(),
+                    )
+                    .await?;
+                Ok(json!({ "items": items }))
             }
-            "get_experiment" => {
-                let id = required_str(&args, "id")?;
-                get_experiment_detail(&self.pool, self.runtime.as_ref(), &id).await?
+            ResearchAction::GetExperiment => {
+                let id = require_non_empty(args.id, "id")?;
+                self.store.get_experiment(self.runtime.as_ref(), &id).await
             }
-            "update_experiment" => {
-                let id = required_str(&args, "id")?;
-                let updated = update_experiment_row(
-                    self.pool.as_ref(),
-                    self.runtime.as_ref(),
-                    &id,
-                    UpdateExperimentRequest {
-                        title: opt_str(&args, "title"),
-                        status: opt_str(&args, "status"),
-                        hypothesis: opt_str(&args, "hypothesis"),
-                        command: opt_str(&args, "command"),
-                        summary: opt_str(&args, "summary"),
-                    },
-                )
-                .await?;
-                json!(updated)
+            ResearchAction::UpdateExperiment => {
+                let id = require_non_empty(args.id, "id")?;
+                let updated = self
+                    .store
+                    .update_experiment(
+                        self.runtime.as_ref(),
+                        &id,
+                        UpdateExperimentRequest {
+                            title: args.title,
+                            status: args.status,
+                            hypothesis: args.hypothesis,
+                            command: args.command,
+                            summary: args.summary,
+                        },
+                    )
+                    .await?;
+                Ok(json!(updated))
             }
-            "create_run" => {
-                let id = required_str(&args, "experiment_id")
-                    .or_else(|_| required_str(&args, "id"))?;
-                let run = create_run_row(
-                    self.pool.as_ref(),
-                    self.runtime.as_ref(),
-                    &id,
-                    parse_run_input(&args)?,
-                )
-                .await?;
-                json!(run)
+            ResearchAction::CreateRun => {
+                let id = require_non_empty(args.experiment_id, "experiment_id")
+                    .or_else(|_| require_non_empty(args.id, "id"))?;
+                let input = parse_run_input(
+                    args.label,
+                    args.backend,
+                    args.status,
+                    args.done,
+                    args.total,
+                    args.metrics,
+                    args.series,
+                )?;
+                let run = self.store.create_run(&id, input).await?;
+                Ok(json!(run))
             }
-            "update_run" => {
-                let id = required_str(&args, "id")?;
-                let run =
-                    update_run_row(self.pool.as_ref(), &id, parse_run_input(&args)?).await?;
-                json!(run)
+            ResearchAction::UpdateRun => {
+                let id = require_non_empty(args.id, "id")?;
+                let input = parse_run_input(
+                    args.label,
+                    args.backend,
+                    args.status,
+                    args.done,
+                    args.total,
+                    args.metrics,
+                    args.series,
+                )?;
+                let run = self.store.update_run(&id, input).await?;
+                Ok(json!(run))
             }
-            "create_paper" => {
-                let project_id = required_str(&args, "project_id")?;
-                let title = required_str(&args, "title")?;
-                let paper = create_paper_row(
-                    self.pool.as_ref(),
-                    self.runtime.as_ref(),
-                    &project_id,
-                    CreatePaperRequest {
-                        title,
-                        source: opt_str(&args, "source"),
-                        url: opt_str(&args, "url"),
-                        quote: opt_str(&args, "quote"),
-                        experiment_id: opt_str(&args, "experiment_id"),
-                    },
-                )
-                .await?;
-                json!(paper)
+            ResearchAction::CreatePaper => {
+                let project_id = require_non_empty(args.project_id, "project_id")?;
+                let title = require_non_empty(args.title, "title")?;
+                let paper = self
+                    .store
+                    .create_paper(
+                        &project_id,
+                        CreatePaperRequest {
+                            title,
+                            source: args.source,
+                            url: args.url,
+                            quote: args.quote,
+                            experiment_id: args.experiment_id,
+                        },
+                    )
+                    .await?;
+                Ok(json!(paper))
             }
-            "delete_experiment" => {
-                let id = required_str(&args, "id")?;
-                delete_experiment_row(self.pool.as_ref(), &id).await?;
-                json!({ "deleted": true, "id": id })
+            ResearchAction::DeleteExperiment => {
+                let id = require_non_empty(args.id, "id")?;
+                self.store
+                    .delete_experiment(self.background_processes.as_ref(), &id)
+                    .await?;
+                Ok(json!({ "deleted": true, "id": id }))
             }
-            "delete_paper" => {
-                let id = required_str(&args, "id")?;
-                delete_paper_row(self.pool.as_ref(), &id).await?;
-                json!({ "deleted": true, "id": id })
+            ResearchAction::DeletePaper => {
+                let id = require_non_empty(args.id, "id")?;
+                self.store.delete_paper(&id).await?;
+                Ok(json!({ "deleted": true, "id": id }))
             }
-            other => {
-                return Err(AppError::Validation(format!(
-                    "unknown research action: {other}"
-                )));
-            }
-        };
-        to_pretty_json(&out)
+        }
     }
 }
 
-fn parse_run_input(args: &Value) -> Result<RunInput> {
-    let metrics = match args.get("metrics") {
-        None | Some(Value::Null) => None,
-        Some(Value::Object(map)) => {
+fn parse_run_input(
+    label: Option<String>,
+    backend: Option<String>,
+    status: Option<String>,
+    sessions_done: Option<i64>,
+    sessions_total: Option<i64>,
+    raw_metrics: Option<Map<String, Value>>,
+    series: Option<Vec<f64>>,
+) -> Result<RunInput> {
+    let metrics = raw_metrics
+        .map(|map| {
             let mut parsed = BTreeMap::new();
             for (k, v) in map {
                 let val = match v {
                     Value::Null => None,
-                    Value::Number(num) => num.as_f64(),
+                    Value::Number(num) => Some(num.as_f64().ok_or_else(|| {
+                        AppError::Validation(format!("metric `{k}` must be a finite number"))
+                    })?),
                     _ => {
                         return Err(AppError::Validation(format!(
                             "metric `{k}` must be a number or null"
                         )));
                     }
                 };
-                parsed.insert(k.clone(), val);
+                parsed.insert(k, val);
             }
-            Some(parsed)
-        }
-        Some(_) => return Err(AppError::Validation("metrics must be an object".into())),
-    };
-    let series = match args.get("series") {
-        None | Some(Value::Null) => None,
-        Some(Value::Array(items)) => Some(
-            items
-                .iter()
-                .map(|v| {
-                    v.as_f64().ok_or_else(|| {
-                        AppError::Validation("series entries must be numbers".into())
-                    })
-                })
-                .collect::<Result<Vec<_>>>()?,
-        ),
-        Some(_) => return Err(AppError::Validation("series must be an array".into())),
-    };
+            Ok::<_, AppError>(parsed)
+        })
+        .transpose()?;
     Ok(RunInput {
-        label: opt_str(args, "label"),
-        backend: opt_str(args, "backend"),
-        status: opt_str(args, "status"),
-        sessions_done: args.get("done").and_then(Value::as_i64),
-        sessions_total: args.get("total").and_then(Value::as_i64),
+        label,
+        backend,
+        status,
+        sessions_done,
+        sessions_total,
         metrics,
         series,
     })

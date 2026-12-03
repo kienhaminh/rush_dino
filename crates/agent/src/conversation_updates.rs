@@ -12,6 +12,38 @@ use crate::{
 
 pub const MAX_DELTA_CHANGES: usize = 500;
 
+/// Broadcasts post-commit invalidation hints per conversation so SSE streams wake immediately
+/// without periodic short-interval polling.
+#[derive(Debug, Clone)]
+pub struct ConversationCommitNotifier {
+    sender: tokio::sync::broadcast::Sender<Option<String>>,
+}
+
+impl Default for ConversationCommitNotifier {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ConversationCommitNotifier {
+    pub fn new() -> Self {
+        let (sender, _) = tokio::sync::broadcast::channel(256);
+        Self { sender }
+    }
+
+    pub fn notify_conversation(&self, conversation_id: &str) {
+        let _ = self.sender.send(Some(conversation_id.to_owned()));
+    }
+
+    pub fn notify_all(&self) {
+        let _ = self.sender.send(None);
+    }
+
+    pub fn subscribe(&self) -> tokio::sync::broadcast::Receiver<Option<String>> {
+        self.sender.subscribe()
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DisplayOrder {
@@ -262,20 +294,6 @@ impl<'a> ConversationUpdateReader<'a> {
     }
 
     pub async fn state(&mut self, mut live: Vec<InputRequest>) -> Result<ConversationUpdateState> {
-        let requests = sqlx::query("SELECT a.request_json,a.checkpoint_json FROM approval_requests a JOIN runtime_runs r ON r.id=a.run_id WHERE r.conversation_id=? AND a.state='pending' AND r.abort_requested=0 AND r.state NOT IN ('completed','failed','aborted')")
-            .bind(&self.id).fetch_all(&mut *self.tx).await?;
-        for row in requests {
-            let checkpoint = serde_json::from_str(row.get::<&str, _>("checkpoint_json")).ok();
-            let request = crate::approval_checkpoint::read_request(
-                row.get("request_json"),
-                checkpoint.as_ref(),
-            )?;
-            if request.conversation_id == self.id
-                && !live.iter().any(|r| r.request_id == request.request_id)
-            {
-                live.push(request);
-            }
-        }
         live.sort_by(|a, b| {
             a.created_at
                 .cmp(&b.created_at)

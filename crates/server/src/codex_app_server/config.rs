@@ -1,10 +1,30 @@
-use std::path::PathBuf;
-
-use rushdino_common::init;
 use serde_json::{Map, Value};
 
 /// Codex features a confined app server runs with; every caller turns off the rest.
 pub(crate) type Features = [(&'static str, bool)];
+
+/// Confined feature matrix shared by Codex dictation and Codex image generation.
+pub(crate) const fn codex_features(
+    realtime_conversation: bool,
+    image_generation: bool,
+) -> [(&'static str, bool); 14] {
+    [
+        ("realtime_conversation", realtime_conversation),
+        ("image_generation", image_generation),
+        ("shell_tool", false),
+        ("unified_exec", false),
+        ("apps", false),
+        ("plugins", false),
+        ("multi_agent", false),
+        ("view_image", false),
+        ("in_app_browser", false),
+        ("browser_use", false),
+        ("browser_use_full_cdp_access", false),
+        ("browser_use_external", false),
+        ("computer_use", false),
+        ("web_search_request", false),
+    ]
+}
 
 pub(crate) fn features_json(features: &Features) -> Value {
     Value::Object(
@@ -25,25 +45,4 @@ pub(crate) fn isolated_config(features: &Features) -> String {
         config.push_str(&format!("{name} = {enabled}\n"));
     }
     config
-}
-
-/// The canonical RushDino homes a confined worker must never reach.
-pub(crate) fn protected_homes() -> Vec<PathBuf> {
-    let mut protected = Vec::new();
-    for candidate in [
-        init::canonical_home_dir(),
-        std::env::var_os("RUSHDINO_HOME")
-            .map(PathBuf::from)
-            .unwrap_or_default(),
-    ] {
-        if candidate.as_os_str().is_empty() {
-            continue;
-        }
-        if let Ok(path) = candidate.canonicalize() {
-            if !protected.contains(&path) {
-                protected.push(path);
-            }
-        }
-    }
-    protected
 }

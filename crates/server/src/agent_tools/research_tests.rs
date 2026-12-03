@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use rushdino_agent::{tool_registry::Tool, AgentRuntime};
+use rushdino_agent::{background_processes::BackgroundProcesses, tool_registry::Tool, AgentRuntime};
 use rushdino_space::SpaceLedger;
 use serde_json::{json, Value};
 
@@ -21,7 +21,12 @@ async fn research_space_tool_schema_and_roundtrip_work() {
     ledger.install("research").await.unwrap();
 
     let runtime = Arc::new(AgentRuntime::new(pool.clone()));
-    let tool = ResearchSpaceTool::new(pool.clone(), runtime);
+    let bg = BackgroundProcesses::new(dir.path().to_path_buf());
+    let tool = ResearchSpaceTool::new(
+        crate::spaces::research::ResearchStore::new(pool.clone()),
+        runtime,
+        bg,
+    );
     assert_eq!(tool.name(), "research_space");
     let params = tool.parameters();
     let props = params["properties"].as_object().unwrap();
@@ -78,6 +83,21 @@ async fn research_space_tool_schema_and_roundtrip_work() {
         .await
         .unwrap_err();
     assert!(err.to_string().contains("must be a number or null"));
+
+    let run_camel: Value = serde_json::from_str(
+        &tool
+            .execute(json!({
+                "action": "create_run",
+                "experiment_id": "e1",
+                "sessionsDone": 3,
+                "sessionsTotal": 5
+            }))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(run_camel["sessionsDone"], 3);
+    assert_eq!(run_camel["sessionsTotal"], 5);
 
     let paper: Value = serde_json::from_str(
         &tool

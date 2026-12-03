@@ -23,7 +23,162 @@ use crate::{
     },
 };
 
+pub enum AtomicRunAdmission {
+    Accepted(serde_json::Value),
+    Replayed(Option<serde_json::Value>),
+}
+
 impl AgentEngine {
+    /// Atomically checks idempotency/maintenance, writes the completed admission receipt and queued
+    /// run row in one `BEGIN IMMEDIATE` transaction, then enters the conversation lane under lock.
+    pub async fn start_run_with_receipt(
+        self: &Arc<Self>,
+        caller: Option<&Caller>,
+        start: RunStart<'_>,
+        logical_owner: &str,
+        request_id: &str,
+        digest: &str,
+    ) -> Result<AtomicRunAdmission> {
+        let RunStart {
+            session_id,
+            conversation_id,
+            message,
+            mut overrides,
+        } = start;
+        if let Some(caller) = caller {
+            if caller.workspace_fenced {
+                let mission = caller.mission_id.clone().ok_or_else(|| {
+                    AppError::Validation(
+                        "a fenced turn without a mission cannot start another turn".into(),
+                    )
+                })?;
+                overrides.mission_id = Some(mission);
+            }
+        }
+        let conversation = self
+            .conversation
+            .get_owned_conversation(LOCAL_CONVERSATION_OWNER_ID, conversation_id)
+            .await?;
+        caller::may_start_turn(caller)?;
+        let user_input = caller::turn_input(caller, message);
+        if !accepts_new_work(&conversation.source, &conversation.id, session_id, false) {
+            return Err(AppError::Validation(
+                "Historical chats are read-only; send work through Main".into(),
+            ));
+        }
+        self.safety.check_spend_budget().await?;
+
+        let mission_id = overrides.mission_id.clone();
+        let provider = overrides.provider.as_ref().unwrap_or(&self.provider);
+        let provider_name = overrides
+            .provider_name
+            .clone()
+            .unwrap_or_else(|| self.provider_name.clone());
+        let model = overrides
+            .model
+            .clone()
+            .unwrap_or_else(|| provider.model().to_owned());
+        let thinking_level_override = overrides.thinking_level;
+        let source = if overrides.recovery_attempt > 0 {
+            Some("recovery".to_owned())
+        } else {
+            None
+        };
+
+        let origin = if caller.is_none() {
+            AdmissionOrigin::DirectOperator
+        } else {
+            AdmissionOrigin::Untrusted
+        };
+
+        // Lock order invariant: acquire the conversation lane lock BEFORE opening SQLite write tx.
+        let guard = self.runtime.lock_lane_owned(conversation_id).await;
+        let run_id = Uuid::new_v4().to_string();
+        let receipt = serde_json::json!({
+            "run": {
+                "id": run_id,
+                "state": "queued",
+                "outcome": "pending",
+                "error": null
+            }
+        });
+
+        timing::scope(&run_id, "admission", async {
+            let admission = Stage::new("admission", "total");
+            let mut tx = match timing::begin(&self.pool, "admission", true).await {
+                Ok(tx) => tx,
+                Err(error) => {
+                    self.runtime.retire_if_idle_owned(conversation_id, &guard);
+                    drop(guard);
+                    return Err(error.into());
+                }
+            };
+            match crate::runtime::store::RunStore::lookup_run_command_in(
+                &mut tx,
+                logical_owner,
+                request_id,
+                digest,
+            )
+            .await
+            {
+                Ok(Some(prior)) => {
+                    drop(tx);
+                    self.runtime.retire_if_idle_owned(conversation_id, &guard);
+                    drop(guard);
+                    return Ok(AtomicRunAdmission::Replayed(prior.receipt().cloned()));
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    drop(tx);
+                    self.runtime.retire_if_idle_owned(conversation_id, &guard);
+                    drop(guard);
+                    return Err(error);
+                }
+            }
+            let title = title_from(
+                caller::agent_turn(&user_input).map_or(&user_input, |(_, words)| words),
+            );
+            let params = AssistantRunParams {
+                session_id,
+                conversation_id,
+                title,
+                input_text: &user_input,
+                provider: &provider_name,
+                model: &model,
+                fallback_profile_id: overrides.profile_id.as_deref(),
+                origin: RunOriginMetadata { source },
+                parent_session_id: conversation.parent_id.as_deref(),
+                parent_run_id: None,
+                selected_skills: &overrides.selected_skills,
+            };
+            let job = AssistantRunJob {
+                run_id: run_id.clone(),
+                session_id: session_id.to_owned(),
+                conversation_id: conversation_id.to_owned(),
+                user_input: user_input.clone(),
+                origin,
+                provider_override: overrides.provider,
+                provider_name: provider_name.clone(),
+                model: model.clone(),
+                thinking_level_override,
+                mission_id,
+                recovery_attempt: overrides.recovery_attempt,
+                completion_tx: None,
+            };
+            self.commit_and_enqueue_run(
+                tx,
+                guard,
+                params,
+                job,
+                Some((logical_owner, request_id, digest, &receipt)),
+            )
+            .await?;
+            admission.finish();
+            Ok(AtomicRunAdmission::Accepted(receipt))
+        })
+        .await
+    }
+
     /// The harness default provider and model for an unattended run.
     pub async fn background_overrides(&self) -> AssistantRunOverrides {
         let choice = self.background.runtime().await;
@@ -34,10 +189,7 @@ impl AgentEngine {
             profile_id: choice.profile_id,
             thinking_level: None,
             selected_skills: Vec::new(),
-            permission_policy: Default::default(),
-            permission_task: None,
             mission_id: None,
-            oversight: None,
             recovery_attempt: 0,
         }
     }
@@ -67,12 +219,11 @@ impl AgentEngine {
         session_id: &str,
         conversation_id: &str,
         user_input: &str,
-        mut overrides: AssistantRunOverrides,
+        overrides: AssistantRunOverrides,
     ) -> Result<(
         RunSnapshot,
         oneshot::Receiver<std::result::Result<AssistantRunOutput, String>>,
     )> {
-        overrides.permission_task = Some(user_input.to_owned());
         self.submit_http_run_selected(
             session_id,
             conversation_id,
@@ -96,10 +247,8 @@ impl AgentEngine {
             mut overrides,
         } = start;
         if let Some(caller) = caller {
-            overrides.permission_policy = caller.permission_policy;
-            overrides.permission_task = caller.permission_task.clone();
-            // A turn started from a Build project's fenced turn stays on its mission, and so in
-            // its project folder; without the mission it would run unfenced.
+            // A turn started from a Space project's pinned turn stays on its mission, and so in
+            // its project folder.
             if caller.workspace_fenced {
                 let mission = caller.mission_id.clone().ok_or_else(|| {
                     rushdino_common::AppError::Validation(
@@ -108,8 +257,6 @@ impl AgentEngine {
                 })?;
                 overrides.mission_id = Some(mission);
             }
-        } else {
-            overrides.permission_task = Some(message.to_owned());
         }
         self.conversation
             .get_owned_conversation(LOCAL_CONVERSATION_OWNER_ID, conversation_id)
@@ -144,25 +291,11 @@ impl AgentEngine {
             .filter(|id| !id.trim().is_empty())
             .unwrap_or(DESKTOP_CONVERSATION_ID);
         let main_bot = self.agent_manager.get_main();
-        let baseline_oversight = main_bot.oversight;
-        let requested_oversight = message
-            .oversight_override
-            .as_deref()
-            .and_then(crate::agent_manager::OversightLevel::parse);
-        let effective_oversight =
-            crate::agent_manager::OversightLevel::effective(baseline_oversight, requested_oversight);
         let wake_caller = Caller {
             actor: message.from_agent.clone(),
             turn: Turn::Agent,
-            permission_policy: message.permission_policy,
-            permission_task: message
-                .permission_verified
-                .then(|| message.permission_task.clone())
-                .flatten(),
             mission_id: message.mission_id.clone(),
             hop_count: message.hop_count,
-            permission_verified: message.permission_verified,
-            oversight: effective_oversight,
             ..Default::default()
         };
         let mut details = vec![
@@ -196,12 +329,7 @@ impl AgentEngine {
         };
         let input = caller::turn_input(Some(&wake_caller), &body);
         let mut overrides = AssistantRunOverrides {
-            permission_policy: message.permission_policy,
-            permission_task: message
-                .permission_verified
-                .then(|| message.permission_task.clone())
-                .flatten(),
-            oversight: effective_oversight,
+            mission_id: message.mission_id.clone(),
             thinking_level: main_bot.effort,
             ..Default::default()
         };
@@ -257,7 +385,6 @@ impl AgentEngine {
                 &input,
                 AdmissionOrigin::Untrusted,
                 overrides,
-                Some((message.permission_verified, message.mission_id.clone())),
             )
             .await?;
         match rx.await {
@@ -286,7 +413,6 @@ impl AgentEngine {
             user_input,
             origin,
             overrides,
-            None,
         )
         .await
     }
@@ -300,156 +426,176 @@ impl AgentEngine {
         user_input: &str,
         origin: AdmissionOrigin,
         overrides: AssistantRunOverrides,
-        provenance: Option<(bool, Option<String>)>,
     ) -> Result<(
         RunSnapshot,
         oneshot::Receiver<std::result::Result<AssistantRunOutput, String>>,
     )> {
         self.safety.check_spend_budget().await?;
         let (completion_tx, result_rx) = oneshot::channel();
-        let (permission_verified, mission_id) = match provenance {
-            Some((verified, mission)) => (verified, mission),
-            None => (
-                matches!(origin, AdmissionOrigin::DirectOperator),
-                overrides.mission_id.clone(),
-            ),
+        let mission_id = overrides.mission_id.clone();
+        let background = matches!(origin, AdmissionOrigin::Background);
+        let conversation = self
+            .conversation
+            .get_owned_conversation("local", conversation_id)
+            .await?;
+        if !accepts_new_work(
+            &conversation.source,
+            &conversation.id,
+            session_id,
+            background,
+        ) {
+            return Err(rushdino_common::AppError::Validation(
+                "Historical chats are read-only; send work through Main".into(),
+            ));
+        }
+        let provider = overrides.provider.as_ref().unwrap_or(&self.provider);
+        let provider_name = overrides
+            .provider_name
+            .clone()
+            .unwrap_or_else(|| self.provider_name.clone());
+        let model = overrides
+            .model
+            .clone()
+            .unwrap_or_else(|| provider.model().to_owned());
+        let thinking_level_override = overrides.thinking_level;
+        let source: Option<String> = if background {
+            Some("ui_action".into())
+        } else if overrides.recovery_attempt > 0 {
+            Some("recovery".into())
+        } else {
+            None
         };
+
+        // Lock order invariant: acquire the conversation lane lock BEFORE opening SQLite write tx.
+        let guard = self.runtime.lock_lane_owned(conversation_id).await;
         let run_id = Uuid::new_v4().to_string();
         timing::scope(&run_id, "admission", async {
             let admission = Stage::new("admission", "total");
-            let background = matches!(origin, AdmissionOrigin::Background);
-            let conversation = self
-                .conversation
-                .get_owned_conversation("local", conversation_id)
-                .await?;
-            if !accepts_new_work(
-                &conversation.source,
-                &conversation.id,
+            let tx = match timing::begin(&self.pool, "admission", true).await {
+                Ok(tx) => tx,
+                Err(error) => {
+                    self.runtime.retire_if_idle_owned(conversation_id, &guard);
+                    drop(guard);
+                    return Err(error.into());
+                }
+            };
+            let title = if background {
+                conversation.title.as_str()
+            } else {
+                title_from(caller::agent_turn(user_input).map_or(user_input, |(_, words)| words))
+            };
+            let params = AssistantRunParams {
                 session_id,
-                background,
-            ) {
-                return Err(rushdino_common::AppError::Validation(
-                    "Historical chats are read-only; send work through Main".into(),
-                ));
-            }
-            let provider = overrides.provider.as_ref().unwrap_or(&self.provider);
-            let provider_name = overrides
-                .provider_name
-                .clone()
-                .unwrap_or_else(|| self.provider_name.clone());
-            let selected_model = overrides
-                .model
-                .clone()
-                .unwrap_or_else(|| provider.model().to_owned());
-            let model = selected_model;
-            let thinking_level_override = overrides.thinking_level;
-            let source: Option<String> = if background {
-                Some("ui_action".into())
-            } else if overrides.recovery_attempt > 0 {
-                Some("recovery".into())
-            } else {
-                None
+                conversation_id,
+                title,
+                input_text: user_input,
+                provider: &provider_name,
+                model: &model,
+                fallback_profile_id: overrides.profile_id.as_deref(),
+                origin: RunOriginMetadata { source },
+                parent_session_id: conversation.parent_id.as_deref(),
+                parent_run_id: None,
+                selected_skills: &overrides.selected_skills,
             };
-            let mut tx = timing::begin(&self.pool, "admission", true).await?;
-            let body = Stage::new("admission", "body");
-            let reference = if matches!(origin, AdmissionOrigin::DirectOperator)
-                && conversation.kind.as_str() == "user"
-                && (conversation.source == "desktop" || conversation.source == "session")
-                && conversation.parent_id.is_none()
-                && caller::agent_turn(user_input).is_none()
-            {
-                let reference = crate::approval_reference::capture(&mut tx, conversation_id).await?;
-                let unchanged = crate::tracing::redact::json_strings_unchanged(&reference, &|text| {
-                    let (safe, truncated) = self.tracer.redact_with_limit(text, 9000);
-                    !truncated && safe == text
-                });
-                Some(if !unchanged {
-                    serde_json::json!({"status":"unavailable", "reference_only":true, "reason":"redacted_context"})
-                } else {
-                    reference
-                })
-            } else {
-                None
+            let job = AssistantRunJob {
+                run_id: run_id.clone(),
+                session_id: session_id.to_owned(),
+                conversation_id: conversation_id.to_owned(),
+                user_input: user_input.to_owned(),
+                origin,
+                provider_override: overrides.provider,
+                provider_name: provider_name.clone(),
+                model: model.clone(),
+                thinking_level_override,
+                mission_id,
+                recovery_attempt: overrides.recovery_attempt,
+                completion_tx: Some(completion_tx),
             };
-            AgentRuntime::insert_assistant_run_in(
-                &mut tx,
-                &run_id,
-                AssistantRunParams {
-                    session_id,
-                    conversation_id,
-                    title: if background {
-                        &conversation.title
-                    } else {
-                        title_from(
-                            caller::agent_turn(user_input).map_or(user_input, |(_, words)| words),
-                        )
-                    },
-                    input_text: user_input,
-                    provider: &provider_name,
-                    model: &model,
-                    fallback_profile_id: overrides.profile_id.as_deref(),
-                    origin: RunOriginMetadata {
-                        source: source.clone(),
-                    },
-                    parent_session_id: conversation.parent_id.as_deref(),
-                    parent_run_id: None,
-                    selected_skills: &overrides.selected_skills,
-                },
-            )
-            .await?;
-            if let Some(reference) = reference {
-                sqlx::query("UPDATE runtime_runs SET review_reference_json = ? WHERE id = ?")
-                    .bind(reference.to_string())
-                    .bind(&run_id)
-                    .execute(&mut *tx)
-                    .await?;
-            }
-            body.finish();
-            timing::measure("admission", "commit", tx.commit()).await?;
-
-            let (snapshot, _) = self
-                .admit_held_run(AssistantRunJob {
-                    run_id: run_id.clone(),
-                    session_id: session_id.to_owned(),
-                    conversation_id: conversation_id.to_owned(),
-                    user_input: user_input.to_owned(),
-                    provider_override: overrides.provider,
-                    provider_name,
-                    model,
-                    thinking_level_override,
-                    permission_policy: overrides.permission_policy,
-                    permission_task: overrides.permission_task,
-                    permission_verified,
-                    mission_id,
-                    oversight: overrides.oversight,
-                    recovery_attempt: overrides.recovery_attempt,
-                    completion_tx: Some(completion_tx),
-                })
+            let snapshot = self
+                .commit_and_enqueue_run(tx, guard, params, job, None)
                 .await?;
-            if let Some(trace_id) = &snapshot.trace_id {
-                timing::bind_trace(trace_id);
-            }
             admission.finish();
             Ok((snapshot, result_rx))
         })
         .await
     }
 
-    /// Admits `job`'s run (see `PendingAssistantRuns::admit`) and spawns it
-    /// if it starts now.
-    pub(crate) async fn admit_held_run(
+    async fn commit_and_enqueue_run(
         self: &Arc<Self>,
+        mut tx: sqlx::Transaction<'_, sqlx::Sqlite>,
+        mut guard: tokio::sync::OwnedMutexGuard<crate::runtime::service::ConversationLane>,
+        params: AssistantRunParams<'_>,
         job: AssistantRunJob,
-    ) -> Result<(RunSnapshot, bool)> {
+        receipt_record: Option<(&str, &str, &str, &serde_json::Value)>,
+    ) -> Result<RunSnapshot> {
+        let conversation_id = job.conversation_id.clone();
         let run_id = job.run_id.clone();
-        let (snapshot, start_now) = self
-            .pending_assistant_runs
-            .admit(&self.runtime, job)
-            .await?;
+        if self.safety.maintenance.maintenance() {
+            drop(tx);
+            self.runtime.retire_if_idle_owned(&conversation_id, &guard);
+            drop(guard);
+            return Err(AppError::Conflict(
+                "update_maintenance: server is preparing for an update".into(),
+            ));
+        }
+        let body = Stage::new("admission", "body");
+        if let Some((logical_owner, request_id, digest, receipt)) = receipt_record {
+            if let Err(error) = crate::runtime::store::RunStore::insert_completed_run_command_in(
+                &mut tx,
+                logical_owner,
+                request_id,
+                digest,
+                &run_id,
+                receipt,
+            )
+            .await
+            {
+                drop(tx);
+                self.runtime.retire_if_idle_owned(&conversation_id, &guard);
+                drop(guard);
+                return Err(error);
+            }
+        }
+        if let Err(error) = AgentRuntime::insert_assistant_run_in(&mut tx, &run_id, params).await {
+            drop(tx);
+            self.runtime.retire_if_idle_owned(&conversation_id, &guard);
+            drop(guard);
+            if error.to_string().contains("update_maintenance") {
+                return Err(AppError::Conflict(
+                    "update_maintenance: server is preparing for an update".into(),
+                ));
+            }
+            return Err(error);
+        }
+        body.finish();
+        if let Err(error) = timing::measure("admission", "commit", tx.commit()).await {
+            self.runtime.retire_if_idle_owned(&conversation_id, &guard);
+            drop(guard);
+            return Err(error.into());
+        }
+
+        self.pending_assistant_runs.hold(job).await;
+        let (snapshot, start_now) = match self
+            .runtime
+            .enqueue_committed_run_under_guard(&conversation_id, &run_id, &mut guard)
+            .await
+        {
+            Ok(admitted) => admitted,
+            Err(error) => {
+                self.pending_assistant_runs.take(&run_id).await;
+                drop(guard);
+                return Err(error);
+            }
+        };
+        drop(guard);
+        self.runtime.notify_run_snapshot(&snapshot).await;
+        if let Some(trace_id) = &snapshot.trace_id {
+            timing::bind_trace(trace_id);
+        }
         if start_now {
             self.launch_held_run(&run_id).await;
         }
-        Ok((snapshot, start_now))
+        Ok(snapshot)
     }
 
     /// Spawns a held run; a run its lane has already taken is left alone.
@@ -495,19 +641,6 @@ impl AgentEngine {
         caller: Option<&Caller>,
     ) -> Result<RunSnapshot> {
         self.ensure_sees_run(run_id, caller).await?;
-        if !timeout.is_zero()
-            && caller.is_some_and(|caller| {
-                !caller.workspace_only
-                    || caller.workspace.as_ref().is_none_or(|workspace| {
-                        crate::seatbelt::writes_temp(&[std::path::PathBuf::from(workspace)])
-                    })
-            })
-            && !self.runtime.get_run(run_id).await?.state.is_terminal()
-        {
-            return Err(AppError::Validation(
-                "a temp-capable shell cannot block on another run".into(),
-            ));
-        }
         self.runtime
             .wait_for_run(run_id, timeout, require_terminal)
             .await

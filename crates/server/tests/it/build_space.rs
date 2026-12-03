@@ -307,39 +307,6 @@ async fn the_inspector_reads_the_session_branch_changes_from_git() {
             .await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}: {body}");
     }
-
-    // A 1×1 grayscale PNG.
-    let png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\
-        \x08\x00\x00\x00\x00\x3a\x7e\x9b\x55\x00\x00\x00\x0aIDAT\x78\x9c\x63\x60\
-        \x00\x00\x00\x02\x00\x01\x48\xaf\xa4\x71\x00\x00\x00\x00IEND\xae\x42\x60\x82";
-    std::fs::write(repo.join("pixel.PNG"), png).unwrap();
-    let raw = format!("/api/spaces/build/sessions/{id}/raw?path=");
-    let image = api.get_raw(&format!("{raw}pixel.PNG")).await;
-    assert_eq!(image.status(), StatusCode::OK);
-    for (header, value) in [
-        ("content-type", "image/png"),
-        ("x-content-type-options", "nosniff"),
-        ("content-disposition", "inline"),
-        ("content-security-policy", "sandbox"),
-        ("cache-control", "no-store"),
-    ] {
-        assert_eq!(image.headers()[header], value, "{header}");
-    }
-    assert_eq!(image.bytes().await.unwrap().as_ref(), png);
-
-    std::fs::write(repo.join("vector.svg"), "<svg/>").unwrap();
-    std::fs::write(repo.join("fake.png"), "plain text").unwrap();
-    for refused in [
-        "a.txt",
-        "vector.svg",
-        "fake.png",
-        "../escape",
-        ".git/config",
-        "missing.png",
-    ] {
-        let response = api.get_raw(&format!("{raw}{refused}")).await;
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{refused}");
-    }
 }
 
 #[tokio::test]

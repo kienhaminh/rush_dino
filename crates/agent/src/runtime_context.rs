@@ -1,9 +1,10 @@
-use std::{future::Future, path::PathBuf};
+use std::{path::PathBuf, sync::Arc};
 
 use chrono::{Local, SecondsFormat, Utc};
 use chrono_tz::Tz;
-use rushdino_common::models::{Message, Role};
-use rushdino_providers::types::ChatRequest;
+use rushdino_common::models::Role;
+use rushdino_providers::{types::ChatRequest, Provider};
+use sqlx::SqlitePool;
 
 /// The chat of the top-level run a delegated context acts for; its questions are asked there.
 #[derive(Debug, Clone)]
@@ -12,7 +13,7 @@ pub struct RootChat {
     pub conversation_id: String,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct ToolExecutionContext {
     pub actor_id: String,
     pub session_id: Option<String>,
@@ -23,7 +24,7 @@ pub struct ToolExecutionContext {
     /// relative paths against this directory instead of the engine's default.
     pub workspace_override: Option<PathBuf>,
     /// `workspace_override` is a Build project folder the turn's mission is pinned to: shell and
-    /// file tools write only there, temp and package caches, even under Full Access
+    /// file tools write only there, temp and package caches
     /// (`crate::mission_folders`).
     pub workspace_fenced: bool,
     /// The top-level run an actor context acts for; limits on that run apply to its
@@ -36,49 +37,51 @@ pub struct ToolExecutionContext {
     /// The kind of turn, which decides whether actor `main` is Main (ADR 0064); a context built
     /// for another agent from this one never copies it.
     pub turn: crate::caller::Turn,
-    pub permission_policy: crate::caller::PermissionPolicy,
-    pub permission_task: Option<String>,
     /// Linked chain identifier for inter-agent messages started from one turn.
     pub mission_id: Option<String>,
     /// Number of inter-agent message hops taken within the current mission.
     pub hop_count: u8,
-    /// True only when `permission_task` came from an authenticated operator turn
-    /// or was propagated through a verified message chain.
-    pub permission_verified: bool,
-    /// Effective behavioral oversight level for this bot turn (`hand_over`, `review`, `approve`).
-    pub oversight: Option<crate::agent_manager::OversightLevel>,
+    /// Active provider bound to this turn (used by HTML summarization in `web_fetch`).
+    pub turn_provider: Option<Arc<Provider>>,
+    /// Runtime SQLite pool for active-run abort checks & steering injection during the turn.
+    pub run_pool: Option<Arc<SqlitePool>>,
+    /// Event-driven cancellation signal for the active run and its descendants.
+    pub cancellation_token: Option<tokio_util::sync::CancellationToken>,
 }
 
-tokio::task_local! {
-    static TOOL_EXECUTION_CONTEXT: ToolExecutionContext;
+impl std::fmt::Debug for ToolExecutionContext {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ToolExecutionContext")
+            .field("actor_id", &self.actor_id)
+            .field("session_id", &self.session_id)
+            .field("conversation_id", &self.conversation_id)
+            .field("run_id", &self.run_id)
+            .field("delegation_depth", &self.delegation_depth)
+            .field("workspace_override", &self.workspace_override)
+            .field("workspace_fenced", &self.workspace_fenced)
+            .field("root_run_id", &self.root_run_id)
+            .field("root_chat", &self.root_chat)
+            .field("parent_context", &self.parent_context)
+            .field("turn", &self.turn)
+            .field("mission_id", &self.mission_id)
+            .field("hop_count", &self.hop_count)
+            .field("turn_provider", &self.turn_provider.as_ref().map(|p| p.model()))
+            .field("run_pool", &self.run_pool.is_some())
+            .field("cancellation_token", &self.cancellation_token.is_some())
+            .finish()
+    }
 }
 
-pub fn with_tool_execution_context<F, T>(
-    context: ToolExecutionContext,
-    future: F,
-) -> impl Future<Output = T>
-where
-    F: Future<Output = T>,
-{
-    TOOL_EXECUTION_CONTEXT.scope(context, future)
-}
-
-pub fn current_tool_execution_context() -> Option<ToolExecutionContext> {
-    TOOL_EXECUTION_CONTEXT.try_with(Clone::clone).ok()
-}
-
-tokio::task_local! {
-    static WORKSPACE_ONLY: ();
-}
-
-/// Runs `future` with shell writes confined to the workspace.
-pub async fn workspace_only<F: Future>(future: F) -> F::Output {
-    WORKSPACE_ONLY.scope((), future).await
-}
-
-/// Whether the running turn's shell is confined to its workspace (see `workspace_only`).
-pub fn writes_workspace_only() -> bool {
-    WORKSPACE_ONLY.try_with(|()| ()).is_ok()
+impl ToolExecutionContext {
+    /// Returns the non-empty actor id from context, defaulting to `"main"`.
+    pub fn actor_or_main(&self) -> &str {
+        let trimmed = self.actor_id.trim();
+        if trimmed.is_empty() {
+            "main"
+        } else {
+            trimmed
+        }
+    }
 }
 
 /// The machine's IANA time zone: `TZ` when it names one, otherwise the OS setting.
@@ -120,13 +123,4 @@ pub(crate) fn stamp_user_message_times(request: &mut ChatRequest) {
             msg.content = format!("{prefix}{}", msg.content);
         }
     }
-}
-
-pub(crate) fn insert_ephemeral_before_last_user(request: &mut ChatRequest, message: Message) {
-    let index = request
-        .messages
-        .iter()
-        .rposition(|message| message.role == Role::User && message.is_ephemeral != Some(true))
-        .unwrap_or(request.messages.len());
-    request.messages.insert(index, message);
 }

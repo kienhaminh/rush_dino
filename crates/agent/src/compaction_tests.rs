@@ -3,7 +3,9 @@ use rushdino_common::{
     models::{Message, Role, ToolCall},
 };
 
-use super::{compaction_window, format_history_entry, group_indices, needs_compaction, KeepPolicy};
+use super::{
+    compaction_window, format_history_entry, group_indices, needs_compaction_with_tools, KeepPolicy,
+};
 
 fn msg(role: Role, content: &str) -> Message {
     Message::new(uuid::Uuid::new_v4().to_string(), role, content)
@@ -51,7 +53,7 @@ fn needs_compaction_counts_tool_call_arguments_in_token_budget() {
         msg(Role::Tool, "ok"),
     ];
     assert!(
-        needs_compaction(&messages, 1_000, &ratios),
+        needs_compaction_with_tools(&messages, &[], 1_000, &ratios),
         "large tool_calls arguments should count toward the compaction threshold"
     );
 }
@@ -115,4 +117,57 @@ fn format_history_entry_preserves_head_and_tail_and_tool_names() {
     assert!(formatted.contains("HEAD_MARKER"), "{formatted}");
     assert!(formatted.contains("TAIL_MARKER"), "{formatted}");
     assert!(formatted.contains("…(truncated)…"), "{formatted}");
+}
+
+#[test]
+fn needs_compaction_with_tools_counts_tool_schemas_in_budget() {
+    let ratios = CompactionConfig {
+        threshold: 0.75,
+        keep_recent: 0.25,
+    };
+    let messages = vec![msg(Role::System, "sys"), msg(Role::User, "hello")];
+    assert!(!needs_compaction_with_tools(&messages, &[], 1_000, &ratios));
+
+    let large_tool = rushdino_providers::types::ToolDefinition {
+        name: "large_tool".to_owned(),
+        description: "d".repeat(3_600),
+        parameters: serde_json::json!({ "type": "object", "properties": {} }),
+    };
+    assert!(needs_compaction_with_tools(
+        &messages,
+        &[large_tool],
+        1_000,
+        &ratios
+    ));
+}
+
+#[test]
+fn agent_config_context_window_lookup_drives_budget_and_clamps_to_cap() {
+    use rushdino_providers::catalog::{context_budget_with, ContextWindowLookup};
+
+    let cfg = crate::AgentConfig {
+        max_context_tokens: 272_000,
+        context_window_lookup: Some(ContextWindowLookup::new(|id| match id {
+            "openrouter/tiny" => Some(32_000),
+            "openrouter/huge" => Some(2_000_000),
+            _ => None,
+        })),
+        ..Default::default()
+    };
+    assert_eq!(
+        context_budget_with(
+            "openrouter/tiny",
+            cfg.max_context_tokens,
+            cfg.context_window_lookup.as_ref(),
+        ),
+        32_000
+    );
+    assert_eq!(
+        context_budget_with(
+            "openrouter/huge",
+            cfg.max_context_tokens,
+            cfg.context_window_lookup.as_ref(),
+        ),
+        272_000
+    );
 }

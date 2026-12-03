@@ -28,11 +28,10 @@ Partly built: pausing writes when storage runs short is not built.
 - **Short-term and long-term classify access activity only.** Infrequently used Memory moves to long-term and stays searchable; the classification implies no greater authority or importance.
 - **All Memory lives in SQLite.** Derived Memory records, Guidance items, Pinned instructions, bot seat notes and bot task logs are rows, each with its scope, kind, text, evidence and versions. No Memory is kept in files in the runtime home, and no turn reads a Memory file.
 - **Every record has one scope:** General (the whole install), a Build project, or one bot. A turn in a Build session recalls General Memory and its own project's; every other turn recalls only General Memory; a bot's own turns also recall its bot scope. The Dreamer picks the scope from the evidence: a record whose evidence comes only from one project's sessions belongs to that project. Pinned instructions stay General.
-- **A bot's seat notes are bot-scoped records.** They are what the bot should keep in mind for its role, reach only that bot's turns (cut to 4 000 characters), and are written by the operator through `PUT /api/agents/:id/memory` or by the Dreamer. Each save is a new version with a changelog entry (who saved it and when) and an undo: `GET /api/agents/:id/memory` returns the text with its versions, and `POST /api/agents/:id/memory/undo` saves the version before the newest as a new version.
+- **A bot's seat notes are bot-scoped records.** They are what the bot should keep in mind for its role, reach only that bot's turns (cut to 4 000 characters), and are written with versioned changelog entries and undo support in `AgentTaskMemory`.
 - **A turn's project comes from its mission.** When the server pins a Build session's mission to its folder it also records the session's project; a turn on that mission recalls that project's Memory. A mission with no project recalls General Memory only.
 - **A bot's task log is rows too.** Each finished inbox task adds one row (bot, mission, project, task and outcome, each cut to 200 characters); only that bot's turns recall it, newest first, cut to 2 000 characters. It is history, not Memory: the Dreamer reads it as evidence and never edits it.
 - **Older files are imported once.** On the first start that keeps Memory in SQLite, RushDino reads `MEMORY.md`, `memory/**/*.md` (daily notes included), `agents/<id>/MEMORY.md` and `memory/agents/<id>/tasks.md` into rows: the first two as General records with the operator's provenance and the file and line as evidence, the seat notes as bot-scoped records, the task logs as task rows. It then renames each file to `<name>.imported` and reads it never again. The import runs once: once it succeeds, no file is read again, so a file written later under `memory/` or `agents/` never becomes a record. An import that fails leaves every file as it was and retries on the next start; a retry never adds a row twice. The runtime home no longer creates `MEMORY.md` or `memory/daily`, and the soul-memory routes no longer read or write them.
-- **Reading Memory as text is an export.** `GET /api/memory/export?scope=` (`general`, `project:<id>` or `bot:<id>`; General by default) returns the active records of one scope as Markdown, with a bot's seat notes under bot scope, for the operator to read or keep; it is never read back.
 - **Only the Dreamer deletes, and only derived records.** It may delete a derived Memory record, a Guidance item or a Pinned instruction. Observations, their evidence and message history are never deleted, and every deletion keeps the removed text in the changelog.
 - **Messages stay local.** When storage runs short, new writes pause; history is never deleted to make room.
 
@@ -60,7 +59,7 @@ Why: many writers rewriting memory in foreground turns cause drift, duplicate pr
 
 ### Provenance and Pinned instructions
 
-- **A dream reads what is new and picks the turns that carry feedback:** the user correcting, contradicting or restating a request, or giving an instruction; rejected approvals; failed tools.
+- **A dream reads what is new and picks the turns that carry feedback:** the user correcting, contradicting or restating a request, or giving an instruction; failed tools.
 - **Observations are immutable and linked to their evidence.** Learning costs the user nothing beyond the conversation.
 - **Each Observation records its provenance by speaker:** the user, a system signal, agent output, or third-party content. Main's answers inherit the provenance of the sources they cite. In a conversation another bot opened, that bot's messages are agent output, never the user's.
 - **Only user and system provenance may support Guidance,** so instructions injected through tool output, files or other people's messages never become Guidance.
@@ -130,17 +129,16 @@ Why: a bounded review-only pilot tests whether recurring evidence produces usefu
 
 | Path | Holds |
 | --- | --- |
-| `crates/agent/src/memory.rs` | Memory |
+| `crates/agent/src/memory.rs` | Recall query tokenization |
+| `crates/agent/src/jev.rs` | Jev client used by Dreaming, pinning, and tool telemetry |
 | `crates/agent/src/memory_scope.rs` | Which scopes a turn recalls |
 | `crates/agent/src/agent_task_memory.rs` | Bot seat notes and task log rows |
 | `crates/agent/src/memory_import.rs` | One-time import of the old Memory files |
-| `crates/server/src/routes/memory_export.rs` | Memory export as Markdown |
 | `crates/agent/src/recall` | Recall across Memory and history |
 | `crates/agent/src/dreaming` | The Dreamer: gather, consolidate, comprehend, measure |
 | `crates/agent/src/observations.rs` | Observations |
 | `crates/agent/src/pinned_instructions.rs` | Pinned instructions |
 | `crates/server/src/dream_schedule.rs` | When a dream starts |
-| `crates/server/src/routes/dreams.rs` | Dream journal, Brain changelog and undo routes |
-| `crates/server/src/memory_notes_service.rs` | Workspace `MEMORY.md` / daily notes read service and system prompt / tool inspection |
-| `crates/server/src/routes/system_memory.rs` | System memory-notes, prompt, and tool inspection routes |
+| `crates/server/src/routes/dreams.rs` | Dream runs, journal, Brain changelog, undo, and pinned instructions routes |
+| `crates/server/src/routes/system.rs` | System summary, prompt, and tool inspection routes |
 | `crates/desktop/src/views/brain`, `crates/desktop/src/models/brain.rs` | The Brain screen (Memory, Knowledge and Skills) and its rules |

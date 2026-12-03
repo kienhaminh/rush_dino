@@ -12,6 +12,7 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use rushdino_common::Result;
+use rushdino_security::SecretRedactor;
 
 use super::{
     redact::ExcerptRedactor,
@@ -50,12 +51,26 @@ impl TraceStore {
         max_excerpt_bytes: usize,
         capacity: usize,
     ) -> Arc<Self> {
+        Self::with_redactor(
+            pool,
+            Arc::new(SecretRedactor::new(secrets)),
+            max_excerpt_bytes,
+            capacity,
+        )
+    }
+
+    pub fn with_redactor(
+        pool: Arc<SqlitePool>,
+        redactor: Arc<SecretRedactor>,
+        max_excerpt_bytes: usize,
+        capacity: usize,
+    ) -> Arc<Self> {
         let capacity = capacity.max(1);
         let (tx, rx) = mpsc::channel(capacity);
         let store = Arc::new(Self {
             pool,
             tx,
-            redactor: Arc::new(ExcerptRedactor::new(secrets, max_excerpt_bytes)),
+            redactor: Arc::new(ExcerptRedactor::from_shared(redactor, max_excerpt_bytes)),
             last_prefix: Mutex::new(HashMap::new()),
             dropped_excerpts: Arc::new(AtomicU64::new(0)),
             dropped_spans: Arc::new(AtomicU64::new(0)),
@@ -95,6 +110,10 @@ impl TraceStore {
 
     pub fn redact_with_limit(&self, text: &str, max_bytes: usize) -> (String, bool) {
         self.redactor.redact_with_limit(text, max_bytes)
+    }
+
+    pub(crate) fn secret_redactor(&self) -> Arc<SecretRedactor> {
+        self.redactor.secret_redactor()
     }
 
     pub fn record_context(
@@ -172,7 +191,7 @@ impl TraceStore {
             match op {
                 QueuedOp::Insert(span, context) => {
                     let result: Result<()> = async {
-                        let mut tx = self.pool.begin().await?;
+                        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
                         insert_span(&mut *tx, &span).await?;
                         if let Some(context) = context {
                             sqlx::query("INSERT INTO trace_request_contexts (span_id, content_json) VALUES (?, ?)")

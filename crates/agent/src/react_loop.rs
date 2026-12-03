@@ -16,13 +16,14 @@ mod model_turn;
 
 use model_turn::ModelTurns;
 
-pub use crate::tool_dispatch::ToolTimingRecord;
+pub use crate::tool_router::ToolTimingRecord;
 use crate::{
-    compaction::{compact_messages, needs_compaction},
+    compaction::{compact_messages, needs_compaction_with_tools},
     engine::AgentConfig,
     react_loop_guard::TurnGuard,
-    tool_dispatch::{compute_base_taint, dispatch_tool_calls, DispatchContext, DispatchOutcome},
+    runtime_context::ToolExecutionContext,
     tool_registry::{SessionToolContext, ToolRegistry},
+    tool_router::{compute_base_taint, dispatch_tool_calls, DispatchContext, DispatchOutcome},
 };
 
 fn tool_task_index(messages: &[Message]) -> Option<usize> {
@@ -88,6 +89,7 @@ pub async fn run_react_loop(
     provider: Arc<Provider>,
     registry: Arc<ToolRegistry>,
     session_ctx: Arc<SessionToolContext>,
+    exec_ctx: &ToolExecutionContext,
     messages: Vec<Message>,
     config: &AgentConfig,
     event_tx: Option<mpsc::Sender<StreamingEvent>>,
@@ -96,6 +98,7 @@ pub async fn run_react_loop(
 ) -> Result<(ChatResponse, Vec<Message>, Vec<ToolTimingRecord>)> {
     let turns = ModelTurns {
         provider: &provider,
+        exec_ctx,
         trace_id,
         trace,
         total_usage: None,
@@ -105,6 +108,7 @@ pub async fn run_react_loop(
         &provider,
         registry,
         session_ctx,
+        exec_ctx,
         messages,
         config,
         tool_events,
@@ -114,10 +118,12 @@ pub async fn run_react_loop(
     Ok((response, messages, timing))
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn drive(
     provider: &Arc<Provider>,
     registry: Arc<ToolRegistry>,
     session_ctx: Arc<SessionToolContext>,
+    exec_ctx: &ToolExecutionContext,
     mut messages: Vec<Message>,
     config: &AgentConfig,
     tool_events: Option<&mpsc::Sender<StreamingEvent>>,
@@ -127,79 +133,45 @@ async fn drive(
     let (registry, session_ctx) = session_ctx.for_turn(&registry);
     let registry = Arc::new(registry);
     let session_ctx = Arc::new(session_ctx);
-    let mut tool_observer =
-        session_ctx.tool_observer(&tool_assessment_task(&messages), provider, config, trace);
+    let mut tool_observer = session_ctx.tool_observer(
+        &tool_assessment_task(&messages),
+        provider,
+        config,
+        trace,
+        Some(exec_ctx),
+    );
     let mut last_sent_user_content: Option<RichContent> = None;
     let mut all_timing: Vec<ToolTimingRecord> = Vec::new();
     let mut archived = Vec::new();
     let mut guard = TurnGuard::new(config.repeated_tool_calls);
 
-    let context_budget = rushdino_providers::catalog::context_budget(
+    let context_budget = rushdino_providers::catalog::context_budget_with(
         config.model_override.as_deref().unwrap_or(provider.model()),
         config.max_context_tokens,
+        config.context_window_lookup.as_ref(),
     );
 
     // A compaction whose summary call failed is not retried this turn.
     let mut compaction_stuck = false;
-    let mut output_continuations = crate::approval_checkpoint::current()
-        .and_then(|saved| saved.get("output_continuations").cloned())
-        .map(serde_json::from_value::<usize>)
-        .transpose()
-        .map_err(|error| AppError::Agent(format!("invalid output continuation budget: {error}")))?
-        .unwrap_or(0);
-    let mut first_iteration = 0;
-    if let Some(saved) = crate::approval_checkpoint::current().and_then(|s| s.get("react").cloned())
-    {
-        fn restore<T: serde::de::DeserializeOwned>(
-            value: &serde_json::Value,
-            key: &str,
-        ) -> Result<T> {
-            serde_json::from_value(value[key].clone()).map_err(|error| {
-                rushdino_common::AppError::Agent(format!(
-                    "invalid approval continuation {key}: {error}"
-                ))
-            })
-        }
-        messages = restore(&saved, "messages")?;
-        archived = restore(&saved, "archived")?;
-        guard = restore(&saved, "guard")?;
-        all_timing = restore(&saved, "timing")?;
-        last_sent_user_content = restore(&saved, "presented")?;
-        turns.total_usage = restore(&saved, "usage")?;
-        compaction_stuck = restore(&saved, "compaction_stuck")?;
-        first_iteration = restore::<usize>(&saved, "iteration")? + 1;
-        let calls = restore(&saved, "calls")?;
-        let outcome = dispatch(
-            calls,
-            DispatchContext {
-                registry: registry.clone(),
-                base_taint: compute_base_taint(&messages),
-                events: tool_events,
-                guard: &mut guard,
-                trace,
-                observer: tool_observer.as_ref(),
-                provider: Some(provider.clone()),
-            },
-        )
-        .await;
-        messages.extend(outcome.messages);
-        all_timing.extend(outcome.timing);
-        if let Some(rc) = outcome.presented {
-            last_sent_user_content = Some(rc);
-        }
-        if guard.stalled() {
-            first_iteration = config.max_iterations;
-        }
-    }
-    let mut iteration = first_iteration;
+    let mut output_continuations = 0;
+    let mut iteration = 0;
     while iteration <= config.max_iterations && !guard.stalled() {
-        if inject_steering(&mut messages, &archived, false).await? {
+        if inject_steering(exec_ctx, &mut messages, &archived, false).await? {
             last_sent_user_content = None;
         }
         if let Some(observer) = tool_observer.as_mut() {
             observer.task = tool_assessment_task(&messages);
         }
-        if !compaction_stuck && needs_compaction(&messages, context_budget, &config.compaction) {
+        let mut active_tools = session_ctx.active_definitions();
+        active_tools.retain(|def| guard.offers(&def.name));
+        if !compaction_stuck
+            && needs_compaction_with_tools(
+                &messages,
+                &active_tools,
+                context_budget,
+                &config.compaction,
+            )
+        {
             let (compacted, failed) =
                 compaction(trace, provider, messages.clone(), context_budget, config).await;
             compaction_stuck = failed;
@@ -227,13 +199,12 @@ async fn drive(
             );
             messages = compacted;
         }
-        crate::managed_commands::set_iteration(iteration);
         let mut continuation_messages = Vec::new();
         let mut content = String::new();
         let mut thinking: Option<String> = None;
         let response = loop {
             if !continuation_messages.is_empty()
-                && inject_steering(&mut messages, &archived, false).await?
+                && inject_steering(exec_ctx, &mut messages, &archived, false).await?
             {
                 continuation_messages.clear();
                 content.clear();
@@ -245,7 +216,7 @@ async fn drive(
             }
             let prepare = rushdino_common::timing::Stage::new("provider", "prepare");
             let mut request =
-                build_chat_request(messages.clone(), &session_ctx, config, &guard);
+                build_chat_request(messages.clone(), &session_ctx, config, &guard, exec_ctx);
             request.messages.extend(continuation_messages.clone());
             let call = crate::tracing::LlmCall::start(
                 &request,
@@ -254,7 +225,7 @@ async fn drive(
             .with_context(&request, trace);
             prepare.finish();
             let mut response = turns.call(request, &call).await?;
-            crate::runtime::check_active_execution().await?;
+            crate::runtime::check_active_execution(Some(exec_ctx)).await?;
             let limited = matches!(response.finish_reason.as_str(), "length" | "max_tokens");
             if !limited && continuation_messages.is_empty() {
                 break response;
@@ -302,11 +273,6 @@ async fn drive(
                 ));
             }
             output_continuations += 1;
-            if let Some(mut checkpoint) = crate::approval_checkpoint::current() {
-                checkpoint["output_continuations"] = output_continuations.into();
-                crate::approval_checkpoint::update(checkpoint);
-                crate::approval_checkpoint::flush().await?;
-            }
             if let Some(trace) = trace {
                 trace.set_attribute("outputLimitContinuations", output_continuations.into());
             }
@@ -330,10 +296,10 @@ async fn drive(
             instruction.is_ephemeral = Some(true);
             continuation_messages.push(instruction);
         };
-        crate::runtime::check_active_execution().await?;
+        crate::runtime::check_active_execution(Some(exec_ctx)).await?;
 
         if response.tool_calls.is_empty() {
-            if inject_steering(&mut messages, &archived, true).await? {
+            if inject_steering(exec_ctx, &mut messages, &archived, true).await? {
                 last_sent_user_content = None;
                 continue;
             }
@@ -366,16 +332,6 @@ async fn drive(
         if let Some(observer) = tool_observer.as_mut() {
             session_ctx.refresh_tool_observer(observer);
         }
-        if let Some(mut checkpoint) = crate::approval_checkpoint::current() {
-            checkpoint["react"] = serde_json::json!({
-                "messages": messages, "archived": archived, "guard": guard,
-                "timing": all_timing, "presented": last_sent_user_content,
-                "usage": turns.total_usage, "compaction_stuck": compaction_stuck,
-                "iteration": iteration, "calls": response.tool_calls, "completed": {},
-            });
-            crate::approval_checkpoint::update(checkpoint);
-            let _ = crate::approval_checkpoint::flush().await;
-        }
         let outcome = dispatch(
             response.tool_calls,
             DispatchContext {
@@ -386,6 +342,7 @@ async fn drive(
                 trace,
                 observer: tool_observer.as_ref(),
                 provider: Some(provider.clone()),
+                exec_ctx,
             },
         )
         .await;
@@ -417,16 +374,15 @@ async fn drive(
 }
 
 async fn inject_steering(
+    context: &ToolExecutionContext,
     messages: &mut Vec<Message>,
     archived: &[Message],
     close: bool,
 ) -> Result<bool> {
-    let Some(context) = crate::runtime_context::current_tool_execution_context()
-        .filter(|context| context.actor_id == "main" && context.delegation_depth == 0)
-    else {
+    if context.actor_id != "main" || context.delegation_depth != 0 {
         return Ok(false);
-    };
-    let (Some(run), Some(pool)) = (context.run_id, crate::approval_checkpoint::bound_pool()) else {
+    }
+    let (Some(run), Some(pool)) = (context.run_id.as_deref(), context.run_pool.as_ref()) else {
         return Ok(false);
     };
     let seen = messages
@@ -434,7 +390,7 @@ async fn inject_steering(
         .chain(archived)
         .map(|message| message.id.as_str())
         .collect();
-    let pending = crate::steering::boundary(&pool, &run, &seen, close).await?;
+    let pending = crate::steering::boundary(pool, run, &seen, close).await?;
     let changed = !pending.is_empty();
     messages.extend(pending);
     Ok(changed)
@@ -478,6 +434,7 @@ fn build_chat_request(
     session_ctx: &SessionToolContext,
     config: &AgentConfig,
     guard: &TurnGuard,
+    exec_ctx: &ToolExecutionContext,
 ) -> ChatRequest {
     let tools = {
         let mut defs = session_ctx.active_definitions();
@@ -498,22 +455,7 @@ fn build_chat_request(
         prompt_cache_key: None,
         system_layers: None,
     };
-    crate::prompt_cache::prepare_chat_request(&mut req);
-    let pending = match crate::managed_commands::pending_projection() {
-        Ok(pending) if pending.is_empty() => None,
-        Ok(pending) => Some(format!(
-            "Pending managed commands (reuse their request identity to reconcile; do not start duplicates): {}",
-            serde_json::json!(pending)
-        )),
-        Err(_) => Some(
-            "Managed command recovery state is unavailable. Do not repeat managed mutations.".into(),
-        ),
-    };
-    if let Some(pending) = pending {
-        let mut message = Message::new("managed-commands-pending", Role::User, pending);
-        message.is_ephemeral = Some(true);
-        crate::runtime_context::insert_ephemeral_before_last_user(&mut req, message);
-    }
+    crate::prompt_cache::prepare_chat_request(&mut req, Some(exec_ctx));
     req
 }
 

@@ -4,51 +4,21 @@ use axum::{
     extract::{Path, Query, State},
     Json,
 };
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 
-use rushdino_agent::{
-    AgentLoop, AgentLoopStore, AgentMessage, CreateAgentLoopInput, UpdateAgentLoopInput,
-};
+use rushdino_agent::{AgentLoop, AgentMessage, CreateAgentLoopInput, UpdateAgentLoopInput};
 use rushdino_common::Result;
 
-use crate::agent_workspace_service::offline_agent_manager;
-use crate::state::AppState;
+use crate::{
+    agent_workspace_service,
+    routes::common::{DeleteAck, LimitQuery},
+    state::AppState,
+};
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ListAgentLoopsQuery {
     pub agent_id: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CreateAgentLoopRequest {
-    pub agent_id: String,
-    pub name: String,
-    pub prompt: String,
-    pub interval_secs: Option<i64>,
-    pub cron_expr: Option<String>,
-    pub enabled: Option<bool>,
-    pub model_tier: Option<String>,
-    pub timezone: Option<String>,
-    pub quiet_if_empty: Option<bool>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UpdateAgentLoopRequest {
-    pub name: Option<String>,
-    pub prompt: Option<String>,
-    #[serde(default, deserialize_with = "deserialize_double_option")]
-    pub interval_secs: Option<Option<i64>>,
-    #[serde(default, deserialize_with = "deserialize_double_option")]
-    pub cron_expr: Option<Option<String>>,
-    pub enabled: Option<bool>,
-    #[serde(default, deserialize_with = "deserialize_double_option")]
-    pub model_tier: Option<Option<String>>,
-    #[serde(default, deserialize_with = "deserialize_double_option")]
-    pub timezone: Option<Option<String>>,
-    pub quiet_if_empty: Option<bool>,
 }
 
 #[derive(Debug, Serialize)]
@@ -59,93 +29,39 @@ pub struct RunAgentLoopResponse {
     pub message: AgentMessage,
 }
 
-fn deserialize_double_option<'de, T, D>(
-    deserializer: D,
-) -> std::result::Result<Option<Option<T>>, D::Error>
-where
-    T: Deserialize<'de>,
-    D: Deserializer<'de>,
-{
-    Option::<T>::deserialize(deserializer).map(Some)
-}
-
 pub async fn list_loops(
     State(state): State<AppState>,
     Query(query): Query<ListAgentLoopsQuery>,
 ) -> Result<Json<serde_json::Value>> {
-    let items = match state.engine_opt() {
-        Some(engine) => engine.list_agent_loops(query.agent_id.as_deref()).await?,
-        None => {
-            AgentLoopStore::new(state.pool())
-                .list(query.agent_id.as_deref())
-                .await?
-        }
-    };
+    let items = agent_workspace_service::list_loops(&state, query.agent_id.as_deref()).await?;
     Ok(Json(serde_json::json!({ "items": items })))
 }
 
 pub async fn create_loop(
     State(state): State<AppState>,
-    Json(payload): Json<CreateAgentLoopRequest>,
+    Json(input): Json<CreateAgentLoopInput>,
 ) -> Result<Json<AgentLoop>> {
-    let input = CreateAgentLoopInput {
-        agent_id: payload.agent_id,
-        name: payload.name,
-        prompt: payload.prompt,
-        interval_secs: payload.interval_secs,
-        cron_expr: payload.cron_expr,
-        enabled: payload.enabled,
-        model_tier: payload.model_tier,
-        timezone: payload.timezone,
-        quiet_if_empty: payload.quiet_if_empty,
-    };
-    let created = match state.engine_opt() {
-        Some(engine) => engine.create_agent_loop(input).await?,
-        None => {
-            let manager = offline_agent_manager(&state).await?;
-            AgentLoopStore::new(state.pool())
-                .create(&manager, input, chrono::Utc::now())
-                .await?
-        }
-    };
-    Ok(Json(created))
+    Ok(Json(
+        agent_workspace_service::create_loop(&state, input).await?,
+    ))
 }
 
 pub async fn update_loop(
     Path(id): Path<String>,
     State(state): State<AppState>,
-    Json(payload): Json<UpdateAgentLoopRequest>,
+    Json(input): Json<UpdateAgentLoopInput>,
 ) -> Result<Json<AgentLoop>> {
-    let input = UpdateAgentLoopInput {
-        name: payload.name,
-        prompt: payload.prompt,
-        interval_secs: payload.interval_secs,
-        cron_expr: payload.cron_expr,
-        enabled: payload.enabled,
-        model_tier: payload.model_tier,
-        timezone: payload.timezone,
-        quiet_if_empty: payload.quiet_if_empty,
-    };
-    let updated = match state.engine_opt() {
-        Some(engine) => engine.update_agent_loop(&id, input).await?,
-        None => {
-            AgentLoopStore::new(state.pool())
-                .update(&id, input, chrono::Utc::now())
-                .await?
-        }
-    };
-    Ok(Json(updated))
+    Ok(Json(
+        agent_workspace_service::update_loop(&state, &id, input).await?,
+    ))
 }
 
 pub async fn delete_loop(
     Path(id): Path<String>,
     State(state): State<AppState>,
-) -> Result<Json<serde_json::Value>> {
-    match state.engine_opt() {
-        Some(engine) => engine.delete_agent_loop(&id).await?,
-        None => AgentLoopStore::new(state.pool()).delete(&id).await?,
-    }
-    Ok(Json(serde_json::json!({ "deleted": true, "id": id })))
+) -> Result<Json<DeleteAck>> {
+    agent_workspace_service::delete_loop(&state, &id).await?;
+    Ok(Json(DeleteAck::new(id)))
 }
 
 pub async fn run_loop(
@@ -157,20 +73,12 @@ pub async fn run_loop(
     Ok(Json(RunAgentLoopResponse { loop_item, message }))
 }
 
-#[derive(Debug, Deserialize)]
-pub struct ListLoopRunsQuery {
-    pub limit: Option<i64>,
-}
-
 pub async fn list_loop_runs(
     Path(id): Path<String>,
     State(state): State<AppState>,
-    Query(query): Query<ListLoopRunsQuery>,
+    Query(query): Query<LimitQuery>,
 ) -> Result<Json<serde_json::Value>> {
-    let limit = query.limit.unwrap_or(20);
-    let items = match state.engine_opt() {
-        Some(engine) => engine.list_agent_loop_runs(&id, limit).await?,
-        None => AgentLoopStore::new(state.pool()).list_runs(&id, limit).await?,
-    };
+    let items =
+        agent_workspace_service::list_loop_runs(&state, &id, query.limit.unwrap_or(20)).await?;
     Ok(Json(serde_json::json!({ "items": items })))
 }

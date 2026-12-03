@@ -13,18 +13,14 @@ use serde_json::Value;
 async fn claude_oauth_supports_current_models_on_chat_and_streaming() {
     for oauth in [true, false] {
         for streaming in [false, true] {
-            let response = if streaming || oauth {
-                concat!(
-                    "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
-                    "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"hello\"}}\n\n",
-                    "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"read-1\",\"name\":\"Read\"}}\n\n",
-                    "data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"path\\\":\\\"config.json\\\"}\"}}\n\n",
-                    "data: {\"type\":\"content_block_stop\",\"index\":1}\n\n",
-                    "data: {\"type\":\"message_stop\"}\n\n",
-                )
-            } else {
-                r#"{"content":[{"type":"text","text":"hello"}],"stop_reason":"end_turn"}"#
-            };
+            let response = concat!(
+                "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+                "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"hello\"}}\n\n",
+                "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"read-1\",\"name\":\"Read\"}}\n\n",
+                "data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"path\\\":\\\"config.json\\\"}\"}}\n\n",
+                "data: {\"type\":\"content_block_stop\",\"index\":1}\n\n",
+                "data: {\"type\":\"message_stop\"}\n\n",
+            );
             let (base, task, received) =
                 super::openrouter_transport::spawn_sse_server(response).await;
             let auth = if oauth {
@@ -76,11 +72,9 @@ async fn claude_oauth_supports_current_models_on_chat_and_streaming() {
                 text
             } else {
                 let reply = provider.chat(request).await.unwrap();
-                if oauth {
-                    assert_eq!(reply.tool_calls.len(), 1);
-                    assert_eq!(reply.tool_calls[0].name, "read");
-                    assert_eq!(reply.tool_calls[0].id, "read-1");
-                }
+                assert_eq!(reply.tool_calls.len(), 1);
+                assert_eq!(reply.tool_calls[0].name, if oauth { "read" } else { "Read" });
+                assert_eq!(reply.tool_calls[0].id, "read-1");
                 reply.content
             };
             assert_eq!(text, "hello");
@@ -122,7 +116,7 @@ async fn claude_oauth_supports_current_models_on_chat_and_streaming() {
             }
             let body: Value = serde_json::from_str(body).unwrap();
             assert_eq!(body["model"], "claude-fable-5-2");
-            assert_eq!(body["stream"], streaming || oauth);
+            assert_eq!(body["stream"], true);
             assert_eq!(body["thinking"]["type"], "adaptive");
             assert_eq!(body["output_config"]["effort"], "low");
             assert_eq!(

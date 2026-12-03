@@ -68,19 +68,6 @@ pub async fn cli(home: &Path, args: &[&str]) -> Cli {
     cli_env(home, &[], args).await
 }
 
-/// Whether mode bits stop this process from reading a folder; as root they
-/// do not, so checks of an unreadable folder cannot be set up.
-pub fn modes_restrict_reads() -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    let dir = tempfile::tempdir().expect("probe dir");
-    let locked = dir.path().join("locked");
-    std::fs::create_dir(&locked).expect("probe folder");
-    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).expect("chmod");
-    let restricted = std::fs::read_dir(&locked).is_err();
-    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).expect("chmod");
-    restricted
-}
-
 pub fn free_port() -> u16 {
     std::net::TcpListener::bind("127.0.0.1:0")
         .expect("free port")
@@ -203,14 +190,9 @@ async fn build_server(
         inbox_enabled: true,
         claim_tags: None,
         temperament: None,
-        owns: None,
-        anti_jobs: None,
-        oversight: None,
-        proof_requirements: None,
         space_owner: None,
         space_id: None,
         space_lead: false,
-        sandbox_policy: None,
     })
     .await
     .expect("seed agent");

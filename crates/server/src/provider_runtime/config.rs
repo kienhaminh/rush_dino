@@ -1,10 +1,27 @@
-use std::path::Path;
+use std::{path::Path, sync::Arc};
 
 use rushdino_common::{
-    config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
+    config::{ProfileSecrets, Provider, ProviderProfile},
     AppConfig, AppError, CredentialsConfig, Result,
 };
-use rushdino_providers::types::{AnthropicAuth, OpenAIAuth, ProviderConfig};
+use rushdino_providers::types::{AnthropicAuth, OpenAIAuth, ProviderConfig, TokenProvider};
+
+#[derive(Debug)]
+struct ProfileTokenProvider(rushdino_auth::CachedTokenSource);
+
+#[async_trait::async_trait]
+impl TokenProvider for ProfileTokenProvider {
+    async fn valid_token(&self) -> Result<String> {
+        self.0.valid_token().await
+    }
+}
+
+fn token_provider(profile: &ProviderProfile, credentials_path: &Path) -> Arc<dyn TokenProvider> {
+    Arc::new(ProfileTokenProvider(rushdino_auth::CachedTokenSource::new(
+        profile.clone(),
+        credentials_path.to_owned(),
+    )))
+}
 
 pub(crate) async fn provider_config_from_profile(
     config: &AppConfig,
@@ -25,49 +42,29 @@ pub(crate) async fn provider_config_from_profile(
     profile.require_usable()?;
 
     match profile.provider_kind {
-        Provider::OpenRouter => {
-            if profile.auth_method != AuthMethod::ApiKey {
-                return Err(AppError::Validation(
-                    "OpenRouter requires API-key authentication".into(),
-                ));
-            }
-            Ok(ProviderConfig::OpenRouter {
-                api_key: require_api_key(credentials.profiles.get(&profile.id), &profile.id)?,
-                model: model.clone(),
-                base_url: Some(crate::openrouter_catalog::base_url(profile)?),
-            })
-        }
-        Provider::OpenCode => {
-            if profile.auth_method != AuthMethod::ApiKey {
-                return Err(AppError::Validation(
-                    "OpenCode requires API-key authentication".into(),
-                ));
-            }
-            Ok(ProviderConfig::OpenCode {
-                api_key: require_api_key(credentials.profiles.get(&profile.id), &profile.id)?,
-                model: model.clone(),
-                base_url: profile.base_url.clone(),
-                routes: crate::opencode_catalog::cached_routes(&config.data_dir, profile),
-            })
-        }
-        Provider::Vercel => {
-            if profile.auth_method != AuthMethod::ApiKey {
-                return Err(AppError::Validation(
-                    "Vercel AI Gateway requires API-key authentication".into(),
-                ));
-            }
-            Ok(ProviderConfig::Vercel {
-                api_key: require_api_key(credentials.profiles.get(&profile.id), &profile.id)?,
-                model: model.clone(),
-                base_url: Some(crate::vercel_catalog::base_url(profile)?),
-            })
-        }
+        Provider::OpenRouter => Ok(ProviderConfig::OpenRouter {
+            api_key: gateway_api_key(profile, credentials)?,
+            model: model.clone(),
+            base_url: Some(crate::openrouter_catalog::base_url(profile)?),
+        }),
+        Provider::OpenCode => Ok(ProviderConfig::OpenCode {
+            api_key: gateway_api_key(profile, credentials)?,
+            model: model.clone(),
+            base_url: profile.base_url.clone(),
+            routes: crate::opencode_catalog::cached_routes(&config.data_dir, profile),
+        }),
+        Provider::Vercel => Ok(ProviderConfig::Vercel {
+            api_key: gateway_api_key(profile, credentials)?,
+            model: model.clone(),
+            base_url: Some(crate::vercel_catalog::base_url(profile)?),
+        }),
         // `require_usable` has passed, so these are subscription sign-in profiles.
         Provider::OpenAI => {
-            let access_token =
-                rushdino_auth::valid_access_token(profile, credentials, credentials_path).await?;
+            rushdino_auth::valid_access_token(profile, credentials, credentials_path).await?;
             Ok(ProviderConfig::OpenAI {
-                auth: OpenAIAuth::Codex { access_token },
+                auth: OpenAIAuth::CodexProfile {
+                    token_provider: token_provider(profile, credentials_path),
+                },
                 model: model.clone(),
                 // The official endpoint, or a test build's loopback mock.
                 base_url: profile.sign_in_endpoint().map_err(AppError::Provider)?,
@@ -77,14 +74,21 @@ pub(crate) async fn provider_config_from_profile(
             rushdino_auth::valid_access_token(profile, credentials, credentials_path).await?;
             Ok(ProviderConfig::Anthropic {
                 auth: AnthropicAuth::OAuthProfile {
-                    profile: profile.clone(),
-                    credentials_path: credentials_path.to_owned(),
+                    token_provider: token_provider(profile, credentials_path),
                 },
                 model: model.clone(),
                 base_url: profile.sign_in_endpoint().map_err(AppError::Provider)?,
             })
         }
     }
+}
+
+fn gateway_api_key(profile: &ProviderProfile, credentials: &CredentialsConfig) -> Result<String> {
+    crate::provider_profiles::require_gateway_api_key_auth(
+        &profile.provider_kind,
+        &profile.auth_method,
+    )?;
+    require_api_key(credentials.profiles.get(&profile.id), &profile.id)
 }
 
 fn require_api_key(secrets: Option<&ProfileSecrets>, profile_id: &str) -> Result<String> {

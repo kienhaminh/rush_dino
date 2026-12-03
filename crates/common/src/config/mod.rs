@@ -5,7 +5,7 @@ mod lock;
 mod provider;
 mod schema;
 
-pub use credentials::{CredentialsConfig, API_SECRET_ENV};
+pub use credentials::{CredentialsConfig, API_SECRET_ENV, REDACTED_SECRET};
 pub use lock::{lock_config, ConfigLock};
 pub use provider::{
     AuthMethod, NewProfile, ProfileSecrets, Provider, ProviderModelConfig, ProviderProfile,

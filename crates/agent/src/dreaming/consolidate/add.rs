@@ -94,7 +94,7 @@ impl Consolidator<'_> {
         let issue = (kind == "guidance").then(|| issue_of(proposed, &claim));
         if let Some(issue) = &issue {
             self.one_new_per_issue(issue, plan).await?;
-            if let Some(retired) = records::retired_of_issue(self.pool, self.scope, issue).await? {
+            if let Some(retired) = records::retired_of_issue(self.pool, issue).await? {
                 if !self.misread_now(&retired.id).await? {
                     return self.return_retired(retired, issue, ids, plan).await;
                 }
@@ -131,7 +131,6 @@ impl Consolidator<'_> {
         let now = Utc::now().to_rfc3339();
         let record = DerivedRecord {
             id,
-            scope: self.scope.as_str().to_owned(),
             kind,
             subject: claim.subject.trim().to_owned(),
             attribute: claim.attribute.trim().to_owned(),
@@ -304,7 +303,7 @@ impl Consolidator<'_> {
             return refused();
         }
         let carried = records::global_guidance_section(self.pool, "main").await?;
-        for record in records::current(self.pool, self.scope).await? {
+        for record in records::current(self.pool).await? {
             if record.kind != "guidance" || !same(record.issue.as_deref()) {
                 continue;
             }

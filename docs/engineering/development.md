@@ -26,7 +26,6 @@ title: "Development"
 - **Diagnostics**: `python3 scripts/benchmark.py [--compare <prev.json>]` for boot/memory/latency; `RUST_LOG=info,rushdino_latency=debug` for slow turns (`rushdino_latency` in `crates/server`); `python3 -m unittest discover -s scripts/tests`; `RUSHDINO_HOME=<home> scripts/sanity/inspect.sh messages|runs|spans` for read-only DB inspection.
 - **Real-model evals & live checks** (run separately from `cargo test --workspace`; see `crates/server/tests/eval/main.rs` for env options):
   - Main agent: `RUSHDINO_EVAL_HOME=<home> RUSHDINO_EVAL_PROFILE=<profile> cargo test -p rushdino-server --test eval -- --ignored --nocapture`
-  - Reviewer security: `RUSHDINO_EVAL_HOME=<copy> cargo test -p rushdino-server --test eval reviewer_security -- --ignored --nocapture`
   - Live Claude tool replay: `cargo test -p rushdino-server --test it live_claude_subscription_replays_tool_history -- --ignored --nocapture`
 
 ## Test timing

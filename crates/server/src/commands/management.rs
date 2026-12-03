@@ -1,20 +1,21 @@
 //! Product management adapters. The Run owner retains admission and replay.
+use std::sync::Arc;
+
 use async_trait::async_trait;
 use rushdino_common::{
-    commands::{CommandError, CommandRequest, CommandResult, CommandStatus, ErrorCode, Recovery},
+    commands::{CommandError, CommandRequest, ErrorCode},
     error::RefusalKind,
     AppError,
 };
-use serde_json::json;
 
-use super::{CommandHandler, Invocation};
-use crate::run_operations::{self, WaitExecution};
+use super::{registry::CommandOutcome, CommandHandler, Invocation};
+use crate::{operator::OperatorIdentity, run_operations, runtime_state::RuntimeState};
 
 pub(super) struct Command(pub &'static str);
 
 pub(super) struct ManagementRuntime {
-    pub runtime: std::sync::Weak<crate::runtime_state::RuntimeState>,
-    pub operator: std::sync::Weak<crate::operator::OperatorIdentity>,
+    pub runtime: Arc<RuntimeState>,
+    pub operator: Arc<OperatorIdentity>,
 }
 
 #[async_trait]
@@ -22,67 +23,24 @@ impl CommandHandler for Command {
     fn command_id(&self) -> &'static str {
         self.0
     }
+
     fn contract_version(&self) -> u32 {
         1
     }
 
-    async fn invoke(&self, call: &Invocation<'_>, request: &CommandRequest) -> CommandResult {
-        match call
-            .service
-            .invoke_management(call.caller, request, call.wait_execution)
-            .await
-        {
-            Ok(result) if result.error.is_none() => {
-                let mut bounded = super::pipeline::bounded(request, result.data);
-                bounded.status = result.status;
-                bounded.replayed = result.replayed;
-                bounded
-            }
-            Ok(result) => result,
-            Err(error) => failed(request, error),
-        }
-    }
-}
-
-impl super::CommandService {
-    pub(crate) async fn invoke_management(
+    async fn execute(
         &self,
-        principal: &super::Caller,
+        call: &Invocation<'_>,
         request: &CommandRequest,
-        execution: WaitExecution,
-    ) -> Result<CommandResult, CommandError> {
-        let (state, operator) = self
-            .management_runtime
-            .get()
-            .and_then(|management| {
-                Some((
-                    management.runtime.upgrade()?,
-                    management.operator.upgrade()?,
-                ))
-            })
-            .ok_or_else(|| {
-                CommandError::new(
-                    ErrorCode::TransportUnavailable,
-                    "management runtime is unavailable",
-                )
-            })?;
-        let caller = principal.domain_caller();
-        let owner = &operator.principal().id;
-        let identity = caller.map(|caller| {
-            json!({
-                "actor":caller.actor, "turn":caller.turn, "session":caller.session,
-                "run":caller.run, "rootSession":caller.root_session, "rootRun":caller.root_run,
-                "conversation":caller.conversation, "rootConversation":caller.root_conversation,
-            })
-        });
-        let logical_owner =
-            rushdino_common::digest::sha256_hex(json!([owner, identity]).to_string());
+    ) -> Result<CommandOutcome, CommandError> {
+        let management = &call.service.management_runtime;
+        let logical_owner = run_operations::logical_owner(&management.operator.principal().id);
         let operation = match request.command_id.as_str() {
             "run.start" => {
                 run_operations::start(
-                    &state,
+                    &management.runtime,
                     &logical_owner,
-                    caller,
+                    None,
                     &request.request_id,
                     super::parse_arguments(request.arguments.clone())?,
                 )
@@ -90,18 +48,17 @@ impl super::CommandService {
             }
             "run.get" => {
                 run_operations::get(
-                    &state,
-                    caller,
+                    &management.runtime,
+                    None,
                     super::parse_arguments(request.arguments.clone())?,
                 )
                 .await
             }
             "run.wait" => {
                 run_operations::wait(
-                    &state,
-                    caller,
+                    &management.runtime,
+                    None,
                     super::parse_arguments(request.arguments.clone())?,
-                    execution,
                 )
                 .await
             }
@@ -109,37 +66,12 @@ impl super::CommandService {
                 return Err(CommandError::new(
                     ErrorCode::UnknownCommand,
                     "unknown management command",
-                ))
+                ));
             }
         }
         .map_err(domain_error)?;
-        if operation.status == CommandStatus::Unknown {
-            let mut error = CommandError::new(
-                ErrorCode::TransportUnavailable,
-                "outcome unknown; reconcile this request without starting new work",
-            );
-            error.recovery = Recovery::InspectState;
-            error.details =
-                json!({"id":request.arguments.get("id"), "requestId":request.request_id});
-            return Ok(failed(request, error));
-        }
-        let mut result = CommandResult::succeeded(request, json!(operation.data));
-        result.status = operation.status;
-        result.replayed = operation.replayed;
-        Ok(result)
+        Ok(CommandOutcome::OwnerRun(operation))
     }
-}
-
-pub(super) fn failed(request: &CommandRequest, mut error: CommandError) -> CommandResult {
-    if error.code == ErrorCode::TransportUnavailable {
-        error.recovery = Recovery::InspectState;
-    }
-    CommandResult::failed(
-        Some(request.command_id.clone()),
-        Some(request.contract_version),
-        Some(request.request_id.clone()),
-        error,
-    )
 }
 
 pub(super) fn domain_error(error: AppError) -> CommandError {

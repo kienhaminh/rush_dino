@@ -4,8 +4,8 @@ use uuid::Uuid;
 use rushdino_common::Result;
 
 use super::{
-    inbox_queue_key, is_inbox_conversation, origin_of_conversation, policy_key, AgentMessage,
-    AgentMessageState, AgentMessageStore, SendMessageOptions,
+    inbox_queue_key, origin_of_conversation, AgentMessage, AgentMessageState, AgentMessageStore,
+    SendMessageOptions,
 };
 
 impl AgentMessageStore {
@@ -53,76 +53,20 @@ impl AgentMessageStore {
     pub async fn send_structured(&self, opts: SendMessageOptions) -> Result<AgentMessage> {
         let id = Uuid::new_v4().to_string();
         let now = Utc::now().to_rfc3339();
-        let context = crate::runtime_context::current_tool_execution_context();
 
-        let permission_policy = opts.permission_policy.unwrap_or_else(|| {
-            context
-                .as_ref()
-                .map(|ctx| ctx.permission_policy)
-                .unwrap_or_default()
-        });
-        let permission_verified = opts
-            .permission_verified
-            .unwrap_or_else(|| context.as_ref().is_some_and(|ctx| ctx.permission_verified));
-        let permission_task = opts
-            .permission_task
-            .or_else(|| context.as_ref().and_then(|ctx| ctx.permission_task.clone()));
-
-        let root_chat_conversation_id = opts.root_chat_conversation_id.or_else(|| {
-            context.as_ref().and_then(|ctx| {
-                ctx.root_chat
-                    .as_ref()
-                    .map(|root| root.conversation_id.clone())
-                    .or_else(|| {
-                        ctx.conversation_id
-                            .as_deref()
-                            .filter(|conv| !is_inbox_conversation(conv))
-                            .map(str::to_owned)
-                    })
-                    .or_else(|| {
-                        origin_of_conversation(ctx.conversation_id.as_deref()).map(str::to_owned)
-                    })
-            })
-        });
-        let root_run_id = opts.root_run_id.or_else(|| {
-            context
-                .as_ref()
-                .and_then(|ctx| ctx.root_run_id.clone().or_else(|| ctx.run_id.clone()))
-        });
-        let mission_id = opts.mission_id.or_else(|| {
-            context
-                .as_ref()
-                .and_then(|ctx| ctx.mission_id.clone().or_else(|| ctx.run_id.clone()))
-        });
-        let hop_count = opts.hop_count.unwrap_or_else(|| {
-            context
-                .as_ref()
-                .map(|ctx| {
-                    if ctx
-                        .conversation_id
-                        .as_deref()
-                        .is_some_and(is_inbox_conversation)
-                    {
-                        ctx.hop_count.saturating_add(1)
-                    } else {
-                        ctx.hop_count
-                    }
-                })
-                .unwrap_or(0)
-        });
+        let root_chat_conversation_id = opts.root_chat_conversation_id;
+        let root_run_id = opts.root_run_id;
+        let mission_id = opts.mission_id;
+        let hop_count = opts.hop_count.unwrap_or(0);
 
         let queue_key = if opts.to == "main" {
             "main".to_owned()
         } else {
             inbox_queue_key(
                 &opts.to,
-                root_chat_conversation_id.as_deref().or_else(|| {
-                    origin_of_conversation(
-                        context
-                            .as_ref()
-                            .and_then(|ctx| ctx.conversation_id.as_deref()),
-                    )
-                }),
+                root_chat_conversation_id
+                    .as_deref()
+                    .or_else(|| origin_of_conversation(opts.source_conversation_id.as_deref())),
             )
         };
 
@@ -149,11 +93,11 @@ impl AgentMessageStore {
         sqlx::query(
             "INSERT INTO agent_messages \
              (id, from_agent, to_agent, content, read, created_at, state, reply_to_message_id, \
-              failure_reason, queue_key, permission_policy, permission_task, assignment_tier, \
+              failure_reason, queue_key, assignment_tier, \
               assignment_profile_id, assignment_model, mission_id, root_chat_conversation_id, \
-              root_run_id, loop_id, kind, expected_proof, boundaries, oversight_override, artifact_refs_json, \
-              hop_count, permission_verified, channel_card) \
-             VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6, ?7, NULL, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)",
+              root_run_id, loop_id, kind, expected_proof, boundaries, artifact_refs_json, \
+              hop_count, channel_card) \
+             VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6, ?7, NULL, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)",
         )
         .bind(&id)
         .bind(&opts.from)
@@ -163,8 +107,6 @@ impl AgentMessageStore {
         .bind(opts.state.as_str())
         .bind(&opts.reply_to_message_id)
         .bind(&queue_key)
-        .bind(policy_key(permission_policy))
-        .bind(&permission_task)
         .bind(&assignment_tier)
         .bind(&assignment_profile_id)
         .bind(&assignment_model)
@@ -175,10 +117,8 @@ impl AgentMessageStore {
         .bind(&kind)
         .bind(&opts.expected_proof)
         .bind(&opts.boundaries)
-        .bind(&opts.oversight_override)
         .bind(&artifact_refs_json)
         .bind(i64::from(hop_count))
-        .bind(i64::from(permission_verified))
         .bind(&opts.channel_card)
         .execute(self.pool.as_ref())
         .await?;
@@ -207,17 +147,9 @@ impl AgentMessageStore {
             kind,
             expected_proof: opts.expected_proof,
             boundaries: opts.boundaries,
-            oversight_override: opts.oversight_override,
             artifact_refs: opts.artifact_refs,
             hop_count,
             channel_card: opts.channel_card,
-            permission_policy,
-            permission_task: if permission_verified {
-                permission_task
-            } else {
-                None
-            },
-            permission_verified,
         })
     }
 }

@@ -11,16 +11,18 @@
 //! short, in which case the next dream proposes it again and skips the edits already pending.
 use std::{collections::HashMap, sync::Arc};
 
-use rushdino_common::{jev::JevClient, AppError, Result};
+use rushdino_common::{AppError, Result};
 use rushdino_providers::Provider;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
 
+use crate::jev::JevClient;
+
 pub(super) use super::checks;
 use super::{
     records::{self, DerivedRecord, DreamChange},
-    runs, Checkpoint, DreamScope,
+    runs, Checkpoint,
 };
 use crate::{observations::{Observation, ObservationStore}, pinned_instructions::PinSnapshot};
 
@@ -51,7 +53,6 @@ pub(crate) struct Consolidator<'a> {
     /// Main's base prompt without guidance/pins, for comprehension tests.
     pub base_prompt: &'a str,
     pub dream_id: &'a str,
-    pub scope: &'a DreamScope,
     pub max_operations: usize,
     /// Tokens the dream may still spend.
     pub token_budget: u64,
@@ -147,9 +148,9 @@ impl Consolidator<'_> {
             if spent >= self.token_budget {
                 return Ok(Consolidated::OverBudget);
             }
-            let mut known = records::current(self.pool, self.scope).await?;
-            let mut pending = records::pending_edits(self.pool, self.scope).await?;
-            pending.extend(records::unfinished_edits(self.pool, self.scope, after).await?);
+            let mut known = records::current(self.pool).await?;
+            let mut pending = records::pending_edits(self.pool).await?;
+            pending.extend(records::unfinished_edits(self.pool, after).await?);
             let (proposal, labels, mut tokens) = self.propose(&batch, &known).await?;
             let mut plan = Plan::default();
             let mut complete = true;
@@ -222,7 +223,7 @@ impl Consolidator<'_> {
     }
 
     pub(super) fn change(&self, operation: &str, status: &str) -> DreamChange {
-        DreamChange::new(self.dream_id, self.scope, operation, status)
+        DreamChange::new(self.dream_id, operation, status)
     }
 
     fn dropped(
@@ -311,7 +312,6 @@ impl Consolidator<'_> {
         if let Some(sequence) = through {
             runs::advance(
                 &mut tx,
-                self.scope,
                 Checkpoint {
                     observation_sequence: sequence,
                     ..Checkpoint::default()

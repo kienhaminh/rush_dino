@@ -14,7 +14,7 @@ async fn global_prompts_receive_only_their_target() {
         "skill:review",
         "user_preferences",
     ] {
-        sqlx::query("INSERT INTO derived_records (id, scope, kind, subject, attribute, claim_scope, polarity, target, text, status, created_at, updated_at) VALUES (?1, 'global', 'guidance', 's', 'a', 'global', 'positive', ?1, ?1, 'active', 'now', 'now')")
+        sqlx::query("INSERT INTO derived_records (id, kind, subject, attribute, claim_scope, polarity, target, text, status, created_at, updated_at) VALUES (?1, 'guidance', 's', 'a', 'global', 'positive', ?1, ?1, 'active', 'now', 'now')")
             .bind(target).execute(&pool).await.unwrap();
     }
     let main = global_guidance_section(&pool, "main").await.unwrap();
@@ -57,7 +57,7 @@ async fn agent_guidance_reaches_only_its_agent() {
         ("writer-retired", "agent:writer", "retired"),
         ("main-guidance", "main", "active"),
     ] {
-        sqlx::query("INSERT INTO derived_records (id, scope, kind, subject, attribute, claim_scope, polarity, target, text, status, created_at, updated_at) VALUES (?1, 'global', 'guidance', 's', 'a', 'global', 'positive', ?2, ?1, ?3, 'now', 'now')")
+        sqlx::query("INSERT INTO derived_records (id, kind, subject, attribute, claim_scope, polarity, target, text, status, created_at, updated_at) VALUES (?1, 'guidance', 's', 'a', 'global', 'positive', ?2, ?1, ?3, 'now', 'now')")
             .bind(id).bind(target).bind(status).execute(pool.as_ref()).await.unwrap();
     }
     let writer = super::agent_guidance_section(pool.as_ref(), "writer", false)
@@ -80,7 +80,7 @@ async fn unsupported_guidance_targets_never_apply_but_can_be_retired() {
     let pool = rushdino_common::db::open_and_migrate(&home.path().join("data.db"))
         .await
         .unwrap();
-    sqlx::query("INSERT INTO dream_runs (id, scope, trigger, status, started_at) VALUES ('dream', 'global', 'manual', 'completed', 'now')").execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO dream_runs (id, trigger, status, started_at) VALUES ('dream', 'manual', 'completed', 'now')").execute(&pool).await.unwrap();
     for (id, target, status) in [
         ("skill", "skill:review", "proposed"),
         ("agent", "agent:writer", "proposed"),
@@ -89,11 +89,11 @@ async fn unsupported_guidance_targets_never_apply_but_can_be_retired() {
         ("preferences", "user_preferences", "proposed"),
         ("old", "skill:review", "active"),
     ] {
-        sqlx::query("INSERT INTO derived_records (id, scope, kind, subject, attribute, claim_scope, polarity, target, text, status, created_at, updated_at) VALUES (?1, 'global', 'guidance', 's', 'a', 'global', 'positive', ?2, 'text', ?3, 'now', 'now')").bind(id).bind(target).bind(status).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO derived_records (id, kind, subject, attribute, claim_scope, polarity, target, text, status, created_at, updated_at) VALUES (?1, 'guidance', 's', 'a', 'global', 'positive', ?2, 'text', ?3, 'now', 'now')").bind(id).bind(target).bind(status).execute(&pool).await.unwrap();
         let operation = if id == "old" { "retire" } else { "add" };
-        sqlx::query("INSERT INTO dream_changes (id, dream_id, scope, operation, record_id, status, created_at) VALUES (?1, 'dream', 'global', ?2, ?1, 'proposed', 'now')").bind(id).bind(operation).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO dream_changes (id, dream_id, operation, record_id, status, created_at) VALUES (?1, 'dream', ?2, ?1, 'proposed', 'now')").bind(id).bind(operation).execute(&pool).await.unwrap();
     }
-    let journal = super::journal(&pool, &super::DreamScope::Global, 100)
+    let journal = super::journal(&pool, 100)
         .await
         .unwrap();
     // A live item on a target that is not delivered says so in the journal.
@@ -120,15 +120,15 @@ async fn a_merge_cannot_combine_different_guidance_targets() {
     let pool = rushdino_common::db::open_and_migrate(&home.path().join("data.db"))
         .await
         .unwrap();
-    sqlx::query("INSERT INTO dream_runs (id, scope, trigger, status, started_at) VALUES ('dream', 'global', 'manual', 'completed', 'now')").execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO dream_runs (id, trigger, status, started_at) VALUES ('dream', 'manual', 'completed', 'now')").execute(&pool).await.unwrap();
     for (id, target, status) in [
         ("output", "main", "proposed"),
         ("first", "main", "active"),
         ("second", "team", "active"),
     ] {
-        sqlx::query("INSERT INTO derived_records (id, scope, kind, subject, attribute, claim_scope, polarity, target, text, status, created_at, updated_at) VALUES (?1, 'global', 'guidance', 's', 'a', 'global', 'positive', ?2, 'text', ?3, 'now', 'now')").bind(id).bind(target).bind(status).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO derived_records (id, kind, subject, attribute, claim_scope, polarity, target, text, status, created_at, updated_at) VALUES (?1, 'guidance', 's', 'a', 'global', 'positive', ?2, 'text', ?3, 'now', 'now')").bind(id).bind(target).bind(status).execute(&pool).await.unwrap();
     }
-    sqlx::query("INSERT INTO dream_changes (id, dream_id, scope, operation, record_id, inputs_json, status, created_at) VALUES ('merge', 'dream', 'global', 'merge', 'output', '[\"first\",\"second\"]', 'proposed', 'now')").execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO dream_changes (id, dream_id, operation, record_id, inputs_json, status, created_at) VALUES ('merge', 'dream', 'merge', 'output', '[\"first\",\"second\"]', 'proposed', 'now')").execute(&pool).await.unwrap();
     let error = apply(&pool, "merge").await.unwrap_err();
     assert!(error.to_string().contains("same target"), "{error}");
     let status: Vec<String> = sqlx::query_scalar(
@@ -167,7 +167,7 @@ async fn with_pin() -> (tempfile::TempDir, sqlx::SqlitePool) {
         .await
         .unwrap();
     for statement in [
-        "INSERT INTO dream_runs (id, scope, trigger, status, started_at) VALUES ('dream', 'global', 'manual', 'completed', 'now')",
+        "INSERT INTO dream_runs (id, trigger, status, started_at) VALUES ('dream', 'manual', 'completed', 'now')",
         "INSERT INTO pinned_instructions (id, text, original_text, attribute, created_at, updated_at) VALUES ('pin', 'reply vietnamese pls', 'reply vietnamese pls', 'response language', 'now', 'v0')",
     ] {
         sqlx::query(statement).execute(&pool).await.unwrap();
@@ -182,7 +182,7 @@ async fn apply_pin_change(pool: &sqlx::SqlitePool, id: &str, operation: &str, te
             .fetch_one(pool)
             .await
             .unwrap();
-    sqlx::query("INSERT INTO dream_changes (id, dream_id, scope, operation, pin_id, inputs_json, text, detail_json, status, created_at) VALUES (?1, 'dream', 'global', ?2, 'pin', '[\"pin\"]', ?3, json_object('pinVersions', json_object('pin', ?4)), 'proposed', 'now')")
+    sqlx::query("INSERT INTO dream_changes (id, dream_id, operation, pin_id, inputs_json, text, detail_json, status, created_at) VALUES (?1, 'dream', ?2, 'pin', '[\"pin\"]', ?3, json_object('pinVersions', json_object('pin', ?4)), 'proposed', 'now')")
         .bind(id).bind(operation).bind(text).bind(version).execute(pool).await.unwrap();
     apply(pool, id).await.unwrap();
 }
@@ -249,11 +249,11 @@ async fn undo_refuses_a_record_that_moved_on_and_a_removal_blocks_its_twin() {
     let pool = rushdino_common::db::open_and_migrate(&home.path().join("data.db"))
         .await
         .unwrap();
-    sqlx::query("INSERT INTO dream_runs (id, scope, trigger, status, started_at) VALUES ('dream', 'global', 'manual', 'completed', 'now')").execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO dream_runs (id, trigger, status, started_at) VALUES ('dream', 'manual', 'completed', 'now')").execute(&pool).await.unwrap();
     for id in ["moved", "kept"] {
-        sqlx::query("INSERT INTO derived_records (id, scope, kind, subject, attribute, claim_scope, polarity, text, status, version, created_at, updated_at) VALUES (?1, 'global', 'memory', 'user', ?1, 'global', 'positive', 'The user has a dog.', 'active', 1, 'now', 'now')")
+        sqlx::query("INSERT INTO derived_records (id, kind, subject, attribute, claim_scope, polarity, text, status, version, created_at, updated_at) VALUES (?1, 'memory', 'user', ?1, 'global', 'positive', 'The user has a dog.', 'active', 1, 'now', 'now')")
             .bind(id).execute(&pool).await.unwrap();
-        sqlx::query("INSERT INTO dream_changes (id, dream_id, scope, operation, record_id, base_version, reason, status, created_at) VALUES (?1, 'dream', 'global', 'retire', ?1, 1, 'gone', 'proposed', 'now')")
+        sqlx::query("INSERT INTO dream_changes (id, dream_id, operation, record_id, base_version, reason, status, created_at) VALUES (?1, 'dream', 'retire', ?1, 1, 'gone', 'proposed', 'now')")
             .bind(id).execute(&pool).await.unwrap();
         apply(&pool, id).await.unwrap();
     }
@@ -263,7 +263,7 @@ async fn undo_refuses_a_record_that_moved_on_and_a_removal_blocks_its_twin() {
         .unwrap();
     let error = super::undo(&pool, "moved", "wrong").await.unwrap_err();
     assert!(error.to_string().contains("changed since"), "{error}");
-    let changelog = super::changelog(&pool, &super::DreamScope::Global, 10)
+    let changelog = super::changelog(&pool, 10)
         .await
         .unwrap();
     let undoable = |id: &str| changelog.iter().find(|c| c.id == id).unwrap().undoable;
@@ -275,9 +275,8 @@ async fn undo_refuses_a_record_that_moved_on_and_a_removal_blocks_its_twin() {
 
     // An undone retire blocks a delete of the same record, and the reverse.
     super::undo(&pool, "kept", "wrong").await.unwrap();
-    let scope = super::DreamScope::Global;
     for operation in ["retire", "delete"] {
-        let blocked = super::turned_down_edit(&pool, &scope, operation, &["kept".to_owned()])
+        let blocked = super::turned_down_edit(&pool, operation, &["kept".to_owned()])
             .await
             .unwrap();
         assert_eq!(
@@ -296,11 +295,11 @@ async fn a_deleted_guidance_item_keeps_its_kind_attribute_and_text_in_the_change
     let pool = rushdino_common::db::open_and_migrate(&home.path().join("data.db"))
         .await
         .unwrap();
-    sqlx::query("INSERT INTO dream_runs (id, scope, trigger, status, started_at) VALUES ('dream', 'global', 'manual', 'completed', 'now')").execute(&pool).await.unwrap();
-    sqlx::query("INSERT INTO derived_records (id, scope, kind, subject, attribute, claim_scope, polarity, target, text, status, version, created_at, updated_at) VALUES ('brief', 'global', 'guidance', 'team', 'reply length', 'global', 'positive', 'main', 'When replying, be brief.', 'active', 1, 'now', 'now')").execute(&pool).await.unwrap();
-    sqlx::query("INSERT INTO dream_changes (id, dream_id, scope, operation, record_id, base_version, reason, status, created_at) VALUES ('delete', 'dream', 'global', 'delete', 'brief', 1, 'withdrawn', 'proposed', 'now')").execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO dream_runs (id, trigger, status, started_at) VALUES ('dream', 'manual', 'completed', 'now')").execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO derived_records (id, kind, subject, attribute, claim_scope, polarity, target, text, status, version, created_at, updated_at) VALUES ('brief', 'guidance', 'team', 'reply length', 'global', 'positive', 'main', 'When replying, be brief.', 'active', 1, 'now', 'now')").execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO dream_changes (id, dream_id, operation, record_id, base_version, reason, status, created_at) VALUES ('delete', 'dream', 'delete', 'brief', 1, 'withdrawn', 'proposed', 'now')").execute(&pool).await.unwrap();
     apply(&pool, "delete").await.unwrap();
-    let changelog = super::changelog(&pool, &super::DreamScope::Global, 10)
+    let changelog = super::changelog(&pool, 10)
         .await
         .unwrap();
     let deleted = changelog
@@ -331,4 +330,32 @@ async fn a_deleted_guidance_item_keeps_its_kind_attribute_and_text_in_the_change
         Some("When replying, be brief."),
         "kept on the change"
     );
+}
+
+#[tokio::test]
+async fn stale_regressions_detects_active_guidance_tested_under_other_model() {
+    let home = tempfile::tempdir().unwrap();
+    let pool = rushdino_common::db::open_and_migrate(&home.path().join("data.db"))
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO dream_runs (id, trigger, status, started_at) VALUES ('dream', 'manual', 'completed', 'now')").execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO derived_records (id, kind, subject, attribute, claim_scope, polarity, target, text, status, version, created_at, updated_at) VALUES ('g1', 'guidance', 'team', 'style', 'global', 'positive', 'main', 'When replying, be brief.', 'active', 1, 'now', 'now')").execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO derived_records (id, kind, subject, attribute, claim_scope, polarity, target, text, status, version, created_at, updated_at) VALUES ('g-retired', 'guidance', 'team', 'old', 'global', 'positive', 'main', 'Old retired rule.', 'retired', 1, 'now', 'now')").execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO dream_changes (id, dream_id, operation, record_id, status, created_at) VALUES ('c1', 'dream', 'add', 'g1', 'applied', 'now')").execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO dream_changes (id, dream_id, operation, record_id, status, created_at) VALUES ('c2', 'dream', 'add', 'g-retired', 'applied', 'now')").execute(&pool).await.unwrap();
+
+    // No cases yet -> not stale.
+    assert!(!super::stale_regressions(&pool, "model-new").await.unwrap());
+
+    // Retired item with old model case -> ignored.
+    sqlx::query("INSERT INTO dream_regression_cases (id, record_id, change_id, episode, applies, model, passed, created_at) VALUES ('rc-ret', 'g-retired', 'c2', 'ep', 1, 'model-old', 1, '2026-01-01T00:00:00Z')").execute(&pool).await.unwrap();
+    assert!(!super::stale_regressions(&pool, "model-new").await.unwrap());
+
+    // Active item tested under old model -> stale.
+    sqlx::query("INSERT INTO dream_regression_cases (id, record_id, change_id, episode, applies, model, passed, created_at) VALUES ('rc1', 'g1', 'c1', 'ep1', 1, 'model-old', 1, '2026-01-01T00:00:00Z')").execute(&pool).await.unwrap();
+    assert!(super::stale_regressions(&pool, "model-new").await.unwrap());
+
+    // Newer case under current model supersedes older case -> no longer stale.
+    sqlx::query("INSERT INTO dream_regression_cases (id, record_id, change_id, episode, applies, model, passed, created_at) VALUES ('rc2', 'g1', 'c1', 'ep2', 1, 'model-new', 1, '2026-01-02T00:00:00Z')").execute(&pool).await.unwrap();
+    assert!(!super::stale_regressions(&pool, "model-new").await.unwrap());
 }

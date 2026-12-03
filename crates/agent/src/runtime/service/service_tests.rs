@@ -545,3 +545,131 @@ async fn owner_context_execution_excludes_idle_maintenance_without_blocking_othe
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn retire_if_idle_owned_does_not_leak_lane_on_owned_guard() {
+    let runtime = AgentRuntime::in_memory().await.0;
+    let guard = runtime.lock_lane_owned("owned-conv").await;
+    assert_eq!(runtime.lane_snapshot().len(), 1);
+    runtime.retire_if_idle_owned("owned-conv", &guard);
+    drop(guard);
+    assert!(
+        runtime.lane_snapshot().is_empty(),
+        "retire_if_idle_owned leaked lane when holding OwnedMutexGuard"
+    );
+}
+
+#[tokio::test]
+async fn abort_run_sees_queued_to_running_promotion_under_lane_lock() {
+    let runtime = std::sync::Arc::new(AgentRuntime::in_memory().await.0);
+    let (first, _) = runtime
+        .submit_assistant_run("s1", "conv-toctou", "First", "one", "openai", "gpt-5")
+        .await
+        .unwrap();
+    let (second, _) = runtime
+        .submit_assistant_run("s1", "conv-toctou", "Second", "two", "openai", "gpt-5")
+        .await
+        .unwrap();
+    assert_eq!(second.state, RunState::Queued);
+
+    runtime.mark_completed(&first.id, "done").await.unwrap();
+    let promoted = runtime.finish_assistant_run(&first.id).await.unwrap();
+    assert_eq!(promoted.as_deref(), Some(second.id.as_str()));
+
+    let outcome = runtime.abort_run(&second.id).await.unwrap();
+    assert!(!outcome.removed_from_queue);
+    assert!(outcome.snapshot.abort_requested);
+    assert_eq!(outcome.snapshot.state, RunState::Running);
+}
+
+#[tokio::test]
+async fn check_active_execution_allows_completed_parent_and_stops_aborted_parent() {
+    let (runtime, pool) = AgentRuntime::in_memory().await;
+    let (parent, _) = runtime
+        .submit_assistant_run("s1", "desktop", "Parent", "hi", "openai", "gpt-5")
+        .await
+        .unwrap();
+    runtime.mark_completed(&parent.id, "delegated").await.unwrap();
+
+    let child_id = uuid::Uuid::new_v4().to_string();
+    runtime
+        .insert_assistant_run(
+            &child_id,
+            AssistantRunParams {
+                session_id: "inbox-scout@desktop",
+                conversation_id: "inbox-scout@desktop",
+                title: "child",
+                input_text: "work",
+                provider: "openai",
+                model: "gpt-5",
+                fallback_profile_id: None,
+                origin: RunOriginMetadata::default(),
+                parent_session_id: Some("desktop"),
+                parent_run_id: Some(&parent.id),
+                selected_skills: &[],
+            },
+        )
+        .await
+        .unwrap();
+    runtime.mark_running(&child_id, "running").await.unwrap();
+
+    let token = runtime.cancellation_token(&child_id).await;
+    let ctx = crate::runtime_context::ToolExecutionContext {
+        actor_id: "scout".to_owned(),
+        run_id: Some(child_id.clone()),
+        run_pool: Some(pool.clone()),
+        cancellation_token: Some(token.clone()),
+        ..Default::default()
+    };
+    crate::runtime::check_active_execution(Some(&ctx))
+        .await
+        .expect("completed parent must not cancel async teammate run");
+    assert!(!token.is_cancelled());
+
+    let (active_parent, _) = runtime
+        .submit_assistant_run("s2", "desktop2", "ActiveParent", "hi", "openai", "gpt-5")
+        .await
+        .unwrap();
+    let child2_id = uuid::Uuid::new_v4().to_string();
+    runtime
+        .insert_assistant_run(
+            &child2_id,
+            AssistantRunParams {
+                session_id: "inbox-scout@desktop2",
+                conversation_id: "inbox-scout@desktop2",
+                title: "child2",
+                input_text: "work",
+                provider: "openai",
+                model: "gpt-5",
+                fallback_profile_id: None,
+                origin: RunOriginMetadata::default(),
+                parent_session_id: Some("desktop2"),
+                parent_run_id: Some(&active_parent.id),
+                selected_skills: &[],
+            },
+        )
+        .await
+        .unwrap();
+    runtime.mark_running(&child2_id, "running").await.unwrap();
+
+    let token2 = runtime.cancellation_token(&child2_id).await;
+    let ctx2 = crate::runtime_context::ToolExecutionContext {
+        actor_id: "scout".to_owned(),
+        run_id: Some(child2_id.clone()),
+        run_pool: Some(pool),
+        cancellation_token: Some(token2.clone()),
+        ..Default::default()
+    };
+    let waited = tokio::spawn(async move {
+        crate::runtime::interrupt_on_abort(Some(&ctx2), std::future::pending::<Result<()>>())
+            .await
+    });
+    tokio::task::yield_now().await;
+    runtime.abort_run(&active_parent.id).await.unwrap();
+    let res = tokio::time::timeout(Duration::from_millis(500), waited)
+        .await
+        .expect("event-driven cancellation must wake immediately without polling")
+        .unwrap();
+    assert!(res.is_err());
+    assert!(token2.is_cancelled());
+}

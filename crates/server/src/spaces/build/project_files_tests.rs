@@ -36,74 +36,6 @@ fn text_binary_and_cut_files_are_told_apart() {
 }
 
 #[tokio::test]
-async fn images_require_the_named_signature_and_fit_within_ten_mib() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
-    for (name, signature, mime) in [
-        ("a.PnG", b"\x89PNG\r\n\x1a\n".as_slice(), "image/png"),
-        ("a.jpg", b"\xff\xd8\xff", "image/jpeg"),
-        ("a.jpeg", b"\xff\xd8\xff", "image/jpeg"),
-        ("a.gif", b"GIF87a", "image/gif"),
-        ("a.gif", b"GIF89a", "image/gif"),
-        ("a.webp", b"RIFF1234WEBP", "image/webp"),
-        ("a.avif", b"1234ftypavif", "image/avif"),
-        ("a.avif", b"1234ftypavis", "image/avif"),
-        ("a.bmp", b"BM", "image/bmp"),
-        ("a.ico", b"\0\0\x01\0", "image/x-icon"),
-    ] {
-        let path = root.join(name);
-        std::fs::write(&path, signature).unwrap();
-        let image = read_image(root, name).await.unwrap();
-        assert_eq!(image.content_type, mime, "{name}");
-        assert_eq!(image.bytes, signature);
-        std::fs::write(&path, &signature[..signature.len() - 1]).unwrap();
-        assert!(
-            matches!(read_image(root, name).await, Err(AppError::Validation(_))),
-            "{name}"
-        );
-    }
-    let path = root.join("large.bmp");
-    std::fs::write(&path, b"BM").unwrap();
-    let file = std::fs::OpenOptions::new().write(true).open(path).unwrap();
-    let limit = 10 * 1024 * 1024;
-    file.set_len(limit).unwrap();
-    assert_eq!(
-        read_image(root, "large.bmp").await.unwrap().bytes.len() as u64,
-        limit
-    );
-    file.set_len(limit + 1).unwrap();
-    assert!(
-        matches!(read_image(root, "large.bmp").await, Err(AppError::Validation(message)) if message.contains("10 MiB"))
-    );
-}
-
-#[tokio::test]
-async fn missing_images_and_links_to_external_images_are_refused() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
-    assert!(matches!(
-        read_image(root, "missing.png").await,
-        Err(AppError::Validation(_))
-    ));
-    #[cfg(unix)]
-    {
-        let outside = tempfile::tempdir().unwrap();
-        let image = outside.path().join("private.bmp");
-        std::fs::write(&image, b"BM").unwrap();
-        std::os::unix::fs::symlink(&image, root.join("symlink.bmp")).unwrap();
-        assert!(matches!(
-            read_image(root, "symlink.bmp").await,
-            Err(AppError::Validation(_))
-        ));
-        std::fs::hard_link(&image, root.join("hardlink.bmp")).unwrap();
-        assert!(matches!(
-            read_image(root, "hardlink.bmp").await,
-            Err(AppError::Validation(_))
-        ));
-    }
-}
-
-#[tokio::test]
 async fn files_are_read_only_inside_the_project() {
     let outside_dir = tempfile::tempdir().unwrap();
     std::fs::write(outside_dir.path().join("secret"), "key").unwrap();
@@ -159,9 +91,9 @@ async fn files_are_read_only_inside_the_project() {
         // The check made after opening goes by the open file's own path.
         let canonical = root.canonicalize().unwrap();
         let inside = std::fs::File::open(root.join("src/a.rs")).unwrap();
-        assert!(opened_inside(&inside, &canonical));
+        assert!(crate::spaces::opened_inside(&inside, &canonical, true));
         let away = std::fs::File::open(outside_dir.path().join("secret")).unwrap();
-        assert!(!opened_inside(&away, &canonical));
+        assert!(!crate::spaces::opened_inside(&away, &canonical, true));
     }
 
     // Not a git repository: the walk skips `.git` and does not follow symlinked folders.

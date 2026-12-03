@@ -215,7 +215,6 @@ async fn openrouter_oauth_exchange_persists_key_and_returns_only_profile_identit
         .state
         .pending_openrouter_oauth
         .get(session_id)
-        .await
         .is_some());
     let before = AppConfig::load_from_path(&home.path().join("config.toml")).unwrap();
     assert!(
@@ -243,7 +242,6 @@ async fn openrouter_oauth_exchange_persists_key_and_returns_only_profile_identit
         .state
         .pending_openrouter_oauth
         .get(session_id)
-        .await
         .is_none());
 
     {
@@ -380,14 +378,12 @@ async fn openrouter_oauth_rejects_invalid_callback_state_expired_session_and_can
         .state
         .pending_openrouter_oauth
         .get(expired_id)
-        .await
         .unwrap();
     pending.created_at = Instant::now() - Duration::from_secs(301);
     world
         .state
         .pending_openrouter_oauth
-        .insert(expired_id.to_owned(), pending)
-        .await;
+        .insert(expired_id.to_owned(), pending);
     let (status, _) = post(
         &client,
         &world.base_url,
@@ -396,49 +392,6 @@ async fn openrouter_oauth_rejects_invalid_callback_state_expired_session_and_can
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-
-    let (status, started) = start(&client, &world, &callback_url, "cancel-state").await;
-    assert_eq!(status, StatusCode::OK);
-    let cancel_id = started["session_id"].as_str().unwrap();
-    let (status, openai) = post(
-        &client,
-        &world.base_url,
-        "/api/providers/openai-oauth/connect-oauth/start",
-        json!({}),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{openai}");
-    let openai_session_id = openai["session_id"].as_str().unwrap();
-    let (status, cancelled) = post(
-        &client,
-        &world.base_url,
-        "/api/providers/openrouter/connect/cancel",
-        json!({ "session_id": cancel_id }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(cancelled, json!({ "status": "cancelled" }));
-    assert!(world
-        .state
-        .pending_openrouter_oauth
-        .get(cancel_id)
-        .await
-        .is_none());
-    assert!(world
-        .state
-        .pending_oauth
-        .get(openai_session_id)
-        .await
-        .is_some());
-    let (status, cancelled_again) = post(
-        &client,
-        &world.base_url,
-        "/api/providers/openrouter/connect/cancel",
-        json!({ "session_id": cancel_id }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(cancelled_again, json!({ "status": "cancelled" }));
     assert!(world.exchange.requests.lock().unwrap().is_empty());
 }
 
@@ -590,32 +543,18 @@ async fn openrouter_oauth_cancel_or_expiry_during_exchange_prevents_local_persis
             .unwrap_or_else(|_| panic!("{case}: exchange should reach the mock"));
 
         if case == "cancel" {
-            let (status, cancelled) = tokio::time::timeout(
-                Duration::from_secs(5),
-                post(
-                    &client,
-                    &world.base_url,
-                    "/api/providers/openrouter/connect/cancel",
-                    json!({ "session_id": session_id }),
-                ),
-            )
-            .await
-            .unwrap_or_else(|_| panic!("{case}: cancel should return while exchange is waiting"));
-            assert_eq!(status, StatusCode::OK, "{case}");
-            assert_eq!(cancelled, json!({ "status": "cancelled" }), "{case}");
+            world.state.pending_openrouter_oauth.cancel(&session_id);
         } else {
             let mut pending = world
                 .state
                 .pending_openrouter_oauth
                 .get(&session_id)
-                .await
                 .unwrap();
             pending.created_at = Instant::now() - Duration::from_secs(301);
             world
                 .state
                 .pending_openrouter_oauth
-                .insert(session_id, pending)
-                .await;
+                .insert(session_id, pending);
         }
         gate.release.notify_one();
         let (status, body) = tokio::time::timeout(Duration::from_secs(5), completion)

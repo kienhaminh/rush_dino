@@ -3,23 +3,19 @@ use std::{path::PathBuf, sync::Arc};
 use async_trait::async_trait;
 use rushdino_common::Result;
 use rushdino_security::guardrail::types::SourceTag;
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShellExecRequest {
     pub command: String,
-    /// The directory the command may write in, and where it starts when `host_cwd` is unset.
+    /// The workspace directory, and where the command starts when `host_cwd` is unset.
     pub workspace: PathBuf,
-    /// The runtime home, whose credentials and database the command cannot touch.
+    /// The runtime home, passed for workspace resolution.
     pub runtime_home: PathBuf,
-    /// Confine writes strictly to the assigned workspace, regardless of permission policy.
-    pub workspace_only: bool,
-    /// The workspace is a Build project folder: the fence (workspace, temp, package caches)
-    /// applies regardless of permission policy (`crate::mission_folders`).
+    /// The workspace is a Space project folder pinned to the mission (`crate::mission_folders`).
     pub workspace_fenced: bool,
-    /// Operator policy captured once for this launch, independent of the caller token.
-    pub permission_policy: crate::caller::PermissionPolicy,
     pub host_cwd: Option<PathBuf>,
     pub timeout_secs: u64,
     pub session_id: Option<String>,
@@ -29,14 +25,11 @@ pub struct ShellExecRequest {
     pub caller: Option<crate::caller::Caller>,
 }
 
-/// How a shell command of a `ShellExecRequest` starts: its resolved directory, the fence it runs
-/// in (none where the fence is unavailable) and the environment it adds.
+/// Resolved working directory for a `ShellExecRequest`.
 #[derive(Debug)]
 pub struct ShellLaunch {
     pub workspace: PathBuf,
     pub cwd: PathBuf,
-    pub fence: Option<crate::seatbelt::Fence>,
-    pub env: Vec<(String, String)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,14 +43,14 @@ pub struct ShellExecResult {
     pub source_tag: SourceTag,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum InputRequestKind {
     Question,
     Form,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum InputFieldType {
     Text,
@@ -78,14 +71,14 @@ pub struct InputFieldOption {
     pub value: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct InputFieldCondition {
     pub field: String,
     pub equals: Value,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct InputFormSection {
     pub id: String,
@@ -157,17 +150,6 @@ fn default_input_columns() -> u8 {
 #[serde(rename_all = "camelCase")]
 pub struct InputRequestPayload {
     pub spec: InputRequestSpec,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub approval: Option<ShellApprovalDetails>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct ShellApprovalDetails {
-    pub command: String,
-    pub cwd: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub summary: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -195,9 +177,6 @@ pub struct InputRequestResult {
     pub status: InputRequestStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub values: Option<Value>,
-    /// Server-owned receipt for the displayed shell action on durable recovery.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub approval_view_receipt: Option<String>,
 }
 
 impl InputRequestResult {
@@ -205,7 +184,6 @@ impl InputRequestResult {
         Self {
             status: InputRequestStatus::Submitted,
             values: Some(values),
-            approval_view_receipt: None,
         }
     }
 
@@ -213,7 +191,6 @@ impl InputRequestResult {
         Self {
             status: InputRequestStatus::Cancelled,
             values: None,
-            approval_view_receipt: None,
         }
     }
 }
@@ -227,7 +204,7 @@ pub struct ImageGenerationRequest {
 }
 
 #[async_trait]
-pub trait SystemBroker: Send + Sync {
+pub trait ShellExecutor: Send + Sync {
     async fn execute_shell(&self, request: ShellExecRequest) -> Result<ShellExecResult>;
 
     /// Resolves where and how `request`'s command would start, with the same refusals, directory
@@ -237,16 +214,7 @@ pub trait SystemBroker: Send + Sync {
             "background processes are unavailable through this broker".to_owned(),
         ))
     }
-    /// Issues execution credentials after the launch has been authorized.
-    async fn activate_shell(
-        &self,
-        _request: &ShellExecRequest,
-        _launch: ShellLaunch,
-    ) -> Result<ShellLaunch> {
-        Err(rushdino_common::AppError::Agent(
-            "shell activation is unavailable through this broker".into(),
-        ))
-    }
+
     /// Executes the exact launch prepared and authorized by the caller.
     async fn execute_prepared_shell(
         &self,
@@ -257,27 +225,29 @@ pub trait SystemBroker: Send + Sync {
             "prepared shell execution is unavailable through this broker".into(),
         ))
     }
+}
+
+#[async_trait]
+pub trait UserInputBroker: Send + Sync {
     async fn request_user_input(&self, request: InputRequest) -> Result<InputRequestResult>;
-    async fn resume_shell(&self, _id: &str) -> Result<ShellExecResult> {
-        Err(rushdino_common::AppError::Agent(
-            "durable shell execution is unavailable".into(),
-        ))
-    }
-    /// Waits for a shell approval; implementations may retain it longer than ordinary questions.
-    async fn request_shell_approval(&self, request: InputRequest) -> Result<InputRequestResult> {
-        self.request_user_input(request).await
-    }
+
     async fn discard_run_decisions(&self, _run_id: &str) -> Result<()> {
         Ok(())
     }
+
     /// Withdraws input request `request_id` whose asker stopped waiting; nothing when it is no
     /// longer pending.
     async fn withdraw_user_input(&self, _request_id: &str) -> Result<()> {
         Ok(())
     }
+}
+
+#[async_trait]
+pub trait ImageGenerator: Send + Sync {
     async fn codex_image_available(&self) -> Result<bool> {
         Ok(false)
     }
+
     async fn generate_codex_image(&self, _request: ImageGenerationRequest) -> Result<Vec<u8>> {
         Err(rushdino_common::AppError::ProviderFailed(
             rushdino_common::provider_failure::ProviderFailure {
@@ -287,6 +257,7 @@ pub trait SystemBroker: Send + Sync {
             },
         ))
     }
+
     async fn generate_antigravity_image(
         &self,
         _request: ImageGenerationRequest,
@@ -302,4 +273,11 @@ pub trait SystemBroker: Send + Sync {
     }
 }
 
+pub trait SystemBroker: ShellExecutor + UserInputBroker + ImageGenerator {}
+
+impl<T: ShellExecutor + UserInputBroker + ImageGenerator> SystemBroker for T {}
+
+pub type SharedShellExecutor = Arc<dyn ShellExecutor>;
+pub type SharedUserInputBroker = Arc<dyn UserInputBroker>;
+pub type SharedImageGenerator = Arc<dyn ImageGenerator>;
 pub type SharedSystemBroker = Arc<dyn SystemBroker>;

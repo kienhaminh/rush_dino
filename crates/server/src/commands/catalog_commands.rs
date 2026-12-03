@@ -1,9 +1,14 @@
 use async_trait::async_trait;
-use rushdino_common::commands::{canonical_json, CommandContract, CommandError, ErrorCode};
+use rushdino_common::commands::{
+    canonical_json, CommandContract, CommandError, CommandRequest, ErrorCode,
+};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::{parse_arguments, unsupported_version, Availability, CommandHandler, Invocation};
+use super::{
+    parse_arguments, registry::CommandOutcome, unsupported_version, Availability, CommandHandler,
+    Invocation,
+};
 
 const DEFAULT_LIMIT: i64 = 20;
 const MAX_LIMIT: i64 = 50;
@@ -54,8 +59,12 @@ impl CommandHandler for List {
         1
     }
 
-    async fn run(&self, call: &Invocation<'_>, arguments: Value) -> Result<Value, CommandError> {
-        let arguments: ListArguments = parse_arguments(arguments)?;
+    async fn execute(
+        &self,
+        call: &Invocation<'_>,
+        request: &CommandRequest,
+    ) -> Result<CommandOutcome, CommandError> {
+        let arguments: ListArguments = parse_arguments(request.arguments.clone())?;
         let limit = arguments.limit.unwrap_or(DEFAULT_LIMIT);
         if !(1..=MAX_LIMIT).contains(&limit) {
             return Err(CommandError::invalid(format!(
@@ -64,15 +73,17 @@ impl CommandHandler for List {
         }
         let available_only = arguments.available_only.unwrap_or(true);
         let catalog = call.registry.catalog();
-        let visible: Vec<&CommandContract> = call.registry.visible(call).collect();
         let (kind, mut items) = match &arguments.scope {
             None => {
                 let items = catalog
                     .scopes
                     .iter()
                     .map(|scope| {
-                        let commands: Vec<&&CommandContract> =
-                            visible.iter().filter(|c| c.scope == scope.id).collect();
+                        let commands: Vec<&CommandContract> = catalog
+                            .commands
+                            .iter()
+                            .filter(|c| c.scope == scope.id)
+                            .collect();
                         let available = commands
                             .iter()
                             .any(|c| call.registry.availability(c) == Availability::Available);
@@ -90,7 +101,8 @@ impl CommandHandler for List {
             }
             Some(scope) => {
                 catalog.scope(scope).ok_or_else(|| unknown_scope(scope))?;
-                let items = visible
+                let items = catalog
+                    .commands
                     .iter()
                     .filter(|contract| &contract.scope == scope)
                     .map(|contract| summary(call, contract))
@@ -131,14 +143,14 @@ impl CommandHandler for List {
         };
         let end = (offset + limit as usize).min(items.len());
         let next_cursor = (end < items.len()).then(|| format!("{end}.{tag}"));
-        Ok(json!({
+        Ok(CommandOutcome::Inline(json!({
             "catalogVersion": catalog.catalog_version,
             "catalogHash": catalog.hash(),
             "viewHash": view_hash,
             "kind": kind,
             "items": &items[offset..end],
             "nextCursor": next_cursor,
-        }))
+        })))
     }
 }
 
@@ -152,14 +164,18 @@ impl CommandHandler for Describe {
         1
     }
 
-    async fn run(&self, call: &Invocation<'_>, arguments: Value) -> Result<Value, CommandError> {
-        let arguments: DescribeArguments = parse_arguments(arguments)?;
+    async fn execute(
+        &self,
+        call: &Invocation<'_>,
+        request: &CommandRequest,
+    ) -> Result<CommandOutcome, CommandError> {
+        let arguments: DescribeArguments = parse_arguments(request.arguments.clone())?;
         let catalog = call.registry.catalog();
         match (arguments.command_id, arguments.scope) {
             (Some(id), None) => {
-                let contract = call
-                    .registry
-                    .visible(call)
+                let contract = catalog
+                    .commands
+                    .iter()
                     .find(|contract| contract.id == id)
                     .ok_or_else(|| {
                         CommandError::new(
@@ -180,7 +196,7 @@ impl CommandHandler for Describe {
                         "description": contract.candidate_description(),
                     })
                 });
-                Ok(json!({
+                Ok(CommandOutcome::Inline(json!({
                     "catalogVersion": catalog.catalog_version,
                     "catalogHash": catalog.hash(),
                     "availability": availability.label(),
@@ -188,7 +204,7 @@ impl CommandHandler for Describe {
                     "contract": contract,
                     "help": contract.help(),
                     "candidate": candidate,
-                }))
+                })))
             }
             (None, Some(scope_id)) => {
                 if arguments.contract_version.is_some() {
@@ -199,18 +215,18 @@ impl CommandHandler for Describe {
                 let scope = catalog
                     .scope(&scope_id)
                     .ok_or_else(|| unknown_scope(&scope_id))?;
-                let commands: Vec<&CommandContract> = call
-                    .registry
-                    .visible(call)
+                let commands: Vec<&CommandContract> = catalog
+                    .commands
+                    .iter()
                     .filter(|contract| contract.scope == scope_id)
                     .collect();
-                Ok(json!({
+                Ok(CommandOutcome::Inline(json!({
                     "catalogVersion": catalog.catalog_version,
                     "catalogHash": catalog.hash(),
                     "scope": scope,
                     "commands": commands.iter().map(|c| summary(call, c)).collect::<Vec<_>>(),
                     "help": scope.help(&commands),
-                }))
+                })))
             }
             _ => Err(CommandError::invalid(
                 "give exactly one of commandId or scope",

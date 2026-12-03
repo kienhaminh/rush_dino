@@ -129,3 +129,67 @@ fn a_file_with_old_openai_and_anthropic_keys_still_loads_and_saves() {
         Some("b")
     );
 }
+
+#[test]
+fn secret_values_and_masked_json_cover_every_secret_and_keep_expiry() {
+    let mut creds = CredentialsConfig {
+        brave_api_key: Some("  brave-key  ".into()),
+        typesafe_api_key: Some("ts-key".into()),
+        gemini_api_key: Some("gem-key".into()),
+        api_secret: Some("hex-secret".into()),
+        ..Default::default()
+    };
+    creds.telegram_bot_tokens.insert("main".into(), "bot-tok-1".into());
+    creds.telegram_bot_tokens.insert("blank".into(), "   ".into());
+    creds.profiles.insert(
+        "p1".into(),
+        ProfileSecrets {
+            api_key: Some("p-api".into()),
+            access_token: Some("p-acc".into()),
+            refresh_token: Some("p-ref".into()),
+            token_expires_at: Some(1_700_000_000),
+        },
+    );
+
+    let secrets = creds.secret_values();
+    for expected in [
+        "brave-key",
+        "ts-key",
+        "gem-key",
+        "hex-secret",
+        "bot-tok-1",
+        "p-api",
+        "p-acc",
+        "p-ref",
+    ] {
+        assert!(secrets.contains(&expected.to_owned()), "missing {expected}");
+    }
+    assert_eq!(secrets.len(), 8);
+
+    let masked = creds.masked_json();
+    assert_eq!(masked["brave_api_key"], REDACTED_SECRET);
+    assert_eq!(masked["typesafe_api_key"], REDACTED_SECRET);
+    assert_eq!(masked["gemini_api_key"], REDACTED_SECRET);
+    assert_eq!(masked["api_secret"], REDACTED_SECRET);
+    assert_eq!(masked["telegram_bot_tokens"]["main"], REDACTED_SECRET);
+    assert_eq!(masked["profiles"]["p1"]["api_key"], REDACTED_SECRET);
+    assert_eq!(masked["profiles"]["p1"]["access_token"], REDACTED_SECRET);
+    assert_eq!(masked["profiles"]["p1"]["refresh_token"], REDACTED_SECRET);
+    assert_eq!(masked["profiles"]["p1"]["token_expires_at"], 1_700_000_000);
+}
+
+#[test]
+fn save_to_path_uses_unique_temp_files_without_leaving_fixed_credentials_tmp() {
+    let home = tempfile::tempdir().expect("home");
+    let path = home.path().join("credentials.toml");
+    let creds = CredentialsConfig {
+        api_secret: Some("secret-1".into()),
+        ..Default::default()
+    };
+    creds.save_to_path(&path).unwrap();
+    assert!(!home.path().join("credentials.tmp").exists());
+    assert_eq!(
+        CredentialsConfig::load_from_path(&path).unwrap().api_secret(),
+        Some("secret-1")
+    );
+}

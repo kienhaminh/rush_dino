@@ -57,3 +57,65 @@ fn tier_catalog_is_only_used_for_official_endpoints() {
         assert_eq!(custom.cap_tier(ModelTier::Deep, balanced), ModelTier::Deep);
     }
 }
+
+#[test]
+fn has_custom_endpoint_detects_non_default_openrouter_vercel_and_opencode_urls() {
+    let official_openrouter = ProviderService::from_config(&ProviderConfig::OpenRouter {
+        model: "m".into(),
+        api_key: "k".into(),
+        base_url: None,
+    })
+    .unwrap();
+    assert!(!official_openrouter.has_custom_endpoint());
+
+    let custom_openrouter = ProviderService::from_config(&ProviderConfig::OpenRouter {
+        model: "m".into(),
+        api_key: "k".into(),
+        base_url: Some("https://proxy.example.com/v1/".into()),
+    })
+    .unwrap();
+    assert!(custom_openrouter.has_custom_endpoint());
+
+    let official_vercel = ProviderService::from_config(&ProviderConfig::Vercel {
+        model: "m".into(),
+        api_key: "k".into(),
+        base_url: Some("https://ai-gateway.vercel.sh/v1/".into()),
+    })
+    .unwrap();
+    assert!(!official_vercel.has_custom_endpoint());
+
+    let custom_vercel = ProviderService::from_config(&ProviderConfig::Vercel {
+        model: "m".into(),
+        api_key: "k".into(),
+        base_url: Some("https://custom.vercel.example/v1".into()),
+    })
+    .unwrap();
+    assert!(custom_vercel.has_custom_endpoint());
+
+    let official_opencode_zen = ProviderService::from_config(&ProviderConfig::OpenCode {
+        model: "glm-5.3".into(),
+        api_key: "k".into(),
+        base_url: None,
+        routes: Default::default(),
+    })
+    .unwrap();
+    assert!(!official_opencode_zen.has_custom_endpoint());
+
+    let official_opencode_go = ProviderService::from_config(&ProviderConfig::OpenCode {
+        model: "glm-5.3".into(),
+        api_key: "k".into(),
+        base_url: Some("https://opencode.ai/inference/go/".into()),
+        routes: Default::default(),
+    })
+    .unwrap();
+    assert!(!official_opencode_go.has_custom_endpoint());
+
+    let custom_opencode = ProviderService::from_config(&ProviderConfig::OpenCode {
+        model: "glm-5.3".into(),
+        api_key: "k".into(),
+        base_url: Some("https://custom.opencode.example/inference".into()),
+        routes: Default::default(),
+    })
+    .unwrap();
+    assert!(custom_opencode.has_custom_endpoint());
+}

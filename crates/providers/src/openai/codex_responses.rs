@@ -8,11 +8,11 @@ use tokio::sync::mpsc;
 
 use rushdino_common::{AppError, Result};
 
-use crate::types::{ChatChunk, ChatRequest, ChatResponse};
+use crate::types::{ChatChunk, ChatRequest, ChatResponse, OpenAIAuth};
 
 use super::responses_shared::{
-    convert_responses_messages, convert_responses_tools, process_responses_stream,
-    ConvertResponsesMessagesOptions,
+    convert_responses_messages, convert_responses_tools, extract_system_prompt,
+    process_responses_stream, ConvertResponsesMessagesOptions,
 };
 
 const CODEX_URL: &str = "https://chatgpt.com/backend-api/codex/responses";
@@ -53,16 +53,32 @@ pub struct CodexResponsesProvider {
     client: Client,
     url: String,
     pub model: String,
-    pub access_token: String,
+    auth: OpenAIAuth,
 }
 
 impl CodexResponsesProvider {
+    #[cfg(test)]
     pub fn new(model: String, access_token: String) -> Self {
+        Self::with_auth(
+            model,
+            OpenAIAuth::Codex {
+                access_token: access_token.trim().to_owned(),
+            },
+        )
+    }
+
+    pub fn with_auth(model: String, auth: OpenAIAuth) -> Self {
+        let auth = match auth {
+            OpenAIAuth::Codex { access_token } => OpenAIAuth::Codex {
+                access_token: access_token.trim().to_owned(),
+            },
+            profile @ OpenAIAuth::CodexProfile { .. } => profile,
+        };
         Self {
             client: crate::http::client(),
             url: CODEX_URL.to_owned(),
             model: model.trim().to_owned(),
-            access_token: access_token.trim().to_owned(),
+            auth,
         }
     }
 
@@ -78,11 +94,7 @@ impl CodexResponsesProvider {
         let allowed_providers = codex_tool_call_providers();
         let model_id = request.model.clone().unwrap_or_else(|| self.model.clone());
 
-        let system_prompt: Option<String> = request
-            .messages
-            .iter()
-            .find(|m| m.role == rushdino_common::models::Role::System)
-            .map(|m| m.content.clone());
+        let system_prompt = extract_system_prompt(&request);
 
         let conversation: Vec<rushdino_common::models::Message> = request
             .messages
@@ -153,14 +165,14 @@ impl CodexResponsesProvider {
     }
 
     pub async fn stream_chat(&self, request: ChatRequest) -> Result<mpsc::Receiver<ChatChunk>> {
-        let account_id = extract_account_id(&self.access_token)?;
+        let access_token = self.auth.oauth_token().await?;
+        let account_id = extract_account_id(&access_token)?;
         let (tx, rx) = mpsc::channel(128);
 
         let cache_key = request.prompt_cache_key.clone();
         let body = self.request_body(request);
         let client = self.client.clone();
         let url = self.url.clone();
-        let access_token = self.access_token.clone();
 
         let call_start = tokio::time::Instant::now();
         crate::spawn_stream(tx.clone(), async move {

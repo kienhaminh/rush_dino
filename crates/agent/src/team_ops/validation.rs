@@ -1,6 +1,6 @@
 use rushdino_common::{AppError, Result};
 
-use crate::agent_manager::{AgentTemplate, OversightLevel};
+use crate::agent_manager::AgentTemplate;
 
 /// Temperaments handed out when nobody chose one. The `avatar` skill defines what each looks like.
 pub const DEFAULT_TEMPERAMENTS: [&str; 10] = [
@@ -93,16 +93,6 @@ pub fn validate_effort(value: &str) -> Result<rushdino_providers::types::Thinkin
     })
 }
 
-/// An oversight level is `hand_over`, `review`, or `approve`.
-pub fn validate_oversight(value: &str) -> Result<OversightLevel> {
-    OversightLevel::parse(value).ok_or_else(|| {
-        AppError::Validation(
-            "oversight must be hand_over (runs alone), review (drafts/checks first) or approve (stops before external/mutating actions)"
-                .to_owned(),
-        )
-    })
-}
-
 /// The one rule for changing a personality: an agent is given one once and keeps it. Asking again
 /// for the same value is harmless; asking for another is refused. A different personality means
 /// removing the agent and creating a new one.
@@ -129,12 +119,28 @@ pub fn normalize_agent_name(raw: &str) -> String {
         .join("-")
 }
 
+/// Resolves a bot's optional `tools` allowlist: non-empty input sets it, an empty/whitespace
+/// string clears any prior restriction back to `None` (full tools), and `None` keeps `existing`.
+pub fn resolve_configured_tools(requested: Option<&str>, existing: Option<&str>) -> Option<String> {
+    match requested {
+        Some(raw) => {
+            let trimmed = raw.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_owned())
+        }
+        None => existing
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned),
+    }
+}
+
 /// True when this teammate can work local files or structured data.
 pub fn teammate_is_data_capable(template: &AgentTemplate) -> bool {
-    template
-        .tools
-        .as_deref()
-        .unwrap_or("")
+    let trimmed = template.tools.as_deref().map(str::trim).unwrap_or("");
+    if trimmed.is_empty() {
+        return true;
+    }
+    trimmed
         .split(',')
         .map(str::trim)
         .any(|tool| matches!(tool, "read" | "write" | "edit" | "bash" | "glob" | "grep"))

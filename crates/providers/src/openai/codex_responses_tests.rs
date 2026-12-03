@@ -72,3 +72,68 @@ async fn a_conversation_keeps_its_calls_on_one_prompt_cache() {
     assert!(!unkeyed.contains("session_id:"), "{unkeyed}");
     assert!(!unkeyed.contains("prompt_cache_key"), "{unkeyed}");
 }
+
+#[test]
+fn request_body_prefers_system_layers_over_system_message() {
+    let provider = CodexResponsesProvider::new("gpt-6-luna".into(), token());
+    let body = provider.request_body(ChatRequest {
+        messages: vec![
+            Message::new("s", Role::System, "fallback system"),
+            Message::new("u", Role::User, "hi"),
+        ],
+        tools: None,
+        temperature: None,
+        max_tokens: None,
+        model: None,
+        thinking_level: None,
+        prompt_cache_key: None,
+        system_layers: Some(vec!["layer one".into(), "layer two".into()]),
+    });
+    assert_eq!(body["instructions"], "layer one\n\nlayer two");
+}
+
+#[tokio::test]
+async fn codex_profile_resolves_token_from_token_provider() {
+    #[derive(Debug)]
+    struct StaticProvider(String);
+
+    #[async_trait::async_trait]
+    impl crate::types::TokenProvider for StaticProvider {
+        async fn valid_token(&self) -> Result<String> {
+            Ok(self.0.clone())
+        }
+    }
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut provider = CodexResponsesProvider::with_auth(
+        "gpt-6-luna".into(),
+        OpenAIAuth::CodexProfile {
+            token_provider: std::sync::Arc::new(StaticProvider(token())),
+        },
+    );
+    provider.url = format!("http://{}/responses", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut buf = [0u8; 4096];
+        let n = socket.read(&mut buf).await.unwrap();
+        socket
+            .write_all(b"HTTP/1.1 500 Internal Server Error\r\ncontent-length: 0\r\n\r\n")
+            .await
+            .unwrap();
+        String::from_utf8_lossy(&buf[..n]).to_string()
+    });
+    let _ = provider
+        .chat(ChatRequest {
+            messages: vec![Message::new("u", Role::User, "hi")],
+            tools: None,
+            temperature: None,
+            max_tokens: None,
+            model: None,
+            thinking_level: None,
+            prompt_cache_key: None,
+            system_layers: None,
+        })
+        .await;
+    let raw = server.await.unwrap();
+    assert!(raw.to_ascii_lowercase().contains("authorization: bearer "));
+}

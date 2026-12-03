@@ -2,14 +2,13 @@ use std::sync::{Arc, RwLock};
 
 use tokio::sync::oneshot;
 
-use rushdino_common::{config::AuthMethod, jev::JevClient, models::Message, models::Role, Result};
+use rushdino_common::{config::AuthMethod, Result};
 use rushdino_providers::{types::ChatResponse, types::ThinkingLevel, Provider};
-use uuid::Uuid;
 
 use crate::{
     agent_manager::AgentManager,
     conversation::ConversationManager,
-    memory::MemoryManager,
+    jev::JevClient,
     runtime::AgentRuntime,
     tool_registry::{SessionToolContext, ToolRegistry},
     usage_metrics_store::UsageMetricsStore,
@@ -25,7 +24,10 @@ pub mod background_processes;
 pub mod bootstrap;
 mod conversations;
 pub mod deps;
+pub(crate) mod present_message;
 mod skills;
+pub(crate) mod turn_pipeline;
+pub(crate) mod turn_runner;
 
 use deps::build_engine_deps;
 
@@ -52,6 +54,8 @@ pub struct AgentConfig {
     /// Server-owned recovery: wake Main in one bounded recovery turn when a run hits a
     /// recoverable failure, and escalate teammate failures to Main.
     pub auto_recovery: bool,
+    /// Optional live catalog resolver for gateway model context windows.
+    pub context_window_lookup: Option<rushdino_providers::catalog::ContextWindowLookup>,
 }
 
 impl Default for AgentConfig {
@@ -70,6 +74,7 @@ impl Default for AgentConfig {
             pinned_instructions_max_chars: crate::pinned_instructions::DEFAULT_BUDGET_CHARS,
             acknowledge_tool_work: true,
             auto_recovery: true,
+            context_window_lookup: None,
         }
     }
 }
@@ -84,7 +89,7 @@ pub struct AgentEngine {
     pub(crate) pool: Arc<sqlx::SqlitePool>,
     pub(crate) conversation: Arc<ConversationManager>,
     pub tool_registry: Arc<ToolRegistry>,
-    pub(crate) memory: Arc<MemoryManager>,
+    pub(crate) home_dir: std::path::PathBuf,
     pub(crate) skill_manager: Arc<crate::skill_manager::SkillManager>,
     pub(crate) agent_manager: Arc<AgentManager>,
     pub(crate) usage_metrics: Arc<UsageMetricsStore>,
@@ -111,15 +116,12 @@ pub(crate) struct AssistantRunJob {
     pub(crate) session_id: String,
     pub(crate) conversation_id: String,
     pub(crate) user_input: String,
+    pub(crate) origin: assistant_runs::AdmissionOrigin,
     pub(crate) provider_override: Option<Arc<Provider>>,
     pub(crate) provider_name: String,
     pub(crate) model: String,
     pub(crate) thinking_level_override: Option<ThinkingLevel>,
-    pub(crate) permission_policy: crate::caller::PermissionPolicy,
-    pub(crate) permission_task: Option<String>,
-    pub(crate) permission_verified: bool,
     pub(crate) mission_id: Option<String>,
-    pub(crate) oversight: Option<crate::agent_manager::OversightLevel>,
     pub(crate) recovery_attempt: u8,
     pub(crate) completion_tx:
         Option<oneshot::Sender<std::result::Result<AssistantRunOutput, String>>>,
@@ -127,10 +129,7 @@ pub(crate) struct AssistantRunJob {
 
 #[derive(Default)]
 pub struct AssistantRunOverrides {
-    pub permission_policy: crate::caller::PermissionPolicy,
-    pub permission_task: Option<String>,
     pub mission_id: Option<String>,
-    pub oversight: Option<crate::agent_manager::OversightLevel>,
     pub provider: Option<Arc<Provider>>,
     pub provider_name: Option<String>,
     pub model: Option<String>,
@@ -203,6 +202,10 @@ impl AgentEngine {
         let provider = input.provider.clone();
         let jev = input.jev.clone();
         let config = input.config.clone();
+        let thinking_level_override = input
+            .thinking_level_override
+            .clone()
+            .unwrap_or_else(|| Arc::new(RwLock::new(None)));
         let runtime = input.runtime.clone();
         let safety = input.safety.clone();
         let background = crate::background_model::BackgroundModels::new(
@@ -235,7 +238,8 @@ impl AgentEngine {
                 safety.clone(),
             )
             .with_background(background.clone())
-            .with_runtime(runtime.clone()),
+            .with_runtime(runtime.clone())
+            .with_processes(deps.process_launcher.processes.clone()),
         );
 
         Ok(Self {
@@ -245,7 +249,7 @@ impl AgentEngine {
             pool: deps.pool.clone(),
             conversation: deps.conversation,
             tool_registry: deps.tool_registry,
-            memory: deps.memory,
+            home_dir: deps.home_dir,
             skill_manager: deps.skill_manager,
             agent_manager: deps.agent_manager,
             usage_metrics,
@@ -254,7 +258,7 @@ impl AgentEngine {
             session_ctx: deps.session_ctx,
             message_store: deps.message_store,
             config,
-            thinking_level_override: Arc::new(RwLock::new(None)),
+            thinking_level_override,
             runtime,
             safety,
             pending_assistant_runs: Default::default(),
@@ -265,34 +269,26 @@ impl AgentEngine {
         })
     }
 
-    /// The recall hint for `user_input` (ADR 0051): a pointer at the tail of the context to the
-    /// most related Memory item, if it clearly relates.
-    pub(crate) async fn recall_hint_message(
-        &self,
-        user_input: &str,
-        mission_id: Option<&str>,
-    ) -> Option<Message> {
-        let sources = crate::recall_hint::RecallSources {
-            pool: self.pool.as_ref(),
-            scopes: crate::memory_scope::RecallScopes::for_turn(
-                self.pool.as_ref(),
-                "main",
-                mission_id,
-            )
-            .await,
-        };
-        let hint = crate::recall_hint::hint(&sources, user_input).await?;
-        let mut message = Message::new(Uuid::new_v4().to_string(), Role::User, hint);
-        message.is_ephemeral = Some(true);
-        Some(message)
-    }
-
     /// The user's pinned instructions, within this engine's delivery budget.
     pub fn pinned_instructions(&self) -> crate::pinned_instructions::PinnedInstructions {
         crate::pinned_instructions::PinnedInstructions::new(
             self.pool.clone(),
             self.config.pinned_instructions_max_chars,
         )
+    }
+
+    /// A Dreamer; comprehension reads Main's ordinary prompt.
+    pub async fn dreamer(&self) -> Result<crate::dreaming::Dreamer> {
+        let base_prompt = self.build_main_base_prompt_without_guidance().await?;
+        Ok(crate::dreaming::Dreamer::new(
+            self.pool.clone(),
+            self.jev.clone(),
+            self.tracer.clone(),
+            self.background.clone(),
+            Arc::new(base_prompt),
+            self.home_dir.clone(),
+            self.config.pinned_instructions_max_chars,
+        ))
     }
 
     pub fn config(&self) -> &AgentConfig {
@@ -308,14 +304,8 @@ impl AgentEngine {
             .unwrap_or_else(|| self.config.thinking_level.clone())
     }
 
-    /// Replace the override Arc with an externally-managed shared one.
-    /// Call immediately after construction to link the engine to RuntimeState.
-    pub fn set_thinking_level_override_arc(&mut self, arc: Arc<RwLock<Option<ThinkingLevel>>>) {
-        self.thinking_level_override = arc;
-    }
-
-    pub fn memory(&self) -> &MemoryManager {
-        &self.memory
+    pub fn home_dir(&self) -> &std::path::Path {
+        &self.home_dir
     }
 
     pub fn skill_manager(&self) -> &crate::skill_manager::SkillManager {

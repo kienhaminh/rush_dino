@@ -32,7 +32,6 @@ pub struct SystemPromptParams {
     pub user_preference_summary: Option<String>,
     pub guidance: Option<String>,
     pub pinned_instructions: Option<String>,
-    pub security_mode: Option<String>,
 }
 
 fn build_core_rules_section(has_message_agent: bool, has_send_user: bool) -> Vec<String> {
@@ -44,9 +43,9 @@ fn build_core_rules_section(has_message_agent: bool, has_send_user: bool) -> Vec
     let mut lines = vec![
         "## Core Rules".to_owned(),
         "- Always reply in the same language the user or requester is writing in.".to_owned(),
-        "- Operate autonomously within the host Security environment; verify completion with real evidence (file paths, diffs, command results, or quoted sources).".to_owned(),
+        "- Operate autonomously within the harness; verify completion with real evidence (file paths, diffs, command results, or quoted sources).".to_owned(),
         "- Clarify ambiguous targets or broad irreversible changes before acting.".to_owned(),
-        "- Follow host Security approvals strictly; never bypass refusals, expand access, or expose credentials.".to_owned(),
+        "- Never expose credentials or bypass runtime guardrails or folder refusals.".to_owned(),
         pivot_line,
         "- Self-manage your working rules and notes using `memory` (`read_self`, `update_self_notes`, `update_self_rules`) as you learn workspace conventions or lessons.".to_owned(),
         "- User messages include a `[sent <timestamp> | <timezone>]` header from the machine's clock; use the latest timestamp as the current date and time.".to_owned(),
@@ -70,10 +69,6 @@ fn build_tooling_section(tools: &[ToolDefinition]) -> Vec<String> {
         lines.push(
             "Use `send_user` for progress updates and answers; plain text alongside tool calls is internal.".to_owned(),
         );
-    } else if tools.iter().any(|tool| tool.name == "message") {
-        lines.push(
-            "When a request needs tools, open with one short sentence before your first tool call so the user hears back right away.".to_owned(),
-        );
     }
     lines.push(format!(
         "Tool name index: {}",
@@ -86,7 +81,7 @@ fn build_tooling_section(tools: &[ToolDefinition]) -> Vec<String> {
     for tool in tools.iter().filter(|tool| {
         matches!(
             tool.name.as_str(),
-            "message" | "request_user_input" | "send_user" | "skill_search"
+            "request_user_input" | "send_user" | "skill_search"
         )
     }) {
         lines.push(format!("- {}: {}", tool.name, tool.description));
@@ -252,14 +247,6 @@ pub fn build_system_prompt(params: SystemPromptParams) -> String {
         Some("## User Preferences"),
         params.user_preference_summary.as_deref(),
     );
-    if let Some(mode) = params
-        .security_mode
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        lines.push(format!("Host security mode: {mode}."));
-    }
 
     while lines.last().is_some_and(|l| l.is_empty()) {
         lines.pop();

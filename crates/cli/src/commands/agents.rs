@@ -78,18 +78,6 @@ pub struct CreateAgentArgs {
     /// Reasoning effort: off, minimal, low, medium, high, xhigh, max, adaptive
     #[arg(long)]
     pub effort: Option<String>,
-    /// What this teammate owns (deliverables and definition of done)
-    #[arg(long)]
-    pub owns: Option<String>,
-    /// Actions prohibited without explicit approval
-    #[arg(long)]
-    pub anti_jobs: Option<String>,
-    /// Behavioral autonomy tier: hand_over, review (default), or approve
-    #[arg(long)]
-    pub oversight: Option<String>,
-    /// Required proof of work before reporting completion
-    #[arg(long)]
-    pub proof: Option<String>,
     /// Refuse when a teammate with this name already exists
     #[arg(long)]
     pub new: bool,
@@ -144,10 +132,6 @@ pub async fn run(args: AgentsArgs) -> Result<()> {
                 model,
                 model_tier,
                 effort,
-                owns,
-                anti_jobs,
-                oversight,
-                proof,
                 new,
                 json,
             } = *create;
@@ -158,10 +142,6 @@ pub async fn run(args: AgentsArgs) -> Result<()> {
                 "skills": skills,
                 "temperament": temperament,
                 "modelTier": model_tier,
-                "owns": owns,
-                "antiJobs": anti_jobs,
-                "oversight": oversight,
-                "proofRequirements": proof,
                 "create": new,
             });
             if let Some(description) = description {
@@ -236,9 +216,6 @@ pub async fn run(args: AgentsArgs) -> Result<()> {
                 for (label, key) in [
                     ("Description", "description"),
                     ("Rules", "rules"),
-                    ("Owns", "owns"),
-                    ("Anti-jobs", "antiJobs"),
-                    ("Oversight", "oversight"),
                 ] {
                     if let Some(val) = bot[key].as_str().map(str::trim).filter(|s| !s.is_empty()) {
                         println!("  {}: {}", label.dimmed(), val);

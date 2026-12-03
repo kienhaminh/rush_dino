@@ -5,6 +5,7 @@ use tempfile::NamedTempFile;
 use serde_json::json;
 
 use super::*;
+use crate::tool_contract::Tool;
 
 fn make_tool(home_dir: PathBuf) -> FileReadTool {
     FileReadTool::new(home_dir, Arc::default())

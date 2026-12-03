@@ -1,8 +1,10 @@
+use std::{cmp::Reverse, collections::HashMap};
+
 use rushdino_common::Result;
 use serde::Serialize;
-use sqlx::{Row, SqlitePool};
+use sqlx::{Row, SqliteConnection};
 
-use super::LabelCount;
+use super::{LabelCount, Window, JUDGE_LOW_THRESHOLD};
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -18,7 +20,7 @@ pub struct ToolQualityMetrics {
     pub judge_statuses: Vec<LabelCount>,
     pub by_tool: Vec<QualityGroup>,
     pub by_source: Vec<QualityGroup>,
-    pub by_agent: Vec<QualityGroup>,
+    pub by_bot: Vec<QualityGroup>,
     pub recent_calls: Vec<CallQuality>,
 }
 
@@ -45,7 +47,7 @@ pub struct CallQuality {
     pub tool_call_id: String,
     pub trace_id: Option<String>,
     pub span_id: Option<String>,
-    pub agent_id: String,
+    pub bot_id: String,
     pub provider: String,
     pub model: String,
     pub selection_source: String,
@@ -67,25 +69,191 @@ pub struct CallQuality {
     pub created_at: String,
 }
 
-pub async fn collect(pool: &SqlitePool, since: &str) -> Result<ToolQualityMetrics> {
-    let totals = sqlx::query("SELECT COUNT(*) AS calls, COALESCE(SUM(status != 'running'), 0) AS completed, COALESCE(SUM(judge_status = 'evaluated'), 0) AS judged, COALESCE(SUM(repeat_count > 1), 0) AS repeated, COALESCE(SUM(judge_status = 'evaluated' AND relevance < 0.4), 0) AS irrelevant, COALESCE(SUM(judge_status = 'evaluated' AND arguments_alignment < 0.4), 0) AS arguments, COALESCE(SUM(judge_status = 'evaluated' AND usefulness < 0.4), 0) AS unhelpful FROM tool_invocations WHERE julianday(created_at) >= julianday(?1)")
-        .bind(since).fetch_one(pool).await?;
-    let failures = sqlx::query("SELECT failure_kind AS label, COUNT(*) AS count FROM tool_invocations WHERE julianday(created_at) >= julianday(?1) AND failure_kind IS NOT NULL GROUP BY failure_kind ORDER BY count DESC, failure_kind")
-        .bind(since).fetch_all(pool).await?.into_iter()
-        .map(|row| LabelCount { label: row.get("label"), count: row.get("count") }).collect();
-    let statuses = sqlx::query("SELECT judge_status AS label, COUNT(*) AS count FROM tool_invocations WHERE julianday(created_at) >= julianday(?1) GROUP BY judge_status ORDER BY count DESC, judge_status")
-        .bind(since).fetch_all(pool).await?.into_iter()
-        .map(|row| LabelCount { label: row.get("label"), count: row.get("count") }).collect();
-    let rows = sqlx::query("SELECT * FROM tool_invocations WHERE julianday(created_at) >= julianday(?1) ORDER BY created_at DESC, id DESC LIMIT 20")
-        .bind(since).fetch_all(pool).await?;
-    let recent_calls = rows
+#[derive(Default)]
+struct GroupAccumulator {
+    calls: i64,
+    errors: i64,
+    blocked: i64,
+    judged: i64,
+    rel_sum: f64,
+    rel_cnt: i64,
+    arg_sum: f64,
+    arg_cnt: i64,
+    use_sum: f64,
+    use_cnt: i64,
+    likely_irrelevant: i64,
+    likely_argument_mismatch: i64,
+    likely_unhelpful: i64,
+}
+
+impl GroupAccumulator {
+    fn add_row(&mut self, row: &GroupRow) {
+        self.calls += row.calls;
+        self.errors += row.errors;
+        self.blocked += row.blocked;
+        self.judged += row.judged;
+        self.rel_sum += row.rel_sum;
+        self.rel_cnt += row.rel_cnt;
+        self.arg_sum += row.arg_sum;
+        self.arg_cnt += row.arg_cnt;
+        self.use_sum += row.use_sum;
+        self.use_cnt += row.use_cnt;
+        self.likely_irrelevant += row.irrelevant;
+        self.likely_argument_mismatch += row.mismatch;
+        self.likely_unhelpful += row.unhelpful;
+    }
+
+    fn into_group(self, label: String) -> QualityGroup {
+        QualityGroup {
+            label,
+            calls: self.calls,
+            errors: self.errors,
+            blocked: self.blocked,
+            judged: self.judged,
+            avg_relevance: (self.rel_cnt > 0).then(|| self.rel_sum / self.rel_cnt as f64),
+            avg_arguments_alignment: (self.arg_cnt > 0)
+                .then(|| self.arg_sum / self.arg_cnt as f64),
+            avg_usefulness: (self.use_cnt > 0).then(|| self.use_sum / self.use_cnt as f64),
+            likely_irrelevant: self.likely_irrelevant,
+            likely_argument_mismatch: self.likely_argument_mismatch,
+            likely_unhelpful: self.likely_unhelpful,
+        }
+    }
+}
+
+struct GroupRow {
+    tool_name: String,
+    selection_source: String,
+    agent_id: String,
+    calls: i64,
+    errors: i64,
+    blocked: i64,
+    judged: i64,
+    rel_sum: f64,
+    rel_cnt: i64,
+    arg_sum: f64,
+    arg_cnt: i64,
+    use_sum: f64,
+    use_cnt: i64,
+    irrelevant: i64,
+    mismatch: i64,
+    unhelpful: i64,
+}
+
+fn finalize_groups(map: HashMap<String, GroupAccumulator>) -> Vec<QualityGroup> {
+    let mut items: Vec<QualityGroup> = map
+        .into_iter()
+        .map(|(label, acc)| acc.into_group(label))
+        .collect();
+    items.sort_by(|a, b| Reverse(a.calls).cmp(&Reverse(b.calls)).then_with(|| a.label.cmp(&b.label)));
+    items
+}
+
+pub(crate) async fn collect(
+    conn: &mut SqliteConnection,
+    window: &Window,
+) -> Result<ToolQualityMetrics> {
+    let since = &window.since;
+    let until_exclusive = &window.until_exclusive;
+
+    let totals = sqlx::query(
+        "SELECT COUNT(*) AS calls, \
+                COALESCE(SUM(status != 'running'), 0) AS completed, \
+                COALESCE(SUM(judge_status = 'evaluated'), 0) AS judged, \
+                COALESCE(SUM(repeat_count > 1), 0) AS repeated, \
+                COALESCE(SUM(judge_status = 'evaluated' AND relevance < ?3), 0) AS irrelevant, \
+                COALESCE(SUM(judge_status = 'evaluated' AND arguments_alignment < ?3), 0) AS arguments, \
+                COALESCE(SUM(judge_status = 'evaluated' AND usefulness < ?3), 0) AS unhelpful \
+         FROM tool_invocations \
+         WHERE created_at >= ?1 AND created_at < ?2",
+    )
+    .bind(since)
+    .bind(until_exclusive)
+    .bind(JUDGE_LOW_THRESHOLD)
+    .fetch_one(&mut *conn)
+    .await?;
+
+    let failure_rows = sqlx::query(
+        "SELECT failure_kind AS label, COUNT(*) AS count \
+         FROM tool_invocations \
+         WHERE created_at >= ?1 AND created_at < ?2 AND failure_kind IS NOT NULL \
+         GROUP BY failure_kind \
+         ORDER BY count DESC, failure_kind",
+    )
+    .bind(since)
+    .bind(until_exclusive)
+    .fetch_all(&mut *conn)
+    .await?;
+
+    let status_rows = sqlx::query(
+        "SELECT judge_status AS label, COUNT(*) AS count \
+         FROM tool_invocations \
+         WHERE created_at >= ?1 AND created_at < ?2 \
+         GROUP BY judge_status \
+         ORDER BY count DESC, judge_status",
+    )
+    .bind(since)
+    .bind(until_exclusive)
+    .fetch_all(&mut *conn)
+    .await?;
+
+    let recent_rows = sqlx::query(
+        "SELECT * FROM tool_invocations \
+         WHERE created_at >= ?1 AND created_at < ?2 \
+         ORDER BY created_at DESC, id DESC LIMIT 20",
+    )
+    .bind(since)
+    .bind(until_exclusive)
+    .fetch_all(&mut *conn)
+    .await?;
+
+    let grouped_rows = sqlx::query(
+        "SELECT tool_name, selection_source, agent_id, \
+                COUNT(*) AS calls, \
+                COALESCE(SUM(status = 'failed'), 0) AS errors, \
+                COALESCE(SUM(status = 'blocked'), 0) AS blocked, \
+                COALESCE(SUM(judge_status = 'evaluated'), 0) AS judged, \
+                COALESCE(SUM(relevance), 0.0) AS rel_sum, \
+                COUNT(relevance) AS rel_cnt, \
+                COALESCE(SUM(arguments_alignment), 0.0) AS arg_sum, \
+                COUNT(arguments_alignment) AS arg_cnt, \
+                COALESCE(SUM(usefulness), 0.0) AS use_sum, \
+                COUNT(usefulness) AS use_cnt, \
+                COALESCE(SUM(judge_status = 'evaluated' AND relevance < ?3), 0) AS irrelevant, \
+                COALESCE(SUM(judge_status = 'evaluated' AND arguments_alignment < ?3), 0) AS mismatch, \
+                COALESCE(SUM(judge_status = 'evaluated' AND usefulness < ?3), 0) AS unhelpful \
+         FROM tool_invocations \
+         WHERE created_at >= ?1 AND created_at < ?2 \
+         GROUP BY tool_name, selection_source, agent_id",
+    )
+    .bind(since)
+    .bind(until_exclusive)
+    .bind(JUDGE_LOW_THRESHOLD)
+    .fetch_all(&mut *conn)
+    .await?;
+
+    let technical_failures = failure_rows
+        .into_iter()
+        .map(|row| LabelCount {
+            label: row.get("label"),
+            count: row.get("count"),
+        })
+        .collect();
+    let judge_statuses = status_rows
+        .into_iter()
+        .map(|row| LabelCount {
+            label: row.get("label"),
+            count: row.get("count"),
+        })
+        .collect();
+    let recent_calls = recent_rows
         .into_iter()
         .map(|row| CallQuality {
             id: row.get("id"),
             tool_call_id: row.get("tool_call_id"),
             trace_id: row.get("trace_id"),
             span_id: row.get("span_id"),
-            agent_id: row.get("agent_id"),
+            bot_id: row.get("agent_id"),
             provider: row.get("provider"),
             model: row.get("model"),
             selection_source: row.get("selection_source"),
@@ -107,6 +275,43 @@ pub async fn collect(pool: &SqlitePool, since: &str) -> Result<ToolQualityMetric
             created_at: row.get("created_at"),
         })
         .collect();
+
+    let mut by_tool: HashMap<String, GroupAccumulator> = HashMap::new();
+    let mut by_source: HashMap<String, GroupAccumulator> = HashMap::new();
+    let mut by_agent: HashMap<String, GroupAccumulator> = HashMap::new();
+    for row in grouped_rows {
+        let entry = GroupRow {
+            tool_name: row.get("tool_name"),
+            selection_source: row.get("selection_source"),
+            agent_id: row.get("agent_id"),
+            calls: row.get("calls"),
+            errors: row.get("errors"),
+            blocked: row.get("blocked"),
+            judged: row.get("judged"),
+            rel_sum: row.get("rel_sum"),
+            rel_cnt: row.get("rel_cnt"),
+            arg_sum: row.get("arg_sum"),
+            arg_cnt: row.get("arg_cnt"),
+            use_sum: row.get("use_sum"),
+            use_cnt: row.get("use_cnt"),
+            irrelevant: row.get("irrelevant"),
+            mismatch: row.get("mismatch"),
+            unhelpful: row.get("unhelpful"),
+        };
+        by_tool
+            .entry(entry.tool_name.clone())
+            .or_default()
+            .add_row(&entry);
+        by_source
+            .entry(entry.selection_source.clone())
+            .or_default()
+            .add_row(&entry);
+        by_agent
+            .entry(entry.agent_id.clone())
+            .or_default()
+            .add_row(&entry);
+    }
+
     Ok(ToolQualityMetrics {
         recorded_calls: totals.get("calls"),
         completed_calls: totals.get("completed"),
@@ -115,36 +320,11 @@ pub async fn collect(pool: &SqlitePool, since: &str) -> Result<ToolQualityMetric
         likely_irrelevant: totals.get("irrelevant"),
         likely_argument_mismatch: totals.get("arguments"),
         likely_unhelpful: totals.get("unhelpful"),
-        technical_failures: failures,
-        judge_statuses: statuses,
-        by_tool: groups(pool, since, "tool_name").await?,
-        by_source: groups(pool, since, "selection_source").await?,
-        by_agent: groups(pool, since, "agent_id").await?,
+        technical_failures,
+        judge_statuses,
+        by_tool: finalize_groups(by_tool),
+        by_source: finalize_groups(by_source),
+        by_bot: finalize_groups(by_agent),
         recent_calls,
     })
-}
-
-async fn groups(pool: &SqlitePool, since: &str, column: &str) -> Result<Vec<QualityGroup>> {
-    let query = format!(
-        "SELECT {column} AS label, COUNT(*) AS calls, SUM(status = 'failed') AS errors, SUM(status = 'blocked') AS blocked, SUM(judge_status = 'evaluated') AS judged, AVG(relevance) AS relevance, AVG(arguments_alignment) AS arguments, AVG(usefulness) AS usefulness, SUM(judge_status = 'evaluated' AND relevance < 0.4) AS irrelevant, SUM(judge_status = 'evaluated' AND arguments_alignment < 0.4) AS mismatch, SUM(judge_status = 'evaluated' AND usefulness < 0.4) AS unhelpful FROM tool_invocations WHERE julianday(created_at) >= julianday(?1) GROUP BY {column} ORDER BY calls DESC, label"
-    );
-    Ok(sqlx::query(&query)
-        .bind(since)
-        .fetch_all(pool)
-        .await?
-        .into_iter()
-        .map(|row| QualityGroup {
-            label: row.get("label"),
-            calls: row.get("calls"),
-            errors: row.get("errors"),
-            blocked: row.get("blocked"),
-            judged: row.get("judged"),
-            avg_relevance: row.get("relevance"),
-            avg_arguments_alignment: row.get("arguments"),
-            avg_usefulness: row.get("usefulness"),
-            likely_irrelevant: row.get("irrelevant"),
-            likely_argument_mismatch: row.get("mismatch"),
-            likely_unhelpful: row.get("unhelpful"),
-        })
-        .collect())
 }

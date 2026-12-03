@@ -2,8 +2,8 @@ mod store;
 mod template;
 
 pub use template::{
-    default_main_template, validate_avatar, AgentTemplate, BotAvatarSpec, OversightLevel,
-    BOT_AVATAR_COLORS, BOT_AVATAR_EXPRESSIONS, BOT_AVATAR_SHAPES, MAIN_BOT_ID,
+    default_main_template, validate_avatar, AgentTemplate, BotAvatarSpec, BOT_AVATAR_COLORS,
+    BOT_AVATAR_EXPRESSIONS, BOT_AVATAR_SHAPES, MAIN_BOT_ID,
 };
 
 use std::{
@@ -23,7 +23,6 @@ pub struct AgentManager {
     pub(super) agents_dir: PathBuf,
     pub(super) pool: Option<Arc<SqlitePool>>,
     pub(super) bots: Arc<RwLock<BTreeMap<String, AgentTemplate>>>,
-    pub(super) space_teammates: Arc<RwLock<Vec<AgentTemplate>>>,
 }
 
 impl AgentManager {
@@ -33,7 +32,6 @@ impl AgentManager {
             agents_dir,
             pool: None,
             bots: Arc::new(RwLock::new(BTreeMap::new())),
-            space_teammates: Arc::new(RwLock::new(Vec::new())),
         }
     }
 
@@ -43,15 +41,7 @@ impl AgentManager {
             agents_dir,
             pool: Some(pool),
             bots: Arc::new(RwLock::new(BTreeMap::new())),
-            space_teammates: Arc::new(RwLock::new(Vec::new())),
         }
-    }
-
-    pub fn set_space_teammates(&self, templates: Vec<AgentTemplate>) {
-        *self
-            .space_teammates
-            .write()
-            .expect("space teammates lock poisoned") = templates;
     }
 
     pub fn agents_dir(&self) -> &Path {

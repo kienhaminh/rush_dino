@@ -30,52 +30,23 @@ pub struct Caller {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub span: Option<String>,
     /// The agent's own workspace, where its shell starts and may write; none means the runtime
-    /// home. A background process it starts is fenced the same way (ADR 0060).
+    /// home. A background process it starts runs in the same workspace.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace: Option<String>,
-    /// The shell writes only in the workspace, (ADR 0056).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub workspace_only: bool,
-    /// `workspace` is a Build project folder the mission is pinned to; writes stay inside it,
-    /// temp and package caches under any permission policy (`crate::mission_folders`).
+    /// `workspace` is a Space project folder the mission is pinned to (`crate::mission_folders`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub workspace_fenced: bool,
     /// Which turn the command ran in; only `Turn::Main` can make the caller Main.
     #[serde(default, skip_serializing_if = "Turn::is_agent")]
     pub turn: Turn,
-    /// Policy inherited by work started from this run.
-    #[serde(default, skip_serializing_if = "PermissionPolicy::is_standard")]
-    pub permission_policy: PermissionPolicy,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub permission_task: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mission_id: Option<String>,
     #[serde(default, skip_serializing_if = "is_zero_u8")]
     pub hop_count: u8,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub permission_verified: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub oversight: Option<crate::agent_manager::OversightLevel>,
 }
 
 fn is_zero_u8(value: &u8) -> bool {
     *value == 0
-}
-
-/// Per-run policy inherited by work started within a run.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PermissionPolicy {
-    #[default]
-    Standard,
-    AutoReview,
-    FullAccess,
-}
-
-impl PermissionPolicy {
-    fn is_standard(&self) -> bool {
-        *self == Self::Standard
-    }
 }
 
 /// The kind of turn a Caller runs in, set by the code that starts the turn, never by a request
@@ -100,15 +71,15 @@ impl Turn {
 }
 
 impl Caller {
-    /// The caller of the tool running now, if it runs inside an agent's turn.
-    pub fn current() -> Option<Self> {
-        let context = crate::runtime_context::current_tool_execution_context()?;
+    /// Derives a CLI [`Caller`] from an explicit [`ToolExecutionContext`].
+    pub fn from_context(context: &ToolExecutionContext) -> Option<Self> {
         if context.actor_id.is_empty() {
             return None;
         }
         let (root_session, root_conversation) = context
             .root_chat
-            .map(|root| (root.session_id, Some(root.conversation_id)))
+            .as_ref()
+            .map(|root| (root.session_id.clone(), Some(root.conversation_id.clone())))
             .unwrap_or_default();
         let turn = crate::tracing::scope::current();
         let workspace = context
@@ -116,26 +87,21 @@ impl Caller {
             .as_ref()
             .map(|path| path.display().to_string());
         Some(Self {
-            actor: context.actor_id,
-            session: context.session_id,
-            conversation: context.conversation_id,
-            run: context.run_id,
-            root_run: context.root_run_id,
+            actor: context.actor_id.clone(),
+            session: context.session_id.clone(),
+            conversation: context.conversation_id.clone(),
+            run: context.run_id.clone(),
+            root_run: context.root_run_id.clone(),
             root_session,
             root_conversation,
             depth: context.delegation_depth,
             trace: turn.as_ref().map(|turn| turn.trace_id.clone()),
             span: turn.map(|turn| turn.span_id.clone()),
             workspace,
-            workspace_only: crate::runtime_context::writes_workspace_only(),
             workspace_fenced: context.workspace_fenced,
             turn: context.turn,
-            permission_policy: context.permission_policy,
-            permission_task: context.permission_task,
-            mission_id: context.mission_id,
+            mission_id: context.mission_id.clone(),
             hop_count: context.hop_count,
-            permission_verified: context.permission_verified,
-            oversight: context.oversight,
         })
     }
 
@@ -186,13 +152,9 @@ impl Caller {
                 }),
             parent_context: None,
             turn: self.turn,
-            permission_policy: self.permission_policy,
-            permission_task: self.permission_task.clone(),
             mission_id: self.mission_id.clone(),
             hop_count: self.hop_count,
-            permission_verified: self.permission_verified
-                || (self.turn == Turn::Main && self.permission_task.is_some()),
-            oversight: self.oversight,
+            ..Default::default()
         }
     }
 }

@@ -9,7 +9,7 @@ const MEASURED: &str = "WITH measured AS (
     SELECT span_id, conversation_id, provider, model, prompt_tokens, cache_read_tokens, started_at
     FROM trace_spans
     WHERE kind = 'llm_call' AND prompt_tokens >= 0
-      AND julianday(started_at) >= julianday(?1)
+      AND started_at >= ?1
       AND CASE WHEN json_valid(attributes_json)
           THEN json_extract(attributes_json, '$.breakdownScaled') ELSE 0 END = 1
 )";
@@ -78,7 +78,7 @@ pub(crate) async fn collect_prompt_cache(
         "{MEASURED}
         SELECT c.id, c.title, COUNT(*) AS calls
         FROM measured m JOIN conversations c ON c.id = m.conversation_id
-        GROUP BY c.id ORDER BY MAX(julianday(m.started_at)) DESC, c.id"
+        GROUP BY c.id ORDER BY MAX(m.started_at) DESC, c.id"
     ))
     .bind(&since)
     .fetch_all(&mut *transaction)
@@ -129,7 +129,7 @@ pub(crate) async fn collect_prompt_cache(
             .then(|| summary.cache_read_tokens as f64 / summary.reported_prompt_tokens as f64);
         let rows = sqlx::query(&format!(
             "{MEASURED}, ordered AS (
-            SELECT *, ROW_NUMBER() OVER (ORDER BY julianday(started_at), span_id) AS call_index
+            SELECT *, ROW_NUMBER() OVER (ORDER BY started_at, span_id) AS call_index
             FROM measured WHERE conversation_id = ?2
         ) SELECT * FROM ordered ORDER BY call_index DESC LIMIT 500"
         ))

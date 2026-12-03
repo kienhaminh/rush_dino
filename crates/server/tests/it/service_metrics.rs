@@ -8,12 +8,11 @@ use axum::{
 };
 use rushdino_agent::{
     images::{ImageGenerator, ImageRequest},
+    jev::JevClient,
     tool_registry::Tool,
     tools::web_search::WebSearchTool,
 };
-use rushdino_common::{
-    jev::JevClient, service_usage::ServiceUsageStore, AppConfig, CredentialsConfig,
-};
+use rushdino_common::{service_usage::ServiceUsageStore, AppConfig, CredentialsConfig};
 use serde_json::{json, Value};
 
 #[tokio::test]

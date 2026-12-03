@@ -2,66 +2,88 @@ use std::sync::Arc;
 
 use crate::{
     caller::Turn,
-    runtime_context::current_tool_execution_context,
-    tool_registry::Tool,
-    tools::present_message::PresentMessageResult,
+    engine::present_message::PresentMessageResult,
+    tool_contract::{ToolAvailability, ToolCategory, ToolContext, ToolMetadata, TypedTool},
 };
 use async_trait::async_trait;
 use chrono::Utc;
 use rushdino_common::{AppError, Result, RichContent};
+use schemars::JsonSchema;
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::json;
 use sqlx::SqlitePool;
 use uuid::Uuid;
 
 pub struct SendUserTool {
     pool: Arc<SqlitePool>,
+    commit_notifier: Option<Arc<crate::ConversationCommitNotifier>>,
 }
 impl SendUserTool {
     pub fn new(pool: Arc<SqlitePool>) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            commit_notifier: None,
+        }
+    }
+
+    pub fn with_commit_notifier(
+        mut self,
+        notifier: Arc<crate::ConversationCommitNotifier>,
+    ) -> Self {
+        self.commit_notifier = Some(notifier);
+        self
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct Args {
-    text: String,
+pub struct SendUserArgs {
+    /// Progress or answer message sent directly to the user (1 to 20000 characters).
+    #[schemars(length(min = 1, max = 20000))]
+    pub text: String,
 }
+
 #[async_trait]
-impl Tool for SendUserTool {
+impl TypedTool for SendUserTool {
+    type Args = SendUserArgs;
+    type Output = String;
+
     fn name(&self) -> &str {
         "send_user"
     }
+
+    fn metadata(&self) -> ToolMetadata {
+        ToolMetadata::builtin(
+            "send_user",
+            ToolCategory::Messaging,
+            ToolAvailability::BaseBot,
+        )
+    }
+
     fn description(&self) -> &str {
-        "Send a message directly to the user in the active Main conversation (such as an immediate brief acknowledgement when starting multi-step work, a meaningful progress update or blocker, or the final answer)."
+        "Send a message directly to the user in the active conversation (such as an immediate brief acknowledgement when starting multi-step work, a meaningful progress update or blocker, or the final answer)."
     }
-    fn parameters(&self) -> Value {
-        json!({"type":"object", "additionalProperties":false, "required":["text"], "properties":{"text":{"type":"string", "minLength":1, "maxLength":20000}}})
-    }
-    async fn execute(&self, args: Value) -> Result<String> {
-        let args: Args =
-            serde_json::from_value(args).map_err(|e| AppError::Validation(e.to_string()))?;
+
+    async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
         let text = args.text.trim();
         if text.is_empty() || text.chars().count() > 20000 {
             return Err(AppError::Validation(
                 "text must contain 1 to 20000 characters".into(),
             ));
         }
-        let context = current_tool_execution_context()
-            .ok_or_else(|| AppError::Agent("send_user requires an active Main run".into()))?;
-        if context.turn != Turn::Main || context.actor_id != "main" || context.delegation_depth != 0
-        {
+        if ctx.turn == Turn::Background || ctx.delegation_depth != 0 {
             return Err(AppError::Agent(
-                "send_user is available only to Main".into(),
+                "send_user is not available in background sessions".into(),
             ));
         }
-        let conversation_id = context
+        let conversation_id = ctx
             .conversation_id
+            .as_deref()
             .filter(|id| !id.trim().is_empty())
             .ok_or_else(|| AppError::Agent("send_user requires a conversation".into()))?;
-        let run_id = context
+        let run_id = ctx
             .run_id
+            .as_deref()
             .filter(|id| !id.trim().is_empty())
             .ok_or_else(|| AppError::Agent("send_user requires an active run".into()))?;
         let id = format!("send_user:{run_id}:{}", Uuid::new_v4());
@@ -71,17 +93,20 @@ impl Tool for SendUserTool {
              AND abort_requested=0 AND state NOT IN ('completed','failed','aborted'))",
         )
         .bind(&id)
-        .bind(&conversation_id)
-        .bind(&run_id)
+        .bind(conversation_id)
+        .bind(run_id)
         .bind(text)
         .bind(Utc::now().to_rfc3339())
-        .bind(&run_id)
+        .bind(run_id)
         .execute(self.pool.as_ref())
         .await?;
         if inserted.rows_affected() == 0 {
             return Err(AppError::Agent(
                 "run aborted before message publication".into(),
             ));
+        }
+        if let Some(notifier) = &self.commit_notifier {
+            notifier.notify_conversation(conversation_id);
         }
         let output = json!({"message_id": id, "status": "sent"}).to_string();
         PresentMessageResult::with_output(output, RichContent::from_markdown(text.to_owned()))

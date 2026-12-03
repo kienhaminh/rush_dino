@@ -26,12 +26,12 @@ flowchart TD
 | Boundary | Owns |
 | --- | --- |
 | Desktop app (`crates/desktop/`) | The only operator surface, a cross-platform GPUI desktop client; connects to a remote RushDino server over Tailscale (via saved server profiles and OS keychain credentials, or `RUSHDINO_URL`) or launches its own `rushdino start --foreground` server when installed locally. A server it launches lives only as long as the desktop process: it holds a lifeline the desktop keeps open and shuts down gracefully once that closes, however the desktop ended (quit, signal, kill or crash). Servers started any other way never watch a lifeline |
-| Server | HTTP/SSE/WebSocket adapters, provider resolution and background timers (idle compaction, Dreaming schedule, retention). A stop request (SIGTERM, SIGINT or a closed lifeline) takes the graceful shutdown path from the moment startup begins, before any port opens |
-| Agent runtime | Turns, team messaging, conversation completion, queues, cancellation, tools, Background processes, Memory, Dreaming |
-| Providers | LLM transports, first-content/semantic-idle deadlines, model catalog/tiers and subscription quotas; Claude OAuth asks Auth for the pinned connection's current token before each request |
-| Auth | Provider subscription sign-in (OAuth) and token refresh |
-| Security | Authentication, policy, the shell fence (`confinement`), shell danger rating |
-| Common | Shared contracts, configuration, migrations, Jev and bundled assets |
+| Server | HTTP/SSE/WebSocket adapters (returning shared structured `code` and `retryable` errors), atomic runtime state, `WorkerSupervisor` background workers, provider resolution, Space module lifecycle, platform-decoupled channels, and background timers (idle compaction, Dreaming schedule, retention). A stop request (SIGTERM, SIGINT or a closed lifeline) takes the graceful shutdown path from the moment startup begins, before any port opens |
+| Agent runtime | Turns, unified 4-layer tools with output secret redaction, team messaging, conversation completion, queues, cancellation, Background processes, Memory, Dreaming |
+| Providers | LLM transports, first-content/semantic-idle deadlines, model catalog/tiers and subscription quotas; independent of Auth, with Claude and OpenAI OAuth resolving the pinned connection's current token through `TokenProvider` before each request |
+| Auth | Provider subscription sign-in (OAuth), token refresh, and `CachedTokenSource` validated against `credentials.toml` `mtime` and size |
+| Security | Authentication (HMAC), rate limiting, secret redaction/pattern registry, prompt-injection scanning, and runtime guardrail primitives |
+| Common | Shared contracts, configuration, migrations and bundled assets |
 | CLI | Headless bootstrap, service control and recovery; managed macOS/Linux launcher owns bounded health recovery and update-safe backend child replacement |
 
 ## Boundaries
@@ -46,7 +46,7 @@ Rules: [Provider connections](features/models.md#provider-connections).
 
 ### State and storage
 
-SQLite owns durable run, policy and approval state; workspace files own
+SQLite owns durable run, conversation, team, and mission state; workspace files own
 instructions. Derived indexes and trace projections never
 replace those sources of truth. A terminal assistant run settles an unfinished request-root
 status and timer when the trace/run identity is unambiguous; child evidence stays intact.
@@ -58,7 +58,7 @@ Rules: [SQLite pool](features/operations.md#sqlite-pool), [Tracing](features/des
 ### Models
 
 Main resolves its default model and agent runtime configuration through one fallible
-resolver; a failed resolution never selects a stale fallback; Chat's Auto choice uses that resolver by default.
+resolver; a failed resolution never selects a stale fallback.
 Each bot's model and effort are set when it is created or edited; nothing routes them per turn.
 Rules: [Provider connections](features/models.md#provider-connections).
 
@@ -66,7 +66,7 @@ Rules: [Provider connections](features/models.md#provider-connections).
 
 User-directed progress (`send_user`) is a durable notification intent tied to its current
 run, never a model-selected destination. Canonical outcome publication and notification
-intents commit together. Progress events project into the web transcript without entering the
+intents commit together. Progress events project into the display transcript without entering the
 model's assistant/tool-result sequence.
 A run ends on a
 model response with neither tool calls nor an output-limit stop. The harness owns
@@ -82,8 +82,7 @@ Rules: [One conversation](features/chat.md#one-conversation) (steering and cance
 `AppState::start_background_workers` starts inbox dispatch and Dreaming once across state clones,
 and provider replacement preserves that activation, including when a provider becomes
 unavailable and reconnects.
-Approval and undo
-remain explicit authenticated domain operations, not automatic side effects.
+Explicit operator cancellation and undo remain authenticated domain operations, not automatic side effects.
 Rules: [The core](#the-core), [Dreaming](features/memory.md#dreaming).
 
 ### Context maintenance
@@ -95,33 +94,18 @@ A successful compaction durably invalidates older occupancy measurements and
 preserves transcripts.
 Rules: [Live deterministic system prompt](features/context.md#live-deterministic-system-prompt).
 
-### Shell review
+### Runtime guardrails
 
-Automatic shell reviews go through the TypeSafe connection. Risk and operator authorization are separate judgments; the runtime enforces the policy
-floor. Trace spans project review records for inspection.
-In-process domain tools enforce their own domain and path rules directly in Rust via `ToolExecutionContext` without shell access; `bash` and `background_process` remain subject to shell confinement and review, while plainly read-only shell commands run at once under the deterministic read-only path.
-Auto Review is risk-tiered: ordinary bounded workspace work, including
-covered cleanup, can proceed without repeated confirmation. High-risk actions keep
-stricter evidence thresholds. Reference-only action
-candidates let Jev resolve confirmations; matching a past action never supplies permission.
-Rules: [Command review](features/safety.md#command-review), [Security levels](features/safety.md#security-levels).
+Bots run autonomously without per-command confirmation prompts, shell danger scoring, or OS shell sandboxes. Instead, the Runtime Server acts as the verification and containment fence at execution boundaries:
 
-### Approvals and recovery
-
-Detached shell owners preserve in-flight shell calls across server replacement; idempotent
-process-start receipts prevent duplicate launches.
-The shell execution owner serializes shared temp writes within one runtime home, across
-server and detached-worker processes. Workspace-only fences outside temp remain independent.
-Agent backend operations execute directly in-process via `ToolExecutionContext` without
-holding shell temp locks, while the HTTP API and `rushdino` CLI remain strictly Operator-only.
-Mutations retain host Security approval enforcement and run cancellation, and pending approval
-checkpoints remain durable execution state rebuilt per model request rather than prompt text
-or compaction summaries.
-Rules: [Approvals](features/safety.md#approvals), [Team messaging](features/team.md#peer-messaging).
+- **Execution boundaries**: In-process domain tools enforce their domain and path rules directly in Rust (`ToolExecutionContext`, Space safe file readers). When a mission is workspace-fenced, shell execution binds `cwd` inside the mission workspace and `mission_folders::until_retired` cancels active runs and stops registered background processes when a mission is deleted.
+- **Data & secret hygiene**: Prompt-injection scanning and request size/rate/HMAC limits guard inbound entrypoints; `SecretRedactor` and `PatternRegistry` scrub credentials from trace excerpts and command outputs before persistence or display.
+- **Strict operator surface**: The HTTP API and `rushdino` CLI are strictly Operator-only.
+Rules: [Safety](features/safety.md), [Team messaging](features/team.md#peer-messaging).
 
 ### Display feed
 
-The conversation domain owns the web's display transcript: sent messages retain
+The conversation domain owns the display transcript: sent messages retain
 their identity across completion, separately from model context.
 The agent's display reader owns transaction-consistent transcript projection and
 durable invalidations. The server combines it with live-input revisions and
@@ -129,7 +113,7 @@ signed cursors; the desktop app merges delta identities and pages without replac
 live cursor. This feed is a
 display synchronization boundary, not a second event runtime or an execution
 replay log.
-Rules: [Display feed](features/chat.md#display-feed); web components: `DESIGN.md`.
+Rules: [Display feed](features/chat.md#display-feed); desktop components: `DESIGN.md`.
 
 Windows: [Windows](features/operations.md#windows).
 
@@ -141,9 +125,8 @@ Windows: [Windows](features/operations.md#windows).
   events; interrupted effects stay unknown until reconciled, never replayed blindly.
 - **Memory is product state.** Identity and Memory have explicit ownership
   and refresh rules.
-- **Safety is structural.** Policy and execution scope live in admission and
-  execution contracts, not in prompts. The operator's run security level travels
-  with delegated work; Full Access explicitly removes shell confinement.
+- **Safety is structural.** Guardrails and execution boundaries live in Runtime Server
+  admission and execution contracts, not in prompts.
   Development scripts also separate verification from destructive or external effects;
   their explicit-scope guards are not an authorization system.
 - **Lean core.** The core owns chat with a team: continuity, safety and
@@ -159,21 +142,17 @@ background work must not slow it.
 
 ### The core
 
-- **The core.** One Main bot the operator chats with, any bots the operator adds to the team, and what chat cannot run without: conversations, the agent runtime and team messaging, model providers, safety and the shell fence, Background processes, tracing and metrics, Memory, Dreaming, skills, settings, dictation, image generation through the CLI, the `machine` commands and the operator's apps. A new install starts with Main alone.
+- **The core.** One Main bot the operator chats with, any bots the operator adds to the team, and what chat cannot run without: conversations, the agent runtime and team messaging, model providers, runtime guardrails, Background processes, tracing and metrics, Memory, Dreaming, skills, settings, dictation, image generation through the CLI and the operator's apps. A new install starts with Main alone.
 - **Nothing else is in the core,** not even behind a flag. A capability outside it is a Space or a skill.
 - **How work is done.** The operator works with the team through chat and `message_agent`. Agents edit files and run commands in their own workspace and run servers as Background processes. Dreaming, idle compaction and retention run on internal timers, not on a scheduler the operator programs.
-- **One install-wide scope.** Memory, Dreaming and the shell security level belong to the core and have one scope for the install. Every Space and every teammate shares them; no Space has its own.
+- **One install-wide scope.** Memory, Dreaming and runtime guardrails belong to the core and have one scope for the install. Every Space and every teammate shares them; no Space has its own.
 - **Safety is owned by the core.** One safety authority serves chat, team messaging work and background work, and a Space cannot replace or narrow it. Refreshing a provider does not end the lifetime of Background processes. Stopping work: [Runaway work](features/safety.md#runaway-work).
 - **Building the core does not start background work.** Recovering state and making chat ready is separate from dispatching inbox work and scheduling Dreaming; only the serving entry point starts those.
 - **A Space that needs a capability outside the core brings its own.** Unattended work, a channel outside the app, document search or any other such capability is a new decision.
 - **Spaces extend the core.** What a Space is and what is built: [Spaces](features/spaces.md).
-- **The operator talks to Main by default.** Main starts a conversation, routes work and brings teammate results together. Opening a direct chat with any bot is planned, not built.
+- **The operator talks to Main by default.** Main starts a conversation, routes work and brings teammate results together.
 - **Single-operator runtime, local or self-hosted over Tailscale.** Each install belongs to one operator and keeps its runtime, SQLite store and workspaces on that host (local machine, Linux VPS, or persistent-volume container such as Railway). Remote access goes only over the operator's private Tailscale tailnet, never the public internet and never a shared multi-tenant hosted loop.
 - **Development data is disposable.** Until a release, tables that no feature uses may be dropped without a compatibility migration.
-
-#### Open questions
-
-- **Whether direct chats with any bot are built before Spaces.**
 
 Why: the operator wants one product that is as quick to talk to as a thin chat client. A module that does not serve that chat makes it slower and harder to reason about. A small core is built and made fast first.
 
@@ -193,11 +172,9 @@ The ideas below come from static inspection of the Reason and Grok Bot desktop b
 
 Not built; [tech-debt.md](tech-debt.md) lists each gap. A built item is decided in its owning section, not here.
 
-1. **An agent's shell starts from a scrubbed environment,** so shell and git startup files cannot change what a command does; then the fence stops reads of secrets outside the workspace. *Observed*: a deny-by-default profile with network denied and startup files pointed at `/dev/null`. RushDino keeps its allow-by-default fence for ordinary work and narrows it; it does not switch ordinary shells to deny-by-default. Owner: [Write fence](features/safety.md#write-fence).
-2. **The operator secret moves to the OS keychain on macOS,** so reading a file is no longer enough to sign as the operator. *Observed*: a non-extractable device key held in the keychain. Owner: [Operator authentication](features/safety.md#operator-authentication).
-3. **The chat message list renders only what is near the viewport.** *Observed*: a hand-built windowed list. Owner: [Workspace](features/desktop-app.md#workspace).
-4. **Failures carry a stable code that says whether retrying can help,** shared by the server, CLI and desktop app, so a client retries or stops without reading prose. *Observed*: one error list used by every process. RushDino's refusal codes are the starting point; this extends them, it does not add a second scheme. Owner: [Domain functions](features/tools-and-commands.md#domain-functions).
-5. **The system prompt uses the longer Anthropic cache lifetime** if a benchmark shows fewer cache misses across idle gaps. *Described*. Owner: [Cross-turn prompt caching](features/context.md#cross-turn-prompt-caching).
+1. **The operator secret moves to the OS keychain on macOS,** so reading a file is no longer enough to sign as the operator. *Observed*: a non-extractable device key held in the keychain. Owner: [Operator-only HTTP](features/safety.md#operator-only-http).
+2. **The chat message list renders only what is near the viewport.** *Observed*: a hand-built windowed list. Owner: [Workspace](features/desktop-app.md#workspace).
+3. **The system prompt uses the longer Anthropic cache lifetime** if a benchmark shows fewer cache misses across idle gaps. *Described*. Owner: [Cross-turn prompt caching](features/context.md#cross-turn-prompt-caching).
 
 #### Open questions
 
@@ -209,7 +186,7 @@ Not built; [tech-debt.md](tech-debt.md) lists each gap. A built item is decided 
 
 - **A shared multi-tenant hosted agent loop or public cloud API,** and with it starting a machine early to hide its boot time. RushDino stays single-operator and self-hosted (local or private Tailscale server); multi-tenant hosted runtimes are what it rejects.
 - **A client-side send journal for offline use.** The desktop app and the server share a machine or a private tailnet; a send that fails is shown as failed.
-- **Parsing shell commands to decide approval,** which would add a parser dependency, and **a per-action permission ladder** in place of the three security levels.
+- **Parsing shell commands to decide approval,** which would add a parser dependency, and **a per-action permission ladder**.
 - **Switching providers when one fails.** A failed call is not retried on another provider, and a pinned or custom profile fails rather than switching accounts. The only fallback is the documented order among the operator's own official accounts when resolving the default.
 - **Desktop-shell techniques** (code caches, staged bundles, helper apps, a bundled updater): they belong to an Electron client RushDino does not have.
 

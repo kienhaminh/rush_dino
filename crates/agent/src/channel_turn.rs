@@ -4,7 +4,7 @@
 //! channel's own conversation `channel-<id>`. Every turn serving that conversation, Main's or a
 //! teammate's on lane `inbox-<bot>@channel-<id>`, is a channel turn.
 
-use crate::runtime_context::{current_tool_execution_context, ToolExecutionContext};
+use crate::runtime_context::ToolExecutionContext;
 
 /// The inbox sender of a message that came from an outside chat.
 pub const CHANNEL_SENDER_PREFIX: &str = "channel:";
@@ -56,11 +56,6 @@ pub fn channel_of_context(context: &ToolExecutionContext) -> Option<String> {
                 .and_then(channel_of_conversation)
         })
         .map(str::to_owned)
-}
-
-/// The channel the current turn serves, if it is a channel turn.
-pub fn current_channel() -> Option<String> {
-    current_tool_execution_context().and_then(|context| channel_of_context(&context))
 }
 
 /// Whether an answer means "say nothing".

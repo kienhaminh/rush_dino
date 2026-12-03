@@ -14,6 +14,9 @@ const LEGACY_TELEGRAM_TOKEN_KEY: &str = "telegram_bot_token";
 /// Main's bot id, which owned the single-bot Telegram connection.
 const MAIN_TELEGRAM_BOT: &str = "main";
 
+/// Sentinel used when returning masked credential fields over the API or ignoring unchanged values on PATCH.
+pub const REDACTED_SECRET: &str = "***";
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct CredentialsConfig {
     #[serde(default)]
@@ -135,6 +138,7 @@ impl CredentialsConfig {
     /// Writes a fresh random API secret to the credentials file at `path` unless it already holds
     /// one, and returns the file's secret. The file stays owner-only; the secret is never logged.
     pub fn ensure_api_secret_at(path: &Path) -> Result<String> {
+        let _lock = super::lock_config(&path.with_file_name("config.toml"))?;
         #[cfg(windows)]
         if path.exists() {
             crate::windows_permissions::secure_existing_file(path)?;
@@ -167,37 +171,117 @@ impl CredentialsConfig {
         let serialized = toml::to_string(self).map_err(|e| {
             crate::AppError::Validation(format!("failed to serialize credentials: {e}"))
         })?;
-        let tmp_path = path.with_extension("tmp");
+        let tmp_path = path.with_extension(format!("{:032x}.tmp", rand::random::<u128>()));
         // The rename replaces the owner-only file created by `init`, so the
         // replacement must be owner-only from creation or secrets become
         // readable by other local users.
-        let mut options = fs::OpenOptions::new();
-        options.write(true).create(true);
-        #[cfg(unix)]
-        options.truncate(true);
-        #[cfg(windows)]
-        crate::windows_permissions::credential_file_options(&mut options);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-            options.mode(0o600);
-            // `mode` only applies on creation; tighten a leftover tmp file too.
-            if tmp_path.exists() {
-                fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o600))?;
+        let write_result = (|| -> Result<()> {
+            let mut options = fs::OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(windows)]
+            crate::windows_permissions::credential_file_options(&mut options);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
+            let mut file = options.open(&tmp_path)?;
+            #[cfg(windows)]
+            {
+                crate::windows_permissions::secure_file(&file)?;
+            }
+            std::io::Write::write_all(&mut file, serialized.as_bytes())?;
+            file.sync_all()?;
+            drop(file);
+            fs::rename(&tmp_path, path)?;
+            #[cfg(windows)]
+            crate::windows_permissions::secure_existing_file(path)?;
+            Ok(())
+        })();
+        if write_result.is_err() {
+            let _ = fs::remove_file(&tmp_path);
+        }
+        write_result
+    }
+
+    /// Every non-empty credential secret held in this config, trimmed for redaction matching.
+    pub fn secret_values(&self) -> Vec<String> {
+        let mut secrets = Vec::new();
+        for key in [
+            self.brave_api_key.as_ref(),
+            self.typesafe_api_key.as_ref(),
+            self.gemini_api_key.as_ref(),
+            self.api_secret.as_ref(),
+        ] {
+            if let Some(value) = non_empty(key) {
+                secrets.push(value.to_owned());
             }
         }
-        let mut file = options.open(&tmp_path)?;
-        #[cfg(windows)]
-        {
-            crate::windows_permissions::secure_file(&file)?;
-            file.set_len(0)?;
+        for profile in self.profiles.values() {
+            for key in [
+                profile.api_key.as_ref(),
+                profile.access_token.as_ref(),
+                profile.refresh_token.as_ref(),
+            ] {
+                if let Some(value) = non_empty(key) {
+                    secrets.push(value.to_owned());
+                }
+            }
         }
-        std::io::Write::write_all(&mut file, serialized.as_bytes())?;
-        drop(file);
-        fs::rename(tmp_path, path)?;
-        #[cfg(windows)]
-        crate::windows_permissions::secure_existing_file(path)?;
-        Ok(())
+        for token in self.telegram_bot_tokens.values() {
+            let trimmed = token.trim();
+            if !trimmed.is_empty() {
+                secrets.push(trimmed.to_owned());
+            }
+        }
+        secrets
+    }
+
+    /// Serializes credentials with all secret fields masked by [`REDACTED_SECRET`], preserving non-secret
+    /// metadata such as `token_expires_at`.
+    pub fn masked_json(&self) -> serde_json::Value {
+        let mut value = serde_json::to_value(self)
+            .unwrap_or_else(|_| serde_json::Value::Object(Default::default()));
+        let top_level_secret_fields = [
+            "brave_api_key",
+            "typesafe_api_key",
+            "gemini_api_key",
+            "api_secret",
+        ];
+        let profile_secret_fields = ["api_key", "access_token", "refresh_token"];
+
+        if let serde_json::Value::Object(ref mut map) = value {
+            for field in &top_level_secret_fields {
+                if let Some(entry) = map.get_mut(*field) {
+                    if !entry.is_null() {
+                        *entry = serde_json::Value::String(REDACTED_SECRET.to_owned());
+                    }
+                }
+            }
+            if let Some(serde_json::Value::Object(ref mut profiles_map)) = map.get_mut("profiles") {
+                for profile_entry in profiles_map.values_mut() {
+                    if let serde_json::Value::Object(ref mut profile) = profile_entry {
+                        for field in &profile_secret_fields {
+                            if let Some(entry) = profile.get_mut(*field) {
+                                if !entry.is_null() {
+                                    *entry = serde_json::Value::String(REDACTED_SECRET.to_owned());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some(serde_json::Value::Object(ref mut tokens_map)) =
+                map.get_mut("telegram_bot_tokens")
+            {
+                for entry in tokens_map.values_mut() {
+                    if !entry.is_null() {
+                        *entry = serde_json::Value::String(REDACTED_SECRET.to_owned());
+                    }
+                }
+            }
+        }
+        value
     }
 }
 

@@ -9,11 +9,18 @@ use crate::types::{ChatChunk, Usage};
 
 pub(super) fn spawn_anthropic_stream(
     tx: mpsc::Sender<ChatChunk>,
-    response: reqwest::Response,
+    request: reqwest::RequestBuilder,
     call_start: tokio::time::Instant,
     tool_names: HashMap<String, String>,
 ) {
     crate::spawn_stream(tx.clone(), async move {
+        let response = match crate::http::send_stream(request, call_start).await {
+            Ok(r) => r,
+            Err(e) => {
+                let _ = tx.send(ChatChunk::failed(e)).await;
+                return;
+            }
+        };
         let mut watchdog = crate::http::StreamWatchdog::new(call_start);
         let mut stream = response.bytes_stream();
         let mut buffer = Vec::new();
@@ -296,21 +303,4 @@ fn anthropic_input_usage(u: &Value) -> (u32, Option<u32>, Option<u32>) {
     let write = field("cache_creation_input_tokens");
     let input = field("input_tokens").unwrap_or(0) + read.unwrap_or(0) + write.unwrap_or(0);
     (input, read, write)
-}
-
-pub(super) fn parse_anthropic_usage(payload: &Value) -> Option<Usage> {
-    let u = payload.get("usage")?;
-    let (input, cache_read_tokens, cache_write_tokens) = anthropic_input_usage(u);
-    let output = u.get("output_tokens").and_then(Value::as_u64).unwrap_or(0) as u32;
-    if input == 0 && output == 0 {
-        return None;
-    }
-    Some(Usage {
-        prompt_tokens: input,
-        completion_tokens: output,
-        total_tokens: input + output,
-        cache_read_tokens,
-        cache_write_tokens,
-        context_tokens: None,
-    })
 }

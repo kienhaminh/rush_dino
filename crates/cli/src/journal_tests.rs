@@ -5,11 +5,10 @@ fn record_retains_first_payload_and_reuses_matching_request() {
     let home = tempfile::tempdir().unwrap();
     let mut request = CommandRequest {
         protocol_version: 1,
-        command_id: "machine.status".into(),
+        command_id: "system.status".into(),
         contract_version: 1,
         request_id: "request-1".into(),
         arguments: json!({}),
-        task_id: None,
     };
     assert!(matches!(
         record(home.path(), &request, "local"),
@@ -65,11 +64,10 @@ fn concurrent_distinct_payloads_do_not_overwrite_each_other() {
             std::thread::spawn(move || {
                 let request = CommandRequest {
                     protocol_version: 1,
-                    command_id: "machine.status".into(),
+                    command_id: "system.status".into(),
                     contract_version: 1,
                     request_id: "same-request".into(),
                     arguments: json!({"value": value}),
-                    task_id: None,
                 };
                 barrier.wait();
                 (request.payload_digest(), record(&home, &request, "local"))

@@ -30,7 +30,7 @@ use support::{
 
 const SECRET: &str = "canary-operator-secret-5f1c9b";
 const VOLATILE: [&str; 3] = ["requestId", "invocationId", "trace"];
-const ADR_SCOPES: [&str; 10] = [
+const ADR_SCOPES: [&str; 9] = [
     "run",
     "catalog",
     "conversation",
@@ -40,7 +40,6 @@ const ADR_SCOPES: [&str; 10] = [
     "media",
     "skill",
     "system",
-    "machine",
 ];
 
 type Requests = Arc<Mutex<Vec<Value>>>;
@@ -112,7 +111,9 @@ async fn documented_commands_are_discoverable_through_cli_and_http() {
     evidence.cli("A01.describe", &args, &cli_describe);
     assert_eq!(cli_describe.code, 0, "{}", cli_describe.stderr);
     let cli_describe = cli_describe.envelope();
-    let (status, http_describe) = http.get("/api/commands/v1/catalog/system.health").await;
+    let (status, http_describe) = http
+        .invoke("catalog.describe", 1, json!({"commandId": "system.health"}))
+        .await;
     evidence.record(
         "A01.describe",
         "http",
@@ -157,7 +158,13 @@ async fn documented_commands_are_discoverable_through_cli_and_http() {
     );
 
     // One semantic source: help, contract and JEV description.
-    let (_, describe_describe) = http.get("/api/commands/v1/catalog/catalog.describe").await;
+    let (_, describe_describe) = http
+        .invoke(
+            "catalog.describe",
+            1,
+            json!({"commandId": "catalog.describe"}),
+        )
+        .await;
     let data = &describe_describe["data"];
     let contract = &data["contract"];
     let help = cli(home, &["catalog", "describe", "--help"]).await;
@@ -205,7 +212,7 @@ async fn documented_commands_are_discoverable_through_cli_and_http() {
 
     // A02: all command scopes; unavailable commands are never candidates.
     let (_, all_scopes) = http
-        .get("/api/commands/v1/catalog?availableOnly=false&limit=50")
+        .invoke("catalog.list", 1, json!({"availableOnly": false, "limit": 50}))
         .await;
     evidence.record("A02.scopes", "http", all_scopes.clone());
     let items = &all_scopes["data"]["items"];
@@ -228,10 +235,10 @@ async fn documented_commands_are_discoverable_through_cli_and_http() {
             "{index}"
         );
     }
-    let (_, default_scopes) = http.get("/api/commands/v1/catalog").await;
+    let (_, default_scopes) = http.invoke("catalog.list", 1, json!({})).await;
     assert_eq!(
         ids(&default_scopes["data"]["items"]),
-        ["run", "catalog", "system", "machine"]
+        ["run", "catalog", "system"]
     );
     let (status, reserved) = http.invoke("system.configure", 1, json!({})).await;
     evidence.record(
@@ -249,35 +256,44 @@ async fn documented_commands_are_discoverable_through_cli_and_http() {
 
     // Stable pagination within a view; another view's cursor is a typed error.
     let mut paged = Vec::new();
-    let mut next = String::from("/api/commands/v1/catalog?availableOnly=false&limit=5");
+    let mut cursor: Option<String> = None;
     loop {
-        let (status, page) = http.get(&next).await;
+        let mut args = json!({"availableOnly": false, "limit": 5});
+        if let Some(token) = &cursor {
+            args["cursor"] = Value::String(token.clone());
+        }
+        let (status, page) = http.invoke("catalog.list", 1, args).await;
         assert_eq!(status, 200, "{page}");
         paged.extend(ids(&page["data"]["items"]));
         match page["data"]["nextCursor"].as_str() {
-            Some(cursor) => {
-                next =
-                    format!("/api/commands/v1/catalog?availableOnly=false&limit=5&cursor={cursor}")
-            }
+            Some(next_cursor) => cursor = Some(next_cursor.to_owned()),
             None => break,
         }
     }
     assert_eq!(paged, ADR_SCOPES.map(str::to_owned).to_vec());
     let (_, first_page) = http
-        .get("/api/commands/v1/catalog?scope=system&availableOnly=false&limit=1")
+        .invoke(
+            "catalog.list",
+            1,
+            json!({"scope": "system", "availableOnly": false, "limit": 1}),
+        )
         .await;
     let operator_cursor = first_page["data"]["nextCursor"]
         .as_str()
         .expect("cursor")
         .to_owned();
     let (_, foreign) = http
-        .get(&format!(
-            "/api/commands/v1/catalog?scope=machine&availableOnly=false&limit=1&cursor={operator_cursor}"
-        ))
+        .invoke(
+            "catalog.list",
+            1,
+            json!({"scope": "catalog", "availableOnly": false, "limit": 1, "cursor": operator_cursor}),
+        )
         .await;
     evidence.record("A02.cursor", "http", foreign.clone());
     assert_error(&foreign, "cursor_expired");
-    let (status, bogus) = http.get("/api/commands/v1/catalog?cursor=nonsense").await;
+    let (status, bogus) = http
+        .invoke("catalog.list", 1, json!({"cursor": "nonsense"}))
+        .await;
     assert_eq!(status, 400);
     assert_error(&bogus, "invalid_arguments");
 
@@ -286,7 +302,7 @@ async fn documented_commands_are_discoverable_through_cli_and_http() {
     assert_eq!(status, 400);
     assert_error(&version, "unsupported_contract_version");
     let (status, described_version) = http
-        .get("/api/commands/v1/catalog/system.health?contractVersion=9")
+        .invoke("catalog.describe", 9, json!({"commandId": "system.health"}))
         .await;
     assert_eq!(status, 400);
     assert_error(&described_version, "unsupported_contract_version");
@@ -487,7 +503,7 @@ async fn documented_commands_are_discoverable_through_cli_and_http() {
     let open_config = write_home(open_dir.path(), open_port, SECRET, None);
     start_server(open_dir.path(), open_config).await;
     let open = Http::new(open_port, None);
-    let (status, anonymous) = open.get("/api/commands/v1/catalog").await;
+    let (status, anonymous) = open.invoke("catalog.list", 1, json!({})).await;
     evidence.record(
         "A01.auth",
         "http",
@@ -509,7 +525,7 @@ async fn documented_commands_are_discoverable_through_cli_and_http() {
     );
     start_server(second_dir.path(), second_config).await;
     let (_, second_scopes) = Http::new(second_port, Some("second-runtime-secret"))
-        .get("/api/commands/v1/catalog?availableOnly=false&limit=50")
+        .invoke("catalog.list", 1, json!({"availableOnly": false, "limit": 50}))
         .await;
     assert_eq!(
         second_scopes["data"]["catalogHash"],

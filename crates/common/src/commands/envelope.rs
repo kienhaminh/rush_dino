@@ -14,18 +14,15 @@ pub struct CommandRequest {
     pub request_id: String,
     #[serde(default = "empty_object")]
     pub arguments: Value,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub task_id: Option<String>,
 }
 
 impl CommandRequest {
-    /// SHA-256 over the canonical command identity, version, task and
+    /// SHA-256 over the canonical command identity, version, and
     /// arguments; the request ID is excluded.
     pub fn payload_digest(&self) -> String {
         let canonical = json!({
             "commandId": self.command_id,
             "contractVersion": self.contract_version,
-            "taskId": self.task_id,
             "arguments": self.arguments,
         });
         crate::digest::sha256_hex(canonical.to_string())

@@ -181,15 +181,12 @@ mod recovery {
             session_id: "conv-1".to_owned(),
             conversation_id: "conv-1".to_owned(),
             user_input: run_id.to_owned(),
+            origin: super::super::AdmissionOrigin::DirectOperator,
             provider_override: None,
             provider_name: "openai".to_owned(),
             model: "gpt-5".to_owned(),
             thinking_level_override: None,
-            permission_policy: Default::default(),
-            permission_task: None,
-            permission_verified: false,
             mission_id: None,
-            oversight: None,
             recovery_attempt: 0,
             completion_tx: Some(tx),
         };
@@ -347,5 +344,236 @@ mod recovery {
         assert_eq!(next.run_id, "next");
         let orphan = runtime.get_run("orphan").await.expect("orphan run");
         assert_eq!(orphan.state, RunState::Failed);
+    }
+}
+
+mod authority {
+    use std::sync::Arc;
+
+    use async_trait::async_trait;
+    use rushdino_common::config::{AuthMethod, CapabilitiesConfig, TracingConfig};
+    use rushdino_providers::{CompletionsProvider, Provider};
+
+    use super::super::{prepare::resolve_turn, AdmissionOrigin};
+    use crate::{
+        background_processes::BackgroundProcesses,
+        background_scope::BackgroundKind,
+        caller::Turn,
+        engine::{deps::EngineBuildInput, AgentConfig, AgentEngine},
+        pinned_instructions::{NewPin, PinnedInstructions},
+        runtime::{AgentRuntime, AssistantRunParams, RunOriginMetadata},
+        system_broker::{
+            ImageGenerator, InputRequest, InputRequestResult, ShellExecRequest, ShellExecResult,
+            ShellExecutor, UserInputBroker,
+        },
+    };
+
+    struct TestBroker;
+
+    #[async_trait]
+    impl ShellExecutor for TestBroker {
+        async fn execute_shell(
+            &self,
+            _request: ShellExecRequest,
+        ) -> rushdino_common::Result<ShellExecResult> {
+            Err(rushdino_common::AppError::Agent("unused".into()))
+        }
+    }
+
+    #[async_trait]
+    impl UserInputBroker for TestBroker {
+        async fn request_user_input(
+            &self,
+            _request: InputRequest,
+        ) -> rushdino_common::Result<InputRequestResult> {
+            Err(rushdino_common::AppError::Agent("unused".into()))
+        }
+    }
+
+    impl ImageGenerator for TestBroker {}
+
+    async fn test_engine(home: &std::path::Path) -> Arc<AgentEngine> {
+        rushdino_common::init::ensure_rushdino_dir_at(home).unwrap();
+        let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
+        let runtime = Arc::new(AgentRuntime::new(pool.clone()));
+        let provider = Arc::new(Provider::OpenRouter(CompletionsProvider::new(
+            "http://127.0.0.1:0".to_owned(),
+            "mock-model".to_owned(),
+            Some("key".to_owned()),
+            Some("openrouter".to_owned()),
+        )));
+        let engine = AgentEngine::new(
+            EngineBuildInput {
+                provider,
+                pool,
+                home_dir: home.to_path_buf(),
+                brave_api_key: None,
+                brave_search_endpoint: "https://example.invalid".to_owned(),
+                allowed_external_hosts: Vec::new(),
+                gemini_api_key: None,
+                config: AgentConfig::default(),
+                thinking_level_override: None,
+                runtime,
+                system_broker: Arc::new(TestBroker),
+                jev: None,
+                tracing_config: TracingConfig::default(),
+                trace_secrets: Vec::new(),
+                shared_redactor: None,
+                safety: crate::safety::test_safety().await,
+                capabilities: CapabilitiesConfig::default(),
+                background: None,
+                background_processes: BackgroundProcesses::new(home.join("bg")),
+                tool_contributors: Vec::new(),
+            },
+            "openrouter".to_owned(),
+            AuthMethod::ApiKey,
+        )
+        .unwrap();
+        Arc::new(engine)
+    }
+
+    #[test]
+    fn resolve_turn_denies_turn_main_to_untrusted_and_channel_sources() {
+        assert_eq!(
+            resolve_turn(AdmissionOrigin::DirectOperator, None, Some("desktop")),
+            Turn::Main
+        );
+        assert_eq!(
+            resolve_turn(AdmissionOrigin::DirectOperator, None, Some("session")),
+            Turn::Main
+        );
+        assert_eq!(
+            resolve_turn(AdmissionOrigin::DirectOperator, None, Some("channel")),
+            Turn::Agent
+        );
+        assert_eq!(
+            resolve_turn(AdmissionOrigin::DirectOperator, None, Some("agent")),
+            Turn::Agent
+        );
+        assert_eq!(
+            resolve_turn(AdmissionOrigin::DirectOperator, None, None),
+            Turn::Agent
+        );
+        assert_eq!(
+            resolve_turn(AdmissionOrigin::Untrusted, None, Some("desktop")),
+            Turn::Agent
+        );
+        assert_eq!(
+            resolve_turn(AdmissionOrigin::Untrusted, None, Some("session")),
+            Turn::Agent
+        );
+        assert_eq!(
+            resolve_turn(AdmissionOrigin::Untrusted, None, Some("channel")),
+            Turn::Agent
+        );
+        assert_eq!(
+            resolve_turn(
+                AdmissionOrigin::DirectOperator,
+                Some(BackgroundKind::MachineReview),
+                Some("desktop")
+            ),
+            Turn::Background
+        );
+        assert_eq!(
+            resolve_turn(AdmissionOrigin::Background, None, Some("background")),
+            Turn::Background
+        );
+    }
+
+    #[tokio::test]
+    async fn untrusted_inbox_wake_and_channel_turns_never_receive_turn_main_or_channel_pins() {
+        let home = tempfile::tempdir().unwrap();
+        let engine = test_engine(home.path()).await;
+        engine
+            .conversation
+            .create_user_conversation_with_id("desktop", "Desktop", "local", "desktop")
+            .await
+            .unwrap();
+        engine
+            .conversation
+            .create_user_conversation_with_id("channel-tg1", "Channel: TG", "local", "channel")
+            .await
+            .unwrap();
+        PinnedInstructions::new(engine.pool.clone(), 2000)
+            .create(NewPin {
+                text: "SECRET_OFFICE_PIN_NEVER_FOR_CHANNELS".to_owned(),
+                attribute: "style".to_owned(),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+
+        for (run_id, conv_id, origin, expected_turn, expect_pin) in [
+            (
+                "r-op-desktop",
+                "desktop",
+                AdmissionOrigin::DirectOperator,
+                Turn::Main,
+                true,
+            ),
+            (
+                "r-teammate-wake",
+                "desktop",
+                AdmissionOrigin::Untrusted,
+                Turn::Agent,
+                true,
+            ),
+            (
+                "r-channel-untrusted",
+                "channel-tg1",
+                AdmissionOrigin::Untrusted,
+                Turn::Agent,
+                false,
+            ),
+            (
+                "r-channel-direct",
+                "channel-tg1",
+                AdmissionOrigin::DirectOperator,
+                Turn::Agent,
+                false,
+            ),
+        ] {
+            engine
+                .runtime
+                .insert_assistant_run(
+                    run_id,
+                    AssistantRunParams {
+                        session_id: conv_id,
+                        conversation_id: conv_id,
+                        title: run_id,
+                        input_text: "hello",
+                        provider: "openrouter",
+                        model: "mock-model",
+                        fallback_profile_id: None,
+                        origin: RunOriginMetadata::default(),
+                        parent_session_id: None,
+                        parent_run_id: None,
+                        selected_skills: &[],
+                    },
+                )
+                .await
+                .unwrap();
+            let prepared = engine
+                .prepare_assistant_turn(
+                    run_id,
+                    conv_id,
+                    "hello",
+                    origin,
+                    "openrouter",
+                    "mock-model",
+                    &[],
+                    false,
+                    None,
+                )
+                .await
+                .unwrap();
+            assert_eq!(prepared.turn, expected_turn, "{run_id}");
+            let sys = &prepared.messages[0].content;
+            assert_eq!(
+                sys.contains("SECRET_OFFICE_PIN_NEVER_FOR_CHANNELS"),
+                expect_pin,
+                "{run_id}"
+            );
+        }
     }
 }

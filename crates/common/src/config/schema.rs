@@ -15,34 +15,15 @@ pub enum TlsMode {
     Native,
 }
 
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum PermissionPolicy {
-    #[default]
-    Standard,
-    AutoReview,
-    FullAccess,
-}
-
-fn sandbox_on() -> bool {
-    true
-}
-
+/// Security settings for TLS, SSRF allowlist, and reverse-proxy rate limiting.
+/// Retired keys (`allowed_origins`, `permission_policy`, `sandbox`) in older configs are ignored on load.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SecurityConfig {
-    #[serde(default)]
-    pub permission_policy: PermissionPolicy,
-    /// Whether agent shells run in the write fence where the host has one; off, they run
-    /// without it, Build and Research turns included (docs/features/safety.md).
-    #[serde(default = "sandbox_on")]
-    pub sandbox: bool,
     pub tls_mode: TlsMode,
     /// Required when `tls_mode = "native"`.
     pub tls_cert: Option<PathBuf>,
     /// Required when `tls_mode = "native"`.
     pub tls_key: Option<PathBuf>,
-    /// Empty falls back to localhost-only CORS defaults.
-    pub allowed_origins: Vec<String>,
     /// SSRF: hosts explicitly allowed even if their IPs are in private ranges.
     pub allowed_external_hosts: Vec<String>,
     /// CIDR ranges of trusted reverse proxies whose X-Forwarded-For header is
@@ -55,12 +36,9 @@ pub struct SecurityConfig {
 impl Default for SecurityConfig {
     fn default() -> Self {
         Self {
-            permission_policy: PermissionPolicy::default(),
-            sandbox: true,
             tls_mode: TlsMode::Proxy,
             tls_cert: None,
             tls_key: None,
-            allowed_origins: vec!["http://localhost:28847".to_owned()],
             allowed_external_hosts: Vec::new(),
             trusted_proxies: Vec::new(),
         }
@@ -71,7 +49,7 @@ impl Default for SecurityConfig {
 /// `tool_selection`, `model_selection`, `model_routing`) in an older config are ignored.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AgentSection {
-    /// Use Jev (TypeSafe) for memory ranking, shell risk and tool evaluation. Off by default: the harness then makes none of those calls.
+    /// Use Jev (TypeSafe) for memory ranking and tool evaluation. Off by default: the harness then makes none of those calls.
     #[serde(default)]
     pub jev: bool,
     #[serde(default)]
@@ -142,18 +120,6 @@ impl Default for TracingConfig {
             retention_days: 30,
         }
     }
-}
-
-/// Where the `machine.*` commands look.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(default)]
-pub struct CommandsConfig {
-    /// Home folder `machine.*` measures and cleans; defaults to the user's home.
-    pub machine_home: Option<PathBuf>,
-    /// Folder `machine.scan` walks; defaults to the data volume.
-    pub machine_scan_root: Option<PathBuf>,
-    /// Persistent snapshot file for `machine.scan`; defaults to `<data_dir>/machine-disk-snapshot.json`.
-    pub machine_snapshot_path: Option<PathBuf>,
 }
 
 /// Where to find the local CLIs RushDino drives as backends (Codex, Antigravity).
@@ -456,8 +422,6 @@ pub struct AppConfig {
     #[serde(default)]
     pub auto_compaction: AutoCompactionConfig,
     #[serde(default)]
-    pub commands: CommandsConfig,
-    #[serde(default)]
     pub spaces: SpacesConfig,
 }
 
@@ -503,7 +467,6 @@ impl Default for AppConfig {
             capabilities: CapabilitiesConfig::default(),
             compaction: CompactionConfig::default(),
             auto_compaction: AutoCompactionConfig::default(),
-            commands: CommandsConfig::default(),
             spaces: SpacesConfig::default(),
         }
     }

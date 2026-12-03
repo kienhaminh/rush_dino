@@ -4,8 +4,9 @@ use async_trait::async_trait;
 
 use super::*;
 use crate::{
-    runtime_context::{with_tool_execution_context, ToolExecutionContext},
-    system_broker::{InputRequestResult, ShellExecRequest, ShellExecResult, SystemBroker},
+    runtime_context::ToolExecutionContext,
+    system_broker::{InputRequestResult, UserInputBroker},
+    tool_contract::Tool,
 };
 
 struct MockBroker {
@@ -14,11 +15,7 @@ struct MockBroker {
 }
 
 #[async_trait]
-impl SystemBroker for MockBroker {
-    async fn execute_shell(&self, _request: ShellExecRequest) -> Result<ShellExecResult> {
-        Err(AppError::Agent("unexpected shell execution".to_owned()))
-    }
-
+impl UserInputBroker for MockBroker {
     async fn request_user_input(&self, request: InputRequest) -> Result<InputRequestResult> {
         *self
             .last_request
@@ -36,8 +33,6 @@ fn context() -> ToolExecutionContext {
         run_id: Some("run-1".to_owned()),
         delegation_depth: 0,
         turn: crate::caller::Turn::Agent,
-        permission_policy: crate::caller::PermissionPolicy::default(),
-        permission_task: None,
         workspace_override: None,
         workspace_fenced: false,
         root_run_id: None,
@@ -55,18 +50,19 @@ async fn question_mode_normalizes_and_forwards_request() {
     });
     let tool = RequestUserInputTool::new(broker.clone());
 
-    let output = with_tool_execution_context(
-        context(),
-        tool.execute(json!({
-            "kind": "question",
-            "prompt": "Which project should I target?",
-            "type": "select",
-            "choices": ["rushdino", {"label": "Mobile Gateway", "value": "mobile-gateway"}],
-            "required": true
-        })),
-    )
-    .await
-    .expect("tool should succeed");
+    let output = tool
+        .execute_with_context(
+            &context(),
+            json!({
+                "kind": "question",
+                "prompt": "Which project should I target?",
+                "type": "select",
+                "choices": ["rushdino", {"label": "Mobile Gateway", "value": "mobile-gateway"}],
+                "required": true
+            }),
+        )
+        .await
+        .expect("tool should succeed");
 
     let request = broker
         .last_request
@@ -101,15 +97,15 @@ async fn a_long_question_keeps_its_first_line_as_title_and_all_of_it_as_descript
     let path = format!("/var/folders/{}/draft.md", "x".repeat(300));
     let prompt = format!("Confirm I should rename:\n{path}\n-> final.md");
 
-    with_tool_execution_context(
-        context(),
-        tool.execute(json!({
+    tool.execute_with_context(
+        &context(),
+        json!({
             "kind": "question",
             "prompt": prompt,
             "type": "radio",
             "choices": ["yes", "no"],
             "description": "final.md does not exist yet."
-        })),
+        }),
     )
     .await
     .expect("a long prompt should not fail validation");
@@ -145,24 +141,25 @@ async fn execute_validates_form_defaults_against_their_choices() {
     });
     let tool = RequestUserInputTool::new(broker);
 
-    let error = with_tool_execution_context(
-        context(),
-        tool.execute(json!({
-            "kind": "form",
-            "title": "Pick a target",
-            "fields": [
-                {
-                    "name": "target",
-                    "label": "Target",
-                    "type": "select",
-                    "choices": ["web", "mobile-gateway"],
-                    "defaultValue": "expo"
-                }
-            ]
-        })),
-    )
-    .await
-    .expect_err("invalid default value should fail");
+    let error = tool
+        .execute_with_context(
+            &context(),
+            json!({
+                "kind": "form",
+                "title": "Pick a target",
+                "fields": [
+                    {
+                        "name": "target",
+                        "label": "Target",
+                        "type": "select",
+                        "choices": ["web", "mobile-gateway"],
+                        "defaultValue": "expo"
+                    }
+                ]
+            }),
+        )
+        .await
+        .expect_err("invalid default value should fail");
 
     assert!(error
         .to_string()
@@ -177,19 +174,20 @@ async fn missing_run_context_is_rejected() {
     });
     let tool = RequestUserInputTool::new(broker);
 
-    let error = with_tool_execution_context(
-        ToolExecutionContext {
-            run_id: None,
-            ..context()
-        },
-        tool.execute(json!({
-            "kind": "question",
-            "prompt": "Continue?",
-            "type": "boolean"
-        })),
-    )
-    .await
-    .expect_err("missing run context should fail");
+    let error = tool
+        .execute_with_context(
+            &ToolExecutionContext {
+                run_id: None,
+                ..context()
+            },
+            json!({
+                "kind": "question",
+                "prompt": "Continue?",
+                "type": "boolean"
+            }),
+        )
+        .await
+        .expect_err("missing run context should fail");
 
     assert!(error.to_string().contains("active run context"));
 }
@@ -211,6 +209,7 @@ fn text_fields_reject_choices() {
         choices: vec![ChoiceInput::Value("unexpected".to_owned())],
         section: None,
         visible_when: None,
+        secret: None,
     })
     .expect_err("text fields should reject choices");
 

@@ -1,5 +1,5 @@
 use super::*;
-use crate::runtime_context::{with_tool_execution_context, ToolExecutionContext};
+use crate::{runtime_context::ToolExecutionContext, tool_contract::Tool};
 
 #[tokio::test]
 async fn team_tasks_tool_creates_updates_and_dispatches_in_process() {
@@ -29,30 +29,32 @@ async fn team_tasks_tool_creates_updates_and_dispatches_in_process() {
         ..Default::default()
     };
 
-    let created_raw = with_tool_execution_context(
-        ctx.clone(),
-        tool.execute(json!({
-            "action": "create",
-            "title": "Audit tools",
-            "assigned_agent": "scout",
-            "expected_proof": "test output"
-        })),
-    )
-    .await
-    .unwrap();
+    let created_raw = tool
+        .execute_with_context(
+            &ctx,
+            json!({
+                "action": "create",
+                "title": "Audit tools",
+                "assigned_agent": "scout",
+                "expected_proof": "test output"
+            }),
+        )
+        .await
+        .unwrap();
     let created: Value = serde_json::from_str(&created_raw).unwrap();
     assert_eq!(created["createdBy"], "main");
     let task_id = created["id"].as_str().unwrap().to_owned();
 
-    let dispatched_raw = with_tool_execution_context(
-        ctx,
-        tool.execute(json!({
-            "action": "dispatch",
-            "id": task_id
-        })),
-    )
-    .await
-    .unwrap();
+    let dispatched_raw = tool
+        .execute_with_context(
+            &ctx,
+            json!({
+                "action": "dispatch",
+                "id": task_id
+            }),
+        )
+        .await
+        .unwrap();
     let dispatched: Value = serde_json::from_str(&dispatched_raw).unwrap();
     assert_eq!(dispatched["task"]["status"], "in_progress");
     let inbox = store.inbox("scout", true).await.unwrap();

@@ -3,20 +3,37 @@
 
 pub mod build;
 pub mod design;
+mod module;
 pub mod office;
+pub mod project_source;
 pub mod research;
+pub(crate) mod shared;
+
+pub use module::{SpaceModule, SpaceRuntimeCtx};
+pub(crate) use shared::{
+    active_runs_map_from,
+    git::{
+        current_git_branch, current_git_branch_async, git_repo_toplevel, is_git_dir,
+        safe_git_command, SAFE_GIT_BASE_ARGS, SAFE_GIT_ENV_REMOVALS,
+    },
+    is_active_run, now_iso,
+    safe_fs::{open_regular_file, open_verified_file_inside},
+    slugify,
+};
+#[cfg(test)]
+pub(crate) use shared::safe_fs::opened_inside;
 
 use std::{
     collections::{BTreeMap, HashSet},
     path::{Path, PathBuf},
-    sync::{Arc, RwLock},
+    sync::{Arc, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard},
 };
 
-use rushdino_agent::{AgentEngine, AgentTemplate, Skill, Tool, ToolRegistry};
+use rushdino_agent::{AgentEngine, Skill, Tool, ToolRegistry};
 use rushdino_common::{error::RefusalKind, AppError, Result};
 use rushdino_space::{
-    checked_main_tools, checked_screens, checked_skills, checked_teammates, tool_source, Space,
-    SpaceLedger, SpaceReader, SpaceScreenSpec,
+    checked_main_tools, checked_screens, checked_skills, tool_source, Space, SpaceLedger,
+    SpaceReader, SpaceScreenSpec,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -51,40 +68,36 @@ pub struct SpaceView {
 
 struct VerifiedSpaceAssets {
     tools: Vec<Arc<dyn Tool>>,
-    teammates: Vec<AgentTemplate>,
     skills: Vec<Skill>,
     screens: Vec<SpaceScreenSpec>,
+}
+
+#[derive(Default)]
+struct ActiveSpaceState {
+    /// Main's functions of every Space that is on, by id.
+    tools: BTreeMap<String, Vec<Arc<dyn Tool>>>,
+    /// Space-bundled skills of every Space that is on, by id.
+    skills: BTreeMap<String, Vec<Skill>>,
+    /// UI screens of every Space that is on, by id.
+    screens: BTreeMap<String, Vec<SpaceScreenSpec>>,
+    /// Why each enabled Space stayed off, by id.
+    errors: BTreeMap<String, String>,
 }
 
 pub struct SpaceHost {
     ledger: SpaceLedger,
     reader: SpaceReader,
     packages_dir: Option<PathBuf>,
-    /// Main's functions of every Space that is on, by id.
-    tools: RwLock<BTreeMap<String, Vec<Arc<dyn Tool>>>>,
-    /// Space-owned teammates of every Space that is on, by id.
-    teammates: RwLock<BTreeMap<String, Vec<AgentTemplate>>>,
-    /// Space-bundled skills of every Space that is on, by id.
-    skills: RwLock<BTreeMap<String, Vec<Skill>>>,
-    /// UI screens of every Space that is on, by id.
-    screens: RwLock<BTreeMap<String, Vec<SpaceScreenSpec>>>,
-    /// Why each enabled Space stayed off, by id.
-    errors: RwLock<BTreeMap<String, String>>,
+    state: RwLock<ActiveSpaceState>,
     /// Server dependencies needed to register per-Space operational tools alongside SQL queries.
-    op_tool_context: RwLock<Option<crate::agent_tools::SpaceOpToolContext>>,
+    runtime_ctx: OnceLock<SpaceRuntimeCtx>,
+    /// Built-in server-side Space modules, fixed at startup.
+    modules: BTreeMap<String, Arc<dyn SpaceModule>>,
     /// Held by every switch, install, and uninstall, so one cannot interleave with the other.
     gate: tokio::sync::Mutex<()>,
 }
 
 impl SpaceHost {
-    pub async fn new(
-        pool: SqlitePool,
-        db_path: &Path,
-        spaces: Vec<Arc<dyn Space>>,
-    ) -> Result<Self> {
-        Self::new_with_packages_dir(pool, db_path, spaces, None).await
-    }
-
     pub async fn new_with_packages_dir(
         pool: SqlitePool,
         db_path: &Path,
@@ -97,22 +110,30 @@ impl SpaceHost {
             ledger,
             reader,
             packages_dir,
-            tools: RwLock::new(BTreeMap::new()),
-            teammates: RwLock::new(BTreeMap::new()),
-            skills: RwLock::new(BTreeMap::new()),
-            screens: RwLock::new(BTreeMap::new()),
-            errors: RwLock::new(BTreeMap::new()),
-            op_tool_context: RwLock::new(None),
+            state: RwLock::new(ActiveSpaceState::default()),
+            runtime_ctx: OnceLock::new(),
+            modules: module::builtin_modules(),
             gate: tokio::sync::Mutex::new(()),
         })
     }
 
-    /// Sets the context used to register per-Space operational tools when Spaces are enabled.
-    pub fn set_op_tool_context(&self, ctx: crate::agent_tools::SpaceOpToolContext) {
-        *self
-            .op_tool_context
-            .write()
-            .expect("space op_tool_context lock poisoned") = Some(ctx);
+    fn read_state(&self) -> RwLockReadGuard<'_, ActiveSpaceState> {
+        self.state.read().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn write_state(&self) -> RwLockWriteGuard<'_, ActiveSpaceState> {
+        self.state.write().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Sets the runtime context used to instantiate per-Space operational tools when enabled.
+    pub fn set_runtime_ctx(&self, ctx: SpaceRuntimeCtx) {
+        if self.runtime_ctx.set(ctx).is_err() {
+            tracing::warn!("space runtime_ctx was already set; keeping the first context");
+        }
+    }
+
+    fn module_for(&self, id: &str) -> Option<&Arc<dyn SpaceModule>> {
+        self.modules.get(id)
     }
 
     pub fn ledger(&self) -> &SpaceLedger {
@@ -120,41 +141,24 @@ impl SpaceHost {
     }
 
     pub fn is_enabled(&self, id: &str) -> bool {
-        self.tools
-            .read()
-            .expect("space tools lock poisoned")
-            .contains_key(id)
+        self.read_state().tools.contains_key(id)
     }
 
-    /// Clones every teammate provided by the Spaces that are currently on.
-    pub fn active_teammates(&self) -> Vec<AgentTemplate> {
-        self.teammates
-            .read()
-            .expect("space teammates lock poisoned")
-            .values()
-            .flat_map(|items| items.iter().cloned())
-            .collect()
-    }
-
-    /// Returns the designated Lead bot id for an enabled Space, if it declares one.
-    pub fn lead_bot_id(&self, space_id: &str) -> Option<String> {
-        self.teammates
-            .read()
-            .expect("space teammates lock poisoned")
-            .get(space_id)
-            .and_then(|items| {
-                items
-                    .iter()
-                    .find(|bot| bot.space_lead)
-                    .map(|bot| bot.name.clone())
-            })
+    pub fn require_enabled(&self, id: &str) -> Result<()> {
+        if !self.is_enabled(id) {
+            return Err(AppError::Refused {
+                kind: RefusalKind::Conflict,
+                code: "space_disabled",
+                message: format!("space `{id}` is off"),
+            });
+        }
+        Ok(())
     }
 
     /// Clones every Space-bundled skill currently on, paired with its Space id.
     pub fn active_skills(&self) -> Vec<(String, Skill)> {
-        self.skills
-            .read()
-            .expect("space skills lock poisoned")
+        self.read_state()
+            .skills
             .iter()
             .flat_map(|(space_id, items)| {
                 items
@@ -187,30 +191,22 @@ impl SpaceHost {
     ) {
         let _gate = self.gate.lock().await;
         let mut on_tools = BTreeMap::new();
-        let mut on_teammates = BTreeMap::new();
         let mut on_skills = BTreeMap::new();
         let mut on_screens = BTreeMap::new();
         let mut errors = BTreeMap::new();
-        let mut claimed_teammates = HashSet::new();
         let mut claimed_skills = HashSet::new();
 
         for id in enabled {
             if on_tools.contains_key(id) {
                 continue;
             }
-            let result = self
-                .activate_one(id, &claimed_teammates, &claimed_skills)
-                .await;
+            let result = self.activate_one(id, &claimed_skills).await;
             match result {
                 Ok(assets) => {
-                    for teammate in &assets.teammates {
-                        claimed_teammates.insert(teammate.name.clone());
-                    }
                     for skill in &assets.skills {
                         claimed_skills.insert(skill.name.clone());
                     }
                     on_tools.insert(id.clone(), assets.tools);
-                    on_teammates.insert(id.clone(), assets.teammates);
                     on_skills.insert(id.clone(), assets.skills);
                     on_screens.insert(id.clone(), assets.screens);
                 }
@@ -220,14 +216,12 @@ impl SpaceHost {
                 }
             }
         }
-        *self.tools.write().expect("space tools lock poisoned") = on_tools;
-        *self
-            .teammates
-            .write()
-            .expect("space teammates lock poisoned") = on_teammates;
-        *self.skills.write().expect("space skills lock poisoned") = on_skills;
-        *self.screens.write().expect("space screens lock poisoned") = on_screens;
-        *self.errors.write().expect("space errors lock poisoned") = errors;
+        *self.write_state() = ActiveSpaceState {
+            tools: on_tools,
+            skills: on_skills,
+            screens: on_screens,
+            errors,
+        };
 
         if let Some(registry) = registry {
             self.register_into(registry);
@@ -240,22 +234,11 @@ impl SpaceHost {
     async fn activate_one(
         &self,
         id: &str,
-        claimed_teammates: &HashSet<String>,
         claimed_skills: &HashSet<String>,
     ) -> Result<VerifiedSpaceAssets> {
         let space = self.ledger.space(id)?.clone();
         self.ledger.install(id).await?;
         let tools = checked_main_tools(space.as_ref(), self.reader.clone())?;
-        let teammates = checked_teammates(space.as_ref())?;
-        if let Some(collision) = teammates
-            .iter()
-            .find(|teammate| claimed_teammates.contains(&teammate.name))
-        {
-            return Err(AppError::Validation(format!(
-                "space `{id}` teammate `{}` collides with another enabled Space",
-                collision.name
-            )));
-        }
         let skills = checked_skills(space.as_ref())?;
         if let Some(collision) = skills.iter().find(|skill| {
             claimed_skills.contains(&skill.name) || rushdino_common::skills::is_bundled(&skill.name)
@@ -268,7 +251,6 @@ impl SpaceHost {
         let screens = checked_screens(space.as_ref())?;
         Ok(VerifiedSpaceAssets {
             tools,
-            teammates,
             skills,
             screens,
         })
@@ -276,30 +258,22 @@ impl SpaceHost {
 
     /// Publishes the functions of the Spaces that are on and removes those of the rest.
     pub fn register_into(&self, registry: &ToolRegistry) {
-        let tools = self.tools.read().expect("space tools lock poisoned");
-        let op_ctx = self
-            .op_tool_context
-            .read()
-            .expect("space op_tool_context lock poisoned")
-            .clone();
+        let tools = self.read_state().tools.clone();
+        let runtime_ctx = self.runtime_ctx.get();
         for space in self.ledger.spaces() {
             let source = tool_source(space.id());
-            let ops_source = format!("{source}:ops");
             match tools.get(space.id()) {
                 Some(on) => {
-                    registry.set_external(&source, on.clone());
-                    if let Some(ctx) = op_ctx.as_ref() {
-                        let ops = crate::agent_tools::build_space_op_tools_for(space.id(), ctx);
-                        if ops.is_empty() {
-                            registry.remove_external(&ops_source);
-                        } else {
-                            registry.set_external(&ops_source, ops);
+                    let mut combined = on.clone();
+                    if let Some(ctx) = runtime_ctx {
+                        if let Some(module) = self.module_for(space.id()) {
+                            combined.extend(module.op_tools(ctx));
                         }
                     }
+                    registry.replace_source(source, combined);
                 }
                 None => {
-                    registry.remove_external(&source);
-                    registry.remove_external(&ops_source);
+                    registry.remove_source(&source);
                 }
             }
         }
@@ -312,17 +286,9 @@ impl SpaceHost {
     }
 
     fn register_agent_assets(&self, engine: &AgentEngine) {
-        let teammates: Vec<AgentTemplate> = self
-            .teammates
-            .read()
-            .expect("space teammates lock poisoned")
-            .values()
-            .flat_map(|items| items.iter().cloned())
-            .collect();
-        let skills: Vec<(String, Skill)> = self
+        let state = self.read_state();
+        let skills: Vec<(String, Skill)> = state
             .skills
-            .read()
-            .expect("space skills lock poisoned")
             .iter()
             .flat_map(|(space_id, items)| {
                 items
@@ -331,7 +297,7 @@ impl SpaceHost {
                     .map(move |skill| (space_id.clone(), skill))
             })
             .collect();
-        engine.agent_manager().set_space_teammates(teammates);
+        drop(state);
         engine.skill_manager().set_space_skills(skills);
     }
 
@@ -339,8 +305,8 @@ impl SpaceHost {
     pub async fn query(&self, id: &str, tool_name: &str, args: Value) -> Result<Value> {
         self.ledger.space(id)?;
         let tool = {
-            let tools = self.tools.read().expect("space tools lock poisoned");
-            let space_tools = tools.get(id).ok_or_else(|| AppError::Refused {
+            let state = self.read_state();
+            let space_tools = state.tools.get(id).ok_or_else(|| AppError::Refused {
                 kind: RefusalKind::Conflict,
                 code: "space_disabled",
                 message: format!("space `{id}` is off"),
@@ -358,21 +324,14 @@ impl SpaceHost {
     }
 
     pub async fn status(&self) -> Result<Vec<SpaceView>> {
-        let on = self
-            .tools
-            .read()
-            .expect("space tools lock poisoned")
-            .clone();
-        let screens = self
-            .screens
-            .read()
-            .expect("space screens lock poisoned")
-            .clone();
-        let errors = self
-            .errors
-            .read()
-            .expect("space errors lock poisoned")
-            .clone();
+        let (on_ids, screens, errors) = {
+            let state = self.read_state();
+            (
+                state.tools.keys().cloned().collect::<HashSet<String>>(),
+                state.screens.clone(),
+                state.errors.clone(),
+            )
+        };
         Ok(self
             .ledger
             .status()
@@ -383,13 +342,8 @@ impl SpaceHost {
                     .ledger
                     .space(&status.id)
                     .map(|space| {
-                        let starters = space.starter_bots();
-                        let specs = if starters.is_empty() {
-                            space.teammates()
-                        } else {
-                            starters
-                        };
-                        specs
+                        space
+                            .starter_bots()
                             .into_iter()
                             .map(|spec| SpaceBotSummary {
                                 name: spec
@@ -408,7 +362,7 @@ impl SpaceHost {
                 bots.sort_by(|a, b| b.lead.cmp(&a.lead).then_with(|| a.name.cmp(&b.name)));
                 let lead_bot = bots.iter().find(|b| b.lead).map(|b| b.id.clone());
                 SpaceView {
-                    enabled: on.contains_key(&status.id),
+                    enabled: on_ids.contains(&status.id),
                     screens: screens.get(&status.id).cloned().unwrap_or_default(),
                     lead_bot,
                     bots,
@@ -442,12 +396,7 @@ impl SpaceHost {
     /// if it was installed as a standalone module. Refused while the Space is on.
     pub async fn uninstall(&self, id: &str) -> Result<Option<PathBuf>> {
         let _gate = self.gate.lock().await;
-        if self
-            .tools
-            .read()
-            .expect("space tools lock poisoned")
-            .contains_key(id)
-        {
+        if self.read_state().tools.contains_key(id) {
             return Err(AppError::Refused {
                 kind: RefusalKind::Conflict,
                 code: "space_enabled",
@@ -463,18 +412,159 @@ impl SpaceHost {
         if let Some(dir) = self.packages_dir.as_deref() {
             if rushdino_space::remove_package_dir(dir, id)? {
                 self.ledger.unregister(id);
-                self.errors
-                    .write()
-                    .expect("space errors lock poisoned")
-                    .remove(id);
+                self.write_state().errors.remove(id);
                 return Ok(backup);
             }
         }
         if backup.is_none() {
             return Err(AppError::NotFound(format!("space `{id}` is not installed")));
         }
+        self.write_state().errors.remove(id);
         Ok(backup)
     }
+}
+
+pub(crate) async fn require_space_enabled_middleware(
+    axum::extract::State((state, space_id)): axum::extract::State<(
+        crate::state::AppState,
+        &'static str,
+    )>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Result<axum::response::Response> {
+    require_space_enabled(&state.runtime, space_id)?;
+    Ok(next.run(request).await)
+}
+
+pub(crate) fn require_space_enabled(
+    runtime: &crate::runtime_state::RuntimeState,
+    id: &str,
+) -> Result<()> {
+    match runtime.spaces() {
+        Some(spaces) => spaces.require_enabled(id),
+        None => Err(AppError::Refused {
+            kind: RefusalKind::Conflict,
+            code: "space_disabled",
+            message: format!("space `{id}` is off"),
+        }),
+    }
+}
+
+pub(crate) async fn install_space_and_enable(
+    runtime: &crate::runtime_state::RuntimeState,
+    source: &str,
+) -> Result<SpaceView> {
+    let spaces = runtime
+        .spaces()
+        .ok_or_else(|| AppError::Validation("spaces runtime is not initialized".into()))?;
+    let id = spaces.install_package(source).await?;
+    let was_installed = spaces.ledger().is_installed(&id).await?;
+    update_space_enabled_config(runtime, &id, Some(true)).await?;
+    if !was_installed && spaces.is_enabled(&id) {
+        seed_space_starter_bots(runtime, spaces.as_ref(), &id).await?;
+    }
+    find_space_view(
+        spaces.as_ref(),
+        &id,
+        &format!("space `{id}` is not installed"),
+    )
+    .await
+}
+
+pub(crate) async fn toggle_space_enabled(
+    runtime: &crate::runtime_state::RuntimeState,
+    id: &str,
+    want_enabled: Option<bool>,
+) -> Result<SpaceView> {
+    let not_in_build = format!("space `{id}` is not in this build");
+    let spaces = runtime
+        .spaces()
+        .ok_or_else(|| AppError::NotFound(not_in_build.clone()))?;
+    spaces.ledger().space(id)?;
+    let was_installed = spaces.ledger().is_installed(id).await?;
+    update_space_enabled_config(runtime, id, want_enabled).await?;
+    if !was_installed && spaces.is_enabled(id) {
+        seed_space_starter_bots(runtime, spaces.as_ref(), id).await?;
+    }
+    find_space_view(spaces.as_ref(), id, &not_in_build).await
+}
+
+pub(crate) async fn uninstall_space(
+    runtime: &crate::runtime_state::RuntimeState,
+    id: &str,
+) -> Result<Option<PathBuf>> {
+    let spaces = runtime
+        .spaces()
+        .ok_or_else(|| AppError::NotFound(format!("space `{id}` is not in this build")))?;
+    let backup = spaces.uninstall(id).await?;
+    let guard = runtime.config_store().lock_write().await?;
+    let mut updated = guard.load_config()?;
+    if updated.spaces.enabled.iter().any(|item| item == id) {
+        updated.spaces.enabled.retain(|item| item != id);
+        guard.save_config(&updated)?;
+        runtime.update_config(Arc::new(updated));
+    }
+    drop(guard);
+    Ok(backup)
+}
+
+async fn update_space_enabled_config(
+    runtime: &crate::runtime_state::RuntimeState,
+    id: &str,
+    want_enabled: Option<bool>,
+) -> Result<()> {
+    let guard = runtime.config_store().lock_write().await?;
+    let mut updated = guard.load_config()?;
+    let currently_enabled = updated.spaces.enabled.iter().any(|item| item == id);
+    let next_enabled = want_enabled.unwrap_or(!currently_enabled);
+    if next_enabled {
+        if !currently_enabled {
+            updated.spaces.enabled.push(id.to_owned());
+        }
+    } else {
+        updated.spaces.enabled.retain(|item| item != id);
+    }
+    guard.save_config(&updated)?;
+    runtime.switch_spaces(&updated.spaces).await;
+    Ok(())
+}
+
+async fn find_space_view(spaces: &SpaceHost, id: &str, missing_msg: &str) -> Result<SpaceView> {
+    spaces
+        .status()
+        .await?
+        .into_iter()
+        .find(|space| space.id == id)
+        .ok_or_else(|| AppError::NotFound(missing_msg.to_owned()))
+}
+
+async fn seed_space_starter_bots(
+    runtime: &crate::runtime_state::RuntimeState,
+    spaces: &SpaceHost,
+    space_id: &str,
+) -> Result<()> {
+    let space = spaces.ledger().space(space_id)?.clone();
+    let starters = rushdino_space::checked_starter_bots(space.as_ref())?;
+    if starters.is_empty() {
+        return Ok(());
+    }
+    let offline = if runtime.engine_opt().is_none() {
+        Some(crate::agent_workspace_service::offline_agent_manager(runtime).await?)
+    } else {
+        None
+    };
+    let engine = runtime.engine_opt();
+    let manager = engine
+        .as_ref()
+        .map(|eng| eng.agent_manager())
+        .or(offline.as_ref())
+        .expect("agent manager");
+    for template in starters {
+        if manager.get(&template.name).is_none() {
+            manager.save_bot(&template).await?;
+        }
+    }
+    Ok(())
 }
 
 #[allow(dead_code)]

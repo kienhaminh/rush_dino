@@ -240,6 +240,7 @@ impl ConversationManager {
             return Err(AppError::NotFound(format!("conversation {id} not found")));
         }
         tx.commit().await?;
+        self.notify_commit(id);
         Ok(())
     }
 

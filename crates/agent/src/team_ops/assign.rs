@@ -22,6 +22,7 @@ pub async fn assign_work(
     input: AssignWorkInput,
     profile_id: &str,
     model: &str,
+    context: Option<&crate::runtime_context::ToolExecutionContext>,
 ) -> Result<AssignmentRecord> {
     let agent_id = normalize_agent_name(&input.agent_id);
     let message = input.message.trim();
@@ -51,18 +52,13 @@ pub async fn assign_work(
             .transpose()?
     };
 
-    let context = crate::runtime_context::current_tool_execution_context();
     let (
         sender,
         mission_id,
         root_chat_conversation_id,
         root_run_id,
         hop_count,
-        permission_policy,
-        permission_task,
-        permission_verified,
-        oversight_override,
-    ) = if let Some(ctx) = &context {
+    ) = if let Some(ctx) = context {
         let sender = ctx.actor_id.trim().to_owned();
         if sender.is_empty() {
             return Err(AppError::Validation(
@@ -118,10 +114,6 @@ pub async fn assign_work(
                 .or_else(|| ctx.conversation_id.clone()),
             ctx.root_run_id.clone().or_else(|| ctx.run_id.clone()),
             Some(next_hop),
-            Some(ctx.permission_policy),
-            ctx.permission_task.clone(),
-            Some(ctx.permission_verified),
-            None,
         )
     } else {
         (
@@ -129,10 +121,6 @@ pub async fn assign_work(
             None,
             None,
             None,
-            None,
-            None,
-            None,
-            Some(true),
             None,
         )
     };
@@ -164,10 +152,6 @@ pub async fn assign_work(
             root_chat_conversation_id,
             root_run_id,
             hop_count,
-            permission_policy,
-            permission_task,
-            permission_verified,
-            oversight_override,
             ..Default::default()
         })
         .await?;

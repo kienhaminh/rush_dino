@@ -92,22 +92,46 @@ async fn reply(State(script): State<Script>, Json(body): Json<Value>) -> String 
             format!("{events}data: {delta}\n\ndata: {done}\n\n")
         }
         Wire::Anthropic => {
-            let mut content = Vec::new();
+            let mut events = format!(
+                "data: {}\n\n",
+                json!({"type":"message_start","message":{"usage":{"input_tokens":3}}})
+            );
+            let mut block_ix = 0usize;
             if response["signed"] == true {
-                content
-                    .push(json!({"type":"thinking","thinking":"","signature":"fixture-signature"}));
+                for ev in [
+                    json!({"type":"content_block_start","index":block_ix,"content_block":{"type":"thinking","thinking":""}}),
+                    json!({"type":"content_block_delta","index":block_ix,"delta":{"type":"signature_delta","signature":"fixture-signature"}}),
+                    json!({"type":"content_block_stop","index":block_ix}),
+                ] {
+                    events.push_str(&format!("data: {ev}\n\n"));
+                }
+                block_ix += 1;
             }
-            content.push(json!({"type":"text","text":text}));
-            content.extend(calls.iter().enumerate().map(|(ordinal, call)| {
-                json!({
-                    "type":"tool_use","id":format!("call-{index}-{ordinal}"),
-                    "name":call["name"],"input":call["arguments"]
-                })
-            }));
-            json!({"content":content,
-                "stop_reason":if limited {"max_tokens"} else {"end_turn"},
-                "usage":{"input_tokens":3,"output_tokens":7}})
-            .to_string()
+            for ev in [
+                json!({"type":"content_block_start","index":block_ix,"content_block":{"type":"text","text":""}}),
+                json!({"type":"content_block_delta","index":block_ix,"delta":{"type":"text_delta","text":text}}),
+                json!({"type":"content_block_stop","index":block_ix}),
+            ] {
+                events.push_str(&format!("data: {ev}\n\n"));
+            }
+            block_ix += 1;
+            for (ordinal, call) in calls.iter().enumerate() {
+                for ev in [
+                    json!({"type":"content_block_start","index":block_ix,"content_block":{"type":"tool_use","id":format!("call-{index}-{ordinal}"),"name":call["name"]}}),
+                    json!({"type":"content_block_delta","index":block_ix,"delta":{"type":"input_json_delta","partial_json":call["arguments"].to_string()}}),
+                    json!({"type":"content_block_stop","index":block_ix}),
+                ] {
+                    events.push_str(&format!("data: {ev}\n\n"));
+                }
+                block_ix += 1;
+            }
+            let delta = json!({
+                "type":"message_delta",
+                "delta":{"stop_reason":if limited {"max_tokens"} else {"end_turn"}},
+                "usage":{"output_tokens":7}
+            });
+            let stop = json!({"type":"message_stop"});
+            format!("{events}data: {delta}\n\ndata: {stop}\n\n")
         }
     }
 }
@@ -167,6 +191,7 @@ impl Fixture {
     async fn run(
         &self,
         registry: Arc<ToolRegistry>,
+        exec_ctx: &rushdino_agent::runtime_context::ToolExecutionContext,
         max_iterations: usize,
     ) -> rushdino_common::Result<(
         ChatResponse,
@@ -177,6 +202,7 @@ impl Fixture {
             self.provider.clone(),
             registry.clone(),
             Arc::new(SessionToolContext::new(registry.enabled_tools())),
+            exec_ctx,
             vec![Message::new("question", Role::User, "Explain the result.")],
             &AgentConfig {
                 max_iterations,
@@ -198,11 +224,7 @@ impl Drop for Fixture {
 
 #[tokio::test]
 async fn steering_during_truncation_discards_the_stale_partial_answer() {
-    use rushdino_agent::{
-        approval_checkpoint::{bind_pool, scope},
-        caller::{PermissionPolicy, Turn},
-        runtime_context::{with_tool_execution_context, ToolExecutionContext},
-    };
+    use rushdino_agent::{caller::Turn, runtime_context::ToolExecutionContext};
     let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
     sqlx::query("INSERT INTO runtime_runs(id,kind,state,conversation_id,title,provider,model,created_at,updated_at) VALUES('run','assistant','running','desktop','test','p','m','now','now')")
         .execute(pool.as_ref()).await.unwrap();
@@ -227,29 +249,21 @@ async fn steering_during_truncation_discards_the_stale_partial_answer() {
         root_chat: None,
         parent_context: None,
         turn: Turn::Main,
-        permission_policy: PermissionPolicy::Standard,
-        permission_task: None,
+        run_pool: Some(pool.clone()),
         ..Default::default()
     };
-    let result = scope(
-        json!({"run_id":"run"}),
-        bind_pool(pool.clone(), with_tool_execution_context(context, async {
-            let (result, ()) = tokio::join!(
-                fixture.run(Arc::new(ToolRegistry::new()), 0),
-                async {
-                    fixture.script.arrived.notified().await;
-                    sqlx::query("INSERT INTO messages(id,conversation_id,role,content,created_at) VALUES('steer','desktop','user','Use the updated instructions.','2026-11-14T00:00:00Z')")
-                        .execute(pool.as_ref()).await.unwrap();
-                    sqlx::query("INSERT INTO run_steering(run_id,request_id,message_id) VALUES('run','steer','steer')")
-                        .execute(pool.as_ref()).await.unwrap();
-                    fixture.script.release.add_permits(1);
-                }
-            );
-            result
-        })),
-    )
-    .await
-    .unwrap();
+    let (result, ()) = tokio::join!(
+        fixture.run(Arc::new(ToolRegistry::new()), &context, 0),
+        async {
+            fixture.script.arrived.notified().await;
+            sqlx::query("INSERT INTO messages(id,conversation_id,role,content,created_at) VALUES('steer','desktop','user','Use the updated instructions.','2026-11-14T00:00:00Z')")
+                .execute(pool.as_ref()).await.unwrap();
+            sqlx::query("INSERT INTO run_steering(run_id,request_id,message_id) VALUES('run','steer','steer')")
+                .execute(pool.as_ref()).await.unwrap();
+            fixture.script.release.add_permits(1);
+        }
+    );
+    let result = result.unwrap();
     assert_eq!(result.0.content, "Updated answer.");
     let requests = fixture.script.requests.lock().unwrap();
     assert_eq!(
@@ -274,8 +288,14 @@ async fn truncated_text_continues_without_spending_tool_rounds_on_every_wire() {
             ],
         )
         .await;
-        let (response, transcript, timing) =
-            fixture.run(Arc::new(ToolRegistry::new()), 0).await.unwrap();
+        let (response, transcript, timing) = fixture
+            .run(
+                Arc::new(ToolRegistry::new()),
+                &rushdino_agent::runtime_context::ToolExecutionContext::default(),
+                0,
+            )
+            .await
+            .unwrap();
         assert_eq!(response.content, "The answer is forty-two.", "{wire:?}");
         assert_eq!(response.usage.unwrap().total_tokens, 30);
         assert_eq!(
@@ -313,7 +333,14 @@ async fn an_interrupted_tool_batch_never_executes_until_regenerated_in_full() {
             home.path().to_owned(),
             Arc::new(rushdino_agent::file_state::FileStateStore::default()),
         ));
-        let (_, _, timing) = fixture.run(registry, 1).await.unwrap();
+        let (_, _, timing) = fixture
+            .run(
+                registry,
+                &rushdino_agent::runtime_context::ToolExecutionContext::default(),
+                1,
+            )
+            .await
+            .unwrap();
         assert!(!home.path().join("interrupted.txt").exists(), "{wire:?}");
         assert_eq!(
             std::fs::read_to_string(home.path().join("complete.txt")).unwrap(),
@@ -332,7 +359,11 @@ async fn output_limit_exhaustion_fails_instead_of_completing_with_partial_text()
     )
     .await;
     let error = fixture
-        .run(Arc::new(ToolRegistry::new()), 0)
+        .run(
+            Arc::new(ToolRegistry::new()),
+            &rushdino_agent::runtime_context::ToolExecutionContext::default(),
+            0,
+        )
         .await
         .unwrap_err();
     assert!(error.to_string().contains("incomplete"), "{error}");
@@ -347,109 +378,24 @@ async fn only_output_limits_request_continuation() {
             vec![json!({"text":"No continuation.","reason":reason})],
         )
         .await;
-        let (response, _, _) = fixture.run(Arc::new(ToolRegistry::new()), 0).await.unwrap();
+        let (response, _, _) = fixture
+            .run(
+                Arc::new(ToolRegistry::new()),
+                &rushdino_agent::runtime_context::ToolExecutionContext::default(),
+                0,
+            )
+            .await
+            .unwrap();
         assert_eq!(response.content, "No continuation.");
         assert_eq!(fixture.script.requests.lock().unwrap().len(), 1, "{reason}");
     }
 }
 
 #[tokio::test]
-async fn continuation_budget_survives_tool_rounds_and_checkpoint_recovery() {
-    use rushdino_agent::approval_checkpoint::{current, scope};
-    let home = tempfile::tempdir().unwrap();
-    let registry = Arc::new(ToolRegistry::new());
-    registry.register(rushdino_agent::tools::file_write::FileWriteTool::new(
-        home.path().to_owned(),
-        Arc::new(rushdino_agent::file_state::FileStateStore::default()),
-    ));
-    let fixture = Fixture::new(
-        Wire::Completions,
-        vec![
-            json!({"limited":true}),
-            json!({"limited":true}),
-            json!({"calls":[{"name":"write","arguments":{"path":"result.txt","content":"saved"}}]}),
-            json!({"limited":true}),
-        ],
-    )
-    .await;
-    let (result, checkpoint) = scope(json!({}), async {
-        let result = fixture.run(registry.clone(), 1).await;
-        (result, current().unwrap())
-    })
-    .await;
-    assert!(result.unwrap_err().to_string().contains("incomplete"));
-    assert_eq!(fixture.script.requests.lock().unwrap().len(), 4);
-    assert_eq!(
-        std::fs::read_to_string(home.path().join("result.txt")).unwrap(),
-        "saved"
-    );
-    let resumed = Fixture::new(Wire::Completions, vec![json!({"limited":true})]).await;
-    let result = scope(checkpoint, resumed.run(registry, 1)).await;
-    assert!(result.unwrap_err().to_string().contains("incomplete"));
-    assert_eq!(
-        resumed.script.requests.lock().unwrap().len(),
-        1,
-        "recovery cannot refill the budget"
-    );
-}
-
-#[tokio::test]
-async fn recovery_during_a_continuation_cannot_refill_its_durable_budget() {
-    use rushdino_agent::approval_checkpoint::{bind_pool, scope, ApprovalCheckpointStore};
-    for prior_tool in [false, true] {
-        let home = tempfile::tempdir().unwrap();
-        let pool = Arc::new(
-            rushdino_common::test_db::file_pool(&home.path().join("data.db"))
-                .await
-                .unwrap(),
-        );
-        sqlx::query("INSERT INTO runtime_runs(id,kind,state,conversation_id,title,provider,model,created_at,updated_at) VALUES('run','assistant','running','desktop','test','p','m','now','now')")
-            .execute(pool.as_ref()).await.unwrap();
-        let store = ApprovalCheckpointStore::new(pool.clone());
-        let checkpoint = json!({"run_id":"run"});
-        store.save_chain("run", &checkpoint).await.unwrap();
-        let registry = Arc::new(ToolRegistry::new());
-        registry.register(rushdino_agent::tools::file_write::FileWriteTool::new(
-            home.path().to_owned(),
-            Arc::new(rushdino_agent::file_state::FileStateStore::default()),
-        ));
-        let mut replies = Vec::new();
-        if prior_tool {
-            replies.push(json!({"calls":[{"name":"write","arguments":{"path":"effect.txt","content":"saved"}}]}));
-        }
-        replies.extend([
-            json!({"limited":true}),
-            json!({"limited":true}),
-            json!({"text":"pending"}),
-        ]);
-        let fixture = Fixture::new(Wire::Completions, replies).await;
-        fixture
-            .script
-            .pause_at
-            .store(if prior_tool { 3 } else { 2 }, Ordering::SeqCst);
-        let saved = scope(checkpoint, bind_pool(pool, async {
-            tokio::select! {
-                result = fixture.run(registry.clone(), 1) => panic!("expected in-flight continuation: {result:?}"),
-                _ = fixture.script.arrived.notified() => store.chain_for_run("run").await.unwrap().unwrap(),
-            }
-        })).await;
-        let resumed = Fixture::new(Wire::Completions, vec![json!({"limited":true})]).await;
-        let error = scope(saved, resumed.run(registry, 1)).await.unwrap_err();
-        assert!(error.to_string().contains("incomplete"), "{error}");
-        assert_eq!(
-            resumed.script.requests.lock().unwrap().len(),
-            1,
-            "in-flight reservations survive recovery, prior_tool={prior_tool}"
-        );
-        assert_eq!(home.path().join("effect.txt").exists(), prior_tool);
-    }
-}
-
-#[tokio::test]
 async fn continuation_keeps_sent_progress_but_refuses_to_send_it_again() {
     use rushdino_agent::{
-        caller::{PermissionPolicy, Turn},
-        runtime_context::{with_tool_execution_context, ToolExecutionContext},
+        caller::Turn,
+        runtime_context::ToolExecutionContext,
         tools::send_message::SendUserTool,
     };
     for repeated_tool in [None, Some("send_user"), Some("write")] {
@@ -494,11 +440,9 @@ async fn continuation_keeps_sent_progress_but_refuses_to_send_it_again() {
             root_chat: None,
             parent_context: None,
             turn: Turn::Main,
-            permission_policy: PermissionPolicy::Standard,
-            permission_task: None,
             ..Default::default()
         };
-        let result = with_tool_execution_context(context, fixture.run(registry, 2)).await;
+        let result = fixture.run(registry, &context, 2).await;
         if repeated_tool.is_some() {
             let error = result.expect_err("regeneration cannot repeat a completed tool");
             assert!(error.to_string().contains("incomplete"), "{error}");
@@ -539,7 +483,14 @@ async fn anthropic_continuation_keeps_signed_thinking_before_text_and_tool_resul
         home.path().to_owned(),
         Arc::new(rushdino_agent::file_state::FileStateStore::default()),
     ));
-    let (_, _, timing) = fixture.run(registry, 1).await.unwrap();
+    let (_, _, timing) = fixture
+        .run(
+            registry,
+            &rushdino_agent::runtime_context::ToolExecutionContext::default(),
+            1,
+        )
+        .await
+        .unwrap();
     assert_eq!(std::fs::read_to_string(path).unwrap(), "whole");
     assert_eq!(timing.len(), 1);
     let requests = fixture.script.requests.lock().unwrap();

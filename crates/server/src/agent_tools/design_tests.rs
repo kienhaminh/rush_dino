@@ -37,7 +37,7 @@ async fn design_space_tool_schema_and_reads_work() {
 
     let data_dir = dir.path().join("data");
     std::fs::create_dir_all(&data_dir).unwrap();
-    let tool = DesignSpaceTool::new(pool, data_dir);
+    let tool = DesignSpaceTool::new(crate::spaces::design::DesignStore::new(pool, data_dir));
     assert_eq!(tool.name(), "design_space");
     assert!(tool.concurrency_safe());
     let params = tool.parameters();

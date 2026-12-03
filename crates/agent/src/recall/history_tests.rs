@@ -1,5 +1,5 @@
 use super::*;
-use crate::runtime_context::{with_tool_execution_context, ToolExecutionContext};
+use crate::runtime_context::ToolExecutionContext;
 
 fn context(id: &str) -> ToolExecutionContext {
     ToolExecutionContext {
@@ -9,8 +9,6 @@ fn context(id: &str) -> ToolExecutionContext {
         run_id: Some("run".into()),
         delegation_depth: 0,
         turn: crate::caller::Turn::Agent,
-        permission_policy: crate::caller::PermissionPolicy::default(),
-        permission_task: None,
         workspace_override: None,
         workspace_fenced: false,
         root_run_id: None,
@@ -65,12 +63,10 @@ async fn recall_is_read_only_attributed_shared_by_members_and_external_sources_a
         sqlx::query("INSERT INTO messages (id,conversation_id,role,content,created_at) VALUES (?,?,'assistant',?,'2026-09-25T00:00:00Z')").bind(id).bind(conversation).bind(content).execute(pool.as_ref()).await.unwrap();
     }
     let tool = HistoryRecall::new(pool.clone());
-    let local = with_tool_execution_context(
-        context("desktop"),
-        tool.run(json!({"action":"search","query":"Research result"})),
-    )
-    .await
-    .unwrap();
+    let local = tool
+        .run(&context("desktop"), json!({"action":"search","query":"Research result"}))
+        .await
+        .unwrap();
     let local: Value = serde_json::from_str(&local).unwrap();
     assert_eq!(local["items"].as_array().unwrap().len(), 3);
     assert!(local["items"]
@@ -83,12 +79,10 @@ async fn recall_is_read_only_attributed_shared_by_members_and_external_sources_a
         .unwrap()
         .iter()
         .any(|v| v["source"] == "agent" && v["kind"] == "agent" && v["messageId"] == "m3"));
-    let read_agent = with_tool_execution_context(
-        context("desktop"),
-        tool.run(json!({"action":"read","conversationId":"agent-session"})),
-    )
-    .await
-    .unwrap();
+    let read_agent = tool
+        .run(&context("desktop"), json!({"action":"read","conversationId":"agent-session"}))
+        .await
+        .unwrap();
     let read_agent: Value = serde_json::from_str(&read_agent).unwrap();
     assert_eq!(read_agent["items"][0]["messageId"], "m3");
 
@@ -99,46 +93,36 @@ async fn recall_is_read_only_attributed_shared_by_members_and_external_sources_a
     let mut delegated = teammate.clone();
     delegated.delegation_depth = 1;
     for member in [teammate, delegated] {
-        let results = with_tool_execution_context(
-            member,
-            tool.run(json!({"action":"search","query":"Research result"})),
-        )
-        .await
-        .unwrap();
+        let results = tool
+            .run(&member, json!({"action":"search","query":"Research result"}))
+            .await
+            .unwrap();
         let results: Value = serde_json::from_str(&results).unwrap();
         assert_eq!(results, local);
     }
-    let external = with_tool_execution_context(
-        context("external-chat"),
-        tool.run(json!({"action":"search","query":"Research result"})),
-    )
-    .await
-    .unwrap();
+    let external = tool
+        .run(&context("external-chat"), json!({"action":"search","query":"Research result"}))
+        .await
+        .unwrap();
     let external: Value = serde_json::from_str(&external).unwrap();
     assert_eq!(external["items"].as_array().unwrap().len(), 1);
-    assert!(with_tool_execution_context(
-        context("external-chat"),
-        tool.run(json!({"action":"read","conversationId":"desktop"}))
-    )
-    .await
-    .is_err());
-    assert!(with_tool_execution_context(
-        context("external-chat"),
-        tool.run(json!({"action":"read","conversationId":"agent-session"}))
-    )
-    .await
-    .is_err());
-    let page = with_tool_execution_context(
-        context("desktop"),
-        tool.run(json!({"action":"search","query":"Research result","limit":1})),
-    )
-    .await
-    .unwrap();
+    assert!(tool
+        .run(&context("external-chat"), json!({"action":"read","conversationId":"desktop"}))
+        .await
+        .is_err());
+    assert!(tool
+        .run(&context("external-chat"), json!({"action":"read","conversationId":"agent-session"}))
+        .await
+        .is_err());
+    let page = tool
+        .run(&context("desktop"), json!({"action":"search","query":"Research result","limit":1}))
+        .await
+        .unwrap();
     let page: Value = serde_json::from_str(&page).unwrap();
-    let next = with_tool_execution_context(
-        context("desktop"),
-        tool.run(json!({"action":"search","query":"Research result","limit":1,"before":page["nextBefore"]})),
-    ).await.unwrap();
+    let next = tool
+        .run(&context("desktop"), json!({"action":"search","query":"Research result","limit":1,"before":page["nextBefore"]}))
+        .await
+        .unwrap();
     let next: Value = serde_json::from_str(&next).unwrap();
     assert_eq!(next["items"].as_array().unwrap().len(), 1);
     assert_ne!(
@@ -172,13 +156,10 @@ async fn search_ranks_older_multi_term_match_ahead_of_newer_weak_match() {
     )
     .await;
 
-    let result = with_tool_execution_context(
-        context("desktop"),
-        HistoryRecall::new(pool.clone())
-            .run(json!({"action":"search","query":"amber violet silver"})),
-    )
-    .await
-    .unwrap();
+    let result = HistoryRecall::new(pool.clone())
+        .run(&context("desktop"), json!({"action":"search","query":"amber violet silver"}))
+        .await
+        .unwrap();
     let result: Value = serde_json::from_str(&result).unwrap();
     assert_eq!(result["items"].as_array().unwrap().len(), 2);
     assert_eq!(result["items"][0]["messageId"], "older-complete");
@@ -196,12 +177,10 @@ async fn search_recalls_vietnamese_text_without_diacritics() {
     )
     .await;
 
-    let result = with_tool_execution_context(
-        context("desktop"),
-        HistoryRecall::new(pool.clone()).run(json!({"action":"search","query":"nguoi"})),
-    )
-    .await
-    .unwrap();
+    let result = HistoryRecall::new(pool.clone())
+        .run(&context("desktop"), json!({"action":"search","query":"nguoi"}))
+        .await
+        .unwrap();
     let result: Value = serde_json::from_str(&result).unwrap();
     assert_eq!(result["items"][0]["messageId"], "vietnamese");
 }
@@ -219,12 +198,10 @@ async fn search_snippet_keeps_late_match_within_a_bounded_excerpt() {
     )
     .await;
 
-    let result = with_tool_execution_context(
-        context("desktop"),
-        HistoryRecall::new(pool.clone()).run(json!({"action":"search","query":"late-match"})),
-    )
-    .await
-    .unwrap();
+    let result = HistoryRecall::new(pool.clone())
+        .run(&context("desktop"), json!({"action":"search","query":"late-match"}))
+        .await
+        .unwrap();
     let result: Value = serde_json::from_str(&result).unwrap();
     let snippet = result["items"][0]["content"].as_str().unwrap();
     assert!(snippet.contains("late-match"));
@@ -244,12 +221,10 @@ async fn search_snippet_keeps_late_match_within_a_bounded_excerpt() {
         "2026-09-26T00:00:00Z",
     )
     .await;
-    let result = with_tool_execution_context(
-        context("desktop"),
-        HistoryRecall::new(pool.clone()).run(json!({"action":"search","query":long_term})),
-    )
-    .await
-    .unwrap();
+    let result = HistoryRecall::new(pool.clone())
+        .run(&context("desktop"), json!({"action":"search","query":long_term}))
+        .await
+        .unwrap();
     let result: Value = serde_json::from_str(&result).unwrap();
     let snippet = result["items"][0]["content"].as_str().unwrap();
     assert_eq!(result["items"][0]["messageId"], "max-length-match");
@@ -283,7 +258,8 @@ async fn ranked_pages_exhaust_equal_rank_matches_without_duplicates() {
         if !before.is_null() {
             args["before"] = before;
         }
-        let result = with_tool_execution_context(context("desktop"), tool.run(args))
+        let result = tool
+            .run(&context("desktop"), args)
             .await
             .unwrap();
         let result: Value = serde_json::from_str(&result).unwrap();
@@ -308,20 +284,16 @@ async fn search_quotes_fts_syntax_and_rejects_punctuation_only_input() {
     )
     .await;
     let tool = HistoryRecall::new(pool.clone());
-    let result = with_tool_execution_context(
-        context("desktop"),
-        tool.run(json!({"action":"search","query":"alpha\" OR * NEAR/2"})),
-    )
-    .await
-    .unwrap();
+    let result = tool
+        .run(&context("desktop"), json!({"action":"search","query":"alpha\" OR * NEAR/2"}))
+        .await
+        .unwrap();
     let result: Value = serde_json::from_str(&result).unwrap();
     assert_eq!(result["items"][0]["messageId"], "syntax-safe");
-    assert!(with_tool_execution_context(
-        context("desktop"),
-        tool.run(json!({"action":"search","query":"... ***"})),
-    )
-    .await
-    .is_err());
+    assert!(tool
+        .run(&context("desktop"), json!({"action":"search","query":"... ***"}))
+        .await
+        .is_err());
 }
 
 #[tokio::test]
@@ -342,14 +314,15 @@ async fn get_reads_entire_long_message_in_unicode_pages_without_widening_authori
     let mut offset = 0;
     let mut reconstructed = String::new();
     loop {
-        let result = with_tool_execution_context(
-            context("desktop"),
-            tool.run(json!({
-                "action":"get", "messageId":"long-evidence", "offset":offset
-            })),
-        )
-        .await
-        .unwrap();
+        let result = tool
+            .run(
+                &context("desktop"),
+                json!({
+                    "action":"get", "messageId":"long-evidence", "offset":offset
+                }),
+            )
+            .await
+            .unwrap();
         let result: Value = serde_json::from_str(&result).unwrap();
         let item = &result["items"][0];
         assert_eq!(item["conversationId"], "agent-long");
@@ -366,20 +339,22 @@ async fn get_reads_entire_long_message_in_unicode_pages_without_widening_authori
         }
     }
     assert_eq!(reconstructed, body);
-    assert!(with_tool_execution_context(
-        context("external"),
-        tool.run(json!({
-            "action":"get", "messageId":"long-evidence"
-        }))
-    )
-    .await
-    .is_err());
-    assert!(with_tool_execution_context(
-        context("desktop"),
-        tool.run(json!({
-            "action":"get", "messageId":"long-evidence", "conversationId":"desktop"
-        }))
-    )
-    .await
-    .is_err());
+    assert!(tool
+        .run(
+            &context("external"),
+            json!({
+                "action":"get", "messageId":"long-evidence"
+            }),
+        )
+        .await
+        .is_err());
+    assert!(tool
+        .run(
+            &context("desktop"),
+            json!({
+                "action":"get", "messageId":"long-evidence", "conversationId":"desktop"
+            }),
+        )
+        .await
+        .is_err());
 }

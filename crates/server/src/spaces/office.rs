@@ -3,13 +3,20 @@
 
 use std::collections::BTreeMap;
 
-use chrono::{NaiveDate, SecondsFormat, Utc};
+use chrono::NaiveDate;
+use rushdino_agent::conversation::ConversationManager;
+use rushdino_common::{error::RefusalKind, models::LOCAL_CONVERSATION_OWNER_ID, AppError, Result};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Value};
 use sqlx::{Row, SqlitePool};
 use uuid::Uuid;
 
-use rushdino_common::{error::RefusalKind, AppError, Result};
+use super::now_iso;
+use crate::run_operations::SteeringInput;
+use crate::runtime_state::RuntimeState;
+use crate::spaces::shared::turns::{require_turn_message, submit_or_steer_turn, SpaceTurnInput};
+
+const OFFICE_SKILL: &str = "office-writer";
 
 #[path = "office_markdown.rs"]
 mod markdown;
@@ -23,7 +30,7 @@ pub const MAX_TAG_CHARS: usize = 40;
 const MAX_TITLE_CHARS: usize = 200;
 const MAX_ID_CHARS: usize = 64;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Section {
     #[default]
@@ -159,7 +166,7 @@ pub struct Page {
     pub conversation_id: Option<String>,
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct NewPage {
     #[serde(default)]
@@ -171,7 +178,7 @@ pub struct NewPage {
     pub markdown: Option<String>,
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PagePatch {
     pub title: Option<String>,
@@ -187,6 +194,48 @@ pub struct PagePatch {
 pub enum Writer<'a> {
     Operator,
     Bot(&'a str),
+}
+
+#[derive(Clone)]
+pub(crate) struct OfficeStore {
+    pool: std::sync::Arc<SqlitePool>,
+}
+
+impl OfficeStore {
+    pub(crate) fn new(pool: std::sync::Arc<SqlitePool>) -> Self {
+        Self { pool }
+    }
+
+    pub(crate) async fn list(&self) -> Result<Vec<PageSummary>> {
+        list(self.pool.as_ref()).await
+    }
+
+    pub(crate) async fn get(&self, id: &str) -> Result<Page> {
+        get(self.pool.as_ref(), id).await
+    }
+
+    pub(crate) async fn create(&self, input: NewPage, writer: Writer<'_>) -> Result<Page> {
+        create(self.pool.as_ref(), input, writer).await
+    }
+
+    pub(crate) async fn update(&self, id: &str, patch: PagePatch, writer: Writer<'_>) -> Result<Page> {
+        update(self.pool.as_ref(), id, patch, writer).await
+    }
+
+    pub(crate) async fn delete_forever(&self, id: &str) -> Result<()> {
+        delete_forever(self.pool.as_ref(), id).await
+    }
+
+    pub(crate) async fn ask_about_page(
+        &self,
+        runtime: &RuntimeState,
+        operator_id: &str,
+        id: &str,
+        raw_message: &str,
+        steering: Option<SteeringInput>,
+    ) -> Result<Value> {
+        ask_about_office_page(runtime, operator_id, id, raw_message, steering).await
+    }
 }
 
 fn forbidden(code: &'static str, message: &str) -> AppError {
@@ -205,10 +254,6 @@ fn body_blocks(blocks: Option<Value>, markdown: Option<String>) -> Result<Option
         (None, Some(text)) => check_block_list(markdown::to_blocks(&text)).map(Some),
         (None, None) => Ok(None),
     }
-}
-
-fn now_iso() -> String {
-    Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true)
 }
 
 fn to_json<T: Serialize>(value: &T) -> Result<String> {
@@ -562,6 +607,104 @@ pub async fn set_conversation(
             .fetch_one(pool)
             .await?;
     Ok(kept.unwrap_or_else(|| conversation_id.to_owned()))
+}
+
+/// One line naming the page; Main reads its content with `office_space`. A bot may have
+/// written the title, so it never reaches the operator's turn: a bot's page is named by id only,
+/// and the operator's title loses the characters that could close the line.
+pub(crate) fn page_prompt(page: &Page, message: &str) -> String {
+    let id = &page.summary.id;
+    if let Some(bot) = &page.summary.created_by {
+        return format!("[Office page: {id} | written by bot {bot}]\n\n{message}");
+    }
+    let title: String = page
+        .summary
+        .title
+        .chars()
+        .filter(|c| !c.is_control() && !matches!(c, '[' | ']' | '|'))
+        .collect();
+    let title = match title.trim() {
+        "" => "Untitled",
+        title => title,
+    };
+    format!("[Office page: {id} | Title: {title}]\n\n{message}")
+}
+
+pub(crate) async fn ask_about_office_page(
+    runtime: &RuntimeState,
+    operator_id: &str,
+    id: &str,
+    raw_message: &str,
+    steering: Option<SteeringInput>,
+) -> Result<Value> {
+    let message = require_turn_message(raw_message)?;
+    let pool = runtime.pool();
+    // A page in Trash has no Dino panel and cannot be messaged or steered.
+    if in_trash(pool.as_ref(), id).await? {
+        return Err(AppError::Refused {
+            kind: RefusalKind::Conflict,
+            code: "page_in_trash",
+            message: "restore the page from Trash before asking about it".into(),
+        });
+    }
+
+    let mut page = get(pool.as_ref(), id).await?;
+    if let Some(steering) = steering {
+        let outcome = submit_or_steer_turn(
+            runtime,
+            operator_id,
+            SpaceTurnInput {
+                conversation_id: page.conversation_id.clone().unwrap_or_default(),
+                message: message.to_owned(),
+                prompt: String::new(),
+                steering: Some(steering),
+                skill_name: OFFICE_SKILL,
+                mission_id: None,
+                fenced_folder: None,
+                memory_project_id: None,
+            },
+        )
+        .await?;
+        return Ok(json!({ "page": page, "run": outcome.run }));
+    }
+
+    runtime.engine()?;
+    let conversation_id = match page.conversation_id.clone() {
+        Some(existing) => existing,
+        None => {
+            let title = match page.summary.title.trim() {
+                "" => "Untitled",
+                title => title,
+            };
+            let conversation = ConversationManager::new(pool.clone())
+                .create_owned_conversation(
+                    LOCAL_CONVERSATION_OWNER_ID,
+                    "session",
+                    &format!("Office: {title}"),
+                )
+                .await?;
+            let kept = set_conversation(pool.as_ref(), id, &conversation.id).await?;
+            page.conversation_id = Some(kept.clone());
+            kept
+        }
+    };
+
+    let outcome = submit_or_steer_turn(
+        runtime,
+        operator_id,
+        SpaceTurnInput {
+            conversation_id,
+            message: message.to_owned(),
+            prompt: page_prompt(&page, message),
+            steering: None,
+            skill_name: OFFICE_SKILL,
+            mission_id: None,
+            fenced_folder: None,
+            memory_project_id: None,
+        },
+    )
+    .await?;
+    Ok(json!({ "page": page, "run": outcome.run }))
 }
 
 #[cfg(test)]

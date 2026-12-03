@@ -6,29 +6,16 @@ use tokio::sync::mpsc;
 
 use super::protocol::{next_answer, Client, TranscriptDraft};
 use super::{DictationCommand, DictationEvent};
-use crate::codex_app_server::{features_json, launch, AppServer, Features, Launch};
+use crate::codex_app_server::{
+    codex_features, features_json, launch, AppServer, Features, HandshakeStage, Launch,
+};
 use crate::codex_oauth::CodexOAuthAuth;
 
 const BOOTSTRAP_LIMIT: Duration = Duration::from_secs(20);
 const SESSION_LIMIT: Duration = Duration::from_secs(300);
 const FINISH_DRAIN: Duration = Duration::from_secs(8);
 const STOP_LIMIT: Duration = Duration::from_secs(2);
-const FEATURES: &Features = &[
-    ("realtime_conversation", true),
-    ("image_generation", false),
-    ("shell_tool", false),
-    ("unified_exec", false),
-    ("apps", false),
-    ("plugins", false),
-    ("multi_agent", false),
-    ("view_image", false),
-    ("in_app_browser", false),
-    ("browser_use", false),
-    ("browser_use_full_cdp_access", false),
-    ("browser_use_external", false),
-    ("computer_use", false),
-    ("web_search_request", false),
-];
+const FEATURES: &Features = &codex_features(true, false);
 
 pub(super) async fn run(
     binary: &Path,
@@ -87,28 +74,13 @@ async fn bootstrap(
 ) -> Result<(Client, String)> {
     let mut client = Client::new(stdin, stdout);
     client
-        .request(
-            "initialize",
-            json!({
-                "clientInfo": {"name": "rushdino-dictation", "version": env!("CARGO_PKG_VERSION")},
-                "capabilities": {"experimentalApi": true},
-            }),
-        )
+        .handshake("rushdino-dictation", auth)
         .await
-        .map_err(|error| at_stage(error, "initialize"))?;
-    client.notify("initialized", json!({})).await?;
-    client
-        .request(
-            "account/login/start",
-            json!({
-                "type": "chatgptAuthTokens",
-                "accessToken": auth.access_token,
-                "chatgptAccountId": auth.account_id,
-                "chatgptPlanType": auth.plan_type,
-            }),
-        )
-        .await
-        .map_err(|error| at_stage(error, "login"))?;
+        .map_err(|(stage, error)| match stage {
+            HandshakeStage::Initialize => at_stage(error, "initialize"),
+            HandshakeStage::Initialized => error,
+            HandshakeStage::Login => at_stage(error, "login"),
+        })?;
     let thread = client.request("thread/start", json!({
         "cwd": scratch.to_string_lossy(),
         "ephemeral": true,

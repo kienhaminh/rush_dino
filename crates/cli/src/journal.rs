@@ -34,7 +34,6 @@ pub fn record(
         "requestId": request.request_id,
         "commandId": request.command_id,
         "contractVersion": request.contract_version,
-        "taskId": request.task_id,
         "payloadDigest": request.payload_digest(),
         "request": request,
         "route": route,
@@ -58,7 +57,6 @@ pub fn record(
             let same = [
                 "commandId",
                 "contractVersion",
-                "taskId",
                 "payloadDigest",
                 "route",
             ]

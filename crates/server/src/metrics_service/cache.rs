@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use rushdino_common::Result;
 use serde::Serialize;
-use sqlx::{Row, SqlitePool};
+use sqlx::{Row, SqliteConnection};
 
 #[derive(Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -30,7 +30,7 @@ impl CacheUsage {
 #[serde(rename_all = "camelCase")]
 pub struct AgentCacheUsage {
     /// `None` for the main conversation.
-    pub agent_id: Option<String>,
+    pub bot_id: Option<String>,
     #[serde(flatten)]
     pub usage: CacheUsage,
 }
@@ -52,14 +52,14 @@ pub struct CacheMetrics {
     pub models: Vec<ModelCacheUsage>,
 }
 
-pub async fn collect(pool: &SqlitePool, since: &str) -> Result<CacheMetrics> {
+pub async fn collect(conn: &mut SqliteConnection, since: &str) -> Result<CacheMetrics> {
     let rows = sqlx::query(
         "WITH mark AS (SELECT MAX(day) AS day FROM trace_daily_aggregates) \
          SELECT agent_id, model, SUM(calls) AS calls, SUM(prompt) AS prompt, SUM(cache_read) AS cache_read FROM ( \
            SELECT COALESCE(s.agent_id, '') AS agent_id, COALESCE(s.model, '') AS model, 1 AS calls, \
                   COALESCE(s.prompt_tokens, 0) AS prompt, COALESCE(s.cache_read_tokens, 0) AS cache_read \
            FROM trace_spans s, mark \
-           WHERE s.kind = 'llm_call' AND julianday(s.started_at) >= julianday(?1) \
+           WHERE s.kind = 'llm_call' AND s.started_at >= ?1 \
              AND (mark.day IS NULL OR substr(s.started_at, 1, 10) > mark.day) \
            UNION ALL \
            SELECT a.agent_id, a.model, a.span_count, a.prompt_tokens, a.cache_read_tokens \
@@ -68,7 +68,7 @@ pub async fn collect(pool: &SqlitePool, since: &str) -> Result<CacheMetrics> {
          ) GROUP BY agent_id, model",
     )
     .bind(since)
-    .fetch_all(pool)
+    .fetch_all(&mut *conn)
     .await?;
 
     let mut metrics = CacheMetrics::default();
@@ -89,8 +89,8 @@ pub async fn collect(pool: &SqlitePool, since: &str) -> Result<CacheMetrics> {
     }
     metrics.agents = agents
         .into_iter()
-        .map(|(agent_id, usage)| AgentCacheUsage {
-            agent_id: Some(agent_id).filter(|id| !id.is_empty()),
+        .map(|(bot_id, usage)| AgentCacheUsage {
+            bot_id: Some(bot_id).filter(|id| !id.is_empty()),
             usage,
         })
         .collect();

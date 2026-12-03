@@ -1,8 +1,11 @@
 use async_trait::async_trait;
-use rushdino_common::commands::{CommandError, PROTOCOL_VERSION};
-use serde_json::{json, Value};
+use rushdino_common::commands::{CommandError, CommandRequest, PROTOCOL_VERSION};
+use serde_json::json;
 
-use super::{CommandHandler, Invocation};
+use super::{
+    registry::{parse_empty_arguments, CommandOutcome},
+    CommandHandler, Invocation,
+};
 
 pub(super) struct Health;
 pub(super) struct Status;
@@ -17,14 +20,16 @@ impl CommandHandler for Health {
         1
     }
 
-    async fn run(&self, call: &Invocation<'_>, arguments: Value) -> Result<Value, CommandError> {
-        if arguments.as_object().is_none_or(|a| !a.is_empty()) {
-            return Err(CommandError::invalid("system.health takes no arguments"));
-        }
-        Ok(json!({
+    async fn execute(
+        &self,
+        call: &Invocation<'_>,
+        request: &CommandRequest,
+    ) -> Result<CommandOutcome, CommandError> {
+        parse_empty_arguments(&request.arguments, self.command_id())?;
+        Ok(CommandOutcome::Inline(json!({
             "status": "ok",
             "startedAt": call.runtime.started_at,
-        }))
+        })))
     }
 }
 
@@ -38,23 +43,22 @@ impl CommandHandler for Status {
         1
     }
 
-    async fn run(&self, call: &Invocation<'_>, arguments: Value) -> Result<Value, CommandError> {
-        if arguments.as_object().is_none_or(|a| !a.is_empty()) {
-            return Err(CommandError::invalid("system.status takes no arguments"));
-        }
+    async fn execute(
+        &self,
+        call: &Invocation<'_>,
+        request: &CommandRequest,
+    ) -> Result<CommandOutcome, CommandError> {
+        parse_empty_arguments(&request.arguments, self.command_id())?;
         let catalog = call.registry.catalog();
-        let mut status = json!({
+        Ok(CommandOutcome::Inline(json!({
             "mode": "foreground",
             "protocolVersion": PROTOCOL_VERSION,
             "catalogVersion": catalog.catalog_version,
             "catalogHash": catalog.hash(),
-        });
-        if call.is_administrator() {
-            status["administration"] = json!({
+            "administration": {
                 "listen": call.runtime.listen,
                 "hmacAuth": true,
-            });
-        }
-        Ok(status)
+            },
+        })))
     }
 }

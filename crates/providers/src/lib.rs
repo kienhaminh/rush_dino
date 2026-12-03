@@ -23,6 +23,8 @@ pub fn estimate_tokens(text: &str) -> usize {
     (text.chars().count() / 4).max(1)
 }
 
+/// OpenRouter's OpenAI-compatible endpoint.
+pub const OPENROUTER_BASE_URL: &str = "https://openrouter.ai/api/v1";
 /// Vercel AI Gateway's OpenAI-compatible endpoint.
 pub const VERCEL_BASE_URL: &str = "https://ai-gateway.vercel.sh/v1";
 
@@ -64,7 +66,7 @@ impl ProviderService {
                     .as_deref()
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
-                    .unwrap_or("https://openrouter.ai/api/v1")
+                    .unwrap_or(OPENROUTER_BASE_URL)
                     .trim_end_matches('/')
                     .to_owned();
                 Ok(Self::OpenRouter(CompletionsProvider::new(
@@ -232,11 +234,19 @@ impl ProviderService {
     pub fn has_custom_endpoint(&self) -> bool {
         match self {
             Self::OpenAI(p) => !p.is_codex(),
+            Self::OpenRouter(p) => !p
+                .base_url
+                .trim_end_matches('/')
+                .eq_ignore_ascii_case(OPENROUTER_BASE_URL),
+            Self::Vercel(p) => !p
+                .base_url
+                .trim_end_matches('/')
+                .eq_ignore_ascii_case(VERCEL_BASE_URL),
             Self::Anthropic(p) => p.base_url.as_deref().is_some_and(|url| {
                 !url.trim_end_matches('/')
                     .eq_ignore_ascii_case("https://api.anthropic.com")
             }),
-            _ => false,
+            Self::OpenCode(p) => p.has_custom_endpoint(),
         }
     }
 

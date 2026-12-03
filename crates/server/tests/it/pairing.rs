@@ -197,6 +197,9 @@ async fn desktop_challenge_bound_pairing_handshake_and_deny_and_rate_limit() {
         .await
         .expect("thief complete");
     assert_eq!(thief_resp.status(), StatusCode::UNAUTHORIZED);
+    let thief_body: Value = thief_resp.json().await.unwrap();
+    assert_eq!(thief_body["code"], "pairing_unauthorized");
+    assert_eq!(thief_body["retryable"], false);
 
     // Real desktop completes and receives the operator credential once.
     let complete_resp = client
@@ -268,6 +271,9 @@ async fn desktop_challenge_bound_pairing_handshake_and_deny_and_rate_limit() {
         .await
         .unwrap();
     assert_eq!(denied_complete.status(), StatusCode::FORBIDDEN);
+    let denied_body: Value = denied_complete.json().await.unwrap();
+    assert_eq!(denied_body["code"], "pairing_denied");
+    assert_eq!(denied_body["retryable"], false);
     let denied_replay = client
         .post(format!("{}/api/pair/complete", server.base))
         .json(&json!({

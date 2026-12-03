@@ -1,5 +1,7 @@
 //! Stored channels, seats, participants and messages.
 
+use std::collections::{HashMap, HashSet};
+
 use chrono::Utc;
 use serde::Serialize;
 use sqlx::{Row, SqlitePool};
@@ -7,7 +9,7 @@ use uuid::Uuid;
 
 use rushdino_common::{AppError, Result};
 
-use super::InboundMessage;
+use super::{platform::ChannelPlatformRegistry, InboundMessage};
 
 pub const CHANNEL_STATES: [&str; 4] = ["pending", "active", "paused", "blocked"];
 pub const SEAT_ROLES: [&str; 3] = ["lead", "member", "observer"];
@@ -199,6 +201,65 @@ pub(super) async fn upsert_participant(
     .await?)
 }
 
+pub(super) async fn insert_inbound(
+    pool: &SqlitePool,
+    channel_id: &str,
+    platform_message_id: &str,
+    sender_user_id: &str,
+    sender_name: &str,
+    reply_to_platform_message_id: Option<&str>,
+    text: &str,
+) -> Result<Option<String>> {
+    let message_row_id = Uuid::new_v4().to_string();
+    let now = Utc::now().to_rfc3339();
+    let inserted = sqlx::query(
+        "INSERT OR IGNORE INTO channel_messages \
+         (id, channel_id, direction, platform_message_id, sender_user_id, sender_name, \
+          reply_to_platform_message_id, text, state, created_at, updated_at) \
+         VALUES (?1, ?2, 'in', ?3, ?4, ?5, ?6, ?7, 'received', ?8, ?8)",
+    )
+    .bind(&message_row_id)
+    .bind(channel_id)
+    .bind(platform_message_id)
+    .bind(sender_user_id)
+    .bind(sender_name)
+    .bind(reply_to_platform_message_id)
+    .bind(text)
+    .bind(&now)
+    .execute(pool)
+    .await?
+    .rows_affected();
+    Ok((inserted > 0).then_some(message_row_id))
+}
+
+pub(crate) async fn insert_outbound(
+    pool: &SqlitePool,
+    channel_id: &str,
+    bot_id: &str,
+    text: &str,
+    reply_to: Option<&str>,
+    source_ref: &str,
+    state: &str,
+) -> Result<()> {
+    let now = Utc::now().to_rfc3339();
+    sqlx::query(
+        "INSERT OR IGNORE INTO channel_messages \
+         (id, channel_id, direction, bot_id, reply_to_platform_message_id, text, state, source_ref, created_at, updated_at) \
+         VALUES (?1, ?2, 'out', ?3, ?4, ?5, ?6, ?7, ?8, ?8)",
+    )
+    .bind(Uuid::new_v4().to_string())
+    .bind(channel_id)
+    .bind(bot_id)
+    .bind(reply_to)
+    .bind(text.trim())
+    .bind(state)
+    .bind(source_ref)
+    .bind(&now)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 pub(super) async fn mark_inbound(
     pool: &SqlitePool,
     id: &str,
@@ -224,23 +285,30 @@ pub(super) async fn mark_inbound(
 
 pub(super) async fn seats_with_accounts(
     pool: &SqlitePool,
+    platforms: &ChannelPlatformRegistry,
     channel_id: &str,
+    platform_id: &str,
 ) -> Result<Vec<SeatAccount>> {
     let rows = sqlx::query(
-        "SELECT s.bot_id, s.role, b.display_name, t.bot_username \
+        "SELECT s.bot_id, s.role, b.display_name \
          FROM channel_seats s JOIN bots b ON b.id = s.bot_id \
-         LEFT JOIN bot_telegram_connections t ON t.agent_id = s.bot_id \
          WHERE s.channel_id = ?1 \
          ORDER BY CASE s.role WHEN 'lead' THEN 0 WHEN 'member' THEN 1 ELSE 2 END, s.created_at",
     )
     .bind(channel_id)
     .fetch_all(pool)
     .await?;
+    let bot_ids: Vec<String> = rows.iter().map(|row| row.get("bot_id")).collect();
+    let usernames = match platforms.get(platform_id) {
+        Some(adapter) => adapter.resolve_bot_usernames(pool, &bot_ids).await?,
+        None => HashMap::new(),
+    };
     Ok(rows
         .into_iter()
         .map(|row| {
             let bot_id: String = row.get("bot_id");
             let name: String = row.get("display_name");
+            let username = usernames.get(&bot_id).cloned();
             SeatAccount {
                 bot_name: if name.trim().is_empty() {
                     bot_id.clone()
@@ -249,7 +317,7 @@ pub(super) async fn seats_with_accounts(
                 },
                 bot_id,
                 role: row.get("role"),
-                username: row.get("bot_username"),
+                username,
             }
         })
         .collect())
@@ -279,9 +347,8 @@ const CHANNEL_SELECT: &str = "SELECT c.*, \
     (SELECT COUNT(*) FROM channel_messages m WHERE m.channel_id = c.id) AS message_count \
     FROM channels c";
 
-async fn with_seats(pool: &SqlitePool, mut view: ChannelView) -> Result<ChannelView> {
-    view.seats = seats_with_accounts(pool, &view.id)
-        .await?
+fn to_seat_views(seats: Vec<SeatAccount>) -> Vec<ChannelSeatView> {
+    seats
         .into_iter()
         .map(|seat| ChannelSeatView {
             bot_id: seat.bot_id,
@@ -289,35 +356,109 @@ async fn with_seats(pool: &SqlitePool, mut view: ChannelView) -> Result<ChannelV
             role: seat.role,
             account_username: seat.username,
         })
-        .collect();
-    Ok(view)
+        .collect()
 }
 
-pub(crate) async fn list_channels(pool: &SqlitePool) -> Result<Vec<ChannelView>> {
+pub(crate) async fn list_channels(
+    pool: &SqlitePool,
+    platforms: &ChannelPlatformRegistry,
+) -> Result<Vec<ChannelView>> {
     let rows = sqlx::query(&format!(
         "{CHANNEL_SELECT} ORDER BY CASE c.state WHEN 'pending' THEN 0 ELSE 1 END, \
          COALESCE(last_message_at, c.updated_at) DESC"
     ))
     .fetch_all(pool)
     .await?;
-    let mut views = Vec::with_capacity(rows.len());
-    for row in &rows {
-        views.push(with_seats(pool, view_from_row(row)).await?);
+    if rows.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let mut views: Vec<ChannelView> = rows.iter().map(view_from_row).collect();
+    let seat_rows = sqlx::query(
+        "SELECT s.channel_id, s.bot_id, s.role, b.display_name \
+         FROM channel_seats s JOIN bots b ON b.id = s.bot_id \
+         ORDER BY s.channel_id, CASE s.role WHEN 'lead' THEN 0 WHEN 'member' THEN 1 ELSE 2 END, s.created_at",
+    )
+    .fetch_all(pool)
+    .await?;
+
+    let platform_by_channel: HashMap<&str, &str> = views
+        .iter()
+        .map(|view| (view.id.as_str(), view.platform.as_str()))
+        .collect();
+
+    let mut bot_ids_by_platform: HashMap<&str, HashSet<String>> = HashMap::new();
+    for row in &seat_rows {
+        let channel_id: String = row.get("channel_id");
+        if let Some(&platform) = platform_by_channel.get(channel_id.as_str()) {
+            bot_ids_by_platform
+                .entry(platform)
+                .or_default()
+                .insert(row.get("bot_id"));
+        }
+    }
+
+    let mut usernames_by_platform: HashMap<&str, HashMap<String, String>> = HashMap::new();
+    for (platform, bot_ids) in bot_ids_by_platform {
+        if let Some(adapter) = platforms.get(platform) {
+            let ids: Vec<String> = bot_ids.into_iter().collect();
+            let resolved = adapter.resolve_bot_usernames(pool, &ids).await?;
+            usernames_by_platform.insert(platform, resolved);
+        }
+    }
+
+    let mut seats_by_channel: HashMap<String, Vec<ChannelSeatView>> = HashMap::new();
+    for row in seat_rows {
+        let channel_id: String = row.get("channel_id");
+        let bot_id: String = row.get("bot_id");
+        let name: String = row.get("display_name");
+        let account_username = platform_by_channel
+            .get(channel_id.as_str())
+            .and_then(|platform| usernames_by_platform.get(platform))
+            .and_then(|map| map.get(&bot_id))
+            .cloned();
+        seats_by_channel
+            .entry(channel_id)
+            .or_default()
+            .push(ChannelSeatView {
+                bot_name: if name.trim().is_empty() {
+                    bot_id.clone()
+                } else {
+                    name
+                },
+                bot_id,
+                role: row.get("role"),
+                account_username,
+            });
+    }
+
+    for view in &mut views {
+        if let Some(seats) = seats_by_channel.remove(&view.id) {
+            view.seats = seats;
+        }
     }
     Ok(views)
 }
 
-pub(crate) async fn get_channel(pool: &SqlitePool, id: &str) -> Result<ChannelView> {
+pub(crate) async fn get_channel(
+    pool: &SqlitePool,
+    platforms: &ChannelPlatformRegistry,
+    id: &str,
+) -> Result<ChannelView> {
     let row = sqlx::query(&format!("{CHANNEL_SELECT} WHERE c.id = ?1"))
         .bind(id)
         .fetch_optional(pool)
         .await?
         .ok_or_else(|| AppError::NotFound(format!("channel '{id}' not found")))?;
-    with_seats(pool, view_from_row(&row)).await
+    let mut view = view_from_row(&row);
+    view.seats =
+        to_seat_views(seats_with_accounts(pool, platforms, &view.id, &view.platform).await?);
+    Ok(view)
 }
 
 pub(crate) async fn update_channel(
     pool: &SqlitePool,
+    platforms: &ChannelPlatformRegistry,
     id: &str,
     update: ChannelUpdate,
 ) -> Result<ChannelView> {
@@ -337,8 +478,7 @@ pub(crate) async fn update_channel(
             "notes must be 4000 characters or fewer".into(),
         ));
     }
-    get_channel(pool, id).await?;
-    sqlx::query(
+    let affected = sqlx::query(
         "UPDATE channels SET state = COALESCE(?2, state), notes = COALESCE(?3, notes), updated_at = ?4 WHERE id = ?1",
     )
     .bind(id)
@@ -346,13 +486,18 @@ pub(crate) async fn update_channel(
     .bind(update.notes.as_deref().map(str::trim))
     .bind(Utc::now().to_rfc3339())
     .execute(pool)
-    .await?;
-    get_channel(pool, id).await
+    .await?
+    .rows_affected();
+    if affected == 0 {
+        return Err(AppError::NotFound(format!("channel '{id}' not found")));
+    }
+    get_channel(pool, platforms, id).await
 }
 
 /// Sets a seat's role; making a bot the lead turns the old lead into a member.
 pub(crate) async fn set_seat_role(
     pool: &SqlitePool,
+    platforms: &ChannelPlatformRegistry,
     channel_id: &str,
     bot_id: &str,
     role: &str,
@@ -360,7 +505,7 @@ pub(crate) async fn set_seat_role(
     if !SEAT_ROLES.contains(&role) {
         return Err(AppError::Validation(format!("unknown seat role: {role}")));
     }
-    let mut tx = pool.begin().await?;
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     if role == "lead" {
         sqlx::query(
             "UPDATE channel_seats SET role = 'member' WHERE channel_id = ?1 AND role = 'lead' AND bot_id <> ?2",
@@ -384,20 +529,27 @@ pub(crate) async fn set_seat_role(
         )));
     }
     tx.commit().await?;
-    get_channel(pool, channel_id).await
+    get_channel(pool, platforms, channel_id).await
 }
 
 pub(crate) async fn list_channel_messages(
     pool: &SqlitePool,
+    platforms: &ChannelPlatformRegistry,
     channel_id: &str,
     limit: i64,
 ) -> Result<Vec<ChannelMessageView>> {
-    get_channel(pool, channel_id).await?;
+    let platform: String = sqlx::query_scalar("SELECT platform FROM channels WHERE id = ?1")
+        .bind(channel_id)
+        .fetch_optional(pool)
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("channel '{channel_id}' not found")))?;
+    let operator_ids = match platforms.get(&platform) {
+        Some(adapter) => adapter.operator_user_ids(pool).await?,
+        None => HashSet::new(),
+    };
     let rows = sqlx::query(
         "SELECT * FROM (SELECT m.id, m.direction, m.sender_user_id, m.sender_name, m.bot_id, m.text, m.state, \
-                m.error, m.created_at, p.role AS participant_role, \
-                EXISTS(SELECT 1 FROM bot_telegram_connections t \
-                       WHERE c.platform = 'telegram' AND CAST(t.allowed_chat_id AS TEXT) = m.sender_user_id) AS is_operator \
+                m.error, m.created_at, p.role AS participant_role \
          FROM channel_messages m JOIN channels c ON c.id = m.channel_id \
          LEFT JOIN channel_participants p ON p.platform = c.platform AND p.platform_user_id = m.sender_user_id \
          WHERE m.channel_id = ?1 ORDER BY m.created_at DESC, m.rowid DESC LIMIT ?2) ORDER BY created_at ASC",
@@ -410,7 +562,10 @@ pub(crate) async fn list_channel_messages(
         .into_iter()
         .map(|row| {
             let direction: String = row.get("direction");
-            let is_operator = row.get::<i64, _>("is_operator") != 0;
+            let sender_user_id: Option<String> = row.get("sender_user_id");
+            let is_operator = sender_user_id
+                .as_deref()
+                .is_some_and(|id| operator_ids.contains(id));
             ChannelMessageView {
                 id: row.get("id"),
                 sender_role: (direction == "in").then(|| {
@@ -422,7 +577,7 @@ pub(crate) async fn list_channel_messages(
                     }
                 }),
                 direction,
-                sender_user_id: row.get("sender_user_id"),
+                sender_user_id,
                 sender_name: row.get("sender_name"),
                 bot_id: row.get("bot_id"),
                 text: row.get("text"),

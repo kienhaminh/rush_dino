@@ -1,9 +1,14 @@
 // crates/cli/src/api_client.rs
+use std::time::Duration;
+
 use rand::Rng;
 use reqwest::{Client, Method};
-use rushdino_common::{AppConfig, AppError, CredentialsConfig, Result};
+use rushdino_common::{config::TlsMode, AppConfig, AppError, CredentialsConfig, Result};
 use rushdino_security::auth_hmac::{canonical_message, compute_hmac};
 use serde_json::Value;
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub struct ApiClient {
     client: Client,
@@ -12,22 +17,36 @@ pub struct ApiClient {
 }
 
 impl ApiClient {
-    fn unsigned(config: &AppConfig) -> Result<Self> {
+    fn build_http_client() -> Result<Client> {
+        Client::builder()
+            .connect_timeout(CONNECT_TIMEOUT)
+            .timeout(REQUEST_TIMEOUT)
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|_| AppError::Agent("Cannot initialize HTTP client".into()))
+    }
+
+    pub(crate) fn base_url_for(config: &AppConfig) -> String {
+        let scheme = match config.security.tls_mode {
+            TlsMode::Native => "https",
+            TlsMode::Proxy => "http",
+        };
         let host = match config.host.as_str() {
             "0.0.0.0" => "127.0.0.1",
-            "::" => "[::1]",
+            "::" => "::1",
             host => host,
         };
         let host = match host.parse::<std::net::IpAddr>() {
             Ok(std::net::IpAddr::V6(ip)) => format!("[{ip}]"),
             _ => host.to_owned(),
         };
+        format!("{scheme}://{host}:{}", config.port)
+    }
+
+    pub(crate) fn unsigned(config: &AppConfig) -> Result<Self> {
         Ok(Self {
-            client: Client::builder()
-                .redirect(reqwest::redirect::Policy::none())
-                .build()
-                .map_err(|_| AppError::Agent("Cannot initialize HTTP client".into()))?,
-            base_url: format!("http://{}:{}", host, config.port),
+            client: Self::build_http_client()?,
+            base_url: Self::base_url_for(config),
             signing_secret: None,
         })
     }
@@ -54,6 +73,15 @@ impl ApiClient {
             signing_secret,
             ..Self::unsigned(&config)?
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_url_for_tests(base_url: String) -> Self {
+        Self {
+            client: Self::build_http_client().expect("test client"),
+            base_url,
+            signing_secret: None,
+        }
     }
 
     pub async fn get(&self, path: &str) -> Result<Value> {
@@ -163,7 +191,44 @@ impl ApiClient {
         } else {
             let status = res.status();
             let body = res.text().await.unwrap_or_default();
+            if let Some(env) = parse_api_error_envelope(&body) {
+                if let Some(code) = env.code {
+                    return Err(AppError::Agent(format!(
+                        "Server error {status} [{code}, retryable={}]: {}",
+                        env.retryable, env.error
+                    )));
+                }
+            }
             Err(AppError::Agent(format!("Server error {status}: {body}")))
         }
+    }
+}
+
+pub fn parse_api_error_envelope(body: &str) -> Option<rushdino_common::error::ApiErrorEnvelope> {
+    serde_json::from_str(body).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn base_url_for_normalizes_wildcard_hosts_ipv6_and_tls_scheme() {
+        let mut config = AppConfig {
+            host: "0.0.0.0".into(),
+            port: 28847,
+            ..Default::default()
+        };
+        assert_eq!(ApiClient::base_url_for(&config), "http://127.0.0.1:28847");
+
+        config.host = "::".into();
+        assert_eq!(ApiClient::base_url_for(&config), "http://[::1]:28847");
+
+        config.host = "::1".into();
+        assert_eq!(ApiClient::base_url_for(&config), "http://[::1]:28847");
+
+        config.host = "localhost".into();
+        config.security.tls_mode = TlsMode::Native;
+        assert_eq!(ApiClient::base_url_for(&config), "https://localhost:28847");
     }
 }

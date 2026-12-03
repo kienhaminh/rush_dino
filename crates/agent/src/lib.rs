@@ -3,12 +3,6 @@ pub mod agent_manager;
 pub mod agent_message_store;
 mod agent_progress;
 pub mod agent_task_memory;
-pub mod approval_checkpoint;
-pub mod durable_shell;
-pub mod shell_inflight;
-
-mod approval_reference;
-pub mod approval_review;
 pub mod background_model;
 mod background_process_output;
 pub mod background_processes;
@@ -24,7 +18,6 @@ mod conversation_completion;
 mod conversation_mapper;
 mod conversation_storage;
 pub mod conversation_updates;
-pub mod danger;
 pub mod dreaming;
 pub mod engine;
 pub use engine::background_processes as engine_background_processes;
@@ -38,9 +31,7 @@ mod follow_up_pins;
 pub mod images;
 mod inbox_dispatcher;
 pub mod input_validation;
-#[cfg(target_os = "linux")]
-mod landlock_fence;
-mod managed_commands;
+pub mod jev;
 pub mod memory;
 pub mod memory_import;
 pub mod memory_scope;
@@ -59,8 +50,8 @@ mod run_titles;
 pub mod runtime;
 pub mod runtime_context;
 pub mod safety;
-pub mod seatbelt;
 pub mod sessions;
+pub mod shell_runner;
 mod skill_manager;
 mod steering;
 pub mod system_broker;
@@ -68,8 +59,10 @@ pub mod system_prompt;
 pub mod team_inbox;
 pub mod team_ops;
 pub mod tool_call_metrics;
-mod tool_dispatch;
+pub mod tool_contract;
+mod tool_orchestrator;
 pub mod tool_registry;
+mod tool_router;
 pub mod tools;
 pub mod tracing;
 mod usage_accounting;
@@ -79,42 +72,46 @@ pub use agent_loops::{
     AgentLoop, AgentLoopRun, AgentLoopStore, CreateAgentLoopInput, UpdateAgentLoopInput,
 };
 pub use agent_manager::{
-    validate_avatar, AgentManager, AgentTemplate, BotAvatarSpec, OversightLevel, BOT_AVATAR_COLORS,
+    validate_avatar, AgentManager, AgentTemplate, BotAvatarSpec, BOT_AVATAR_COLORS,
     BOT_AVATAR_EXPRESSIONS, BOT_AVATAR_SHAPES,
 };
 pub use agent_message_store::{AgentMessage, AgentMessageState, AgentMessageStore};
 pub use agent_progress::{
-    derive_agent_statuses, AgentActivity, AgentLiveStatus, AgentMood, AgentOutcome,
-    AgentProgressAgentIdentity, AgentProgressCard, AgentProgressCardStatus, AgentProgressColumns,
-    AgentProgressEvent, AgentProgressLane, AgentProgressSummary,
+    derive_agent_statuses, humanize_agent_name, AgentActivity, AgentLiveStatus, AgentMood,
+    AgentOutcome, AgentProgressAgentIdentity, AgentProgressCard, AgentProgressCardStatus,
+    AgentProgressColumns, AgentProgressEvent, AgentProgressLane, AgentProgressSummary,
 };
 pub use background_scope::BackgroundKind;
 pub use bot_tasks::{
     BotTask, BotTaskPriority, BotTaskStatus, BotTaskStore, CreateBotTaskInput, UpdateBotTaskInput,
 };
-pub use engine::assistant_runs::RunStart;
+pub use conversation_updates::ConversationCommitNotifier;
+pub use engine::assistant_runs::{AtomicRunAdmission, RunStart};
 pub use engine::background::list_background_actions_in;
 pub use engine::{AgentConfig, AgentEngine, AssistantRunOutput, ChannelTurnInput};
 pub use runtime::{
     AbortRunOutcome, AgentRuntime, RunCounts, RunDetail, RunEventRecord, RunKind, RunListFilter,
     RunOriginMetadata, RunPolicySnapshot, RunSnapshot, RunState,
 };
-pub use runtime_context::{
-    current_tool_execution_context, with_tool_execution_context, RootChat, ToolExecutionContext,
-};
+pub use runtime_context::{RootChat, ToolExecutionContext};
 pub use safety::{Safety, SpendBudgetStatus};
 pub use skill_manager::{Skill, SkillManager};
 pub use system_broker::{
-    InputFieldCondition, InputFieldOption, InputFieldSpec, InputFieldType, InputFormSection,
-    InputRequest, InputRequestKind, InputRequestPayload, InputRequestResult, InputRequestSpec,
-    InputRequestStatus, SharedSystemBroker, ShellExecRequest, ShellExecResult, ShellLaunch,
-    SystemBroker,
+    ImageGenerator, InputFieldCondition, InputFieldOption, InputFieldSpec, InputFieldType,
+    InputFormSection, InputRequest, InputRequestKind, InputRequestPayload, InputRequestResult,
+    InputRequestSpec, InputRequestStatus, SharedImageGenerator, SharedShellExecutor,
+    SharedSystemBroker, SharedUserInputBroker, ShellExecRequest, ShellExecResult, ShellExecutor,
+    ShellLaunch, SystemBroker, UserInputBroker,
 };
-pub use tool_registry::{Tool, ToolRegistry};
+pub use tool_contract::{
+    IntoToolOutput, JsonOutput, Tool, ToolAvailability, ToolCategory, ToolContext, ToolInvocation,
+    ToolMetadata, ToolSource, TypedTool,
+};
+pub use tool_registry::{ToolContributor, ToolRegistry};
 pub use usage_metrics_store::{UsageMetricSnapshot, UsageMetricsStore};
 
 pub use team_ops::{
     assign_work, create_agent, default_temperament, list_teammates, persist_teammate,
-    persist_teammate_async, teammate_is_data_capable, validate_oversight, AssignWorkInput,
-    AssignmentRecord, PersistTeammateInput, DEFAULT_TEMPERAMENTS, OPERATOR_ID,
+    persist_teammate_async, teammate_is_data_capable, AssignWorkInput, AssignmentRecord,
+    PersistTeammateInput, DEFAULT_TEMPERAMENTS, OPERATOR_ID,
 };

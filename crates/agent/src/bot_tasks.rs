@@ -103,7 +103,7 @@ pub struct BotTask {
     pub completed_at: Option<String>,
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateBotTaskInput {
     pub title: String,
@@ -118,7 +118,7 @@ pub struct CreateBotTaskInput {
     pub created_by: Option<String>,
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateBotTaskInput {
     pub title: Option<String>,

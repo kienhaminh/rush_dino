@@ -163,6 +163,11 @@ async fn mcp_failures_reach_the_model_with_their_kind() {
 
     let good = h.tool("desktop", TOOL, json!({"query": "fine"})).await;
     assert_eq!(good, "probe record 7");
+    assert_eq!(
+        mcp.sessions.lock().unwrap().len(),
+        1,
+        "tool calls should reuse the persistent MCP SSE session"
+    );
 
     write_artifact(
         "mcp_tool_failures.json",

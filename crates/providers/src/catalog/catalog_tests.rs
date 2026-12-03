@@ -29,6 +29,27 @@ fn an_unknown_model_uses_the_cap() {
 }
 
 #[test]
+fn live_lookup_overrides_static_and_unlisted_windows_within_cap() {
+    let lookup = ContextWindowLookup::new(|id| match id {
+        "openrouter/small-model" => Some(64_000),
+        "openrouter/huge-model" => Some(1_000_000),
+        _ => None,
+    });
+    assert_eq!(
+        context_budget_with("openrouter/small-model", DEFAULT_CONTEXT_CAP, Some(&lookup)),
+        64_000
+    );
+    assert_eq!(
+        context_budget_with("openrouter/huge-model", DEFAULT_CONTEXT_CAP, Some(&lookup)),
+        DEFAULT_CONTEXT_CAP
+    );
+    assert_eq!(
+        context_budget_with("claude-opus-5-5", 2_000_000, Some(&lookup)),
+        1_000_000
+    );
+}
+
+#[test]
 fn reasoning_efforts_are_model_specific() {
     use crate::types::ThinkingLevel;
     let all = vec![

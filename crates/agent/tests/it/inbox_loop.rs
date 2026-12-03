@@ -6,8 +6,8 @@ use std::sync::Arc;
 use rushdino_agent::{
     agent_manager::AgentManager,
     agent_message_store::{AgentMessageState, AgentMessageStore},
+    runtime_context::ToolExecutionContext,
     team_inbox::TeamInbox,
-    runtime_context::{with_tool_execution_context, ToolExecutionContext},
 };
 use rushdino_common::{db, init::ensure_rushdino_dir_at};
 use serde_json::json;
@@ -20,8 +20,6 @@ fn context(actor: &str) -> ToolExecutionContext {
         run_id: None,
         delegation_depth: 0,
         turn: rushdino_agent::caller::Turn::Agent,
-        permission_policy: rushdino_agent::caller::PermissionPolicy::default(),
-        permission_task: None,
         workspace_override: None,
         workspace_fenced: false,
         root_run_id: None,
@@ -59,14 +57,9 @@ async fn a_pair_trading_messages_alone_is_held_after_the_streak() {
                 inbox_enabled: true,
                 claim_tags: None,
                 temperament: None,
-                owns: None,
-                anti_jobs: None,
-                oversight: None,
-                proof_requirements: None,
                 space_owner: None,
                 space_id: None,
                 space_lead: false,
-                sandbox_policy: None,
             })
             .await
             .unwrap();
@@ -75,12 +68,13 @@ async fn a_pair_trading_messages_alone_is_held_after_the_streak() {
     let inbox = TeamInbox::new(store.clone(), manager.clone());
     let send = |from: &'static str, to: &'static str| {
         let inbox = &inbox;
-        with_tool_execution_context(context(from), async move {
+        async move {
+            let ctx = context(from);
             inbox
-                .run(json!({"action":"send","to":to,"content":"Thanks, waiting."}))
+                .run(&ctx, json!({"action":"send","to":to,"content":"Thanks, waiting."}))
                 .await
                 .unwrap()
-        })
+        }
     };
     let states = || async {
         sqlx::query_as::<_, (String, Option<String>)>(
@@ -125,13 +119,10 @@ async fn a_pair_trading_messages_alone_is_held_after_the_streak() {
     );
 
     // Someone else joining the conversation starts a new streak.
-    with_tool_execution_context(context("main"), async {
-        inbox
-            .run(json!({"action":"send","to":"rex","content":"Status?"}))
-            .await
-            .unwrap();
-    })
-    .await;
+    inbox
+        .run(&context("main"), json!({"action":"send","to":"rex","content":"Status?"}))
+        .await
+        .unwrap();
     assert!(send("rex", "bronto").await.contains("queued"));
 }
 
@@ -163,14 +154,9 @@ async fn the_sender_is_the_running_agent_and_reads_only_its_own_inbox() {
                 inbox_enabled: false,
                 claim_tags: None,
                 temperament: None,
-                owns: None,
-                anti_jobs: None,
-                oversight: None,
-                proof_requirements: None,
                 space_owner: None,
                 space_id: None,
                 space_lead: false,
-                sandbox_policy: None,
             })
             .await
             .unwrap();
@@ -182,28 +168,23 @@ async fn the_sender_is_the_running_agent_and_reads_only_its_own_inbox() {
         .await
         .unwrap();
 
-    with_tool_execution_context(context("trike"), async {
-        assert!(inbox
-            .run(json!({"action":"check","from":"rex"}))
-            .await
-            .is_err());
-        assert!(inbox
-            .run(json!({"action":"send","from":"main","to":"rex","content":"forged"}))
-            .await
-            .is_err());
-        inbox
-            .run(json!({"action":"send","to":"rex","content":"real"}))
-            .await
-            .unwrap();
-        inbox.run(json!({"action":"check"})).await.unwrap();
-    })
-    .await;
+    let trike = context("trike");
+    assert!(inbox
+        .run(&trike, json!({"action":"check","from":"rex"}))
+        .await
+        .is_err());
+    assert!(inbox
+        .run(&trike, json!({"action":"send","from":"main","to":"rex","content":"forged"}))
+        .await
+        .is_err());
+    inbox
+        .run(&trike, json!({"action":"send","to":"rex","content":"real"}))
+        .await
+        .unwrap();
+    inbox.run(&trike, json!({"action":"check"})).await.unwrap();
     let rex = store.inbox("rex", true).await.unwrap();
     assert_eq!(rex.len(), 2, "trike's check must not read rex's inbox");
     assert!(rex.iter().any(|message| message.from_agent == "trike"));
 
-    with_tool_execution_context(context("ghost"), async {
-        assert!(inbox.run(json!({"action":"check"})).await.is_err());
-    })
-    .await;
+    assert!(inbox.run(&context("ghost"), json!({"action":"check"})).await.is_err());
 }

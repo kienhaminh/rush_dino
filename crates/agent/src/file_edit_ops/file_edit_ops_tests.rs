@@ -374,3 +374,62 @@ fn a_symlinked_folder_does_not_disguise_update_state() {
     let err = super::protect_runtime_config(&home.join("alias/apply-request"), home).unwrap_err();
     assert!(err.to_string().contains("operator-owned"), "{err}");
 }
+
+#[tokio::test]
+async fn edit_matches_lf_old_text_inside_mixed_line_ending_file() {
+    let (_dir, path) = fixture(b"lf_top\r\ncrlf_mid\r\ncrlf_end\nlf_bottom\n");
+    let states = FileStateStore::default();
+    read(&states, &path).await;
+    edit_file(
+        &states,
+        SESSION,
+        &path,
+        "mixed.txt",
+        &[edit("lf_top\ncrlf_mid\ncrlf_end", "lf_top\ncrlf_updated\ncrlf_end")],
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        b"lf_top\r\ncrlf_updated\r\ncrlf_end\nlf_bottom\n"
+    );
+}
+
+#[tokio::test]
+async fn persisted_read_survives_restart_and_catches_offline_mutation() {
+    let (_dir, path) = fixture(b"alpha\nbeta\n");
+    let pool = std::sync::Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
+
+    let store_before = FileStateStore::with_pool(StalePolicy::default(), pool.clone());
+    read(&store_before, &path).await;
+    drop(store_before);
+
+    // Fresh FileStateStore simulates a server restart with empty in-memory cache.
+    let store_after = FileStateStore::with_pool(StalePolicy::default(), pool.clone());
+    edit_file(
+        &store_after,
+        SESSION,
+        &path,
+        "file.txt",
+        &[edit("alpha", "ALPHA")],
+    )
+    .await
+    .expect("persisted read record should allow edit after restart when disk matches");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "ALPHA\nbeta\n");
+    drop(store_after);
+
+    // External modification while offline must still be rejected using live disk bytes.
+    std::fs::write(&path, b"mutated offline\n").unwrap();
+    let store_after_mutation = FileStateStore::with_pool(StalePolicy::default(), pool);
+    let err = edit_file(
+        &store_after_mutation,
+        SESSION,
+        &path,
+        "file.txt",
+        &[edit("mutated", "x")],
+    )
+    .await
+    .expect_err("offline mutation must still fail stale check")
+    .to_string();
+    assert!(err.contains("changed on disk"), "{err}");
+}

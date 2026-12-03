@@ -3,7 +3,7 @@ use std::net::IpAddr;
 use ipnet::IpNet;
 
 use axum::{
-    body::Body,
+    body::{Body, Bytes},
     extract::{ConnectInfo, Request},
     http::{HeaderValue, StatusCode},
     middleware::Next,
@@ -11,54 +11,22 @@ use axum::{
     Json,
 };
 use futures::StreamExt;
-use tower_http::cors::CorsLayer;
 
 use rushdino_common::commands::{CommandError, CommandResult, ErrorCode};
-use rushdino_common::AppConfig;
 
-use crate::provider_profiles::{MODEL_SOURCE_HEADER, REMOTE_VERIFIED_HEADER};
 use crate::state::AppState;
-
-/// Restricts CORS to `security.allowed_origins`; an empty or unparseable list allows no other origin.
-pub fn cors_layer(config: &AppConfig) -> CorsLayer {
-    let cors = CorsLayer::new()
-        .allow_methods(tower_http::cors::Any)
-        .allow_headers(tower_http::cors::Any)
-        .expose_headers([MODEL_SOURCE_HEADER, REMOTE_VERIFIED_HEADER]);
-    let origins = &config.security.allowed_origins;
-    if origins.is_empty() {
-        return cors;
-    }
-
-    let parsed: Vec<HeaderValue> = origins
-        .iter()
-        .filter_map(|o| o.parse::<HeaderValue>().ok())
-        .collect();
-
-    if parsed.is_empty() {
-        tracing::error!(
-            "cors: allowed_origins is non-empty but all entries failed to parse as valid \
-             HTTP origin headers — no other origin is allowed. \
-             Fix the values in security.allowed_origins."
-        );
-        return cors;
-    }
-
-    cors.allow_origin(parsed)
-}
 
 pub const BODY_MAX_BYTES: usize = 2 * 1024 * 1024;
 const BODY_DRAIN_MAX_BYTES: usize = 16 * BODY_MAX_BYTES;
 
 /// Buffers bodies up to [`BODY_MAX_BYTES`]; oversized bodies drain up to [`BODY_DRAIN_MAX_BYTES`] before returning 413.
-pub async fn body_limit_middleware(request: Request, next: Next) -> Response {
-    let (parts, body) = request.into_parts();
+pub(crate) async fn read_bounded_body(body: Body) -> Result<Bytes, Response> {
     let mut stream = body.into_data_stream();
     let mut buffered = Vec::new();
     let mut seen = 0usize;
     while let Some(chunk) = stream.next().await {
         let Ok(chunk) = chunk else {
-            return (StatusCode::BAD_REQUEST, "failed to read request body").into_response();
+            return Err((StatusCode::BAD_REQUEST, "failed to read request body").into_response());
         };
         seen += chunk.len();
         if seen <= BODY_MAX_BYTES {
@@ -73,14 +41,13 @@ pub async fn body_limit_middleware(request: Request, next: Next) -> Response {
             format!("request body exceeds {BODY_MAX_BYTES} bytes"),
         )
         .with_details(serde_json::json!({"limitBytes": BODY_MAX_BYTES}));
-        return (
+        return Err((
             StatusCode::PAYLOAD_TOO_LARGE,
             Json(CommandResult::failed(None, None, None, error)),
         )
-            .into_response();
+            .into_response());
     }
-    next.run(Request::from_parts(parts, Body::from(buffered)))
-        .await
+    Ok(Bytes::from(buffered))
 }
 
 pub async fn rate_limit_middleware(
@@ -94,13 +61,7 @@ pub async fn rate_limit_middleware(
     };
 
     let path = request.uri().path().to_owned();
-    let trusted: Vec<IpNet> = state
-        .config()
-        .security
-        .trusted_proxies
-        .iter()
-        .filter_map(|s| s.parse().ok())
-        .collect();
+    let trusted = state.runtime.trusted_proxies();
     let ip = extract_ip(&request, &trusted);
 
     let result = match path.as_str() {
@@ -161,7 +122,3 @@ fn extract_ip(request: &Request, trusted_proxies: &[IpNet]) -> IpAddr {
 
     peer_ip
 }
-
-#[cfg(test)]
-#[path = "middleware_tests.rs"]
-mod tests;

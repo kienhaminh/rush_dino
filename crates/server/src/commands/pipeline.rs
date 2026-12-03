@@ -1,10 +1,11 @@
 //! One request from envelope to result: validate, admit and execute.
 use rushdino_common::commands::{
-    CommandContract, CommandError, CommandRequest, CommandResult, ErrorCode, PROTOCOL_VERSION,
+    CommandContract, CommandError, CommandRequest, CommandResult, CommandStatus, ErrorCode,
+    Recovery, PROTOCOL_VERSION,
 };
 use serde_json::{json, Value};
 
-use super::{Availability, Caller, CommandService, Invocation};
+use super::{registry::CommandOutcome, Availability, CommandService, Invocation};
 
 const MAX_ARGUMENT_BYTES: usize = 64 * 1024;
 const MAX_REQUEST_ID_LEN: usize = 128;
@@ -12,22 +13,8 @@ const MAX_REQUEST_ID_LEN: usize = 128;
 const INLINE_MAX_BYTES: usize = 256 * 1024;
 
 impl CommandService {
-    /// Admit one request for `caller`; every failure is an envelope.
-    pub async fn invoke(&self, caller: &Caller, request: Value) -> CommandResult {
-        self.invoke_with_wait_execution(
-            caller,
-            request,
-            crate::run_operations::WaitExecution::Shell,
-        )
-        .await
-    }
-
-    pub(crate) async fn invoke_with_wait_execution(
-        &self,
-        caller: &Caller,
-        request: Value,
-        wait_execution: crate::run_operations::WaitExecution,
-    ) -> CommandResult {
+    /// Admit one request for the operator; every failure is an envelope.
+    pub async fn invoke(&self, request: Value) -> CommandResult {
         let command_id = request["commandId"].as_str().map(str::to_owned);
         let version = request["contractVersion"]
             .as_u64()
@@ -47,38 +34,27 @@ impl CommandService {
         if let Some(contract) = self.registry.catalog().command(&parsed.command_id) {
             parsed.arguments = contract.canonical_arguments(parsed.arguments);
         }
-        let fail = |error| {
-            CommandResult::failed(
-                Some(parsed.command_id.clone()),
-                Some(parsed.contract_version),
-                Some(parsed.request_id.clone()),
-                error,
-            )
-        };
-        if parsed.task_id.is_some() {
-            return fail(CommandError::invalid(
-                "commands do not take a taskId; use arguments.id",
-            ));
-        }
         let call = Invocation {
             service: self,
-            wait_execution,
-            caller,
-            request_id: &parsed.request_id,
             registry: &self.registry,
             runtime: &self.runtime,
         };
         let mut result = match self.admit(&call, &parsed).await {
             Ok(result) => result,
-            Err(error) => {
-                let mut result = fail(error);
+            Err(mut error) => {
+                if error.code == ErrorCode::TransportUnavailable {
+                    error.recovery = Recovery::InspectState;
+                }
+                let mut result = CommandResult::failed(
+                    Some(parsed.command_id.clone()),
+                    Some(parsed.contract_version),
+                    Some(parsed.request_id.clone()),
+                    error,
+                );
                 result.invocation_id = Some(uuid::Uuid::new_v4().to_string());
                 result
             }
         };
-        if result.trace.is_none() {
-            result.trace = call.trace();
-        }
         self.redactor.redact_result(&mut result);
         result
     }
@@ -138,7 +114,6 @@ impl CommandService {
             .registry
             .catalog()
             .command(&request.command_id)
-            .filter(|contract| call.sees(contract))
             .ok_or_else(|| {
                 CommandError::new(
                     ErrorCode::UnknownCommand,
@@ -149,7 +124,24 @@ impl CommandService {
         let handler = self.registry.handlers.get(&contract.id).ok_or_else(|| {
             CommandError::new(ErrorCode::ExecutionFailed, "command handler is missing")
         })?;
-        let mut result = handler.invoke(call, request).await;
+        let mut result = match handler.execute(call, request).await? {
+            CommandOutcome::Inline(data) => bounded(request, data),
+            CommandOutcome::OwnerRun(outcome) => {
+                if outcome.status == CommandStatus::Unknown {
+                    return Err(CommandError::new(
+                        ErrorCode::TransportUnavailable,
+                        "outcome unknown; reconcile this request without starting new work",
+                    )
+                    .with_details(
+                        json!({"id": request.arguments.get("id"), "requestId": request.request_id}),
+                    ));
+                }
+                let mut result = bounded(request, json!(outcome.data));
+                result.status = outcome.status;
+                result.replayed = outcome.replayed;
+                result
+            }
+        };
         result.invocation_id = Some(uuid::Uuid::new_v4().to_string());
         Ok(result)
     }

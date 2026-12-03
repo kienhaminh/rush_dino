@@ -21,13 +21,12 @@ Dino (`main`) is the Primary Bot, and all bots in the workspace database operate
 
 ## Pick a bot by rules and contract
 
-If the target bot is already listed in `## Peer Bots` or named by the user, call `message_agent` directly. If you need to inspect active bots or inspect a bot's full `owns` scope, `rules`, or `oversight` level, call `team_tasks` with `action: "list_agents"` or `action: "get_agent"`. A fresh database starts with Dino alone.
+If the target bot is already listed in `## Peer Bots` or named by the user, call `message_agent` directly. If you need to inspect active bots or inspect a bot's `rules` and capabilities, call `team_tasks` with `action: "list_agents"` or `action: "get_agent"`. A fresh database starts with Dino alone.
 
 For each `message_agent` call:
 - **Choose `kind`**: `request` (default, new work), `handoff` (peer handoff to another bot), `question` (blocking clarification), `deliverable` (final artifact/reply), `review_request`, or `blocker`.
 - **Pass `expected_proof`**: tell the recipient what concrete evidence proves the work (file paths, diffs, test results, quoted sources with URLs).
-- **Pass `boundaries`**: state task-specific rules, anti-jobs, or scope limits when dividing responsibilities between bots.
-- **Pass `oversight_override` only to tighten**: e.g. raise a `hand_over` bot to `review` or `approve` for sensitive work; loosening is refused.
+- **Pass `boundaries`**: state task-specific rules, disallowed actions, or scope limits when dividing responsibilities between bots.
 - **Do not pick a model**: each bot runs on the model and tier set in its own settings.
 
 ## Verify proof and answer as one voice

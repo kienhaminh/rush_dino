@@ -25,8 +25,9 @@ enum OpenAIBackend {
     /// A loopback OpenAI-compatible mock standing in for a signed-in account in tests.
     #[cfg(feature = "test-support")]
     TestMock {
-        completions: CompletionsProvider,
-        responses: ResponsesProvider,
+        base_url: String,
+        auth: OpenAIAuth,
+        is_reasoning_model: bool,
     },
 }
 
@@ -40,17 +41,17 @@ impl OpenAIHybridProvider {
     pub fn new(base_url: String, model: String, auth: OpenAIAuth) -> Self {
         let model = model.trim().to_owned();
         match auth {
-            OpenAIAuth::Codex { access_token } => {
+            auth @ (OpenAIAuth::Codex { .. } | OpenAIAuth::CodexProfile { .. }) => {
                 #[cfg(feature = "test-support")]
                 if rushdino_common::config::is_loopback_url(&base_url) {
-                    return Self::test_mock(base_url, model, access_token);
+                    return Self::test_mock(base_url, model, auth);
                 }
                 #[cfg(not(feature = "test-support"))]
                 let _ = base_url;
                 Self {
-                    backend: OpenAIBackend::Codex(CodexResponsesProvider::new(
+                    backend: OpenAIBackend::Codex(CodexResponsesProvider::with_auth(
                         model.clone(),
-                        access_token,
+                        auth,
                     )),
                     default_model: model,
                 }
@@ -59,9 +60,8 @@ impl OpenAIHybridProvider {
     }
 
     #[cfg(feature = "test-support")]
-    fn test_mock(base_url: String, model: String, token: String) -> Self {
+    fn test_mock(base_url: String, model: String, auth: OpenAIAuth) -> Self {
         let base_url = base_url.trim().to_owned();
-        let provider_hint = Some("openai".to_owned());
         let is_reasoning_model = model.starts_with("gpt-5")
             || model.starts_with("gpt-6")
             || model.starts_with('o')
@@ -69,19 +69,9 @@ impl OpenAIHybridProvider {
             || model.contains("reason");
         Self {
             backend: OpenAIBackend::TestMock {
-                completions: CompletionsProvider::new(
-                    base_url.clone(),
-                    model.clone(),
-                    Some(token.clone()),
-                    provider_hint.clone(),
-                ),
-                responses: ResponsesProvider::new(
-                    base_url,
-                    model.clone(),
-                    Some(token),
-                    provider_hint,
-                    is_reasoning_model,
-                ),
+                base_url,
+                auth,
+                is_reasoning_model,
             },
             default_model: model,
         }
@@ -105,17 +95,35 @@ impl OpenAIHybridProvider {
             OpenAIBackend::Codex(p) => p.chat(request).await,
             #[cfg(feature = "test-support")]
             OpenAIBackend::TestMock {
-                completions,
-                responses,
+                base_url,
+                auth,
+                is_reasoning_model,
             } => {
                 let model = request
                     .model
                     .as_deref()
                     .unwrap_or(self.default_model.as_str());
+                let token = auth.oauth_token().await?;
+                let provider_hint = Some("openai".to_owned());
                 if Self::use_responses_for_model(model) {
-                    responses.chat(request).await
+                    ResponsesProvider::new(
+                        base_url.clone(),
+                        self.default_model.clone(),
+                        Some(token),
+                        provider_hint,
+                        *is_reasoning_model,
+                    )
+                    .chat(request)
+                    .await
                 } else {
-                    completions.chat(request).await
+                    CompletionsProvider::new(
+                        base_url.clone(),
+                        self.default_model.clone(),
+                        Some(token),
+                        provider_hint,
+                    )
+                    .chat(request)
+                    .await
                 }
             }
         }
@@ -126,26 +134,40 @@ impl OpenAIHybridProvider {
             OpenAIBackend::Codex(p) => p.stream_chat(request).await,
             #[cfg(feature = "test-support")]
             OpenAIBackend::TestMock {
-                completions,
-                responses,
+                base_url,
+                auth,
+                is_reasoning_model,
             } => {
                 let model = request
                     .model
                     .as_deref()
                     .unwrap_or(self.default_model.as_str());
+                let token = auth.oauth_token().await?;
+                let provider_hint = Some("openai".to_owned());
                 let reasoning_effort = request
                     .thinking_level
                     .as_ref()
                     .and_then(|level| level.openai_reasoning_effort())
                     .map(str::to_owned);
                 if Self::use_responses_for_model(model) {
-                    responses
-                        .stream_chat(request, ResponsesStreamOptions { reasoning_effort })
-                        .await
+                    ResponsesProvider::new(
+                        base_url.clone(),
+                        self.default_model.clone(),
+                        Some(token),
+                        provider_hint,
+                        *is_reasoning_model,
+                    )
+                    .stream_chat(request, ResponsesStreamOptions { reasoning_effort })
+                    .await
                 } else {
-                    completions
-                        .stream_chat(request, CompletionsStreamOptions { reasoning_effort })
-                        .await
+                    CompletionsProvider::new(
+                        base_url.clone(),
+                        self.default_model.clone(),
+                        Some(token),
+                        provider_hint,
+                    )
+                    .stream_chat(request, CompletionsStreamOptions { reasoning_effort })
+                    .await
                 }
             }
         }

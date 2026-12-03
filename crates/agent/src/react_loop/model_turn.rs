@@ -11,6 +11,7 @@ use rushdino_providers::{
 use uuid::Uuid;
 
 use crate::{
+    runtime_context::ToolExecutionContext,
     tracing::{LlmCall, TraceContext},
     usage_accounting::{accumulate_usage, estimate_turn_usage},
 };
@@ -18,6 +19,7 @@ use crate::{
 /// Makes every model call of one ReAct run and keeps its usage total.
 pub(super) struct ModelTurns<'a> {
     pub provider: &'a Provider,
+    pub exec_ctx: &'a ToolExecutionContext,
     pub trace_id: Option<&'a str>,
     pub trace: Option<&'a Arc<TraceContext>>,
     pub total_usage: Option<Usage>,
@@ -40,7 +42,7 @@ impl ModelTurns<'_> {
         let result = rushdino_common::timing::measure(
             "provider",
             "call",
-            crate::runtime::interrupt_on_abort(self.provider.chat(request)),
+            crate::runtime::interrupt_on_abort(Some(self.exec_ctx), self.provider.chat(request)),
         )
         .await;
         let mut response = match result {

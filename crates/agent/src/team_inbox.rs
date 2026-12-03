@@ -9,10 +9,10 @@ use serde_json::Value;
 use rushdino_common::{AppError, Result};
 
 use crate::{
-    agent_manager::{AgentManager, OversightLevel},
+    agent_manager::AgentManager,
     agent_message_store::{AgentMessage, AgentMessageState, AgentMessageStore, SendMessageOptions},
     caller::Turn,
-    runtime_context::current_tool_execution_context,
+    runtime_context::ToolExecutionContext,
 };
 
 /// New messages two agents may trade alone within `LOOP_WINDOW_MINUTES`
@@ -40,7 +40,6 @@ pub struct SendAgentMessageInput {
     pub kind: Option<String>,
     pub expected_proof: Option<String>,
     pub boundaries: Option<String>,
-    pub oversight_override: Option<String>,
     pub artifact_refs: Vec<String>,
 }
 
@@ -68,11 +67,9 @@ impl TeamInbox {
 
     pub async fn send_message(
         &self,
+        context: &ToolExecutionContext,
         input: SendAgentMessageInput,
     ) -> Result<SendAgentMessageResult> {
-        let context = current_tool_execution_context().ok_or_else(|| {
-            AppError::Validation("agent messaging requires a trusted agent context".into())
-        })?;
         if context.turn == Turn::Background {
             return Err(AppError::Validation(
                 "background sessions cannot send team messages".into(),
@@ -123,33 +120,6 @@ impl TeamInbox {
                     .get(to)
                     .ok_or_else(|| AppError::Validation(format!("unknown agent: {to}")))?,
             )
-        };
-
-        let oversight_override = match input
-            .oversight_override
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            Some(raw) => {
-                let parsed = OversightLevel::parse(raw).ok_or_else(|| {
-                    AppError::Validation(
-                        "oversight_override must be hand_over, review or approve".into(),
-                    )
-                })?;
-                if let Some(target) = &target {
-                    let baseline = target.oversight.unwrap_or(OversightLevel::Review);
-                    if !parsed.is_stricter_or_equal(baseline) {
-                        return Err(AppError::Validation(format!(
-                            "oversight_override ({}) may only tighten {to}'s oversight ({}), never loosen it",
-                            parsed.as_str(),
-                            baseline.as_str()
-                        )));
-                    }
-                }
-                Some(parsed.as_str().to_owned())
-            }
-            None => None,
         };
 
         // The tier is the target bot's setting, never the sender's choice; a bot pinned to a
@@ -204,18 +174,20 @@ impl TeamInbox {
             );
             let held = self
                 .store
-                .send_structured(SendMessageOptions {
-                    from: from.to_owned(),
-                    to: to.to_owned(),
-                    content: content.to_owned(),
-                    state: AgentMessageState::Failed,
-                    kind: Some(kind),
-                    expected_proof: input.expected_proof,
-                    boundaries: input.boundaries,
-                    oversight_override,
-                    artifact_refs: input.artifact_refs,
-                    ..Default::default()
-                })
+                .send_structured(
+                    SendMessageOptions {
+                        from: from.to_owned(),
+                        to: to.to_owned(),
+                        content: content.to_owned(),
+                        state: AgentMessageState::Failed,
+                        kind: Some(kind),
+                        expected_proof: input.expected_proof,
+                        boundaries: input.boundaries,
+                        artifact_refs: input.artifact_refs,
+                        ..Default::default()
+                    }
+                    .with_execution_context(context),
+                )
                 .await?;
             self.store.mark_failed(&held.id, &reason).await?;
             return Ok(SendAgentMessageResult {
@@ -240,18 +212,20 @@ impl TeamInbox {
             );
             let held = self
                 .store
-                .send_structured(SendMessageOptions {
-                    from: from.to_owned(),
-                    to: to.to_owned(),
-                    content: content.to_owned(),
-                    state: AgentMessageState::Failed,
-                    kind: Some(kind),
-                    expected_proof: input.expected_proof,
-                    boundaries: input.boundaries,
-                    oversight_override,
-                    artifact_refs: input.artifact_refs,
-                    ..Default::default()
-                })
+                .send_structured(
+                    SendMessageOptions {
+                        from: from.to_owned(),
+                        to: to.to_owned(),
+                        content: content.to_owned(),
+                        state: AgentMessageState::Failed,
+                        kind: Some(kind),
+                        expected_proof: input.expected_proof,
+                        boundaries: input.boundaries,
+                        artifact_refs: input.artifact_refs,
+                        ..Default::default()
+                    }
+                    .with_execution_context(context),
+                )
                 .await?;
             self.store.mark_failed(&held.id, &reason).await?;
             return Ok(SendAgentMessageResult {
@@ -268,21 +242,23 @@ impl TeamInbox {
 
         let msg = self
             .store
-            .send_structured(SendMessageOptions {
-                from: from.to_owned(),
-                to: to.to_owned(),
-                content: content.to_owned(),
-                state: initial_state,
-                assignment_tier,
-                assignment_profile_id,
-                assignment_model,
-                kind: Some(kind),
-                expected_proof: input.expected_proof,
-                boundaries: input.boundaries,
-                oversight_override,
-                artifact_refs: input.artifact_refs,
-                ..Default::default()
-            })
+            .send_structured(
+                SendMessageOptions {
+                    from: from.to_owned(),
+                    to: to.to_owned(),
+                    content: content.to_owned(),
+                    state: initial_state,
+                    assignment_tier,
+                    assignment_profile_id,
+                    assignment_model,
+                    kind: Some(kind),
+                    expected_proof: input.expected_proof,
+                    boundaries: input.boundaries,
+                    artifact_refs: input.artifact_refs,
+                    ..Default::default()
+                }
+                .with_execution_context(context),
+            )
             .await?;
 
         let status = if initial_state == AgentMessageState::Pending {
@@ -310,15 +286,12 @@ impl TeamInbox {
         Some((profile_id, row.1))
     }
 
-    /// Runs one `send` or `check` as the running tool execution context's agent.
-    pub async fn run(&self, args: Value) -> Result<String> {
+    /// Runs one `send` or `check` for `context`.
+    pub async fn run(&self, context: &ToolExecutionContext, args: Value) -> Result<String> {
         let action = args
             .get("action")
             .and_then(Value::as_str)
             .ok_or_else(|| AppError::Validation("action is required".to_owned()))?;
-        let context = current_tool_execution_context().ok_or_else(|| {
-            AppError::Validation("agent_inbox requires a trusted agent context".into())
-        })?;
         let from = context.actor_id.as_str();
         if from.is_empty() || (from != "main" && self.agent_manager.get(from).is_none()) {
             return Err(AppError::Validation(
@@ -353,24 +326,23 @@ impl TeamInbox {
                     })
                     .unwrap_or_default();
                 let outcome = self
-                    .send_message(SendAgentMessageInput {
-                        to: to.to_owned(),
-                        content: content.to_owned(),
-                        kind: args.get("kind").and_then(Value::as_str).map(str::to_owned),
-                        expected_proof: args
-                            .get("expected_proof")
-                            .and_then(Value::as_str)
-                            .map(str::to_owned),
-                        boundaries: args
-                            .get("boundaries")
-                            .and_then(Value::as_str)
-                            .map(str::to_owned),
-                        oversight_override: args
-                            .get("oversight_override")
-                            .and_then(Value::as_str)
-                            .map(str::to_owned),
-                        artifact_refs,
-                    })
+                    .send_message(
+                        context,
+                        SendAgentMessageInput {
+                            to: to.to_owned(),
+                            content: content.to_owned(),
+                            kind: args.get("kind").and_then(Value::as_str).map(str::to_owned),
+                            expected_proof: args
+                                .get("expected_proof")
+                                .and_then(Value::as_str)
+                                .map(str::to_owned),
+                            boundaries: args
+                                .get("boundaries")
+                                .and_then(Value::as_str)
+                                .map(str::to_owned),
+                            artifact_refs,
+                        },
+                    )
                     .await?;
                 if let Some(blocked) = outcome.blocked_reason {
                     return Ok(blocked);

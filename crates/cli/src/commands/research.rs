@@ -4,7 +4,7 @@ use serde_json::{Map, Value};
 
 use rushdino_common::{AppError, Result};
 
-use super::{client, print_json};
+use super::{client, print_json, segment, with_query};
 
 const EXPERIMENT_STATUSES: &[&str] = &["planned", "running", "done", "failed", "frozen"];
 const RUN_STATUSES: &[&str] = &["queued", "running", "done", "failed", "oom", "cancelled"];
@@ -340,24 +340,6 @@ fn run_body(fields: RunFieldArgs) -> Result<Value> {
         body.insert("series".into(), values.into());
     }
     Ok(Value::Object(body))
-}
-
-fn with_query(path: &str, query: &[(&str, String)]) -> String {
-    if query.is_empty() {
-        return path.to_owned();
-    }
-    let mut url = reqwest::Url::parse("http://localhost").expect("static URL");
-    url.query_pairs_mut()
-        .extend_pairs(query.iter().map(|(k, v)| (*k, v.as_str())));
-    format!("{path}?{}", url.query().unwrap_or_default())
-}
-
-fn segment(raw: &str) -> String {
-    let mut url = reqwest::Url::parse("http://localhost/").expect("static URL");
-    if let Ok(mut segments) = url.path_segments_mut() {
-        segments.push(raw);
-    }
-    url.path().trim_start_matches('/').to_owned()
 }
 
 fn print_experiment(experiment: &Value) {

@@ -1,16 +1,59 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use serde_json::{json, Value};
+use schemars::JsonSchema;
+use serde::Deserialize;
+use serde_json::json;
 
-use rushdino_common::{AppError, Result};
+use rushdino_common::Result;
 
 use crate::{
     agent_manager::AgentManager,
     agent_message_store::AgentMessageStore,
-    team_inbox::{SendAgentMessageInput, TeamInbox, VALID_MESSAGE_KINDS},
-    tool_registry::Tool,
+    team_inbox::{SendAgentMessageInput, TeamInbox},
+    tool_contract::{ToolAvailability, ToolCategory, ToolContext, ToolMetadata, TypedTool},
 };
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MessageKindArg {
+    Request,
+    Handoff,
+    Question,
+    Deliverable,
+    ReviewRequest,
+    Blocker,
+}
+
+impl MessageKindArg {
+    fn as_str(&self) -> &'static str {
+        match self {
+            Self::Request => "request",
+            Self::Handoff => "handoff",
+            Self::Question => "question",
+            Self::Deliverable => "deliverable",
+            Self::ReviewRequest => "review_request",
+            Self::Blocker => "blocker",
+        }
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct MessageAgentArgs {
+    /// Target agent id (e.g. 'researcher', 'pocket-rex', or 'main')
+    pub to: String,
+    /// Clear task brief, handoff note, question, or deliverable
+    pub content: String,
+    /// Message intent: request (default), handoff, question, deliverable, review_request, or blocker
+    pub kind: Option<MessageKindArg>,
+    /// Concrete proof of work the recipient must include before reporting done
+    pub expected_proof: Option<String>,
+    /// Additional task-specific boundaries or scope limits
+    pub boundaries: Option<String>,
+    /// Optional artifact paths or shared record IDs relevant to this message
+    #[serde(default)]
+    pub artifact_refs: Vec<String>,
+}
 
 /// Unified actor messaging tool: sends a structured asynchronous message to a teammate or `main`.
 pub struct MessageAgentTool {
@@ -26,13 +69,17 @@ impl MessageAgentTool {
 }
 
 #[async_trait]
-impl Tool for MessageAgentTool {
+impl TypedTool for MessageAgentTool {
+    type Args = MessageAgentArgs;
+    type Output = String;
+
     fn name(&self) -> &str {
         "message_agent"
     }
 
-    fn concurrency_safe(&self) -> bool {
-        true
+    fn metadata(&self) -> ToolMetadata {
+        ToolMetadata::builtin("message_agent", ToolCategory::Agents, ToolAvailability::BaseBot)
+            .with_concurrency_safe(true)
     }
 
     fn description(&self) -> &str {
@@ -40,86 +87,20 @@ impl Tool for MessageAgentTool {
          Teammates wake up automatically, execute in their own workspace, and reply back when finished."
     }
 
-    fn parameters(&self) -> Value {
-        json!({
-            "type": "object",
-            "properties": {
-                "to": {
-                    "type": "string",
-                    "description": "Target agent id (e.g. 'researcher', 'pocket-rex', or 'main')"
-                },
-                "content": {
-                    "type": "string",
-                    "description": "Clear task brief, handoff note, question, or deliverable"
-                },
-                "kind": {
-                    "type": "string",
-                    "enum": VALID_MESSAGE_KINDS,
-                    "description": "Message intent: request (default), handoff, question, deliverable, review_request, or blocker"
-                },
-                "expected_proof": {
-                    "type": "string",
-                    "description": "Concrete proof of work the recipient must include before reporting done"
-                },
-                "boundaries": {
-                    "type": "string",
-                    "description": "Additional task-specific boundaries or scope limits"
-                },
-                "artifact_refs": {
-                    "type": "array",
-                    "items": { "type": "string" },
-                    "description": "Optional artifact paths or shared record IDs relevant to this message"
-                }
-            },
-            "required": ["to", "content"]
-        })
-    }
-
-    async fn execute(&self, args: Value) -> Result<String> {
-        let to = args
-            .get("to")
-            .and_then(Value::as_str)
-            .ok_or_else(|| AppError::Validation("to is required".to_owned()))?
-            .to_owned();
-        let content = args
-            .get("content")
-            .and_then(Value::as_str)
-            .ok_or_else(|| AppError::Validation("content is required".to_owned()))?
-            .to_owned();
-        let artifact_refs = match args.get("artifact_refs") {
-            None | Some(Value::Null) => Vec::new(),
-            Some(Value::Array(items)) => items
-                .iter()
-                .map(|item| {
-                    item.as_str().map(str::to_owned).ok_or_else(|| {
-                        AppError::Validation("artifact_refs entries must be strings".to_owned())
-                    })
-                })
-                .collect::<Result<Vec<_>>>()?,
-            Some(_) => {
-                return Err(AppError::Validation(
-                    "artifact_refs must be an array of strings".to_owned(),
-                ));
-            }
-        };
-
+    async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
         let result = self
             .inbox
-            .send_message(SendAgentMessageInput {
-                to,
-                content,
-                kind: args.get("kind").and_then(Value::as_str).map(str::to_owned),
-                expected_proof: args
-                    .get("expected_proof")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned),
-                boundaries: args
-                    .get("boundaries")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned),
-                oversight_override: None,
-                artifact_refs,
-            })
+            .send_message(
+                ctx,
+                SendAgentMessageInput {
+                    to: args.to,
+                    content: args.content,
+                    kind: args.kind.map(|k| k.as_str().to_owned()),
+                    expected_proof: args.expected_proof,
+                    boundaries: args.boundaries,
+                    artifact_refs: args.artifact_refs,
+                },
+            )
             .await?;
 
         Ok(json!({

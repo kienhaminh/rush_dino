@@ -160,19 +160,14 @@ async fn sync_catalog_select_model_and_keep_last_good_snapshot() {
     assert!(!invalid.status().is_success());
     let bad_auth = client.put(format!("{base}/api/profiles/{id}")).json(&json!({"name": "OpenRouter", "auth_method": "oauth", "base_url": format!("{upstream}/api/v1")})).send().await.unwrap();
     assert!(!bad_auth.status().is_success());
-    let verify_url = format!("{base}/api/providers/{id}/verify");
+    let refresh_url = format!("{models_url}?refresh=true");
     catalog.lock().unwrap().1 = fixture("vendor/model-b");
-    client
-        .get(&verify_url)
+    let updated: Value = client
+        .get(&refresh_url)
         .send()
         .await
         .unwrap()
         .error_for_status()
-        .unwrap();
-    let updated: Value = client
-        .get(&models_url)
-        .send()
-        .await
         .unwrap()
         .json()
         .await
@@ -180,17 +175,12 @@ async fn sync_catalog_select_model_and_keep_last_good_snapshot() {
     assert_eq!(updated[0]["id"], "vendor/model-b");
     for invalid_catalog in [json!({"data": []}), json!({"error": "malformed catalog"})] {
         catalog.lock().unwrap().1 = invalid_catalog;
-        client
-            .get(&verify_url)
+        let preserved: Value = client
+            .get(&refresh_url)
             .send()
             .await
             .unwrap()
             .error_for_status()
-            .unwrap();
-        let preserved: Value = client
-            .get(&models_url)
-            .send()
-            .await
             .unwrap()
             .json()
             .await
@@ -198,14 +188,7 @@ async fn sync_catalog_select_model_and_keep_last_good_snapshot() {
         assert_eq!(preserved, updated);
     }
     catalog.lock().unwrap().0 = StatusCode::SERVICE_UNAVAILABLE;
-    client
-        .get(&verify_url)
-        .send()
-        .await
-        .unwrap()
-        .error_for_status()
-        .unwrap();
-    let response = client.get(&models_url).send().await.unwrap();
+    let response = client.get(&refresh_url).send().await.unwrap();
     assert_eq!(
         response.headers()["x-rushdino-model-source"],
         "cached_catalog"

@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use super::project_source::parse_github_url;
+use crate::spaces::project_source::parse_github_url;
 
 /// How long one `git` or `gh` command may take before it is stopped.
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(15);
@@ -161,17 +161,13 @@ pub(crate) fn git(repo: &Path) -> tokio::process::Command {
         // A bot can make the folder a fake partial clone whose "promisor" remote runs a command
         // on fetch; repo config cannot override this variable. `--no-lazy-fetch` (git >= 2.44)
         // makes an older git refuse to run rather than fetch.
-        .env("GIT_NO_LAZY_FETCH", "1")
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_CONFIG_PARAMETERS")
-        .env_remove("GIT_CONFIG_COUNT")
-        .arg("--no-lazy-fetch")
+        .env("GIT_NO_LAZY_FETCH", "1");
+    for var in crate::spaces::SAFE_GIT_ENV_REMOVALS {
+        command.env_remove(var);
+    }
+    command
+        .args(crate::spaces::SAFE_GIT_BASE_ARGS)
         .args([
-            "-c",
-            "core.hooksPath=/dev/null",
-            "-c",
-            "core.fsmonitor=false",
             // A diff that shows a submodule's log or content runs git inside the submodule,
             // whose own config can name an external diff command.
             "-c",
