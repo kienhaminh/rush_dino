@@ -175,34 +175,47 @@ pub(super) fn to_anthropic_body(
         }
     }
 
-    let rolling_bp_id = request
+    let needs_oauth_tail_bp = is_oauth
+        && request
+            .messages
+            .iter()
+            .rev()
+            .find(|m| {
+                !matches!(m.role, rushdino_common::models::Role::System)
+                    && m.is_ephemeral != Some(true)
+            })
+            .is_some_and(|m| m.cache_breakpoint != Some(true));
+    let remaining_bp = 4usize
+        .saturating_sub(breakpoints_count)
+        .saturating_sub(usize::from(needs_oauth_tail_bp));
+    let rolling_bp_indices: Vec<usize> = request
         .messages
         .iter()
-        .filter(|m| {
+        .enumerate()
+        .filter(|(_, m)| {
             !matches!(m.role, rushdino_common::models::Role::System)
                 && m.is_ephemeral != Some(true)
                 && m.cache_breakpoint == Some(true)
         })
-        .map(|m| m.id.clone())
-        .next_back();
+        .map(|(idx, _)| idx)
+        .rev()
+        .take(remaining_bp)
+        .collect();
 
-    let mut rolling_bp_applied = false;
     let mut merged: Vec<Value> = Vec::new();
-    for m in request
+    for (idx, m) in request
         .messages
         .into_iter()
-        .filter(|m| !matches!(m.role, rushdino_common::models::Role::System))
+        .enumerate()
+        .filter(|(_, m)| !matches!(m.role, rushdino_common::models::Role::System))
     {
         let role = if matches!(m.role, rushdino_common::models::Role::Assistant) {
             "assistant"
         } else {
             "user"
         };
-        let is_bp = !rolling_bp_applied
-            && rolling_bp_id.as_deref() == Some(&m.id)
-            && breakpoints_count < 4;
+        let is_bp = rolling_bp_indices.contains(&idx) && breakpoints_count < 4;
         if is_bp {
-            rolling_bp_applied = true;
             breakpoints_count += 1;
         }
 

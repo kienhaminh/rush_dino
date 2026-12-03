@@ -344,7 +344,9 @@ pub(crate) async fn read_owned_state(state: &AppState, id: &str) -> Result<Updat
     let (_, live) = state.input_gate.live_snapshot_for_conversation(id);
     let mut reader =
         ConversationUpdateReader::begin(&pool, LOCAL_CONVERSATION_OWNER_ID, id).await?;
-    Ok(build_state(reader.state(live).await?, cap, Some(&lookup)))
+    let raw = reader.state(live).await?;
+    reader.finish().await?;
+    Ok(build_state(raw, cap, Some(&lookup)))
 }
 
 pub async fn read_owned_updates(
@@ -394,6 +396,7 @@ pub async fn read_owned_updates(
                 state: Box::new(replacement),
             }
         };
+        reader.finish().await?;
         if state.input_gate.live_revision() == revision && configured_context_cap(state) == cap {
             return Ok(response);
         }
@@ -416,6 +419,7 @@ pub async fn read_owned_messages(
     let current = Cursor::current(state, &reader, id, cap, state.input_gate.live_revision());
     let previous = Cursor::decode(state, token, &current, &reader, true)?;
     let page = reader.page(previous.before.as_ref(), limit).await?;
+    reader.finish().await?;
     // Preserve the original paging cut's expiry; history never advances the live cursor.
     let older_cursor = older_cursor(state, previous, &page)?;
     Ok(ConversationMessages {
