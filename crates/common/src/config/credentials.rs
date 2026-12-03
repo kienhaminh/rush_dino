@@ -1,13 +1,16 @@
-use std::{collections::HashMap, fs, path::Path};
-
-use figment::{
-    providers::{Format, Serialized, Toml},
-    Figment,
+use std::{
+    collections::HashMap,
+    fs,
+    path::Path,
+    sync::atomic::{AtomicU64, Ordering},
 };
+
 use serde::{Deserialize, Serialize};
 
 use super::{AuthMethod, ProfileSecrets, Provider, ProviderProfile};
-use crate::{error::Result, init};
+use crate::{error::Result, init, AppError};
+
+static CREDENTIALS_WRITE_GEN: AtomicU64 = AtomicU64::new(0);
 
 /// The single-bot Telegram token key used up to v0.1.3.
 const LEGACY_TELEGRAM_TOKEN_KEY: &str = "telegram_bot_token";
@@ -72,17 +75,34 @@ impl CredentialsConfig {
         Ok(Self::load_from_path(&path)?.with_env_fallbacks())
     }
 
+    /// Monotonic counter incremented whenever [`Self::save_to_path`] persists credentials in-process.
+    pub fn write_generation() -> u64 {
+        CREDENTIALS_WRITE_GEN.load(Ordering::Acquire)
+    }
+
     pub fn load_from_path(path: &Path) -> Result<Self> {
-        if !path.exists() {
-            return Ok(Self::default());
+        let raw = match fs::read_to_string(path) {
+            Ok(raw) => raw,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(Self::default());
+            }
+            Err(error) => return Err(error.into()),
+        };
+        let mut credentials: Self = toml::from_str(&raw).map_err(|error| {
+            AppError::Config(Box::new(figment::Error::from(format!(
+                "failed to parse credentials at {}: {error}",
+                path.display()
+            ))))
+        })?;
+        if raw.contains(LEGACY_TELEGRAM_TOKEN_KEY) {
+            #[derive(Deserialize)]
+            struct LegacyTelegramToken {
+                telegram_bot_token: Option<String>,
+            }
+            if let Ok(legacy) = toml::from_str::<LegacyTelegramToken>(&raw) {
+                credentials.adopt_legacy_telegram_token(legacy.telegram_bot_token);
+            }
         }
-        let figment = Figment::from(Serialized::defaults(Self::default())).merge(Toml::file(path));
-        let mut credentials: Self = figment.extract()?;
-        credentials.adopt_legacy_telegram_token(
-            figment
-                .extract_inner::<String>(LEGACY_TELEGRAM_TOKEN_KEY)
-                .ok(),
-        );
         Ok(credentials)
     }
 
@@ -202,6 +222,8 @@ impl CredentialsConfig {
         })();
         if write_result.is_err() {
             let _ = fs::remove_file(&tmp_path);
+        } else {
+            CREDENTIALS_WRITE_GEN.fetch_add(1, Ordering::Release);
         }
         write_result
     }

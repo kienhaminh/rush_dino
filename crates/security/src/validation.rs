@@ -5,7 +5,7 @@ use std::{
 };
 
 use ipnet::IpNet;
-use regex::Regex;
+use regex::RegexSet;
 use thiserror::Error;
 use url::Url;
 
@@ -83,12 +83,6 @@ fn is_blocked_ip(ip: IpAddr) -> bool {
     // Canonicalize IPv4-mapped IPv6 addresses (e.g. ::ffff:127.0.0.1) before range checks.
     let ip = ip.to_canonical();
     if ip.is_loopback() || ip.is_unspecified() {
-        return true;
-    }
-    if matches!(
-        ip.to_string().as_str(),
-        "169.254.169.254" | "100.100.100.200"
-    ) {
         return true;
     }
     blocked_nets().iter().any(|net| net.contains(&ip))
@@ -199,13 +193,11 @@ static INJECTION_PATTERNS: &[(f32, &str)] = &[
     ),
 ];
 
-fn compiled_patterns() -> &'static Vec<(f32, Regex)> {
-    static COMPILED: OnceLock<Vec<(f32, Regex)>> = OnceLock::new();
+fn compiled_pattern_set() -> &'static RegexSet {
+    static COMPILED: OnceLock<RegexSet> = OnceLock::new();
     COMPILED.get_or_init(|| {
-        INJECTION_PATTERNS
-            .iter()
-            .filter_map(|(w, p)| Regex::new(p).ok().map(|r| (*w, r)))
-            .collect()
+        RegexSet::new(INJECTION_PATTERNS.iter().map(|(_, p)| *p))
+            .expect("INJECTION_PATTERNS must compile")
     })
 }
 
@@ -213,12 +205,11 @@ pub fn scan_prompt_injection(text: &str) -> InjectionScanResult {
     let mut score = 0.0_f32;
     let mut matched = None;
 
-    for (weight, regex) in compiled_patterns() {
-        if regex.is_match(text) {
-            score += weight;
-            if matched.is_none() {
-                matched = Some(regex.as_str().to_owned());
-            }
+    for idx in compiled_pattern_set().matches(text) {
+        let (weight, pattern) = INJECTION_PATTERNS[idx];
+        score += weight;
+        if matched.is_none() {
+            matched = Some(pattern.to_owned());
         }
     }
 

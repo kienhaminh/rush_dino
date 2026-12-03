@@ -1,5 +1,7 @@
 use std::{
+    collections::HashMap,
     path::{Path, PathBuf},
+    sync::{Arc, OnceLock},
     time::{Duration, SystemTime},
 };
 
@@ -17,9 +19,20 @@ pub const OPENROUTER_TOKEN_URL: &str = openrouter::TOKEN_URL;
 
 const OPENROUTER_MAX_STATE_LENGTH: usize = 256;
 
-/// Held while OAuth tokens are refreshed or stored, so one refresh token is spent once.
-static TOKENS_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 const REFRESH_TIMEOUT: Duration = Duration::from_secs(15);
+const STAT_TTL: Duration = Duration::from_secs(1);
+
+/// Per-profile lock so concurrent refreshes of distinct profiles never serialize on each other.
+fn profile_lock(profile_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+    static PROFILE_LOCKS: OnceLock<std::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> =
+        OnceLock::new();
+    let map = PROFILE_LOCKS.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+    let mut guard = map.lock().expect("profile lock map poisoned");
+    guard
+        .entry(profile_id.to_owned())
+        .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+        .clone()
+}
 
 /// Whether `provider` signs in through [`start`] and [`complete`].
 pub fn supports_sign_in(provider: &Provider) -> bool {
@@ -66,7 +79,7 @@ pub async fn complete(
         }
         ref other => return Err(unsupported(other)),
     };
-    let _lock = TOKENS_LOCK.lock().await;
+    let _lock = profile_lock(&profile.id).lock_owned().await;
     let _file_lock = lock_credentials(credentials_path).await?;
     let mut credentials = CredentialsConfig::load_from_path(credentials_path)?;
     let secrets = credentials.profiles.entry(profile.id.clone()).or_default();
@@ -82,11 +95,13 @@ struct CachedToken {
     expires_at: Option<i64>,
     mtime: SystemTime,
     len: u64,
+    checked_at: tokio::time::Instant,
+    write_gen: u64,
 }
 
 /// In-memory cached OAuth token source validated against `credentials_path`'s `(mtime, len)`
-/// on every lookup, so disconnecting or editing `credentials.toml` takes effect immediately
-/// without per-request disk locks or TOML parsing.
+/// (rate-limited to once per `STAT_TTL` while valid and unchanged in-process), so disconnecting
+/// or editing `credentials.toml` takes effect without per-request disk locks or TOML parsing.
 #[derive(Debug)]
 pub struct CachedTokenSource {
     profile: ProviderProfile,
@@ -109,37 +124,39 @@ impl CachedTokenSource {
         Some((mtime, meta.len()))
     }
 
-    fn fresh_cached(&self, cached: &CachedToken, meta: Option<(SystemTime, u64)>) -> Option<String> {
-        let (mtime, len) = meta?;
-        if cached.mtime != mtime || cached.len != len {
-            return None;
-        }
-        let now = rushdino_common::time::unix_secs() as i64;
-        if needs_refresh(&self.profile.provider_kind, cached.expires_at, now) {
-            return None;
-        }
-        Some(cached.access_token.clone())
-    }
-
     pub async fn valid_token(&self) -> Result<String> {
-        let meta = self.credential_meta().await;
+        let now = rushdino_common::time::unix_secs() as i64;
+        let current_gen = CredentialsConfig::write_generation();
         {
             let guard = self.cache.read().await;
             if let Some(cached) = guard.as_ref() {
-                if let Some(token) = self.fresh_cached(cached, meta) {
-                    return Ok(token);
+                if cached.write_gen == current_gen
+                    && !needs_refresh(cached.expires_at, now)
+                    && cached.checked_at.elapsed() < STAT_TTL
+                {
+                    return Ok(cached.access_token.clone());
                 }
             }
         }
 
         let mut guard = self.cache.write().await;
-        let meta = self.credential_meta().await;
-        if let Some(cached) = guard.as_ref() {
-            if let Some(token) = self.fresh_cached(cached, meta) {
-                return Ok(token);
+        let now = rushdino_common::time::unix_secs() as i64;
+        let current_gen = CredentialsConfig::write_generation();
+        if let Some(cached) = guard.as_mut() {
+            if cached.write_gen == current_gen && !needs_refresh(cached.expires_at, now) {
+                if cached.checked_at.elapsed() < STAT_TTL {
+                    return Ok(cached.access_token.clone());
+                }
+                if let Some((mtime, len)) = self.credential_meta().await {
+                    if cached.mtime == mtime && cached.len == len {
+                        cached.checked_at = tokio::time::Instant::now();
+                        return Ok(cached.access_token.clone());
+                    }
+                }
             }
         }
 
+        let write_gen = CredentialsConfig::write_generation();
         let mut credentials = CredentialsConfig::default();
         match valid_access_token_with_meta(&self.profile, &mut credentials, &self.credentials_path)
             .await
@@ -150,6 +167,8 @@ impl CachedTokenSource {
                     expires_at,
                     mtime,
                     len,
+                    checked_at: tokio::time::Instant::now(),
+                    write_gen,
                 });
                 Ok(token)
             }
@@ -184,8 +203,8 @@ async fn valid_access_token_with_meta(
     credentials: &mut CredentialsConfig,
     credentials_path: &Path,
 ) -> Result<(String, Option<i64>, Option<(SystemTime, u64)>)> {
-    let _lock = TOKENS_LOCK.lock().await;
-    let _file_lock = lock_credentials(credentials_path).await?;
+    let _lock = profile_lock(&profile.id).lock_owned().await;
+    let file_lock = lock_credentials(credentials_path).await?;
     if credentials_path.exists() {
         *credentials = CredentialsConfig::load_from_path(credentials_path)?;
     }
@@ -196,7 +215,7 @@ async fn valid_access_token_with_meta(
         .to_owned();
     let expires_at = secrets.and_then(|secrets| secrets.token_expires_at);
     let now = rushdino_common::time::unix_secs() as i64;
-    if !needs_refresh(&profile.provider_kind, expires_at, now) {
+    if !needs_refresh(expires_at, now) {
         let meta = file_meta_sync(credentials_path);
         return Ok((access_token, expires_at, meta));
     }
@@ -204,6 +223,8 @@ async fn valid_access_token_with_meta(
         .and_then(|secrets| non_empty(secrets.refresh_token.as_deref()))
         .ok_or_else(|| sign_in_again(profile))?
         .to_owned();
+    // Release the OS config lock before awaiting remote HTTP refresh I/O; re-acquire only for the CAS write.
+    drop(file_lock);
     let profile_id = profile.id.clone();
     let profile = profile.clone();
     let path = credentials_path.to_owned();
@@ -211,7 +232,6 @@ async fn valid_access_token_with_meta(
     // Once rotation starts, the credential owner must save its result even if the caller leaves.
     let (token, updated, meta) = tokio::spawn(async move {
         let _token_guard = _lock;
-        let _file_guard = _file_lock;
         let result = refresh_and_store(&profile, &mut current, &path, &refresh_token).await;
         if result.is_err() {
             tracing::warn!(profile_id = %profile.id, "OAuth refresh could not complete and persist");
@@ -229,12 +249,8 @@ async fn valid_access_token_with_meta(
     Ok((token, updated_expires_at, meta))
 }
 
-fn needs_refresh(provider: &Provider, expires_at: Option<i64>, now: i64) -> bool {
-    let refresh_before = if *provider == Provider::Anthropic {
-        now + 300
-    } else {
-        now
-    };
+fn needs_refresh(expires_at: Option<i64>, now: i64) -> bool {
+    let refresh_before = now + 300;
     expires_at.is_some_and(|exp| exp <= refresh_before)
 }
 
@@ -253,6 +269,7 @@ async fn refresh_and_store(
     let tokens = refresh(&profile.provider_kind, refresh_token)
         .await
         .map_err(|_| sign_in_again(profile))?;
+    let _file_lock = lock_credentials(credentials_path).await?;
     if credentials_path.exists() {
         *credentials = CredentialsConfig::load_from_path(credentials_path)?;
     }
@@ -273,10 +290,18 @@ async fn lock_credentials(credentials_path: &Path) -> Result<rushdino_common::co
 }
 
 fn oauth_http_client() -> Result<Client> {
-    Client::builder()
-        .timeout(REFRESH_TIMEOUT)
-        .build()
-        .map_err(|_| AppError::Provider("OAuth client is unavailable".into()))
+    static CLIENT: OnceLock<std::result::Result<Client, String>> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            Client::builder()
+                .timeout(REFRESH_TIMEOUT)
+                .tcp_nodelay(true)
+                .pool_idle_timeout(Some(Duration::from_secs(90)))
+                .build()
+                .map_err(|_| "OAuth client is unavailable".to_owned())
+        })
+        .clone()
+        .map_err(AppError::Provider)
 }
 
 async fn refresh(provider: &Provider, refresh_token: &str) -> Result<OAuthTokens> {

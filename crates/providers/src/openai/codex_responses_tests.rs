@@ -140,3 +140,18 @@ async fn codex_profile_resolves_token_from_token_provider() {
     let raw = server.await.unwrap();
     assert!(raw.to_ascii_lowercase().contains("authorization: bearer "));
 }
+
+#[test]
+fn extract_account_id_caches_by_token_hash_and_distinguishes_tokens() {
+    let payload_a = URL_SAFE_NO_PAD
+        .encode(json!({JWT_AUTH_CLAIM: {"chatgpt_account_id": "acct-a"}}).to_string());
+    let payload_b = URL_SAFE_NO_PAD
+        .encode(json!({JWT_AUTH_CLAIM: {"chatgpt_account_id": "acct-b"}}).to_string());
+    let tok_a = format!("e30.{payload_a}.sig");
+    let tok_b = format!("e30.{payload_b}.sig");
+
+    assert_eq!(extract_account_id(&tok_a).unwrap(), "acct-a");
+    assert_eq!(extract_account_id(&tok_a).unwrap(), "acct-a");
+    assert_eq!(extract_account_id(&tok_b).unwrap(), "acct-b");
+    assert!(extract_account_id("malformed").is_err());
+}

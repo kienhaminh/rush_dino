@@ -131,15 +131,20 @@ async fn claude_oauth_supports_current_models_on_chat_and_streaming() {
                     "Keep all safety rules.\n\nKeep AGENTS instructions."
                 );
                 assert_eq!(body["thinking"]["display"], "summarized");
+                assert!(body["system"][0].get("cache_control").is_none());
                 for block in [
-                    &body["system"][0],
                     &body["system"][1],
                     &body["tools"][0],
                     &body["messages"][0]["content"][0],
                 ] {
                     assert_eq!(block["cache_control"]["type"], "ephemeral");
                 }
+                assert_eq!(body["system"][1]["cache_control"]["ttl"], "1h");
+                assert_eq!(body["tools"][0]["cache_control"]["ttl"], "1h");
                 assert_eq!(body["tools"][0]["eager_input_streaming"], true);
+            } else {
+                assert_eq!(body["tools"][0]["cache_control"]["type"], "ephemeral");
+                assert_eq!(body["tools"][0]["cache_control"]["ttl"], "1h");
             }
         }
     }

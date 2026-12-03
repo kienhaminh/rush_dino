@@ -101,6 +101,11 @@ pub(crate) fn client() -> Client {
             Client::builder()
                 .connect_timeout(Duration::from_secs(15))
                 .read_timeout(READ_TIMEOUT)
+                .tcp_nodelay(true)
+                .tcp_keepalive(Some(Duration::from_secs(30)))
+                .http2_keep_alive_interval(Some(Duration::from_secs(30)))
+                .http2_adaptive_window(true)
+                .pool_idle_timeout(Some(Duration::from_secs(90)))
                 .build()
                 .unwrap_or_else(|_| Client::new())
         })
@@ -151,4 +156,38 @@ pub(crate) async fn send(request: RequestBuilder) -> reqwest::Result<Response> {
         next = retry.expect("a retry was cloned");
     }
     unreachable!("the last attempt returns")
+}
+
+/// Incremental byte buffer for SSE streams that slices complete `\n`-terminated lines
+/// without shifting unread bytes on every line and without splitting multi-byte UTF-8 across chunks.
+#[derive(Default)]
+pub(crate) struct SseLineBuffer {
+    bytes: Vec<u8>,
+    read_pos: usize,
+}
+
+impl SseLineBuffer {
+    pub(crate) fn push_chunk(&mut self, chunk: &[u8]) {
+        self.bytes.extend_from_slice(chunk);
+    }
+
+    /// Returns the next `\n`-terminated line slice (excluding `\n` and trailing `\r`), if any.
+    pub(crate) fn next_line(&mut self) -> Option<&[u8]> {
+        let rel_idx = self.bytes[self.read_pos..].iter().position(|&b| b == b'\n')?;
+        let line_end = self.read_pos + rel_idx;
+        let line = &self.bytes[self.read_pos..line_end];
+        self.read_pos = line_end + 1;
+        Some(line.strip_suffix(b"\r").unwrap_or(line))
+    }
+
+    /// Compacts already-consumed bytes once per network chunk.
+    pub(crate) fn compact(&mut self) {
+        if self.read_pos == self.bytes.len() {
+            self.bytes.clear();
+            self.read_pos = 0;
+        } else if self.read_pos > 0 {
+            self.bytes.drain(..self.read_pos);
+            self.read_pos = 0;
+        }
+    }
 }

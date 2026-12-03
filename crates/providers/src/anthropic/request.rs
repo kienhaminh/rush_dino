@@ -31,16 +31,12 @@ pub(super) fn oauth_tool_name(name: &str) -> &str {
         .unwrap_or(name)
 }
 
-/// Strip unpaired Unicode surrogates that would cause Anthropic API errors.
-fn sanitize_surrogates(s: &str) -> String {
-    s.chars()
-        .filter(|c| {
-            let code = *c as u32;
-            // Filter out surrogate range (shouldn't appear in valid UTF-8 Rust strings,
-            // but guard against edge cases from external data).
-            !(0xD800..=0xDFFF).contains(&code)
-        })
-        .collect()
+fn static_cache_control() -> Value {
+    json!({ "type": "ephemeral", "ttl": "1h" })
+}
+
+fn rolling_cache_control() -> Value {
+    json!({ "type": "ephemeral" })
 }
 
 pub(super) fn to_anthropic_body(
@@ -49,28 +45,76 @@ pub(super) fn to_anthropic_body(
     stream: bool,
     is_oauth: bool,
 ) -> Value {
-    let mut breakpoints_count = 0;
+    let mut breakpoints_count = 0usize;
 
-    let min_cacheable = if model.to_lowercase().contains("haiku") {
-        2048
-    } else {
-        1024
-    };
+    let mut tools = request.tools.map(|defs| {
+        defs.into_iter()
+            .map(|t| {
+                let mut tool = json!({
+                    "name": if is_oauth { oauth_tool_name(&t.name) } else { &t.name },
+                    "description": t.description,
+                    "input_schema": t.parameters,
+                });
+                if is_oauth {
+                    tool["eager_input_streaming"] = json!(true);
+                }
+                tool
+            })
+            .collect::<Vec<_>>()
+    });
+    if let Some(tools_vec) = tools.as_mut().filter(|v| !v.is_empty()) {
+        if let Some(last) = tools_vec.last_mut() {
+            last["cache_control"] = static_cache_control();
+            breakpoints_count += 1;
+        }
+    }
 
     let mut system_blocks: Vec<Value> = Vec::new();
     if is_oauth {
+        // OAuth requires the Claude Code identity block first; skip caching this 12-token block
+        // so the 4-breakpoint budget goes to tools, caller system, prior_history, and messages.last.
         system_blocks.push(json!({"type": "text", "text": CLAUDE_CODE_IDENTITY}));
-    }
+        let caller_text = if let Some(layers) = request.system_layers.as_deref().filter(|l| !l.is_empty()) {
+            layers.join("\n\n")
+        } else {
+            request
+                .messages
+                .iter()
+                .filter(|m| matches!(m.role, rushdino_common::models::Role::System))
+                .map(|m| m.content.as_str())
+                .collect::<Vec<_>>()
+                .join("\n\n")
+        };
+        if !caller_text.is_empty() {
+            if breakpoints_count < 4 {
+                system_blocks.push(json!({
+                    "type": "text",
+                    "text": caller_text,
+                    "cache_control": static_cache_control()
+                }));
+                breakpoints_count += 1;
+            } else {
+                system_blocks.push(json!({
+                    "type": "text",
+                    "text": caller_text
+                }));
+            }
+        }
+    } else {
+        let min_cacheable = if model.to_lowercase().contains("haiku") {
+            2048
+        } else {
+            1024
+        };
 
-    let raw_layers: Vec<String> = if let Some(layers) = &request.system_layers {
-        if !layers.is_empty() {
+        let raw_layers: Vec<String> = if let Some(layers) = request.system_layers.as_ref().filter(|l| !l.is_empty()) {
             layers.clone()
         } else {
             let s = request
                 .messages
                 .iter()
                 .filter(|m| matches!(m.role, rushdino_common::models::Role::System))
-                .map(|m| m.content.clone())
+                .map(|m| m.content.as_str())
                 .collect::<Vec<_>>()
                 .join("\n\n");
             if s.is_empty() {
@@ -78,70 +122,56 @@ pub(super) fn to_anthropic_body(
             } else {
                 vec![s]
             }
-        }
-    } else {
-        let s = request
-            .messages
-            .iter()
-            .filter(|m| matches!(m.role, rushdino_common::models::Role::System))
-            .map(|m| m.content.clone())
-            .collect::<Vec<_>>()
-            .join("\n\n");
-        if s.is_empty() {
-            vec![]
-        } else {
-            vec![s]
-        }
-    };
-
-    let system_has_breakpoint = request.messages.iter().any(|m| {
-        matches!(m.role, rushdino_common::models::Role::System) && m.cache_breakpoint == Some(true)
-    });
-
-    let mut merged_layers: Vec<String> = Vec::new();
-    let mut pending = String::new();
-    for layer in raw_layers {
-        let combined = if pending.is_empty() {
-            layer
-        } else {
-            format!("{pending}\n\n{layer}")
         };
-        if crate::estimate_tokens(&combined) >= min_cacheable {
-            merged_layers.push(combined);
-            pending.clear();
-        } else {
-            pending = combined;
-        }
-    }
-    if !pending.is_empty() {
-        merged_layers.push(pending);
-    }
 
-    let breakpoint_idx = merged_layers
-        .iter()
-        .rposition(|l| crate::estimate_tokens(l) >= min_cacheable)
-        .or_else(|| {
-            if system_has_breakpoint && !merged_layers.is_empty() {
-                Some(merged_layers.len() - 1)
-            } else {
-                None
-            }
+        let system_has_breakpoint = request.messages.iter().any(|m| {
+            matches!(m.role, rushdino_common::models::Role::System) && m.cache_breakpoint == Some(true)
         });
 
-    for (idx, layer) in merged_layers.into_iter().enumerate() {
-        let text = sanitize_surrogates(&layer);
-        if Some(idx) == breakpoint_idx && breakpoints_count < 4 {
-            system_blocks.push(json!({
-                "type": "text",
-                "text": text,
-                "cache_control": { "type": "ephemeral" }
-            }));
-            breakpoints_count += 1;
-        } else {
-            system_blocks.push(json!({
-                "type": "text",
-                "text": text
-            }));
+        let mut merged_layers: Vec<String> = Vec::new();
+        let mut pending = String::new();
+        for layer in raw_layers {
+            let combined = if pending.is_empty() {
+                layer
+            } else {
+                format!("{pending}\n\n{layer}")
+            };
+            if crate::estimate_tokens(&combined) >= min_cacheable {
+                merged_layers.push(combined);
+                pending.clear();
+            } else {
+                pending = combined;
+            }
+        }
+        if !pending.is_empty() {
+            merged_layers.push(pending);
+        }
+
+        let breakpoint_idx = merged_layers
+            .iter()
+            .rposition(|l| crate::estimate_tokens(l) >= min_cacheable)
+            .or_else(|| {
+                if system_has_breakpoint && !merged_layers.is_empty() {
+                    Some(merged_layers.len() - 1)
+                } else {
+                    None
+                }
+            });
+
+        for (idx, layer) in merged_layers.into_iter().enumerate() {
+            if Some(idx) == breakpoint_idx && breakpoints_count < 4 {
+                system_blocks.push(json!({
+                    "type": "text",
+                    "text": layer,
+                    "cache_control": static_cache_control()
+                }));
+                breakpoints_count += 1;
+            } else {
+                system_blocks.push(json!({
+                    "type": "text",
+                    "text": layer
+                }));
+            }
         }
     }
 
@@ -156,6 +186,7 @@ pub(super) fn to_anthropic_body(
         .map(|m| m.id.clone())
         .next_back();
 
+    let mut rolling_bp_applied = false;
     let mut merged: Vec<Value> = Vec::new();
     for m in request
         .messages
@@ -167,8 +198,11 @@ pub(super) fn to_anthropic_body(
         } else {
             "user"
         };
-        let is_bp = rolling_bp_id.as_deref() == Some(&m.id) && breakpoints_count < 4;
+        let is_bp = !rolling_bp_applied
+            && rolling_bp_id.as_deref() == Some(&m.id)
+            && breakpoints_count < 4;
         if is_bp {
+            rolling_bp_applied = true;
             breakpoints_count += 1;
         }
 
@@ -196,7 +230,7 @@ pub(super) fn to_anthropic_body(
                     .rev()
                     .find(|b| !matches!(b["type"].as_str(), Some("thinking" | "redacted_thinking")))
                 {
-                    block["cache_control"] = json!({"type":"ephemeral"});
+                    block["cache_control"] = rolling_cache_control();
                 }
             }
             if let Some(last) = merged
@@ -226,10 +260,9 @@ pub(super) fn to_anthropic_body(
                         last["content"] = json!([{"type": "text", "text": prev_text}]);
                         last["_has_blocks"] = json!(true);
                     }
-                    let mut block =
-                        json!({"type": "text", "text": sanitize_surrogates(&m.content)});
+                    let mut block = json!({"type": "text", "text": m.content});
                     if is_bp {
-                        block["cache_control"] = json!({"type": "ephemeral"});
+                        block["cache_control"] = rolling_cache_control();
                     }
                     last["content"].as_array_mut().unwrap().push(block);
                     continue;
@@ -239,16 +272,15 @@ pub(super) fn to_anthropic_body(
                         {"type": "text", "text": prev_str},
                         {
                             "type": "text",
-                            "text": sanitize_surrogates(&m.content),
-                            "cache_control": {"type": "ephemeral"}
+                            "text": m.content,
+                            "cache_control": rolling_cache_control()
                         }
                     ]);
                     last["_has_blocks"] = json!(true);
                     continue;
                 } else {
                     let prev = last["content"].as_str().unwrap_or_default().to_owned();
-                    last["content"] =
-                        json!(format!("{prev}\n\n{}", sanitize_surrogates(&m.content)));
+                    last["content"] = json!(format!("{prev}\n\n{}", m.content));
                     continue;
                 }
             }
@@ -258,7 +290,7 @@ pub(super) fn to_anthropic_body(
             merged.push(json!({
                 "role": role,
                 "content": [
-                    {"type": "text", "text": sanitize_surrogates(&m.content)}
+                    {"type": "text", "text": m.content}
                 ],
                 "_has_blocks": true
             }));
@@ -268,8 +300,8 @@ pub(super) fn to_anthropic_body(
                 "content": [
                     {
                         "type": "text",
-                        "text": sanitize_surrogates(&m.content),
-                        "cache_control": {"type": "ephemeral"}
+                        "text": m.content,
+                        "cache_control": rolling_cache_control()
                     }
                 ],
                 "_has_blocks": true
@@ -277,7 +309,7 @@ pub(super) fn to_anthropic_body(
         } else {
             merged.push(json!({
                 "role": role,
-                "content": sanitize_surrogates(&m.content)
+                "content": m.content
             }));
         }
     }
@@ -288,19 +320,30 @@ pub(super) fn to_anthropic_body(
         }
     }
 
-    let messages = merged;
+    if is_oauth && breakpoints_count < 4 {
+        if let Some(last) = merged.last_mut() {
+            let already_cached = last["content"]
+                .as_array()
+                .is_some_and(|blocks| blocks.iter().any(|b| b.get("cache_control").is_some()));
+            if !already_cached {
+                if let Some(text) = last["content"].as_str() {
+                    last["content"] = json!([{"type": "text", "text": text}]);
+                }
+                if let Some(block) = last["content"].as_array_mut().and_then(|blocks| {
+                    blocks.iter_mut().rev().find(|block| {
+                        !matches!(
+                            block["type"].as_str(),
+                            Some("thinking" | "redacted_thinking")
+                        )
+                    })
+                }) {
+                    block["cache_control"] = rolling_cache_control();
+                }
+            }
+        }
+    }
 
-    let tools = request.tools.map(|defs| {
-        defs.into_iter()
-            .map(|t| {
-                json!({
-                    "name": if is_oauth { oauth_tool_name(&t.name) } else { &t.name },
-                    "description": t.description,
-                    "input_schema": t.parameters,
-                })
-            })
-            .collect::<Vec<_>>()
-    });
+    let messages = merged;
 
     // Opus 4.6 and Sonnet 4.6 use adaptive thinking (model decides when/how much).
     // Older models use budget-based thinking with an explicit token budget.
@@ -368,58 +411,8 @@ pub(super) fn to_anthropic_body(
         body["temperature"] = json!(temperature);
     }
 
-    if is_oauth {
-        let caller_text = body["system"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .skip(1)
-            .filter_map(|block| block["text"].as_str())
-            .collect::<Vec<_>>()
-            .join("\n\n");
-        body["system"] = json!([{"type":"text", "text":CLAUDE_CODE_IDENTITY, "cache_control":{"type":"ephemeral"}}]);
-        if !caller_text.is_empty() {
-            body["system"].as_array_mut().unwrap().push(
-                json!({"type":"text", "text":caller_text, "cache_control":{"type":"ephemeral"}}),
-            );
-        }
-        if let Some(tools) = body["tools"].as_array_mut() {
-            for tool in tools.iter_mut() {
-                tool["eager_input_streaming"] = json!(true);
-            }
-            if let Some(last) = tools.last_mut() {
-                last["cache_control"] = json!({"type":"ephemeral"});
-            }
-        }
-        if let Some(messages) = body["messages"].as_array_mut() {
-            for message in messages.iter_mut() {
-                if let Some(blocks) = message["content"].as_array_mut() {
-                    for block in blocks {
-                        if let Some(object) = block.as_object_mut() {
-                            object.remove("cache_control");
-                        }
-                    }
-                }
-            }
-            if let Some(last) = messages.last_mut() {
-                if let Some(text) = last["content"].as_str() {
-                    last["content"] = json!([{"type":"text", "text":text}]);
-                }
-                if let Some(block) = last["content"].as_array_mut().and_then(|blocks| {
-                    blocks.iter_mut().rev().find(|block| {
-                        !matches!(
-                            block["type"].as_str(),
-                            Some("thinking" | "redacted_thinking")
-                        )
-                    })
-                }) {
-                    block["cache_control"] = json!({"type":"ephemeral"});
-                }
-            }
-        }
-        if thinking_enabled {
-            body["thinking"]["display"] = json!("summarized");
-        }
+    if is_oauth && thinking_enabled {
+        body["thinking"]["display"] = json!("summarized");
     }
 
     body

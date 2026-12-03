@@ -55,11 +55,14 @@ impl IpRateLimiter {
     ///
     /// Returns `Ok(())` if the request is allowed, or `Err(RateLimitError::Exceeded)` if not.
     pub fn check(&self, ip: IpAddr) -> Result<(), RateLimitError> {
-        let limiter = self
-            .limiters
-            .entry(ip)
-            .or_insert_with(|| Arc::new(RateLimiter::direct(self.quota)))
-            .clone();
+        let limiter = if let Some(limiter) = self.limiters.get(&ip) {
+            limiter.clone()
+        } else {
+            self.limiters
+                .entry(ip)
+                .or_insert_with(|| Arc::new(RateLimiter::direct(self.quota)))
+                .clone()
+        };
 
         limiter.check().map_err(|not_until| {
             // `wait_time_from` requires the clock's native instant type.

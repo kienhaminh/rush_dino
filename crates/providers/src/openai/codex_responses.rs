@@ -1,4 +1,7 @@
-use std::collections::HashSet;
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{OnceLock, RwLock},
+};
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
@@ -25,7 +28,19 @@ fn codex_tool_call_providers() -> HashSet<String> {
         .collect()
 }
 
+fn account_id_cache() -> &'static RwLock<HashMap<String, String>> {
+    static CACHE: OnceLock<RwLock<HashMap<String, String>>> = OnceLock::new();
+    CACHE.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
 pub(crate) fn extract_account_id(token: &str) -> Result<String> {
+    let token_hash = rushdino_common::digest::sha256_hex(token.as_bytes());
+    if let Ok(cache) = account_id_cache().read() {
+        if let Some(account_id) = cache.get(&token_hash) {
+            return Ok(account_id.clone());
+        }
+    }
+
     let parts: Vec<&str> = token.split('.').collect();
     if parts.len() != 3 {
         return Err(AppError::Provider(
@@ -40,12 +55,21 @@ pub(crate) fn extract_account_id(token: &str) -> Result<String> {
     let payload: Value = serde_json::from_slice(&decoded)
         .map_err(|_| AppError::Provider("Failed to extract accountId from token".to_owned()))?;
 
-    payload
+    let account_id = payload
         .get(JWT_AUTH_CLAIM)
         .and_then(|v| v.get("chatgpt_account_id"))
         .and_then(Value::as_str)
         .map(str::to_owned)
-        .ok_or_else(|| AppError::Provider("Failed to extract accountId from token".to_owned()))
+        .ok_or_else(|| AppError::Provider("Failed to extract accountId from token".to_owned()))?;
+
+    if let Ok(mut cache) = account_id_cache().write() {
+        if cache.len() >= 64 {
+            cache.clear();
+        }
+        cache.insert(token_hash, account_id.clone());
+    }
+
+    Ok(account_id)
 }
 
 #[derive(Clone)]

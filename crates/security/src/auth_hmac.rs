@@ -17,6 +17,8 @@ pub const MAX_CLOCK_SKEW_SECS: u64 = 60;
 /// How long nonces are retained in the replay-prevention cache.
 const NONCE_TTL: Duration = Duration::from_secs(5 * 60);
 const MAX_NONCES: usize = 16_384;
+/// Precomputed SHA-256 hex digest of an empty byte slice.
+const EMPTY_SHA256_HEX: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
 #[derive(Debug, Error)]
 pub enum AuthError {
@@ -74,18 +76,25 @@ pub fn canonical_message(
     path: &str,
     body: &[u8],
 ) -> String {
-    let body_hash = hex::encode(Sha256::digest(body));
-    format!("{timestamp}:{nonce}:{method}:{path}:{body_hash}")
+    if body.is_empty() {
+        format!("{timestamp}:{nonce}:{method}:{path}:{EMPTY_SHA256_HEX}")
+    } else {
+        let body_hash = hex::encode(Sha256::digest(body));
+        format!("{timestamp}:{nonce}:{method}:{path}:{body_hash}")
+    }
+}
+
+fn compute_hmac_bytes(secret: &[u8], message: &str) -> [u8; 32] {
+    let mut mac = HmacSha256::new_from_slice(secret).expect("HMAC accepts any key length");
+    mac.update(message.as_bytes());
+    mac.finalize().into_bytes().into()
 }
 
 /// Compute HMAC-SHA256 over a canonical message using the given secret key.
 ///
 /// Returns the base64url-no-pad encoded signature.
 pub fn compute_hmac(secret: &[u8], message: &str) -> String {
-    let mut mac = HmacSha256::new_from_slice(secret).expect("HMAC accepts any key length");
-    mac.update(message.as_bytes());
-    let result = mac.finalize().into_bytes();
-    URL_SAFE_NO_PAD.encode(result)
+    URL_SAFE_NO_PAD.encode(compute_hmac_bytes(secret, message))
 }
 
 /// Bounded replay protection. Live nonces are never evicted to admit another request.
@@ -161,19 +170,16 @@ pub fn verify_request(
         return Err(AuthError::TimestampExpired);
     }
 
-    // Signature check (constant-time compare)
-    let expected = compute_hmac(
-        secret,
-        &canonical_message(token.timestamp, &token.nonce, method, path, body),
-    );
+    // Signature check (constant-time compare on raw 32-byte MAC digest)
     let sig_bytes = URL_SAFE_NO_PAD
         .decode(&token.signature)
         .map_err(|_| AuthError::InvalidSignature)?;
-    let expected_bytes = URL_SAFE_NO_PAD
-        .decode(&expected)
-        .expect("compute_hmac produces valid base64");
+    let expected_bytes = compute_hmac_bytes(
+        secret,
+        &canonical_message(token.timestamp, &token.nonce, method, path, body),
+    );
 
-    if !bool::from(sig_bytes.ct_eq(&expected_bytes)) {
+    if !bool::from(sig_bytes.as_slice().ct_eq(&expected_bytes[..])) {
         return Err(AuthError::InvalidSignature);
     }
     nonce_cache.check_and_insert(&token.nonce)

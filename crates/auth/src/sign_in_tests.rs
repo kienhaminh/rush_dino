@@ -307,6 +307,7 @@ fn cancelled_caller_still_persists_rotated_tokens() {
             assert!(Instant::now() < deadline, "refresh request did not arrive");
             std::thread::sleep(Duration::from_millis(10));
         };
+        stream.set_nonblocking(false).unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(3)))
             .unwrap();
@@ -506,4 +507,24 @@ async fn cached_token_source_caches_valid_token_and_invalidates_on_credential_ch
     assert!(err.contains("not signed in"), "{err}");
 
     std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn proactive_300s_refresh_window_applies_to_openai_and_anthropic() {
+    let now = 1_700_000_000;
+    assert!(super::needs_refresh(Some(now + 299), now));
+    assert!(super::needs_refresh(Some(now + 300), now));
+    assert!(!super::needs_refresh(Some(now + 301), now));
+    assert!(!super::needs_refresh(None, now));
+}
+
+#[tokio::test]
+async fn distinct_profiles_do_not_serialize_on_same_lock() {
+    let lock_a = super::profile_lock("profile-a");
+    let lock_b = super::profile_lock("profile-b");
+    let guard_a = lock_a.lock_owned().await;
+    // Acquiring lock_b while lock_a is held must succeed immediately.
+    let guard_b = lock_b.try_lock().expect("distinct profile lock should not block");
+    drop(guard_b);
+    drop(guard_a);
 }

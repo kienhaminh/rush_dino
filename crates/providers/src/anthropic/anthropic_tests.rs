@@ -209,3 +209,169 @@ async fn stream_chat_emits_http_errors_as_failed_stream_chunk() {
     assert!(chunk.error.is_some());
     server.await.unwrap();
 }
+
+#[tokio::test]
+async fn stream_handles_split_utf8_chunks_and_multi_delta_accumulation() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let sse = concat!(
+        "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"\"}}\n\n",
+        "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"step 1 \"}}\n\n",
+        "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"🦀\"}}\n\n",
+        "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"sig-a\"}}\n\n",
+        "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"-b\"}}\n\n",
+        "data: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
+        "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+        "data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"Hello \"}}\n\n",
+        "data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"世界\"}}\n\n",
+        "data: {\"type\":\"content_block_stop\",\"index\":1}\n\n",
+        "data: {\"type\":\"content_block_start\",\"index\":2,\"content_block\":{\"type\":\"tool_use\",\"id\":\"call-1\",\"name\":\"echo\",\"input\":{}}}\n\n",
+        "data: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"msg\\\":\"}}\n\n",
+        "data: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\\\"hi🦀\\\"}\"}}\n\n",
+        "data: {\"type\":\"content_block_stop\",\"index\":2}\n\n",
+        "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"},\"usage\":{\"output_tokens\":7}}\n\n",
+        "data: {\"type\":\"message_stop\"}\n\n",
+    );
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut request = [0; 4096];
+        let _ = socket.read(&mut request).await;
+        let bytes = sse.as_bytes();
+        let header = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            bytes.len()
+        );
+        socket.write_all(header.as_bytes()).await.unwrap();
+        // Split into 7-byte chunks so multi-byte UTF-8 sequences span TCP reads.
+        for piece in bytes.chunks(7) {
+            socket.write_all(piece).await.unwrap();
+            socket.flush().await.unwrap();
+            tokio::task::yield_now().await;
+        }
+    });
+
+    let provider = AnthropicProvider::new(
+        "claude-sonnet-4-6".into(),
+        AnthropicAuth::ApiKey {
+            api_key: "test".into(),
+        },
+    )
+    .with_base_url(Some(format!("http://{address}")));
+
+    let rx = provider
+        .stream_chat(ChatRequest {
+            messages: vec![rushdino_common::models::Message::new(
+                "u1",
+                rushdino_common::models::Role::User,
+                "hi",
+            )],
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+
+    let response = crate::types::ChatResponse::collect(rx).await.unwrap();
+    server.await.unwrap();
+
+    assert_eq!(response.thinking.as_deref(), Some("step 1 🦀"));
+    assert_eq!(response.content, "Hello 世界");
+    assert_eq!(response.tool_calls.len(), 1);
+    assert_eq!(response.tool_calls[0].arguments, json!({"msg": "hi🦀"}));
+    assert_eq!(
+        response.anthropic_content.unwrap(),
+        vec![
+            json!({"type":"thinking","thinking":"step 1 🦀","signature":"sig-a-b"}),
+            json!({"type":"text","text":"Hello 世界"}),
+            json!({"type":"tool_use","id":"call-1","name":"echo","input":{"msg":"hi🦀"}}),
+        ]
+    );
+}
+
+#[test]
+fn oauth_preserves_four_breakpoints_without_wasting_identity_block() {
+    use crate::types::ToolDefinition;
+
+    let mut msg_a1 = rushdino_common::models::Message::new(
+        "a1",
+        rushdino_common::models::Role::Assistant,
+        "prior turn",
+    );
+    msg_a1.cache_breakpoint = Some(true);
+
+    let req = ChatRequest {
+        messages: vec![
+            rushdino_common::models::Message::new(
+                "u1",
+                rushdino_common::models::Role::User,
+                "first",
+            ),
+            msg_a1,
+            rushdino_common::models::Message::new(
+                "u2",
+                rushdino_common::models::Role::User,
+                "latest",
+            ),
+        ],
+        tools: Some(vec![ToolDefinition {
+            name: "read".into(),
+            description: "Read a file".into(),
+            parameters: json!({"type":"object"}),
+        }]),
+        system_layers: Some(vec!["Rule 1".into(), "Rule 2".into()]),
+        ..Default::default()
+    };
+
+    let body = to_anthropic_body(req, "claude-sonnet-4-6".into(), true, true);
+    assert!(body["system"][0].get("cache_control").is_none());
+    assert_eq!(body["system"][1]["cache_control"]["type"], "ephemeral");
+    assert_eq!(body["system"][1]["cache_control"]["ttl"], "1h");
+    assert_eq!(body["tools"][0]["cache_control"]["type"], "ephemeral");
+    assert_eq!(body["tools"][0]["cache_control"]["ttl"], "1h");
+
+    let messages = body["messages"].as_array().unwrap();
+    assert_eq!(
+        messages[1]["content"][0]["cache_control"]["type"],
+        "ephemeral"
+    );
+    assert_eq!(
+        messages[2]["content"][0]["cache_control"]["type"],
+        "ephemeral"
+    );
+}
+
+#[test]
+fn non_oauth_attaches_ttl_cache_control_to_tools_and_system() {
+    use crate::types::ToolDefinition;
+
+    let req = ChatRequest {
+        messages: vec![rushdino_common::models::Message::new(
+            "u1",
+            rushdino_common::models::Role::User,
+            "hello",
+        )],
+        tools: Some(vec![
+            ToolDefinition {
+                name: "t1".into(),
+                description: "First".into(),
+                parameters: json!({"type":"object"}),
+            },
+            ToolDefinition {
+                name: "t2".into(),
+                description: "Second".into(),
+                parameters: json!({"type":"object"}),
+            },
+        ]),
+        system_layers: Some(vec!["large system prompt ".repeat(250)]),
+        ..Default::default()
+    };
+
+    let body = to_anthropic_body(req, "claude-sonnet-4-6".into(), true, false);
+    assert!(body["tools"][0].get("cache_control").is_none());
+    assert_eq!(body["tools"][1]["cache_control"]["type"], "ephemeral");
+    assert_eq!(body["tools"][1]["cache_control"]["ttl"], "1h");
+    assert_eq!(body["system"][0]["cache_control"]["type"], "ephemeral");
+    assert_eq!(body["system"][0]["cache_control"]["ttl"], "1h");
+}
