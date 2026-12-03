@@ -176,14 +176,14 @@ fn reset_timestamp_and_credential_helpers_handle_valid_and_empty_inputs() {
     assert!(formatted.starts_with("Resets "));
 
     let creds = json!({
-        "brave_api_key": "***",
+        "tinyfish_api_key": "***",
         "gemini_api_key": null,
         "profiles": {
             "p-oauth": { "access_token": "***" },
             "p-or": { "api_key": "***" }
         }
     });
-    assert!(credential_is_set(Some(&creds), "brave_api_key"));
+    assert!(credential_is_set(Some(&creds), "tinyfish_api_key"));
     assert!(!credential_is_set(Some(&creds), "gemini_api_key"));
     assert!(profile_oauth_connected(Some(&creds), "p-oauth"));
     assert!(!profile_oauth_connected(Some(&creds), "p-or"));
@@ -233,7 +233,7 @@ fn model_key_rows_save_on_their_providers_profile() {
         profile_key_provider("vercel_api_key"),
         Some(("vercel", "Vercel"))
     );
-    for tool_key in ["brave_api_key", "typesafe_api_key"] {
+    for tool_key in ["tinyfish_api_key", "typesafe_api_key"] {
         assert_eq!(profile_key_provider(tool_key), None, "{tool_key}");
     }
 }

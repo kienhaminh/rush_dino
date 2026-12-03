@@ -4,7 +4,7 @@ use super::*;
 fn a_kept_secret_is_never_replaced() {
     let home = tempfile::tempdir().expect("home");
     let path = home.path().join("credentials.toml");
-    fs::write(&path, "api_secret = \"kept\"\nbrave_api_key = \"b\"\n").expect("write");
+    fs::write(&path, "api_secret = \"kept\"\ntinyfish_api_key = \"b\"\n").expect("write");
 
     assert_eq!(
         CredentialsConfig::ensure_api_secret_at(&path).unwrap(),
@@ -12,7 +12,7 @@ fn a_kept_secret_is_never_replaced() {
     );
     let reloaded = CredentialsConfig::load_from_path(&path).unwrap();
     assert_eq!(reloaded.api_secret.as_deref(), Some("kept"));
-    assert_eq!(reloaded.brave_api_key.as_deref(), Some("b"));
+    assert_eq!(reloaded.tinyfish_api_key.as_deref(), Some("b"));
 }
 
 #[test]
@@ -21,7 +21,7 @@ fn a_missing_or_blank_secret_becomes_a_random_owner_only_one() {
     let mut secrets = Vec::new();
     for (name, source) in [
         ("blank", "api_secret = \"  \"\n"),
-        ("missing", "brave_api_key = \"b\"\n"),
+        ("missing", "tinyfish_api_key = \"b\"\n"),
     ] {
         let path = home.path().join(format!("{name}.toml"));
         fs::write(&path, source).expect("write");
@@ -108,23 +108,23 @@ fn a_file_with_old_openai_and_anthropic_keys_still_loads_and_saves() {
     let path = home.path().join("credentials.toml");
     fs::write(
         &path,
-        "openai_api_key = \"sk-old\"\nanthropic_api_key = \"sk-ant-old\"\nbrave_api_key = \"b\"\n",
+        "openai_api_key = \"sk-old\"\nanthropic_api_key = \"sk-ant-old\"\nbrave_api_key = \"sk-brave-old\"\ntinyfish_api_key = \"b\"\n",
     )
     .expect("write");
 
     let loaded = CredentialsConfig::load_from_path(&path).unwrap();
-    assert_eq!(loaded.brave_api_key.as_deref(), Some("b"));
+    assert_eq!(loaded.tinyfish_api_key.as_deref(), Some("b"));
     loaded.save_to_path(&path).unwrap();
 
     let saved = fs::read_to_string(&path).unwrap();
     assert!(
-        !saved.contains("sk-old") && !saved.contains("sk-ant-old"),
+        !saved.contains("sk-old") && !saved.contains("sk-ant-old") && !saved.contains("sk-brave-old"),
         "retired keys are dropped on save: {saved}"
     );
     assert_eq!(
         CredentialsConfig::load_from_path(&path)
             .unwrap()
-            .brave_api_key
+            .tinyfish_api_key
             .as_deref(),
         Some("b")
     );
@@ -133,7 +133,7 @@ fn a_file_with_old_openai_and_anthropic_keys_still_loads_and_saves() {
 #[test]
 fn secret_values_and_masked_json_cover_every_secret_and_keep_expiry() {
     let mut creds = CredentialsConfig {
-        brave_api_key: Some("  brave-key  ".into()),
+        tinyfish_api_key: Some("  tinyfish-key  ".into()),
         typesafe_api_key: Some("ts-key".into()),
         gemini_api_key: Some("gem-key".into()),
         api_secret: Some("hex-secret".into()),
@@ -153,7 +153,7 @@ fn secret_values_and_masked_json_cover_every_secret_and_keep_expiry() {
 
     let secrets = creds.secret_values();
     for expected in [
-        "brave-key",
+        "tinyfish-key",
         "ts-key",
         "gem-key",
         "hex-secret",
@@ -167,7 +167,7 @@ fn secret_values_and_masked_json_cover_every_secret_and_keep_expiry() {
     assert_eq!(secrets.len(), 8);
 
     let masked = creds.masked_json();
-    assert_eq!(masked["brave_api_key"], REDACTED_SECRET);
+    assert_eq!(masked["tinyfish_api_key"], REDACTED_SECRET);
     assert_eq!(masked["typesafe_api_key"], REDACTED_SECRET);
     assert_eq!(masked["gemini_api_key"], REDACTED_SECRET);
     assert_eq!(masked["api_secret"], REDACTED_SECRET);

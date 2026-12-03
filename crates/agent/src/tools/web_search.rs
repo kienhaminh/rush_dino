@@ -26,8 +26,8 @@ const MAX_QUERIES: usize = 5;
 const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 const MAX_ERROR_BODY_BYTES: usize = 4 * 1024;
-/// Brave's free plan allows one request per second.
-const BRAVE_MIN_INTERVAL: Duration = Duration::from_millis(1100);
+/// Gentle spacing between batched TinySearch requests (Hobby plan allows 30 req/min).
+const TINYFISH_MIN_INTERVAL: Duration = Duration::from_millis(250);
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -71,7 +71,7 @@ impl WebSearchTool {
             api_key: api_key.map(|k| k.trim().to_owned()),
             usage_store: None,
             allowed_external_hosts: Vec::new(),
-            min_interval: BRAVE_MIN_INTERVAL,
+            min_interval: TINYFISH_MIN_INTERVAL,
             max_response_bytes: MAX_RESPONSE_BYTES,
             last_request: Mutex::new(None),
         }
@@ -152,16 +152,16 @@ impl WebSearchTool {
         let response = self
             .client
             .get(endpoint.clone())
-            .header("x-subscription-token", api_key)
-            .query(&[("q", query), ("count", &max_results.to_string())])
+            .header("X-API-Key", api_key)
+            .query(&[("query", query)])
             .send()
             .await;
 
         let response = match response {
             Ok(response) if response.status().is_success() => {
                 if let Some(usage_store) = &self.usage_store {
-                    let cost = is_canonical_brave_endpoint(endpoint).then_some(0.005);
-                    usage_store.record("brave", "web_search", cost).await;
+                    let cost = is_canonical_tinyfish_endpoint(endpoint).then_some(0.005);
+                    usage_store.record("tinyfish", "web_search", cost).await;
                 }
                 response
             }
@@ -174,7 +174,7 @@ impl WebSearchTool {
             }
             Err(error) => {
                 if let Some(usage_store) = &self.usage_store {
-                    usage_store.record("brave", "web_search", None).await;
+                    usage_store.record("tinyfish", "web_search", None).await;
                 }
                 return Err(AppError::ProviderFailed(ProviderFailure::request(
                     &error,
@@ -188,7 +188,7 @@ impl WebSearchTool {
             .map_err(|e| AppError::Agent(format!("web search parse error: {e}")))?;
 
         let results: Vec<Value> = payload
-            .pointer("/web/results")
+            .get("results")
             .and_then(Value::as_array)
             .map(|items| {
                 items
@@ -200,20 +200,20 @@ impl WebSearchTool {
                             .and_then(Value::as_str)
                             .unwrap_or_default();
                         let url = item.get("url").and_then(Value::as_str).unwrap_or_default();
-                        let description = item
-                            .get("description")
+                        let snippet = item
+                            .get("snippet")
                             .and_then(Value::as_str)
                             .unwrap_or_default();
-                        let age = item.get("age").and_then(Value::as_str).unwrap_or_default();
+                        let date = item.get("date").and_then(Value::as_str).unwrap_or_default();
                         let mut result = json!({
                             "title": title,
                             "url": url,
                         });
-                        if !description.is_empty() {
-                            result["description"] = json!(description);
+                        if !snippet.is_empty() {
+                            result["snippet"] = json!(snippet);
                         }
-                        if !age.is_empty() {
-                            result["age"] = json!(age);
+                        if !date.is_empty() {
+                            result["date"] = json!(date);
                         }
                         result
                     })
@@ -229,11 +229,11 @@ impl WebSearchTool {
     }
 }
 
-fn is_canonical_brave_endpoint(endpoint: &reqwest::Url) -> bool {
+fn is_canonical_tinyfish_endpoint(endpoint: &reqwest::Url) -> bool {
     endpoint.scheme() == "https"
-        && endpoint.host_str() == Some("api.search.brave.com")
+        && endpoint.host_str() == Some("api.search.tinyfish.ai")
         && endpoint.port_or_known_default() == Some(443)
-        && endpoint.path() == "/res/v1/web/search"
+        && matches!(endpoint.path(), "" | "/")
         && endpoint.username().is_empty()
         && endpoint.password().is_none()
         && endpoint.query().is_none()
@@ -261,8 +261,8 @@ impl TypedTool for WebSearchTool {
     }
 
     fn description(&self) -> &str {
-        "Search the web via Brave Search API. Returns structured results with titles, URLs, \
-         and descriptions. Allowed once per turn: put every topic you need in `queries` \
+        "Search the web via TinyFish Search API. Returns structured results with titles, URLs, \
+         and snippets. Allowed once per turn: put every topic you need in `queries` \
          (up to 5) in that one call. If results are insufficient, use web_fetch to read \
          specific URLs rather than searching again."
     }
@@ -280,7 +280,7 @@ impl TypedTool for WebSearchTool {
             .ok_or_else(|| AppError::Refused {
                 kind: RefusalKind::Invalid,
                 code: NOT_CONFIGURED,
-                message: "no Brave Search API key is configured; add it in Settings".to_owned(),
+                message: "no TinyFish API key is configured; add it in Settings".to_owned(),
             })?;
 
         // SSRF guard: validate the search endpoint URL before issuing the request.

@@ -1,12 +1,13 @@
 use gpui::{
     AnyElement, Context, IntoElement, ParentElement, Styled, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Disableable, IconName, Sizable as _, h_flex, input::Input, v_flex};
+use gpui_component::{Disableable, Icon, IconName, Sizable as _, h_flex, input::Input, v_flex};
+use gpui_kit_assets::IconName as KitIcon;
 use serde_json::Value;
 
 use crate::brand_logos::render_provider_logo;
 use crate::models::{ProviderKind, ProviderProfileSummary};
-use crate::theme::{RushTheme, TYPE_MICRO, TYPE_SECONDARY, ghost_button};
+use crate::theme::{RushTheme, TYPE_MICRO, TYPE_SECONDARY, destructive_icon_button, ghost_button};
 
 use super::components::{
     DotTone, destructive_button, inline_feedback, neutral_chip, page_header, primary_button,
@@ -314,8 +315,8 @@ fn render_profile_row(
     } else {
         let pid_del = profile.id.clone();
         actions.push(
-            destructive_button(("profile-delete", idx), cx, rush)
-                .icon(IconName::Delete)
+            destructive_icon_button(("profile-delete", idx))
+                .icon(Icon::new(KitIcon::Trash))
                 .tooltip("Delete profile")
                 .disabled(!server_ready || view.deleting_profile_id.is_some())
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -583,9 +584,9 @@ fn render_credentials_group(
             credential_is_set(creds, "gemini_api_key"),
         ),
         (
-            "brave_api_key",
-            "Brave Search",
-            credential_is_set(creds, "brave_api_key"),
+            "tinyfish_api_key",
+            "TinyFish",
+            credential_is_set(creds, "tinyfish_api_key"),
         ),
         (
             "typesafe_api_key",

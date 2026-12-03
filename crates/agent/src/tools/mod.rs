@@ -68,8 +68,8 @@ pub struct BuiltinToolContributor {
     pub images: Arc<crate::images::ImageGenerator>,
     pub(crate) process_launcher: Arc<ProcessLauncher>,
     pub usage_store: Arc<ServiceUsageStore>,
-    pub brave_search_endpoint: String,
-    pub brave_api_key: Option<String>,
+    pub tinyfish_search_endpoint: String,
+    pub tinyfish_api_key: Option<String>,
     pub allowed_external_hosts: Vec<String>,
     pub tool_timeout_secs: u64,
     pub commit_notifier: Arc<crate::ConversationCommitNotifier>,
@@ -83,7 +83,10 @@ impl ToolContributor for BuiltinToolContributor {
     fn contribute(&self) -> Vec<Arc<dyn Tool>> {
         vec![
             Arc::new(
-                WebSearchTool::new(self.brave_search_endpoint.clone(), self.brave_api_key.clone())
+                WebSearchTool::new(
+                    self.tinyfish_search_endpoint.clone(),
+                    self.tinyfish_api_key.clone(),
+                )
                     .with_allowed_hosts(self.allowed_external_hosts.clone())
                     .with_usage_store(self.usage_store.clone()),
             ),

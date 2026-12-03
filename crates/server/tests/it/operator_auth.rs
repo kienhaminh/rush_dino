@@ -130,7 +130,7 @@ async fn a_fresh_or_upgraded_home_is_authenticated_from_its_first_start() {
         api.send(
             Method::PATCH,
             "/api/credentials",
-            json!({"api_secret": "chosen-by-a-caller", "brave_api_key": "b"}),
+            json!({"api_secret": "chosen-by-a-caller", "tinyfish_api_key": "b"}),
         )
         .await;
         assert_eq!(

@@ -23,7 +23,8 @@ pub struct CredentialsConfig {
     pub profiles: HashMap<String, ProfileSecrets>,
     #[serde(default)]
     pub telegram_bot_tokens: HashMap<String, String>,
-    pub brave_api_key: Option<String>,
+    /// TinyFish API key for web search (TinySearch).
+    pub tinyfish_api_key: Option<String>,
     pub typesafe_api_key: Option<String>,
     /// Gemini API key for image generation.
     pub gemini_api_key: Option<String>,
@@ -107,7 +108,7 @@ impl CredentialsConfig {
     }
 
     /// Fill in missing credential values from well-known environment variables.
-    /// Call this after `load` / `load_from_path` to support `BRAVE_API_KEY`, `TYPESAFE_API_KEY`
+    /// Call this after `load` / `load_from_path` to support `TINYFISH_API_KEY`, `TYPESAFE_API_KEY`
     /// and `GEMINI_API_KEY` env vars as fallbacks when `credentials.toml` doesn't contain them.
     pub fn with_env_fallbacks(mut self) -> Self {
         let env_fallback = |field: &mut Option<String>, var: &str| {
@@ -119,7 +120,7 @@ impl CredentialsConfig {
                 }
             }
         };
-        env_fallback(&mut self.brave_api_key, "BRAVE_API_KEY");
+        env_fallback(&mut self.tinyfish_api_key, "TINYFISH_API_KEY");
         env_fallback(&mut self.typesafe_api_key, "TYPESAFE_API_KEY");
         env_fallback(&mut self.gemini_api_key, "GEMINI_API_KEY");
         if let Ok(secret) = std::env::var(API_SECRET_ENV) {
@@ -208,7 +209,7 @@ impl CredentialsConfig {
     pub fn secret_values(&self) -> Vec<String> {
         let mut secrets = Vec::new();
         for key in [
-            self.brave_api_key.as_ref(),
+            self.tinyfish_api_key.as_ref(),
             self.typesafe_api_key.as_ref(),
             self.gemini_api_key.as_ref(),
             self.api_secret.as_ref(),
@@ -243,7 +244,7 @@ impl CredentialsConfig {
         let mut value = serde_json::to_value(self)
             .unwrap_or_else(|_| serde_json::Value::Object(Default::default()));
         let top_level_secret_fields = [
-            "brave_api_key",
+            "tinyfish_api_key",
             "typesafe_api_key",
             "gemini_api_key",
             "api_secret",

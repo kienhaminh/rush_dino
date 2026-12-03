@@ -391,7 +391,8 @@ pub struct AppConfig {
     pub fallback_profile_ids: Vec<String>,
     pub data_dir: PathBuf,
     pub db_path: PathBuf,
-    pub brave_search_endpoint: String,
+    #[serde(default = "default_tinyfish_search_endpoint")]
+    pub tinyfish_search_endpoint: String,
     /// models.dev catalog that says which wire API each OpenCode model speaks.
     #[serde(default = "default_opencode_metadata_url")]
     pub opencode_metadata_url: String,
@@ -432,6 +433,10 @@ pub struct SpacesConfig {
     pub enabled: Vec<String>,
 }
 
+fn default_tinyfish_search_endpoint() -> String {
+    "https://api.search.tinyfish.ai".to_owned()
+}
+
 fn default_opencode_metadata_url() -> String {
     "https://models.dev/api.json".to_owned()
 }
@@ -448,7 +453,7 @@ impl Default for AppConfig {
             fallback_profile_ids: Vec::new(),
             db_path: home.join("data.db"),
             data_dir: home,
-            brave_search_endpoint: "https://api.search.brave.com/res/v1/web/search".to_owned(),
+            tinyfish_search_endpoint: default_tinyfish_search_endpoint(),
             opencode_metadata_url: default_opencode_metadata_url(),
             openai: ProviderModelConfig {
                 model: "gpt-6.2-sol".to_owned(),

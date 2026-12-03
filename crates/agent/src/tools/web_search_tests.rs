@@ -65,10 +65,10 @@ async fn web_search_does_not_follow_redirects_or_leak_api_key() {
             get(move |headers: HeaderMap| {
                 let hits = hits_clone.clone();
                 async move {
-                    if headers.contains_key("x-subscription-token") {
+                    if headers.contains_key("x-api-key") {
                         hits.fetch_add(1, Ordering::SeqCst);
                     }
-                    (StatusCode::OK, r#"{"web":{"results":[]}}"#)
+                    (StatusCode::OK, r#"{"results":[]}"#)
                 }
             }),
         );
@@ -102,13 +102,13 @@ async fn web_search_releases_rate_limit_mutex_before_network_io() {
             let entered = entered_clone.clone();
             let second = second_clone.clone();
             async move {
-                if params.get("q").map(String::as_str) == Some("slow") {
+                if params.get("query").map(String::as_str) == Some("slow") {
                     entered.notify_one();
                     release.notified().await;
                 } else {
                     second.fetch_add(1, Ordering::SeqCst);
                 }
-                (StatusCode::OK, r#"{"web":{"results":[]}}"#)
+                (StatusCode::OK, r#"{"results":[]}"#)
             }
         }),
     );
@@ -141,5 +141,77 @@ async fn web_search_releases_rate_limit_mutex_before_network_io() {
 
     release_first.notify_one();
     slow_task.await.unwrap();
+    server.abort();
+}
+
+#[tokio::test]
+async fn web_search_sends_tinyfish_header_and_parses_results() {
+    let seen_key = Arc::new(tokio::sync::Mutex::new(None::<String>));
+    let seen_query = Arc::new(tokio::sync::Mutex::new(None::<String>));
+    let key_slot = seen_key.clone();
+    let query_slot = seen_query.clone();
+
+    let app = Router::new().route(
+        "/",
+        get(
+            move |headers: HeaderMap, Query(params): Query<std::collections::HashMap<String, String>>| {
+                let key_slot = key_slot.clone();
+                let query_slot = query_slot.clone();
+                async move {
+                    *key_slot.lock().await = headers
+                        .get("x-api-key")
+                        .and_then(|v| v.to_str().ok())
+                        .map(str::to_owned);
+                    *query_slot.lock().await = params.get("query").cloned();
+                    (
+                        StatusCode::OK,
+                        r#"{
+                            "query": "rust async",
+                            "results": [
+                                {"position": 1, "title": "First", "url": "https://one.test", "snippet": "First snippet", "date": "2026-12-01"},
+                                {"position": 2, "title": "Second", "url": "https://two.test", "snippet": "Second snippet"},
+                                {"position": 3, "title": "Third", "url": "https://three.test", "snippet": "Third snippet"}
+                            ],
+                            "total_results": 3,
+                            "page": 0
+                        }"#,
+                    )
+                }
+            },
+        ),
+    );
+
+    let (base, server) = spawn_server(app).await;
+    let tool = WebSearchTool::new(base, Some("tf-secret-key".into()))
+        .with_allowed_hosts(vec!["127.0.0.1".into()])
+        .with_min_interval(Duration::ZERO);
+
+    let output: Value = serde_json::from_str(
+        &tool
+            .execute(json!({ "query": "rust async", "maxResults": 2 }))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+
+    assert_eq!(seen_key.lock().await.as_deref(), Some("tf-secret-key"));
+    assert_eq!(seen_query.lock().await.as_deref(), Some("rust async"));
+    assert_eq!(output["count"], 2);
+    assert_eq!(
+        output["results"],
+        json!([
+            {
+                "title": "First",
+                "url": "https://one.test",
+                "snippet": "First snippet",
+                "date": "2026-12-01"
+            },
+            {
+                "title": "Second",
+                "url": "https://two.test",
+                "snippet": "Second snippet"
+            }
+        ])
+    );
     server.abort();
 }

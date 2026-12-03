@@ -17,7 +17,14 @@ const ANTIGRAVITY_SVG: &str = include_str!("../assets/providers/antigravity.svg"
 const OPENCODE_SVG: &str = include_str!("../assets/providers/opencode.svg");
 const OPENROUTER_SVG: &str = include_str!("../assets/providers/openrouter.svg");
 const VERCEL_SVG: &str = include_str!("../assets/providers/vercel.svg");
+const GEMINI_SVG: &str = include_str!("../assets/providers/gemini-color.svg");
 const TYPESAFE_PNG: &[u8] = include_bytes!("../assets/providers/typesafe.png");
+const TINYFISH_PNG: &[u8] = include_bytes!("../assets/providers/tinyfish.png");
+
+enum BrandLogoAsset {
+    Svg(&'static str),
+    Png(&'static [u8]),
+}
 
 /// Official provider and coding-agent CLI brand marks bundled in `assets/providers/`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -28,18 +35,22 @@ pub enum BrandLogoKind {
     OpenCode,
     OpenRouter,
     Vercel,
+    Gemini,
     TypeSafe,
+    TinyFish,
 }
 
 impl BrandLogoKind {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 9] = [
         Self::OpenAI,
         Self::Anthropic,
         Self::Antigravity,
         Self::OpenCode,
         Self::OpenRouter,
         Self::Vercel,
+        Self::Gemini,
         Self::TypeSafe,
+        Self::TinyFish,
     ];
 
     /// Maps provider kinds, coding CLI ids, and credential field names onto a brand mark.
@@ -51,7 +62,9 @@ impl BrandLogoKind {
             "opencode" => Some(Self::OpenCode),
             "openrouter" | "openrouter_api_key" => Some(Self::OpenRouter),
             "vercel" | "vercel_api_key" => Some(Self::Vercel),
+            "gemini" | "gemini_api_key" => Some(Self::Gemini),
             "typesafe" | "typesafe_api_key" => Some(Self::TypeSafe),
+            "tinyfish" | "tinyfish_api_key" => Some(Self::TinyFish),
             _ => None,
         }
     }
@@ -63,15 +76,17 @@ impl BrandLogoKind {
         )
     }
 
-    fn svg_source(self) -> Option<&'static str> {
+    fn asset(self) -> BrandLogoAsset {
         match self {
-            Self::OpenAI => Some(OPENAI_SVG),
-            Self::Anthropic => Some(CLAUDE_SVG),
-            Self::Antigravity => Some(ANTIGRAVITY_SVG),
-            Self::OpenCode => Some(OPENCODE_SVG),
-            Self::OpenRouter => Some(OPENROUTER_SVG),
-            Self::Vercel => Some(VERCEL_SVG),
-            Self::TypeSafe => None,
+            Self::OpenAI => BrandLogoAsset::Svg(OPENAI_SVG),
+            Self::Anthropic => BrandLogoAsset::Svg(CLAUDE_SVG),
+            Self::Antigravity => BrandLogoAsset::Svg(ANTIGRAVITY_SVG),
+            Self::OpenCode => BrandLogoAsset::Svg(OPENCODE_SVG),
+            Self::OpenRouter => BrandLogoAsset::Svg(OPENROUTER_SVG),
+            Self::Vercel => BrandLogoAsset::Svg(VERCEL_SVG),
+            Self::Gemini => BrandLogoAsset::Svg(GEMINI_SVG),
+            Self::TypeSafe => BrandLogoAsset::Png(TYPESAFE_PNG),
+            Self::TinyFish => BrandLogoAsset::Png(TINYFISH_PNG),
         }
     }
 }
@@ -95,8 +110,8 @@ pub fn rasterize_brand_logo(
         return Some(cached.clone());
     }
 
-    let rendered = match kind.svg_source() {
-        Some(raw_svg) => {
+    let rendered = match kind.asset() {
+        BrandLogoAsset::Svg(raw_svg) => {
             let fg = if is_dark { "#F5F5F5" } else { "#171717" };
             let mut svg = raw_svg
                 .replace("width=\"1em\"", &format!("width=\"{side}\""))
@@ -111,8 +126,8 @@ pub fn rasterize_brand_logo(
                 .render_parsed(&parsed, SvgSize::ExactSize(size(device, device)))
                 .ok()?
         }
-        None => {
-            let image = Image::from_bytes(ImageFormat::Png, TYPESAFE_PNG.to_vec());
+        BrandLogoAsset::Png(bytes) => {
+            let image = Image::from_bytes(ImageFormat::Png, bytes.to_vec());
             image.to_image_data(renderer.clone()).ok()?
         }
     };
@@ -152,7 +167,11 @@ mod tests {
         assert_eq!(BrandLogoKind::from_str_id("openrouter_api_key"), Some(BrandLogoKind::OpenRouter));
         assert_eq!(BrandLogoKind::from_str_id("vercel"), Some(BrandLogoKind::Vercel));
         assert_eq!(BrandLogoKind::from_str_id("typesafe_api_key"), Some(BrandLogoKind::TypeSafe));
-        assert_eq!(BrandLogoKind::from_str_id("gemini_api_key"), None);
+        assert_eq!(BrandLogoKind::from_str_id("gemini"), Some(BrandLogoKind::Gemini));
+        assert_eq!(BrandLogoKind::from_str_id("gemini_api_key"), Some(BrandLogoKind::Gemini));
+        assert_eq!(BrandLogoKind::from_str_id("tinyfish"), Some(BrandLogoKind::TinyFish));
+        assert_eq!(BrandLogoKind::from_str_id("tinyfish_api_key"), Some(BrandLogoKind::TinyFish));
+        assert_eq!(BrandLogoKind::from_str_id("unknown"), None);
     }
 
     #[test]

@@ -591,7 +591,7 @@ async fn attention_inbox_and_budget_config_patch_work_end_to_end() {
 
     sqlx::query(
         "INSERT INTO service_usage (service, operation, estimated_cost_usd, created_at) \
-         VALUES ('brave', 'search', 0.90, ?1)",
+         VALUES ('tinyfish', 'search', 0.90, ?1)",
     )
     .bind(chrono::Utc::now().to_rfc3339())
     .execute(state.pool().as_ref())

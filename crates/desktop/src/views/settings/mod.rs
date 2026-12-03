@@ -166,7 +166,7 @@ impl SettingsView {
             "openrouter_api_key",
             "vercel_api_key",
             "gemini_api_key",
-            "brave_api_key",
+            "tinyfish_api_key",
             "typesafe_api_key",
         ] {
             let input = cx.new(|cx| {

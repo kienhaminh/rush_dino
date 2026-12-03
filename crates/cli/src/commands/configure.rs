@@ -31,9 +31,9 @@ pub struct ConfigureArgs {
     #[arg(long, requires = "provider")]
     pub api_key_stdin: bool,
 
-    /// Brave Search API key (non-interactive)
-    #[arg(long)]
-    pub brave_api_key: Option<String>,
+    /// TinyFish API key for web search (non-interactive)
+    #[arg(long, alias = "tinyfish-key")]
+    pub tinyfish_api_key: Option<String>,
 
     /// Google Gemini API key (non-interactive)
     #[arg(long)]
@@ -66,7 +66,7 @@ pub async fn run(args: ConfigureArgs) -> Result<()> {
         kind.check_connection(&AuthMethod::ApiKey)
             .map_err(AppError::Validation)?;
     }
-    let saved_keys = [&args.brave_api_key, &args.gemini_key, &args.typesafe_key]
+    let saved_keys = [&args.tinyfish_api_key, &args.gemini_key, &args.typesafe_key]
         .iter()
         .any(|key| key.is_some());
 
@@ -92,7 +92,7 @@ pub async fn run(args: ConfigureArgs) -> Result<()> {
     let mut config = AppConfig::load_from_path(&config_path)?;
     let mut credentials = CredentialsConfig::load_from_path(&credentials_path)?;
     for (value, slot) in [
-        (&args.brave_api_key, &mut credentials.brave_api_key),
+        (&args.tinyfish_api_key, &mut credentials.tinyfish_api_key),
         (&args.gemini_key, &mut credentials.gemini_api_key),
         (&args.typesafe_key, &mut credentials.typesafe_api_key),
     ] {

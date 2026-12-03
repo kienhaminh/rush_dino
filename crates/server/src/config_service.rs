@@ -216,7 +216,7 @@ fn execution_runtime_reload_required_from_credentials(
 ) -> bool {
     current.typesafe_api_key != updated.typesafe_api_key
         || current.profiles != updated.profiles
-        || current.brave_api_key != updated.brave_api_key
+        || current.tinyfish_api_key != updated.tinyfish_api_key
         || current.gemini_api_key != updated.gemini_api_key
 }
 
