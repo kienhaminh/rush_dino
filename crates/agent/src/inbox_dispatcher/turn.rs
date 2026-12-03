@@ -96,6 +96,9 @@ impl InboxDispatcher {
             .await?;
         let from_channel = crate::channel_turn::channel_of_sender(&message.from_agent).is_some()
             || crate::channel_turn::channel_of_conversation(&conv_id).is_some();
+        let from_trigger = crate::event_triggers::trigger_of_sender(&message.from_agent)
+            .is_some()
+            || crate::event_triggers::trigger_of_conversation(&conv_id).is_some();
         let agent_guidance = crate::dreaming::records::agent_guidance_section(
             self.turn.conversation.pool().as_ref(),
             agent_name,
@@ -180,6 +183,11 @@ impl InboxDispatcher {
             message.content.clone()
         } else if from_channel {
             crate::channel_turn::channel_turn_input(
+                message.channel_card.as_deref(),
+                &message.content,
+            )
+        } else if from_trigger {
+            crate::event_triggers::trigger_turn_input(
                 message.channel_card.as_deref(),
                 &message.content,
             )

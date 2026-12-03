@@ -26,8 +26,9 @@ use rushdino_desktop::models::{
     SubscriptionMetrics, SystemCapabilitiesResponse, TeamMessage, ToolCall,
 };
 use rushdino_desktop::models::brain::{
-    BrainChange, BrainData, BrainLoad, DerivedRecord, GuidanceEffect, PinnedInstruction, SkillRecord,
-    SkillUser, UndoState,
+    BrainChange, BrainData, BrainLoad, CalibrationSummary, DerivedRecord, DreamHealthDigest,
+    GuidanceEffect, LearningAgendaItem, PinnedInstruction, ResearchBrief, ResearchSource,
+    SimEntry, SkillProposal, SkillRecord, SkillUser, UndoState,
 };
 use rushdino_desktop::shell::RootShell;
 use rushdino_desktop::client::{SavedServers, ServerKind, ServerProfile};
@@ -36,6 +37,7 @@ use rushdino_desktop::views::{
     channels::snapshot as channels_snapshot, chat::dev::snapshot as dev_snapshot,
     connect::snapshot as connect_snapshot, metrics::snapshot as metrics_snapshot,
     routines::snapshot as routines_snapshot, telegram::snapshot as telegram_snapshot,
+    triggers::snapshot as triggers_snapshot,
 };
 use rushdino_desktop::state::{
     ActiveServerInfo, AppState, NavSection, ServerStatus, SettingsSectionKind,
@@ -205,6 +207,10 @@ fn scenes() -> Vec<Scene> {
         scene("brain_error", setup_brain_error, false),
         steps_scene("brain_keyboard_tab", setup_brain, None, &[], Some("tab tab tab")),
         steps_scene("brain_keyboard_row", setup_brain, None, &[], Some("tab tab tab tab tab tab tab tab tab down down")),
+        steps_scene("brain_skill_proposals", setup_brain_skill_proposals, Some(|_, _| (140.0, 164.0)), &[|_, _| (536.0, 72.0)], None),
+        steps_scene("brain_learning_health", setup_brain_learning, Some(|_, _| (140.0, 195.0)), &[|_, _| (536.0, 238.0)], None),
+        steps_scene("brain_learning_agenda", setup_brain_learning, Some(|_, _| (140.0, 195.0)), &[|_, _| (450.0, 23.0), |_, _| (536.0, 118.0)], None),
+        steps_scene("brain_learning_research", setup_brain_learning, Some(|_, _| (140.0, 195.0)), &[|_, _| (526.0, 23.0), |_, _| (536.0, 148.0)], None),
         // Spaces catalog.
         scene("spaces", setup_spaces, true),
         // Header "Install from package" (right edge of the centred 960px column).
@@ -295,6 +301,8 @@ fn scenes() -> Vec<Scene> {
         click_scene("routines_dialog_empty", setup_routines_empty, CREATE_ROUTINE),
         click_scene("routines_dialog_edit", setup_routines_edit, CREATE_ROUTINE),
         Scene { small: true, ..click_scene("routines_dialog_form_small", setup_routines_form, CREATE_ROUTINE) },
+        click_scene("triggers_dialog_list", setup_triggers_list, MANAGE_TRIGGERS),
+        click_scene("triggers_dialog_form", setup_triggers_form, MANAGE_TRIGGERS),
         // Channels.
         scene("channels_pending_group", setup_channels, true),
         scene("channels_active_dm", setup_channels_dm, false),
@@ -1106,9 +1114,10 @@ fn setup_settings_providers(state: &mut AppState) {
     }));
 }
 
-/// The Bot Info panel's Telegram "Connect" button and "Create a routine" row (right-anchored).
+/// The Bot Info panel's Telegram "Connect" button, "Create a routine" row, and Setup "Event triggers" Manage button (right-anchored).
 const TELEGRAM_CONNECT: ClickAt = |w, _| (w - 63.0, 592.0);
 const CREATE_ROUTINE: ClickAt = |w, _| (w - 195.0, 497.0);
+const MANAGE_TRIGGERS: ClickAt = |w, _| (w - 63.0, 707.0);
 
 fn setup_telegram_disconnected(_: &mut AppState) {
     telegram_snapshot::set(Some(json!({
@@ -1273,6 +1282,73 @@ fn setup_routines_edit(_: &mut AppState) {
 
 fn setup_routines_empty(_: &mut AppState) {
     routines_snapshot::set(Some(json!({ "items": [] })));
+}
+
+fn triggers_fixture() -> serde_json::Value {
+    json!({
+        "items": [
+            {
+                "id": "trig-1",
+                "name": "PR review webhook",
+                "targetBotId": "main",
+                "source": "github",
+                "eventFilter": "pull_request.*",
+                "promptTemplate": "Review {{event}} safely and return to sleep:\n{{payload}}",
+                "trustLevel": "external",
+                "cooldownSeconds": 120,
+                "enabled": true,
+                "lastFiredAt": "2026-12-03T08:15:00Z",
+                "createdAt": "2026-12-01T09:00:00Z",
+                "updatedAt": "2026-12-03T08:15:00Z"
+            },
+            {
+                "id": "trig-2",
+                "name": "Deploy finish ping",
+                "targetBotId": "main",
+                "source": "ci",
+                "eventFilter": "deploy.succeeded",
+                "promptTemplate": "Verify release health for {{event}}",
+                "trustLevel": "operator",
+                "cooldownSeconds": 0,
+                "enabled": false,
+                "lastFiredAt": null,
+                "createdAt": "2026-12-02T11:00:00Z",
+                "updatedAt": "2026-12-02T11:00:00Z"
+            }
+        ],
+        "deliveries": {
+            "trig-1": [
+                {
+                    "id": "del-1",
+                    "triggerId": "trig-1",
+                    "eventType": "pull_request.opened",
+                    "status": "dispatched",
+                    "messageId": "msg-88",
+                    "createdAt": "2026-12-03T08:15:00Z"
+                },
+                {
+                    "id": "del-2",
+                    "triggerId": "trig-1",
+                    "eventType": "pull_request.synchronize",
+                    "status": "cooldown",
+                    "detail": "trigger inside cooldown window",
+                    "createdAt": "2026-12-03T08:16:00Z"
+                }
+            ]
+        },
+        "deliveriesOpen": "trig-1"
+    })
+}
+
+fn setup_triggers_list(_: &mut AppState) {
+    triggers_snapshot::set(Some(triggers_fixture()));
+}
+
+fn setup_triggers_form(_: &mut AppState) {
+    let mut fixture = triggers_fixture();
+    fixture["form"] = json!("new");
+    fixture["deliveriesOpen"] = serde_json::Value::Null;
+    triggers_snapshot::set(Some(fixture));
 }
 
 fn settings_config_fixture() -> serde_json::Value {
@@ -1697,6 +1773,156 @@ fn setup_brain_error(state: &mut AppState) {
     state.brain.records = BrainLoad::Failed("The server timed out.".to_owned());
 }
 
+fn learning_fixture() -> BrainData {
+    let mut data = brain_fixture();
+    if let BrainLoad::Ready(records) = &mut data.records {
+        let staged = DerivedRecord {
+            id: "rec-staged".to_owned(),
+            scope: "global".to_owned(),
+            kind: "guidance".to_owned(),
+            text: "Always paste failing test names before fixing.".to_owned(),
+            status: "staged".to_owned(),
+            evidence: vec!["msg-1".to_owned(), "msg-2".to_owned()],
+            created_at: "2026-12-03T06:00:00Z".to_owned(),
+            updated_at: "2026-12-03T06:00:00Z".to_owned(),
+            ..Default::default()
+        };
+        records.insert(0, staged);
+    }
+    data.skill_proposals = BrainLoad::Ready(vec![SkillProposal {
+        id: "prop-review-tests".to_owned(),
+        dream_id: "dream-9".to_owned(),
+        skill: "code-review".to_owned(),
+        base_hash: "sha256:abc".to_owned(),
+        candidate: "# code-review\n\nReviews a branch against standards and verifies tests pass.".to_owned(),
+        diff: "- 2. Do the work.\n+ 2. Run cargo clippy and targeted tests before approving.".to_owned(),
+        rationale: "Two recent reviews missed compilation failures before sign-off.".to_owned(),
+        evidence: vec!["run-42: missed cargo test regression".to_owned()],
+        status: "proposed".to_owned(),
+        created_at: "2026-12-03T05:30:00Z".to_owned(),
+        decided_at: None,
+        applied_at: None,
+    }]);
+    data.health = BrainLoad::Ready(DreamHealthDigest {
+        calibration: CalibrationSummary {
+            labeled: 12,
+            opportunity_agreement: Some(0.92),
+            compliance_agreement: Some(0.83),
+        },
+        calibration_circuit_breaker_tripped: false,
+        guidance_active: 5,
+        guidance_staged: 1,
+        guidance_reverted: 1,
+        guidance_retired: 2,
+        operator_undos: 1,
+        sim_stale_model: 0,
+        sim_rejected: 1,
+        tool_errors_7d: 3,
+        corrections_7d: 2,
+        pending_skill_proposals: 1,
+        queued_learning_agenda: 1,
+        flagged_research_briefs: 1,
+    });
+    data.sim = BrainLoad::Ready(vec![
+        SimEntry {
+            id: "sim-1".to_owned(),
+            dream_id: Some("dream-9".to_owned()),
+            change_id: Some("chg-guid".to_owned()),
+            proposal_id: None,
+            record_id: Some("rec-staged".to_owned()),
+            issue_key: "missed-test-output".to_owned(),
+            target_scope: "global".to_owned(),
+            target_model: "claude-sonnet-4".to_owned(),
+            edit_diff: "+ Always paste failing test names before fixing.".to_owned(),
+            rationale: "Avoids hiding test assertions during debugging.".to_owned(),
+            predicted_effect: "Fewer back-and-forth turns when diagnosing failures.".to_owned(),
+            observed_effect: Some("Followed in 2 of 2 recent runs.".to_owned()),
+            status: "staged".to_owned(),
+            created_at: "2026-12-03T06:00:00Z".to_owned(),
+            updated_at: "2026-12-03T06:00:00Z".to_owned(),
+        },
+        SimEntry {
+            id: "sim-2".to_owned(),
+            dream_id: Some("dream-7".to_owned()),
+            change_id: Some("chg-merge".to_owned()),
+            proposal_id: None,
+            record_id: Some("rec-bun".to_owned()),
+            issue_key: "wrong-package-manager".to_owned(),
+            target_scope: "project:rushdino".to_owned(),
+            target_model: "claude-sonnet-4".to_owned(),
+            edit_diff: "+ The web app uses bun, not npm.".to_owned(),
+            rationale: "Corrected repeated npm usage.".to_owned(),
+            predicted_effect: "Zero npm invocations in web/.".to_owned(),
+            observed_effect: Some("Verified across 6 runs.".to_owned()),
+            status: "applied".to_owned(),
+            created_at: "2026-11-30T03:10:00Z".to_owned(),
+            updated_at: "2026-12-01T08:00:00Z".to_owned(),
+        },
+    ]);
+    data.agenda = BrainLoad::Ready(vec![
+        LearningAgendaItem {
+            id: "ag-1".to_owned(),
+            gap_key: "gpui-dialog-focus".to_owned(),
+            target_scope: "skill:desktop-ui".to_owned(),
+            query: "GPUI gpui_component Dialog focus management keyboard escape".to_owned(),
+            summary: "Verify focus traps inside nested GPUI dialogs.".to_owned(),
+            evidence: vec!["tool_error: escape handled twice".to_owned()],
+            occurrence_count: 3,
+            priority: 80,
+            status: "queued".to_owned(),
+            brief_id: None,
+            last_error: None,
+            created_at: "2026-12-03T07:00:00Z".to_owned(),
+            updated_at: "2026-12-03T07:00:00Z".to_owned(),
+        },
+        LearningAgendaItem {
+            id: "ag-2".to_owned(),
+            gap_key: "sqlite-wal-checkpoint".to_owned(),
+            target_scope: "global".to_owned(),
+            query: "sqlx sqlite WAL checkpoint busy timeout best practices".to_owned(),
+            summary: "Researched SQLite lock contention under concurrent triggers.".to_owned(),
+            evidence: vec!["database is locked in dream writeback".to_owned()],
+            occurrence_count: 2,
+            priority: 65,
+            status: "researched".to_owned(),
+            brief_id: Some("brief-1".to_owned()),
+            last_error: None,
+            created_at: "2026-12-02T04:00:00Z".to_owned(),
+            updated_at: "2026-12-02T05:00:00Z".to_owned(),
+        },
+    ]);
+    data.briefs = BrainLoad::Ready(vec![ResearchBrief {
+        id: "brief-1".to_owned(),
+        agenda_id: "ag-2".to_owned(),
+        dream_id: "dream-8".to_owned(),
+        provenance: "third_party".to_owned(),
+        target_scope: "global".to_owned(),
+        query: "sqlx sqlite WAL checkpoint busy timeout best practices".to_owned(),
+        summary: "Set busy_timeout >= 5000ms and serialize write transactions through one pool.".to_owned(),
+        sources: vec![ResearchSource {
+            title: "SQLite PRAGMA busy_timeout docs".to_owned(),
+            url: "https://sqlite.org/pragma.html#pragma_busy_timeout".to_owned(),
+            snippet: "Sets a sleep handler when another connection holds the write lock.".to_owned(),
+        }],
+        lint_status: "flagged".to_owned(),
+        lint_findings: vec!["Matched imperative phrasing in external snippet".to_owned()],
+        proposal_id: Some("prop-review-tests".to_owned()),
+        freshness_at: "2026-12-02T05:00:00Z".to_owned(),
+        created_at: "2026-12-02T05:00:00Z".to_owned(),
+    }]);
+    data
+}
+
+fn setup_brain_skill_proposals(state: &mut AppState) {
+    state.active_section = NavSection::Brain;
+    state.brain = learning_fixture();
+}
+
+fn setup_brain_learning(state: &mut AppState) {
+    state.active_section = NavSection::Brain;
+    state.brain = learning_fixture();
+}
+
 // ---------------------------------------------------------------------------------------------
 // Fixture builders
 // ---------------------------------------------------------------------------------------------
@@ -1773,6 +1999,7 @@ fn apply_base_fixture(state: &mut AppState) {
     connect_snapshot::set_waiting(None);
     telegram_snapshot::set(None);
     routines_snapshot::set(None);
+    triggers_snapshot::set(None);
     channels_snapshot::set(None);
     metrics_snapshot::set(None);
     dev_snapshot::set(None);
@@ -2030,6 +2257,7 @@ fn apply_base_fixture(state: &mut AppState) {
         id: id.to_owned(),
         name: Some(name.to_owned()),
         reasoning_efforts: Some(["low", "medium", "high", "xhigh", "max"].map(str::to_owned).to_vec()),
+        is_free: None,
     };
     state.provider_models.insert(
         "codex-prolite".to_owned(),

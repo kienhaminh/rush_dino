@@ -112,6 +112,9 @@ Live operational state of an Agent (`idle`, `focused`, `researching`, `collabora
 **Agent loop**:
 An operator-configured recurring schedule (interval or 5-field UTC cron) that dispatches prompts into a teammate's durable inbox when due, respecting `auto_pause`.
 
+**Event trigger**:
+An operator-configured event rule (webhook payload, local workspace/git event, or alert) with filter, dedupe, cooldown, and explicit trust framing (`external` vs `operator`) that normalizes an incoming event into a bounded inbox dispatch to wake a sleeping bot. See [Sleep, wake, and event triggers](features/team.md#sleep-wake-and-event-triggers).
+
 **Avatar**:
 An Agent's deterministic procedural SVG avatar (`bots.avatar_json`), falling back to its uppercase display-name initial or ID. Main uses a fixed one (`circle` · `happy` · `blue`); the branded Dino mascot is not an Avatar.
 _Avoid_: Icon, profile picture
@@ -169,7 +172,7 @@ The user and agent environment in which information applies, including its inter
 A short, ephemeral pointer placed just before the user's message when Memory clearly relates to it: at most one Memory item, cut short, with the command to read further. See [Recall hint](features/context.md#recall-hint).
 
 **Dreaming**:
-The scheduled overnight or idle background pass that is the only writer of derived Memory and Guidance items, apart from the one-time import of the old Memory files. See [Dreaming](features/memory.md#dreaming).
+The scheduled overnight or idle background pass that silently writes derived Memory and Guidance items without waking sleeping bots, apart from the one-time import of the old Memory files. See [Dreaming](features/memory.md#dreaming).
 
 **Pinned instruction**:
 An explicit user instruction or correction that reaches briefs and Main's context in the user's own words without waiting for Dreaming, install-wide; a newer one on the same claim key supersedes it. Dreaming maintains it: it may rephrase it faithfully, merge, retire or delete it, keeping the user's original words in the changelog.
@@ -195,6 +198,18 @@ _Avoid_: Bug, incident
 
 **Improvement**:
 A proposed/applied skill, prompt, Memory, Guidance or preference change with evidence and revert.
+
+**Self-Improvement Memory**:
+Dreaming's structured ledger of past improvement attempts (`Issue`, edit rationale, predicted vs. observed outcome, target bot and model) used to prevent repeated regressions and re-verify model-bound guidance when a bot's model changes. See [Self-Improvement Memory (SIM)](features/memory.md#self-improvement-memory-sim).
+
+**Learning agenda**:
+A bounded queue of recurring unresolved tool failures or operator-queued gaps processed by Dreaming for offline, quarantined web research. See [Gap-driven web research](features/memory.md#gap-driven-web-research).
+
+**Research brief**:
+A cited, `third_party`-tagged synthesis of multiple web sources produced offline by Dreaming under spend limits and injection linting; never writes prompts, Guidance, or skills directly.
+
+**Golden eval suite**:
+An operator-owned declarative evaluation suite covering core paths, failure holdouts, near-miss negatives, and invariant stress cases used to A/B gate Skill/SOP proposals before applying them.
 
 **Context compaction**:
 Summarizing older model context while retaining the full stored chat transcript and the latest exchange. Idle sessions throughout the system use Settings → General's enabled state, inactivity period and context threshold (default: enabled, 45 minutes, no minimum context occupancy); active or waiting work postpones it. See [Context](features/context.md).

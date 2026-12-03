@@ -2,6 +2,7 @@
 //! the Memory, Knowledge and Skills tabs and the Scope filter; the tab's list; and an inspector.
 //! Rules live in `crate::models::brain`; data lives on `AppState::brain` (see `load`).
 
+mod learning;
 mod load;
 mod memory;
 mod parts;
@@ -20,7 +21,9 @@ use gpui_component::{
 };
 
 use crate::fonts::MONO_FONT_FAMILY;
-use crate::models::brain::{BrainTab, MemoryFilter, memory_entries, scope_counts, tab_count};
+use crate::models::brain::{
+    BrainTab, LearningSection, MemoryFilter, memory_entries, scope_counts, tab_count,
+};
 use crate::state::{AppState, NavSection};
 use crate::theme::{ActiveRushTheme as _, RADIUS_SM, RushTheme, TYPE_MICRO, TYPE_SECONDARY};
 
@@ -38,13 +41,26 @@ pub(super) enum Selected {
     Entry(String),
     /// A skill, by name.
     Skill(String),
+    /// A pending skill proposal, by id.
+    SkillProposal(String),
+    /// A SIM improvement ledger entry, by id.
+    SimEntry(String),
+    /// A Learning Agenda item, by id.
+    Agenda(String),
+    /// A quarantined Research Brief, by id.
+    Brief(String),
 }
 
 pub struct BrainView {
     app_state: Entity<AppState>,
     search: Entity<InputState>,
+    agenda_scope: Entity<InputState>,
+    agenda_query: Entity<InputState>,
+    agenda_summary: Entity<InputState>,
     focus_handle: FocusHandle,
     tab: BrainTab,
+    learning_section: LearningSection,
+    agenda_form_open: bool,
     filter: MemoryFilter,
     /// The search text, shared by the tabs and cleared when the tab changes.
     query: String,
@@ -61,6 +77,12 @@ pub struct BrainView {
 impl BrainView {
     pub fn new(app_state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search memories"));
+        let agenda_scope =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Scope (e.g. skill:deploy-sop or main)"));
+        let agenda_query =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Focused web search query"));
+        let agenda_summary =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Short gap description"));
         let search_sub = cx.subscribe(&search, |this, input, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 this.query = input.read(cx).value().to_string();
@@ -78,8 +100,13 @@ impl BrainView {
         let mut view = Self {
             app_state,
             search,
+            agenda_scope,
+            agenda_query,
+            agenda_summary,
             focus_handle: cx.focus_handle(),
             tab: BrainTab::Memory,
+            learning_section: LearningSection::default(),
+            agenda_form_open: false,
             filter: MemoryFilter::default(),
             query: String::new(),
             selected: None,
@@ -114,10 +141,12 @@ impl BrainView {
         self.tab = tab;
         self.selected = None;
         self.history = false;
+        self.agenda_form_open = false;
         let placeholder = match tab {
             BrainTab::Memory => "Search memories",
             BrainTab::Knowledge => "Search knowledge",
             BrainTab::Skills => "Search skills",
+            BrainTab::Learning => "Search learning",
         };
         self.search.update(cx, |s, cx| {
             s.set_value("", window, cx);
@@ -142,7 +171,10 @@ impl BrainView {
     }
 
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let typing = self.search.focus_handle(cx).is_focused(window);
+        let typing = self.search.focus_handle(cx).is_focused(window)
+            || self.agenda_scope.focus_handle(cx).is_focused(window)
+            || self.agenda_query.focus_handle(cx).is_focused(window)
+            || self.agenda_summary.focus_handle(cx).is_focused(window);
         let modifiers = event.keystroke.modifiers;
         match event.keystroke.key.as_str() {
             // Tab and Shift-Tab walk the page's controls and rows; ↓/↑ do the same outside search.
@@ -343,6 +375,7 @@ impl Render for BrainView {
             BrainTab::Memory => memory::render(self, floating, rush, window, cx),
             BrainTab::Knowledge => parts::knowledge_empty(rush),
             BrainTab::Skills => skills::render(self, floating, rush, cx),
+            BrainTab::Learning => learning::render(self, floating, rush, window, cx),
         };
         // A selection that no longer exists (undone, reloaded away) closes the inspector.
         if self.selected.is_some() && !self.selection_exists(cx) {
@@ -385,6 +418,22 @@ impl BrainView {
                 .skills
                 .ready()
                 .is_none_or(|skills| skills.iter().any(|s| &s.name == name)),
+            Some(Selected::SkillProposal(id)) => data
+                .skill_proposals
+                .ready()
+                .is_none_or(|list| list.iter().any(|p| &p.id == id)),
+            Some(Selected::SimEntry(id)) => data
+                .sim
+                .ready()
+                .is_none_or(|list| list.iter().any(|e| &e.id == id)),
+            Some(Selected::Agenda(id)) => data
+                .agenda
+                .ready()
+                .is_none_or(|list| list.iter().any(|a| &a.id == id)),
+            Some(Selected::Brief(id)) => data
+                .briefs
+                .ready()
+                .is_none_or(|list| list.iter().any(|b| &b.id == id)),
         }
     }
 }

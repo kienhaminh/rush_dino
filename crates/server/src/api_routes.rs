@@ -207,6 +207,20 @@ api_routes! {
     "/api/agent-loops/:id/runs" {
         GET routes::agent_loops::list_loop_runs => "List execution history of a recurring agent loop",
     }
+    "/api/event-triggers" {
+        GET routes::event_triggers::list_triggers => "List event triggers",
+        POST routes::event_triggers::create_trigger [body rushdino_agent::CreateEventTriggerInput] => "Create an event trigger",
+    }
+    "/api/event-triggers/:id" {
+        PATCH routes::event_triggers::update_trigger [body rushdino_agent::UpdateEventTriggerInput] => "Update an event trigger",
+        DELETE routes::event_triggers::delete_trigger => "Delete an event trigger",
+    }
+    "/api/event-triggers/:id/fire" {
+        POST routes::event_triggers::fire_trigger [body rushdino_agent::FireEventTriggerInput] => "Fire an event trigger and wake the target bot if actionable",
+    }
+    "/api/event-triggers/:id/deliveries" {
+        GET routes::event_triggers::list_deliveries => "List recent deliveries for an event trigger",
+    }
     "/api/agents/:id" {
         DELETE routes::agents::delete_agent => "Delete an agent",
     }
@@ -297,6 +311,31 @@ api_routes! {
     }
     "/api/dreams/records" {
         GET routes::dreams::records => "List a scope's derived Memory records and Guidance items",
+    }
+    "/api/dreams/sim" {
+        GET routes::dreams::list_sim => "List Self-Improvement Memory (SIM) ledger entries",
+    }
+    "/api/dreams/skill-proposals" {
+        GET routes::dreams::list_skill_proposals => "List Dreamer skill and SOP proposals",
+    }
+    "/api/dreams/skill-proposals/:id/decide" {
+        POST routes::dreams::decide_skill_proposal => "Record an acknowledgement or dismissal for a skill proposal",
+    }
+    "/api/dreams/skill-proposals/:id/apply" {
+        POST routes::dreams::apply_skill_proposal => "Apply a skill proposal to its installed SKILL.md",
+    }
+    "/api/dreams/health" {
+        GET routes::dreams::health_digest => "Get Dreamer health digest and judge calibration status",
+    }
+    "/api/dreams/learning-agenda" {
+        GET routes::dreams::list_learning_agenda => "List gap-driven Learning Agenda items",
+        POST routes::dreams::enqueue_learning_agenda [body rushdino_agent::dreaming::research::NewAgendaItemInput] => "Enqueue a Learning Agenda item for quarantined web research",
+    }
+    "/api/dreams/learning-agenda/:id/dismiss" {
+        POST routes::dreams::dismiss_learning_agenda => "Dismiss a queued Learning Agenda item",
+    }
+    "/api/dreams/research-briefs" {
+        GET routes::dreams::list_research_briefs => "List third_party Research Briefs",
     }
     "/api/dreams/:id" {
         GET routes::dreams::get => "Read one dream",

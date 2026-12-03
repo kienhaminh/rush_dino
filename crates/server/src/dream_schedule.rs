@@ -17,16 +17,21 @@ pub(crate) async fn run_due_dream_once(runtime: &RuntimeState, booted: DateTime<
 }
 
 async fn run_due_dream(runtime: &RuntimeState, booted: DateTime<Utc>) -> Result<()> {
+    let pool = runtime.pool();
+    let settings = runtime.config().dreaming.clone();
+    if let Err(error) =
+        dreaming::flush_staged_changes(pool.as_ref(), settings.idle_commit_cooldown_minutes).await
+    {
+        tracing::warn!(%error, "could not flush staged dream changes");
+    }
     let Some(engine) = runtime.engine_opt() else {
         return Ok(());
     };
-    let pool = runtime.pool();
     let last_started = dreaming::runs::last_started(pool.as_ref())
         .await?
         .and_then(|started| DateTime::parse_from_rfc3339(&started).ok())
         .map(|started| started.with_timezone(&Local).naive_local());
     let idle_for = idle_for(pool.as_ref(), booted).await?;
-    let settings = runtime.config().dreaming.clone();
     if !dreaming::schedule::is_due(
         &settings,
         Local::now().naive_local(),

@@ -11,6 +11,7 @@ pub mod conversations;
 pub mod design_space;
 pub mod dictation;
 pub mod dreams;
+pub mod event_triggers;
 pub mod input_requests;
 pub mod logs;
 pub mod metrics;

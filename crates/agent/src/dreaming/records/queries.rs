@@ -12,12 +12,22 @@ use super::{
     RECORD_COLUMNS,
 };
 
-/// Records that are not rejected, dropped or replaced: what a dream builds on.
+/// Records that are not rejected, dropped or replaced: what a dream builds on, including
+/// records currently staged in `proposed` while waiting for their target bot to sleep.
 pub(crate) async fn current(pool: &SqlitePool) -> Result<Vec<DerivedRecord>> {
     sqlx::query(&format!(
         "SELECT {RECORD_COLUMNS} FROM derived_records \
-         WHERE status IN ('waiting','active') ORDER BY created_at, id"
+         WHERE status IN ('waiting','active') \
+            OR (status = 'proposed' AND EXISTS ( \
+                SELECT 1 FROM dream_changes c \
+                WHERE c.record_id = derived_records.id \
+                  AND c.status = 'proposed' \
+                  AND c.gate = 'auto' \
+                  AND c.gate_reason = ?1 \
+            )) \
+         ORDER BY created_at, id"
     ))
+    .bind(crate::dreaming::idle_gate::STAGED_GATE_REASON)
     .fetch_all(pool)
     .await?
     .iter()
@@ -29,13 +39,15 @@ pub(crate) async fn current(pool: &SqlitePool) -> Result<Vec<DerivedRecord>> {
 /// was proposed on (none for a logged conflict).
 pub(crate) type EditKey = (String, Vec<(String, Option<i64>)>);
 
-/// The keys of logged conflicts: what a dream must not propose again.
+/// The keys of logged conflicts and idle-staged changes: what a dream must not propose again.
 pub(crate) async fn pending_edits(pool: &SqlitePool) -> Result<HashSet<EditKey>> {
     let changes: Vec<DreamChange> = sqlx::query(&format!(
         "SELECT {CHANGE_COLUMNS} FROM dream_changes \
-         WHERE operation IN ('rephrase','retire','reclassify','merge','split','flag_conflict') \
-         AND status='logged'"
+         WHERE (operation IN ('rephrase','retire','reclassify','merge','split','flag_conflict') \
+           AND status='logged') \
+          OR (status='proposed' AND gate='auto' AND gate_reason=?1)"
     ))
+    .bind(crate::dreaming::idle_gate::STAGED_GATE_REASON)
     .fetch_all(pool)
     .await?
     .iter()

@@ -9,6 +9,7 @@ pub mod settings;
 pub mod spaces;
 pub mod routines;
 pub mod telegram;
+pub mod triggers;
 
 pub use board::BoardView;
 pub use brain::BrainView;

@@ -40,6 +40,7 @@ pub struct DerivedRecord {
     pub subject: String,
     pub attribute: String,
     pub claim_scope: String,
+    pub memory_scope: String,
     pub polarity: String,
     pub conditions: String,
     pub target: Option<String>,
@@ -109,7 +110,7 @@ pub struct RegressionCase {
 /// Why the operator undid a change.
 pub const UNDO_REASONS: [&str; 3] = ["wrong", "unclear", "not_now"];
 
-const RECORD_COLUMNS: &str = "id,kind,subject,attribute,claim_scope,polarity,conditions,\
+const RECORD_COLUMNS: &str = "id,kind,subject,attribute,claim_scope,memory_scope,polarity,conditions,\
      target,tier,text,qualifiers_json,evidence_json,status,version,created_at,updated_at,issue";
 const CHANGE_COLUMNS: &str = "id,dream_id,operation,record_id,inputs_json,base_version,\
      text,detail_json,evidence_json,status,reason,created_at,decided_at,gate,gate_reason,undone_at,\
@@ -155,6 +156,7 @@ fn map_record(row: &SqliteRow) -> Result<DerivedRecord> {
         subject: row.try_get("subject")?,
         attribute: row.try_get("attribute")?,
         claim_scope: row.try_get("claim_scope")?,
+        memory_scope: row.try_get("memory_scope")?,
         polarity: row.try_get("polarity")?,
         conditions: row.try_get("conditions")?,
         target: row.try_get("target")?,

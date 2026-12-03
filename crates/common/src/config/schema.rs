@@ -335,6 +335,17 @@ pub struct DreamingConfig {
     /// Characters all active Guidance may use in a prompt; past it the items with the weakest
     /// evidence retire first.
     pub guidance_budget_chars: usize,
+    /// Minutes a bot must stay idle before staged Dreaming changes commit silently
+    /// so hot prompt caches are not invalidated (0 commits immediately when not running).
+    pub idle_commit_cooldown_minutes: u32,
+    /// Enables bounded gap-driven quarantined web research during background dreams.
+    pub web_research_enabled: bool,
+    /// Maximum number of Learning Agenda items researched in a single dream.
+    pub max_research_per_dream: usize,
+    /// Minimum labeled turns before the calibration circuit breaker can trip.
+    pub calibration_min_labeled: i64,
+    /// Minimum opportunity/compliance agreement percentage (0-100) before pausing new Guidance.
+    pub calibration_min_agreement_percent: u32,
 }
 
 impl Default for DreamingConfig {
@@ -351,6 +362,11 @@ impl Default for DreamingConfig {
             harm_to_revert: 2,
             observation_window_days: 14,
             guidance_budget_chars: 2_000,
+            idle_commit_cooldown_minutes: 15,
+            web_research_enabled: false,
+            max_research_per_dream: 2,
+            calibration_min_labeled: 5,
+            calibration_min_agreement_percent: 80,
         }
     }
 }

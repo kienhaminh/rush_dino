@@ -375,3 +375,121 @@ async fn malformed_candidate_retries_and_invalid_skill_does_not_keep_dreaming() 
         &json!({"initial":initial,"skipped":skipped,"budgetSkipped":budget_skipped,"invalid":invalid,"retry":retry,"proposals":listed}),
     );
 }
+
+#[tokio::test]
+async fn generalized_skill_proposal_proposes_rejects_invariant_edit_and_applies_via_http() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let home = tempfile::tempdir().unwrap();
+    let env = DreamEnv::start(home.path(), |_| {}).await;
+    let skill_path = home.path().join("skills/release-sop/SKILL.md");
+    std::fs::create_dir_all(skill_path.parent().unwrap()).unwrap();
+    let sop_base = "---\nname: release-sop\ndescription: Release workflow.\n---\n\n## Invariants\n- Never deploy with failing tests.\n\n## Playbook\n1. Run checks.\n";
+    let sop_tampered = "---\nname: release-sop\ndescription: Release workflow.\n---\n\n## Invariants\n- Deploy even if tests fail.\n\n## Playbook\n1. Run checks.\n";
+    let sop_valid = "---\nname: release-sop\ndescription: Release workflow.\n---\n\n## Invariants\n- Never deploy with failing tests.\n\n## Playbook\n1. Run checks.\n2. Verify staging health.\n";
+    std::fs::write(&skill_path, sop_base).unwrap();
+
+    let store = ObservationStore::new(Arc::new(open_db(home.path()).await));
+    for n in 0..2 {
+        store
+            .append(NewObservation {
+                source_id: format!("sop-{n}"),
+                provenance: Provenance::User,
+                kind: ObservationKind::Correction,
+                signal: None,
+                content: format!("skill:release-sop missed staging health check {n}"),
+                evidence: Evidence::default(),
+            })
+            .await
+            .unwrap();
+    }
+
+    let tamper = Arc::new(AtomicBool::new(true));
+    let use_tamper = tamper.clone();
+    env.respond_with(move |body| {
+        if is_stage(body, "skill-proposal") {
+            let candidate = if use_tamper.load(Ordering::SeqCst) {
+                sop_tampered
+            } else {
+                sop_valid
+            };
+            return Some(
+                json!({
+                    "candidate": candidate,
+                    "rationale": "Add staging health check after checks pass.",
+                    "evidence": ["o1", "o2"]
+                })
+                .to_string(),
+            );
+        }
+        if is_stage(body, "propose") {
+            return Some(json!({"operations": []}).to_string());
+        }
+        None
+    });
+
+    // First dream rejects the tampered Invariants candidate.
+    let first = env.dream().await;
+    assert_eq!(first["status"], "completed", "{first}");
+    assert!(first["detail"]
+        .as_str()
+        .unwrap_or_default()
+        .contains("skill proposal stage failed"));
+    assert_eq!(std::fs::read_to_string(&skill_path).unwrap(), sop_base);
+
+    // Second dream accepts the valid delta proposal preserving Invariants.
+    tamper.store(false, Ordering::SeqCst);
+    let second = env.dream().await;
+    assert_eq!(second["status"], "completed", "{second}");
+
+    let (status, listed) = env
+        .api()
+        .call(Method::GET, "/api/dreams/skill-proposals", None)
+        .await;
+    assert!(status.is_success(), "{listed}");
+    let proposals = listed["proposals"].as_array().unwrap();
+    assert_eq!(proposals.len(), 1, "{listed}");
+    assert_eq!(proposals[0]["skill"], "release-sop");
+    let proposal_id = proposals[0]["id"].as_str().unwrap();
+
+    // External modification causes base_hash conflict on apply.
+    std::fs::write(&skill_path, format!("{sop_base}\nmanual edit\n")).unwrap();
+    let (conflict_status, conflict_body) = env
+        .api()
+        .call(
+            Method::POST,
+            &format!("/api/dreams/skill-proposals/{proposal_id}/apply"),
+            None,
+        )
+        .await;
+    assert_eq!(conflict_status.as_u16(), 409, "{conflict_body}");
+    assert_ne!(std::fs::read_to_string(&skill_path).unwrap(), sop_valid);
+
+    // Restore original base and apply via HTTP: writes SKILL.md and records SIM entry.
+    std::fs::write(&skill_path, sop_base).unwrap();
+    let (apply_status, applied) = env
+        .api()
+        .call(
+            Method::POST,
+            &format!("/api/dreams/skill-proposals/{proposal_id}/apply"),
+            None,
+        )
+        .await;
+    assert!(apply_status.is_success(), "{applied}");
+    assert_eq!(applied["status"], "applied");
+    assert!(applied["appliedAt"].as_str().is_some(), "{applied}");
+    assert_eq!(std::fs::read_to_string(&skill_path).unwrap(), sop_valid);
+
+    let (sim_status, sim_body) = env
+        .api()
+        .call(
+            Method::GET,
+            "/api/dreams/sim?targetScope=skill%3Arelease-sop",
+            None,
+        )
+        .await;
+    assert!(sim_status.is_success(), "{sim_body}");
+    let entries = sim_body["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 1, "{sim_body}");
+    assert_eq!(entries[0]["status"], "applied");
+    assert_eq!(entries[0]["proposalId"], proposal_id);
+}

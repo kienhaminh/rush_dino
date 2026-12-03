@@ -17,7 +17,7 @@ use crate::models::brain::{
     ACTORS, BrainChange, BrainData, EntryKind, KindFilter, MemoryEntry, Order, StatusFilter,
     UNDO_REASONS, UndoState, action_label, actor_label, can_undo, change_kind_label, entry_history,
     filter_changes, filter_entries, format_day, format_when, group_by_scope, memory_entries,
-    pin_topic, plural, recent_change, scope_label, tier_label, verdict_label,
+    pin_topic, plural, recent_change, record_scope_key, scope_label, tier_label, verdict_label,
 };
 use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
 use crate::theme::{
@@ -337,6 +337,14 @@ fn memory_row(
         meta.push(
             div()
                 .child(plural(uses.max(0) as usize, "use", "uses"))
+                .into_any_element(),
+        );
+    }
+    if entry.staged {
+        meta.push(
+            div()
+                .text_color(rush.attention)
+                .child("Staged · waits for sleep")
                 .into_any_element(),
         );
     }
@@ -749,7 +757,7 @@ fn render_inspector(
                 rush,
             ),
         );
-        let mut who = vec![parts::kv_row("Scope", scope_label(&record.scope), rush)];
+        let mut who = vec![parts::kv_row("Scope", scope_label(record_scope_key(record)), rush)];
         if let Some(target) = record.target.as_ref().filter(|t| !t.is_empty()) {
             who.push(parts::kv_row("Target", actor_label(target), rush));
         }
@@ -763,12 +771,13 @@ fn render_inspector(
                 rush,
             ));
         }
-        who.push(parts::kv_row(
-            "Status",
+        let status_text = if record.status == "staged" {
+            "Staged (waiting for bot to sleep)".to_owned()
+        } else {
             crate::models::brain::record_state(&record.status)
-                .map_or_else(|| record.status.clone(), |status| status.label().to_owned()),
-            rush,
-        ));
+                .map_or_else(|| record.status.clone(), |status| status.label().to_owned())
+        };
+        who.push(parts::kv_row("Status", status_text, rush));
         if let Some(effect) = &record.effect {
             who.push(parts::kv_row(
                 "Verdict",
@@ -783,7 +792,7 @@ fn render_inspector(
         body.push(parts::stats(stats, rush));
         body.push(parts::section("Where it came from", trail, rush));
         body.push(parts::section("Who can use it", who, rush));
-        (format!("{kind} · {}", scope_label(&record.scope)), body)
+        (format!("{kind} · {}", scope_label(record_scope_key(record))), body)
     } else {
         let pin = pin?;
         let status = if pin.superseded_by.is_some() {

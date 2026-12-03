@@ -5,7 +5,7 @@ description: "Peer bots stored in SQLite, self-declared operating rules, and how
 
 RushDino uses a flat **Peer Bots** model: **Dino** (`main`) is seeded as the Primary Bot row (`id = "main"`) in the SQLite `bots` table, and every custom bot lives in the same table. Main uses the same minimal 2-layer prompt structure and persistent multi-turn context window as peer bots, is editable directly on Home (`/chat`), in Settings, or via `POST /api/agents`, and cannot be deleted. A fresh install starts with Dino alone—no specialist bots are pre-bundled.
 
-<Info>**Status:** Built.</Info>
+<Info>**Status:** Built — includes peer bots, recurring loops, event triggers, and silent sleep-time Dreaming.</Info>
 
 ## How it works
 
@@ -47,6 +47,14 @@ Why: storing bots in SQLite eliminates drift between disk templates and runtime 
 - **Unified Attention List & Daily activity log.** `GET /api/attention` aggregates actionable items across pending questions (`questions` and `botId`/`byBot`), auto-paused bots, active blockers/review requests/questions, failed routines, and spend budget alerts. `GET /api/team-activity` supports filtering by specific calendar `date` (`YYYY-MM-DD`, with optional `until`), `kind`, `missionId`, `agent`, and `state` so operators can inspect any day's bot activity.
 
 Why: live working moods let the operator tell at a glance whether a bot is researching, collaborating, waiting on a question, or paused without digging through raw transcripts, while inbox-backed recurring loops reuse the same durable queueing, tracing, and auto-pause safety bounds as interactive assignments.
+
+### Sleep, wake, and event triggers
+
+- **Asleep by default, awake on trigger.** A bot with no active run and no pending inbox work stays asleep (`idle`) with zero background turns or polling; its definition and multi-turn history stay durable in SQLite until a trigger wakes it.
+- **Event triggers.** Alongside operator messages, peer `message_agent` deliveries, external channels, and opt-in recurring loops, operator-configured event triggers normalize external or local events into bounded inbox dispatches with explicit trust framing (`external` vs `operator`), event filtering, deduplication keys, per-trigger cooldowns, spend-budget gating, and isolated conversation lanes—waking only the addressed bot when an event is actionable. Operators can create, edit, test-fire, and audit trigger deliveries from **Event triggers** in the bot inspector's **Setup** section on Home. External trigger lanes are excluded from Dreaming's operator feedback extraction so untrusted payloads never become Guidance.
+- **Silent upgrades while sleeping.** Background maintenance—Dreaming, idle context compaction, and idle-gated Guidance or approved skill commits—updates a sleeping bot's durable Brain state without waking the bot or appending synthetic messages to its chat. On its next real trigger, the bot wakes directly into its refreshed prompt.
+
+Why: event-driven wake avoids polling waste and reaction latency, while silent sleep-time upgrades let bots improve continuously without interrupting ongoing conversations or burning extra wake-up turns.
 
 ### Peer messaging
 
@@ -95,4 +103,4 @@ Why: forwarded reports read as several voices and bury the answer. Work that wen
 | `crates/server/src/routes/system.rs` | System summary, capabilities, MCP status, and attention inbox routes |
 | `crates/server/src/routes/agent_loops.rs` | Recurring bot loop CRUD and run routes |
 | `crates/server/src/routes/runs.rs` | Run, session, and UI background run admission/listing routes |
-| `crates/desktop/src/views/team`, `crates/desktop/src/views/chat/avatar.rs`, `crates/desktop/src/views/routines` | Bot editor, avatars and moods, and recurring loops on Home |
+| `crates/desktop/src/views/team`, `crates/desktop/src/views/chat/avatar.rs`, `crates/desktop/src/views/routines`, `crates/desktop/src/views/triggers` | Bot editor, avatars and moods, recurring loops, and event triggers on Home |

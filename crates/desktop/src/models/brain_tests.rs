@@ -469,5 +469,76 @@ fn tab_counts_follow_loaded_data() {
     assert_eq!(tab_count(&data, BrainTab::Memory), Some(2));
     assert_eq!(tab_count(&data, BrainTab::Skills), Some(1));
     assert_eq!(tab_count(&data, BrainTab::Knowledge), None);
+    assert_eq!(tab_count(&data, BrainTab::Learning), None);
     assert_eq!(tab_count(&BrainData::default(), BrainTab::Memory), None);
+}
+
+#[test]
+fn staged_memory_and_learning_helpers_format_cleanly() {
+    let mut staged = record("r-staged", "memory", "staged", "Use bun test", "2026-12-03T10:00:00Z");
+    staged.scope = "agent:coder".to_owned();
+    assert_eq!(record_state(&staged.status), Some(StatusFilter::InUse));
+    let entries = memory_entries(std::slice::from_ref(&staged), &[], &[]);
+    assert_eq!(entries.len(), 1);
+    assert!(entries[0].staged);
+    assert_eq!(record_scope_key(&staged), "agent:coder");
+    assert_eq!(scope_display("main"), "Dino");
+    assert_eq!(scope_display("agent:coder"), "Bot: coder");
+    assert_eq!(scope_display("skill:code-review"), "Skill: code-review");
+
+    let proposals = vec![
+        SkillProposal {
+            id: "sp-1".to_owned(),
+            skill: "code-review".to_owned(),
+            status: "proposed".to_owned(),
+            rationale: "Require running targeted tests".to_owned(),
+            created_at: "2026-12-03T08:00:00Z".to_owned(),
+            ..Default::default()
+        },
+        SkillProposal {
+            id: "sp-2".to_owned(),
+            skill: "handoff".to_owned(),
+            status: "dismissed".to_owned(),
+            rationale: "Already handled".to_owned(),
+            created_at: "2026-12-03T09:00:00Z".to_owned(),
+            ..Default::default()
+        },
+    ];
+    let pending = pending_skill_proposals(&proposals, "tests");
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].id, "sp-1");
+
+    let agenda = vec![
+        LearningAgendaItem {
+            id: "ag-1".to_owned(),
+            status: "queued".to_owned(),
+            ..Default::default()
+        },
+        LearningAgendaItem {
+            id: "ag-2".to_owned(),
+            status: "researched".to_owned(),
+            ..Default::default()
+        },
+    ];
+    let data = BrainData {
+        skill_proposals: BrainLoad::Ready(proposals),
+        agenda: BrainLoad::Ready(agenda),
+        ..Default::default()
+    };
+    assert_eq!(tab_count(&data, BrainTab::Learning), Some(2));
+
+    assert_eq!(sim_status_label("stale_model"), "Stale model");
+    assert_eq!(agenda_status_label("researched"), "Researched");
+    assert_eq!(
+        agreement_label(&CalibrationSummary {
+            labeled: 8,
+            opportunity_agreement: Some(0.8),
+            compliance_agreement: Some(0.9),
+        }),
+        "85% (8)"
+    );
+    assert_eq!(
+        proposal_error(Some(409), "Server returned HTTP 409"),
+        "The skill changed since this proposal was drafted."
+    );
 }

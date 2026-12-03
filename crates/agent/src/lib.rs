@@ -20,6 +20,7 @@ mod conversation_storage;
 pub mod conversation_updates;
 pub mod dreaming;
 pub mod engine;
+pub mod event_triggers;
 pub use engine::background_processes as engine_background_processes;
 pub use engine::bootstrap as engine_bootstrap;
 pub use engine::deps as engine_deps;
@@ -90,6 +91,10 @@ pub use conversation_updates::ConversationCommitNotifier;
 pub use engine::assistant_runs::{AtomicRunAdmission, RunStart};
 pub use engine::background::list_background_actions_in;
 pub use engine::{AgentConfig, AgentEngine, AssistantRunOutput, ChannelTurnInput};
+pub use event_triggers::{
+    CreateEventTriggerInput, EventTrigger, EventTriggerDelivery, EventTriggerStore,
+    FireEventTriggerInput, FireEventTriggerOutcome, UpdateEventTriggerInput,
+};
 pub use runtime::{
     AbortRunOutcome, AgentRuntime, RunCounts, RunDetail, RunEventRecord, RunKind, RunListFilter,
     RunOriginMetadata, RunPolicySnapshot, RunSnapshot, RunState,

@@ -82,8 +82,11 @@ Rules: [One conversation](features/chat.md#one-conversation) (steering and cance
 `AppState::start_background_workers` starts inbox dispatch and Dreaming once across state clones,
 and provider replacement preserves that activation, including when a provider becomes
 unavailable and reconnects.
+Dreaming and idle maintenance operate silently on durable SQLite state without waking sleeping bots,
+sending inbox messages, or invalidating hot prompt caches.
+External triggers (planned) wake bots through the single durable inbox rather than per-bot polling loops.
 Explicit operator cancellation and undo remain authenticated domain operations, not automatic side effects.
-Rules: [The core](#the-core), [Dreaming](features/memory.md#dreaming).
+Rules: [The core](#the-core), [Dreaming](features/memory.md#dreaming), [Sleep, wake, and event triggers](features/team.md#sleep-wake-and-event-triggers).
 
 ### Context maintenance
 

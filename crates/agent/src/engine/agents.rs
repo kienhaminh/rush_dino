@@ -239,4 +239,65 @@ impl super::AgentEngine {
     pub async fn tick_agent_loops(&self) -> Result<usize> {
         self.inbox_dispatcher.tick_agent_loops().await
     }
+
+    pub async fn list_event_triggers(
+        &self,
+        target_bot_id: Option<&str>,
+    ) -> Result<Vec<crate::EventTrigger>> {
+        crate::EventTriggerStore::new(self.pool.clone())
+            .list(target_bot_id)
+            .await
+    }
+
+    pub async fn create_event_trigger(
+        &self,
+        input: crate::CreateEventTriggerInput,
+    ) -> Result<crate::EventTrigger> {
+        crate::EventTriggerStore::new(self.pool.clone())
+            .create(input, &self.agent_manager)
+            .await
+    }
+
+    pub async fn update_event_trigger(
+        &self,
+        id: &str,
+        input: crate::UpdateEventTriggerInput,
+    ) -> Result<crate::EventTrigger> {
+        crate::EventTriggerStore::new(self.pool.clone())
+            .update(id, input, &self.agent_manager)
+            .await
+    }
+
+    pub async fn delete_event_trigger(&self, id: &str) -> Result<()> {
+        crate::EventTriggerStore::new(self.pool.clone())
+            .delete(id)
+            .await
+    }
+
+    pub async fn fire_event_trigger(
+        &self,
+        id: &str,
+        input: crate::FireEventTriggerInput,
+    ) -> Result<crate::FireEventTriggerOutcome> {
+        crate::EventTriggerStore::new(self.pool.clone())
+            .fire(
+                id,
+                input,
+                &self.agent_manager,
+                &self.message_store,
+                &self.safety,
+                chrono::Utc::now(),
+            )
+            .await
+    }
+
+    pub async fn list_event_trigger_deliveries(
+        &self,
+        trigger_id: &str,
+        limit: i64,
+    ) -> Result<Vec<crate::EventTriggerDelivery>> {
+        crate::EventTriggerStore::new(self.pool.clone())
+            .list_deliveries(trigger_id, limit)
+            .await
+    }
 }

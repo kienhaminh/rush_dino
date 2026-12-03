@@ -313,6 +313,11 @@ impl AgentEngine {
                 message.channel_card.as_deref(),
                 &message.content,
             )
+        } else if crate::event_triggers::trigger_of_sender(&message.from_agent).is_some() {
+            crate::event_triggers::trigger_turn_input(
+                message.channel_card.as_deref(),
+                &message.content,
+            )
         } else if message.from_agent == "loop" {
             format!("Scheduled routine for Dino.\n\n{}", message.content)
         } else {

@@ -99,10 +99,24 @@ async fn unsupported_guidance_targets_never_apply_but_can_be_retired() {
     // A live item on a target that is not delivered says so in the journal.
     let old = journal.iter().find(|change| change.id == "old").unwrap();
     assert!(old.detail["deliveryWarning"].as_str().is_some(), "{old:?}");
-    for id in ["skill", "agent", "tool", "team", "preferences"] {
+    let agent = journal.iter().find(|change| change.id == "agent").unwrap();
+    assert!(agent.detail["deliveryWarning"].is_null(), "{agent:?}");
+    for id in ["skill", "tool", "team", "preferences"] {
         let error = apply(&pool, id).await.unwrap_err();
         assert!(error.to_string().contains("not supported"), "{id}: {error}");
     }
+    apply(&pool, "agent").await.unwrap();
+    let (agent_change, agent_record): (String, String) = sqlx::query_as(
+        "SELECT c.status, r.status FROM dream_changes c JOIN derived_records r \
+         ON r.id=c.record_id WHERE c.id='agent'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        (agent_change.as_str(), agent_record.as_str()),
+        ("applied", "active")
+    );
     apply(&pool, "old").await.unwrap();
     let (change, record): (String, String) = sqlx::query_as(
         "SELECT c.status, r.status FROM dream_changes c JOIN derived_records r \

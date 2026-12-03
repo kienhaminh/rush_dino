@@ -102,6 +102,15 @@ pub struct DreamEnv {
 impl DreamEnv {
     /// `configure` adjusts the config after the recorded provider is set.
     pub async fn start(home: &Path, configure: impl FnOnce(&mut AppConfig)) -> Self {
+        Self::start_with(home, configure, |_| {}).await
+    }
+
+    /// `configure` and `configure_credentials` adjust config and credentials after defaults.
+    pub async fn start_with(
+        home: &Path,
+        configure: impl FnOnce(&mut AppConfig),
+        configure_credentials: impl FnOnce(&mut CredentialsConfig),
+    ) -> Self {
         let (llm, llm_server) = serve_llm().await;
         let jev = Jev::default();
         let jev_server = OwnedServer::start(
@@ -123,9 +132,11 @@ impl DreamEnv {
             profile_id: "recorded".to_owned(),
             model: "recorded".to_owned(),
         });
-        // Tests start every dream; a run inside the overnight window must not start its own.
+        // Tests start every dream; a run inside the overnight window must not start its own,
+        // and turns sent right before `env.dream()` must commit immediately when no run is active.
         config.agent.jev = true;
         config.dreaming.scheduled = false;
+        config.dreaming.idle_commit_cooldown_minutes = 0;
         let port = std::net::TcpListener::bind("127.0.0.1:0")
             .expect("free port")
             .local_addr()
@@ -149,6 +160,7 @@ impl DreamEnv {
                 ..Default::default()
             },
         );
+        configure_credentials(&mut credentials);
         credentials
             .save_to_path(&home.join("credentials.toml"))
             .expect("save credentials");

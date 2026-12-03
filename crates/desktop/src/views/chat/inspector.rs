@@ -503,6 +503,32 @@ fn setup_rows(
             .content(move |_, _, _| picker.clone())
     };
 
+    let bot_id = agent_id.to_owned();
+    let bot_name = agent.name.clone();
+    let triggers_button = ghost_button("inspector-setup-triggers")
+        .on_click(cx.listener(move |this, _, window, cx| {
+            crate::views::triggers::open_triggers_dialog(
+                this.app_state().clone(),
+                bot_id.clone(),
+                bot_name.clone(),
+                window,
+                cx,
+            );
+        }))
+        .child(
+            h_flex()
+                .max_w(px(176.0))
+                .gap_1()
+                .items_center()
+                .text_color(rush.text_muted)
+                .child(div().min_w_0().truncate().child("Manage"))
+                .child(
+                    Icon::new(KitIcon::ChevronRight)
+                        .size(px(12.0))
+                        .text_color(rush.icon),
+                ),
+        );
+
     let mut rows = vec![
         setup_row("Model", model_menu, rush).into_any_element(),
     ];
@@ -512,6 +538,7 @@ fn setup_rows(
     if let Some(owner) = space_owner {
         rows.push(setup_note(format!("Managed by the {owner} Space."), rush));
     }
+    rows.push(setup_row("Event triggers", triggers_button, rush).into_any_element());
     rows
 }
 

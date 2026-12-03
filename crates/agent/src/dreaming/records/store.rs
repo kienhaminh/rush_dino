@@ -14,13 +14,14 @@ pub(crate) async fn insert_record(
 ) -> Result<()> {
     sqlx::query(&format!(
         "INSERT INTO derived_records ({RECORD_COLUMNS}) \
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)"
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)"
     ))
     .bind(&record.id)
     .bind(&record.kind)
     .bind(&record.subject)
     .bind(&record.attribute)
     .bind(&record.claim_scope)
+    .bind(&record.memory_scope)
     .bind(&record.polarity)
     .bind(&record.conditions)
     .bind(&record.target)

@@ -55,6 +55,7 @@ impl Consolidator<'_> {
         if record.kind == "guidance" {
             let candidate = Candidate {
                 excluded_ids: std::slice::from_ref(&record.id),
+                target: record.target.as_deref(),
                 text,
                 qualifiers: &record.qualifiers,
                 evidence: &all,

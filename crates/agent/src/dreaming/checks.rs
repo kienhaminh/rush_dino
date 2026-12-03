@@ -151,9 +151,20 @@ pub(crate) fn valid_claim_scope(scope: &str) -> bool {
         })
 }
 
+/// Extracts `<bot_id>` from `agent:<bot_id>` when valid (non-empty ASCII alnum/`-`/`_`, not `main`).
+pub(crate) fn guidance_agent_id(target: Option<&str>) -> Option<&str> {
+    let id = target?.strip_prefix("agent:")?;
+    (!id.is_empty()
+        && id != crate::agent_manager::MAIN_BOT_ID
+        && id
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_')))
+    .then_some(id)
+}
+
 /// Whether the current prompt delivery paths can carry this target in its scope.
 pub(crate) fn guidance_target_supported(target: Option<&str>) -> bool {
-    target == Some("main")
+    target == Some(crate::agent_manager::MAIN_BOT_ID) || guidance_agent_id(target).is_some()
 }
 
 #[cfg(test)]

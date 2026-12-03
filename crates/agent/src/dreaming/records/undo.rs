@@ -87,6 +87,7 @@ async fn undo_in(tx: &mut Transaction<'_, Sqlite>, id: &str, reason: &str) -> Re
         .bind(reason)
         .execute(&mut **tx)
         .await?;
+    crate::dreaming::sim::update_status_by_change_in(tx, id, "rejected", Some(reason)).await?;
     Ok(())
 }
 
@@ -162,6 +163,13 @@ pub(crate) async fn revert(
     .bind(effect.to_string())
     .execute(&mut *tx)
     .await?;
+    crate::dreaming::sim::update_status_by_change_in(
+        &mut tx,
+        &change,
+        "reverted",
+        Some(&effect.to_string()),
+    )
+    .await?;
     tx.commit().await?;
     Ok(Some(change))
 }
@@ -188,6 +196,11 @@ fn record_from_json(value: &Value) -> Result<DerivedRecord> {
         subject: field("subject"),
         attribute: field("attribute"),
         claim_scope: field("claimScope"),
+        memory_scope: value["memoryScope"]
+            .as_str()
+            .filter(|scope| !scope.is_empty())
+            .unwrap_or(crate::memory_scope::GENERAL)
+            .to_owned(),
         polarity: field("polarity"),
         conditions: field("conditions"),
         target: value["target"].as_str().map(str::to_owned),

@@ -289,6 +289,8 @@ impl AgentEngine {
             Arc::new(base_prompt),
             self.home_dir.clone(),
             self.config.pinned_instructions_max_chars,
+            self.safety.clone(),
+            self.tool_registry.clone(),
         ))
     }
 

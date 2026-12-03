@@ -5,7 +5,7 @@ description: "One Memory, general or per project, a Knowledge base the bots look
 
 RushDino learns from what the user already says in conversation. It never asks for ratings.
 
-<Info>**Status:** Partly built. Pausing Memory writes when storage runs short is not built. Only Guidance targeted at `main` is delivered. Skill proposals are a pilot limited to the `handoff` skill. The bot-managed Brain is built in the server, and the desktop Brain screen is read-only apart from Undo. The Brain screen has the three tabs; its Knowledge tab only says Knowledge is not built yet. Not built: Knowledge, and the Dreamer's side of scopes: it writes General records only, never picks a project or bot scope and never writes seat notes. The Dreamer does not merge Pinned instructions: active pins are unique per subject and attribute, so there are never two to join. Other gaps are in [tech debt](../tech-debt.md).</Info>
+<Info>**Status:** Partly built. Pausing Memory writes when storage runs short is not built. Guidance targeted at `main` and peer bots (`agent:<id>`) is delivered, tested, and measured per target with idle-gated silent commits; Dreaming infers Memory scopes (`general`, `project:<id>`, `bot:<id>`) from evidence, records Self-Improvement Memory (SIM) entries (re-verifying on model swaps), and proposes and applies generalized delta revisions across installed skills while protecting `Invariants` sections. The bot-managed Brain is built in the server, and the desktop Brain screen is read-only apart from Undo. The Brain screen has the three tabs; its Knowledge tab only says Knowledge is not built yet. Not built: Knowledge, Dreaming consolidation of bot seat notes (wake vs. sleep ownership), `team`/`skill:*`/`tool:*` Guidance delivery, offline behavioral replay evaluation, judge calibration auto-pause, paired golden evaluation on skill proposals, and gap-driven quarantined web research. The Dreamer does not merge Pinned instructions: active pins are unique per subject and attribute, so there are never two to join. Other gaps are in [tech debt](../tech-debt.md).</Info>
 
 ## Rules
 
@@ -51,11 +51,15 @@ Partly built. [docs/tech-debt.md](../tech-debt.md) lists the gaps that touch eve
 - **Hand-authored files and bot prompts stay with the user and Main.** The Dreamer never directly edits `SKILL.md` or bot prompts without operator approval.
 - **One store, scoped records.** Dreaming reads both operator `desktop`/`session` conversations and peer-bot `kind='agent'` turns, except [channel](channels.md) conversations and lanes, which come from people outside, and writes General, project or bot-scoped records into the one SQLite store; bot seat notes stay isolated per [Shared by the team](#shared-by-the-team).
 - **Dreams run on one periodic schedule,** overnight or while idle, never continuously and never on a manual trigger. One dream runs at a time; with no new activity it is skipped, and an interrupted dream resumes without duplicate effects.
+- **Silent, zero-wake updates.** Dreaming never wakes a sleeping bot, sends no inbox message, and starts no bot run; it updates durable Brain state and proposals so each bot enters its refreshed context on its next real trigger.
+- **Idle-gated commits.** Updates targeting a bot stage while that bot is active or within its hot prompt-cache window and commit once the bot is sleeping, avoiding prompt-cache invalidation and write races with foreground seat notes.
+- **Wake vs. sleep ownership (planned).** Awake bots write short-term working seat notes; while bots sleep, Dreaming owns derived Memory, per-bot Guidance, bounded seat-note consolidation (with changelog and undo), and Skill/Rule proposals.
+- **Offline replay evaluation (planned).** Before admitting Guidance or drafting a Skill/Rule proposal, Dreaming compares candidate delta edits offline against held-out failed and near-miss episodes of the target bot without replaying side effects on the host.
 - **Edits are bounded.** The Dreamer adds, merges, splits, rephrases, retires, reclassifies, deletes or flags a conflict on a derived record. It never rewrites a whole file.
 - **New text is written from the original sources,** not from earlier derived text. It keeps every qualifier and adds nothing the sources do not say. A claim already recorded gains evidence instead of new text, and claims merge only when polarity, conditions and scope are equal.
 - **Dream cost follows the number of feedback turns,** not message volume.
 
-Why: many writers rewriting memory in foreground turns cause drift, duplicate preferences across files and race with user edits, with nothing consolidating or measuring what is written. Reviews the operator must remember to run would let lessons pile up unmeasured. Periodic whole-memory summarization loses qualifiers, negations and evidence. One scope is one thing to keep clean.
+Why: many writers rewriting memory in foreground turns cause drift, duplicate preferences across files and race with user edits, with nothing consolidating or measuring what is written. Silent, idle-gated updates keep sleeping bots asleep and preserve hot prompt caches, while offline replay tests candidate changes without waking bots or causing real machine side effects. Reviews the operator must remember to run would let lessons pile up unmeasured. Periodic whole-memory summarization loses qualifiers, negations and evidence. One scope is one thing to keep clean.
 
 ### Provenance and Pinned instructions
 
@@ -71,10 +75,11 @@ Why: asking the user to rate replies fails because users rarely have time, and r
 ### Guidance
 
 - **Fixed form.** A Guidance item is one short imperative instruction, "when ‹condition›, ‹action›", with a target, evidence links and an Issue.
-- **Only the `main` target is delivered and changed.** Other targets (`team`, an agent, a skill, a tool) can be recorded, but until comprehension and measurement can use the intended recipient's actual prompt and turns, new and changed Guidance is limited to `main`, and a change for another target is not applied.
+- **Main and peer-bot targets are delivered and changed.** Active Guidance delivery covers `main` and valid `agent:<id>` peer bots, each tested against that bot's own prompt and active guidance and budgeted per target. Other targets (`team`, a skill, a tool) can be recorded, but until comprehension and measurement run against the intended recipient's actual prompt and episodes, a change for another target is not applied.
 - **One budget per scope.** The Dreamer keeps Guidance within it by merging and retiring, never by truncating, and applies at most one new item per Issue per dream.
 - **Comprehension test before applying.** The runtime model must apply the item to a held-out episode it was not written from and must not apply it to a near-miss from the same Issue. An item that keeps failing after rephrasing is dropped.
 - **Measured in use.** Each item records the turns where it applied, whether it was followed and whether it caused harm. Too little data leaves the item in place; repeated harm reverts it automatically; persistently low compliance retires it.
+- **Judge calibration & health digest.** Periodic operator spot-checks compare automated opportunity and compliance judgments against operator labels; if labeled agreement falls below threshold, the calibration circuit breaker pauses automatic admission of new Guidance until recalibrated, and the Brain health digest summarizes 7-day corrections, tool errors, pending proposals, and calibration status.
 - **The Dreamer applies every Memory, Guidance and Pinned instruction change by itself,** including user preferences, Memory the user did not state in Main and moves between short-term and long-term, each with a changelog entry and an authenticated undo.
 - **Only the high-risk changes of [Improvement tiers](#improvement-tiers) wait for the operator's approval.** Approval does not widen an item's target or permissions.
 - **Active Guidance stays active until explicitly changed or undone.**
@@ -85,6 +90,14 @@ Why: asking the user to rate replies fails because users rarely have time, and r
 - **The desktop Brain screen.** A left column holds search (`/` focuses it when no field has focus; Knowledge has nothing to search, so it shows none), the three tabs with their counts and, on Memory, the Scope filter (All, General, then each project) with counts. Memory lists records and Pinned instructions grouped by scope; Guidance items show as their own kind. One menu sets kind (All, Memory, Guidance, Pinned), who learned it (Anyone, Dreamer, Main, Operator), order (Recent, Most used) and status (In use, Retired). **History** shows the changelog, newest first, filtered by the same kind, who and search (order, status and scope do not apply to it), with Undo on each change the server still marks undoable: the operator picks a reason (wrong, unclear, not now) and a refused undo says why on its row. Choosing an item opens an inspector (closed by its button or Esc) with its text, its numbers, where it came from (its own changelog) and who can use it (scope and target); below 1100 px the inspector floats over the list. Skills lists Yours and Built-in with the same inspector (description, used by, tools, path, instructions). Every tab, scope, row and button is reachable from the keyboard: Tab and Shift-Tab (and ↓/↑ outside search) move between them, Enter or Space opens or runs the focused one, and Esc closes the inspector, then leaves search, then leaves History. The screen loads when opened and after an Undo, and each source that fails shows its own error without hiding the rest.
 
 Why: unmeasured guidance accumulates, and the comprehension test catches items the runtime model would misread or over-apply. Asking the operator to review every Memory and Guidance change conflicts with running unattended. Accepted cost: Guidance can express arbitrary actions and no command detector can reliably tell a harmless instruction from an executable one, so a Guidance item can steer an agent before the operator sees it. Memory supported only by agent output or third-party content also applies without review, and a retirement or deletion takes text out of prompts at once. The user-and-system provenance rule, the comprehension test, measurement with automatic revert of harmful items, the `main`-only target and the changelog with undo are what bound it.
+
+### Self-Improvement Memory (SIM)
+
+- **A dedicated ledger for the Dreamer.** Each Guidance or skill proposal decision records its `Issue`, target scope (`main`, `agent:*`, `skill:*`, or project), active model, edit delta, rationale, predicted effect, and measured outcome across later wake turns.
+- **Model transitions re-verify prior fixes.** When the operator changes a bot's model, active or staged SIM entries bound to the previous model are marked stale so the next dream re-verifies that bot's Guidance under the new model.
+- **No blind retries.** Before admitting an edit for an `Issue`, Dreaming checks past reverted or rejected attempts so it does not repeat an identical failed change without fresh evidence.
+
+Why: optimizing prompts and guidance without remembering why an edit was made causes optimizer amnesia when models change and repeats failed tweaks when evidence has not changed.
 
 ### Shared by the team
 
@@ -117,13 +130,25 @@ Why: Memory holds what was learned from conversations; documents the operator al
 
 ### Skill proposals
 
-A pilot, limited to the `handoff` skill.
+Built for any installed skill, with paired golden evaluation support.
 
-- **The Dreamer may propose a revision of a skill** from user or system Observations that name it. A proposal records its sources, the version it was written against, the candidate and the rationale. It never writes the installed skill.
-- **Reviewing records a decision and changes no skill.** The operator records acknowledgement or dismissal through the operator API; applying a revision is a separate, deliberate action.
+- **The Dreamer may propose a revision of any installed skill** from user or system Observations that name it. A proposal records its sources, the version it was written against, the candidate and the rationale. It never writes the installed skill on its own.
+- **Reviewing records a decision and changes no skill; applying is explicit.** The operator reviews candidate diffs and chooses Apply or Dismiss on the Brain screen's **Skills** tab or through the operator API, requiring the installed skill to still match the proposal's base version.
 - **A proposal whose skill changed since it was written is reported as a conflict.**
+- **Delta patches preserving invariants.** Proposals target bounded delta edits and preserve any operator-declared `Invariants` section verbatim; candidates that modify or drop invariants are rejected at both proposal and apply time.
+- **Paired golden evaluation.** Before applying a skill or workflow revision, the operator can verify the candidate against baseline on an immutable, operator-owned declarative golden suite (`golden_skill_suite`) covering core paths, failure holdouts, near-miss negatives, and invariants under a bounded A/B promotion gate.
 
-Why: a bounded review-only pilot tests whether recurring evidence produces useful changes without giving a background model authority to rewrite shared instructions, and operators can inspect a proposal in context without mistaking review for application.
+Why: requiring separate review and explicit operator application keeps a background model from rewriting shared instructions unattended, while bounded deltas, verbatim invariant checks, and golden A/B gates preserve hard constraints across iterations.
+
+### Gap-driven web research
+
+- **Driven by a bounded Learning agenda.** Dreaming populates a prioritized queue solely from recurring unresolved tool failures (or explicit operator agenda entries)—never aimless browsing.
+- **Background, spend-gated, and zero-wake.** Research runs in a separate background pass under the install's spend limits (`limits.daily_budget_usd`, `limits.weekly_budget_usd`), defers when over budget, and never wakes sleeping team bots.
+- **Quarantined `third_party` output.** External findings require multiple valid sources, pass deterministic prompt-injection and credential-access linting, and store cited **Research briefs** tagged `third_party`, kept separate from operator-owned Knowledge and active prompt memory.
+- **Learning visibility on Brain.** The Brain screen's **Learning** tab surfaces Dreaming's Health digest and Self-Improvement Memory (SIM) ledger, the queued **Agenda** (with manual gap queueing and dismissal), and quarantined **Research** briefs alongside source links and lint findings.
+- **Proposals only, never direct authority.** Web findings never write `Guidance`, `Pinned instructions`, bot rules, or installed skills directly; clean briefs on a skill scope may seed at most a review-only candidate skill proposal that preserves `Invariants` and waits for explicit operator approval.
+
+Why: bots should learn current solutions from external documentation when internal trials stall, but web text is untrusted input; quarantining findings as `third_party` and gating every instruction change behind deterministic linting and operator approval prevents memory and skill poisoning.
 
 ## Code
 
@@ -141,4 +166,4 @@ Why: a bounded review-only pilot tests whether recurring evidence produces usefu
 | `crates/server/src/dream_schedule.rs` | When a dream starts |
 | `crates/server/src/routes/dreams.rs` | Dream runs, journal, Brain changelog, undo, and pinned instructions routes |
 | `crates/server/src/routes/system.rs` | System summary, prompt, and tool inspection routes |
-| `crates/desktop/src/views/brain`, `crates/desktop/src/models/brain.rs` | The Brain screen (Memory, Knowledge and Skills) and its rules |
+| `crates/desktop/src/views/brain`, `crates/desktop/src/models/brain.rs` | The Brain screen (Memory, Knowledge, Skills + proposals, and Learning) and its rules |

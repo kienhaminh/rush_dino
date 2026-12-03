@@ -121,6 +121,7 @@ impl AgentManager {
     pub async fn save_bot(&self, template: &AgentTemplate) -> Result<()> {
         Self::validate_name(&template.name)?;
         self.ensure_not_space_owned(&template.name, template.space_owner.as_deref())?;
+        let previous = self.get(&template.name);
 
         let space_id = template
             .space_id
@@ -187,6 +188,32 @@ impl AgentManager {
             .bind(&now)
             .execute(pool.as_ref())
             .await?;
+
+            if let (Some(prev), Some(new_model)) = (
+                previous,
+                template
+                    .model
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty()),
+            ) {
+                let prev_model = prev.model.as_deref().map(str::trim);
+                if prev_model != Some(new_model) {
+                    if let Err(error) = crate::dreaming::sim::mark_bot_model_changed(
+                        pool.as_ref(),
+                        &template.name,
+                        new_model,
+                    )
+                    .await
+                    {
+                        tracing::warn!(
+                            bot = %template.name,
+                            %error,
+                            "could not mark SIM entries stale after model change"
+                        );
+                    }
+                }
+            }
         }
 
         let mut stored = template.clone();

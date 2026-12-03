@@ -6,10 +6,14 @@ mod checks;
 mod comprehend;
 mod consolidate;
 mod gather;
+pub mod golden_eval;
+pub(crate) mod idle_gate;
 pub mod measure;
 pub mod records;
+pub mod research;
 pub mod runs;
 pub mod schedule;
+pub mod sim;
 pub mod skill_proposals;
 
 use std::sync::Arc;
@@ -28,6 +32,16 @@ use consolidate::{Consolidated, Consolidator};
 use gather::{Gathered, Gatherer};
 pub use runs::{Checkpoint, DreamRun, DreamStatus};
 
+/// Flushes staged Dreaming changes for bots that are now sleeping past `cooldown_minutes`.
+pub async fn flush_staged_changes(pool: &SqlitePool, cooldown_minutes: u32) -> Result<usize> {
+    idle_gate::flush_staged_for_idle_bots(
+        pool,
+        chrono::Duration::minutes(i64::from(cooldown_minutes)),
+        chrono::Utc::now(),
+    )
+    .await
+}
+
 #[derive(Clone)]
 pub struct Dreamer {
     pool: Arc<SqlitePool>,
@@ -40,6 +54,10 @@ pub struct Dreamer {
     home: std::path::PathBuf,
     /// The longest a Pinned instruction may be, as Main's pins are bounded.
     pin_max_chars: usize,
+    /// Runtime safety guards (daily/weekly spend budgets).
+    safety: Arc<crate::safety::Safety>,
+    /// Tool registry providing read-only `web_search` for quarantined research.
+    tools: Arc<crate::tool_registry::ToolRegistry>,
 }
 
 /// Why a dream ended, when it did not complete.
@@ -55,6 +73,8 @@ impl Dreamer {
         base_prompt: Arc<String>,
         home: std::path::PathBuf,
         pin_max_chars: usize,
+        safety: Arc<crate::safety::Safety>,
+        tools: Arc<crate::tool_registry::ToolRegistry>,
     ) -> Self {
         Self {
             pool,
@@ -64,6 +84,8 @@ impl Dreamer {
             base_prompt,
             home,
             pin_max_chars,
+            safety,
+            tools,
         }
     }
 
@@ -89,22 +111,31 @@ impl Dreamer {
     }
 
     async fn dream(&self, id: &str, settings: &DreamingConfig) -> Result<Outcome> {
+        flush_staged_changes(&self.pool, settings.idle_commit_cooldown_minutes).await?;
         let checkpoint = runs::checkpoint(&self.pool).await?;
         let latest = latest(&self.pool).await?;
         let runtime = self.background.runtime().await;
-        if !latest.is_beyond(&checkpoint)
-            && !skill_proposals::has_ready(
+        let has_work = latest.is_beyond(&checkpoint)
+            || skill_proposals::has_ready(
                 &self.pool,
                 &self.home,
                 settings.token_budget,
                 settings.max_operations,
             )
             .await?
-            && !records::stale_regressions(&self.pool, &runtime.model).await?
-        {
+            || records::stale_regressions(&self.pool, &runtime.model).await?
+            || sim::has_stale_model(&self.pool).await?
+            || (settings.web_research_enabled && research::has_queued_agenda(&self.pool).await?);
+        if !has_work {
             return Ok((
                 DreamStatus::Skipped,
                 Some("nothing new since the checkpoint".to_owned()),
+            ));
+        }
+        if let Err(err) = self.safety.check_spend_budget().await {
+            return Ok((
+                DreamStatus::Deferred,
+                Some(format!("spend budget reached; dreaming deferred: {err}")),
             ));
         }
         let name = "dream";
@@ -131,6 +162,31 @@ impl Dreamer {
                 Gathered::Deferred(reason) => return Ok((DreamStatus::Deferred, Some(reason))),
                 Gathered::OverBudget => return Ok(over_budget()),
                 Gathered::Done => {}
+            }
+            if let Err(error) = research::mine_learning_gaps(&self.pool).await {
+                tracing::warn!(dream = id, %error, "learning gap mining failed");
+            }
+            let spent = u64::try_from(runs::get(&self.pool, id).await?.tokens).unwrap_or(0);
+            if settings.web_research_enabled && settings.max_research_per_dream > 0 {
+                let searcher = research::RegistryWebSearcher {
+                    tools: self.tools.clone(),
+                };
+                if let Err(error) = (research::Researcher {
+                    pool: &self.pool,
+                    home: &self.home,
+                    provider: &runtime.provider,
+                    model: &runtime.model,
+                    safety: &self.safety,
+                    searcher: &searcher,
+                    dream_id: id,
+                    max_items: settings.max_research_per_dream,
+                    token_budget: settings.token_budget.saturating_sub(spent),
+                })
+                .run()
+                .await
+                {
+                    tracing::warn!(dream = id, %error, "web research stage failed");
+                }
             }
             let spent = u64::try_from(runs::get(&self.pool, id).await?.tokens).unwrap_or(0);
             let skill_failure = if let Err(error) = (skill_proposals::Proposer {
@@ -160,6 +216,7 @@ impl Dreamer {
                 return Ok((DreamStatus::Deferred, Some(reason)));
             }
             let spent = u64::try_from(runs::get(&self.pool, id).await?.tokens).unwrap_or(0);
+            let calibration_tripped = measure::calibration_tripped(&self.pool, settings).await?;
             let consolidator = Consolidator {
                 pool: &self.pool,
                 jev: self.jev.as_deref(),
@@ -170,6 +227,8 @@ impl Dreamer {
                 max_operations: settings.max_operations,
                 token_budget: settings.token_budget.saturating_sub(spent),
                 pin_max_chars: self.pin_max_chars,
+                idle_commit_cooldown_minutes: settings.idle_commit_cooldown_minutes,
+                calibration_tripped,
             };
             consolidator.rerun_regressions().await?;
             let after = runs::checkpoint(&self.pool).await?.observation_sequence;
@@ -236,10 +295,10 @@ fn embedded_json(content: &str) -> Option<&str> {
     }
 }
 
-/// Main's operator conversations, which the dream reads; never an outside channel's (channels.md).
+/// Main's operator conversations, which the dream reads; never outside channels or event triggers.
 pub(crate) const CONVERSATIONS: &str =
     "SELECT id FROM conversations WHERE (kind='user' AND source IN ('desktop','session')) \
-     OR (kind='agent' AND id NOT LIKE 'inbox-%@channel-%')";
+     OR (kind='agent' AND id NOT LIKE 'inbox-%@channel-%' AND id NOT LIKE 'inbox-%@trigger-%')";
 
 /// Messages in Main's operator conversations.
 pub(crate) fn messages_of() -> String {
