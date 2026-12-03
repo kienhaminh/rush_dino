@@ -70,6 +70,16 @@ pub struct TabsState {
 }
 
 impl TabsState {
+    /// Marks every cached tab slot stale while preserving loaded figures until refreshed.
+    pub fn mark_stale(&mut self) {
+        self.tool_activity.stale = true;
+        self.cache.stale = true;
+        self.breakdown.stale = true;
+        self.catalog.stale = true;
+        self.compare.stale = true;
+        self.bottlenecks.stale = true;
+    }
+
     /// `capture_ui` fixture keys: `tab`, `tool`, `toolActivity`, `cache`, `breakdown`,
     /// `groupBy`, `catalog` (`[[models],[agents],[purposes]]`), `a`/`b`, `compare`,
     /// `bottlenecks`, and `tabError` for the shown tab.

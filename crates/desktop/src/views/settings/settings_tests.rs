@@ -5,6 +5,9 @@ use crate::models::{CliModelEntry, CliProviderStatus, QuotaCredits, QuotaWindow,
 use super::components::DotTone;
 use super::count_noun;
 use super::profile_key_provider;
+use super::{
+    should_reload_on_settings_observe, should_sync_default_model_input, should_sync_default_profile,
+};
 use super::general::extract_port_from_url;
 use super::providers::{
     cli_provider_status_copy, credential_is_set, oauth_status_label, profile_api_key_set,
@@ -316,4 +319,78 @@ fn reset_reads_as_time_today_weekday_this_week_and_date_beyond() {
     );
     assert_eq!(format_reset_relative(Some(&at(Duration::days(9))), now).unwrap(), "Resets Dec 12");
     assert_eq!(format_reset_relative(Some("soon"), now).unwrap(), "Resets soon");
+}
+
+#[test]
+fn settings_observe_reloads_on_entry_and_generation_change_without_spam() {
+    // Initial open when API is ready triggers reload.
+    assert!(should_reload_on_settings_observe(
+        true, true, false, None, 1, false,
+    ));
+
+    // Staying open does NOT re-trigger on unrelated AppState notifications.
+    assert!(!should_reload_on_settings_observe(
+        true, true, true, Some(1), 1, false,
+    ));
+
+    // Leaving and re-entering triggers a fresh reload for the same connection generation.
+    assert!(should_reload_on_settings_observe(
+        true, true, false, Some(1), 1, false,
+    ));
+
+    // Connection generation change resets loaded_for_generation to None and reloads even if already open.
+    assert!(should_reload_on_settings_observe(
+        true, true, true, None, 2, false,
+    ));
+    assert!(should_reload_on_settings_observe(
+        true, true, true, Some(1), 2, false,
+    ));
+
+    // In-flight loading suppresses duplicate reloads on re-entry or generation change.
+    assert!(!should_reload_on_settings_observe(
+        true, true, false, Some(1), 1, true,
+    ));
+    assert!(!should_reload_on_settings_observe(
+        true, true, true, None, 2, true,
+    ));
+
+    // Not on settings or API not ready suppresses reload.
+    assert!(!should_reload_on_settings_observe(
+        false, true, false, None, 1, false,
+    ));
+    assert!(!should_reload_on_settings_observe(
+        true, false, false, None, 1, false,
+    ));
+}
+
+#[test]
+fn default_model_sync_updates_from_server_without_clobbering_in_progress_edits() {
+    // Initial empty input syncs when unfocused; pre-typed draft does not.
+    assert!(should_sync_default_model_input("", None, false));
+    assert!(!should_sync_default_model_input("my-draft", None, false));
+    assert!(!should_sync_default_model_input("", None, true));
+
+    // Unedited input matching the previously synced server model updates on reload.
+    assert!(should_sync_default_model_input(
+        "gpt-6.2-sol",
+        Some("gpt-6.2-sol"),
+        false,
+    ));
+
+    // In-progress edit or focused field is preserved across reload.
+    assert!(!should_sync_default_model_input(
+        "claude-draft",
+        Some("gpt-6.2-sol"),
+        false,
+    ));
+    assert!(!should_sync_default_model_input(
+        "gpt-6.2-sol",
+        Some("gpt-6.2-sol"),
+        true,
+    ));
+
+    // Profile selection follows server config only when not locally changed.
+    assert!(should_sync_default_profile(None, None));
+    assert!(should_sync_default_profile(Some("p1"), Some("p1")));
+    assert!(!should_sync_default_profile(Some("p2"), Some("p1")));
 }

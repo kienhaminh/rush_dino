@@ -195,3 +195,53 @@ fn chart_axes_and_hover_cards_read_values() {
     assert_eq!(token_tooltip("11-30", b), "11-30\nCached input 100\nInput 0\nOutput 20");
     assert_eq!(latency_tooltip("11-30", b), "11-30\nFull response 900 ms\nFirst token —");
 }
+
+#[test]
+fn metrics_observe_reloads_on_reentry_and_generation_change_without_spam() {
+    use super::should_reload_on_metrics_observe;
+
+    // Initial open triggers reload.
+    assert!(should_reload_on_metrics_observe(true, false, true, false));
+
+    // Staying visible does NOT re-trigger on unrelated AppState notifications.
+    assert!(!should_reload_on_metrics_observe(true, true, false, false));
+
+    // Leaving and re-entering triggers a fresh reload even though needs_load is false.
+    assert!(should_reload_on_metrics_observe(true, false, false, false));
+
+    // Connection generation change resets needs_load to true and reloads even while visible.
+    assert!(should_reload_on_metrics_observe(true, true, true, false));
+
+    // In-flight loading suppresses duplicate reloads.
+    assert!(!should_reload_on_metrics_observe(true, false, false, true));
+    assert!(!should_reload_on_metrics_observe(true, true, true, true));
+
+    // Hidden panel never triggers reload.
+    assert!(!should_reload_on_metrics_observe(false, false, true, false));
+    assert!(!should_reload_on_metrics_observe(false, true, false, false));
+}
+
+#[test]
+fn stale_tab_slots_re_fetch_on_revisit_while_preserving_figures() {
+    use super::tabs::TabsState;
+
+    let mut tabs = TabsState::default();
+    tabs.breakdown.key = "/api/metrics/groups?since=2026-11-24&groupBy=model".into();
+    let sent = tabs.breakdown.start();
+    tabs.breakdown.finish(sent, Ok(Default::default()));
+    assert!(!tabs.breakdown.needs(&tabs.breakdown.key, false));
+
+    // Revisiting Metrics marks cached tabs stale without wiping existing data or keys.
+    tabs.mark_stale();
+    assert!(tabs.breakdown.data.is_some());
+    assert!(tabs.breakdown.needs(&tabs.breakdown.key, false));
+
+    // Starting the refresh clears `stale` and keeps in-flight loading guarded.
+    let retry_sent = tabs.breakdown.start();
+    assert!(!tabs.breakdown.stale);
+    assert!(!tabs.breakdown.needs(&tabs.breakdown.key, false));
+
+    // If that refresh fails, it does not loop on subsequent notifications.
+    tabs.breakdown.finish(retry_sent, Err("HTTP 500".into()));
+    assert!(!tabs.breakdown.needs(&tabs.breakdown.key, false));
+}

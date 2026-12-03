@@ -14,8 +14,9 @@ mod settings_tests;
 use std::collections::HashMap;
 
 use gpui::{
-    AppContext as _, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render,
-    StatefulInteractiveElement, Styled, Subscription, Window, div, prelude::FluentBuilder as _, px,
+    AppContext as _, Context, Entity, Focusable as _, InteractiveElement, IntoElement, ParentElement,
+    Render, StatefulInteractiveElement, Styled, Subscription, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, IconName, h_flex, input::InputState, scroll::ScrollableElement as _, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
@@ -57,6 +58,43 @@ struct StartOpenRouterResponse {
     auth_url: String,
 }
 
+/// Whether `SettingsView` should reload server data on an `AppState` notification.
+/// Reloads on entry to Settings or on a connection generation change, while suppressing
+/// duplicate requests if a reload is already in flight.
+pub(crate) fn should_reload_on_settings_observe(
+    api_ready: bool,
+    on_settings: bool,
+    was_on_settings: bool,
+    loaded_for_generation: Option<u64>,
+    next_gen: u64,
+    loading_data: bool,
+) -> bool {
+    api_ready
+        && on_settings
+        && !loading_data
+        && (!was_on_settings || loaded_for_generation != Some(next_gen))
+}
+
+/// Only updates the selected default profile from server config if the user has not
+/// picked a different profile locally since the last sync.
+pub(crate) fn should_sync_default_profile(selected: Option<&str>, synced: Option<&str>) -> bool {
+    selected.is_none() || selected == synced
+}
+
+/// Only updates `default_model_input` from server config when the input is not focused
+/// and still matches the last synced value (or is empty before the first sync).
+pub(crate) fn should_sync_default_model_input(
+    current: &str,
+    synced: Option<&str>,
+    is_focused: bool,
+) -> bool {
+    !is_focused
+        && match synced {
+            None => current.trim().is_empty(),
+            Some(prev) => current == prev,
+        }
+}
+
 pub struct SettingsView {
     pub(crate) app_state: Entity<AppState>,
 
@@ -78,8 +116,10 @@ pub struct SettingsView {
 
     // General -> Default model
     pub(crate) selected_default_profile_id: Option<String>,
+    synced_default_profile_id: Option<String>,
     pub(crate) default_model_input: Entity<InputState>,
     pub(crate) pending_default_model_sync: Option<String>,
+    synced_default_model: Option<String>,
     pub(crate) saving_config: bool,
     pub(crate) config_feedback: Option<(String, bool)>,
 
@@ -104,6 +144,7 @@ pub struct SettingsView {
     #[cfg(feature = "visual-snapshot")]
     snapshot_scroll_to_bottom: bool,
 
+    was_on_settings: bool,
     last_connection_generation: u64,
     loaded_for_generation: Option<u64>,
     metrics: Entity<crate::views::metrics::MetricsPanel>,
@@ -132,11 +173,12 @@ impl SettingsView {
             credential_inputs.insert(field.to_owned(), input);
         }
 
-        let (initial_gen, initial_ready_settings) = {
+        let (initial_gen, initial_api_ready, initial_on_settings) = {
             let s = app_state.read(cx);
             (
                 s.connection_generation,
-                s.api.is_some() && s.active_section == NavSection::Settings,
+                s.api.is_some(),
+                s.active_section == NavSection::Settings,
             )
         };
 
@@ -154,7 +196,16 @@ impl SettingsView {
                 this.loaded_for_generation = None;
                 this.reset_cached_server_data();
             }
-            if api_ready && on_settings && this.loaded_for_generation != Some(next_gen) {
+            let should_reload = should_reload_on_settings_observe(
+                api_ready,
+                on_settings,
+                this.was_on_settings,
+                this.loaded_for_generation,
+                next_gen,
+                this.loading_data,
+            );
+            this.was_on_settings = on_settings;
+            if should_reload {
                 this.loaded_for_generation = Some(next_gen);
                 this.reload_all(cx);
             }
@@ -175,8 +226,10 @@ impl SettingsView {
             update_busy: false,
             update_feedback: None,
             selected_default_profile_id: None,
+            synced_default_profile_id: None,
             default_model_input,
             pending_default_model_sync: None,
+            synced_default_model: None,
             saving_config: false,
             config_feedback: None,
             cli_providers: None,
@@ -193,13 +246,14 @@ impl SettingsView {
             page_scroll: gpui::ScrollHandle::new(),
             #[cfg(feature = "visual-snapshot")]
             snapshot_scroll_to_bottom: false,
+            was_on_settings: initial_on_settings,
             last_connection_generation: initial_gen,
             loaded_for_generation: None,
             metrics,
             _subscriptions: vec![sub],
         };
 
-        if initial_ready_settings {
+        if initial_api_ready && initial_on_settings {
             view.loaded_for_generation = Some(initial_gen);
             view.reload_all(cx);
         }
@@ -275,7 +329,9 @@ impl SettingsView {
         self.update_busy = false;
         self.update_feedback = None;
         self.selected_default_profile_id = None;
+        self.synced_default_profile_id = None;
         self.pending_default_model_sync = None;
+        self.synced_default_model = None;
         self.saving_config = false;
         self.config_feedback = None;
         self.cli_providers = None;
@@ -329,7 +385,19 @@ impl SettingsView {
                 if let Ok(status) = update_res {
                     view.update_status = Some(status);
                 }
-                view.cli_providers = Some(cli_res.map_err(|err| err.message));
+                match cli_res {
+                    Ok(clis) => {
+                        view.cli_providers = Some(Ok(clis));
+                        view.cli_providers_feedback = None;
+                    }
+                    Err(err) => {
+                        if matches!(view.cli_providers, Some(Ok(_))) {
+                            view.cli_providers_feedback = Some((err.message, true));
+                        } else {
+                            view.cli_providers = Some(Err(err.message));
+                        }
+                    }
+                }
             },
         );
     }
@@ -456,7 +524,13 @@ impl SettingsView {
     pub(crate) fn apply_loaded_config(&mut self, cfg: Value) {
         if let Some(choice) = cfg.get("chat_model_choice").filter(|v| !v.is_null()) {
             if let Some(pid) = choice.get("profile_id").and_then(Value::as_str) {
-                self.selected_default_profile_id = Some(pid.to_owned());
+                if should_sync_default_profile(
+                    self.selected_default_profile_id.as_deref(),
+                    self.synced_default_profile_id.as_deref(),
+                ) {
+                    self.selected_default_profile_id = Some(pid.to_owned());
+                }
+                self.synced_default_profile_id = Some(pid.to_owned());
             }
             if let Some(model) = choice.get("model").and_then(Value::as_str) {
                 self.pending_default_model_sync = Some(model.to_owned());
@@ -531,18 +605,21 @@ impl SettingsView {
         self.config_feedback = None;
         let patch = json!({
             "chat_model_choice": {
-                "profile_id": profile_id,
-                "model": model,
+                "profile_id": profile_id.clone(),
+                "model": model.clone(),
             }
         });
 
         self.spawn_api(
             cx,
             async move { api.patch_config(patch).await },
-            |view, res, _| {
+            move |view, res, _| {
                 view.saving_config = false;
                 match res {
                     Ok(updated) => {
+                        view.selected_default_profile_id = Some(profile_id.clone());
+                        view.synced_default_profile_id = Some(profile_id);
+                        view.synced_default_model = Some(model);
                         view.apply_loaded_config(updated);
                         view.config_feedback = Some(("Default model saved.".to_owned(), false));
                     }
@@ -785,8 +862,21 @@ impl SettingsView {
 
     fn flush_pending_input_syncs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(model) = self.pending_default_model_sync.take() {
-            self.default_model_input
-                .update(cx, |input, cx| input.set_value(model, window, cx));
+            let current = self.default_model_input.read(cx).value().to_string();
+            let is_focused = self.default_model_input.focus_handle(cx).is_focused(window);
+            if should_sync_default_model_input(
+                &current,
+                self.synced_default_model.as_deref(),
+                is_focused,
+            ) {
+                if current != model {
+                    self.default_model_input
+                        .update(cx, |input, cx| input.set_value(model.clone(), window, cx));
+                }
+                self.synced_default_model = Some(model);
+            } else if current == model {
+                self.synced_default_model = Some(model);
+            }
         }
         if !self.pending_clear_credential_inputs.is_empty() {
             let fields = std::mem::take(&mut self.pending_clear_credential_inputs);

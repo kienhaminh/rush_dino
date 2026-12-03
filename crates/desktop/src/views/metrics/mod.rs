@@ -60,6 +60,18 @@ const CHART_HEIGHT: f32 = 132.0;
 const SPARK_HEIGHT: f32 = 22.0;
 const AXIS_WIDTH: f32 = 44.0;
 
+/// Whether `MetricsPanel` should reload overview (and force-refresh the active tab once
+/// overview lands) on an `AppState` notification. Reloads when the panel becomes visible
+/// or owes an initial/post-reconnect load, while suppressing duplicate in-flight loads.
+pub(crate) fn should_reload_on_metrics_observe(
+    visible: bool,
+    was_visible: bool,
+    needs_load: bool,
+    loading: bool,
+) -> bool {
+    visible && !loading && (!was_visible || needs_load)
+}
+
 pub struct MetricsPanel {
     app_state: Entity<AppState>,
     range: MetricsRange,
@@ -67,6 +79,7 @@ pub struct MetricsPanel {
     /// A read is owed: set at start and when one was refused because the server was not
     /// ready, so the page loads by itself once it is.
     needs_load: bool,
+    was_visible: bool,
     /// The Developer-mode tabs, each loaded only while it is shown.
     tabs: tabs::TabsState,
     last_connection_generation: u64,
@@ -78,6 +91,10 @@ impl MetricsPanel {
         let initial_gen = app_state.read(cx).connection_generation;
         // Loads when the section is shown and the server is ready; no polling.
         let sub = cx.observe(&app_state, |this, state, cx| {
+            #[cfg(feature = "visual-snapshot")]
+            if snapshot::current().is_some() {
+                return;
+            }
             let next_gen = state.read(cx).connection_generation;
             if next_gen != this.last_connection_generation {
                 this.last_connection_generation = next_gen;
@@ -85,10 +102,18 @@ impl MetricsPanel {
                 this.needs_load = true;
                 this.tabs = tabs::TabsState::default();
             }
-            if this.needs_load && !this.load.loading && this.visible(cx) {
+            let visible = this.visible(cx);
+            let should_reload = should_reload_on_metrics_observe(
+                visible,
+                this.was_visible,
+                this.needs_load,
+                this.load.loading,
+            );
+            this.was_visible = visible;
+            if should_reload {
                 this.reload(cx);
-            } else if this.visible(cx) {
-                // A tab shown again (Developer mode turned back on, the section reopened)
+            } else if visible && !this.load.loading {
+                // A tab shown again (Developer mode turned back on, or sub-tab switched)
                 // loads when its range or filter changed meanwhile or it never loaded.
                 this.ensure_tab(false, cx);
             }
@@ -99,12 +124,23 @@ impl MetricsPanel {
             range: MetricsRange::default(),
             load: LoadState::default(),
             needs_load: true,
+            was_visible: false,
             tabs: tabs::TabsState::default(),
             last_connection_generation: initial_gen,
             _subscriptions: vec![sub],
         };
         #[cfg(feature = "visual-snapshot")]
-        panel.apply_snapshot();
+        {
+            panel.apply_snapshot();
+            if snapshot::current().is_some() {
+                panel.was_visible = panel.visible(cx);
+                return panel;
+            }
+        }
+        if panel.visible(cx) {
+            panel.was_visible = true;
+            panel.reload(cx);
+        }
         panel
     }
 
@@ -156,6 +192,7 @@ impl MetricsPanel {
         };
         let rt = state.runtime().clone();
         self.needs_load = false;
+        self.tabs.mark_stale();
         let sent = self.load.start();
         let offset = tz_offset_minutes(chrono::Local::now().offset().local_minus_utc());
         let path = metrics_path(self.range, offset);
