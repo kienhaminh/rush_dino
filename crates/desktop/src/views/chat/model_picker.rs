@@ -22,8 +22,8 @@ use crate::models::{
 };
 use crate::state::{AppState, SettingsSectionKind};
 use crate::theme::{
-    ActiveRushTheme as _, RADIUS_LG, RADIUS_MD, RushTheme, TYPE_MICRO, TYPE_SECONDARY,
-    segmented,
+    ActiveRushTheme as _, RADIUS_CONTROL_SM, RADIUS_LG, RADIUS_MD, RushTheme, TYPE_EYEBROW,
+    TYPE_MICRO, TYPE_SECONDARY, segmented,
 };
 
 /// Compact width: the 48px rail plus the list column.
@@ -200,7 +200,7 @@ impl Render for ModelPicker {
                     && chosen_model.as_deref() == Some(m.id.as_str());
                 let choice = (profile.id.clone(), m.id.clone());
                 list = list.child(
-                    model_row(("model-picker-model", index), label, checked, rush)
+                    model_row(("model-picker-model", index), label, m.is_free(), checked, rush)
                         .tooltip({
                             let id = m.id.clone();
                             move |window, cx| Tooltip::new(id.clone()).build(window, cx)
@@ -343,6 +343,7 @@ fn rail_tab(
 fn model_row(
     id: impl Into<gpui::ElementId>,
     label: String,
+    free: bool,
     checked: bool,
     rush: RushTheme,
 ) -> gpui::Stateful<gpui::Div> {
@@ -360,10 +361,29 @@ fn model_row(
         .text_color(rush.text)
         .hover(|s| s.bg(rush.fill))
         .active(|s| s.bg(rush.selection))
-        .child(div().flex_1().min_w_0().truncate().child(label))
+        .child(div().min_w_0().truncate().child(label))
+        .when(free, |this| this.child(free_tag(rush)))
+        .child(div().flex_1())
         .when(checked, |this| {
             this.child(Icon::new(IconName::Check).size(px(16.0)).text_color(rush.text))
         })
+}
+
+/// Small green tag beside a model its catalog marks free (11px medium badge, `sm` badge radius).
+fn free_tag(rush: RushTheme) -> impl IntoElement {
+    div()
+        .flex_shrink_0()
+        .h(px(18.0))
+        .px(px(6.0))
+        .flex()
+        .items_center()
+        .rounded(RADIUS_CONTROL_SM)
+        .bg(rush.success_surface)
+        .text_color(rush.success)
+        .text_size(TYPE_EYEBROW)
+        .line_height(px(14.0))
+        .font_weight(gpui::FontWeight::MEDIUM)
+        .child("Free")
 }
 
 /// Reasoning effort for the chosen model, under the model list (mock `.mp-ef`): a label naming

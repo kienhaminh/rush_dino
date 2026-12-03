@@ -1360,13 +1360,19 @@ pub(crate) fn virtual_cli_profiles(
     statuses: &[CliProviderStatus],
     saved_profiles: &[ProviderProfile],
 ) -> Vec<ProviderProfile> {
-    let has_openai_oauth = saved_profiles
-        .iter()
-        .any(|p| p.provider_kind == Provider::OpenAI && p.auth_method == AuthMethod::OAuth);
+    // A subscription already saved as an OAuth profile is offered once, not again as its CLI.
+    let has_oauth = |kind: Provider| {
+        saved_profiles
+            .iter()
+            .any(|p| p.provider_kind == kind && p.auth_method == AuthMethod::OAuth)
+    };
+    let (has_openai_oauth, has_anthropic_oauth) =
+        (has_oauth(Provider::OpenAI), has_oauth(Provider::Anthropic));
     statuses
         .iter()
         .filter(|status| status.auth_state == CliAuthState::Ready)
         .filter(|status| !(status.id == "codex" && has_openai_oauth))
+        .filter(|status| !(status.id == "claude" && has_anthropic_oauth))
         .filter_map(virtual_cli_profile)
         .collect()
 }

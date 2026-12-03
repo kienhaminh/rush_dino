@@ -176,7 +176,7 @@ fn parses_opencode_models_and_auth_list() {
 }
 
 #[test]
-fn synthesizes_virtual_cli_profiles_and_deduplicates_openai_oauth() {
+fn synthesizes_virtual_cli_profiles_and_deduplicates_subscription_oauth() {
     use rushdino_common::config::{AuthMethod, Provider, ProviderProfile};
 
     let statuses = vec![
@@ -266,6 +266,17 @@ fn synthesizes_virtual_cli_profiles_and_deduplicates_openai_oauth() {
     let deduped = virtual_cli_profiles(&statuses, &[saved_openai]);
     let deduped_ids: Vec<_> = deduped.iter().map(|p| p.id.as_str()).collect();
     assert_eq!(deduped_ids, vec!["cli:claude", "cli:antigravity"]);
+
+    let saved_anthropic = ProviderProfile {
+        id: "saved-anthropic".to_owned(),
+        name: "Anthropic".to_owned(),
+        provider_kind: Provider::Anthropic,
+        auth_method: AuthMethod::OAuth,
+        base_url: None,
+    };
+    let claude_deduped = virtual_cli_profiles(&statuses, &[saved_anthropic]);
+    let claude_deduped_ids: Vec<_> = claude_deduped.iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(claude_deduped_ids, vec!["cli:codex", "cli:antigravity"]);
 
     let (claude_prof, claude_models) =
         cli_profile_models(&statuses, "cli:claude").expect("claude catalog");

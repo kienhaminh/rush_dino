@@ -12,11 +12,23 @@ pub struct AvailableModel {
     /// `None` when the catalog does not say; empty when the model takes no effort.
     #[serde(default)]
     pub reasoning_efforts: Option<Vec<String>>,
+    /// Set when the catalog knows the model costs nothing per token.
+    #[serde(default)]
+    pub is_free: Option<bool>,
 }
 
 impl AvailableModel {
+    pub fn is_free(&self) -> bool {
+        self.is_free == Some(true)
+    }
+
+    /// Display name; a free model drops the "(FREE)" suffix because its Free tag says it.
     pub fn label(&self) -> String {
-        model_display_name(&self.id, self.name.as_deref())
+        let label = model_display_name(&self.id, self.name.as_deref());
+        match label.strip_suffix(" (FREE)") {
+            Some(base) if self.is_free() => base.to_owned(),
+            _ => label,
+        }
     }
 }
 
@@ -203,7 +215,21 @@ mod tests {
             id: id.to_owned(),
             name: None,
             reasoning_efforts: efforts.map(|e| e.iter().map(|s| (*s).to_owned()).collect()),
+            is_free: None,
         }
+    }
+
+    #[test]
+    fn a_free_catalog_model_is_tagged_once() {
+        let parse = |v: serde_json::Value| serde_json::from_value::<AvailableModel>(v).unwrap();
+        let free = parse(serde_json::json!({ "id": "big-pickle", "name": "Big Pickle", "is_free": true }));
+        assert!(free.is_free());
+        assert_eq!(free.label(), "Big Pickle");
+        // The Free tag replaces the "(FREE)" the display name derives from a `:free` id.
+        let routed = parse(serde_json::json!({ "id": "deepseek-chat:free", "is_free": true }));
+        assert_eq!(routed.label(), "DeepSeek Chat");
+        assert!(!parse(serde_json::json!({ "id": "gpt", "is_free": false })).is_free());
+        assert!(!parse(serde_json::json!({ "id": "gpt" })).is_free());
     }
 
     #[test]
