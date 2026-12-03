@@ -13,7 +13,7 @@ use crate::theme::ActiveRushTheme as _;
 
 const OPENAI_SVG: &str = include_str!("../assets/providers/openai.svg");
 const CLAUDE_SVG: &str = include_str!("../assets/providers/claude-color.svg");
-const ANTIGRAVITY_SVG: &str = include_str!("../assets/providers/antigravity.svg");
+const ANTIGRAVITY_SVG: &str = include_str!("../assets/providers/antigravity-color.svg");
 const OPENCODE_SVG: &str = include_str!("../assets/providers/opencode.svg");
 const OPENROUTER_SVG: &str = include_str!("../assets/providers/openrouter.svg");
 const VERCEL_SVG: &str = include_str!("../assets/providers/vercel.svg");
@@ -72,7 +72,7 @@ impl BrandLogoKind {
     pub fn is_neutral(self) -> bool {
         matches!(
             self,
-            Self::OpenAI | Self::Antigravity | Self::OpenCode | Self::OpenRouter | Self::Vercel
+            Self::OpenAI | Self::OpenCode | Self::OpenRouter | Self::Vercel
         )
     }
 
