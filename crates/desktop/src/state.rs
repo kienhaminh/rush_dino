@@ -534,9 +534,8 @@ impl AppState {
 
     pub fn navigate(&mut self, section: NavSection, cx: &mut Context<Self>) {
         // Spaces on the rail shows the catalog, leaving any open Space page.
-        if section == NavSection::Spaces && self.space_pages.active.take().is_some() {
-            cx.notify();
-        }
+        let left_open_space =
+            section == NavSection::Spaces && self.space_pages.active.take().is_some();
         if self.active_section != section {
             // The drawer belongs to the visit: leaving the Board closes it.
             if self.active_section == NavSection::Board {
@@ -544,10 +543,33 @@ impl AppState {
             }
             self.active_section = section;
             self.persist_dev_state();
-            if section == NavSection::Board {
+            self.refresh_for_section(section, cx);
+            cx.notify();
+        } else if left_open_space {
+            self.refresh_spaces(cx);
+            cx.notify();
+        }
+    }
+
+    fn refresh_for_section(&mut self, section: NavSection, cx: &mut Context<Self>) {
+        match section {
+            NavSection::Chat => {
+                self.refresh_agents(cx);
+                self.refresh_conversations(cx);
+                self.refresh_work(cx);
+                self.refresh_setup_catalog(cx);
+            }
+            NavSection::Board => {
                 self.refresh_work(cx);
             }
-            cx.notify();
+            NavSection::Spaces => {
+                self.refresh_spaces(cx);
+            }
+            NavSection::Settings => {
+                self.refresh_usage(cx);
+                self.refresh_setup_catalog(cx);
+            }
+            NavSection::Brain | NavSection::Channels => {}
         }
     }
 
@@ -559,12 +581,12 @@ impl AppState {
     }
 
     pub fn navigate_settings(&mut self, section: SettingsSectionKind, cx: &mut Context<Self>) {
-        let changed =
-            self.active_section != NavSection::Settings || self.active_settings_section != section;
-        self.active_section = NavSection::Settings;
+        let section_changed = self.active_settings_section != section;
         self.active_settings_section = section;
-        self.persist_dev_state();
-        if changed {
+        if self.active_section != NavSection::Settings {
+            self.navigate(NavSection::Settings, cx);
+        } else if section_changed {
+            self.persist_dev_state();
             cx.notify();
         }
     }
@@ -624,11 +646,18 @@ impl AppState {
             .any(SubscriptionMetrics::is_using_credits)
     }
 
+    fn active_peer_bot_id(&self) -> Option<String> {
+        self.active_bot_id
+            .as_deref()
+            .filter(|id| *id != "main")
+            .map(str::to_owned)
+    }
+
     pub fn refresh_all(&mut self, cx: &mut Context<Self>) {
         self.refresh_conversations(cx);
         self.refresh_agents(cx);
         self.refresh_team_activity(cx);
-        if let Some(bot_id) = self.active_bot_id.clone().filter(|id| id != "main") {
+        if let Some(bot_id) = self.active_peer_bot_id() {
             self.refresh_direct_bot_messages(bot_id, cx);
         }
         self.refresh_spaces(cx);
@@ -761,8 +790,13 @@ impl AppState {
                 cx.background_executor().timer(INSPECTOR_REFRESH).await;
                 let alive = this.update(cx, |state, cx| {
                     if state.server_status.is_ready() && state.active_section == NavSection::Chat {
+                        state.refresh_agents(cx);
                         state.refresh_work(cx);
                         state.refresh_telegram(cx);
+                        state.refresh_team_activity(cx);
+                        if let Some(bot_id) = state.active_peer_bot_id() {
+                            state.refresh_direct_bot_messages(bot_id, cx);
+                        }
                     }
                 });
                 if alive.is_err() {
@@ -865,7 +899,9 @@ impl AppState {
                     }
                 }
                 Err(err) => {
-                    state.last_error = Some(err.message);
+                    if state.conversations.is_empty() {
+                        state.last_error = Some(err.message);
+                    }
                 }
             },
         );
@@ -890,7 +926,11 @@ impl AppState {
             },
             |state, result, _| match result {
                 Ok(agents) => state.agents = agents,
-                Err(err) => state.last_error = Some(err.message),
+                Err(err) => {
+                    if state.agents.is_empty() {
+                        state.last_error = Some(err.message);
+                    }
+                }
             },
         );
     }
@@ -912,7 +952,11 @@ impl AppState {
                     state.space_catalog = catalog;
                     state.space_pages.spaces_loaded = true;
                 }
-                Err(err) => state.last_error = Some(err.message),
+                Err(err) => {
+                    if state.spaces.is_empty() {
+                        state.last_error = Some(err.message);
+                    }
+                }
             },
         );
     }
@@ -944,7 +988,7 @@ impl AppState {
         if message.trim().is_empty() {
             return;
         }
-        if let Some(bot_id) = self.active_bot_id.clone().filter(|id| id != "main") {
+        if let Some(bot_id) = self.active_peer_bot_id() {
             let target_bot = bot_id.clone();
             self.spawn_tokio(
                 cx,
@@ -1062,8 +1106,11 @@ impl AppState {
             while let Some(snapshot) = rx.recv().await {
                 let updated = this.update(cx, |state, cx| {
                     if state.apply_feed_snapshot(snapshot) {
+                        state.refresh_agents(cx);
+                        state.refresh_work(cx);
+                        state.refresh_conversations(cx);
                         state.refresh_team_activity(cx);
-                        if let Some(bot_id) = state.active_bot_id.clone().filter(|id| id != "main") {
+                        if let Some(bot_id) = state.active_peer_bot_id() {
                             state.refresh_direct_bot_messages(bot_id, cx);
                         }
                     }
@@ -1106,5 +1153,123 @@ impl AppState {
             .and_then(|s| s.active_run.as_ref())
             .map(|r| (r.id.clone(), r.state.clone()));
         self.messages.len() != prev_len || prev_run != next_run
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::{ChatRole, ConversationRun};
+
+    fn test_message(id: &str, role: ChatRole, content: &str) -> ChatMessage {
+        ChatMessage {
+            id: id.to_owned(),
+            role,
+            content: content.to_owned(),
+            tool_calls: None,
+            rich_content: None,
+            thinking: None,
+            created_at: None,
+            trace_id: None,
+        }
+    }
+
+    fn test_run(id: &str, state: &str) -> ConversationRun {
+        ConversationRun {
+            id: id.to_owned(),
+            state: state.to_owned(),
+            error: None,
+            title: None,
+            active_tool: None,
+            provider: None,
+            model: None,
+            conversation_id: None,
+            abort_requested: None,
+            trace_id: None,
+        }
+    }
+
+    #[test]
+    fn feed_snapshot_marks_refresh_on_new_message_or_run_transition_only() {
+        let mut state = AppState::new_idle();
+        let conv_id = state.active_conversation_id.clone();
+
+        let initial = FeedSnapshot {
+            conversation_id: conv_id.clone(),
+            messages: vec![test_message("m1", ChatRole::User, "rename bots")],
+            state: Some(ConversationState {
+                active_run: Some(test_run("r1", "running")),
+                pending_input_requests: Vec::new(),
+                latest_metrics: None,
+                epoch_id: None,
+            }),
+            connected: true,
+            error: None,
+            failed_runs: Vec::new(),
+        };
+        assert!(state.apply_feed_snapshot(initial.clone()));
+        assert!(!state.apply_feed_snapshot(initial));
+
+        let completed = FeedSnapshot {
+            conversation_id: conv_id,
+            messages: vec![
+                test_message("m1", ChatRole::User, "rename bots"),
+                test_message("m2", ChatRole::Assistant, "done"),
+            ],
+            state: Some(ConversationState {
+                active_run: Some(test_run("r1", "completed")),
+                pending_input_requests: Vec::new(),
+                latest_metrics: None,
+                epoch_id: None,
+            }),
+            connected: true,
+            error: None,
+            failed_runs: Vec::new(),
+        };
+        assert!(state.apply_feed_snapshot(completed.clone()));
+        assert!(!state.apply_feed_snapshot(completed.clone()));
+
+        // Run-only transition with the same message count triggers refresh.
+        let next_run = FeedSnapshot {
+            conversation_id: completed.conversation_id.clone(),
+            messages: completed.messages.clone(),
+            state: Some(ConversationState {
+                active_run: Some(test_run("r2", "running")),
+                pending_input_requests: Vec::new(),
+                latest_metrics: None,
+                epoch_id: None,
+            }),
+            connected: true,
+            error: None,
+            failed_runs: Vec::new(),
+        };
+        assert!(state.apply_feed_snapshot(next_run));
+
+        // Snapshot for a different conversation is ignored without overwriting messages.
+        let other_conv = FeedSnapshot {
+            conversation_id: "other-conv".to_owned(),
+            messages: Vec::new(),
+            state: None,
+            connected: true,
+            error: None,
+            failed_runs: Vec::new(),
+        };
+        assert!(!state.apply_feed_snapshot(other_conv));
+        assert_eq!(state.messages.len(), 2);
+    }
+
+    #[test]
+    fn active_peer_bot_id_skips_main_and_none() {
+        let mut state = AppState::new_idle();
+        assert_eq!(state.active_peer_bot_id(), None);
+
+        state.active_bot_id = None;
+        assert_eq!(state.active_peer_bot_id(), None);
+
+        state.active_bot_id = Some("main".to_owned());
+        assert_eq!(state.active_peer_bot_id(), None);
+
+        state.active_bot_id = Some("researcher".to_owned());
+        assert_eq!(state.active_peer_bot_id().as_deref(), Some("researcher"));
     }
 }
