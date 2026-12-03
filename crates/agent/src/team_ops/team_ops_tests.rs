@@ -56,7 +56,7 @@ fn an_assigned_temperament_never_changes_and_bad_lines_are_rejected() {
     changed.temperament = Some("shy".to_owned());
     let refusal = persist_teammate(&manager, changed).unwrap_err().to_string();
     assert!(
-        refusal.contains("never changes") && refusal.contains("rushdino agent create"),
+        refusal.contains("never changes") && refusal.contains("ask the operator"),
         "{refusal}"
     );
 

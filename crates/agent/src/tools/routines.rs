@@ -13,7 +13,7 @@ use super::require_non_empty;
 use crate::{
     agent_loops::{AgentLoop, AgentLoopStore, CreateAgentLoopInput, UpdateAgentLoopInput},
     agent_manager::{AgentManager, MAIN_BOT_ID},
-    caller::Turn,
+    caller::{Caller, Turn},
     team_ops::normalize_agent_name,
     tool_contract::{ToolAvailability, ToolCategory, ToolContext, ToolMetadata, TypedTool},
 };
@@ -128,17 +128,24 @@ impl TypedTool for RoutinesTool {
         } else {
             actor_id
         };
-        let is_main = actor_id == MAIN_BOT_ID;
+        let in_channel = crate::channel_turn::channel_of_context(ctx).is_some();
+        let is_main =
+            Caller::from_context(ctx).as_ref().is_some_and(Caller::is_main) && !in_channel;
+        let is_mutating = matches!(
+            args.action,
+            RoutineAction::Create | RoutineAction::Update | RoutineAction::Delete
+        );
 
-        if ctx.turn == Turn::Background
-            && matches!(
-                args.action,
-                RoutineAction::Create | RoutineAction::Update | RoutineAction::Delete
-            )
-        {
+        if ctx.turn == Turn::Background && is_mutating {
             return Err(forbidden(
                 "background_turn_read_only",
                 "routines cannot be modified in read-only background turns",
+            ));
+        }
+        if in_channel && is_mutating {
+            return Err(forbidden(
+                "channel_turn_forbidden",
+                "a turn from an outside channel cannot create, update, or delete routines",
             ));
         }
 

@@ -1,6 +1,5 @@
-//! Who runs a `rushdino` CLI command from an agent's `bash`: the server issues the shell a caller
-//! token bound to this Caller (ADR 0061), and runs the command as that agent (ADR 0045). It
-//! attributes work and narrows it (no operator decisions).
+//! In-process caller identity derived from [`ToolExecutionContext`] for attributing and
+//! gating agent tool calls (ADR 0045, 0064). It attributes work and narrows it (no operator decisions).
 use rushdino_common::{error::RefusalKind, AppError, Result};
 use serde::{Deserialize, Serialize};
 
@@ -71,7 +70,7 @@ impl Turn {
 }
 
 impl Caller {
-    /// Derives a CLI [`Caller`] from an explicit [`ToolExecutionContext`].
+    /// Derives a [`Caller`] from an explicit [`ToolExecutionContext`].
     pub fn from_context(context: &ToolExecutionContext) -> Option<Self> {
         if context.actor_id.is_empty() {
             return None;

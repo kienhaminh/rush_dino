@@ -8,7 +8,10 @@ mod teammates;
 mod validation;
 
 pub use assign::assign_work;
-pub use teammates::{create_agent, list_teammates, persist_teammate, persist_teammate_async};
+pub use teammates::{
+    create_agent, create_agent_for_caller, ensure_main_operator_turn, list_teammates,
+    persist_teammate, persist_teammate_async, update_agent_for_caller, BotCapabilityContext,
+};
 pub use validation::{
     assign_temperament, default_temperament, normalize_agent_name, resolve_configured_tools,
     teammate_is_data_capable, validate_capabilities, validate_effort, validate_model_tier,

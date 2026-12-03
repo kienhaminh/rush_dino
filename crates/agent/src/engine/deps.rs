@@ -142,7 +142,6 @@ pub fn build_engine_deps(
         home: home_dir.clone(),
         safety,
         tracer: Some(tracer.clone()),
-        operation_locks: Default::default(),
     });
 
     let file_states = Arc::new(crate::file_state::FileStateStore::with_pool(
@@ -158,6 +157,7 @@ pub fn build_engine_deps(
         agent_manager: agent_manager.clone(),
         message_store: message_store.clone(),
         skills: skills.clone(),
+        tool_registry: Arc::downgrade(&registry),
         file_states,
         images: images.clone(),
         process_launcher: process_launcher.clone(),

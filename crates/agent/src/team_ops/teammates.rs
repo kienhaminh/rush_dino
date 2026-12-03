@@ -1,15 +1,108 @@
-use rushdino_common::{AppError, Result};
+use rushdino_common::{error::RefusalKind, AppError, Result};
 use uuid::Uuid;
 
-use crate::agent_manager::{validate_avatar, AgentManager, AgentTemplate};
+use crate::{
+    agent_manager::{validate_avatar, AgentManager, AgentTemplate, MAIN_BOT_ID},
+    caller::Caller,
+    runtime_context::ToolExecutionContext,
+    skill_manager::SkillManager,
+    tool_registry::ToolRegistry,
+};
 
 use super::{
     validation::{
         assign_temperament, default_temperament, normalize_agent_name, resolve_configured_tools,
-        validate_effort, validate_model_tier,
+        validate_capabilities, validate_effort, validate_model_tier,
     },
     PersistTeammateInput,
 };
+
+/// Optional live capability and provider context used when an in-process agent tool creates or
+/// updates a bot definition.
+#[derive(Default)]
+pub struct BotCapabilityContext<'a> {
+    pub tool_registry: Option<&'a ToolRegistry>,
+    pub skill_manager: Option<&'a SkillManager>,
+    pub provider: Option<&'a rushdino_providers::Provider>,
+}
+
+/// Ensures the caller is Main (`Turn::Main` at delegation depth 0) outside any external channel.
+pub fn ensure_main_operator_turn(ctx: &ToolExecutionContext) -> Result<()> {
+    let is_main = Caller::from_context(ctx)
+        .as_ref()
+        .is_some_and(Caller::is_main);
+    if !is_main || crate::channel_turn::channel_of_context(ctx).is_some() {
+        return Err(AppError::Refused {
+            kind: RefusalKind::Forbidden,
+            code: "main_operator_turn_required",
+            message: "only Main in an operator conversation may create or update bots".to_owned(),
+        });
+    }
+    Ok(())
+}
+
+/// Creates a new peer bot for Main in an operator conversation, preserving Space boundaries and
+/// validating requested capabilities.
+pub async fn create_agent_for_caller(
+    ctx: &ToolExecutionContext,
+    manager: &AgentManager,
+    caps: BotCapabilityContext<'_>,
+    mut input: PersistTeammateInput,
+) -> Result<AgentTemplate> {
+    ensure_main_operator_turn(ctx)?;
+    input.create = true;
+    input.space_id = None;
+    input.space_lead = None;
+    let slug = normalize_agent_name(input.name.trim());
+    if slug == MAIN_BOT_ID {
+        return Err(AppError::Conflict(
+            "a bot with id \"main\" already exists".to_owned(),
+        ));
+    }
+    if let (Some(registry), Some(skills)) = (caps.tool_registry, caps.skill_manager) {
+        validate_capabilities(
+            registry,
+            skills,
+            input.tools.as_deref(),
+            input.skills.as_deref(),
+        )?;
+    }
+    let unset = |v: &Option<String>| v.as_deref().is_none_or(|s| s.trim().is_empty());
+    if unset(&input.model) && unset(&input.model_tier) {
+        if let Some(provider) = caps.provider {
+            input.model = Some(crate::model_choice::default_bot_model(provider).to_owned());
+        }
+    }
+    persist_teammate_async(manager, input).await
+}
+
+/// Updates an existing bot for Main in an operator conversation, preserving omitted fields and
+/// existing Space assignment (`space_id`, `is_space_lead`).
+pub async fn update_agent_for_caller(
+    ctx: &ToolExecutionContext,
+    manager: &AgentManager,
+    caps: BotCapabilityContext<'_>,
+    mut input: PersistTeammateInput,
+) -> Result<AgentTemplate> {
+    ensure_main_operator_turn(ctx)?;
+    let id = normalize_agent_name(&input.name);
+    if id.is_empty() {
+        return Err(AppError::Validation("agent_id is required".to_owned()));
+    }
+    let existing = manager
+        .get(&id)
+        .ok_or_else(|| AppError::NotFound(format!("unknown agent: {id}")))?;
+    input.name = id;
+    input.create = false;
+    input.space_id = None;
+    input.space_lead = None;
+    if let (Some(registry), Some(skills)) = (caps.tool_registry, caps.skill_manager) {
+        let tools = resolve_configured_tools(input.tools.as_deref(), existing.tools.as_deref());
+        let skills_list = input.skills.as_deref().or(existing.skills.as_deref());
+        validate_capabilities(registry, skills, tools.as_deref(), skills_list)?;
+    }
+    persist_teammate_async(manager, input).await
+}
 
 /// Create a brand-new teammate on disk, refusing duplicates with `409 Conflict`.
 pub fn create_agent(
