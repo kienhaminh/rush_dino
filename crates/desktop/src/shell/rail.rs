@@ -1,11 +1,13 @@
 use gpui::{
-    AnyElement, App, Entity, Hsla, InteractiveElement, IntoElement, ParentElement, SharedString,
-    Styled, Window, canvas, div, prelude::FluentBuilder as _, px,
+    Anchor, AnyElement, App, Entity, Hsla, InteractiveElement, IntoElement, ParentElement,
+    PathBuilder, SharedString, Styled, Window, canvas, div, point, prelude::FluentBuilder as _, px,
+    relative,
 };
 use gpui_component::{
     Icon, Placement,
     button::{Button, ButtonCustomVariant, ButtonVariants},
     h_flex,
+    hover_card::HoverCard,
     plot::shape::{Arc, ArcData},
     v_flex,
 };
@@ -15,7 +17,11 @@ use std::f32::consts::TAU;
 use crate::brand_logos::render_provider_logo;
 use crate::models::{ConversationRun, SubscriptionMetrics};
 use crate::state::{AppState, NavSection, ServerStatus, SettingsSectionKind};
-use crate::theme::{ActiveRushTheme, RADIUS_MD, RADIUS_PILL};
+use crate::theme::{ActiveRushTheme, RADIUS_MD, RADIUS_PILL, RushTheme, TYPE_MICRO, TYPE_SECONDARY};
+use crate::views::settings::usage::{
+    QuotaTone, format_remaining_percent, format_reset_timestamp, quota_bar_tone,
+    quota_window_label,
+};
 
 /// Outer rail width.
 pub const RAIL_WIDTH: gpui::Pixels = px(48.0);
@@ -352,18 +358,6 @@ fn render_subscription_ring(
         (remaining as f32, color, rush.text_muted, glyph)
     };
 
-    let tooltip: SharedString = if using_credits {
-        format!("{}: Using credits · Weekly 0% remaining", sub.profile_name).into()
-    } else if let Some((five, weekly)) = sub.split_quota() {
-        format!(
-            "{}: Session {:.0}% · Weekly {:.0}% remaining",
-            sub.profile_name, five, weekly
-        )
-        .into()
-    } else {
-        format!("{}: {:.0}% remaining", sub.profile_name, remaining).into()
-    };
-
     let variant = ButtonCustomVariant::new(cx)
         .color(if using_credits {
             rush.attention_surface
@@ -386,45 +380,191 @@ fn render_subscription_ring(
             .into_any_element()
     });
 
+    let card_sub = sub.clone();
+    let button = Button::new(btn_id)
+        .custom(variant)
+        .w(px(32.0))
+        .h(px(32.0))
+        .p_0()
+        .rounded(RADIUS_PILL)
+        .on_click(move |_, _, cx| {
+            state.update(cx, |s, cx| {
+                s.navigate_settings(SettingsSectionKind::Providers, cx);
+            });
+        })
+        .child(
+            div()
+                .relative()
+                .size(px(28.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(quota_ring(ring_value, ring_color, rush.selection))
+                .child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(center_mark),
+                ),
+        );
+
     h_flex()
         .w_full()
         .items_center()
         .justify_center()
         .child(
-            Button::new(btn_id)
-                .custom(variant)
-                .w(px(32.0))
-                .h(px(32.0))
-                .p_0()
-                .rounded(RADIUS_PILL)
-                .tooltip(tooltip)
-                .tooltip_placement(Placement::Right)
-                .on_click(move |_, _, cx| {
-                    state.update(cx, |s, cx| {
-                        s.navigate_settings(SettingsSectionKind::Providers, cx);
-                    });
-                })
-                .child(
-                    div()
-                        .relative()
-                        .size(px(28.0))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(quota_ring(ring_value, ring_color, rush.selection))
-                        .child(
-                            div()
-                                .absolute()
-                                .inset_0()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(center_mark),
-                        ),
-                ),
+            HoverCard::new(SharedString::from(format!("rail-quota-card-{}", sub.profile_id)))
+                .anchor(Anchor::LeftCenter)
+                .appearance(false)
+                .trigger(button)
+                .content(move |_, _, cx| quota_card(&card_sub, *cx.rush_theme())),
         )
         .into_any_element()
 }
+
+/// Width of the quota hover card (mock `.rqc`).
+const QUOTA_CARD_WIDTH: f32 = 200.0;
+/// Room around the card for its `shadowFloat`, which the hover layer would otherwise clip.
+const QUOTA_CARD_SHADOW_ROOM: f32 = 16.0;
+
+/// Quota hover card beside a rail ring: a left-pointing arrow at the ring, then the profile
+/// name and, per quota window, its remaining share, a bar and when it resets.
+fn quota_card(sub: &SubscriptionMetrics, rush: RushTheme) -> AnyElement {
+    let using_credits = sub.is_using_credits();
+    let mut card = v_flex()
+        .w(px(QUOTA_CARD_WIDTH))
+        .gap(px(10.0))
+        .pt(px(10.0))
+        .px_3()
+        .pb_3()
+        .rounded(RADIUS_MD)
+        .bg(rush.raised)
+        .shadow(rush.shadow_float())
+        .child(
+            div()
+                .text_size(TYPE_SECONDARY)
+                .line_height(px(18.0))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(rush.text)
+                .child(sub.profile_name.clone()),
+        );
+    if using_credits {
+        card = card.child(
+            div()
+                .text_size(TYPE_MICRO)
+                .line_height(px(16.0))
+                .text_color(rush.attention)
+                .child("Using credits"),
+        );
+    }
+    for window in &sub.windows {
+        let remaining = window.remaining_percent();
+        let tone = quota_bar_tone(window, using_credits);
+        let value = remaining.map_or_else(
+            || "Unavailable".to_owned(),
+            |r| format!("{} left", format_remaining_percent(r)),
+        );
+        let ratio = remaining.map_or(0.0, |r| (r as f32 / 100.0).clamp(0.0, 1.0));
+        card = card.child(
+            v_flex()
+                .w_full()
+                .child(
+                    h_flex()
+                        .w_full()
+                        .justify_between()
+                        .text_size(TYPE_MICRO)
+                        .line_height(px(16.0))
+                        .child(
+                            div()
+                                .text_color(rush.text_muted)
+                                .child(quota_window_label(&window.label)),
+                        )
+                        .child(
+                            div()
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(match tone {
+                                    QuotaTone::Attention => rush.attention,
+                                    QuotaTone::Danger => rush.danger,
+                                    QuotaTone::Normal => rush.text,
+                                })
+                                .child(value),
+                        ),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .h(px(4.0))
+                        .mt_1()
+                        .rounded(RADIUS_PILL)
+                        .bg(rush.selection)
+                        .overflow_hidden()
+                        .child(
+                            div()
+                                .h_full()
+                                .w(relative(ratio))
+                                .rounded(RADIUS_PILL)
+                                .bg(tone.color(&rush)),
+                        ),
+                )
+                .when_some(
+                    format_reset_timestamp(window.resets_at.as_deref()),
+                    |this, reset| {
+                        this.child(
+                            div()
+                                .mt(px(3.0))
+                                .text_size(TYPE_MICRO)
+                                .line_height(px(16.0))
+                                .text_color(rush.text_subtle)
+                                .child(reset),
+                        )
+                    },
+                ),
+        );
+    }
+    if sub.windows.is_empty() {
+        card = card.child(
+            div()
+                .text_size(TYPE_MICRO)
+                .line_height(px(16.0))
+                .text_color(rush.text_subtle)
+                .child("Quota unavailable"),
+        );
+    }
+
+    h_flex()
+        .items_center()
+        .pl_1()
+        .py(px(QUOTA_CARD_SHADOW_ROOM))
+        .pr(px(QUOTA_CARD_SHADOW_ROOM))
+        .child(quota_card_arrow(rush.raised))
+        .child(card)
+        .into_any_element()
+}
+
+/// 6×12 triangle pointing left at the ring, in the card's own fill.
+fn quota_card_arrow(color: Hsla) -> impl IntoElement {
+    canvas(
+        |bounds, _, _| bounds,
+        move |_, bounds, window, _| {
+            let o = bounds.origin;
+            let mut path = PathBuilder::fill();
+            path.move_to(point(o.x + px(6.0), o.y));
+            path.line_to(point(o.x, o.y + px(6.0)));
+            path.line_to(point(o.x + px(6.0), o.y + px(12.0)));
+            path.close();
+            if let Ok(built) = path.build() {
+                window.paint_path(built, color);
+            }
+        },
+    )
+    .w(px(6.0))
+    .h(px(12.0))
+    .flex_shrink_0()
+}
+
 
 /// Quota ring stroke; thinner than `ProgressCircle`'s fixed 15% so the brand mark has room.
 const QUOTA_RING_STROKE: f32 = 2.0;

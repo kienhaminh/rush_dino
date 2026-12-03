@@ -81,9 +81,10 @@ impl super::AgentEngine {
 
     pub async fn persist_teammate(
         &self,
-        input: crate::team_ops::PersistTeammateInput,
+        mut input: crate::team_ops::PersistTeammateInput,
     ) -> Result<AgentTemplate> {
         let slug = crate::team_ops::normalize_agent_name(&input.name);
+        let is_main = slug == crate::agent_manager::MAIN_BOT_ID;
         let existing = if slug.is_empty() {
             None
         } else {
@@ -103,6 +104,10 @@ impl super::AgentEngine {
             tools.as_deref(),
             skills,
         )?;
+        let unset = |v: &Option<String>| v.as_deref().is_none_or(|s| s.trim().is_empty());
+        if existing.is_none() && !is_main && unset(&input.model) && unset(&input.model_tier) {
+            input.model = Some(crate::model_choice::default_bot_model(&self.provider).to_owned());
+        }
         crate::team_ops::persist_teammate_async(&self.agent_manager, input).await
     }
 
