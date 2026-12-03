@@ -11,6 +11,7 @@ use gpui::{
 use gpui_component::{
     h_flex,
     input::{InputEvent, InputState, TextareaState},
+    text::TextViewStyle,
     v_flex,
 };
 use serde_json::Value;
@@ -20,8 +21,9 @@ use crate::client::dictation::{
     BridgeEvent, DictationDraftAnchor, DictationPhase, DictationWsSession, SessionUpdate,
     bridge::WebRtcBridge,
 };
-use crate::models::InputRequest;
-use crate::state::AppState;
+use crate::models::{AgentSummary, InputRequest};
+use crate::state::{AppState, NavSection};
+use crate::theme::RushTheme;
 use crate::views::chat::bot_form::{BotFormValues, build_persist_request, validate_bot_form};
 use crate::views::chat::model_picker::ModelPicker;
 use crate::views::chat::composer::render_composer;
@@ -29,7 +31,8 @@ use crate::views::chat::helpers::{INITIAL_VISIBLE_TURNS, OLDER_TURNS_PAGE_SIZE};
 use crate::views::chat::input_requests::RequestDraft;
 use crate::views::chat::inspector::render_inspector;
 use crate::views::chat::sidebar::{render_bot_editor_overlay, render_sidebar};
-use crate::views::chat::transcript::{TranscriptRow, render_transcript_area};
+use crate::views::chat::transcript::{TranscriptCacheKey, TranscriptRow, render_transcript_area};
+use crate::views::chat::turn_cards::build_markdown_style;
 
 pub(crate) struct BotEditorState {
     pub name_input: Entity<InputState>,
@@ -60,8 +63,13 @@ pub struct ChatView {
     pub(crate) transcript_row_keys: Vec<String>,
     pub(crate) transcript_sync_key: String,
     pub(crate) transcript_tail_fp: u64,
+    pub(crate) transcript_cache_key: Option<TranscriptCacheKey>,
+    pub(crate) transcript_agents: Arc<Vec<AgentSummary>>,
+    pub(crate) transcript_agents_version: Option<(u64, usize)>,
+    markdown_style: Option<(bool, gpui::Hsla, gpui::Hsla, gpui::Hsla, TextViewStyle)>,
 
     search_open: bool,
+    composer_has_text: bool,
     /// Inspector Setup model picker (popover body).
     model_picker: Entity<ModelPicker>,
     /// Dino's Developer section (Context, Activity Monitor), shown with Developer mode on.
@@ -110,7 +118,14 @@ impl ChatView {
 
         let model_picker = cx.new(|cx| ModelPicker::new(app_state.clone(), window, cx));
         let dev_panel = cx.new(|cx| crate::views::chat::dev::DevPanel::new(app_state.clone(), cx));
-        let picker_sub = cx.observe(&model_picker, |_, _, cx| cx.notify());
+        let mut last_picker_open = model_picker.read(cx).is_open();
+        let picker_sub = cx.observe(&model_picker, move |_, picker, cx| {
+            let open = picker.read(cx).is_open();
+            if open != last_picker_open {
+                last_picker_open = open;
+                cx.notify();
+            }
+        });
         let search_sub = cx.subscribe(&search_input, |_, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 cx.notify();
@@ -120,7 +135,13 @@ impl ChatView {
         let composer_sub =
             cx.subscribe_in(&composer_input, window, |this, _, event: &InputEvent, window, cx| {
                 match event {
-                    InputEvent::Change => cx.notify(),
+                    InputEvent::Change => {
+                        let has_text = !this.composer_input.read(cx).value().trim().is_empty();
+                        if has_text != this.composer_has_text {
+                            this.composer_has_text = has_text;
+                            cx.notify();
+                        }
+                    }
                     InputEvent::PressEnter { shift: false, .. } => {
                         this.submit_composer(window, cx);
                     }
@@ -151,7 +172,12 @@ impl ChatView {
             transcript_row_keys: Vec::new(),
             transcript_sync_key: String::new(),
             transcript_tail_fp: 0,
+            transcript_cache_key: None,
+            transcript_agents: Arc::new(Vec::new()),
+            transcript_agents_version: None,
+            markdown_style: None,
             search_open: false,
+            composer_has_text: false,
             model_picker,
             dev_panel,
             inspector_open: true,
@@ -185,6 +211,24 @@ impl ChatView {
 
     pub(crate) fn composer_input(&self) -> &Entity<TextareaState> {
         &self.composer_input
+    }
+
+    pub(crate) fn composer_has_text(&self) -> bool {
+        self.composer_has_text
+    }
+
+    pub(crate) fn markdown_style(&mut self, rush: &RushTheme) -> TextViewStyle {
+        if let Some((is_dark, sunken, fill, text, style)) = &self.markdown_style
+            && *is_dark == rush.is_dark
+            && *sunken == rush.sunken
+            && *fill == rush.fill
+            && *text == rush.text
+        {
+            return style.clone();
+        }
+        let style = build_markdown_style(rush);
+        self.markdown_style = Some((rush.is_dark, rush.sunken, rush.fill, rush.text, style.clone()));
+        style
     }
 
     pub(crate) fn search_open(&self) -> bool {
@@ -428,7 +472,23 @@ impl ChatView {
     }
 
     pub(crate) fn load_older_history(&mut self, cx: &mut Context<Self>) {
+        let should_fetch_older = {
+            let has_older = self.app_state.read(cx).has_older_messages;
+            if !has_older {
+                false
+            } else {
+                match self.transcript_rows.first() {
+                    Some(TranscriptRow::LoadOlder { hidden_turns }) => {
+                        *hidden_turns <= OLDER_TURNS_PAGE_SIZE
+                    }
+                    _ => true,
+                }
+            }
+        };
         self.visible_turn_limit = self.visible_turn_limit.saturating_add(OLDER_TURNS_PAGE_SIZE);
+        if should_fetch_older {
+            self.app_state.update(cx, |s, cx| s.load_older_messages(cx));
+        }
         cx.notify();
     }
 
@@ -440,6 +500,7 @@ impl ChatView {
         if text.trim().is_empty() || !self.app_state.read(cx).server_status.is_ready() {
             return;
         }
+        self.composer_has_text = false;
         self.composer_input.update(cx, |input, cx| {
             input.set_value("", window, cx);
         });
@@ -713,6 +774,7 @@ impl ChatView {
             return;
         };
         let updated = active.anchor.splice_transcript(text);
+        self.composer_has_text = !updated.trim().is_empty();
         self.composer_input.update(cx, |input, cx| {
             input.set_value(updated, window, cx);
         });
@@ -897,7 +959,9 @@ impl ChatView {
                 self.pending_scroll_to_bottom = true;
             }
         }
-        cx.notify();
+        if state.active_section == NavSection::Chat {
+            cx.notify();
+        }
     }
 }
 

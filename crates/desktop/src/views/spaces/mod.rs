@@ -24,7 +24,7 @@ use gpui_kit_assets::IconName as LucideIcon;
 use crate::fonts::mono_font;
 use crate::models::space_pages::has_desktop_page;
 use crate::models::{BundledSpaceSpec, SpaceView};
-use crate::state::AppState;
+use crate::state::{AppState, NavSection};
 use crate::theme::{
     ActiveRushTheme, RADIUS_LG, RADIUS_MD, RushTheme, TYPE_BODY, TYPE_HEADLINE, TYPE_MICRO,
     TYPE_SECONDARY, TYPE_TITLE, destructive_button, ghost_button, icon_button, primary_button,
@@ -111,7 +111,11 @@ impl SpacesView {
         });
 
         let state_sub = cx.observe(&app_state, |this, state, cx| {
-            let spaces = state.read(cx).spaces.clone();
+            let s = state.read(cx);
+            if s.active_section != NavSection::Spaces {
+                return;
+            }
+            let spaces = s.spaces.clone();
             this.reconcile_selection(&spaces);
             cx.notify();
         });

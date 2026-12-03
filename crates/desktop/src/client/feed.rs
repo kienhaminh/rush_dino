@@ -13,8 +13,10 @@ use crate::models::{
 #[derive(Debug, Clone, Default)]
 pub struct FeedSnapshot {
     pub conversation_id: String,
-    pub messages: Vec<ChatMessage>,
+    pub messages: Arc<Vec<ChatMessage>>,
     pub state: Option<ConversationState>,
+    pub has_older: bool,
+    pub loading_older: bool,
     pub connected: bool,
     pub error: Option<String>,
     pub failed_runs: Vec<ConversationRun>,
@@ -24,9 +26,11 @@ struct FeedInner {
     api: Arc<ApiClient>,
     conversation_id: String,
     entries: HashMap<String, DisplayMessage>,
-    messages: Vec<ChatMessage>,
+    messages: Arc<Vec<ChatMessage>>,
     state: Option<ConversationState>,
     cursor: Option<String>,
+    older_cursor: Option<String>,
+    loading_older: bool,
     connected: bool,
     error: Option<String>,
     observed_run_ids: HashSet<String>,
@@ -40,8 +44,10 @@ impl FeedInner {
     fn snapshot(&self, failed_runs: Vec<ConversationRun>) -> FeedSnapshot {
         FeedSnapshot {
             conversation_id: self.conversation_id.clone(),
-            messages: self.messages.clone(),
+            messages: Arc::clone(&self.messages),
             state: self.state.clone(),
+            has_older: self.older_cursor.is_some(),
+            loading_older: self.loading_older,
             connected: self.connected,
             error: self.error.clone(),
             failed_runs,
@@ -86,9 +92,11 @@ impl ConversationFeed {
                 api,
                 conversation_id,
                 entries: HashMap::new(),
-                messages: Vec::new(),
+                messages: Arc::new(Vec::new()),
                 state: None,
                 cursor: None,
+                older_cursor: None,
+                loading_older: false,
                 connected: false,
                 error: None,
                 observed_run_ids: HashSet::new(),
@@ -158,6 +166,7 @@ impl ConversationFeed {
         let feed_poll = Arc::clone(&feed);
         let poll_task = runtime.spawn(async move {
             loop {
+                tokio::time::sleep(Duration::from_secs(3)).await;
                 let (stopped, connected) = {
                     let g = feed_poll.inner.lock().await;
                     (g.stopped, g.connected)
@@ -168,7 +177,6 @@ impl ConversationFeed {
                 if !connected {
                     feed_poll.refresh().await;
                 }
-                tokio::time::sleep(Duration::from_secs(3)).await;
             }
         });
 
@@ -258,6 +266,49 @@ impl ConversationFeed {
         }
     }
 
+    /// Lazily loads the next page of older history using the stored `older_cursor`.
+    pub async fn load_older(&self) -> Result<bool, ApiError> {
+        let (api, cid, token) = {
+            let mut g = self.inner.lock().await;
+            if g.stopped || g.loading_older {
+                return Ok(false);
+            }
+            let Some(token) = g.older_cursor.clone() else {
+                return Ok(false);
+            };
+            g.loading_older = true;
+            g.emit(Vec::new());
+            (Arc::clone(&g.api), g.conversation_id.clone(), token)
+        };
+
+        let page = match api.conversation_history(&cid, &token).await {
+            Ok(page) => page,
+            Err(err) => {
+                let mut g = self.inner.lock().await;
+                g.loading_older = false;
+                if !g.stopped {
+                    g.error = Some(err.message.clone());
+                    g.emit(Vec::new());
+                }
+                return Err(err);
+            }
+        };
+
+        let mut g = self.inner.lock().await;
+        g.loading_older = false;
+        if g.stopped || g.conversation_id != cid {
+            return Ok(false);
+        }
+        for entry in page.messages {
+            g.entries.entry(entry.message.id.clone()).or_insert(entry);
+        }
+        g.older_cursor = page.older_cursor;
+        g.messages = sort_entries_to_messages(&g.entries);
+        g.error = None;
+        g.emit(Vec::new());
+        Ok(true)
+    }
+
     async fn read_once(
         inner: &Arc<Mutex<FeedInner>>,
         api: &ApiClient,
@@ -272,15 +323,30 @@ impl ConversationFeed {
             Err(err) => return Err(err),
         };
 
-        let mut next_entries = {
+        let messages_changed = match &update {
+            ConversationUpdates::Snapshot { .. } => true,
+            ConversationUpdates::Delta {
+                upserts,
+                removed_message_ids,
+                ..
+            } => !upserts.is_empty() || !removed_message_ids.is_empty(),
+        };
+
+        let mut next_entries = if messages_changed {
             let g = inner.lock().await;
             if g.stopped {
                 return Ok(());
             }
             match &update {
-                ConversationUpdates::Snapshot { .. } => HashMap::new(),
-                ConversationUpdates::Delta { .. } => g.entries.clone(),
+                ConversationUpdates::Snapshot { .. } => Some(HashMap::new()),
+                ConversationUpdates::Delta { .. } => Some(g.entries.clone()),
             }
+        } else {
+            let g = inner.lock().await;
+            if g.stopped {
+                return Ok(());
+            }
+            None
         };
 
         let (new_cursor, new_state, mut runs, removed_runs, older_cursor, is_snapshot) =
@@ -292,8 +358,10 @@ impl ConversationFeed {
                     state,
                     ..
                 } => {
-                    for entry in messages {
-                        next_entries.insert(entry.message.id.clone(), entry);
+                    if let Some(entries) = next_entries.as_mut() {
+                        for entry in messages {
+                            entries.insert(entry.message.id.clone(), entry);
+                        }
                     }
                     (
                         cursor,
@@ -313,11 +381,13 @@ impl ConversationFeed {
                     state,
                     ..
                 } => {
-                    for id in removed_message_ids {
-                        next_entries.remove(&id);
-                    }
-                    for entry in upserts {
-                        next_entries.insert(entry.message.id.clone(), entry);
+                    if let Some(entries) = next_entries.as_mut() {
+                        for id in removed_message_ids {
+                            entries.remove(&id);
+                        }
+                        for entry in upserts {
+                            entries.insert(entry.message.id.clone(), entry);
+                        }
                     }
                     (
                         cursor,
@@ -329,21 +399,6 @@ impl ConversationFeed {
                     )
                 }
             };
-
-        let mut drained_older = false;
-        if is_snapshot {
-            let mut older = older_cursor;
-            while let Some(token) = older {
-                drained_older = true;
-                let page = api.conversation_history(conversation_id, &token).await?;
-                for entry in page.messages {
-                    next_entries
-                        .entry(entry.message.id.clone())
-                        .or_insert(entry);
-                }
-                older = page.older_cursor;
-            }
-        }
 
         let (observed_ids, existing_active_id) = {
             let g = inner.lock().await;
@@ -380,16 +435,22 @@ impl ConversationFeed {
             }
         }
 
-        let mut sorted: Vec<DisplayMessage> = next_entries.values().cloned().collect();
-        sorted.sort_by(|a, b| a.order.cmp_order(&b.order));
-        let messages: Vec<ChatMessage> = sorted.into_iter().map(|d| d.message).collect();
+        let sorted_messages = next_entries.as_ref().map(sort_entries_to_messages);
 
         let mut g = inner.lock().await;
         if g.stopped {
             return Ok(());
         }
-        g.entries = next_entries;
-        g.messages = messages;
+        if let Some(entries) = next_entries {
+            g.entries = entries;
+        }
+        if let Some(messages) = sorted_messages {
+            g.messages = messages;
+        }
+        if is_snapshot {
+            g.older_cursor = older_cursor;
+            g.loading_older = false;
+        }
         if let Some(state) = new_state {
             if let Some(active) = &state.active_run {
                 g.observed_run_ids.insert(active.id.clone());
@@ -398,9 +459,6 @@ impl ConversationFeed {
         }
         g.cursor = Some(new_cursor);
         g.error = None;
-        if drained_older {
-            g.dirty = true;
-        }
         let mut failed_runs = Vec::new();
         for run in &runs {
             if let Some(failed) = g.observe_terminal(run) {
@@ -413,6 +471,12 @@ impl ConversationFeed {
         g.emit(failed_runs);
         Ok(())
     }
+}
+
+fn sort_entries_to_messages(entries: &HashMap<String, DisplayMessage>) -> Arc<Vec<ChatMessage>> {
+    let mut sorted: Vec<&DisplayMessage> = entries.values().collect();
+    sorted.sort_by(|a, b| a.order.cmp_order(&b.order));
+    Arc::new(sorted.into_iter().map(|d| d.message.clone()).collect())
 }
 
 #[cfg(test)]
@@ -441,5 +505,60 @@ mod tests {
 
         rt.block_on(feed.stop());
         assert_eq!(feed.tasks.lock().expect("tasks mutex").len(), 0);
+    }
+
+    #[test]
+    fn feed_snapshot_shares_arc_messages_without_cloning_vec() {
+        use crate::models::{ChatRole, DisplayOrder};
+
+        let mut entries = HashMap::new();
+        entries.insert(
+            "m2".to_owned(),
+            DisplayMessage {
+                message: ChatMessage {
+                    id: "m2".to_owned(),
+                    role: ChatRole::Assistant,
+                    content: "second".to_owned(),
+                    tool_calls: None,
+                    rich_content: None,
+                    thinking: None,
+                    created_at: None,
+                    trace_id: None,
+                },
+                order: DisplayOrder {
+                    created_at_text: "2026-12-03T10:00:01Z".to_owned(),
+                    stream: 0,
+                    position: "2".to_owned(),
+                },
+            },
+        );
+        entries.insert(
+            "m1".to_owned(),
+            DisplayMessage {
+                message: ChatMessage {
+                    id: "m1".to_owned(),
+                    role: ChatRole::User,
+                    content: "first".to_owned(),
+                    tool_calls: None,
+                    rich_content: None,
+                    thinking: None,
+                    created_at: None,
+                    trace_id: None,
+                },
+                order: DisplayOrder {
+                    created_at_text: "2026-12-03T10:00:00Z".to_owned(),
+                    stream: 0,
+                    position: "1".to_owned(),
+                },
+            },
+        );
+
+        let messages = sort_entries_to_messages(&entries);
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[0].id, "m1");
+        assert_eq!(messages[1].id, "m2");
+
+        let cloned = Arc::clone(&messages);
+        assert!(Arc::ptr_eq(&messages, &cloned));
     }
 }

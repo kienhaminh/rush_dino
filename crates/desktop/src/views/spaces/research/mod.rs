@@ -21,7 +21,7 @@ use gpui_component::{
 
 use crate::models::space_pages::space_gate;
 use crate::models::space_research::composer_placeholder;
-use crate::state::AppState;
+use crate::state::{AppState, NavSection};
 use crate::theme::ActiveRushTheme;
 use crate::views::spaces::gate::{GateCopy, GateHost, GateState, render_gate};
 use crate::views::spaces::mission_feed::{FeedHost, FeedState};
@@ -96,7 +96,14 @@ impl ResearchSpaceView {
             InputEvent::PressEnter { shift: false, .. } => this.submit(window, cx),
             _ => {}
         });
-        let state_sub = cx.observe(&app_state, |_, _, cx| cx.notify());
+        let state_sub = cx.observe(&app_state, |_, state, cx| {
+            let s = state.read(cx);
+            if s.active_section == NavSection::Spaces
+                && s.space_pages.active.as_deref() == Some("research")
+            {
+                cx.notify();
+            }
+        });
         app_state.update(cx, |s, cx| s.load_research(cx));
         Self::start_refresh(app_state.clone(), cx);
         let seen_sent = app_state.read(cx).space_pages.research.sent;

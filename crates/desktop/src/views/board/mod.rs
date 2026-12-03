@@ -30,7 +30,7 @@ use crate::models::{
     task_status_label,
 };
 use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
-use crate::state::AppState;
+use crate::state::{AppState, NavSection};
 use crate::theme::{
     ActiveRushTheme as _, RADIUS_CONTROL_SM, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RADIUS_SM,
     RushTheme, TYPE_BODY, TYPE_EYEBROW, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE,
@@ -75,7 +75,11 @@ impl BoardView {
                 cx.notify();
             }
         });
-        let state_sub = cx.observe(&app_state, |_, _, cx| cx.notify());
+        let state_sub = cx.observe(&app_state, |_, state, cx| {
+            if state.read(cx).active_section == NavSection::Board {
+                cx.notify();
+            }
+        });
         Self {
             app_state,
             search,

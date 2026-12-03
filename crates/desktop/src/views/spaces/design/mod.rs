@@ -23,7 +23,7 @@ use gpui_component::{
 };
 
 use crate::models::space_pages::{Load, space_gate};
-use crate::state::AppState;
+use crate::state::{AppState, NavSection};
 use crate::theme::{ActiveRushTheme, RushTheme, TYPE_HEADLINE, TYPE_SECONDARY, secondary_button};
 use crate::views::spaces::gate::{GateCopy, GateHost, GateState, render_gate};
 use crate::views::spaces::mission_feed::{FeedHost, FeedState, find_agent};
@@ -103,7 +103,14 @@ impl DesignSpaceView {
                     this.register(window, cx);
                 }
             }),
-            cx.observe(&app_state, |_, _, cx| cx.notify()),
+            cx.observe(&app_state, |_, state, cx| {
+                let s = state.read(cx);
+                if s.active_section == NavSection::Spaces
+                    && s.space_pages.active.as_deref() == Some("design")
+                {
+                    cx.notify();
+                }
+            }),
         ];
         app_state.update(cx, |s, cx| s.load_design(cx));
         Self::start_refresh(app_state.clone(), cx);

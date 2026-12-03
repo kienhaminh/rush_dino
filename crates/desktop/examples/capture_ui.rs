@@ -563,7 +563,10 @@ fn setup_home_dev_with(state: &mut AppState, fixture: serde_json::Value) {
         state.bot_tasks.clear();
         state.attention_items.clear();
     }
-    for m in state.messages.iter_mut().filter(|m| m.role == ChatRole::Assistant) {
+    for m in Arc::make_mut(&mut state.messages)
+        .iter_mut()
+        .filter(|m| m.role == ChatRole::Assistant)
+    {
         m.trace_id = Some("trace-7f3a9c2e41".to_owned());
     }
     if let Some(cs) = state.conversation_state.as_mut() {
@@ -593,7 +596,10 @@ fn setup_home_dev(state: &mut AppState) {
 /// The trace button on user messages and on the running turn.
 fn setup_home_dev_running(state: &mut AppState) {
     setup_home_dev_with(state, json!({}));
-    for m in state.messages.iter_mut().filter(|m| m.role == ChatRole::User) {
+    for m in Arc::make_mut(&mut state.messages)
+        .iter_mut()
+        .filter(|m| m.role == ChatRole::User)
+    {
         m.trace_id = Some("trace-11b0".to_owned());
     }
     set_run(state, ConversationRun { trace_id: Some("trace-0c9d".to_owned()), ..run("running", None, Some("shell")) });
@@ -657,11 +663,11 @@ fn setup_home_dev_context_missing(state: &mut AppState) {
 }
 
 fn setup_home_empty(state: &mut AppState) {
-    state.messages.clear();
+    Arc::make_mut(&mut state.messages).clear();
 }
 
 fn setup_home_tools(state: &mut AppState) {
-    state.messages = vec![
+    state.messages = Arc::new(vec![
         message(
             "t1",
             ChatRole::User,
@@ -692,7 +698,7 @@ fn setup_home_tools(state: &mut AppState) {
             "The migration lock is still held by session `3e8379`. I've asked **Reviewer** to confirm before we release it.",
             "2026-11-29T18:00:10Z",
         ),
-    ];
+    ]);
     state.team_activity = vec![team_message(
         "n1",
         "main",
@@ -713,7 +719,7 @@ fn setup_home_tools(state: &mut AppState) {
 }
 
 fn short_transcript(state: &mut AppState) {
-    state.messages.truncate(2);
+    Arc::make_mut(&mut state.messages).truncate(2);
 }
 
 fn setup_home_running(state: &mut AppState) {
@@ -2104,7 +2110,7 @@ fn apply_base_fixture(state: &mut AppState) {
         ),
     ];
 
-    state.messages = vec![
+    state.messages = Arc::new(vec![
         ChatMessage {
             id: "m1".to_owned(),
             role: ChatRole::Assistant,
@@ -2145,7 +2151,7 @@ fn apply_base_fixture(state: &mut AppState) {
             created_at: Some("2026-11-29T18:03:00Z".to_owned()),
             trace_id: None,
         },
-    ];
+    ]);
 
     state.conversation_state = Some(ConversationState {
         active_run: None,

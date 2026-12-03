@@ -114,8 +114,12 @@ impl ChannelsView {
         let initial_gen = app_state.read(cx).connection_generation;
         // Loads as soon as the page is shown and the server is ready.
         let state_sub = cx.observe(&app_state, |this, state, cx| {
-            let next_gen = state.read(cx).connection_generation;
-            if next_gen != this.last_connection_generation {
+            let (next_gen, on_channels) = {
+                let s = state.read(cx);
+                (s.connection_generation, s.active_section == NavSection::Channels)
+            };
+            let prev_gen = this.last_connection_generation;
+            if next_gen != prev_gen {
                 this.last_connection_generation = next_gen;
                 this.channels = None;
                 this.picked = None;
@@ -132,7 +136,9 @@ impl ChannelsView {
             if this.channels.is_none() && this.visible(cx) {
                 this.reload(cx);
             }
-            cx.notify();
+            if on_channels || next_gen != prev_gen {
+                cx.notify();
+            }
         });
         let mut view = Self {
             app_state,

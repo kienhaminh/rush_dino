@@ -24,13 +24,13 @@ use crate::views::{
 /// sidebars show the same `chrome` frame and run on from the rail without a divider.
 pub struct RootShell {
     app_state: Entity<AppState>,
-    connect_view: Entity<ServerConnectView>,
-    chat_view: Entity<ChatView>,
-    brain_view: Entity<BrainView>,
-    board_view: Entity<BoardView>,
-    channels_view: Entity<ChannelsView>,
-    spaces_view: Entity<SpacesView>,
-    settings_view: Entity<SettingsView>,
+    connect_view: Option<Entity<ServerConnectView>>,
+    chat_view: Option<Entity<ChatView>>,
+    brain_view: Option<Entity<BrainView>>,
+    board_view: Option<Entity<BoardView>>,
+    channels_view: Option<Entity<ChannelsView>>,
+    spaces_view: Option<Entity<SpacesView>>,
+    settings_view: Option<Entity<SettingsView>>,
     /// Keeps window actions (menu bar, shortcuts) on the dispatch path when no control
     /// has focus.
     focus_handle: FocusHandle,
@@ -40,14 +40,6 @@ pub struct RootShell {
 
 impl RootShell {
     pub fn new(app_state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let connect_view = cx.new(|cx| ServerConnectView::new(app_state.clone(), window, cx));
-        let chat_view = cx.new(|cx| ChatView::new(app_state.clone(), window, cx));
-        let brain_view = cx.new(|cx| BrainView::new(app_state.clone(), window, cx));
-        let board_view = cx.new(|cx| BoardView::new(app_state.clone(), window, cx));
-        let channels_view = cx.new(|cx| ChannelsView::new(app_state.clone(), window, cx));
-        let spaces_view = cx.new(|cx| SpacesView::new(app_state.clone(), window, cx));
-        let settings_view = cx.new(|cx| SettingsView::new(app_state.clone(), window, cx));
-
         let state_sub = cx.observe(&app_state, |_, _, cx| cx.notify());
         let appearance_sub = window.observe_window_appearance(|window, cx| {
             sync_system_appearance(Some(window), cx);
@@ -74,27 +66,60 @@ impl RootShell {
 
         Self {
             app_state,
-            connect_view,
-            chat_view,
-            brain_view,
-            board_view,
-            channels_view,
-            spaces_view,
-            settings_view,
+            connect_view: None,
+            chat_view: None,
+            brain_view: None,
+            board_view: None,
+            channels_view: None,
+            spaces_view: None,
+            settings_view: None,
             focus_handle,
             window_title: String::new(),
             _subscriptions: vec![state_sub, appearance_sub, activation_sub, bounds_sub],
         }
     }
 
-    fn active_view(&self, section: NavSection) -> AnyElement {
+    fn ensure_chat_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<ChatView> {
+        let app_state = self.app_state.clone();
+        self.chat_view
+            .get_or_insert_with(|| cx.new(|cx| ChatView::new(app_state, window, cx)))
+            .clone()
+    }
+
+    fn active_view(
+        &mut self,
+        section: NavSection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let app_state = self.app_state.clone();
         match section {
-            NavSection::Chat => self.chat_view.clone().into_any_element(),
-            NavSection::Brain => self.brain_view.clone().into_any_element(),
-            NavSection::Board => self.board_view.clone().into_any_element(),
-            NavSection::Channels => self.channels_view.clone().into_any_element(),
-            NavSection::Spaces => self.spaces_view.clone().into_any_element(),
-            NavSection::Settings => self.settings_view.clone().into_any_element(),
+            NavSection::Chat => self.ensure_chat_view(window, cx).into_any_element(),
+            NavSection::Brain => self
+                .brain_view
+                .get_or_insert_with(|| cx.new(|cx| BrainView::new(app_state, window, cx)))
+                .clone()
+                .into_any_element(),
+            NavSection::Board => self
+                .board_view
+                .get_or_insert_with(|| cx.new(|cx| BoardView::new(app_state, window, cx)))
+                .clone()
+                .into_any_element(),
+            NavSection::Channels => self
+                .channels_view
+                .get_or_insert_with(|| cx.new(|cx| ChannelsView::new(app_state, window, cx)))
+                .clone()
+                .into_any_element(),
+            NavSection::Spaces => self
+                .spaces_view
+                .get_or_insert_with(|| cx.new(|cx| SpacesView::new(app_state, window, cx)))
+                .clone()
+                .into_any_element(),
+            NavSection::Settings => self
+                .settings_view
+                .get_or_insert_with(|| cx.new(|cx| SettingsView::new(app_state, window, cx)))
+                .clone()
+                .into_any_element(),
         }
     }
 }
@@ -135,9 +160,13 @@ impl Render for RootShell {
         };
         let rail_el = (!is_unconfigured).then(|| rail::render_rail(&self.app_state, window, cx));
         let active_view = if show_connect {
-            self.connect_view.clone().into_any_element()
+            let app_state = self.app_state.clone();
+            self.connect_view
+                .get_or_insert_with(|| cx.new(|cx| ServerConnectView::new(app_state, window, cx)))
+                .clone()
+                .into_any_element()
         } else {
-            self.active_view(active_section)
+            self.active_view(active_section, window, cx)
         };
 
         v_flex()
@@ -147,10 +176,10 @@ impl Render for RootShell {
                 this.app_state
                     .update(cx, |s, cx| s.navigate(NavSection::Settings, cx));
             }))
-            .on_action(cx.listener(|this, _: &NewConversation, _, cx| {
+            .on_action(cx.listener(|this, _: &NewConversation, window, cx| {
                 this.app_state
                     .update(cx, |s, cx| s.navigate(NavSection::Chat, cx));
-                this.chat_view
+                this.ensure_chat_view(window, cx)
                     .update(cx, |chat, cx| chat.create_new_chat(cx));
             }))
             .on_action(|_: &CloseWindow, window, _| window.remove_window())

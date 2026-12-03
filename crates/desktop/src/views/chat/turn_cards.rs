@@ -15,24 +15,20 @@ use gpui_component::{
 };
 
 use crate::fonts::{MONO_FONT_FAMILY, mono_font};
-use crate::models::{AgentSummary, ChatMessage, ConversationRun};
+use crate::models::ConversationRun;
 use crate::theme::{
     BUBBLE_MAX_WIDTH, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RushTheme, TYPE_BODY, TYPE_MICRO,
     TYPE_SECONDARY, ghost_button, icon_button,
 };
 use crate::views::chat::avatar::render_bot_avatar;
-use crate::views::chat::helpers::{AgentTurn, renderable_message_markdown};
+use crate::views::chat::transcript::RenderedReply;
 use crate::views::chat::view::ChatView;
 
 const VISIBLE_NOTE_BOTS: usize = 3;
 
-pub fn render_user_turn(message: &ChatMessage, add_top_gap: bool, rush: RushTheme) -> AnyElement {
-    render_direct_operator_message(&message.content, None, add_top_gap, rush)
-}
-
 pub fn render_direct_operator_message(
-    content: &str,
-    status_footer: Option<String>,
+    content: SharedString,
+    status_footer: Option<SharedString>,
     add_top_gap: bool,
     rush: RushTheme,
 ) -> AnyElement {
@@ -51,7 +47,7 @@ pub fn render_direct_operator_message(
                 .text_color(rush.on_user_bubble)
                 .text_size(TYPE_BODY)
                 .line_height(relative(1.5))
-                .child(content.to_owned()),
+                .child(content),
         )
         .when_some(status_footer, |this, footer| {
             this.child(
@@ -65,12 +61,12 @@ pub fn render_direct_operator_message(
 }
 
 fn render_assistant_markdown_bubble(
-    msg_key: &str,
-    markdown: String,
+    element_id: SharedString,
+    copy_prefix: SharedString,
+    markdown: SharedString,
     rush: RushTheme,
     md_style: TextViewStyle,
 ) -> AnyElement {
-    let block_key = msg_key.to_owned();
     div()
         .max_w(BUBBLE_MAX_WIDTH)
         .px_4()
@@ -81,14 +77,14 @@ fn render_assistant_markdown_bubble(
         .text_size(TYPE_BODY)
         .line_height(relative(1.5))
         .child(
-            TextView::markdown(SharedString::from(format!("md-{msg_key}")), markdown)
+            TextView::markdown(element_id, markdown)
                 .on_link_click(|href, _, _, cx| crate::views::links::open_message_link(href, cx))
                 .selectable(true)
                 .style(md_style)
                 .code_block_actions(move |block, _, _| {
                     let code = block.code();
                     let lang = block.lang();
-                    let copy_id = format!("copy-code-{block_key}-{}", code.len());
+                    let copy_id = format!("{copy_prefix}-{}", code.len());
                     h_flex()
                         .items_center()
                         .gap_1()
@@ -107,83 +103,81 @@ fn render_assistant_markdown_bubble(
         .into_any_element()
 }
 
-pub fn render_direct_bot_reply(item_id: &str, content: &str, rush: RushTheme) -> AnyElement {
-    let md_style = build_markdown_style(&rush);
+pub fn render_direct_bot_reply(
+    element_id: SharedString,
+    copy_prefix: SharedString,
+    content: SharedString,
+    rush: RushTheme,
+    md_style: TextViewStyle,
+) -> AnyElement {
     v_flex()
         .w_full()
         .items_start()
         .pt_1()
         .child(render_assistant_markdown_bubble(
-            item_id,
-            content.to_owned(),
+            element_id,
+            copy_prefix,
+            content,
             rush,
             md_style,
         ))
         .into_any_element()
 }
 
-pub fn render_agent_turn(
-    turn: &AgentTurn,
-    live: bool,
-    show_retry: bool,
-    last_user_prompt: Option<String>,
-    developer_mode: bool,
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn render_agent_turn(
+    replies: &[RenderedReply],
+    allow_retry: bool,
+    retry_element_id: SharedString,
+    last_user_prompt: Option<&SharedString>,
+    trace_id: Option<&str>,
+    trace_element_id: Option<SharedString>,
+    md_style: TextViewStyle,
     rush: RushTheme,
     cx: &mut Context<ChatView>,
 ) -> AnyElement {
-    let turn_id = turn.id.clone();
-    // Developer mode: the turn's trace (its replies share one), opened on demand.
-    let trace_id = developer_mode
-        .then(|| turn.replies.iter().rev().find_map(|m| m.trace_id.clone()))
-        .flatten();
-    let combined_text = turn.combined_text();
-    let allow_retry = !live && show_retry && last_user_prompt.is_some() && combined_text.is_empty();
-
-    if combined_text.is_empty() && !allow_retry && trace_id.is_none() {
+    if replies.is_empty() && !allow_retry && trace_id.is_none() {
         return div().into_any_element();
     }
-
-    let md_style = build_markdown_style(&rush);
 
     v_flex()
         .w_full()
         .items_start()
         .gap_1p5()
         .pt_1()
-        .children(turn.replies.iter().enumerate().filter_map(|(ix, msg)| {
-            let markdown = renderable_message_markdown(msg);
-            // A reply with no text (tool calls only) draws no empty bubble.
-            if markdown.trim().is_empty() {
-                return None;
-            }
-            let msg_key = if msg.id.is_empty() {
-                format!("{turn_id}-reply-{ix}")
-            } else {
-                msg.id.clone()
-            };
-            Some(render_assistant_markdown_bubble(&msg_key, markdown, rush, md_style.clone()))
+        .children(replies.iter().map(|reply| {
+            render_assistant_markdown_bubble(
+                reply.element_id.clone(),
+                reply.copy_prefix.clone(),
+                reply.markdown.clone(),
+                rush,
+                md_style.clone(),
+            )
         }))
-        .when_some(trace_id, |this, trace_id| {
-            this.child(trace_button(&format!("turn-{turn_id}"), trace_id, cx))
+        .when_some(trace_id.zip(trace_element_id), |this, (trace_id, trace_el_id)| {
+            this.child(trace_button_id(trace_el_id, trace_id.to_owned(), cx))
         })
         .when(allow_retry, |this| {
-            let prompt = last_user_prompt.clone().unwrap();
-            this.child(
-                ghost_button(SharedString::from(format!("retry-turn-{turn_id}")))
-                    .icon(IconName::RotateCw)
-                    .label("Retry")
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.send_text(prompt.clone(), cx);
-                    })),
-            )
+            if let Some(prompt) = last_user_prompt.cloned() {
+                this.child(
+                    ghost_button(retry_element_id)
+                        .icon(IconName::RotateCw)
+                        .label("Retry")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.send_text(prompt.to_string(), cx);
+                        })),
+                )
+            } else {
+                this
+            }
         })
         .into_any_element()
 }
 
 fn note_bot_identity<'a>(
     id: &'a str,
-    agents: &'a [AgentSummary],
-) -> (Option<&'a AgentSummary>, String, Option<&'a str>) {
+    agents: &'a [crate::models::AgentSummary],
+) -> (Option<&'a crate::models::AgentSummary>, String, Option<&'a str>) {
     let agent = agents.iter().find(|a| a.id == id);
     let name = if id == "main" {
         "Dino".to_owned()
@@ -208,7 +202,7 @@ fn note_bot_identity<'a>(
 pub fn render_agent_message_note(
     note_id: &str,
     target_agent_ids: &[String],
-    agents: &[AgentSummary],
+    agents: &[crate::models::AgentSummary],
     prefix: &str,
     rush: RushTheme,
     cx: &mut Context<ChatView>,
@@ -305,8 +299,12 @@ pub fn render_agent_message_note(
 }
 
 /// Developer mode: opens the message's trace (web `MessageTraceButton`).
-pub fn trace_button(key: &str, trace_id: String, cx: &mut Context<ChatView>) -> AnyElement {
-    icon_button(SharedString::from(format!("trace-{key}")))
+pub fn trace_button_id(
+    element_id: SharedString,
+    trace_id: String,
+    cx: &mut Context<ChatView>,
+) -> AnyElement {
+    icon_button(element_id)
         .icon(IconName::Search)
         .xsmall()
         .tooltip("View message trace")
@@ -314,6 +312,10 @@ pub fn trace_button(key: &str, trace_id: String, cx: &mut Context<ChatView>) -> 
             crate::views::chat::dev::open_trace(this.app_state().clone(), trace_id.clone(), window, cx);
         }))
         .into_any_element()
+}
+
+pub fn trace_button(key: &str, trace_id: String, cx: &mut Context<ChatView>) -> AnyElement {
+    trace_button_id(SharedString::from(format!("trace-{key}")), trace_id, cx)
 }
 
 const TYPING_DOT_BASE_OPACITY: f32 = 0.35;
@@ -438,7 +440,7 @@ pub fn render_failed_run_notice(error: Option<&str>, rush: RushTheme) -> AnyElem
         .into_any_element()
 }
 
-fn build_markdown_style(rush: &RushTheme) -> TextViewStyle {
+pub(crate) fn build_markdown_style(rush: &RushTheme) -> TextViewStyle {
     let mut code_block = StyleRefinement::default()
         .bg(rush.sunken)
         .rounded(RADIUS_MD)

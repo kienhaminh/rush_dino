@@ -2,8 +2,17 @@ use std::io::Read as _;
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
+
+fn shared_http_client() -> &'static reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .build()
+            .expect("failed to build shared backend HTTP client")
+    })
+}
 
 use anyhow::{Context, Result, bail};
 
@@ -148,15 +157,17 @@ impl BackendProcess {
     }
 
     async fn wait_until_remote_healthy(base_url: &str) -> Result<HealthResponse> {
-        let client = reqwest::Client::builder()
-            .timeout(REMOTE_HEALTH_TIMEOUT)
-            .build()
-            .context("failed to build remote healthcheck HTTP client")?;
+        let client = shared_http_client();
         let health_url = format!("{base_url}/healthz");
         let mut last_err = String::new();
 
         for attempt in 0..6 {
-            match client.get(&health_url).send().await {
+            match client
+                .get(&health_url)
+                .timeout(REMOTE_HEALTH_TIMEOUT)
+                .send()
+                .await
+            {
                 Ok(resp) if resp.status().is_success() => {
                     if let Ok(health) = resp.json::<HealthResponse>().await {
                         return Ok(health);
@@ -188,14 +199,12 @@ impl BackendProcess {
     }
 
     async fn verify_remote_auth(base_url: &str, secret_hex: &str) -> Result<()> {
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(5))
-            .build()
-            .context("failed to build remote auth HTTP client")?;
+        let client = shared_http_client();
         let key = Signer::decode_hex(secret_hex).map_err(|err| anyhow::anyhow!(err))?;
         let auth = Signer::authorization(&key, "GET", "/api/config", b"");
         let resp = client
             .get(format!("{base_url}/api/config"))
+            .timeout(Duration::from_secs(5))
             .header(reqwest::header::AUTHORIZATION, auth)
             .send()
             .await
@@ -220,14 +229,15 @@ impl BackendProcess {
         mut child: Option<&mut Child>,
         stderr_tail: Option<&Arc<Mutex<String>>>,
     ) -> Result<HealthResponse> {
-        let client = reqwest::Client::builder()
-            .timeout(LOCAL_HEALTH_TIMEOUT)
-            .build()
-            .context("failed to build healthcheck HTTP client")?;
+        let client = shared_http_client();
         let health_url = format!("{base_url}/healthz");
 
         for _ in 0..80 {
-            if let Ok(resp) = client.get(&health_url).send().await
+            if let Ok(resp) = client
+                .get(&health_url)
+                .timeout(LOCAL_HEALTH_TIMEOUT)
+                .send()
+                .await
                 && resp.status().is_success()
                 && let Ok(health) = resp.json::<HealthResponse>().await
             {

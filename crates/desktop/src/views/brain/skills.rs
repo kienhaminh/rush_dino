@@ -22,19 +22,12 @@ use super::{BrainView, Selected};
 
 pub(super) fn render(
     view: &mut BrainView,
+    data: &BrainData,
+    main_name: &str,
     floating: bool,
     rush: RushTheme,
     cx: &mut Context<BrainView>,
 ) -> AnyElement {
-    let state = view.app_state.read(cx);
-    let data = state.brain.clone();
-    let main_name = state
-        .agents
-        .iter()
-        .find(|a| a.id == "main")
-        .map(|a| a.name.clone())
-        .filter(|n| !n.trim().is_empty())
-        .unwrap_or_else(|| "Dino".to_owned());
     let skills = match &data.skills {
         BrainLoad::Ready(skills) => skills,
         BrainLoad::Failed(detail) => {
@@ -113,7 +106,7 @@ pub(super) fn render(
                     )))
                     .children(items.into_iter().map(|skill| {
                         let is_selected = selected_skill.as_deref() == Some(skill.name.as_str());
-                        skill_row(skill, &main_name, is_selected, rush, cx)
+                        skill_row(skill, main_name, is_selected, rush, cx)
                     }))
                     .into_any_element(),
             );
@@ -139,11 +132,11 @@ pub(super) fn render(
         data.skill_proposals
             .ready()
             .and_then(|list| list.iter().find(|p| p.id == id))
-            .map(|proposal| render_proposal_inspector(view, &data, proposal, floating, rush, cx))
+            .map(|proposal| render_proposal_inspector(view, data, proposal, floating, rush, cx))
     } else {
         selected_skill
             .and_then(|name| skills.iter().find(|s| s.name == name))
-            .map(|skill| render_inspector(skill, &main_name, floating, rush, cx))
+            .map(|skill| render_inspector(skill, main_name, floating, rush, cx))
     };
     if floating {
         div()

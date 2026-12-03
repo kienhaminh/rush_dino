@@ -101,16 +101,16 @@ impl DevPanel {
         let initial_gen = app_state.read(cx).connection_generation;
         // A new reply (new trace id) re-reads the breakdown while Context is actually visible.
         let sub = cx.observe(&app_state, |this, state, cx| {
-            let (next_gen, context_visible) = {
+            let (next_gen, context_visible, panel_visible) = {
                 let s = state.read(cx);
-                let visible = this.context_open
-                    && this.inspector_open
+                let panel_vis = this.inspector_open
                     && s.developer_mode
                     && s.active_section == NavSection::Chat
                     && s.active_bot_id.as_deref() == Some("main");
-                (s.connection_generation, visible)
+                (s.connection_generation, this.context_open && panel_vis, panel_vis)
             };
-            if next_gen != this.last_connection_generation {
+            let prev_gen = this.last_connection_generation;
+            if next_gen != prev_gen {
                 this.last_connection_generation = next_gen;
                 this.trace = Slot::default();
                 this.host = Slot::default();
@@ -121,7 +121,9 @@ impl DevPanel {
                 this.ensure_trace(false, cx);
             }
             this.sync_polling(cx);
-            cx.notify();
+            if panel_visible || next_gen != prev_gen {
+                cx.notify();
+            }
         });
         #[cfg_attr(not(feature = "visual-snapshot"), allow(unused_mut))]
         let mut panel = Self {

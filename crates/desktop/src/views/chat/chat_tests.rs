@@ -479,3 +479,50 @@ fn transcript_plan_sync_preserves_viewport_anchor_on_prepend_and_remeasures_stre
         }
     );
 }
+
+#[test]
+fn transcript_plan_precomputes_shared_string_markdown_and_surfaces_server_older_cursor() {
+    use crate::views::chat::transcript::{TranscriptRow, build_transcript_plan_with_older};
+
+    let options = build_bot_options(&[]);
+    let main_bot = active_bot_option(&options, None);
+    let long_markdown = "**world** with enough length to allocate a heap-backed SharedString";
+    let history = vec![
+        make_msg("u1", ChatRole::User, "hello"),
+        make_msg("a1", ChatRole::Assistant, long_markdown),
+    ];
+
+    let plan = build_transcript_plan_with_older(
+        main_bot,
+        &history,
+        &[],
+        &[],
+        &[],
+        None,
+        &[],
+        60,
+        false,
+        false,
+        true,
+    );
+    assert!(matches!(
+        plan.rows[0],
+        TranscriptRow::LoadOlder { hidden_turns: 0 }
+    ));
+
+    let agent_row = plan
+        .rows
+        .iter()
+        .find_map(|row| match row {
+            TranscriptRow::MainAgentTurn { replies, .. } => Some(replies),
+            _ => None,
+        })
+        .expect("agent row");
+    assert_eq!(agent_row.len(), 1);
+    assert_eq!(agent_row[0].markdown.as_ref(), long_markdown);
+    // Cloning heap-backed SharedString preserves exact underlying pointer for gpui-base fast-path.
+    assert_eq!(
+        agent_row[0].markdown.clone().as_ptr(),
+        agent_row[0].markdown.as_ptr()
+    );
+}

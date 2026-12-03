@@ -109,6 +109,7 @@ pub struct ApiClient {
     pub base_url: String,
     secret: Vec<u8>,
     client: Client,
+    sse_client: Client,
 }
 
 impl ApiClient {
@@ -118,10 +119,15 @@ impl ApiClient {
             .timeout(Duration::from_secs(30))
             .build()
             .expect("reqwest client construction failed");
+        let sse_client = Client::builder()
+            .connect_timeout(Duration::from_secs(10))
+            .build()
+            .expect("reqwest sse client construction failed");
         Ok(Self {
             base_url: base_url.into().trim_end_matches('/').to_owned(),
             secret,
             client,
+            sse_client,
         })
     }
 
@@ -402,12 +408,8 @@ impl ApiClient {
         let url = format!("{}{}", self.base_url, path);
         let auth = self.authorization("GET", &path, &[]);
 
-        let sse_client = Client::builder()
-            .connect_timeout(Duration::from_secs(10))
-            .build()
-            .map_err(|e| ApiError::new(e.to_string(), None, None))?;
-
-        let response = sse_client
+        let response = self
+            .sse_client
             .get(&url)
             .header("Authorization", auth)
             .header("Accept", "text/event-stream")

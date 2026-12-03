@@ -191,7 +191,8 @@ impl SettingsView {
                     s.active_section == NavSection::Settings,
                 )
             };
-            if next_gen != this.last_connection_generation {
+            let prev_gen = this.last_connection_generation;
+            if next_gen != prev_gen {
                 this.last_connection_generation = next_gen;
                 this.loaded_for_generation = None;
                 this.reset_cached_server_data();
@@ -209,7 +210,9 @@ impl SettingsView {
                 this.loaded_for_generation = Some(next_gen);
                 this.reload_all(cx);
             }
-            cx.notify();
+            if on_settings || next_gen != prev_gen {
+                cx.notify();
+            }
         });
 
         let metrics = cx.new(|cx| crate::views::metrics::MetricsPanel::new(app_state.clone(), cx));
@@ -352,22 +355,22 @@ impl SettingsView {
         self.cli_providers_loading = true;
         self.refresh_connectors(cx);
 
+        let fast_api = api.clone();
         self.spawn_api(
             cx,
             async move {
-                let config = api.get_config().await;
-                let credentials = api.get_credentials().await;
-                let profiles = api.list_profiles().await;
-                let update_status = api.get_version_status().await;
-                let cli_providers = api.get_cli_providers().await;
-                (config, credentials, profiles, update_status, cli_providers)
+                tokio::join!(
+                    fast_api.get_config(),
+                    fast_api.get_credentials(),
+                    fast_api.list_profiles(),
+                    fast_api.get_version_status(),
+                )
             },
-            move |view, (config_res, creds_res, profiles_res, update_res, cli_res), _| {
+            move |view, (config_res, creds_res, profiles_res, update_res), _| {
                 if view.last_connection_generation != conn_gen {
                     return;
                 }
                 view.loading_data = false;
-                view.cli_providers_loading = false;
                 match config_res {
                     Ok(cfg) => {
                         view.config_error = None;
@@ -385,6 +388,17 @@ impl SettingsView {
                 if let Ok(status) = update_res {
                     view.update_status = Some(status);
                 }
+            },
+        );
+
+        self.spawn_api(
+            cx,
+            async move { api.get_cli_providers().await },
+            move |view, cli_res, _| {
+                if view.last_connection_generation != conn_gen {
+                    return;
+                }
+                view.cli_providers_loading = false;
                 match cli_res {
                     Ok(clis) => {
                         view.cli_providers = Some(Ok(clis));
@@ -706,7 +720,7 @@ impl SettingsView {
                                 Some(("Credentials updated.".to_owned(), false));
                             view.app_state.update(cx, |s, cx| {
                                 s.refresh_usage(cx);
-                                s.refresh_setup_catalog(cx);
+                                s.force_refresh_setup_catalog(cx);
                             });
                             if existing_or_id_was_none {
                                 view.reload_all(cx);
@@ -841,7 +855,7 @@ impl SettingsView {
                                 active.message = Some("OpenRouter connected.".to_owned());
                             }
                             view.app_state
-                                .update(cx, |s, cx| s.refresh_setup_catalog(cx));
+                                .update(cx, |s, cx| s.force_refresh_setup_catalog(cx));
                             view.reload_all(cx);
                         }
                         Ok(false) => {}

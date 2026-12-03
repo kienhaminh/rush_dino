@@ -50,13 +50,12 @@ pub fn render_sidebar(
     let search_query = view.search_input().read(cx).value().to_string();
     let query_lower = search_query.trim().to_ascii_lowercase();
 
-    let main_agent = app_state.agents.iter().find(|a| a.id == "main").cloned();
+    let main_agent = app_state.agents.iter().find(|a| a.id == "main");
     let main_name = main_agent
-        .as_ref()
         .map(|a| a.name.clone())
         .unwrap_or_else(|| "Dino".to_owned());
 
-    let mut peers: Vec<AgentSummary> = app_state
+    let mut peers: Vec<&AgentSummary> = app_state
         .agents
         .iter()
         .filter(|a| a.id != "main")
@@ -66,14 +65,17 @@ pub fn render_sidebar(
                 || a.id.to_ascii_lowercase().contains(&query_lower)
                 || a.description.to_ascii_lowercase().contains(&query_lower)
         })
-        .cloned()
         .collect();
-    peers.sort_by(|a, b| {
-        a.name
-            .to_ascii_lowercase()
-            .cmp(&b.name.to_ascii_lowercase())
-            .then_with(|| a.id.cmp(&b.id))
-    });
+    if !peers.windows(2).all(|w| {
+        (w[0].name.to_ascii_lowercase(), &w[0].id) <= (w[1].name.to_ascii_lowercase(), &w[1].id)
+    }) {
+        peers.sort_by(|a, b| {
+            a.name
+                .to_ascii_lowercase()
+                .cmp(&b.name.to_ascii_lowercase())
+                .then_with(|| a.id.cmp(&b.id))
+        });
+    }
 
     let conversations: Vec<ConversationSummary> = if view.search_open() && !query_lower.is_empty()
     {
@@ -157,7 +159,7 @@ pub fn render_sidebar(
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.select_bot("main".to_owned(), cx);
                 }))
-                .child(render_bot_avatar(main_agent.as_ref(), "main", 56.0, cx))
+                .child(render_bot_avatar(main_agent, "main", 56.0, cx))
                 .child(
                     div()
                         .text_size(TYPE_BODY)
@@ -231,7 +233,7 @@ pub fn render_sidebar(
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.select_bot(id.clone(), cx);
                             }))
-                            .child(render_bot_avatar(Some(&agent), &agent.id, 36.0, cx))
+                            .child(render_bot_avatar(Some(agent), &agent.id, 36.0, cx))
                             .child(
                                 v_flex()
                                     .flex_1()

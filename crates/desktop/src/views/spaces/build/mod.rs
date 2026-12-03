@@ -30,7 +30,7 @@ use crate::models::space_build::{
 use crate::models::space_office::{MessageLink, message_link, page_title};
 use crate::models::space_pages::{Load, space_gate};
 use crate::views::spaces::gate::{GateCopy, GateHost, GateState, render_gate};
-use crate::state::AppState;
+use crate::state::{AppState, NavSection};
 use crate::theme::ActiveRushTheme;
 
 const BUILD_GATE: GateCopy = GateCopy {
@@ -168,7 +168,14 @@ impl BuildSpaceView {
                 cx.notify();
             }
         });
-        let state_sub = cx.observe(&app_state, |_, _, cx| cx.notify());
+        let state_sub = cx.observe(&app_state, |_, state, cx| {
+            let s = state.read(cx);
+            if s.active_section == NavSection::Spaces
+                && s.space_pages.active.as_deref() == Some("build")
+            {
+                cx.notify();
+            }
+        });
 
         app_state.update(cx, |s, cx| s.load_build(cx));
         Self::start_refresh(app_state.clone(), cx);

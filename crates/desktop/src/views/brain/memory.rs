@@ -29,21 +29,21 @@ use super::{BrainView, Selected};
 
 pub(super) fn render(
     view: &mut BrainView,
+    data: &BrainData,
     floating: bool,
     rush: RushTheme,
     window: &mut Window,
     cx: &mut Context<BrainView>,
 ) -> AnyElement {
-    let data = view.app_state.read(cx).brain.clone();
     let now = chrono::Local::now();
     let mut filter = view.filter.clone();
     filter.query = view.query.clone();
 
-    let header = render_header(view, &data, rush, cx);
+    let header = render_header(view, data, rush, cx);
     let body = if view.history {
-        render_history(view, &data, &filter, &now, rush, cx)
+        render_history(view, data, &filter, &now, rush, cx)
     } else {
-        render_list(view, &data, &filter, &now, rush, cx)
+        render_list(view, data, &filter, &now, rush, cx)
     };
     let main = v_flex()
         .flex_1()
@@ -54,7 +54,7 @@ pub(super) fn render(
 
     let inspector = match &view.selected {
         Some(Selected::Entry(id)) => {
-            render_inspector(view, &data, id, floating, &now, rush, window, cx)
+            render_inspector(view, data, id, floating, &now, rush, window, cx)
         }
         _ => None,
     };

@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Local, NaiveDate};
+use gpui::SharedString;
 use serde_json::Value;
 
 use crate::models::{
@@ -25,6 +26,8 @@ pub struct AgentTurn {
     pub replied_at: Option<String>,
     pub message_ids: Vec<String>,
     pub replies: Vec<ChatMessage>,
+    pub reply_markdowns: Vec<SharedString>,
+    pub combined_text_len: usize,
     pub thinking: Vec<String>,
     pub tool_activities: Vec<ToolActivityItem>,
     pub step_count: usize,
@@ -32,7 +35,24 @@ pub struct AgentTurn {
 }
 
 impl AgentTurn {
+    pub fn has_reply_text(&self) -> bool {
+        !self.reply_markdowns.is_empty()
+    }
+
+    pub fn combined_text_len(&self) -> usize {
+        self.combined_text_len
+    }
+
+    #[cfg(test)]
     pub fn combined_text(&self) -> String {
+        if !self.reply_markdowns.is_empty() {
+            return self
+                .reply_markdowns
+                .iter()
+                .map(|s| s.as_ref())
+                .collect::<Vec<_>>()
+                .join("\n\n");
+        }
         self.replies
             .iter()
             .map(renderable_message_markdown)
@@ -90,6 +110,8 @@ pub fn group_messages_into_turns(messages: &[ChatMessage]) -> Vec<TranscriptTurn
             replied_at: None,
             message_ids: Vec::new(),
             replies: Vec::new(),
+            reply_markdowns: Vec::new(),
+            combined_text_len: 0,
             thinking: Vec::new(),
             tool_activities: Vec::new(),
             step_count: 0,
@@ -115,14 +137,9 @@ pub fn group_messages_into_turns(messages: &[ChatMessage]) -> Vec<TranscriptTurn
 
         if let Some(calls) = &message.tool_calls {
             for call in calls {
-                let args = if call.arguments.is_null() {
-                    String::new()
-                } else {
-                    serde_json::to_string(&call.arguments).unwrap_or_default()
-                };
                 turn.tool_activities.push(ToolActivityItem {
                     name: call.name.clone(),
-                    detail: truncate_chars(&args, 180),
+                    detail: String::new(),
                     is_result: false,
                 });
             }
@@ -130,16 +147,23 @@ pub fn group_messages_into_turns(messages: &[ChatMessage]) -> Vec<TranscriptTurn
 
         if message.role == ChatRole::Tool {
             turn.step_count += 1;
-            let detail = renderable_message_markdown(message);
-            if !detail.is_empty() {
+            if has_renderable_content(message) {
                 turn.tool_activities.push(ToolActivityItem {
                     name: "Tool output".to_owned(),
-                    detail: truncate_chars(&detail, 220),
+                    detail: String::new(),
                     is_result: true,
                 });
             }
-        } else if !renderable_message_markdown(message).is_empty() {
-            turn.replies.push(message.clone());
+        } else {
+            let markdown = renderable_message_markdown(message);
+            if !markdown.is_empty() {
+                if !turn.reply_markdowns.is_empty() {
+                    turn.combined_text_len += 2; // "\n\n"
+                }
+                turn.combined_text_len += markdown.len();
+                turn.reply_markdowns.push(SharedString::from(markdown));
+                turn.replies.push(message.clone());
+            }
         }
     }
 
@@ -158,6 +182,21 @@ pub fn paginate_turns(turns: &[TranscriptTurn], visible_limit: usize) -> (usize,
         let start = turns.len() - visible_limit;
         (start, &turns[start..])
     }
+}
+
+fn has_renderable_content(message: &ChatMessage) -> bool {
+    if !message.content.trim().is_empty() {
+        return true;
+    }
+    if let Some(rich) = &message.rich_content {
+        if !rich.fallback_text.trim().is_empty() {
+            return true;
+        }
+        if !rich.blocks.is_empty() {
+            return !renderable_message_markdown(message).is_empty();
+        }
+    }
+    false
 }
 
 /// Resolves Markdown/text content for a chat message, falling back cleanly when rich content or
@@ -289,10 +328,6 @@ pub fn format_day_label_with_today(timestamp: Option<&str>, today: NaiveDate) ->
     } else {
         Some(local_date.format("%-d %b").to_string())
     }
-}
-
-pub fn format_day_label(timestamp: Option<&str>) -> Option<String> {
-    format_day_label_with_today(timestamp, Local::now().date_naive())
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -492,17 +527,53 @@ pub fn group_agent_notes_by_turn_index(
     }
     dispatches.sort_by_key(|(_, ms)| *ms);
 
-    let mut buckets: HashMap<usize, Vec<&TeamMessage>> = HashMap::new();
-    for (item, time_ms) in dispatches {
-        let mut target_index = 0usize;
-        for &(index, turn_ms) in &parsed_turns {
-            if let Some(t_ms) = turn_ms
-                && t_ms <= time_ms
-            {
-                target_index = index;
+    let is_monotonic = {
+        let mut prev: Option<i64> = None;
+        let mut ok = true;
+        for &(_, turn_ms) in &parsed_turns {
+            if let Some(ms) = turn_ms {
+                if let Some(p) = prev
+                    && ms < p
+                {
+                    ok = false;
+                    break;
+                }
+                prev = Some(ms);
             }
         }
-        buckets.entry(target_index).or_default().push(item);
+        ok
+    };
+
+    let mut buckets: HashMap<usize, Vec<&TeamMessage>> = HashMap::new();
+    if is_monotonic {
+        let mut cursor = 0usize;
+        let mut current_target = 0usize;
+        for (item, time_ms) in dispatches {
+            while cursor < parsed_turns.len() {
+                let (index, turn_ms) = parsed_turns[cursor];
+                match turn_ms {
+                    Some(t_ms) if t_ms <= time_ms => {
+                        current_target = index;
+                        cursor += 1;
+                    }
+                    Some(_) => break,
+                    None => cursor += 1,
+                }
+            }
+            buckets.entry(current_target).or_default().push(item);
+        }
+    } else {
+        for (item, time_ms) in dispatches {
+            let mut target_index = 0usize;
+            for &(index, turn_ms) in &parsed_turns {
+                if let Some(t_ms) = turn_ms
+                    && t_ms <= time_ms
+                {
+                    target_index = index;
+                }
+            }
+            buckets.entry(target_index).or_default().push(item);
+        }
     }
 
     for (index, items) in buckets {
@@ -527,14 +598,4 @@ pub fn group_agent_notes_by_turn_index(
     }
 
     result
-}
-
-fn truncate_chars(text: &str, max_chars: usize) -> String {
-    let mut chars = text.chars();
-    let collected: String = chars.by_ref().take(max_chars).collect();
-    if chars.next().is_some() {
-        format!("{collected}…")
-    } else {
-        collected
-    }
 }

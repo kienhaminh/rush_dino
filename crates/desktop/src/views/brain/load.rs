@@ -15,93 +15,46 @@ impl AppState {
         let generation = self.brain.begin_load();
         cx.notify();
 
-        let client = api.clone();
         self.spawn_tokio(
             cx,
-            async move { client.brain_records().await },
-            move |s, result, _| {
-                if s.brain.is_current(generation) {
-                    s.brain.records = into_load(result);
-                }
+            async move {
+                tokio::join!(
+                    api.brain_records(),
+                    api.brain_pins(),
+                    api.brain_changes(),
+                    api.brain_skills(),
+                    api.brain_skill_proposals(),
+                    api.brain_health(),
+                    api.brain_sim(),
+                    api.brain_agenda(),
+                    api.brain_research_briefs(),
+                )
             },
-        );
-        let client = api.clone();
-        self.spawn_tokio(
-            cx,
-            async move { client.brain_pins().await },
-            move |s, result, _| {
-                if s.brain.is_current(generation) {
-                    s.brain.pins = into_load(result);
+            move |s,
+                  (
+                      records,
+                      pins,
+                      changes,
+                      skills,
+                      skill_proposals,
+                      health,
+                      sim,
+                      agenda,
+                      briefs,
+                  ),
+                  _| {
+                if !s.brain.is_current(generation) {
+                    return;
                 }
-            },
-        );
-        let client = api.clone();
-        self.spawn_tokio(
-            cx,
-            async move { client.brain_changes().await },
-            move |s, result, _| {
-                if s.brain.is_current(generation) {
-                    s.brain.changes = into_load(result);
-                }
-            },
-        );
-        let client = api.clone();
-        self.spawn_tokio(
-            cx,
-            async move { client.brain_skills().await },
-            move |s, result, _| {
-                if s.brain.is_current(generation) {
-                    s.brain.skills = into_load(result);
-                }
-            },
-        );
-        let client = api.clone();
-        self.spawn_tokio(
-            cx,
-            async move { client.brain_skill_proposals().await },
-            move |s, result, _| {
-                if s.brain.is_current(generation) {
-                    s.brain.skill_proposals = into_load(result);
-                }
-            },
-        );
-        let client = api.clone();
-        self.spawn_tokio(
-            cx,
-            async move { client.brain_health().await },
-            move |s, result, _| {
-                if s.brain.is_current(generation) {
-                    s.brain.health = into_load(result);
-                }
-            },
-        );
-        let client = api.clone();
-        self.spawn_tokio(
-            cx,
-            async move { client.brain_sim().await },
-            move |s, result, _| {
-                if s.brain.is_current(generation) {
-                    s.brain.sim = into_load(result);
-                }
-            },
-        );
-        let client = api.clone();
-        self.spawn_tokio(
-            cx,
-            async move { client.brain_agenda().await },
-            move |s, result, _| {
-                if s.brain.is_current(generation) {
-                    s.brain.agenda = into_load(result);
-                }
-            },
-        );
-        self.spawn_tokio(
-            cx,
-            async move { api.brain_research_briefs().await },
-            move |s, result, _| {
-                if s.brain.is_current(generation) {
-                    s.brain.briefs = into_load(result);
-                }
+                s.brain.records = into_load(records);
+                s.brain.pins = into_load(pins);
+                s.brain.changes = into_load(changes);
+                s.brain.skills = into_load(skills);
+                s.brain.skill_proposals = into_load(skill_proposals);
+                s.brain.health = into_load(health);
+                s.brain.sim = into_load(sim);
+                s.brain.agenda = into_load(agenda);
+                s.brain.briefs = into_load(briefs);
             },
         );
     }

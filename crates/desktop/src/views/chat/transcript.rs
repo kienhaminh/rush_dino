@@ -3,12 +3,13 @@ use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::sync::Arc;
 
+use chrono::Local;
 use gpui::{
     AnyElement, Context, FollowMode, InteractiveElement as _, IntoElement, ParentElement as _,
-    Pixels, StatefulInteractiveElement as _, Styled as _, Window, div, list,
+    Pixels, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, list,
     prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Icon, IconName, h_flex, scroll::ScrollableElement as _, v_flex};
+use gpui_component::{Icon, IconName, h_flex, scroll::ScrollableElement as _, text::TextViewStyle, v_flex};
 
 use crate::models::{AgentMood, AgentSummary, ChatMessage, ConversationRun, InputRequest, TeamMessage};
 use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
@@ -18,14 +19,14 @@ use crate::theme::{
 };
 use crate::views::chat::avatar::render_bot_avatar;
 use crate::views::chat::helpers::{
-    AgentTurn, BotOption, TranscriptTurn, active_bot_option, build_bot_options, format_day_label,
+    BotOption, TranscriptTurn, active_bot_option, build_bot_options, format_day_label_with_today,
     group_agent_notes_by_turn_index, group_messages_into_turns, is_human_or_main, paginate_turns,
 };
 use crate::views::chat::input_requests::render_pending_input_request;
 use crate::views::chat::turn_cards::{
     render_active_run_bubble, render_agent_message_note, render_agent_turn,
     render_direct_bot_reply, render_direct_operator_message, render_failed_run_notice,
-    render_user_turn, render_working_bubble, trace_button,
+    render_working_bubble, trace_button, trace_button_id,
 };
 use crate::views::chat::view::ChatView;
 
@@ -38,22 +39,57 @@ const SENDER_CHANGE_EXTRA: Pixels = px(12.0);
 /// Extra top space before a handoff note (`Messaged …`), so it sits `12px` from the bubble.
 const NOTE_EXTRA: Pixels = px(8.0);
 
+#[derive(Clone)]
+pub(crate) struct RenderedReply {
+    pub element_id: SharedString,
+    pub copy_prefix: SharedString,
+    pub markdown: SharedString,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct TranscriptCacheKey {
+    pub conversation_id: String,
+    pub active_bot_id: Option<String>,
+    pub developer_mode: bool,
+    pub visible_turn_limit: usize,
+    pub messages_version: u64,
+    pub agents_version: u64,
+    pub activity_version: u64,
+    pub direct_messages_version: u64,
+    pub conv_state_version: u64,
+    pub connection_generation: u64,
+    pub has_older_messages: bool,
+    pub messages_ptr: usize,
+    pub messages_len: usize,
+    pub agents_len: usize,
+    pub activity_len: usize,
+    pub direct_len: usize,
+}
+
 pub(crate) enum TranscriptRow {
     LoadOlder {
         hidden_turns: usize,
     },
-    DayDivider(String),
+    DayDivider(SharedString),
     MainUserTurn {
-        msg: ChatMessage,
+        content: SharedString,
+        content_len: usize,
+        id: String,
         trace_id: Option<String>,
+        trace_element_id: Option<SharedString>,
         extra_top: Pixels,
     },
     MainAgentTurn {
-        turn: AgentTurn,
+        turn_id: String,
+        replies: Vec<RenderedReply>,
+        combined_text_len: usize,
         live: bool,
         show_retry: bool,
-        last_user_prompt: Option<String>,
-        developer_mode: bool,
+        allow_retry: bool,
+        retry_element_id: SharedString,
+        last_user_prompt: Option<SharedString>,
+        trace_id: Option<String>,
+        trace_element_id: Option<SharedString>,
         extra_top: Pixels,
     },
     AgentNote {
@@ -68,13 +104,17 @@ pub(crate) enum TranscriptRow {
         extra_top: Pixels,
     },
     PeerOperatorMessage {
-        content: String,
-        status_footer: Option<String>,
+        content: SharedString,
+        content_len: usize,
+        status_footer: Option<SharedString>,
         extra_top: Pixels,
     },
     PeerBotReply {
         id: String,
-        content: String,
+        element_id: SharedString,
+        copy_prefix: SharedString,
+        content: SharedString,
+        content_len: usize,
         extra_top: Pixels,
     },
     PeerWorking {
@@ -213,6 +253,7 @@ pub(crate) fn plan_list_sync(
     }
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn build_transcript_plan(
     active_bot: &BotOption,
@@ -226,60 +267,123 @@ pub(crate) fn build_transcript_plan(
     bot_is_working: bool,
     developer_mode: bool,
 ) -> TranscriptPlan {
+    build_transcript_plan_with_older(
+        active_bot,
+        combined_messages,
+        direct_messages,
+        team_activity,
+        agents,
+        active_run,
+        pending_requests,
+        visible_turn_limit,
+        bot_is_working,
+        developer_mode,
+        false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_transcript_plan_with_older(
+    active_bot: &BotOption,
+    combined_messages: &[ChatMessage],
+    direct_messages: &[TeamMessage],
+    team_activity: &[TeamMessage],
+    agents: &[AgentSummary],
+    active_run: Option<&ConversationRun>,
+    pending_requests: &[InputRequest],
+    visible_turn_limit: usize,
+    bot_is_working: bool,
+    developer_mode: bool,
+    has_older_server: bool,
+) -> TranscriptPlan {
     let mut rows = Vec::new();
     let mut keys = Vec::new();
     let is_live = active_bot.is_main && active_run.is_some_and(ConversationRun::is_active);
     let has_pending_requests = !pending_requests.is_empty();
+    let today = Local::now().date_naive();
 
     if active_bot.is_main {
         let turns = group_messages_into_turns(combined_messages);
         let (hidden_turns, visible_turns) = paginate_turns(&turns, visible_turn_limit);
         let last_turn_id = visible_turns.last().map(|t| t.id().to_owned());
-        let last_user_prompt = combined_messages
+        let last_user_prompt: Option<SharedString> = combined_messages
             .iter()
             .rev()
             .find(|m| m.role == crate::models::ChatRole::User)
-            .map(|m| m.content.clone());
+            .map(|m| SharedString::from(m.content.clone()));
         let first_day_label = visible_turns
             .first()
-            .and_then(|t| format_day_label(t.created_at()));
+            .and_then(|t| format_day_label_with_today(t.created_at(), today));
         let agent_notes = group_agent_notes_by_turn_index(visible_turns, team_activity);
 
-        if hidden_turns > 0 {
+        if hidden_turns > 0 || has_older_server {
             rows.push(TranscriptRow::LoadOlder { hidden_turns });
             keys.push(format!("load-older:{hidden_turns}"));
         }
         if let Some(day) = first_day_label {
             keys.push(format!("day:{day}"));
-            rows.push(TranscriptRow::DayDivider(day));
+            rows.push(TranscriptRow::DayDivider(SharedString::from(day)));
         }
         for (ix, turn) in visible_turns.iter().enumerate() {
             match turn {
                 TranscriptTurn::User(msg) => {
                     let trace_id = msg.trace_id.clone().filter(|_| developer_mode);
+                    let trace_element_id = trace_id
+                        .as_ref()
+                        .map(|_| SharedString::from(format!("trace-user-{}", msg.id)));
                     keys.push(format!("user:{}", msg.id));
                     rows.push(TranscriptRow::MainUserTurn {
-                        msg: msg.clone(),
+                        content: SharedString::from(msg.content.clone()),
+                        content_len: msg.content.len(),
+                        id: msg.id.clone(),
                         trace_id,
+                        trace_element_id,
                         extra_top: if ix > 0 { SENDER_CHANGE_EXTRA } else { px(0.0) },
                     });
                 }
                 TranscriptTurn::Agent(agent_turn) => {
                     let is_last = last_turn_id.as_deref() == Some(agent_turn.id.as_str());
-                    let allow_retry = !is_live
-                        && is_last
-                        && last_user_prompt.is_some()
-                        && agent_turn.combined_text().is_empty();
-                    let has_trace = developer_mode
-                        && agent_turn.replies.iter().any(|m| m.trace_id.is_some());
-                    if !agent_turn.combined_text().is_empty() || allow_retry || has_trace {
-                        keys.push(format!("agent:{}", agent_turn.id));
+                    let has_text = agent_turn.has_reply_text();
+                    let allow_retry =
+                        !is_live && is_last && last_user_prompt.is_some() && !has_text;
+                    let trace_id = developer_mode
+                        .then(|| agent_turn.replies.iter().rev().find_map(|m| m.trace_id.clone()))
+                        .flatten();
+                    if has_text || allow_retry || trace_id.is_some() {
+                        let turn_id = &agent_turn.id;
+                        let replies: Vec<RenderedReply> = agent_turn
+                            .replies
+                            .iter()
+                            .zip(agent_turn.reply_markdowns.iter())
+                            .enumerate()
+                            .map(|(reply_ix, (msg, markdown))| {
+                                let msg_key = if msg.id.is_empty() {
+                                    format!("{turn_id}-reply-{reply_ix}")
+                                } else {
+                                    msg.id.clone()
+                                };
+                                RenderedReply {
+                                    element_id: SharedString::from(format!("md-{msg_key}")),
+                                    copy_prefix: SharedString::from(format!("copy-code-{msg_key}")),
+                                    markdown: markdown.clone(),
+                                }
+                            })
+                            .collect();
+                        let trace_element_id = trace_id
+                            .as_ref()
+                            .map(|_| SharedString::from(format!("trace-turn-{turn_id}")));
+                        keys.push(format!("agent:{turn_id}"));
                         rows.push(TranscriptRow::MainAgentTurn {
-                            turn: agent_turn.clone(),
+                            turn_id: turn_id.clone(),
+                            replies,
+                            combined_text_len: agent_turn.combined_text_len(),
                             live: is_live && is_last,
                             show_retry: !is_live && is_last,
+                            allow_retry,
+                            retry_element_id: SharedString::from(format!("retry-turn-{turn_id}")),
                             last_user_prompt: last_user_prompt.clone(),
-                            developer_mode,
+                            trace_id,
+                            trace_element_id,
                             extra_top: if ix > 0 { SENDER_CHANGE_EXTRA } else { px(0.0) },
                         });
                     }
@@ -300,12 +404,12 @@ pub(crate) fn build_transcript_plan(
         let mut prev_day: Option<String> = None;
         let mut prev_side: Option<&'static str> = None;
         for item in direct_messages {
-            let day = format_day_label(Some(item.created_at.as_str()));
+            let day = format_day_label_with_today(Some(item.created_at.as_str()), today);
             let show_day = day.is_some() && day != prev_day;
             if let Some(label) = day {
                 if show_day {
                     keys.push(format!("day:{label}"));
-                    rows.push(TranscriptRow::DayDivider(label.clone()));
+                    rows.push(TranscriptRow::DayDivider(SharedString::from(label.clone())));
                 }
                 prev_day = Some(label);
             }
@@ -344,14 +448,15 @@ pub(crate) fn build_transcript_plan(
                     } else {
                         "Working"
                     };
-                    Some(format!("{via}{status}"))
+                    Some(SharedString::from(format!("{via}{status}")))
                 } else {
                     None
                 };
                 let sender_change = !show_day && prev_side.is_some_and(|side| side != "operator");
                 keys.push(format!("peer-op:{}", item.id));
                 rows.push(TranscriptRow::PeerOperatorMessage {
-                    content: item.content.clone(),
+                    content: SharedString::from(item.content.clone()),
+                    content_len: item.content.len(),
                     status_footer,
                     extra_top: if sender_change {
                         SENDER_CHANGE_EXTRA
@@ -365,7 +470,10 @@ pub(crate) fn build_transcript_plan(
                 keys.push(format!("peer-bot:{}", item.id));
                 rows.push(TranscriptRow::PeerBotReply {
                     id: item.id.clone(),
-                    content: item.content.clone(),
+                    element_id: SharedString::from(format!("md-{}", item.id)),
+                    copy_prefix: SharedString::from(format!("copy-code-{}", item.id)),
+                    content: SharedString::from(item.content.clone()),
+                    content_len: item.content.len(),
                     extra_top: if sender_change {
                         SENDER_CHANGE_EXTRA
                     } else {
@@ -430,16 +538,28 @@ pub(crate) fn build_transcript_plan(
 
 fn hash_row_tail(row: &TranscriptRow, hasher: &mut DefaultHasher) {
     match row {
-        TranscriptRow::MainAgentTurn { turn, live, show_retry, .. } => {
-            turn.id.hash(hasher);
-            turn.combined_text().len().hash(hasher);
-            turn.replies.len().hash(hasher);
+        TranscriptRow::MainAgentTurn {
+            turn_id,
+            combined_text_len,
+            replies,
+            live,
+            show_retry,
+            ..
+        } => {
+            turn_id.hash(hasher);
+            combined_text_len.hash(hasher);
+            replies.len().hash(hasher);
             live.hash(hasher);
             show_retry.hash(hasher);
         }
-        TranscriptRow::MainUserTurn { msg, trace_id, .. } => {
-            msg.id.hash(hasher);
-            msg.content.len().hash(hasher);
+        TranscriptRow::MainUserTurn {
+            id,
+            content_len,
+            trace_id,
+            ..
+        } => {
+            id.hash(hasher);
+            content_len.hash(hasher);
             trace_id.is_some().hash(hasher);
         }
         TranscriptRow::ActiveRun { run, trace_id, .. } => {
@@ -452,13 +572,19 @@ fn hash_row_tail(row: &TranscriptRow, hasher: &mut DefaultHasher) {
         TranscriptRow::FailedRun { error, .. } => {
             error.hash(hasher);
         }
-        TranscriptRow::PeerOperatorMessage { content, status_footer, .. } => {
-            content.len().hash(hasher);
-            status_footer.hash(hasher);
+        TranscriptRow::PeerOperatorMessage {
+            content_len,
+            status_footer,
+            ..
+        } => {
+            content_len.hash(hasher);
+            status_footer.as_ref().map(|s| s.as_ref()).hash(hasher);
         }
-        TranscriptRow::PeerBotReply { id, content, .. } => {
+        TranscriptRow::PeerBotReply {
+            id, content_len, ..
+        } => {
             id.hash(hasher);
-            content.len().hash(hasher);
+            content_len.hash(hasher);
         }
         TranscriptRow::PendingInputRequest { request, primary, .. } => {
             request.request_id.hash(hasher);
@@ -468,18 +594,24 @@ fn hash_row_tail(row: &TranscriptRow, hasher: &mut DefaultHasher) {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_transcript_row(
     row: &TranscriptRow,
     ix: usize,
     total_rows: usize,
     agents: &[AgentSummary],
     view: &ChatView,
+    md_style: TextViewStyle,
     rush: RushTheme,
     cx: &mut Context<ChatView>,
 ) -> AnyElement {
     let inner = match row {
         TranscriptRow::LoadOlder { hidden_turns } => {
-            let label = format!("Show earlier turns ({hidden_turns})");
+            let label = if *hidden_turns > 0 {
+                format!("Show earlier turns ({hidden_turns})")
+            } else {
+                "Show earlier turns".to_owned()
+            };
             h_flex()
                 .w_full()
                 .justify_center()
@@ -493,29 +625,37 @@ fn render_transcript_row(
                 .into_any_element()
         }
         TranscriptRow::DayDivider(day) => render_day_divider(day.clone(), rush),
-        TranscriptRow::MainUserTurn { msg, trace_id, .. } => match trace_id {
-            Some(trace) => v_flex()
+        TranscriptRow::MainUserTurn {
+            content,
+            trace_id,
+            trace_element_id,
+            ..
+        } => match trace_id.as_ref().zip(trace_element_id.as_ref()) {
+            Some((trace, el_id)) => v_flex()
                 .w_full()
                 .items_end()
                 .gap_1()
-                .child(render_user_turn(msg, false, rush))
-                .child(trace_button(&format!("user-{}", msg.id), trace.clone(), cx))
+                .child(render_direct_operator_message(content.clone(), None, false, rush))
+                .child(trace_button_id(el_id.clone(), trace.clone(), cx))
                 .into_any_element(),
-            None => render_user_turn(msg, false, rush),
+            None => render_direct_operator_message(content.clone(), None, false, rush),
         },
         TranscriptRow::MainAgentTurn {
-            turn,
-            live,
-            show_retry,
+            replies,
+            allow_retry,
+            retry_element_id,
             last_user_prompt,
-            developer_mode,
+            trace_id,
+            trace_element_id,
             ..
         } => render_agent_turn(
-            turn,
-            *live,
-            *show_retry,
-            last_user_prompt.clone(),
-            *developer_mode,
+            replies,
+            *allow_retry,
+            retry_element_id.clone(),
+            last_user_prompt.as_ref(),
+            trace_id.as_deref(),
+            trace_element_id.clone(),
+            md_style,
             rush,
             cx,
         ),
@@ -541,10 +681,19 @@ fn render_transcript_row(
             content,
             status_footer,
             ..
-        } => render_direct_operator_message(content, status_footer.clone(), false, rush),
-        TranscriptRow::PeerBotReply { id, content, .. } => {
-            render_direct_bot_reply(id, content, rush)
-        }
+        } => render_direct_operator_message(content.clone(), status_footer.clone(), false, rush),
+        TranscriptRow::PeerBotReply {
+            element_id,
+            copy_prefix,
+            content,
+            ..
+        } => render_direct_bot_reply(
+            element_id.clone(),
+            copy_prefix.clone(),
+            content.clone(),
+            rush,
+            md_style,
+        ),
         TranscriptRow::PeerWorking { .. } => render_working_bubble(rush),
         TranscriptRow::ActiveRun { run, trace_id, .. } => {
             let bubble = render_active_run_bubble(run, rush);
@@ -594,7 +743,7 @@ pub(crate) fn should_show_active_run_bubble(
     is_main && !has_pending_requests && active_run.is_some_and(ConversationRun::is_active)
 }
 
-fn render_day_divider(label: String, rush: RushTheme) -> AnyElement {
+fn render_day_divider(label: SharedString, rush: RushTheme) -> AnyElement {
     h_flex()
         .w_full()
         .justify_center()
@@ -616,45 +765,97 @@ pub fn render_transcript_area(
     cx: &mut Context<ChatView>,
 ) -> AnyElement {
     let rush = *cx.rush_theme();
-    let app_state = view.app_state().read(cx);
-    let active_conversation_id = app_state.active_conversation_id.clone();
-    let developer_mode = app_state.developer_mode;
-
-    let agents = app_state.agents.clone();
-    let messages = app_state.messages.clone();
-    let team_activity = app_state.team_activity.clone();
-    let direct_messages = app_state.direct_bot_messages.clone();
-    let bot_options = build_bot_options(&agents);
-    let active_bot = active_bot_option(&bot_options, app_state.active_bot_id.as_deref()).clone();
-    let active_agent = agents.iter().find(|a| a.id == active_bot.id).cloned();
-    let active_run = app_state
-        .conversation_state
-        .as_ref()
-        .and_then(|s| s.active_run.clone());
-    let pending_requests = app_state
-        .conversation_state
-        .as_ref()
-        .map(|s| s.pending_input_requests.clone())
-        .unwrap_or_default();
-
-    let is_live = active_bot.is_main && active_run.as_ref().is_some_and(ConversationRun::is_active);
-    let bot_is_working = !active_bot.is_main
-        && (active_agent.as_ref().is_some_and(|a| {
-            matches!(
-                a.mood,
-                AgentMood::Focused
-                    | AgentMood::Researching
-                    | AgentMood::Collaborating
-                    | AgentMood::WaitingApproval
-            )
-        }) || direct_messages.iter().any(|m| {
-            m.to_agent == active_bot.id && matches!(m.state.as_str(), "pending" | "processing")
-        }));
-    let is_empty = if active_bot.is_main {
-        messages.is_empty() && pending_requests.is_empty() && !is_live
-    } else {
-        direct_messages.is_empty() && pending_requests.is_empty() && !bot_is_working
+    let visible_turn_limit = view.visible_turn_limit();
+    let (
+        cache_key,
+        active_bot,
+        active_agent,
+        active_run,
+        bot_is_working,
+        is_empty,
+        pending_requests,
+        agents_snapshot,
+    ) = {
+        let app_state = view.app_state().read(cx);
+        let active_conversation_id = app_state.active_conversation_id.clone();
+        let developer_mode = app_state.developer_mode;
+        let bot_options = build_bot_options(&app_state.agents);
+        let active_bot = active_bot_option(&bot_options, app_state.active_bot_id.as_deref()).clone();
+        let active_agent = app_state
+            .agents
+            .iter()
+            .find(|a| a.id == active_bot.id)
+            .cloned();
+        let active_run = app_state
+            .conversation_state
+            .as_ref()
+            .and_then(|s| s.active_run.clone());
+        let pending_requests = app_state
+            .conversation_state
+            .as_ref()
+            .map(|s| s.pending_input_requests.clone())
+            .unwrap_or_default();
+        let is_live =
+            active_bot.is_main && active_run.as_ref().is_some_and(ConversationRun::is_active);
+        let bot_is_working = !active_bot.is_main
+            && (active_agent.as_ref().is_some_and(|a| {
+                matches!(
+                    a.mood,
+                    AgentMood::Focused
+                        | AgentMood::Researching
+                        | AgentMood::Collaborating
+                        | AgentMood::WaitingApproval
+                )
+            }) || app_state.direct_bot_messages.iter().any(|m| {
+                m.to_agent == active_bot.id && matches!(m.state.as_str(), "pending" | "processing")
+            }));
+        let is_empty = if active_bot.is_main {
+            app_state.messages.is_empty() && pending_requests.is_empty() && !is_live
+        } else {
+            app_state.direct_bot_messages.is_empty()
+                && pending_requests.is_empty()
+                && !bot_is_working
+        };
+        let key = TranscriptCacheKey {
+            conversation_id: active_conversation_id,
+            active_bot_id: app_state.active_bot_id.clone(),
+            developer_mode,
+            visible_turn_limit,
+            messages_version: app_state.messages_version,
+            agents_version: app_state.agents_version,
+            activity_version: app_state.activity_version,
+            direct_messages_version: app_state.direct_messages_version,
+            conv_state_version: app_state.conv_state_version,
+            connection_generation: app_state.connection_generation,
+            has_older_messages: app_state.has_older_messages,
+            messages_ptr: Arc::as_ptr(&app_state.messages) as usize,
+            messages_len: app_state.messages.len(),
+            agents_len: app_state.agents.len(),
+            activity_len: app_state.team_activity.len(),
+            direct_len: app_state.direct_bot_messages.len(),
+        };
+        let agents_version_key = (app_state.agents_version, app_state.agents.len());
+        let agents_snapshot = if view.transcript_agents_version != Some(agents_version_key) {
+            Some((agents_version_key, Arc::new(app_state.agents.clone())))
+        } else {
+            None
+        };
+        (
+            key,
+            active_bot,
+            active_agent,
+            active_run,
+            bot_is_working,
+            is_empty,
+            pending_requests,
+            agents_snapshot,
+        )
     };
+
+    if let Some((version_key, arc)) = agents_snapshot {
+        view.transcript_agents_version = Some(version_key);
+        view.transcript_agents = arc;
+    }
 
     let header = render_transcript_header(
         view,
@@ -671,6 +872,13 @@ pub fn render_transcript_area(
     );
 
     if is_empty {
+        view.transcript_cache_key = Some(cache_key);
+        if !view.transcript_rows.is_empty() {
+            view.transcript_rows = Arc::new(Vec::new());
+            view.transcript_row_keys.clear();
+            view.transcript_tail_fp = 0;
+            view.transcript_list.reset(0);
+        }
         return v_flex()
             .flex_1()
             .min_h_0()
@@ -684,85 +892,95 @@ pub fn render_transcript_area(
         view.ensure_request_draft(req, window, cx);
     }
 
-    let sync_key = format!("{active_conversation_id}:{}", active_bot.id);
-    let plan = build_transcript_plan(
-        &active_bot,
-        &messages,
-        &direct_messages,
-        &team_activity,
-        &agents,
-        active_run.as_ref(),
-        &pending_requests,
-        view.visible_turn_limit(),
-        bot_is_working,
-        developer_mode,
-    );
+    if view.transcript_cache_key.as_ref() != Some(&cache_key) {
+        let sync_key = format!("{}:{}", cache_key.conversation_id, active_bot.id);
+        let plan = {
+            let app_state = view.app_state().read(cx);
+            let messages = Arc::clone(&app_state.messages);
+            let agents = Arc::clone(&view.transcript_agents);
+            build_transcript_plan_with_older(
+                &active_bot,
+                &messages,
+                &app_state.direct_bot_messages,
+                &app_state.team_activity,
+                &agents,
+                active_run.as_ref(),
+                &pending_requests,
+                visible_turn_limit,
+                bot_is_working,
+                cache_key.developer_mode,
+                cache_key.has_older_messages,
+            )
+        };
 
-    if view.transcript_sync_key != sync_key {
-        view.transcript_sync_key = sync_key;
-        view.transcript_list.reset(plan.rows.len());
-        view.transcript_list.set_follow_mode(FollowMode::Tail);
-        view.transcript_list.scroll_to_end();
-    } else {
-        match plan_list_sync(
-            &view.transcript_row_keys,
-            view.transcript_tail_fp,
-            &plan.keys,
-            plan.tail_fp,
-        ) {
-            ListSyncPlan::Unchanged => {}
-            ListSyncPlan::Reset(count) => {
-                view.transcript_list.reset(count);
-                if view.transcript_list.is_following_tail() {
-                    view.transcript_list.scroll_to_end();
+        if view.transcript_sync_key != sync_key {
+            view.transcript_sync_key = sync_key;
+            view.transcript_list.reset(plan.rows.len());
+            view.transcript_list.set_follow_mode(FollowMode::Tail);
+            view.transcript_list.scroll_to_end();
+        } else {
+            match plan_list_sync(
+                &view.transcript_row_keys,
+                view.transcript_tail_fp,
+                &plan.keys,
+                plan.tail_fp,
+            ) {
+                ListSyncPlan::Unchanged => {}
+                ListSyncPlan::Reset(count) => {
+                    view.transcript_list.reset(count);
+                    if view.transcript_list.is_following_tail() {
+                        view.transcript_list.scroll_to_end();
+                    }
                 }
-            }
-            ListSyncPlan::Splice {
-                start,
-                replace,
-                with,
-            } => {
-                view.transcript_list.splice(start..start + replace, with);
-                if view.transcript_list.is_following_tail() {
-                    view.transcript_list.scroll_to_end();
+                ListSyncPlan::Splice {
+                    start,
+                    replace,
+                    with,
+                } => {
+                    view.transcript_list.splice(start..start + replace, with);
+                    if view.transcript_list.is_following_tail() {
+                        view.transcript_list.scroll_to_end();
+                    }
                 }
-            }
-            ListSyncPlan::PrependAndTail {
-                old_prefix,
-                new_prefix,
-                tail_range,
-                remeasure,
-            } => {
-                view.transcript_list.splice(0..old_prefix, new_prefix);
-                if let Some((tail_start, tail_replace, tail_with)) = tail_range {
-                    view.transcript_list
-                        .splice(tail_start..tail_start + tail_replace, tail_with);
-                } else if let Some(range) = remeasure {
+                ListSyncPlan::PrependAndTail {
+                    old_prefix,
+                    new_prefix,
+                    tail_range,
+                    remeasure,
+                } => {
+                    view.transcript_list.splice(0..old_prefix, new_prefix);
+                    if let Some((tail_start, tail_replace, tail_with)) = tail_range {
+                        view.transcript_list
+                            .splice(tail_start..tail_start + tail_replace, tail_with);
+                    } else if let Some(range) = remeasure {
+                        view.transcript_list.remeasure_items(range);
+                    }
+                }
+                ListSyncPlan::Remeasure(range) => {
                     view.transcript_list.remeasure_items(range);
-                }
-            }
-            ListSyncPlan::Remeasure(range) => {
-                view.transcript_list.remeasure_items(range);
-                if view.transcript_list.is_following_tail() {
-                    view.transcript_list.scroll_to_end();
+                    if view.transcript_list.is_following_tail() {
+                        view.transcript_list.scroll_to_end();
+                    }
                 }
             }
         }
+
+        view.transcript_rows = Arc::new(plan.rows);
+        view.transcript_row_keys = plan.keys;
+        view.transcript_tail_fp = plan.tail_fp;
+        view.transcript_cache_key = Some(cache_key);
     }
 
-    let total_rows = plan.rows.len();
-    view.transcript_rows = Arc::new(plan.rows);
-    view.transcript_row_keys = plan.keys;
-    view.transcript_tail_fp = plan.tail_fp;
-
+    let total_rows = view.transcript_rows.len();
     let list_state = view.transcript_list.clone();
     let max_y = list_state.max_offset_for_scrollbar().y;
     let cur_y = -list_state.scroll_px_offset_for_scrollbar().y;
     let scrolled_up =
         !list_state.is_following_tail() && max_y > px(40.0) && (max_y - cur_y) > px(48.0);
 
-    let rows_arc = view.transcript_rows.clone();
-    let agents_arc = Arc::new(agents);
+    let rows_arc = Arc::clone(&view.transcript_rows);
+    let agents_arc = Arc::clone(&view.transcript_agents);
+    let md_style = view.markdown_style(&rush);
     let view_entity = cx.entity();
 
     v_flex()
@@ -783,8 +1001,18 @@ pub fn render_transcript_area(
                             return div().into_any_element();
                         };
                         let agents_ref = agents_arc.clone();
+                        let style = md_style.clone();
                         view_entity.update(cx, |this, cx| {
-                            render_transcript_row(row, ix, total_rows, &agents_ref, this, rush, cx)
+                            render_transcript_row(
+                                row,
+                                ix,
+                                total_rows,
+                                &agents_ref,
+                                this,
+                                style,
+                                rush,
+                                cx,
+                            )
                         })
                     })
                     .size_full(),

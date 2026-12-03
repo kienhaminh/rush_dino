@@ -43,7 +43,7 @@ pub fn render_composer(
     let dictation_phase = view.dictation_phase();
     let dictation_error = view.dictation_error().map(str::to_owned);
 
-    let text_non_empty = !view.composer_input().read(cx).value().trim().is_empty();
+    let text_non_empty = view.composer_has_text();
     let can_send = server_ready && text_non_empty && !dictation_phase.is_active();
 
     v_flex()

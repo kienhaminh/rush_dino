@@ -22,7 +22,7 @@ use gpui_component::{
 
 use crate::fonts::MONO_FONT_FAMILY;
 use crate::models::brain::{
-    BrainTab, LearningSection, MemoryFilter, memory_entries, scope_counts, tab_count,
+    BrainData, BrainTab, LearningSection, MemoryFilter, memory_entries, scope_counts, tab_count,
 };
 use crate::state::{AppState, NavSection};
 use crate::theme::{ActiveRushTheme as _, RADIUS_SM, RushTheme, TYPE_MICRO, TYPE_SECONDARY};
@@ -95,7 +95,9 @@ impl BrainView {
                 this.needs_focus = true;
             }
             this.sync_load(open, cx);
-            cx.notify();
+            if open {
+                cx.notify();
+            }
         });
         let mut view = Self {
             app_state,
@@ -215,9 +217,7 @@ impl BrainView {
         }
     }
 
-    fn render_side(&self, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
-        let data = self.app_state.read(cx).brain.clone();
-        let data = &data;
+    fn render_side(&self, data: &BrainData, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
         let tabs: Vec<AnyElement> = BrainTab::ALL
             .into_iter()
             .map(|tab| {
@@ -370,12 +370,23 @@ impl Render for BrainView {
             window.focus(&self.focus_handle, cx);
         }
         let floating = f32::from(window.viewport_size().width) < INSPECTOR_DOCK_MIN;
-        let side = self.render_side(rush, cx);
+        let (data, main_name) = {
+            let s = self.app_state.read(cx);
+            let main_name = s
+                .agents
+                .iter()
+                .find(|a| a.id == "main")
+                .map(|a| a.name.clone())
+                .filter(|n| !n.trim().is_empty())
+                .unwrap_or_else(|| "Dino".to_owned());
+            (s.brain.clone(), main_name)
+        };
+        let side = self.render_side(&data, rush, cx);
         let content = match self.tab {
-            BrainTab::Memory => memory::render(self, floating, rush, window, cx),
+            BrainTab::Memory => memory::render(self, &data, floating, rush, window, cx),
             BrainTab::Knowledge => parts::knowledge_empty(rush),
-            BrainTab::Skills => skills::render(self, floating, rush, cx),
-            BrainTab::Learning => learning::render(self, floating, rush, window, cx),
+            BrainTab::Skills => skills::render(self, &data, &main_name, floating, rush, cx),
+            BrainTab::Learning => learning::render(self, &data, floating, rush, window, cx),
         };
         // A selection that no longer exists (undone, reloaded away) closes the inspector.
         if self.selected.is_some() && !self.selection_exists(cx) {

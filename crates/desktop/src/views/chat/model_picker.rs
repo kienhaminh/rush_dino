@@ -2,10 +2,14 @@
 //! left, the browsed provider's searchable model list on the right — closed by "Manage
 //! providers". There is no Auto choice: a bot shows its saved model, or the model it resolves to.
 
+use std::ops::Range;
+use std::sync::Arc;
+
 use gpui::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
-    prelude::FluentBuilder as _, px,
+    Render, ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, UniformListScrollHandle, Window, div, prelude::FluentBuilder as _, px,
+    uniform_list,
 };
 use gpui_component::{
     Icon, IconName, h_flex,
@@ -17,8 +21,8 @@ use gpui_component::{
 
 use crate::brand_logos::render_provider_logo;
 use crate::models::{
-    AgentSetupPatch, DEFAULT_EFFORT, ProviderProfileSummary, effort_label, effort_options,
-    saved_effort,
+    AgentSetupPatch, AvailableModel, DEFAULT_EFFORT, ProviderProfileSummary, effort_label,
+    effort_options, saved_effort,
 };
 use crate::state::{AppState, SettingsSectionKind};
 use crate::theme::{
@@ -30,6 +34,47 @@ use crate::theme::{
 const PICKER_WIDTH: f32 = 340.0;
 /// About six model rows before the list scrolls.
 const LIST_HEIGHT: f32 = 216.0;
+/// Row height (`36px`) plus bottom gap (`2px`).
+const MODEL_ROW_STRIDE: f32 = 38.0;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct IndexedModel {
+    pub id: String,
+    pub label: SharedString,
+    pub search_key: String,
+    pub is_free: bool,
+}
+
+pub(crate) fn build_indexed_models(models: &[AvailableModel]) -> Vec<IndexedModel> {
+    models
+        .iter()
+        .map(|m| {
+            let label = m.label();
+            let search_key = format!(
+                "{}\0{}",
+                m.id.to_lowercase(),
+                label.to_lowercase()
+            );
+            IndexedModel {
+                id: m.id.clone(),
+                label: SharedString::from(label),
+                search_key,
+                is_free: m.is_free(),
+            }
+        })
+        .collect()
+}
+
+pub(crate) fn filter_indexed_models(models: &[IndexedModel], query_lower: &str) -> Vec<usize> {
+    if query_lower.is_empty() {
+        return (0..models.len()).collect();
+    }
+    models
+        .iter()
+        .enumerate()
+        .filter_map(|(ix, m)| m.search_key.contains(query_lower).then_some(ix))
+        .collect()
+}
 
 pub struct ModelPicker {
     app_state: Entity<AppState>,
@@ -37,23 +82,38 @@ pub struct ModelPicker {
     /// Provider shown on the right; defaults to the chosen one, then the first.
     browsing: Option<String>,
     search: Entity<InputState>,
+    list_scroll: UniformListScrollHandle,
+    cached_catalog_key: Option<(String, usize, usize, u64)>,
+    cached_models: Arc<Vec<IndexedModel>>,
+    cached_query: String,
+    cached_filtered: Arc<Vec<usize>>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl ModelPicker {
     pub fn new(app_state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search models…"));
-        let search_sub = cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::Change) {
+        let search_sub = cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) && this.open {
+                this.list_scroll.scroll_to_item(0, ScrollStrategy::Top);
                 cx.notify();
             }
         });
-        let state_sub = cx.observe(&app_state, |_, _, cx| cx.notify());
+        let state_sub = cx.observe(&app_state, |this, _, cx| {
+            if this.open {
+                cx.notify();
+            }
+        });
         Self {
             app_state,
             open: false,
             browsing: None,
             search,
+            list_scroll: UniformListScrollHandle::new(),
+            cached_catalog_key: None,
+            cached_models: Arc::new(Vec::new()),
+            cached_query: String::new(),
+            cached_filtered: Arc::new(Vec::new()),
             _subscriptions: vec![search_sub, state_sub],
         }
     }
@@ -66,6 +126,7 @@ impl ModelPicker {
         self.open = open;
         if open {
             self.browsing = None;
+            self.list_scroll.scroll_to_item(0, ScrollStrategy::Top);
             self.search.update(cx, |s, cx| {
                 s.set_value("", window, cx);
                 s.focus(window, cx);
@@ -76,9 +137,38 @@ impl ModelPicker {
 
     fn browse(&mut self, profile_id: String, window: &mut Window, cx: &mut Context<Self>) {
         self.browsing = Some(profile_id);
+        self.list_scroll.scroll_to_item(0, ScrollStrategy::Top);
         self.search
             .update(cx, |s, cx| s.set_value("", window, cx));
         cx.notify();
+    }
+
+    fn sync_model_cache(
+        &mut self,
+        profile_id: &str,
+        raw_models: Option<&Vec<AvailableModel>>,
+        conn_gen: u64,
+        query_lower: &str,
+    ) {
+        let key = (
+            profile_id.to_owned(),
+            raw_models.map_or(0, |v| v.as_ptr() as usize),
+            raw_models.map_or(0, Vec::len),
+            conn_gen,
+        );
+        let catalog_changed = self.cached_catalog_key.as_ref() != Some(&key);
+        if catalog_changed {
+            self.cached_catalog_key = Some(key);
+            self.cached_models = Arc::new(
+                raw_models
+                    .map(|list| build_indexed_models(list))
+                    .unwrap_or_default(),
+            );
+        }
+        if catalog_changed || self.cached_query != query_lower {
+            self.cached_query = query_lower.to_owned();
+            self.cached_filtered = Arc::new(filter_indexed_models(&self.cached_models, query_lower));
+        }
     }
 
     /// Saves the pick for the active bot and closes; drops a saved effort the new model
@@ -133,10 +223,10 @@ impl Render for ModelPicker {
             })
             .or(profiles.first())
             .cloned();
-        let models = profile
+        let conn_gen = state.connection_generation;
+        let has_models = profile
             .as_ref()
-            .and_then(|p| state.provider_models.get(&p.id))
-            .cloned();
+            .is_some_and(|p| state.provider_models.contains_key(&p.id));
         let models_failed = profile
             .as_ref()
             .is_some_and(|p| state.failed_provider_models.contains(&p.id));
@@ -153,6 +243,11 @@ impl Render for ModelPicker {
         });
         let query = self.search.read(cx).value().trim().to_owned();
         let query_lower = query.to_lowercase();
+
+        if let Some(p) = &profile {
+            let raw_models = state.provider_models.get(&p.id);
+            self.sync_model_cache(&p.id, raw_models, conn_gen, &query_lower);
+        }
 
         // Left rail (mock `.mp-rail`): one logo tab per provider profile on the `item` shell.
         let mut rail = v_flex()
@@ -186,36 +281,64 @@ impl Render for ModelPicker {
 
         // Right: search, the browsed provider's name, then the filtered model list.
         let body = profile.map(|profile| {
-            let mut list = v_flex().w_full().gap_0p5();
-            let mut shown = 0usize;
-            for (index, m) in models.iter().flatten().enumerate() {
-                let label = m.label();
-                if !query_lower.is_empty()
-                    && !m.id.to_lowercase().contains(&query_lower)
-                    && !label.to_lowercase().contains(&query_lower)
-                {
-                    continue;
-                }
-                let checked = chosen_profile.as_deref() == Some(profile.id.as_str())
-                    && chosen_model.as_deref() == Some(m.id.as_str());
-                let choice = (profile.id.clone(), m.id.clone());
-                list = list.child(
-                    model_row(("model-picker-model", index), label, m.is_free(), checked, rush)
-                        .tooltip({
-                            let id = m.id.clone();
-                            move |window, cx| Tooltip::new(id.clone()).build(window, cx)
-                        })
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.pick(choice.clone(), window, cx)
-                        })),
-                );
-                shown += 1;
-            }
-            let status = match &models {
-                None if models_failed => Some("Unable to load models."),
-                None => Some("Loading models…"),
-                Some(_) if shown == 0 && !query.is_empty() => Some("No matching model."),
-                Some(_) if shown == 0 => Some("No models listed."),
+            let shown = self.cached_filtered.len();
+            let list_height = ((shown as f32) * MODEL_ROW_STRIDE).min(LIST_HEIGHT);
+            let list_content = if shown > 0 {
+                let indexed_models = Arc::clone(&self.cached_models);
+                let filtered_indices = Arc::clone(&self.cached_filtered);
+                let profile_id = profile.id.clone();
+                let is_chosen_profile = chosen_profile.as_deref() == Some(profile.id.as_str());
+                let chosen_model_id = chosen_model.clone();
+                div()
+                    .relative()
+                    .w_full()
+                    .h(px(list_height))
+                    .child(
+                        uniform_list(
+                            "model-picker-list",
+                            shown,
+                            cx.processor(move |_this, range: Range<usize>, _window, cx| {
+                                range
+                                    .map(|vis_ix| {
+                                        let model_ix = filtered_indices[vis_ix];
+                                        let item = &indexed_models[model_ix];
+                                        let checked = is_chosen_profile
+                                            && chosen_model_id.as_deref() == Some(item.id.as_str());
+                                        let choice = (profile_id.clone(), item.id.clone());
+                                        let tooltip_id = item.id.clone();
+                                        div().w_full().pb(px(2.0)).child(
+                                            model_row(
+                                                ("model-picker-model", vis_ix),
+                                                item.label.clone(),
+                                                item.is_free,
+                                                checked,
+                                                rush,
+                                            )
+                                            .tooltip(move |window, cx| {
+                                                Tooltip::new(tooltip_id.clone()).build(window, cx)
+                                            })
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                this.pick(choice.clone(), window, cx)
+                                            })),
+                                        )
+                                    })
+                                    .collect()
+                            }),
+                        )
+                        .track_scroll(&self.list_scroll)
+                        .h(px(list_height))
+                        .w_full(),
+                    )
+                    .vertical_scrollbar(&self.list_scroll)
+                    .into_any_element()
+            } else {
+                div().into_any_element()
+            };
+            let status = match (has_models, models_failed) {
+                (false, true) => Some("Unable to load models."),
+                (false, false) => Some("Loading models…"),
+                (true, _) if shown == 0 && !query.is_empty() => Some("No matching model."),
+                (true, _) if shown == 0 => Some("No models listed."),
                 _ => None,
             };
             v_flex()
@@ -254,10 +377,9 @@ impl Render for ModelPicker {
                 )
                 .child(
                     div()
-                        .id("model-picker-list")
+                        .w_full()
                         .max_h(px(LIST_HEIGHT))
-                        .overflow_y_scrollbar()
-                        .child(list)
+                        .child(list_content)
                         .when_some(status, |this, text| {
                             this.child(
                                 div()
@@ -342,7 +464,7 @@ fn rail_tab(
 /// One model in the list: readable name, check when it is the saved choice.
 fn model_row(
     id: impl Into<gpui::ElementId>,
-    label: String,
+    label: SharedString,
     free: bool,
     checked: bool,
     rush: RushTheme,
@@ -462,4 +584,39 @@ fn effort_row(
             )
             .into_any_element(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn indexed_model_cache_builds_lowercase_keys_and_filters_accurately() {
+        let models = vec![
+            AvailableModel {
+                id: "anthropic/claude-opus-4-6".to_owned(),
+                name: Some("Anthropic: Claude Opus 4.6".to_owned()),
+                reasoning_efforts: None,
+                is_free: Some(false),
+            },
+            AvailableModel {
+                id: "deepseek/deepseek-chat:free".to_owned(),
+                name: None,
+                reasoning_efforts: None,
+                is_free: Some(true),
+            },
+        ];
+
+        let indexed = build_indexed_models(&models);
+        assert_eq!(indexed.len(), 2);
+        assert_eq!(indexed[0].label.as_ref(), "Claude Opus 4.6");
+        assert_eq!(indexed[1].label.as_ref(), "DeepSeek Chat");
+        assert!(indexed[1].is_free);
+
+        assert_eq!(filter_indexed_models(&indexed, ""), vec![0, 1]);
+        assert_eq!(filter_indexed_models(&indexed, "opus"), vec![0]);
+        assert_eq!(filter_indexed_models(&indexed, "anthropic/"), vec![0]);
+        assert_eq!(filter_indexed_models(&indexed, "deepseek"), vec![1]);
+        assert!(filter_indexed_models(&indexed, "nonexistent").is_empty());
+    }
 }

@@ -29,19 +29,19 @@ use super::{BrainView, Selected};
 
 pub(super) fn render(
     view: &mut BrainView,
+    data: &BrainData,
     floating: bool,
     rush: RushTheme,
     window: &mut Window,
     cx: &mut Context<BrainView>,
 ) -> AnyElement {
-    let data = view.app_state.read(cx).brain.clone();
     let now = chrono::Local::now();
 
     let header = render_header(view, rush, cx);
     let body = match view.learning_section {
-        LearningSection::Health => render_health(view, &data, &now, rush, cx),
-        LearningSection::Agenda => render_agenda(view, &data, &now, rush, cx),
-        LearningSection::Research => render_research(view, &data, &now, rush, cx),
+        LearningSection::Health => render_health(view, data, &now, rush, cx),
+        LearningSection::Agenda => render_agenda(view, data, &now, rush, cx),
+        LearningSection::Research => render_research(view, data, &now, rush, cx),
     };
     let main = v_flex()
         .flex_1()
@@ -60,7 +60,7 @@ pub(super) fn render(
             .agenda
             .ready()
             .and_then(|list| list.iter().find(|a| &a.id == id))
-            .map(|item| render_agenda_inspector(view, &data, item, &now, floating, rush, cx)),
+            .map(|item| render_agenda_inspector(view, data, item, &now, floating, rush, cx)),
         Some(Selected::Brief(id)) => data
             .briefs
             .ready()

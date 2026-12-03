@@ -1,9 +1,10 @@
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AppContext as _, ClipboardItem, Context, Entity, FocusHandle, InteractiveElement, IntoElement,
-    KeyDownEvent, ParentElement, Render, ScrollHandle, StatefulInteractiveElement, Styled,
-    Subscription, Task, Window, div, prelude::FluentBuilder as _, px,
+    AppContext as _, ClipboardItem, Context, Entity, FocusHandle, Focusable as _,
+    InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render, ScrollHandle,
+    StatefulInteractiveElement, Styled, Subscription, Task, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     Disableable, Icon, IconName, Sizable as _, h_flex,
@@ -72,12 +73,40 @@ impl ServerConnectView {
         let url_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder("rushdino.tailnet.ts.net")
         });
-        let device_default = pairing::default_device_name();
+        let env_device_name = pairing::default_device_name_from_env();
+        let initial_default = env_device_name
+            .clone()
+            .unwrap_or_else(|| "RushDino Desktop".to_owned());
         let device_name_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder("MacBook Pro")
-                .default_value(device_default)
+                .default_value(initial_default.clone())
         });
+        if env_device_name.is_none() {
+            let runtime = app_state.read(cx).runtime().clone();
+            cx.spawn_in(window, async move |this, cx| {
+                let (tx, rx) = tokio::sync::oneshot::channel();
+                runtime.spawn_blocking(move || {
+                    let _ = tx.send(pairing::default_device_name());
+                });
+                let Ok(resolved) = rx.await else {
+                    return;
+                };
+                if resolved == initial_default {
+                    return;
+                }
+                let _ = this.update_in(cx, |view, window, cx| {
+                    let untouched = view.device_name_input.read(cx).value() == initial_default
+                        && !view.device_name_input.focus_handle(cx).is_focused(window);
+                    if untouched {
+                        view.device_name_input.update(cx, |input, cx| {
+                            input.set_value(resolved, window, cx);
+                        });
+                    }
+                });
+            })
+            .detach();
+        }
 
         let url_sub = cx.subscribe(&url_input, |this, _, event: &InputEvent, cx| match event {
             InputEvent::PressEnter { .. } => this.start_pair(cx),
@@ -97,13 +126,17 @@ impl ServerConnectView {
                 _ => {}
             });
         let state_sub = cx.observe(&app_state, |this, state, cx| {
-            if !state.read(cx).show_server_connect {
+            let s = state.read(cx);
+            let showing = s.show_server_connect || matches!(s.server_status, ServerStatus::Unconfigured);
+            if !s.show_server_connect {
                 this.poll_task = None;
                 if matches!(this.phase, PairPhase::Waiting { .. } | PairPhase::Starting) {
                     this.phase = PairPhase::Idle;
                 }
             }
-            cx.notify();
+            if showing {
+                cx.notify();
+            }
         });
 
         Self {
