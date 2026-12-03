@@ -67,3 +67,80 @@ fn build_chat_request_keeps_cross_turn_prefix_byte_identical() {
         .content
         .ends_with("Summarize what you found."));
 }
+
+#[test]
+fn build_chat_request_marks_rolling_breakpoint_and_keeps_tools_stable() {
+    struct StubTool;
+    #[async_trait::async_trait]
+    impl crate::tool_contract::Tool for StubTool {
+        fn name(&self) -> &str {
+            "bash"
+        }
+        fn description(&self) -> &str {
+            "stub bash"
+        }
+        fn parameters(&self) -> serde_json::Value {
+            serde_json::json!({"type": "object"})
+        }
+        async fn execute_with_context(
+            &self,
+            _ctx: &crate::tool_contract::ToolContext,
+            _args: serde_json::Value,
+        ) -> Result<String> {
+            Ok("ok".to_owned())
+        }
+    }
+
+    let session_ctx = SessionToolContext::new(vec![std::sync::Arc::new(StubTool)]);
+    let config = AgentConfig::default();
+    let mut guard = TurnGuard::new(3);
+    // Simulate a tool hitting its per-turn cap or being shut out mid-turn.
+    guard.record_failure("bash", "auth");
+
+    let mut sys = Message::new("sys", Role::System, "system prompt");
+    sys.cache_breakpoint = Some(true);
+    let mut prior = Message::new("prior", Role::Assistant, "prior answer");
+    prior.cache_breakpoint = Some(true);
+    let user = Message::new("u1", Role::User, "run command");
+    let asst = Message::new("a1", Role::Assistant, "running");
+    let tool_res = Message::new("t1", Role::Tool, "ok");
+    let mut ephemeral = Message::new("eph", Role::User, "ephemeral hint");
+    ephemeral.is_ephemeral = Some(true);
+
+    let req = build_chat_request(
+        vec![sys, prior, user, asst, tool_res, ephemeral],
+        &session_ctx,
+        &config,
+        &guard,
+        &ToolExecutionContext::default(),
+    );
+
+    // Prior breakpoint preserved, rolling breakpoint placed on latest non-ephemeral message (`t1`),
+    // and ephemeral message is not marked as the breakpoint.
+    assert_eq!(req.messages[1].cache_breakpoint, Some(true));
+    assert_eq!(req.messages[4].cache_breakpoint, Some(true));
+    assert_eq!(req.messages[5].cache_breakpoint, None);
+
+    // Tools prefix stays stable even though `bash` was shut out by `guard`.
+    let tools = req.tools.expect("tools remain present");
+    assert!(tools.iter().any(|t| t.name == "bash"));
+}
+
+#[test]
+fn assemble_turn_messages_places_ephemeral_recall_hint_after_user_message() {
+    let sys = Message::new("sys", Role::System, "sys");
+    let mut prior = Message::new("p1", Role::Assistant, "prior");
+    prior.cache_breakpoint = Some(true);
+    let user = Message::new("u1", Role::User, "hello");
+    let mut hint = Message::new("h1", Role::User, "memory hint");
+    hint.is_ephemeral = Some(true);
+
+    let (assembled, opening_ids) =
+        crate::engine::turn_pipeline::assemble_turn_messages(sys, vec![prior], Some(hint), user);
+    assert_eq!(assembled.len(), 4);
+    assert_eq!(assembled[1].id, "p1");
+    assert_eq!(assembled[1].cache_breakpoint, Some(true));
+    assert_eq!(assembled[2].id, "u1");
+    assert_eq!(assembled[3].id, "h1");
+    assert_eq!(opening_ids, vec!["p1".to_owned(), "u1".to_owned()]);
+}

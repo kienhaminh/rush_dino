@@ -21,7 +21,8 @@ impl ConversationManager {
         model: &str,
         preserve: bool,
     ) -> Result<Vec<Message>> {
-        let (previous_model, mut start_id, mut summary) = self.load_context_state(id).await?;
+        let (previous_model, mut start_id, mut summary, mut compacted_at) =
+            self.load_context_state(id).await?;
         if previous_model.as_deref() != Some(model) {
             let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
             if !preserve
@@ -30,6 +31,7 @@ impl ConversationManager {
             {
                 start_id = self.switch_context_start_id(&mut *tx, id).await?;
                 summary = None;
+                compacted_at = None;
             }
             sqlx::query(
                 "UPDATE conversations SET context_model = ?1, context_start_id = ?2, context_summary = ?3 WHERE id = ?4",
@@ -43,7 +45,7 @@ impl ConversationManager {
             tx.commit().await?;
         }
 
-        self.load_context_tail(id, start_id.as_deref(), summary.as_deref())
+        self.load_context_tail(id, start_id.as_deref(), summary.as_deref(), compacted_at)
             .await
     }
 
@@ -63,7 +65,8 @@ impl ConversationManager {
         id: &str,
         model: Option<&str>,
     ) -> Result<Vec<Message>> {
-        let (previous_model, mut start_id, mut summary) = self.load_context_state(id).await?;
+        let (previous_model, mut start_id, mut summary, mut compacted_at) =
+            self.load_context_state(id).await?;
         if model.is_some_and(|model| {
             previous_model.as_deref() != Some(model)
                 && previous_model.is_some()
@@ -72,27 +75,39 @@ impl ConversationManager {
             let pool = self.pool.as_ref();
             start_id = self.switch_context_start_id(pool, id).await?;
             summary = None;
+            compacted_at = None;
         }
 
-        self.load_context_tail(id, start_id.as_deref(), summary.as_deref())
+        self.load_context_tail(id, start_id.as_deref(), summary.as_deref(), compacted_at)
             .await
     }
 
     async fn load_context_state(
         &self,
         id: &str,
-    ) -> Result<(Option<String>, Option<String>, Option<String>)> {
+    ) -> Result<(
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<chrono::DateTime<Utc>>,
+    )> {
         let row = sqlx::query(
-            "SELECT context_model, context_start_id, context_summary FROM conversations WHERE id = ?1",
+            "SELECT context_model, context_start_id, context_summary, context_compacted_at \
+             FROM conversations WHERE id = ?1",
         )
         .bind(id)
         .fetch_optional(self.pool.as_ref())
         .await?
         .ok_or_else(|| AppError::NotFound(format!("conversation {id} not found")))?;
+        let compacted_at = row
+            .get::<Option<String>, _>("context_compacted_at")
+            .and_then(|raw| chrono::DateTime::parse_from_rfc3339(&raw).ok())
+            .map(|dt| dt.with_timezone(&Utc));
         Ok((
             row.get("context_model"),
             row.get("context_start_id"),
             row.get("context_summary"),
+            compacted_at,
         ))
     }
 
@@ -116,12 +131,13 @@ impl ConversationManager {
         id: &str,
         start_id: Option<&str>,
         summary: Option<&str>,
+        compacted_at: Option<chrono::DateTime<Utc>>,
     ) -> Result<Vec<Message>> {
         let mut messages = match start_id {
             Some(start) => match self.messages_from(id, start).await? {
                 Some(tail) => {
                     let mut context: Vec<Message> = summary
-                        .map(crate::compaction::summary_pair)
+                        .map(|s| crate::compaction::summary_pair_at(s, compacted_at))
                         .map(|pair| pair.to_vec())
                         .unwrap_or_default();
                     context.extend(tail);

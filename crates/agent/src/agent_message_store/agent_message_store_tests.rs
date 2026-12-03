@@ -266,3 +266,91 @@ async fn fail_undelivered_for_agent_clears_pending_and_processing_for_deleted_bo
         super::AgentMessageState::Pending
     );
 }
+
+#[tokio::test]
+async fn main_queues_route_by_origin_and_coalesce_ready_deliverables() {
+    let pool = std::sync::Arc::new(sqlx::SqlitePool::connect(":memory:").await.unwrap());
+    rushdino_common::db::run_migrations(&pool).await.unwrap();
+    let store = super::AgentMessageStore::new(pool.clone());
+
+    // Routine/Telegram turn vs Desktop mission deliverables land in separate `main@*` queues.
+    let telegram_msg = store
+        .send_structured(super::SendMessageOptions {
+            from: "chan-telegram-1".to_owned(),
+            to: "main".to_owned(),
+            content: "hello from telegram".to_owned(),
+            state: super::AgentMessageState::Pending,
+            root_chat_conversation_id: Some("chan-telegram-1".to_owned()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let d1 = store
+        .send_structured(super::SendMessageOptions {
+            from: "scout".to_owned(),
+            to: "main".to_owned(),
+            content: "part 1".to_owned(),
+            state: super::AgentMessageState::Pending,
+            mission_id: Some("mission-1".to_owned()),
+            root_chat_conversation_id: Some("desktop".to_owned()),
+            kind: Some("deliverable".to_owned()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let d2 = store
+        .send_structured(super::SendMessageOptions {
+            from: "builder".to_owned(),
+            to: "main".to_owned(),
+            content: "part 2".to_owned(),
+            state: super::AgentMessageState::Pending,
+            mission_id: Some("mission-1".to_owned()),
+            root_chat_conversation_id: Some("desktop".to_owned()),
+            kind: Some("deliverable".to_owned()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+
+    let mut queue_keys: Vec<String> =
+        sqlx::query_scalar("SELECT DISTINCT queue_key FROM agent_messages WHERE to_agent='main'")
+            .fetch_all(pool.as_ref())
+            .await
+            .unwrap();
+    queue_keys.sort();
+    assert_eq!(queue_keys, ["main@chan-telegram-1", "main@desktop"]);
+
+    // Claiming first deliverable + draining mission deliverables coalesces both desktop replies.
+    let first = store.claim_next_pending("main@desktop").await.unwrap().unwrap();
+    assert_eq!(first.id, d1.id);
+    let extra = store
+        .claim_pending_mission_deliverables("main@desktop", "mission-1")
+        .await
+        .unwrap();
+    assert_eq!(extra.len(), 1);
+    assert_eq!(extra[0].id, d2.id);
+
+    // Telegram queue remains independently claimable.
+    let tg = store
+        .claim_next_pending("main@chan-telegram-1")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(tg.id, telegram_msg.id);
+
+    // Dynamic `list_page_filtered` filters by mission_id and kind cleanly.
+    let filtered = store
+        .list_page_filtered(
+            10,
+            None,
+            None,
+            Some(super::AgentMessageState::Processing),
+            None,
+            None,
+            Some("deliverable"),
+            Some("mission-1"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(filtered.len(), 2);
+}

@@ -235,11 +235,9 @@ pub fn build_system_prompt(params: SystemPromptParams) -> String {
     sorted_agents.sort_by(|a, b| a.name.cmp(&b.name));
     lines.extend(build_agents_section(&sorted_agents));
     lines.extend(build_workspace_section(params.workspace_dir.as_deref()));
-    push_optional_section(
-        &mut lines,
-        Some("## Recent Task Log"),
-        params.recent_task_log.as_deref(),
-    );
+    // `recent_task_log` is intentionally omitted from the cached system prefix because it
+    // changes on every completed bot turn; callers inject it into the incoming turn message.
+    let _ = params.recent_task_log;
     push_optional_section(&mut lines, None, params.guidance.as_deref());
     push_optional_section(&mut lines, None, params.pinned_instructions.as_deref());
     push_optional_section(

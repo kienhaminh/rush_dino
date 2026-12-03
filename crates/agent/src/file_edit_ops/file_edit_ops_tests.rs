@@ -402,6 +402,7 @@ async fn persisted_read_survives_restart_and_catches_offline_mutation() {
 
     let store_before = FileStateStore::with_pool(StalePolicy::default(), pool.clone());
     read(&store_before, &path).await;
+    store_before.flush().await;
     drop(store_before);
 
     // Fresh FileStateStore simulates a server restart with empty in-memory cache.

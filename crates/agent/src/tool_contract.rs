@@ -2,8 +2,10 @@
 //! source & availability metadata, explicit `ToolContext`, and dynamic dispatch trait.
 
 use std::{
+    any::TypeId,
     borrow::Cow,
-    collections::HashSet,
+    collections::{HashMap, HashSet},
+    sync::{OnceLock, RwLock},
     time::Duration,
 };
 
@@ -248,6 +250,12 @@ pub trait Tool: Send + Sync {
         false
     }
 
+    /// Invocation-aware concurrency safety check. Multi-action tools override this to
+    /// allow read-only actions to run concurrently with other read-only tools.
+    fn concurrency_safe_for_args(&self, _args: &Value) -> bool {
+        self.concurrency_safe()
+    }
+
     /// Longest one call may run before it fails as `timeout`; `None` lets it
     /// run until it returns.
     fn timeout(&self) -> Option<Duration> {
@@ -298,12 +306,16 @@ impl<T: Serialize + Send> IntoToolOutput for JsonOutput<T> {
 /// deserializes arguments once, and converts structured `Output` consistently.
 #[async_trait]
 pub trait TypedTool: Send + Sync {
-    type Args: DeserializeOwned + JsonSchema + Send;
+    type Args: DeserializeOwned + JsonSchema + Send + 'static;
     type Output: IntoToolOutput;
 
     fn name(&self) -> &str;
     fn description(&self) -> &str;
     fn metadata(&self) -> ToolMetadata;
+
+    fn concurrency_safe_for_args(&self, _args: &Value) -> bool {
+        self.metadata().concurrency_safe
+    }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output>;
 }
@@ -334,6 +346,10 @@ impl<T: TypedTool> Tool for T {
         TypedTool::metadata(self).concurrency_safe
     }
 
+    fn concurrency_safe_for_args(&self, args: &Value) -> bool {
+        TypedTool::concurrency_safe_for_args(self, args)
+    }
+
     fn timeout(&self) -> Option<Duration> {
         TypedTool::metadata(self).timeout
     }
@@ -348,11 +364,22 @@ impl<T: TypedTool> Tool for T {
     }
 }
 
-/// Generates and normalizes a provider-ready JSON Schema for `T`.
-pub fn schema_for_type<T: JsonSchema>() -> Value {
+/// Generates and normalizes a provider-ready JSON Schema for `T`, memoized per type.
+pub fn schema_for_type<T: JsonSchema + 'static>() -> Value {
+    static SCHEMA_CACHE: OnceLock<RwLock<HashMap<TypeId, Value>>> = OnceLock::new();
+    let cache = SCHEMA_CACHE.get_or_init(|| RwLock::new(HashMap::new()));
+    let id = TypeId::of::<T>();
+    if let Some(cached) = cache.read().unwrap_or_else(|e| e.into_inner()).get(&id) {
+        return cached.clone();
+    }
     let root = schemars::schema_for!(T);
     let raw = serde_json::to_value(root).unwrap_or_else(|_| serde_json::json!({ "type": "object" }));
-    normalize_tool_schema(raw)
+    let normalized = normalize_tool_schema(raw);
+    cache
+        .write()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(id, normalized.clone());
+    normalized
 }
 
 /// Normalizes a `schemars`-generated schema for OpenAI strict mode, Anthropic, and Gemini:

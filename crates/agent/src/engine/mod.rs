@@ -227,7 +227,10 @@ impl AgentEngine {
             },
         )?;
 
-        let usage_metrics = Arc::new(UsageMetricsStore::new(deps.pool.clone()));
+        let usage_metrics = Arc::new(
+            UsageMetricsStore::new(deps.pool.clone())
+                .with_commit_notifier(runtime.commit_notifier()),
+        );
 
         let inbox_dispatcher = Arc::new(
             crate::inbox_dispatcher::InboxDispatcher::new(

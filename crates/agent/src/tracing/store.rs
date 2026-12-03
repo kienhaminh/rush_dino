@@ -40,6 +40,7 @@ pub struct TraceStore {
     tx: mpsc::Sender<QueuedOp>,
     redactor: Arc<ExcerptRedactor>,
     last_prefix: Mutex<HashMap<String, String>>,
+    commit_notifier: Mutex<Option<Arc<crate::conversation_updates::ConversationCommitNotifier>>>,
     pub dropped_excerpts: Arc<AtomicU64>,
     pub dropped_spans: Arc<AtomicU64>,
 }
@@ -72,6 +73,7 @@ impl TraceStore {
             tx,
             redactor: Arc::new(ExcerptRedactor::from_shared(redactor, max_excerpt_bytes)),
             last_prefix: Mutex::new(HashMap::new()),
+            commit_notifier: Mutex::new(None),
             dropped_excerpts: Arc::new(AtomicU64::new(0)),
             dropped_spans: Arc::new(AtomicU64::new(0)),
         });
@@ -80,6 +82,16 @@ impl TraceStore {
             worker.drain(rx).await;
         });
         store
+    }
+
+    pub fn set_commit_notifier(
+        &self,
+        notifier: Arc<crate::conversation_updates::ConversationCommitNotifier>,
+    ) {
+        *self
+            .commit_notifier
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(notifier);
     }
 
     /// Compare `digest` against the previous prompt-prefix digest for `key` (`conversation_id`).
@@ -187,28 +199,43 @@ impl TraceStore {
     }
 
     async fn drain(self: Arc<Self>, mut rx: mpsc::Receiver<QueuedOp>) {
-        while let Some(op) = rx.recv().await {
-            match op {
-                QueuedOp::Insert(span, context) => {
-                    let result: Result<()> = async {
-                        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-                        insert_span(&mut *tx, &span).await?;
-                        if let Some(context) = context {
-                            sqlx::query("INSERT INTO trace_request_contexts (span_id, content_json) VALUES (?, ?)")
-                                .bind(&span.span_id).bind(context).execute(&mut *tx).await?;
+        const MAX_BATCH: usize = 64;
+        while let Some(first) = rx.recv().await {
+            let mut batch = Vec::with_capacity(MAX_BATCH);
+            batch.push(first);
+            while batch.len() < MAX_BATCH {
+                match rx.try_recv() {
+                    Ok(op) => batch.push(op),
+                    Err(_) => break,
+                }
+            }
+            let result: Result<()> = async {
+                let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+                for op in &batch {
+                    match op {
+                        QueuedOp::Insert(span, context) => {
+                            insert_span(&mut *tx, span).await?;
+                            if let Some(context) = context {
+                                sqlx::query(
+                                    "INSERT INTO trace_request_contexts (span_id, content_json) VALUES (?, ?)",
+                                )
+                                .bind(&span.span_id)
+                                .bind(context)
+                                .execute(&mut *tx)
+                                .await?;
+                            }
                         }
-                        tx.commit().await?;
-                        Ok(())
-                    }.await;
-                    if let Err(err) = result {
-                        tracing::warn!("trace span write failed: {err}");
+                        QueuedOp::Finish(finish, ended_at) => {
+                            finish_span(&mut *tx, finish, ended_at).await?;
+                        }
                     }
                 }
-                QueuedOp::Finish(finish, ended_at) => {
-                    if let Err(err) = finish_span(self.pool.as_ref(), &finish, &ended_at).await {
-                        tracing::warn!("trace span finish failed: {err}");
-                    }
-                }
+                tx.commit().await?;
+                Ok(())
+            }
+            .await;
+            if let Err(err) = result {
+                tracing::warn!("trace span batch write failed: {err}");
             }
         }
     }
@@ -226,7 +253,7 @@ impl TraceStore {
             };
         let execute = rushdino_common::timing::Stage::new("trace_link", "execute");
         let now = Utc::now().to_rfc3339();
-        if let Err(err) = sqlx::query(
+        let inserted = match sqlx::query(
             "INSERT OR IGNORE INTO trace_message_links (message_id, trace_id, conversation_id, created_at) \
              VALUES (?1, ?2, ?3, ?4)",
         )
@@ -237,9 +264,23 @@ impl TraceStore {
         .execute(&mut *connection)
         .await
         {
-            tracing::warn!("trace message link failed: {err}");
-        }
+            Ok(res) => res.rows_affected() > 0,
+            Err(err) => {
+                tracing::warn!("trace message link failed: {err}");
+                false
+            }
+        };
         execute.finish();
+        if inserted {
+            if let Some(notifier) = self
+                .commit_notifier
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
+            {
+                notifier.notify_conversation(conversation_id);
+            }
+        }
     }
 
     pub async fn traces_for_messages(
@@ -315,7 +356,10 @@ where
     Ok(())
 }
 
-async fn finish_span(pool: &SqlitePool, finish: &SpanFinish, ended_at: &str) -> Result<()> {
+async fn finish_span<'e, E>(executor: E, finish: &SpanFinish, ended_at: &str) -> Result<()>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
+{
     sqlx::query(
         "UPDATE trace_spans SET status = ?1, output_excerpt = COALESCE(?2, output_excerpt), \
          ended_at = ?3, duration_ms = COALESCE(NULLIF(?4, 0), duration_ms), \
@@ -334,7 +378,7 @@ async fn finish_span(pool: &SqlitePool, finish: &SpanFinish, ended_at: &str) -> 
     .bind(&finish.span_id)
     .bind(finish.attributes.as_ref().map(|a| a.to_string()))
     .bind(&finish.epoch_id)
-    .execute(pool)
+    .execute(executor)
     .await?;
     Ok(())
 }

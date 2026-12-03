@@ -316,6 +316,7 @@ async fn tool_call_metrics_keep_technical_outcomes_separate_from_jev_estimates()
     .await
     .expect("a slow purpose judge never delays the user-facing turn");
 
+    store.flush().await;
     let first = invocation_rows(&pool).await;
     assert_eq!(first.len(), 1, "one provider call produces one metric row");
     assert_eq!(

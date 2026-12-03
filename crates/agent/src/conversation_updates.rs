@@ -1,5 +1,5 @@
 //! Bounded display reads and invalidations share one SQLite snapshot.
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use rushdino_common::{models::Message, AppError, RefusalKind, Result};
 use serde::{Deserialize, Serialize};
@@ -118,6 +118,11 @@ impl<'a> ConversationUpdateReader<'a> {
         })
     }
 
+    pub async fn finish(self) -> Result<()> {
+        self.tx.commit().await?;
+        Ok(())
+    }
+
     pub async fn page(
         &mut self,
         before: Option<&DisplayOrder>,
@@ -179,9 +184,10 @@ impl<'a> ConversationUpdateReader<'a> {
         if has_older {
             messages.drain(..messages.len() - limit);
         }
-        self.enrich(&mut messages).await?;
+        let mut out: Vec<DisplayMessage> = messages.into_iter().map(|m| m.item).collect();
+        self.enrich(&mut out).await?;
         Ok(DisplayPage {
-            messages,
+            messages: out,
             has_older,
         })
     }
@@ -190,9 +196,15 @@ impl<'a> ConversationUpdateReader<'a> {
         if after < self.pruned_through || after > self.head || after < 0 {
             return Err(resync_required());
         }
-        let changes: Vec<(String,String)> = sqlx::query_as("SELECT kind,entity_id FROM conversation_changes WHERE conversation_id=? AND seq>? AND seq<=? ORDER BY seq LIMIT ?")
-            .bind(&self.id).bind(after).bind(self.head).bind((MAX_DELTA_CHANGES+1) as i64)
-            .fetch_all(&mut *self.tx).await?;
+        let changes: Vec<(String, String)> = sqlx::query_as(
+            "SELECT kind,entity_id FROM conversation_changes WHERE conversation_id=? AND seq>? AND seq<=? ORDER BY seq LIMIT ?",
+        )
+        .bind(&self.id)
+        .bind(after)
+        .bind(self.head)
+        .bind((MAX_DELTA_CHANGES + 1) as i64)
+        .fetch_all(&mut *self.tx)
+        .await?;
         if changes.len() > MAX_DELTA_CHANGES {
             return Err(resync_required());
         }
@@ -210,58 +222,104 @@ impl<'a> ConversationUpdateReader<'a> {
                 _ => {}
             }
         }
+
         let mut run_upserts = Vec::new();
         let mut removed_run_ids = Vec::new();
-        for run in run_ids {
-            let row = sqlx::query("SELECT * FROM runtime_runs WHERE id=? AND conversation_id=?")
-                .bind(&run)
-                .bind(&self.id)
-                .fetch_optional(&mut *self.tx)
-                .await?;
-            match row {
-                Some(row) => run_upserts.push(map_run_row(row)?),
-                None => removed_run_ids.push(run.clone()),
+        if !run_ids.is_empty() {
+            let run_vec: Vec<String> = run_ids.iter().cloned().collect();
+            let mut found_runs = HashSet::with_capacity(run_vec.len());
+            for chunk in run_vec.chunks(200) {
+                let mut qb = QueryBuilder::<Sqlite>::new("SELECT * FROM runtime_runs WHERE conversation_id=");
+                qb.push_bind(&self.id).push(" AND id IN (");
+                let mut sep = qb.separated(",");
+                for id in chunk {
+                    sep.push_bind(id);
+                }
+                sep.push_unseparated(")");
+                let rows = qb.build().fetch_all(&mut *self.tx).await?;
+                for row in rows {
+                    let run = map_run_row(row)?;
+                    found_runs.insert(run.id.clone());
+                    run_upserts.push(run);
+                }
+
+                let mut nq = QueryBuilder::<Sqlite>::new(
+                    "SELECT 'notification:'||id FROM user_notifications WHERE conversation_id=",
+                );
+                nq.push_bind(&self.id)
+                    .push(" AND kind='progress' AND run_id IN (");
+                let mut nsep = nq.separated(",");
+                for id in chunk {
+                    nsep.push_bind(id);
+                }
+                nsep.push_unseparated(") LIMIT ");
+                nq.push_bind((MAX_DELTA_CHANGES + 1) as i64);
+                let ids: Vec<String> = nq.build_query_scalar().fetch_all(&mut *self.tx).await?;
+                message_ids.extend(ids);
+                if message_ids.len() > MAX_DELTA_CHANGES {
+                    return Err(resync_required());
+                }
             }
-            let ids: Vec<String> = sqlx::query_scalar("SELECT 'notification:'||id FROM user_notifications WHERE conversation_id=? AND run_id=? AND kind='progress' LIMIT ?")
-                .bind(&self.id).bind(run).bind((MAX_DELTA_CHANGES+1) as i64).fetch_all(&mut *self.tx).await?;
-            message_ids.extend(ids);
-            if message_ids.len() > MAX_DELTA_CHANGES {
-                return Err(resync_required());
+            for id in run_ids {
+                if !found_runs.contains(&id) {
+                    removed_run_ids.push(id);
+                }
             }
         }
+
         let mut upserts = Vec::new();
         let mut removed_message_ids = Vec::new();
-        for id in message_ids {
-            let mut found = false;
-            for (select, predicate, canonical) in [
-                (CANONICAL, " AND m.id=", true),
-                (PROGRESS, " AND n.id=", false),
-            ] {
-                let lookup = if canonical {
-                    id.as_str()
-                } else if let Some(id) = id.strip_prefix("notification:") {
-                    id
+        if !message_ids.is_empty() {
+            let mut canonical_ids = Vec::new();
+            let mut progress_ids = Vec::new();
+            for id in &message_ids {
+                if let Some(raw) = id.strip_prefix("notification:") {
+                    progress_ids.push(raw.to_owned());
                 } else {
-                    continue;
-                };
-                let mut query = QueryBuilder::<Sqlite>::new(select);
-                query.push_bind(&self.id).push(predicate).push_bind(lookup);
-                if canonical {
-                    query.push(VISIBLE);
-                }
-                if let Some(row) = query.build().fetch_optional(&mut *self.tx).await? {
-                    upserts.push(map_display(row)?);
-                    found = true;
+                    canonical_ids.push(id.clone());
                 }
             }
-            if !found {
-                removed_message_ids.push(id);
+            let mut found_messages = HashSet::with_capacity(message_ids.len());
+            for chunk in canonical_ids.chunks(200) {
+                let mut qb = QueryBuilder::<Sqlite>::new(CANONICAL);
+                qb.push_bind(&self.id).push(" AND m.id IN (");
+                let mut sep = qb.separated(",");
+                for id in chunk {
+                    sep.push_bind(id);
+                }
+                sep.push_unseparated(")");
+                qb.push(VISIBLE);
+                for row in qb.build().fetch_all(&mut *self.tx).await? {
+                    let mapped = map_display(row)?;
+                    found_messages.insert(mapped.item.message.id.clone());
+                    upserts.push(mapped);
+                }
+            }
+            for chunk in progress_ids.chunks(200) {
+                let mut qb = QueryBuilder::<Sqlite>::new(PROGRESS);
+                qb.push_bind(&self.id).push(" AND n.id IN (");
+                let mut sep = qb.separated(",");
+                for id in chunk {
+                    sep.push_bind(id);
+                }
+                sep.push_unseparated(")");
+                for row in qb.build().fetch_all(&mut *self.tx).await? {
+                    let mapped = map_display(row)?;
+                    found_messages.insert(mapped.item.message.id.clone());
+                    upserts.push(mapped);
+                }
+            }
+            for id in message_ids {
+                if !found_messages.contains(&id) {
+                    removed_message_ids.push(id);
+                }
             }
         }
         sort_display(&mut upserts);
-        self.enrich(&mut upserts).await?;
+        let mut out_upserts: Vec<DisplayMessage> = upserts.into_iter().map(|m| m.item).collect();
+        self.enrich(&mut out_upserts).await?;
         Ok(DisplayChanges {
-            upserts,
+            upserts: out_upserts,
             removed_message_ids,
             run_upserts,
             removed_run_ids,
@@ -284,8 +342,9 @@ impl<'a> ConversationUpdateReader<'a> {
             ids.push_unseparated(")");
             let links: Vec<(String, String)> =
                 query.build_query_as().fetch_all(&mut *self.tx).await?;
+            let link_map: HashMap<String, String> = links.into_iter().collect();
             for entry in chunk {
-                if let Some((_, trace)) = links.iter().find(|(id, _)| id == &entry.message.id) {
+                if let Some(trace) = link_map.get(&entry.message.id) {
                     entry.message.trace_id = Some(trace.clone());
                 }
             }
@@ -332,31 +391,35 @@ impl<'a> ConversationUpdateReader<'a> {
     }
 }
 
-fn map_display(row: sqlx::sqlite::SqliteRow) -> Result<DisplayMessage> {
+struct MappedDisplay {
+    item: DisplayMessage,
+    position_rowid: i64,
+}
+
+fn map_display(row: sqlx::sqlite::SqliteRow) -> Result<MappedDisplay> {
+    let position_rowid: i64 = row.try_get("position")?;
     let order = DisplayOrder {
         created_at_text: row.try_get("created_at")?,
         stream: row.try_get::<i64, _>("stream")? as u8,
-        position: row.try_get::<i64, _>("position")?.to_string(),
+        position: position_rowid.to_string(),
     };
     let trace = row.try_get("run_trace_id")?;
     let mut message = crate::conversation_mapper::map_message(row)?;
     message.trace_id = trace;
-    Ok(DisplayMessage { message, order })
+    Ok(MappedDisplay {
+        item: DisplayMessage { message, order },
+        position_rowid,
+    })
 }
 
-fn sort_display(messages: &mut [DisplayMessage]) {
+fn sort_display(messages: &mut [MappedDisplay]) {
     messages.sort_by(|a, b| {
-        a.order
+        a.item
+            .order
             .created_at_text
-            .cmp(&b.order.created_at_text)
-            .then(a.order.stream.cmp(&b.order.stream))
-            .then_with(|| {
-                a.order
-                    .position
-                    .parse::<i64>()
-                    .expect("SQLite rowid")
-                    .cmp(&b.order.position.parse::<i64>().expect("SQLite rowid"))
-            })
+            .cmp(&b.item.order.created_at_text)
+            .then(a.item.order.stream.cmp(&b.item.order.stream))
+            .then(a.position_rowid.cmp(&b.position_rowid))
     });
 }
 

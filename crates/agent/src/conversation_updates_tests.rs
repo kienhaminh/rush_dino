@@ -131,3 +131,63 @@ async fn history_and_idle_work_do_not_scale_with_transcript_length_or_equal_time
         );
     }
 }
+
+#[tokio::test]
+async fn batched_changes_and_finish_return_all_message_and_run_updates() {
+    let pool = rushdino_common::test_db::memory_pool().await.unwrap();
+    let initial = ConversationUpdateReader::begin(&pool, "local", "desktop")
+        .await
+        .unwrap();
+    let watermark = initial.head;
+    initial.finish().await.unwrap();
+
+    sqlx::query(
+        "INSERT INTO runtime_runs(id,kind,state,conversation_id,title,provider,model,created_at,updated_at) \
+         VALUES('run-batch-1','assistant','running','desktop','t1','p','m','2026-11-14T00:00:01Z','2026-11-14T00:00:01Z')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO messages(id,conversation_id,role,content,created_at) \
+         VALUES('m-b1','desktop','user','hi','2026-11-14T00:00:01Z'), \
+               ('m-b2','desktop','assistant','hello','2026-11-14T00:00:02Z')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO user_notifications(id,conversation_id,run_id,kind,text,created_at) \
+         VALUES('n-b1','desktop','run-batch-1','progress','working','2026-11-14T00:00:03Z')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO trace_message_links(message_id,conversation_id,trace_id,created_at) \
+         VALUES('m-b2','desktop','trace-b2','2026-11-14T00:00:02Z')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let mut updates = ConversationUpdateReader::begin(&pool, "local", "desktop")
+        .await
+        .unwrap();
+    let delta = updates.changes(watermark).await.unwrap();
+    updates.finish().await.unwrap();
+
+    assert!(delta.state_changed);
+    assert_eq!(delta.run_upserts.len(), 1);
+    assert_eq!(delta.run_upserts[0].id, "run-batch-1");
+    let upsert_ids: Vec<&str> = delta
+        .upserts
+        .iter()
+        .map(|entry| entry.message.id.as_str())
+        .collect();
+    assert_eq!(upsert_ids, ["m-b1", "m-b2", "notification:n-b1"]);
+    assert_eq!(
+        delta.upserts[1].message.trace_id.as_deref(),
+        Some("trace-b2")
+    );
+}

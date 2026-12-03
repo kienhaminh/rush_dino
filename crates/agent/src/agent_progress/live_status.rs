@@ -31,16 +31,53 @@ pub async fn derive_agent_statuses(
         return Ok(HashMap::new());
     }
 
-    let health_map = auto_pause.health_map(ItemKind::Agent).await?;
+    let (health_map, run_rows, msg_rows, completed_run_rows, processed_msg_rows) = tokio::try_join!(
+        auto_pause.health_map(ItemKind::Agent),
+        async {
+            sqlx::query(
+                "SELECT id, state, session_id, conversation_id, source, title, active_tool \
+                 FROM runtime_runs \
+                 WHERE state NOT IN ('completed', 'failed', 'aborted') \
+                 ORDER BY updated_at DESC",
+            )
+            .fetch_all(pool)
+            .await
+            .map_err(rushdino_common::AppError::from)
+        },
+        async {
+            sqlx::query(
+                "SELECT from_agent, to_agent, content, state, kind \
+                 FROM agent_messages \
+                 WHERE state IN ('pending', 'processing') \
+                 ORDER BY created_at DESC",
+            )
+            .fetch_all(pool)
+            .await
+            .map_err(rushdino_common::AppError::from)
+        },
+        async {
+            sqlx::query(
+                "SELECT state, conversation_id, session_id, source, COALESCE(completed_at, updated_at) AS done_at \
+                 FROM runtime_runs \
+                 WHERE state IN ('completed', 'failed') \
+                 ORDER BY done_at DESC LIMIT 200",
+            )
+            .fetch_all(pool)
+            .await
+            .map_err(rushdino_common::AppError::from)
+        },
+        async {
+            sqlx::query(
+                "SELECT from_agent, to_agent, created_at FROM agent_messages \
+                 WHERE state = 'processed' \
+                 ORDER BY created_at DESC LIMIT 200",
+            )
+            .fetch_all(pool)
+            .await
+            .map_err(rushdino_common::AppError::from)
+        },
+    )?;
 
-    let run_rows = sqlx::query(
-        "SELECT id, state, session_id, conversation_id, source, title, active_tool \
-         FROM runtime_runs \
-         WHERE state NOT IN ('completed', 'failed', 'aborted') \
-         ORDER BY updated_at DESC",
-    )
-    .fetch_all(pool)
-    .await?;
     let mut runs = Vec::with_capacity(run_rows.len());
     for row in run_rows {
         let state_raw: String = row.try_get("state")?;
@@ -58,14 +95,6 @@ pub async fn derive_agent_statuses(
         });
     }
 
-    let msg_rows = sqlx::query(
-        "SELECT from_agent, to_agent, content, state, kind \
-         FROM agent_messages \
-         WHERE state IN ('pending', 'processing') \
-         ORDER BY created_at DESC",
-    )
-    .fetch_all(pool)
-    .await?;
     let mut messages = Vec::with_capacity(msg_rows.len());
     for row in msg_rows {
         let state_raw: String = row.try_get("state")?;
@@ -84,14 +113,6 @@ pub async fn derive_agent_statuses(
     }
 
     let mut last_completed_map = HashMap::<String, String>::new();
-    let completed_run_rows = sqlx::query(
-        "SELECT state, conversation_id, session_id, source, COALESCE(completed_at, updated_at) AS done_at \
-         FROM runtime_runs \
-         WHERE state IN ('completed', 'failed') \
-         ORDER BY done_at DESC LIMIT 200",
-    )
-    .fetch_all(pool)
-    .await?;
     let mut outcomes = HashMap::<String, Vec<(AgentOutcome, String)>>::new();
     for row in completed_run_rows {
         let state: String = row.try_get("state")?;
@@ -117,13 +138,6 @@ pub async fn derive_agent_statuses(
             }
         }
     }
-    let processed_msg_rows = sqlx::query(
-        "SELECT from_agent, to_agent, created_at FROM agent_messages \
-         WHERE state = 'processed' \
-         ORDER BY created_at DESC LIMIT 200",
-    )
-    .fetch_all(pool)
-    .await?;
     for row in processed_msg_rows {
         let from_agent: String = row.try_get("from_agent")?;
         let to_agent: String = row.try_get("to_agent")?;

@@ -252,6 +252,13 @@ impl TypedTool for TeamTasksTool {
         )
     }
 
+    fn concurrency_safe_for_args(&self, args: &Value) -> bool {
+        matches!(
+            args.get("action").and_then(Value::as_str),
+            Some("list" | "get" | "list_agents" | "get_agent")
+        )
+    }
+
     fn description(&self) -> &str {
         "Manage shared Kanban board tasks (`backlog`, `in_progress`, `review`, `blocked`, `done`), \
          inspect available team bots (`list_agents`, `get_agent`), and (for Main in operator chat) \

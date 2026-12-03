@@ -93,10 +93,17 @@ pub(crate) async fn boundary(
     seen: &HashSet<&str>,
     close: bool,
 ) -> Result<Vec<Message>> {
-    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    // Only acquire a writer lock (`BEGIN IMMEDIATE`) when we may need to close steering;
+    // read-only steering checks run inside a snapshot read transaction without blocking writers.
+    let mut tx = if close {
+        pool.begin_with("BEGIN IMMEDIATE").await?
+    } else {
+        pool.begin().await?
+    };
     let alive: bool = sqlx::query_scalar("SELECT abort_requested=0 AND state NOT IN ('completed','failed','aborted') FROM runtime_runs WHERE id=?")
         .bind(run).fetch_optional(&mut *tx).await?.unwrap_or(false);
     if !alive {
+        let _ = tx.rollback().await;
         return Err(AppError::Agent("run aborted or closed".into()));
     }
     let rows = sqlx::query("SELECT m.id,m.role,m.content,m.tool_calls,m.rich_content,m.rich_content_encoding,m.thinking,m.created_at FROM run_steering s JOIN messages m ON m.id=s.message_id WHERE s.run_id=? ORDER BY s.sequence")

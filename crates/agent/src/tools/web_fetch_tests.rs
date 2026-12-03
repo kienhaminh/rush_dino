@@ -44,12 +44,14 @@ fn unicode_case_expanding_chars_do_not_panic_html_extraction() {
 
 #[tokio::test]
 async fn web_fetch_streams_and_truncates_oversized_response_without_buffering_all() {
-    use tokio::io::AsyncWriteExt;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let server = tokio::spawn(async move {
         let (mut socket, _) = listener.accept().await.unwrap();
+        let mut req_buf = [0u8; 2048];
+        let _ = socket.read(&mut req_buf).await;
         let headers = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\n\r\n";
         let _ = socket.write_all(headers.as_bytes()).await;
         let chunk = "a".repeat(200);

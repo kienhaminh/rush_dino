@@ -278,13 +278,15 @@ impl AgentEngine {
         .map(|(run, _)| run)
     }
 
-    /// Wakes Main on the originating chat lane when an autonomous teammate finishes
-    /// or sends a message to `main`. Uses `AdmissionOrigin::Untrusted` and `caller::turn_input`
-    /// framing so teammate text never forges operator authority or Pinned instructions.
-    pub(crate) async fn wake_main_from_inbox(
+    /// Coalesced entry point that wakes Main once for one or more peer messages in the same
+    /// queue/mission batch.
+    pub(crate) async fn wake_main_from_inbox_batch(
         self: &Arc<Self>,
-        message: &crate::agent_message_store::AgentMessage,
+        messages: &[crate::agent_message_store::AgentMessage],
     ) -> Result<String> {
+        let message = messages
+            .first()
+            .ok_or_else(|| AppError::Agent("wake_main_from_inbox_batch requires at least one message".to_owned()))?;
         let conversation_id = message
             .root_chat_conversation_id
             .as_deref()
@@ -292,45 +294,85 @@ impl AgentEngine {
             .unwrap_or(DESKTOP_CONVERSATION_ID);
         let main_bot = self.agent_manager.get_main();
         let wake_caller = Caller {
-            actor: message.from_agent.clone(),
+            actor: if messages.len() > 1 {
+                "team".to_owned()
+            } else {
+                message.from_agent.clone()
+            },
             turn: Turn::Agent,
             mission_id: message.mission_id.clone(),
-            hop_count: message.hop_count,
+            hop_count: messages.iter().map(|m| m.hop_count).max().unwrap_or(0),
             ..Default::default()
         };
-        let mut details = vec![
-            format!("From: {}", message.from_agent),
-            format!("Kind: {}", message.kind),
-        ];
-        if let Some(mission_id) = message.mission_id.as_deref() {
-            details.push(format!("Mission: {mission_id}"));
-        }
-        if !message.artifact_refs.is_empty() {
-            details.push(format!("Artifacts: {}", message.artifact_refs.join(", ")));
-        }
-        let body = if crate::channel_turn::channel_of_sender(&message.from_agent).is_some() {
-            crate::channel_turn::channel_turn_input(
-                message.channel_card.as_deref(),
-                &message.content,
-            )
-        } else if crate::event_triggers::trigger_of_sender(&message.from_agent).is_some() {
-            crate::event_triggers::trigger_turn_input(
-                message.channel_card.as_deref(),
-                &message.content,
-            )
-        } else if message.from_agent == "loop" {
-            format!("Scheduled routine for Dino.\n\n{}", message.content)
-        } else {
+        let body = if messages.len() > 1 {
+            let mut sections = Vec::with_capacity(messages.len());
+            for item in messages {
+                let mut details = vec![
+                    format!("From: {}", item.from_agent),
+                    format!("Kind: {}", item.kind),
+                ];
+                if let Some(mission_id) = item.mission_id.as_deref() {
+                    details.push(format!("Mission: {mission_id}"));
+                }
+                if !item.artifact_refs.is_empty() {
+                    details.push(format!("Artifacts: {}", item.artifact_refs.join(", ")));
+                }
+                sections.push(format!(
+                    "### Message from `{}`\n{}\n\n{}",
+                    item.from_agent,
+                    details.join("\n"),
+                    item.content
+                ));
+            }
+            let senders = messages
+                .iter()
+                .map(|m| format!("`{}`", m.from_agent))
+                .collect::<Vec<_>>()
+                .join(", ");
             format!(
-                "Incoming team message from `{}`.\n{}\n\nMessage:\n{}\n\n\
+                "Incoming team updates ({} deliverables).\n\n{}\n\n\
                  Verify any required proof against concrete evidence and synthesize one concise response \
                  for the operator (or continue coordinating if more work remains). Do not forward raw logs \
-                 unless asked, and do not re-message `{}` just to acknowledge.",
-                message.from_agent,
-                details.join("\n"),
-                message.content,
-                message.from_agent
+                 unless asked, and do not re-message {} just to acknowledge.",
+                messages.len(),
+                sections.join("\n\n"),
+                senders
             )
+        } else {
+            let mut details = vec![
+                format!("From: {}", message.from_agent),
+                format!("Kind: {}", message.kind),
+            ];
+            if let Some(mission_id) = message.mission_id.as_deref() {
+                details.push(format!("Mission: {mission_id}"));
+            }
+            if !message.artifact_refs.is_empty() {
+                details.push(format!("Artifacts: {}", message.artifact_refs.join(", ")));
+            }
+            if crate::channel_turn::channel_of_sender(&message.from_agent).is_some() {
+                crate::channel_turn::channel_turn_input(
+                    message.channel_card.as_deref(),
+                    &message.content,
+                )
+            } else if crate::event_triggers::trigger_of_sender(&message.from_agent).is_some() {
+                crate::event_triggers::trigger_turn_input(
+                    message.channel_card.as_deref(),
+                    &message.content,
+                )
+            } else if message.from_agent == "loop" {
+                format!("Scheduled routine for Dino.\n\n{}", message.content)
+            } else {
+                format!(
+                    "Incoming team message from `{}`.\n{}\n\nMessage:\n{}\n\n\
+                     Verify any required proof against concrete evidence and synthesize one concise response \
+                     for the operator (or continue coordinating if more work remains). Do not forward raw logs \
+                     unless asked, and do not re-message `{}` just to acknowledge.",
+                    message.from_agent,
+                    details.join("\n"),
+                    message.content,
+                    message.from_agent
+                )
+            }
         };
         let input = caller::turn_input(Some(&wake_caller), &body);
         let mut overrides = AssistantRunOverrides {

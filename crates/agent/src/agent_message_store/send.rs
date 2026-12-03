@@ -59,16 +59,12 @@ impl AgentMessageStore {
         let mission_id = opts.mission_id;
         let hop_count = opts.hop_count.unwrap_or(0);
 
-        let queue_key = if opts.to == "main" {
-            "main".to_owned()
-        } else {
-            inbox_queue_key(
-                &opts.to,
-                root_chat_conversation_id
-                    .as_deref()
-                    .or_else(|| origin_of_conversation(opts.source_conversation_id.as_deref())),
-            )
-        };
+        let origin = root_chat_conversation_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or_else(|| origin_of_conversation(opts.source_conversation_id.as_deref()));
+        let queue_key = inbox_queue_key(&opts.to, origin);
 
         let kind = opts
             .kind

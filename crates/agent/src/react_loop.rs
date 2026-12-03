@@ -177,8 +177,7 @@ async fn drive(
         if let Some(observer) = tool_observer.as_mut() {
             observer.task = tool_assessment_task(&messages);
         }
-        let mut active_tools = session_ctx.active_definitions();
-        active_tools.retain(|def| guard.offers(&def.name));
+        let active_tools = session_ctx.active_definitions();
         if !compaction_stuck
             && needs_compaction_with_tools(
                 &messages,
@@ -232,7 +231,10 @@ async fn drive(
             let prepare = rushdino_common::timing::Stage::new("provider", "prepare");
             let mut request =
                 build_chat_request(messages.clone(), &session_ctx, config, &guard, exec_ctx);
-            request.messages.extend(continuation_messages.clone());
+            if !continuation_messages.is_empty() {
+                request.messages.extend(continuation_messages.clone());
+                mark_rolling_cache_breakpoint(&mut request.messages);
+            }
             let call = crate::tracing::LlmCall::start(
                 &request,
                 crate::tracing::purpose::of_iteration(iteration),
@@ -311,7 +313,6 @@ async fn drive(
             instruction.is_ephemeral = Some(true);
             continuation_messages.push(instruction);
         };
-        crate::runtime::check_active_execution(Some(exec_ctx)).await?;
 
         if response.tool_calls.is_empty() {
             if inject_steering(exec_ctx, &mut messages, &archived, true).await? {
@@ -495,22 +496,29 @@ fn completion_transcript(mut messages: Vec<Message>, archived: Vec<Message>) -> 
     messages
 }
 
+fn mark_rolling_cache_breakpoint(messages: &mut [Message]) {
+    if let Some(last) = messages
+        .iter_mut()
+        .rev()
+        .find(|m| m.role != Role::System && m.is_ephemeral != Some(true))
+    {
+        last.cache_breakpoint = Some(true);
+    }
+}
+
 fn build_chat_request(
-    messages: Vec<Message>,
+    mut messages: Vec<Message>,
     session_ctx: &SessionToolContext,
     config: &AgentConfig,
-    guard: &TurnGuard,
+    _guard: &TurnGuard,
     exec_ctx: &ToolExecutionContext,
 ) -> ChatRequest {
-    let tools = {
-        let mut defs = session_ctx.active_definitions();
-        defs.retain(|def| guard.offers(&def.name));
-        if defs.is_empty() {
-            None
-        } else {
-            Some(defs)
-        }
-    };
+    // Keep the advertised tool schema list stable across every iteration in a turn so
+    // provider prompt caches on `tools` are never invalidated mid-turn; per-turn caps and
+    // service shutouts are enforced at dispatch time by `TurnGuard::refusal`.
+    let defs = session_ctx.active_definitions();
+    let tools = if defs.is_empty() { None } else { Some(defs) };
+    mark_rolling_cache_breakpoint(&mut messages);
     let mut req = ChatRequest {
         messages,
         tools,

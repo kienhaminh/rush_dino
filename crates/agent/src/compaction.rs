@@ -281,18 +281,27 @@ const SUMMARY_PREFIX: &str = "[Conversation history — compacted]\n\n";
 
 /// The exchange that stands in for compacted history.
 pub fn summary_pair(summary: &str) -> [Message; 2] {
-    [
-        Message::new(
-            Uuid::new_v4().to_string(),
-            Role::User,
-            format!("{SUMMARY_PREFIX}{summary}"),
-        ),
-        Message::new(
-            Uuid::new_v4().to_string(),
-            Role::Assistant,
-            "Understood, I have the context from the earlier part of this conversation.".to_owned(),
-        ),
-    ]
+    summary_pair_at(summary, None)
+}
+
+/// The exchange that stands in for compacted history, anchored to a persisted timestamp so
+/// cross-turn prompt prefixes remain byte-identical across turns.
+pub fn summary_pair_at(summary: &str, compacted_at: Option<chrono::DateTime<chrono::Utc>>) -> [Message; 2] {
+    let mut user = Message::new(
+        Uuid::new_v4().to_string(),
+        Role::User,
+        format!("{SUMMARY_PREFIX}{summary}"),
+    );
+    let mut assistant = Message::new(
+        Uuid::new_v4().to_string(),
+        Role::Assistant,
+        "Understood, I have the context from the earlier part of this conversation.".to_owned(),
+    );
+    if let Some(ts) = compacted_at {
+        user.created_at = ts;
+        assistant.created_at = ts;
+    }
+    [user, assistant]
 }
 
 /// The summary text when `message` opens a compacted exchange.

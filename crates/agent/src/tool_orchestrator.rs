@@ -100,17 +100,15 @@ async fn run_guarded(
     Option<ToolFailure>,
     Option<RichContent>,
 ) {
-    let format_args = || {
-        let raw = serde_json::to_string(&invocation.arguments).unwrap_or_default();
-        match redactor {
-            Some(redactor) => redactor.redact(&raw),
-            None => raw,
-        }
+    let args_str = serde_json::to_string(&invocation.arguments).unwrap_or_default();
+    let redacted_args = || match redactor {
+        Some(redactor) => redactor.redact(&args_str),
+        None => args_str.clone(),
     };
     if invocation.tool_name.is_empty() {
         tracing::warn!(
             id = %invocation.call_id,
-            args = %format_args(),
+            args = %redacted_args(),
             "skipping tool call with empty name — likely a malformed provider response"
         );
         return (
@@ -124,7 +122,7 @@ async fn run_guarded(
 
     tracing::info!(
         tool = %invocation.tool_name,
-        args = %format_args(),
+        args = %redacted_args(),
         "tool call started"
     );
     emit_event(
@@ -138,7 +136,6 @@ async fn run_guarded(
     .await;
 
     // Scan tool arguments for injected content smuggled through tool outputs or user input.
-    let args_str = serde_json::to_string(&invocation.arguments).unwrap_or_default();
     let scan = scan_prompt_injection(&args_str);
     let effective_taint = base_taint.max(scan.taint);
 

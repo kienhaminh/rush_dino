@@ -43,39 +43,53 @@ impl AgentEngine {
         persist_user_message: bool,
         mission_id: Option<&str>,
     ) -> Result<PreparedTurn> {
-        let background = self.background_kind(conversation_id).await?;
-        let steering_ids: Vec<String> =
-            sqlx::query_scalar("SELECT message_id FROM run_steering WHERE run_id=?")
-                .bind(run_id)
-                .fetch_all(self.pool.as_ref())
-                .await?;
-        let prior_history = crate::engine::turn_pipeline::prepare_prior_history(
-            &self.conversation,
-            conversation_id,
-            &format!("{provider_name}/{model}"),
-            &steering_ids,
-        )
-        .await?;
-
-        let source: Option<String> =
-            sqlx::query_scalar("SELECT source FROM conversations WHERE id=?")
-                .bind(conversation_id)
-                .fetch_optional(self.pool.as_ref())
-                .await?;
-        let system_message = self
-            .build_conversation_system_prompt(
+        let (background, steering_ids, source, run_snapshot) = tokio::try_join!(
+            self.background_kind(conversation_id),
+            async {
+                sqlx::query_scalar::<_, String>("SELECT message_id FROM run_steering WHERE run_id=?")
+                    .bind(run_id)
+                    .fetch_all(self.pool.as_ref())
+                    .await
+                    .map_err(AppError::from)
+            },
+            async {
+                sqlx::query_scalar::<_, Option<String>>("SELECT source FROM conversations WHERE id=?")
+                    .bind(conversation_id)
+                    .fetch_optional(self.pool.as_ref())
+                    .await
+                    .map(|opt| opt.flatten())
+                    .map_err(AppError::from)
+            },
+            self.runtime.get_run(run_id),
+        )?;
+        let model_key = format!("{provider_name}/{model}");
+        let (prior_res, system_res, recall_hint) = tokio::join!(
+            crate::engine::turn_pipeline::prepare_prior_history(
+                &self.conversation,
+                conversation_id,
+                &model_key,
+                &steering_ids,
+            ),
+            self.build_conversation_system_prompt(
                 conversation_id,
                 selected_skills,
                 background,
                 source.as_deref(),
-            )
-            .await?;
+            ),
+            crate::engine::turn_pipeline::build_recall_hint(
+                self.pool.as_ref(),
+                "main",
+                mission_id,
+                user_input,
+            ),
+        );
+        let prior_history = prior_res?;
+        let system_message = system_res?;
         let turn = resolve_turn(origin, background, source.as_deref());
 
         let speaks_for_user = caller::agent_turn(user_input).is_none();
         let mut user_msg = user_message(user_input);
-        let admitted_at = self.runtime.get_run(run_id).await?.created_at;
-        user_msg.created_at = chrono::DateTime::parse_from_rfc3339(&admitted_at)
+        user_msg.created_at = chrono::DateTime::parse_from_rfc3339(&run_snapshot.created_at)
             .map_err(|error| AppError::Agent(format!("invalid run admission time: {error}")))?
             .with_timezone(&chrono::Utc);
         if persist_user_message {
@@ -91,16 +105,6 @@ impl AgentEngine {
             user_msg.is_ephemeral = Some(true);
         }
         let user_msg_id = user_msg.id.clone();
-        // Memory loads passively: at most a pointer at the tail of the context,
-        // just before the user's message, so the agent notices it and searches itself
-        // (ADR 0051).
-        let recall_hint = crate::engine::turn_pipeline::build_recall_hint(
-            self.pool.as_ref(),
-            "main",
-            mission_id,
-            user_input,
-        )
-        .await;
         let (messages, opening_ids) = crate::engine::turn_pipeline::assemble_turn_messages(
             system_message,
             prior_history,

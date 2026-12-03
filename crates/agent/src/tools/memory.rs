@@ -167,6 +167,20 @@ impl TypedTool for MemoryTool {
         ToolMetadata::builtin("memory", ToolCategory::Registered, ToolAvailability::BaseBot)
     }
 
+    fn concurrency_safe_for_args(&self, args: &Value) -> bool {
+        matches!(
+            args.get("action").and_then(Value::as_str),
+            Some(
+                "search_memory"
+                    | "search_history"
+                    | "read_history"
+                    | "get_history"
+                    | "inbox"
+                    | "read_self"
+            )
+        )
+    }
+
     fn description(&self) -> &str {
         "Search long-term Memory/Observations (`search_memory`), search/read conversation history \
          (`search_history`, `read_history`, `get_history`), check your unread inbox (`inbox`), or \

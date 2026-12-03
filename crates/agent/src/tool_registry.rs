@@ -1,6 +1,6 @@
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
-    sync::{Arc, RwLock},
+    sync::{Arc, OnceLock, RwLock},
 };
 
 pub use crate::tool_contract::{
@@ -22,6 +22,10 @@ pub struct ToolRegistry {
     entries: RwLock<BTreeMap<ToolSource, Vec<Arc<dyn Tool>>>>,
     /// Installed tools the live configuration leaves out.
     disabled: Arc<RwLock<Vec<String>>>,
+    /// Cached full definitions, invalidated whenever entries or disabled tools change.
+    cached_defs: RwLock<Option<Vec<ToolDefinition>>>,
+    /// Cached enabled external definitions, invalidated whenever entries or disabled tools change.
+    cached_external_defs: RwLock<Option<Vec<ToolDefinition>>>,
 }
 
 impl ToolRegistry {
@@ -29,11 +33,22 @@ impl ToolRegistry {
         Self {
             entries: RwLock::new(BTreeMap::new()),
             disabled: Arc::new(RwLock::new(Vec::new())),
+            cached_defs: RwLock::new(None),
+            cached_external_defs: RwLock::new(None),
         }
+    }
+
+    fn invalidate_caches(&self) {
+        *self.cached_defs.write().unwrap_or_else(|e| e.into_inner()) = None;
+        *self
+            .cached_external_defs
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = None;
     }
 
     pub fn set_disabled(&self, names: Vec<String>) {
         *self.disabled.write().unwrap_or_else(|e| e.into_inner()) = names;
+        self.invalidate_caches();
     }
 
     pub fn is_disabled(&self, name: &str) -> bool {
@@ -57,6 +72,8 @@ impl ToolRegistry {
         } else {
             entries.insert(source, tools);
         }
+        drop(entries);
+        self.invalidate_caches();
     }
 
     /// Removes all tools registered under `source`.
@@ -65,6 +82,7 @@ impl ToolRegistry {
             .write()
             .unwrap_or_else(|e| e.into_inner())
             .remove(source);
+        self.invalidate_caches();
     }
 
     /// Drops tools of every MCP source not in `servers`; core and Space sources stay.
@@ -76,6 +94,7 @@ impl ToolRegistry {
                 ToolSource::Mcp(name) => servers.contains(&name.as_str()),
                 _ => true,
             });
+        self.invalidate_caches();
     }
 
     pub fn register<T: Tool + 'static>(&self, tool: T) {
@@ -92,6 +111,8 @@ impl ToolRegistry {
         } else {
             bucket.push(tool);
         }
+        drop(entries);
+        self.invalidate_caches();
     }
 
     /// Core tools (`BuiltIn` and `ServerCore`), deduplicated by name.
@@ -169,14 +190,38 @@ impl ToolRegistry {
 
     /// Every installed built-in, server-core, and external tool definition.
     pub fn definitions(&self) -> Vec<ToolDefinition> {
-        self.all_registered_tools()
+        if let Some(cached) = self.cached_defs.read().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            return cached.clone();
+        }
+        let defs: Vec<ToolDefinition> = self
+            .all_registered_tools()
             .into_iter()
-            .map(|tool| ToolDefinition {
-                name: tool.name().to_owned(),
-                description: tool.description().to_owned(),
-                parameters: tool.parameters(),
-            })
-            .collect()
+            .map(tool_to_definition)
+            .collect();
+        *self.cached_defs.write().unwrap_or_else(|e| e.into_inner()) = Some(defs.clone());
+        defs
+    }
+
+    /// Enabled external tool definitions, cached until tools or disabled list change.
+    pub fn enabled_external_definitions(&self) -> Vec<ToolDefinition> {
+        if let Some(cached) = self
+            .cached_external_defs
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+        {
+            return cached.clone();
+        }
+        let defs: Vec<ToolDefinition> = self
+            .enabled_external_tools()
+            .into_iter()
+            .map(tool_to_definition)
+            .collect();
+        *self
+            .cached_external_defs
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = Some(defs.clone());
+        defs
     }
 
     pub fn names(&self) -> Vec<String> {
@@ -213,10 +258,19 @@ fn dedup_tools<I: IntoIterator<Item = Arc<dyn Tool>>>(iter: I) -> Vec<Arc<dyn To
         .collect()
 }
 
+fn tool_to_definition(tool: Arc<dyn Tool>) -> ToolDefinition {
+    ToolDefinition {
+        name: tool.name().to_owned(),
+        description: tool.description().to_owned(),
+        parameters: tool.parameters(),
+    }
+}
+
 pub struct SessionToolContext {
     tools: Vec<Arc<dyn Tool>>,
     external: Option<Arc<ToolRegistry>>,
     tool_metrics: Option<Arc<crate::tool_call_metrics::ToolCallMetricsStore>>,
+    cached_base_defs: OnceLock<Vec<ToolDefinition>>,
 }
 
 impl SessionToolContext {
@@ -225,6 +279,7 @@ impl SessionToolContext {
             tools,
             external: None,
             tool_metrics: None,
+            cached_base_defs: OnceLock::new(),
         }
     }
 
@@ -234,6 +289,7 @@ impl SessionToolContext {
             tools,
             external: Some(registry),
             tool_metrics: None,
+            cached_base_defs: OnceLock::new(),
         }
     }
 
@@ -253,6 +309,7 @@ impl SessionToolContext {
             ),
             external: self.external.clone(),
             tool_metrics: self.tool_metrics.clone(),
+            cached_base_defs: OnceLock::new(),
         }
     }
 
@@ -268,6 +325,7 @@ impl SessionToolContext {
                 .collect(),
             external: None,
             tool_metrics: None,
+            cached_base_defs: OnceLock::new(),
         }
     }
 
@@ -373,6 +431,7 @@ impl SessionToolContext {
             tools: dedup_tools(tools),
             external: None,
             tool_metrics: self.tool_metrics.clone(),
+            cached_base_defs: OnceLock::new(),
         }
     }
 
@@ -397,6 +456,7 @@ impl SessionToolContext {
                 tools,
                 external: None,
                 tool_metrics: self.tool_metrics.clone(),
+                cached_base_defs: OnceLock::new(),
             },
         )
     }
@@ -408,19 +468,28 @@ impl SessionToolContext {
 
     /// Definitions exposed to the model, sorted by name.
     pub fn active_definitions(&self) -> Vec<ToolDefinition> {
-        let external = self
-            .external
-            .as_ref()
-            .map(|registry| registry.enabled_external_tools())
-            .unwrap_or_default();
-        let mut defs: Vec<ToolDefinition> = dedup_tools(self.tools.iter().cloned().chain(external))
-            .into_iter()
-            .map(|t| ToolDefinition {
-                name: t.name().to_owned(),
-                description: t.description().to_owned(),
-                parameters: t.parameters(),
-            })
-            .collect();
+        let base_defs = self.cached_base_defs.get_or_init(|| {
+            let mut defs: Vec<ToolDefinition> = dedup_tools(self.tools.iter().cloned())
+                .into_iter()
+                .map(tool_to_definition)
+                .collect();
+            defs.sort_by(|a, b| a.name.cmp(&b.name));
+            defs
+        });
+        let Some(external) = self.external.as_ref() else {
+            return base_defs.clone();
+        };
+        let ext_defs = external.enabled_external_definitions();
+        if ext_defs.is_empty() {
+            return base_defs.clone();
+        }
+        let mut seen: HashSet<String> = base_defs.iter().map(|d| d.name.clone()).collect();
+        let mut defs = base_defs.clone();
+        for def in ext_defs {
+            if seen.insert(def.name.clone()) {
+                defs.push(def);
+            }
+        }
         defs.sort_by(|a, b| a.name.cmp(&b.name));
         defs
     }

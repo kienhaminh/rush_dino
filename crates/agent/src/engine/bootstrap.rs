@@ -151,15 +151,20 @@ impl super::AgentEngine {
     /// Main's base prompt without guidance/pins — used by Dreaming comprehension tests so
     /// candidate guidance can be substituted cleanly.
     pub(crate) async fn build_main_base_prompt_without_guidance(&self) -> Result<String> {
-        let skills = resolve_skills_for_prompt(self.skill_manager.as_ref()).await;
         let main_bot = self.agent_manager.get_main();
         let agents = self.agent_manager.list();
         let tools = self.main_tooling();
+        let tool_defs = tools.active_definitions();
+        let skills = if tool_defs.iter().any(|t| t.name == "skill_search") {
+            Vec::new()
+        } else {
+            resolve_skills_for_prompt(self.skill_manager.as_ref()).await
+        };
         let params = system_prompt_params(
             &self.config,
             &self.home_dir,
             skills,
-            tools.active_definitions(),
+            tool_defs,
             Some(&main_bot),
             &agents,
         );
@@ -175,34 +180,47 @@ impl super::AgentEngine {
         background: Option<crate::background_scope::BackgroundKind>,
         source: Option<&str>,
     ) -> Result<Message> {
-        let skills = resolve_skills_for_prompt(self.skill_manager.as_ref()).await;
         let main_bot = self.agent_manager.get_main();
         let agents = self.agent_manager.list();
         let tools = match background {
             Some(kind) => self.background_tooling(kind),
             None => self.session_ctx.for_main(),
         };
+        let tool_defs = tools.active_definitions();
+        let skills = if tool_defs.iter().any(|t| t.name == "skill_search") {
+            Vec::new()
+        } else {
+            resolve_skills_for_prompt(self.skill_manager.as_ref()).await
+        };
         let mut params = system_prompt_params(
             &self.config,
             &self.home_dir,
             skills,
-            tools.active_definitions(),
+            tool_defs,
             Some(&main_bot),
             &agents,
         );
-        let guidance = crate::dreaming::records::global_guidance_section(&self.pool, "main").await?;
+        let task_memory = crate::agent_task_memory::AgentTaskMemory::new(self.pool.clone());
+        let pins = self.pinned_instructions();
+        let (guidance_res, pins_res, self_notes) = tokio::join!(
+            crate::dreaming::records::global_guidance_section(&self.pool, "main"),
+            async {
+                if source != Some("channel") {
+                    pins.section().await
+                } else {
+                    Ok(None)
+                }
+            },
+            task_memory.load_bot_memory("main"),
+        );
+        let guidance = guidance_res?;
         if !guidance.trim().is_empty() {
             params.guidance = Some(guidance);
         }
-        if source != Some("channel") {
-            if let Some(body) = self.pinned_instructions().section().await? {
-                params.pinned_instructions = Some(crate::pinned_instructions::titled(&body));
-            }
+        if let Some(body) = pins_res? {
+            params.pinned_instructions = Some(crate::pinned_instructions::titled(&body));
         }
-        params.self_notes =
-            crate::agent_task_memory::AgentTaskMemory::new(self.pool.clone())
-                .load_bot_memory("main")
-                .await;
+        params.self_notes = self_notes;
 
         let mut content = build_system_prompt(params);
         if source == Some("background") {

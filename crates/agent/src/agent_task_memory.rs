@@ -136,14 +136,18 @@ impl AgentTaskMemory {
 
     /// The bot's live seat notes for its turns, cut to 4 000 characters; none when empty.
     pub async fn load_bot_memory(&self, bot_id: &str) -> Option<String> {
-        let newest = self
-            .seat_notes(bot_id)
-            .await
-            .inspect_err(|error| tracing::warn!(%error, bot_id, "could not read seat notes"))
-            .ok()?
-            .into_iter()
-            .next()?;
-        let trimmed = newest.text.trim();
+        Self::validate_name(bot_id).ok()?;
+        let row = sqlx::query(
+            "SELECT text FROM bot_seat_notes WHERE bot_id = ?1 \
+             ORDER BY version DESC LIMIT 1",
+        )
+        .bind(bot_id)
+        .fetch_optional(self.pool.as_ref())
+        .await
+        .inspect_err(|error| tracing::warn!(%error, bot_id, "could not read seat notes"))
+        .ok()??;
+        let text: String = row.get("text");
+        let trimmed = text.trim();
         (!trimmed.is_empty()).then(|| truncate_chars(trimmed, SEAT_NOTES_MAX_CHARS).to_owned())
     }
 

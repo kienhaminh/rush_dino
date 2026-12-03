@@ -127,6 +127,7 @@ pub fn build_engine_deps(
     ));
 
     let commit_notifier = runtime.commit_notifier();
+    tracer.set_commit_notifier(commit_notifier.clone());
     let conversation = Arc::new(
         ConversationManager::new(pool.clone()).with_commit_notifier(commit_notifier.clone()),
     );

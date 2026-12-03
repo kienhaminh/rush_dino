@@ -159,3 +159,17 @@ fn list_spaces_tool_adds_per_space_tool_guidance() {
     assert!(prompt.contains("`design_space`"));
     assert!(!prompt.contains("with `space` (`action: \"list\"`"));
 }
+
+#[test]
+fn recent_task_log_does_not_mutate_static_system_prompt_prefix() {
+    let mut first = make_params();
+    first.recent_task_log = Some("- 2026-06-01T10:00:00Z · Task: a → Outcome: done".to_owned());
+
+    let mut second = make_params();
+    second.recent_task_log = Some("- 2026-06-01T10:05:00Z · Task: b → Outcome: ok".to_owned());
+
+    let prompt_a = build_system_prompt(first);
+    let prompt_b = build_system_prompt(second);
+    assert_eq!(prompt_a, prompt_b);
+    assert!(!prompt_a.contains("## Recent Task Log"));
+}

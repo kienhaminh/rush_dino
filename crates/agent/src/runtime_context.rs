@@ -112,11 +112,13 @@ pub(crate) fn format_user_turn_time(now: chrono::DateTime<Utc>) -> String {
 
 /// Stamps every persisted (non-ephemeral) user message in `request` with `[sent ...]` if not
 /// already stamped, leaving stored SQLite history clean while keeping prompt prefixes stable
-/// across turns.
+/// across turns. Synthetic compacted-history summaries are skipped so they never acquire a
+/// per-turn wall-clock timestamp.
 pub(crate) fn stamp_user_message_times(request: &mut ChatRequest) {
     for msg in &mut request.messages {
         if msg.role == Role::User
             && msg.is_ephemeral != Some(true)
+            && crate::compaction::summary_of(msg).is_none()
             && !msg.content.starts_with("[sent ")
         {
             let prefix = format_user_turn_time(msg.created_at);

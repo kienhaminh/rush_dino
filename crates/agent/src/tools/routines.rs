@@ -116,6 +116,13 @@ impl TypedTool for RoutinesTool {
         )
     }
 
+    fn concurrency_safe_for_args(&self, args: &serde_json::Value) -> bool {
+        matches!(
+            args.get("action").and_then(serde_json::Value::as_str),
+            Some("list" | "get" | "list_runs")
+        )
+    }
+
     fn description(&self) -> &str {
         "List, inspect, create, update, or delete recurring scheduled routines (`agent_loops`) \
          and check their run history (`list_runs`)."

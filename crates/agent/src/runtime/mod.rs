@@ -17,6 +17,15 @@ pub(crate) async fn check_active_execution(
     let Some(context) = context else {
         return Ok(());
     };
+    if let Some(token) = context.cancellation_token.as_ref() {
+        return if token.is_cancelled() {
+            Err(rushdino_common::AppError::Agent(
+                "run cancelled or closed".into(),
+            ))
+        } else {
+            Ok(())
+        };
+    }
     let (Some(run), Some(pool)) = (context.run_id.as_deref(), context.run_pool.as_ref()) else {
         return Ok(());
     };
@@ -62,10 +71,15 @@ pub(crate) async fn interrupt_on_abort<T>(
     if context.run_id.is_none() && context.cancellation_token.is_none() {
         return work.await;
     }
-    check_active_execution(Some(context)).await?;
     let Some(token) = context.cancellation_token.as_ref() else {
+        check_active_execution(Some(context)).await?;
         return work.await;
     };
+    if token.is_cancelled() {
+        return Err(rushdino_common::AppError::Agent(
+            "run cancelled or closed".into(),
+        ));
+    }
     tokio::select! {
         biased;
         () = token.cancelled() => Err(rushdino_common::AppError::Agent(

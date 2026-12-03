@@ -64,8 +64,10 @@ pub(crate) async fn build_recall_hint(
     Some(message)
 }
 
-/// Assembles the full prompt transcript `[system, ...prior_history, ...recall_hint, user_msg]`
+/// Assembles the full prompt transcript `[system, ...prior_history, user_msg, ...recall_hint]`
 /// along with the `opening_ids` slice consumed by [`ConversationManager::complete_turn`].
+/// Placing the ephemeral `recall_hint` after `user_msg` keeps `prior_history` and `user_msg`
+/// stably anchored for cross-turn prefix caching.
 pub(crate) fn assemble_turn_messages(
     system_msg: Message,
     prior_history: Vec<Message>,
@@ -73,14 +75,14 @@ pub(crate) fn assemble_turn_messages(
     user_msg: Message,
 ) -> (Vec<Message>, Vec<String>) {
     let mut messages = Vec::with_capacity(
-        1 + prior_history.len() + usize::from(recall_hint.is_some()) + 1,
+        1 + prior_history.len() + 1 + usize::from(recall_hint.is_some()),
     );
     messages.push(system_msg);
     messages.extend(prior_history);
+    messages.push(user_msg);
     if let Some(hint_msg) = recall_hint {
         messages.push(hint_msg);
     }
-    messages.push(user_msg);
     let opening_ids = history_ids(&messages);
     (messages, opening_ids)
 }

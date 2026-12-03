@@ -102,7 +102,7 @@ pub(crate) async fn dispatch_tool_calls(
         .map(|call| {
             registry
                 .get(&call.name)
-                .is_some_and(|tool| tool.concurrency_safe())
+                .is_some_and(|tool| tool.concurrency_safe_for_args(&call.arguments))
         })
         .collect();
     let futures = allowed.into_iter().map(|call| {

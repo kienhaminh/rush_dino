@@ -161,48 +161,67 @@ impl InboxDispatcher {
                 break;
             };
             let agent_id = message.to_agent.clone();
-            if agent_id == crate::agent_manager::MAIN_BOT_ID && !self.has_engine() {
-                self.store.requeue(&message.id).await?;
-                break;
+            if agent_id == crate::agent_manager::MAIN_BOT_ID {
+                if !self.has_engine() {
+                    self.store.requeue(&message.id).await?;
+                    break;
+                }
+                let batch = self.coalesce_main_deliverables(queue_key, message).await;
+                if let Err(err) = Box::pin(self.process_main_messages(batch.clone())).await {
+                    if !self.has_engine() {
+                        break;
+                    }
+                    let err_text = err.to_string();
+                    let tasks =
+                        crate::bot_tasks::BotTaskStore::new(self.turn.conversation.pool().clone());
+                    for msg in &batch {
+                        self.fail_message(&msg.id, &err_text).await?;
+                        let _ = tasks
+                            .sync_from_message(&msg.id, crate::bot_tasks::BotTaskStatus::Blocked)
+                            .await;
+                        tracing::warn!(
+                            agent = %agent_id,
+                            queue_key,
+                            message_id = %msg.id,
+                            error = %err,
+                            "inbox message processing failed"
+                        );
+                    }
+                }
+                continue;
             }
-            if agent_id != "main"
-                && self
-                    .safety
-                    .auto_pause
-                    .is_paused(crate::safety::ItemKind::Agent, &agent_id)
-                    .await?
+            if self
+                .safety
+                .auto_pause
+                .is_paused(crate::safety::ItemKind::Agent, &agent_id)
+                .await?
             {
                 self.store.requeue(&message.id).await?;
                 break;
             }
             let mut processed =
                 Box::pin(self.process_message(&agent_id, queue_key, message.clone())).await;
-            if agent_id != crate::agent_manager::MAIN_BOT_ID {
-                if let Err(err) = &processed {
-                    if crate::run_recovery::is_transient_provider_error(err) {
-                        tracing::info!(
-                            agent = %agent_id,
-                            message_id = %message.id,
-                            error = %err,
-                            "retrying teammate inbox message after transient provider error"
-                        );
-                        tokio::time::sleep(crate::run_recovery::transient_retry_delay()).await;
-                        processed = Box::pin(self.process_message(
-                            &agent_id,
-                            queue_key,
-                            message.clone(),
-                        ))
-                        .await;
-                    }
-                }
-                self.safety
-                    .record_agent_outcome(&agent_id, &message.id, &processed)
+            if let Err(err) = &processed {
+                if crate::run_recovery::is_transient_provider_error(err) {
+                    tracing::info!(
+                        agent = %agent_id,
+                        message_id = %message.id,
+                        error = %err,
+                        "retrying teammate inbox message after transient provider error"
+                    );
+                    tokio::time::sleep(crate::run_recovery::transient_retry_delay()).await;
+                    processed = Box::pin(self.process_message(
+                        &agent_id,
+                        queue_key,
+                        message.clone(),
+                    ))
                     .await;
-            }
-            if let Err(err) = processed {
-                if agent_id == crate::agent_manager::MAIN_BOT_ID && !self.has_engine() {
-                    break;
                 }
+            }
+            self.safety
+                .record_agent_outcome(&agent_id, &message.id, &processed)
+                .await;
+            if let Err(err) = processed {
                 let err_text = err.to_string();
                 self.fail_message(&message.id, &err_text).await?;
                 let _ = crate::bot_tasks::BotTaskStore::new(self.turn.conversation.pool().clone())
@@ -224,6 +243,49 @@ impl InboxDispatcher {
             }
         }
         Ok(())
+    }
+
+    async fn coalesce_main_deliverables(
+        &self,
+        queue_key: &str,
+        first: AgentMessage,
+    ) -> Vec<AgentMessage> {
+        let is_coalescible = first.kind == "deliverable"
+            && first.loop_id.is_none()
+            && first.mission_id.is_some()
+            && crate::channel_turn::channel_of_sender(&first.from_agent).is_none()
+            && crate::event_triggers::trigger_of_sender(&first.from_agent).is_none();
+        if !is_coalescible {
+            return vec![first];
+        }
+        let mission_id = first.mission_id.as_deref().unwrap_or_default().to_owned();
+        if self
+            .store
+            .has_active_siblings_for_mission(&mission_id)
+            .await
+            .unwrap_or(false)
+        {
+            for _ in 0..4 {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                if !self
+                    .store
+                    .has_active_siblings_for_mission(&mission_id)
+                    .await
+                    .unwrap_or(false)
+                {
+                    break;
+                }
+            }
+        }
+        let mut batch = vec![first];
+        if let Ok(extra) = self
+            .store
+            .claim_pending_mission_deliverables(queue_key, &mission_id)
+            .await
+        {
+            batch.extend(extra);
+        }
+        batch
     }
 
     async fn notify_main_of_teammate_failure(
