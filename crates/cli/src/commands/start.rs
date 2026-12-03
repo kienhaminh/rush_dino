@@ -1,4 +1,4 @@
-use rushdino_common::{init, AppConfig, AppError, Result};
+use rushdino_common::{config::TlsMode, init, AppConfig, AppError, Result};
 
 /// `api_secret` is the operator secret taken from the environment for a foreground server;
 /// `parent_lifeline` makes that server shut down once its parent's end of stdin closes.
@@ -27,8 +27,12 @@ pub async fn run(
     let home = init::default_home_dir();
     let log_path = home.join("logs/rushdino.log");
 
+    let scheme = match config.security.tls_mode {
+        TlsMode::Native => "https",
+        TlsMode::Proxy => "http",
+    };
     println!("\n🦕 Starting RushDino Server");
-    println!("🌐 API Endpoint: http://{}:{}", config.host, config.port);
+    println!("🌐 API Endpoint: {scheme}://{}:{}", config.host, config.port);
     println!("🧠 Provider profiles: {}", config.profiles.len());
 
     let binary =

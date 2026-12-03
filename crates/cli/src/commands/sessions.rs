@@ -1,9 +1,10 @@
 use clap::Subcommand;
 use colored::Colorize;
+use serde_json::json;
 
 use rushdino_common::Result;
 
-use crate::api_client::ApiClient;
+use super::{client, print_json, segment, with_query};
 
 #[derive(clap::Args, Debug)]
 pub struct SessionsArgs {
@@ -40,89 +41,104 @@ pub enum SessionsAction {
         #[arg(long)]
         json: bool,
     },
+    /// Reset (clear) a session's history
+    Reset {
+        id: String,
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 pub async fn run(args: SessionsArgs) -> Result<()> {
-    let client = ApiClient::try_new().map_err(|e| {
-        eprintln!("{} Cannot connect: {e}", "✖".red());
-        e
-    })?;
-
     match args.action {
         SessionsAction::Search { query, limit, json } => {
-            return super::search::history(query, limit, json).await
+            super::search::history(query, limit, json).await
         }
         SessionsAction::List { json } => {
-            let data = client.get("/api/sessions").await?;
+            let data = client()?.get("/api/sessions").await?;
             if json {
-                println!("{}", serde_json::to_string(&data).unwrap_or_default());
-            } else {
-                let items = data["items"].as_array().cloned().unwrap_or_default();
-                println!("{} {}", "📋".bold(), "Sessions".blue().bold());
-                println!("{}", "========================================".dimmed());
-                if items.is_empty() {
-                    println!("{} No sessions found.", "i".yellow());
-                } else {
-                    for item in &items {
-                        let id = item["id"].as_str().unwrap_or("-");
-                        let title = item["title"].as_str().unwrap_or("-");
-                        let status = item["status"].as_str().unwrap_or("-");
-                        println!(
-                            "  {} {} {}",
-                            id.dimmed(),
-                            title.bold(),
-                            format!("[{status}]").yellow()
-                        );
-                    }
-                    println!("\n{} {} sessions", "✔".green(), items.len());
-                }
+                return print_json(&data);
             }
+            let items = data["items"].as_array().cloned().unwrap_or_default();
+            println!("{} {}", "📋".bold(), "Sessions".blue().bold());
+            println!("{}", "========================================".dimmed());
+            if items.is_empty() {
+                println!("{} No sessions found.", "i".yellow());
+            } else {
+                for item in &items {
+                    let id = item["id"].as_str().unwrap_or("-");
+                    let title = item["title"].as_str().unwrap_or("-");
+                    let status = item["status"].as_str().unwrap_or("-");
+                    println!(
+                        "  {} {} {}",
+                        id.dimmed(),
+                        title.bold(),
+                        format!("[{status}]").yellow()
+                    );
+                }
+                println!("\n{} {} sessions", "✔".green(), items.len());
+            }
+            Ok(())
         }
         SessionsAction::Get { id, json } => {
-            let data = client.get(&format!("/api/sessions/{id}")).await?;
-            if json {
-                println!("{}", serde_json::to_string(&data).unwrap_or_default());
-            } else {
-                let title = data["session"]["title"].as_str().unwrap_or("-");
-                let status = data["session"]["status"].as_str().unwrap_or("-");
-                let msg_count = data["session"]["messageCount"].as_u64().unwrap_or(0);
-                println!(
-                    "{} {} {} — {} messages",
-                    "📄".bold(),
-                    title.bold(),
-                    format!("[{status}]").yellow(),
-                    msg_count
-                );
-            }
-        }
-        SessionsAction::History { id, limit, json } => {
-            let data = client
-                .get(&format!("/api/sessions/{id}/runs?limit={limit}"))
+            let data = client()?
+                .get(&format!("/api/sessions/{}", segment(&id)))
                 .await?;
             if json {
-                println!("{}", serde_json::to_string(&data).unwrap_or_default());
-            } else {
-                let items = data["items"].as_array().cloned().unwrap_or_default();
-                println!("{} {}", "📜".bold(), "Session History".blue().bold());
-                println!("{}", "========================================".dimmed());
-                if items.is_empty() {
-                    println!("{} No runs found.", "i".yellow());
-                } else {
-                    for item in &items {
-                        let run_id = item["id"].as_str().unwrap_or("-");
-                        let status = item["status"].as_str().unwrap_or("-");
-                        let created = item["createdAt"].as_str().unwrap_or("-");
-                        println!(
-                            "  {} {} {}",
-                            run_id.dimmed(),
-                            format!("[{status}]").yellow(),
-                            created.dimmed()
-                        );
-                    }
-                    println!("\n{} {} runs", "✔".green(), items.len());
-                }
+                return print_json(&data);
             }
+            let title = data["session"]["title"].as_str().unwrap_or("-");
+            let status = data["session"]["status"].as_str().unwrap_or("-");
+            let msg_count = data["session"]["messageCount"].as_u64().unwrap_or(0);
+            println!(
+                "{} {} {} — {} messages",
+                "📄".bold(),
+                title.bold(),
+                format!("[{status}]").yellow(),
+                msg_count
+            );
+            Ok(())
+        }
+        SessionsAction::History { id, limit, json } => {
+            let path = with_query(
+                &format!("/api/sessions/{}/runs", segment(&id)),
+                &[("limit", limit.to_string())],
+            );
+            let data = client()?.get(&path).await?;
+            if json {
+                return print_json(&data);
+            }
+            let items = data["items"].as_array().cloned().unwrap_or_default();
+            println!("{} {}", "📜".bold(), "Session History".blue().bold());
+            println!("{}", "========================================".dimmed());
+            if items.is_empty() {
+                println!("{} No runs found.", "i".yellow());
+            } else {
+                for item in &items {
+                    let run_id = item["id"].as_str().unwrap_or("-");
+                    let status = item["status"].as_str().unwrap_or("-");
+                    let created = item["createdAt"].as_str().unwrap_or("-");
+                    println!(
+                        "  {} {} {}",
+                        run_id.dimmed(),
+                        format!("[{status}]").yellow(),
+                        created.dimmed()
+                    );
+                }
+                println!("\n{} {} runs", "✔".green(), items.len());
+            }
+            Ok(())
+        }
+        SessionsAction::Reset { id, json } => {
+            let data = client()?
+                .post(&format!("/api/sessions/{}/reset", segment(&id)), json!({}))
+                .await?;
+            if json {
+                return print_json(&data);
+            }
+            let session_id = data["id"].as_str().unwrap_or(&id);
+            println!("{} reset session {}", "✔".green(), session_id.bold());
+            Ok(())
         }
     }
-    Ok(())
 }

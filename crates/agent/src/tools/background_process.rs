@@ -73,7 +73,7 @@ pub struct BackgroundProcessArgs {
 }
 
 /// In-process manager for server-owned background processes (`start`, `list`, `status`,
-/// `logs`, `wait`, `stop`), replacing the CLI loopback for long-running servers and watchers.
+/// `logs`, `wait`, `stop`).
 pub struct BackgroundProcessTool {
     launcher: Arc<ProcessLauncher>,
 }
@@ -103,7 +103,7 @@ impl TypedTool for BackgroundProcessTool {
 
     fn description(&self) -> &str {
         "Start, list, inspect, read logs, wait on, or stop long-running background processes \
-         (dev servers, watchers, long test runs) in your workspace under your shell fence and risk policy."
+         (dev servers, watchers, long test runs) in your workspace under runtime guardrails."
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {

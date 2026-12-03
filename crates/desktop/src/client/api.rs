@@ -184,16 +184,6 @@ impl ApiClient {
 
         if !status.is_success() {
             let retryable = ApiError::parse_retryable(&data);
-            if path.starts_with("/api/commands/v1/")
-                && let Ok(parsed) = serde_json::from_slice::<Value>(&data)
-                && let Some(msg) = parsed.pointer("/error/message").and_then(Value::as_str)
-            {
-                let code = parsed
-                    .pointer("/error/code")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned);
-                return Err(ApiError::new(msg, Some(status.as_u16()), code).with_retryable(retryable));
-            }
             let code = ApiError::parse_error_code(&data);
             let message = ApiError::parse_error_message(&data)
                 .unwrap_or_else(|| format!("Server returned HTTP {}", status.as_u16()));

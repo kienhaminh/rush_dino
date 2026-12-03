@@ -100,7 +100,7 @@ pub fn assign_temperament(name: &str, current: Option<&str>, asked: &str) -> Res
     let asked = validate_temperament(asked)?;
     match current {
         Some(existing) if existing != asked => Err(AppError::Conflict(format!(
-            "agent {name:?} already has the temperament {existing:?}, which never changes; to give the work a different personality, delete the agent (`rushdino agent delete`) and create a new one (`rushdino agent create`)"
+            "agent {name:?} already has the temperament {existing:?}, which never changes; to give the work a different personality, ask the operator to delete the bot and create a new one"
         ))),
         _ => Ok(asked),
     }

@@ -585,6 +585,46 @@ pub(crate) async fn get_main_agent(state: &AppState) -> Result<AgentListItem> {
     hydrate_agent_item(state, template).await
 }
 
+pub(crate) async fn get_agent(state: &AppState, id: &str) -> Result<AgentListItem> {
+    if !is_valid_agent_id(id) {
+        return Err(AppError::Validation("invalid agent id".to_owned()));
+    }
+    if id == rushdino_agent::agent_manager::MAIN_BOT_ID {
+        return get_main_agent(state).await;
+    }
+    let agent = match state.engine_opt() {
+        Some(engine) => engine.get_agent_template(id),
+        None => offline_agent_manager(&state.runtime).await?.get(id),
+    }
+    .ok_or_else(|| AppError::NotFound(format!("unknown agent: {id}")))?;
+    hydrate_agent_item(state, agent).await
+}
+
+pub(crate) async fn update_agent(
+    state: &AppState,
+    id: &str,
+    mut input: PersistTeammateInput,
+) -> Result<AgentListItem> {
+    if !is_valid_agent_id(id) {
+        return Err(AppError::Validation("invalid agent id".to_owned()));
+    }
+    if id != rushdino_agent::agent_manager::MAIN_BOT_ID {
+        let exists = match state.engine_opt() {
+            Some(engine) => engine.get_agent_template(id).is_some(),
+            None => offline_agent_manager(&state.runtime)
+                .await?
+                .get(id)
+                .is_some(),
+        };
+        if !exists {
+            return Err(AppError::NotFound(format!("unknown agent: {id}")));
+        }
+    }
+    input.name = id.to_owned();
+    input.create = false;
+    persist_agent(state, input).await
+}
+
 pub(crate) async fn get_agent_runtime(state: &AppState, id: &str) -> Result<AgentRuntimeResponse> {
     if !is_valid_agent_id(id) {
         return Err(AppError::Validation("invalid agent id".to_owned()));
@@ -664,6 +704,13 @@ pub(crate) async fn list_loops(
         Some(engine) => engine.list_agent_loops(agent_id).await,
         None => AgentLoopStore::new(state.pool()).list(agent_id).await,
     }
+}
+
+pub(crate) async fn get_loop(state: &AppState, id: &str) -> Result<AgentLoop> {
+    AgentLoopStore::new(state.pool())
+        .get(id)
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("unknown agent loop: {id}")))
 }
 
 pub(crate) async fn create_loop(

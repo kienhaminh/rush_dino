@@ -67,18 +67,29 @@ enum Command {
     /// Diagnose the running system
     Doctor(commands::doctor::DoctorArgs),
     /// Delete ~/.rushdino and start fresh
-    Reset,
+    Reset(commands::reset::ResetArgs),
     /// Stop the service and delete ~/.rushdino
-    Uninstall,
-    /// Chat sessions: list, get, history and search past conversations
+    Uninstall(commands::uninstall::UninstallArgs),
+    /// Chat sessions: list, get, history, reset and search past conversations
     #[command(alias = "sessions")]
     Session(commands::sessions::SessionsArgs),
-    /// Teammates: list, create and assign work
+    /// Teammates: list, get, create, update, assign work and delete
     #[command(alias = "agents")]
     Agent(commands::agents::AgentsArgs),
     /// Board tasks: list, create, update, dispatch and delete Kanban cards
     #[command(alias = "tasks")]
     Task(commands::tasks::TaskArgs),
+    /// Recurring routines (agent loops): list, get, create, update, delete, trigger and view runs
+    #[command(aliases = ["routines", "loop", "loops"])]
+    Routine(commands::routines::RoutinesArgs),
+    /// Outside channels: list, get, update and read messages
+    #[command(alias = "channels")]
+    Channel(commands::channels::ChannelsArgs),
+    /// Provider profiles: list, delete and inspect models
+    #[command(alias = "profiles")]
+    Profile(commands::profiles::ProfilesArgs),
+    /// Space Design: list and inspect tracked design files
+    Design(commands::design::DesignArgs),
     /// Generate images
     #[command(alias = "images")]
     Image(commands::images::ImageArgs),
@@ -135,9 +146,6 @@ fn main() {
             std::process::exit(1);
         }
     };
-    if commands::scoped::handles(&args) {
-        std::process::exit(runtime.block_on(commands::scoped::run(args)));
-    }
     if let Err(err) = runtime.block_on(run(api_secret, parent_lifeline)) {
         eprintln!("rushdino error: {err}");
         std::process::exit(1);
@@ -181,11 +189,15 @@ async fn run(api_secret: Option<String>, parent_lifeline: bool) -> Result<()> {
         Command::Health => commands::health::run().await,
         Command::Capabilities(args) => commands::capabilities::run(args).await,
         Command::Doctor(args) => commands::doctor::run(args).await,
-        Command::Reset => commands::reset::run().await,
-        Command::Uninstall => commands::uninstall::run().await,
+        Command::Reset(args) => commands::reset::run(args).await,
+        Command::Uninstall(args) => commands::uninstall::run(args).await,
         Command::Session(args) => commands::sessions::run(args).await,
         Command::Agent(args) => commands::agents::run(args).await,
         Command::Task(args) => commands::tasks::run(args).await,
+        Command::Routine(args) => commands::routines::run(args).await,
+        Command::Channel(args) => commands::channels::run(args).await,
+        Command::Profile(args) => commands::profiles::run(args).await,
+        Command::Design(args) => commands::design::run(args).await,
         Command::Image(args) => commands::images::run(args).await,
         Command::Memory(args) => commands::search::memory(args).await,
         Command::Skill(args) => commands::skills::run(args).await,

@@ -3,18 +3,33 @@ use std::time::Duration;
 use super::run_shell;
 
 #[cfg(unix)]
-#[tokio::test]
-async fn a_shell_finds_the_cli_beside_the_test_binary() {
-    let temp = tempfile::tempdir().expect("temporary directory");
-    let output = run_shell("command -v rushdino", temp.path(), Duration::from_secs(5))
-        .await
-        .expect("shell");
-    assert_eq!(output.status, "exit status: 0", "{}", output.stderr);
+#[test]
+fn shell_path_does_not_prepend_current_executable_directory() {
+    let exe = std::env::current_exe().expect("current exe");
+    let exe_dir = exe.parent().expect("exe parent");
+    let orig_dirs: Vec<std::path::PathBuf> =
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect();
+    let shell_dirs: Vec<std::path::PathBuf> =
+        std::env::split_paths(&super::shell_path()).collect();
+
     assert!(
-        output.stdout.contains("rushdino"),
-        "shell PATH did not include the CLI: {}",
-        output.stdout
+        orig_dirs.contains(&exe_dir.to_path_buf()) || !shell_dirs.contains(&exe_dir.to_path_buf()),
+        "shell_path must not inject exe dir {}",
+        exe_dir.display()
     );
+    if exe_dir.file_name().is_some_and(|name| name == "deps") {
+        if let Some(parent) = exe_dir.parent() {
+            assert!(
+                orig_dirs.contains(&parent.to_path_buf())
+                    || !shell_dirs.contains(&parent.to_path_buf()),
+                "shell_path must not inject CLI dir {}",
+                parent.display()
+            );
+        }
+    }
+    if let Some(first_orig) = orig_dirs.first() {
+        assert_eq!(shell_dirs.first(), Some(first_orig));
+    }
 }
 
 #[cfg(unix)]

@@ -115,11 +115,11 @@ fn build_tooling_section(tools: &[ToolDefinition]) -> Vec<String> {
     lines
 }
 
-const TEAM_TASKS_GUIDE: &str = "Manage shared Kanban tasks and inspect peer bots via `team_tasks` (`list`, `get`, `create`, `update`, `delete`, `dispatch`, `list_agents`, `get_agent`), and collaborate directly with peers via `message_agent`.";
+const TEAM_TASKS_GUIDE: &str = "Manage shared Kanban tasks and inspect peer bots via `team_tasks` (`list`, `get`, `create`, `update`, `delete`, `dispatch`, `list_agents`, `get_agent`; Main in operator chat may also use `create_agent` and `update_agent`), and collaborate directly with peers via `message_agent`.";
 
 const BACKGROUND_PROCESSES: &str = "Run long-lived servers or watchers with `background_process` (`start`, `list`, `status`, `logs`, `wait`, `stop`), never `&` or `nohup`, and stop them when done.";
 
-const OPERATOR_ADMIN_NOTE: &str = "Creating/deleting bots, installing/removing skills, and editing host config or credentials are operator-only actions in the RushDino app (agents never authenticate to HTTP APIs or invoke `rushdino` admin subcommands).";
+const OPERATOR_ADMIN_NOTE: &str = "Main in operator chat may create or update bots via `team_tasks` (`create_agent`, `update_agent`); deleting bots, installing/removing skills, editing host config or credentials, and invoking `rushdino` admin CLI commands are operator-only actions in the RushDino app (agents never authenticate to HTTP APIs or invoke `rushdino` admin subcommands).";
 
 fn build_agents_section(agents: &[AgentEntry]) -> Vec<String> {
     if agents.is_empty() {

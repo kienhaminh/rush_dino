@@ -13,7 +13,7 @@ Agents execute RushDino backend operations directly through typed in-process too
 
 - **No CLI-over-HTTP loop for agents.** Agents never receive caller tokens or server addresses in `bash` and never drive RushDino over localhost HTTP. All agent backend operations run inside the backend through typed in-process tools receiving explicit `ToolExecutionContext` via `ToolContext`.
 - **Seven core domain and discovery tools** sit beside the core file, shell, web, skill, user, and messaging tools for Main and teammates:
-  - `team_tasks`: list, get, create, update, delete, and dispatch shared `/board` Kanban tasks (`bot_tasks`) and read-only bot roster entries (`list_agents`, `get_agent`). `created_by` and inbox dispatch provenance derive strictly from `ToolExecutionContext`.
+  - `team_tasks`: list, get, create, update, and delete/dispatch shared `/board` Kanban tasks (`bot_tasks`), inspect bot roster entries (`list_agents`, `get_agent`), and (Main in operator chats only) create or update peer bots (`create_agent`, `update_agent`). `created_by`, caller identity, and inbox dispatch provenance derive strictly from `ToolExecutionContext`.
   - `memory`: read-only recall across long-term Memory/Observations (`search_memory`), conversation history (`search_history`, `read_history`, `get_history`), and the caller's durable inbox (`inbox`), plus bot self-management (`read_self`, `update_self_notes`, `update_self_rules`) scoped strictly to the caller's own bot ID (and unavailable in read-only background turns).
   - `routines`: list, inspect, create, update, and delete recurring scheduled routines (`agent_loops`) and inspect run history (`list_runs`). Peer bots may manage only their own routines (`actor_id`), Main may manage routines across the team, and read-only background turns cannot mutate routines.
   - `background_process`: start, list, check status, read logs, wait on, and stop server-owned background processes under the exact same sensitive-file check, mission-folder workspace pinning, and process-group controls as `bash`.
@@ -23,7 +23,7 @@ Agents execute RushDino backend operations directly through typed in-process too
 - **Unified 4-layer tool contract.** Every built-in, server-core, and dynamic Space operation tool implements `TypedTool` (with JSON schemas derived from its typed args via `schemars`), registers once in `ToolRegistry`, routes uniformly through `ToolRouter`, and executes via `ToolOrchestrator` with automatic output secret redaction.
 - **Dynamic per-Space tools.** Each built-in Space registers its own dedicated tool (`build_space`, `research_space`, `office_space`, `design_space`) into `ToolRegistry` under source `space:<id>:ops` ONLY while that Space is enabled, and unregisters it immediately when disabled or uninstalled. Each tool exposes a focused domain schema (no mega-schema, no disabled-Space schemas exposed in model context, and no operator-only fields such as `trashed` exposed in the bot `office_space` schema) while enforcing Space-enabled checks and bot authorship rules (`Writer::Bot` from `ToolExecutionContext`).
 - **Authority comes from context.** Actor identity, conversation, run, mission confinement, and read-only scope come exclusively from `ToolExecutionContext`, never from model arguments or shell env tokens.
-- **Operator-only administration.** Creating/editing/deleting bots (`bots`), installing/removing skills, editing `config.toml`, managing credentials, starting/aborting runs over HTTP, and reading runtime metrics/logs/traces stay strictly **Operator-only** (desktop app or CLI, both Operator HMAC).
+- **Operator-only administration.** Deleting bots, installing/removing skills, editing `config.toml`, managing credentials, starting/aborting runs over HTTP, and reading runtime metrics/logs/traces stay strictly **Operator-only** (desktop app or CLI, both Operator HMAC). Main may create or update bots only in operator chat via `team_tasks` (`create_agent`, `update_agent`); peer bots and external-channel turns cannot mutate bots.
 
 Why: keeping core backend operations in seven compact tools and registering per-Space tools dynamically only when each Space is enabled keeps model context lean, avoids exposing disabled-Space or operator-only parameters, and grounds every permission and attribution check directly in explicit execution context passed to `TypedTool::call` without subprocess/HTTP indirection.
 
@@ -42,7 +42,7 @@ Why: keeping domain operations grouped into compact core tools and dynamically r
 - **Every rule is a domain function:** validation, authorization by caller, cross-entity checks, transitions, receipts and SQL.
 - **Tools, HTTP routes and the CLI are adapters.** An adapter parses its input, resolves the execution context or operator identity, calls one domain function and formats the result. It holds no rule.
 - **An adapter never calls another adapter.** A route does not run a tool, and a server tool adapter calls domain modules directly inside the backend without going over localhost HTTP or importing from `routes::*`.
-- **The caller is a domain input.** HTTP routes run unconditionally as the operator (authenticated by Operator HMAC signature); agent tools build the caller from `ToolExecutionContext` so every agent sees and acts only within its own scope. HTTP routes and the CLI share one structured API error envelope (`code`, `message`, `retryable`), `api_routes!` declares JSON request-body schemas verified against CLI write calls (including transport-retried calls), and legacy `machine.*` commands are retired.
+- **The caller is a domain input.** HTTP routes run unconditionally as the operator (authenticated by Operator HMAC signature); agent tools build the caller from `ToolExecutionContext` so every agent sees and acts only within its own scope. All Operator CLI commands parse through Clap and call Operator-authenticated REST endpoints directly, sharing one structured `ApiErrorEnvelope` (`error`, `code`, `retryable`) across middleware, auth, rate limits, and domain errors. `api_routes!` declares JSON request-body schemas verified against every CLI write route; the legacy dual-track `/api/commands/v1/invoke` command catalog RPC is retired.
 
 Why: sharing domain functions across tools and operator HTTP/CLI adapters keeps validation and scoping uniform without routing agent tool calls back through HTTP.
 
@@ -102,10 +102,9 @@ Why: a coding agent that cannot keep a dev server or watcher running cannot try 
 | `crates/server/src/spaces/research/` | Research Space domain queries, experiment updates, runs, and papers |
 | `crates/server/src/spaces/design.rs` | Design Space domain file and frame queries |
 | `crates/server/src/spaces/office.rs` | Office Space page rules, Trash/restore, and bot write validation |
-| `crates/common/src/commands/catalog.json` | The command catalog |
-| `crates/common/src/commands/contract.rs` | The command contract |
-| `crates/server/src/commands` | Command execution on the server |
-| `crates/cli/src/commands` | The CLI commands |
+| `crates/server/src/api_routes.rs` | Authoritative REST route table (`ROUTES`) and `[body T]` request schemas |
+| `crates/cli/src/commands` | Unified Clap Operator CLI commands calling REST endpoints |
+| `crates/cli/src/api_client.rs` | Operator HMAC REST client with per-request timeouts and `ApiErrorEnvelope` parsing |
 | `crates/cli/src/commands/inspect.rs` | `rushdino inspect` (`--list`, `<alias>`, or `/api/...`) read-only endpoint inspection |
 | `crates/agent/src/file_edit_ops/` | Exact edits and diffs |
 | `crates/agent/src/file_state.rs` | What a session has read |

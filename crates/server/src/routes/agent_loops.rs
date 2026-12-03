@@ -21,6 +21,78 @@ pub struct ListAgentLoopsQuery {
     pub agent_id: Option<String>,
 }
 
+fn deserialize_double_option<'de, T, D>(
+    deserializer: D,
+) -> std::result::Result<Option<Option<T>>, D::Error>
+where
+    T: serde::Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    <Option<T> as serde::Deserialize>::deserialize(deserializer).map(Some)
+}
+
+#[derive(Debug, Clone, Default, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateAgentLoopBody {
+    pub agent_id: String,
+    pub name: String,
+    pub prompt: String,
+    pub interval_secs: Option<i64>,
+    pub cron_expr: Option<String>,
+    pub enabled: Option<bool>,
+    pub model_tier: Option<String>,
+    pub timezone: Option<String>,
+    pub quiet_if_empty: Option<bool>,
+}
+
+impl From<CreateAgentLoopBody> for CreateAgentLoopInput {
+    fn from(body: CreateAgentLoopBody) -> Self {
+        Self {
+            agent_id: body.agent_id,
+            name: body.name,
+            prompt: body.prompt,
+            interval_secs: body.interval_secs,
+            cron_expr: body.cron_expr,
+            enabled: body.enabled,
+            model_tier: body.model_tier,
+            timezone: body.timezone,
+            quiet_if_empty: body.quiet_if_empty,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateAgentLoopBody {
+    pub name: Option<String>,
+    pub prompt: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub interval_secs: Option<Option<i64>>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub cron_expr: Option<Option<String>>,
+    pub enabled: Option<bool>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub model_tier: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub timezone: Option<Option<String>>,
+    pub quiet_if_empty: Option<bool>,
+}
+
+impl From<UpdateAgentLoopBody> for UpdateAgentLoopInput {
+    fn from(body: UpdateAgentLoopBody) -> Self {
+        Self {
+            name: body.name,
+            prompt: body.prompt,
+            interval_secs: body.interval_secs,
+            cron_expr: body.cron_expr,
+            enabled: body.enabled,
+            model_tier: body.model_tier,
+            timezone: body.timezone,
+            quiet_if_empty: body.quiet_if_empty,
+        }
+    }
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunAgentLoopResponse {
@@ -37,22 +109,29 @@ pub async fn list_loops(
     Ok(Json(serde_json::json!({ "items": items })))
 }
 
+pub async fn get_loop(
+    Path(id): Path<String>,
+    State(state): State<AppState>,
+) -> Result<Json<AgentLoop>> {
+    Ok(Json(agent_workspace_service::get_loop(&state, &id).await?))
+}
+
 pub async fn create_loop(
     State(state): State<AppState>,
-    Json(input): Json<CreateAgentLoopInput>,
+    Json(input): Json<CreateAgentLoopBody>,
 ) -> Result<Json<AgentLoop>> {
     Ok(Json(
-        agent_workspace_service::create_loop(&state, input).await?,
+        agent_workspace_service::create_loop(&state, input.into()).await?,
     ))
 }
 
 pub async fn update_loop(
     Path(id): Path<String>,
     State(state): State<AppState>,
-    Json(input): Json<UpdateAgentLoopInput>,
+    Json(input): Json<UpdateAgentLoopBody>,
 ) -> Result<Json<AgentLoop>> {
     Ok(Json(
-        agent_workspace_service::update_loop(&state, &id, input).await?,
+        agent_workspace_service::update_loop(&state, &id, input.into()).await?,
     ))
 }
 

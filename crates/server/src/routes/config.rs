@@ -1,9 +1,11 @@
 use axum::{extract::State, Json};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use rushdino_common::Result;
 
 use crate::{config_service, state::AppState};
+
+pub type ConfigPatchBody = Map<String, Value>;
 
 pub async fn get_config(State(state): State<AppState>) -> Result<Json<Value>> {
     Ok(Json(config_service::read_config(&state)?))

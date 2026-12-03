@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 
 use rushdino_common::{AppError, Result};
 
-use super::{client, print_json};
+use super::{client, print_json, segment};
 
 #[derive(clap::Args, Debug)]
 pub struct SkillsArgs {
@@ -123,7 +123,9 @@ pub async fn run(args: SkillsArgs) -> Result<()> {
             println!("{} installed skill {}", "✔".green(), name.bold());
         }
         SkillsAction::Remove { name, json } => {
-            let data = client.delete(&format!("/api/skills/{name}")).await?;
+            let data = client
+                .delete(&format!("/api/skills/{}", segment(&name)))
+                .await?;
             if json {
                 return print_json(&data);
             }

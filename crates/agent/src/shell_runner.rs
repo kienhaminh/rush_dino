@@ -47,17 +47,11 @@ pub fn temp_roots() -> Vec<PathBuf> {
     roots
 }
 
-/// `PATH` for an agent shell. The CLI next to the running server (or, under `cargo test`, next to
-/// the `deps` directory) is first so plain `rushdino` commands resolve, and existing toolchain
-/// folders missing from launchd's `PATH` come last.
+/// `PATH` for an agent shell: existing `PATH` entries followed by user toolchain folders missing
+/// from launchd's `PATH`. Never injects the `rushdino` CLI binary directory.
 pub(crate) fn shell_path() -> OsString {
     let mut dirs: Vec<PathBuf> =
         std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect();
-    if let Some(dir) = cli_directory() {
-        if dirs.first() != Some(&dir) {
-            dirs.insert(0, dir);
-        }
-    }
     let home = std::env::var_os("HOME").map(PathBuf::from);
     for dir in tool_dirs(home.as_deref()) {
         if dir.is_dir() && !dirs.contains(&dir) {
@@ -81,20 +75,6 @@ pub(super) fn tool_dirs(home: Option<&Path>) -> Vec<PathBuf> {
         dirs.extend(nodes.pop());
     }
     dirs
-}
-
-fn cli_directory() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?;
-    let dir = exe.parent()?;
-    let mut candidates = vec![dir.to_path_buf()];
-    if dir.file_name().is_some_and(|name| name == "deps") {
-        if let Some(parent) = dir.parent() {
-            candidates.push(parent.to_path_buf());
-        }
-    }
-    candidates
-        .into_iter()
-        .find(|dir| dir.join("rushdino").is_file())
 }
 
 /// Runs `sh -c command` in `cwd` with the operator API secret stripped, the managed toolchain

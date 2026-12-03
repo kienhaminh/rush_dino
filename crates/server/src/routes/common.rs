@@ -11,6 +11,11 @@ pub(crate) struct LimitQuery {
     pub limit: Option<i64>,
 }
 
+/// Request body schema for action endpoints that accept an empty JSON object `{}` (or no body).
+#[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EmptyBody {}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct DeleteAck {

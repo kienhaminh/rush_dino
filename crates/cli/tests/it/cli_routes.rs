@@ -11,10 +11,11 @@ use std::path::{Path, PathBuf};
 use rushdino_server::api_routes::ROUTES;
 use serde_json::json;
 
-const METHODS: [(&str, &str); 6] = [
+const METHODS: [(&str, &str); 7] = [
     (".get(", "GET"),
+    (".get_with_timeout(", "GET"),
     (".post(", "POST"),
-    (".post_retry_transport(", "POST"),
+    (".post_with_timeout(", "POST"),
     (".put(", "PUT"),
     (".patch(", "PATCH"),
     (".delete(", "DELETE"),
@@ -25,6 +26,9 @@ struct Call {
     method: Option<&'static str>,
     path: String,
     literal_keys: Option<Vec<String>>,
+    /// True when the keys were extracted from a partial/multi-statement builder with dynamic helpers
+    /// (so unknown keys are checked, while missing required keys are only checked for complete literals).
+    partial_builder: bool,
 }
 
 fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -66,14 +70,66 @@ fn method_before(text: &str, at: usize) -> Option<&'static str> {
         .map(|(_, method)| method)
 }
 
-/// Extracts top-level string keys from an inline `json!({ "key": ... })` payload inside a client
-/// call window, ignoring nested objects and non-literal builders (`Value::Object(...)`, vars).
+/// Extracts top-level string keys from an inline `json!({ "key": ... })` payload or
+/// multi-statement `Map::new()` / `json!({...})` builder in the enclosing match arm.
+fn builder_json_keys(text: &str, call_at: usize, path_end: usize) -> (Option<Vec<String>>, bool) {
+    if let Some(inline) = literal_json_keys_after(text, path_end) {
+        return (Some(inline), false);
+    }
+    let tail = &text[path_end..];
+    let stmt_end = tail.find(';').unwrap_or(tail.len());
+    let call_window = &tail[..stmt_end];
+    if !call_window.contains("body") && !call_window.contains("payload") {
+        return (None, false);
+    }
+    let arm_start = text[..call_at].rfind("=> {").map_or(0, |i| i + 4);
+    let arm = &text[arm_start..call_at];
+    let mut keys = Vec::new();
+    if let Some(json_pos) = arm.find("json!({") {
+        if let Some(mut initial) = literal_json_keys_from_open(&arm[json_pos + "json!({".len()..]) {
+            keys.append(&mut initial);
+        }
+    }
+    for pat in [".insert(\"", "[\""] {
+        let mut search = arm;
+        while let Some(pos) = search.find(pat) {
+            let rest = &search[pos + pat.len()..];
+            if let Some(end) = rest.find('"') {
+                let key = &rest[..end];
+                if !key.is_empty() && !keys.iter().any(|k| k == key) {
+                    keys.push(key.to_owned());
+                }
+            }
+            search = &search[pos + pat.len()..];
+        }
+    }
+    for line in arm.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("(\"") {
+            if let Some((key, after)) = rest.split_once("\",") {
+                if !after.trim().is_empty() && !key.is_empty() && !keys.iter().any(|k| k == key) {
+                    keys.push(key.to_owned());
+                }
+            }
+        }
+    }
+    if keys.is_empty() {
+        (None, false)
+    } else {
+        let has_helper = arm.contains("insert_optional_fields") || arm.contains("for ");
+        (Some(keys), has_helper)
+    }
+}
+
 fn literal_json_keys_after(text: &str, path_end: usize) -> Option<Vec<String>> {
     let tail = &text[path_end..];
     let stmt_end = tail.find(';').unwrap_or(tail.len());
     let window = &tail[..stmt_end];
     let marker = window.find("json!({")?;
-    let after_open = &window[marker + "json!({".len()..];
+    literal_json_keys_from_open(&window[marker + "json!({".len()..])
+}
+
+fn literal_json_keys_from_open(after_open: &str) -> Option<Vec<String>> {
     let mut keys = Vec::new();
     let mut depth_brace = 1usize;
     let mut depth_bracket = 0usize;
@@ -187,11 +243,14 @@ fn calls() -> Vec<Call> {
         for at in starts {
             let body = &text[at + 1..];
             let end = body.find('"').expect("closing quote");
+            let (literal_keys, partial_builder) =
+                builder_json_keys(&text, at, at + 1 + end + 1);
             calls.push(Call {
                 at: format!("{name}:{}", line_of(at)),
                 method: method_before(&text, at),
                 path: normalize(&body[..end], &consts),
-                literal_keys: literal_json_keys_after(&text, at + 1 + end + 1),
+                literal_keys,
+                partial_builder,
             });
         }
         for (const_name, const_val) in &consts {
@@ -200,14 +259,14 @@ fn calls() -> Vec<Call> {
                     let pat = format!("{method_call}{const_name}{suffix}");
                     for (call_at, _) in text.match_indices(&pat) {
                         let arg_at = call_at + method_call.len();
+                        let (literal_keys, partial_builder) =
+                            builder_json_keys(&text, arg_at, arg_at + const_name.len());
                         calls.push(Call {
                             at: format!("{name}:{}", line_of(arg_at)),
                             method: method_before(&text, arg_at),
                             path: normalize(const_val, &consts),
-                            literal_keys: literal_json_keys_after(
-                                &text,
-                                arg_at + const_name.len(),
-                            ),
+                            literal_keys,
+                            partial_builder,
                         });
                     }
                 }
@@ -237,10 +296,9 @@ fn every_cli_api_call_names_a_registered_route() {
         "/api/runs/*/abort",
         "/api/sessions/*/runs",
         "/api/background-processes/*/logs",
-        "/api/commands/v1/invoke",
         "/api/search/memory",
         "/api/search/history",
-        "/api/agents/main",
+        "/api/agents/*",
     ] {
         assert!(
             calls.iter().any(|call| call.path == expected),
@@ -248,12 +306,54 @@ fn every_cli_api_call_names_a_registered_route() {
         );
     }
     assert!(
+        !calls
+            .iter()
+            .any(|call| call.path == "/api/commands/v1/invoke"),
+        "legacy /api/commands/v1/invoke path must be retired"
+    );
+    assert!(
         calls
             .iter()
             .any(|call| call.path == "/api/background-processes" && call.method == Some("POST")),
-        "the scan must detect post_retry_transport on /api/background-processes as POST"
+        "the scan must detect POST on /api/background-processes"
     );
     assert!(calls.len() >= 35, "only {} calls found", calls.len());
+
+    // Every inspect alias in inspect.rs must resolve to a registered GET route.
+    for call in calls.iter().filter(|c| c.at.starts_with("commands/inspect.rs:") && c.method.is_none()) {
+        assert!(
+            ROUTES
+                .iter()
+                .any(|route| route.method == "GET" && matches(route.path, &call.path)),
+            "inspect alias path `{}` at {} does not match a GET route",
+            call.path,
+            call.at
+        );
+    }
+
+    // Every CLI mutating call (POST/PUT/PATCH) must target a route with a declared body_schema.
+    for call in &calls {
+        if matches!(call.method, Some("POST" | "PUT" | "PATCH")) {
+            let route = ROUTES
+                .iter()
+                .find(|route| Some(route.method) == call.method && matches(route.path, &call.path))
+                .unwrap_or_else(|| {
+                    panic!(
+                        "mutating CLI call {} {} at {} has no registered route",
+                        call.method.unwrap_or("?"),
+                        call.path,
+                        call.at
+                    )
+                });
+            assert!(
+                route.body_schema.is_some(),
+                "CLI write route {} {} (called at {}) must declare [body T] in api_routes!",
+                route.method,
+                route.path,
+                call.at
+            );
+        }
+    }
 
     let mut evidence = Vec::new();
     let mut missing = Vec::new();
@@ -288,12 +388,14 @@ fn every_cli_api_call_names_a_registered_route() {
                             ));
                         }
                     }
-                    for req in required {
-                        if !keys.iter().any(|k| k == req) {
-                            body_mismatches.push(format!(
-                                "{} {} {}: missing required literal body key `{req}` (sent: {:?})",
-                                call.at, route.method, route.path, keys
-                            ));
+                    if !call.partial_builder {
+                        for req in required {
+                            if !keys.iter().any(|k| k == req) {
+                                body_mismatches.push(format!(
+                                    "{} {} {}: missing required literal body key `{req}` (sent: {:?})",
+                                    call.at, route.method, route.path, keys
+                                ));
+                            }
                         }
                     }
                 }
@@ -355,16 +457,99 @@ fn every_cli_write_route_exposes_a_valid_body_schema_contract() {
                 "displayName",
                 "description",
                 "systemPrompt",
+                "rules",
+                "icon",
                 "tools",
                 "skills",
+                "temperament",
                 "profileId",
                 "model",
+                "modelTier",
                 "effort",
                 "create",
             ],
             &["name"],
         ),
+        (
+            "PATCH",
+            "/api/agents/:id",
+            &[
+                "displayName",
+                "description",
+                "systemPrompt",
+                "rules",
+                "skills",
+                "tools",
+                "icon",
+                "color",
+                "claimTags",
+                "modelTier",
+                "profileId",
+                "model",
+                "effort",
+                "inboxEnabled",
+            ],
+            &[],
+        ),
         ("POST", "/api/agents/:id/assign", &["message"], &["message"]),
+        (
+            "POST",
+            "/api/runs",
+            &[
+                "message",
+                "skillNames",
+                "sessionId",
+                "conversationId",
+                "profileId",
+                "model",
+                "thinkingMode",
+                "requestId",
+            ],
+            &["message"],
+        ),
+        ("POST", "/api/runs/:id/abort", &[], &[]),
+        ("POST", "/api/sessions/:id/reset", &[], &[]),
+        ("PATCH", "/api/config", &[], &[]),
+        ("POST", "/api/spaces/:id/uninstall", &[], &[]),
+        (
+            "POST",
+            "/api/agent-loops",
+            &[
+                "agentId",
+                "name",
+                "prompt",
+                "intervalSecs",
+                "cronExpr",
+                "enabled",
+                "modelTier",
+                "timezone",
+                "quietIfEmpty",
+            ],
+            &["agentId", "name", "prompt"],
+        ),
+        (
+            "PATCH",
+            "/api/agent-loops/:id",
+            &[
+                "name",
+                "prompt",
+                "intervalSecs",
+                "cronExpr",
+                "enabled",
+                "modelTier",
+                "timezone",
+                "quietIfEmpty",
+            ],
+            &[],
+        ),
+        ("POST", "/api/agent-loops/:id/run", &[], &[]),
+        ("PATCH", "/api/channels/:id", &["state", "notes"], &[]),
+        (
+            "POST",
+            "/api/profiles",
+            &["name", "provider_kind", "auth_method", "base_url", "api_key"],
+            &["name", "provider_kind", "auth_method"],
+        ),
         (
             "POST",
             "/api/tasks",
@@ -490,6 +675,13 @@ fn every_cli_write_route_exposes_a_valid_body_schema_contract() {
             .body_schema
             .unwrap_or_else(|| panic!("route {method} {path} must declare body_schema"));
         let schema = schema_fn();
+        if expected_props.is_empty() && expected_required.is_empty() {
+            assert!(
+                schema.is_object(),
+                "route {method} {path} schema must be an object schema: {schema}"
+            );
+            continue;
+        }
         let props = schema["properties"]
             .as_object()
             .unwrap_or_else(|| panic!("route {method} {path} schema missing properties: {schema}"));

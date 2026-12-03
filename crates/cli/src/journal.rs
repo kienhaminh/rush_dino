@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use rushdino_common::commands::{CommandError, CommandRequest, ErrorCode};
+use rushdino_common::{AppError, Result};
 use serde_json::{json, Value};
 
 pub enum Recorded {
@@ -13,29 +13,29 @@ pub enum Recorded {
     Retry,
 }
 
-fn failure(error: impl std::fmt::Display) -> CommandError {
-    CommandError::new(
-        ErrorCode::ExecutionFailed,
-        format!("cannot journal the request; nothing was sent: {error}"),
-    )
+fn failure(error: impl std::fmt::Display) -> AppError {
+    AppError::Agent(format!("cannot journal the request; nothing was sent: {error}"))
+}
+
+fn payload_digest(payload: &Value) -> String {
+    let encoded = serde_json::to_string(payload).unwrap_or_default();
+    rushdino_common::digest::sha256_hex(encoded)
 }
 
 /// Persists the entry atomically; an existing entry must match exactly.
-pub fn record(
-    root: &Path,
-    request: &CommandRequest,
-    route: &str,
-) -> Result<Recorded, CommandError> {
+pub fn record(root: &Path, request_id: &str, payload: &Value, route: &str) -> Result<Recorded> {
+    if request_id.trim().is_empty() {
+        return Err(AppError::Validation("requestId must not be blank".into()));
+    }
     let dir = root.join("command-journal");
     fs::create_dir_all(&dir).map_err(failure)?;
-    let name = rushdino_common::digest::sha256_hex(&request.request_id);
+    let name = rushdino_common::digest::sha256_hex(request_id);
     let path = dir.join(format!("{name}.json"));
+    let digest = payload_digest(payload);
     let entry = json!({
-        "requestId": request.request_id,
-        "commandId": request.command_id,
-        "contractVersion": request.contract_version,
-        "payloadDigest": request.payload_digest(),
-        "request": request,
+        "requestId": request_id,
+        "payloadDigest": digest,
+        "payload": payload,
         "route": route,
         "createdAt": chrono::Utc::now().to_rfc3339(),
     });
@@ -54,22 +54,15 @@ pub fn record(
         Err(error) if error.kind() == ErrorKind::AlreadyExists => {
             let existing: Value =
                 serde_json::from_slice(&fs::read(&path).map_err(failure)?).map_err(failure)?;
-            let same = [
-                "commandId",
-                "contractVersion",
-                "payloadDigest",
-                "route",
-            ]
-            .iter()
-            .all(|key| existing[key] == entry[key]);
+            let same = existing["payloadDigest"] == entry["payloadDigest"]
+                && existing["route"] == entry["route"];
             if same {
                 Ok(Recorded::Retry)
             } else {
-                Err(CommandError::new(
-                    ErrorCode::RequestConflict,
-                    "this requestId is journaled with a different command or payload; nothing was sent",
-                )
-                .with_details(json!({"requestId": request.request_id, "journal": path_label(&path)})))
+                Err(AppError::Conflict(format!(
+                    "requestId {request_id:?} is already journaled with a different payload or route ({})",
+                    path_label(&path)
+                )))
             }
         }
         Err(error) => Err(failure(error)),

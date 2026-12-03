@@ -23,6 +23,72 @@ pub async fn get_main_agent(State(state): State<AppState>) -> Result<Json<AgentL
     Ok(Json(agent_workspace_service::get_main_agent(&state).await?))
 }
 
+/// GET /api/agents/:id — return one bot by id or 404 if not found.
+pub async fn get_agent(
+    Path(id): Path<String>,
+    State(state): State<AppState>,
+) -> Result<Json<AgentListItem>> {
+    Ok(Json(agent_workspace_service::get_agent(&state, &id).await?))
+}
+
+#[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct UpdateAgentRequest {
+    pub display_name: Option<String>,
+    pub description: Option<String>,
+    pub system_prompt: Option<String>,
+    pub rules: Option<String>,
+    pub icon: Option<String>,
+    pub tools: Option<String>,
+    pub skills: Option<String>,
+    pub color: Option<String>,
+    pub avatar: Option<rushdino_agent::BotAvatarSpec>,
+    pub inbox_enabled: Option<bool>,
+    pub data_capable: Option<bool>,
+    pub claim_tags: Option<String>,
+    pub temperament: Option<String>,
+    pub profile_id: Option<String>,
+    pub model: Option<String>,
+    pub model_tier: Option<String>,
+    pub effort: Option<String>,
+    pub space_id: Option<String>,
+    pub space_lead: Option<bool>,
+}
+
+/// PATCH /api/agents/:id — update an existing bot; returns 404 if not found (never creates).
+pub async fn update_agent(
+    Path(id): Path<String>,
+    State(state): State<AppState>,
+    Json(payload): Json<UpdateAgentRequest>,
+) -> Result<Json<AgentListItem>> {
+    let input = PersistTeammateInput {
+        name: id.clone(),
+        display_name: payload.display_name,
+        description: payload.description,
+        system_prompt: payload.system_prompt.unwrap_or_default(),
+        rules: payload.rules,
+        icon: payload.icon,
+        tools: payload.tools,
+        skills: payload.skills,
+        color: payload.color,
+        avatar: payload.avatar,
+        inbox_enabled: payload.inbox_enabled,
+        data_capable: payload.data_capable.unwrap_or(false),
+        claim_tags: payload.claim_tags,
+        temperament: payload.temperament,
+        profile_id: payload.profile_id,
+        model: payload.model,
+        model_tier: payload.model_tier,
+        effort: payload.effort,
+        space_id: payload.space_id,
+        space_lead: payload.space_lead,
+        create: false,
+    };
+    Ok(Json(
+        agent_workspace_service::update_agent(&state, &id, input).await?,
+    ))
+}
+
 /// Clears an auto-pause and the Agent's consecutive-failure count.
 pub async fn resume_agent(
     Path(id): Path<String>,

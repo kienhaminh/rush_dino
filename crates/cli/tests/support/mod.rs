@@ -15,7 +15,7 @@ use rushdino_common::{
     init, test_db, AppConfig, CredentialsConfig,
 };
 use rushdino_security::auth_hmac::{canonical_message, compute_hmac};
-use serde_json::{json, Value};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 pub const PROVIDER_KEY: &str = "sk-canary-provider-key-8d2e";
@@ -27,10 +27,9 @@ pub struct Cli {
 }
 
 impl Cli {
-    pub fn envelope(&self) -> Value {
-        let lines: Vec<&str> = self.stdout.lines().filter(|l| !l.is_empty()).collect();
-        assert_eq!(lines.len(), 1, "one JSON line on stdout: {}", self.stdout);
-        serde_json::from_str(lines[0]).expect("stdout is one JSON envelope")
+    pub fn json(&self) -> Value {
+        serde_json::from_str(self.stdout.trim())
+            .unwrap_or_else(|_| panic!("expected JSON stdout, got: {}", self.stdout))
     }
 }
 
@@ -124,8 +123,6 @@ pub fn write_home(home: &Path, port: u16, secret: &str, llm: Option<&str>) -> Ap
 pub struct Server {
     shutdown: tokio::sync::oneshot::Sender<()>,
     join: tokio::task::JoinHandle<()>,
-    /// The server's runtime, for what only it issues (caller tokens).
-    pub state: rushdino_server::AppState,
 }
 
 impl Server {
@@ -142,7 +139,7 @@ impl Server {
 }
 
 pub async fn start_server(home: &Path, config: AppConfig) -> Server {
-    let (app, listener, state) = build_server(home, config).await;
+    let (app, listener, _state) = build_server(home, config).await;
     let (shutdown, stopped) = tokio::sync::oneshot::channel::<()>();
     let join = tokio::spawn(async move {
         axum::serve(
@@ -157,11 +154,7 @@ pub async fn start_server(home: &Path, config: AppConfig) -> Server {
         .await
         .expect("serve")
     });
-    Server {
-        shutdown,
-        join,
-        state,
-    }
+    Server { shutdown, join }
 }
 
 async fn build_server(
@@ -214,62 +207,6 @@ async fn build_server(
         .await
         .expect("bind server port");
     (app, listener, state)
-}
-
-/// A production server on its own runtime; `stop` shuts that runtime down,
-/// ending its background tasks the way a process exit would.
-pub struct IsolatedServer {
-    shutdown: tokio::sync::oneshot::Sender<()>,
-    thread: std::thread::JoinHandle<()>,
-}
-
-impl IsolatedServer {
-    pub async fn stop(self) {
-        let _ = self.shutdown.send(());
-        let thread = self.thread;
-        tokio::task::spawn_blocking(move || thread.join())
-            .await
-            .expect("join")
-            .expect("server thread");
-    }
-}
-
-pub async fn start_isolated_server(home: &Path, config: AppConfig) -> IsolatedServer {
-    let home = home.to_path_buf();
-    let (ready, started) = tokio::sync::oneshot::channel::<()>();
-    let (shutdown, stopped) = tokio::sync::oneshot::channel::<()>();
-    let thread = std::thread::spawn(move || {
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(4)
-            .enable_all()
-            .build()
-            .expect("server runtime");
-        runtime.block_on(async move {
-            let (app, listener, _state) = build_server(&home, config).await;
-            let _ = ready.send(());
-            axum::serve(
-                listener,
-                app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
-            )
-            .with_graceful_shutdown(async {
-                let _ = stopped.await;
-            })
-            .await
-            .expect("serve");
-        });
-        runtime.shutdown_timeout(Duration::from_secs(2));
-    });
-    started.await.expect("server started");
-    IsolatedServer { shutdown, thread }
-}
-
-pub async fn serve(app: Router) -> String {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("bind");
-    let addr = listener.local_addr().expect("addr");
-    tokio::spawn(async move { axum::serve(listener, app).await.expect("serve") });
-    format!("http://{addr}")
 }
 
 pub struct Http {
@@ -336,76 +273,6 @@ impl Http {
         self.send("POST", path, Some(body.to_string().into_bytes()))
             .await
     }
-
-    pub async fn invoke(&self, command: &str, version: u32, arguments: Value) -> (u16, Value) {
-        self.post(
-            "/api/commands/v1/invoke",
-            &json!({
-                "protocolVersion": 1,
-                "commandId": command,
-                "contractVersion": version,
-                "requestId": uuid::Uuid::new_v4().to_string(),
-                "arguments": arguments,
-            }),
-        )
-        .await
-    }
-}
-
-pub fn stable(envelope: &Value, volatile: &[&str]) -> Value {
-    let mut envelope = envelope.clone();
-    for key in volatile {
-        envelope.as_object_mut().expect("envelope").remove(*key);
-    }
-    envelope
-}
-
-pub fn ids(items: &Value) -> Vec<String> {
-    items
-        .as_array()
-        .expect("items")
-        .iter()
-        .map(|item| item["id"].as_str().expect("id").to_owned())
-        .collect()
-}
-
-pub fn assert_error(envelope: &Value, code: &str) {
-    assert_eq!(envelope["status"], "failed", "{envelope}");
-    assert_eq!(envelope["error"]["code"], code, "{envelope}");
-    assert!(envelope["error"]["recovery"].is_string(), "{envelope}");
-    assert_eq!(envelope["protocolVersion"], 1, "{envelope}");
-}
-
-#[derive(Default)]
-pub struct Evidence {
-    pub events: Vec<Value>,
-}
-
-impl Evidence {
-    pub fn record(&mut self, case: &str, adapter: &str, detail: Value) {
-        self.events
-            .push(json!({"seq": self.events.len() + 1, "case": case, "adapter": adapter, "detail": detail}));
-    }
-
-    pub fn cli(&mut self, case: &str, args: &[&str], out: &Cli) {
-        self.record(
-            case,
-            "cli",
-            json!({"args": args, "exit": out.code, "stdout": out.stdout, "stderr": out.stderr}),
-        );
-    }
-
-    pub fn transcript(&self) -> String {
-        serde_json::to_string(&self.events).unwrap()
-    }
-}
-
-pub fn head_commit() -> String {
-    Command::new("git")
-        .args(["rev-parse", "HEAD"])
-        .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
-        .unwrap_or_default()
 }
 
 /// Writes manifest, events, replay instruction, extra files and SHA-256 sums

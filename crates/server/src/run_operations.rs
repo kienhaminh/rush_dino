@@ -6,7 +6,7 @@ use rushdino_agent::{
     conversation::ConversationManager,
     AgentRuntime, RunListFilter, RunSnapshot, RunStart, RunState,
 };
-use rushdino_common::{commands::CommandStatus, error::RefusalKind, AppError, Result};
+use rushdino_common::{error::RefusalKind, AppError, Result};
 use rushdino_providers::types::ThinkingLevel;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{json, Value};
@@ -136,25 +136,38 @@ pub enum RunOutcome {
     Pending,
 }
 
-/// Control metadata belongs in the command envelope, not in `data`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunOperationStatus {
+    Accepted,
+    Succeeded,
+    Unknown,
+}
+
+/// Control metadata belongs in the operation result, not in `data`.
 pub struct RunOperationResult {
-    pub status: CommandStatus,
+    pub status: RunOperationStatus,
+    #[cfg(test)]
     pub replayed: bool,
     pub data: Option<RunData>,
+    pub snapshot: Option<RunSnapshot>,
 }
 
 impl RunOperationResult {
     fn unknown() -> Self {
         Self {
-            status: CommandStatus::Unknown,
+            status: RunOperationStatus::Unknown,
+            #[cfg(test)]
             replayed: false,
             data: None,
+            snapshot: None,
         }
     }
 }
 
 /// `logical_owner` is a trusted authenticated identity, stable across
 /// credential rotation; adapters must never accept it from command arguments.
+#[cfg(test)]
 pub async fn start(
     state: &RuntimeState,
     logical_owner: &str,
@@ -246,9 +259,11 @@ pub async fn start_with_mission(
     let data: RunData = serde_json::from_value(receipt)
         .map_err(|_| AppError::Agent("invalid run admission projection".into()))?;
     Ok(RunOperationResult {
-        status: CommandStatus::Accepted,
+        status: RunOperationStatus::Accepted,
+        #[cfg(test)]
         replayed: false,
         data: Some(data),
+        snapshot: None,
     })
 }
 
@@ -266,9 +281,11 @@ async fn replay(
         return observation_error(error);
     }
     Ok(RunOperationResult {
-        status: CommandStatus::Accepted,
+        status: RunOperationStatus::Accepted,
+        #[cfg(test)]
         replayed: true,
         data: Some(data),
+        snapshot: None,
     })
 }
 
@@ -287,9 +304,11 @@ pub async fn get(
         Err(error) => return observation_error(error),
     };
     Ok(RunOperationResult {
-        status: CommandStatus::Succeeded,
+        status: RunOperationStatus::Succeeded,
+        #[cfg(test)]
         replayed: false,
         data: Some(project_snapshot(&snapshot)),
+        snapshot: Some(snapshot),
     })
 }
 
@@ -316,12 +335,14 @@ pub async fn wait(
     };
     Ok(RunOperationResult {
         status: if input.until.matches(snapshot.state) {
-            CommandStatus::Succeeded
+            RunOperationStatus::Succeeded
         } else {
-            CommandStatus::Accepted
+            RunOperationStatus::Accepted
         },
+        #[cfg(test)]
         replayed: false,
         data: Some(project_snapshot(&snapshot)),
+        snapshot: Some(snapshot),
     })
 }
 
@@ -391,16 +412,18 @@ pub(crate) fn logical_owner(owner_id: &str) -> String {
     rushdino_common::digest::sha256_hex(json!([owner_id, Option::<Value>::None]).to_string())
 }
 
-/// Admits an operator-owned HTTP run (optionally pinned to a Space mission) and returns its
-/// current `RunSnapshot`.
-pub(crate) async fn start_http_run(
+/// Admits an operator-owned HTTP run (optionally pinned to a Space mission) with an optional
+/// durable idempotency `request_id` and returns its current `RunSnapshot`.
+pub(crate) async fn start_run(
     state: &AppState,
+    request_id: Option<String>,
     input: StartRunInput,
     mission_id: Option<String>,
 ) -> Result<RunSnapshot> {
-    start_http_run_in(
+    start_http_run_in_with_request_id(
         state.runtime.as_ref(),
         &state.operator.principal().id,
+        request_id,
         input,
         mission_id,
     )
@@ -413,13 +436,29 @@ pub(crate) async fn start_http_run_in(
     input: StartRunInput,
     mission_id: Option<String>,
 ) -> Result<RunSnapshot> {
+    start_http_run_in_with_request_id(runtime, operator_id, None, input, mission_id).await
+}
+
+async fn start_http_run_in_with_request_id(
+    runtime: &RuntimeState,
+    operator_id: &str,
+    request_id: Option<String>,
+    input: StartRunInput,
+    mission_id: Option<String>,
+) -> Result<RunSnapshot> {
     let logical_owner = logical_owner(operator_id);
-    let request_id = uuid::Uuid::new_v4().to_string();
+    let request_id = match request_id {
+        Some(raw) => {
+            nonempty(&raw, "requestId")?;
+            raw
+        }
+        None => uuid::Uuid::new_v4().to_string(),
+    };
     let admission =
         start_with_mission(runtime, &logical_owner, None, &request_id, input, mission_id)
             .await?;
     let data = match (admission.status, admission.data) {
-        (CommandStatus::Accepted | CommandStatus::Succeeded, Some(data)) => data,
+        (RunOperationStatus::Accepted | RunOperationStatus::Succeeded, Some(data)) => data,
         _ => {
             return Err(AppError::Refused {
                 kind: RefusalKind::Conflict,

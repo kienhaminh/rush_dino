@@ -101,7 +101,8 @@ async fn state(home: &std::path::Path) -> crate::runtime_state::RuntimeState {
 
 #[tokio::test]
 async fn start_replays_original_admission_without_engine_skills_or_current_defaults() {
-    use rushdino_common::{commands::CommandStatus, AppError};
+    use rushdino_common::AppError;
+    use super::RunOperationStatus;
     let home = tempfile::tempdir().unwrap();
     let state = state(home.path()).await;
     // There is deliberately no engine, config file, installed skill or provider credential.
@@ -157,7 +158,7 @@ async fn start_replays_original_admission_without_engine_skills_or_current_defau
     )
     .await
     .unwrap();
-    assert_eq!(replay.status, CommandStatus::Accepted);
+    assert_eq!(replay.status, RunOperationStatus::Accepted);
     assert!(replay.replayed);
     assert_eq!(
         serde_json::to_value(replay.data.unwrap()).unwrap(),
@@ -204,14 +205,14 @@ async fn start_replays_original_admission_without_engine_skills_or_current_defau
     )
     .await
     .unwrap();
-    assert_eq!(pending.status, CommandStatus::Unknown);
+    assert_eq!(pending.status, RunOperationStatus::Unknown);
     assert!(pending.data.is_none());
     assert!(!pending.replayed);
 }
 
 #[tokio::test]
 async fn observations_distinguish_timeout_actionable_and_failed_work_without_leaking_errors() {
-    use rushdino_common::commands::CommandStatus;
+    use super::RunOperationStatus;
     let home = tempfile::tempdir().unwrap();
     let state = state(home.path()).await;
     assert!(matches!(
@@ -248,7 +249,7 @@ async fn observations_distinguish_timeout_actionable_and_failed_work_without_lea
     )
     .await
     .unwrap();
-    assert_eq!(direct.status, CommandStatus::Accepted);
+    assert_eq!(direct.status, RunOperationStatus::Accepted);
     let timeout = super::wait(
         &state,
         None,
@@ -256,7 +257,7 @@ async fn observations_distinguish_timeout_actionable_and_failed_work_without_lea
     )
     .await
     .unwrap();
-    assert_eq!(timeout.status, CommandStatus::Accepted);
+    assert_eq!(timeout.status, RunOperationStatus::Accepted);
     assert_eq!(
         serde_json::to_value(timeout.data.unwrap()).unwrap()["run"]["outcome"],
         "pending"
@@ -273,7 +274,7 @@ async fn observations_distinguish_timeout_actionable_and_failed_work_without_lea
     )
     .await
     .unwrap();
-    assert_eq!(actionable.status, CommandStatus::Succeeded);
+    assert_eq!(actionable.status, RunOperationStatus::Succeeded);
     let terminal = super::wait(
         &state,
         None,
@@ -281,7 +282,7 @@ async fn observations_distinguish_timeout_actionable_and_failed_work_without_lea
     )
     .await
     .unwrap();
-    assert_eq!(terminal.status, CommandStatus::Accepted);
+    assert_eq!(terminal.status, RunOperationStatus::Accepted);
     runtime
         .mark_failed("observed", "secret-credential-value")
         .await
@@ -293,7 +294,7 @@ async fn observations_distinguish_timeout_actionable_and_failed_work_without_lea
     )
     .await
     .unwrap();
-    assert_eq!(failed.status, CommandStatus::Succeeded);
+    assert_eq!(failed.status, RunOperationStatus::Succeeded);
     let data = serde_json::to_value(failed.data.unwrap()).unwrap();
     assert_eq!(data["run"]["outcome"], "failure");
     assert!(!data.to_string().contains("secret-credential-value"));
@@ -315,7 +316,7 @@ async fn observations_distinguish_timeout_actionable_and_failed_work_without_lea
     )
     .await
     .unwrap();
-    assert_eq!(unknown.status, CommandStatus::Unknown);
+    assert_eq!(unknown.status, RunOperationStatus::Unknown);
     assert!(unknown.data.is_none());
 }
 

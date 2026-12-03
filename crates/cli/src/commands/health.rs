@@ -2,25 +2,19 @@ use colored::Colorize;
 use reqwest::Method;
 use serde_json::Value;
 
-use rushdino_common::{AppConfig, Result};
+use rushdino_common::{AppConfig, AppError, Result};
 
 use crate::api_client::ApiClient;
 
 pub async fn run() -> Result<()> {
-    let manager = crate::service::detect()?;
-
-    if !manager.is_running() {
-        println!("{} {}", "✖".red(), "Server is not running.".bold());
-        return Ok(());
-    }
+    let config = AppConfig::load()?;
+    let client = ApiClient::unsigned(&config)?;
 
     println!(
         "{} Fetching health from the running server...",
         "⏳".yellow()
     );
 
-    let config = AppConfig::load()?;
-    let client = ApiClient::unsigned(&config)?;
     match client.send(Method::GET, "/healthz", None).await {
         Ok((status, body_text)) if (200..300).contains(&status) => {
             let body: Value = serde_json::from_str(&body_text).unwrap_or_default();
@@ -31,20 +25,23 @@ pub async fn run() -> Result<()> {
                 "Provider:".bold(),
                 body["provider"].as_str().unwrap_or("Unknown").blue()
             );
+            Ok(())
         }
-        Ok((status, _)) => {
-            println!(
-                "{} {} {}",
+        Ok((status, body_text)) => {
+            eprintln!(
+                "{} {} {} ({})",
                 "✖".red(),
                 "Server returned error status:".bold(),
-                status
+                status,
+                body_text.trim()
             );
+            Err(AppError::Agent(format!(
+                "server health check returned HTTP {status}"
+            )))
         }
         Err(e) => {
-            println!("{} {} {}", "✖".red(), "Failed to reach server:".bold(), e);
-            return Err(e);
+            eprintln!("{} {} {}", "✖".red(), "Failed to reach server:".bold(), e);
+            Err(e)
         }
     }
-
-    Ok(())
 }

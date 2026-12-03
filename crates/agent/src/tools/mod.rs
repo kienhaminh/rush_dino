@@ -18,7 +18,10 @@ pub mod team_tasks;
 pub mod web_fetch;
 pub mod web_search;
 
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::PathBuf,
+    sync::{Arc, Weak},
+};
 
 use rushdino_common::{service_usage::ServiceUsageStore, AppError, Result};
 use rushdino_providers::Provider;
@@ -64,6 +67,7 @@ pub struct BuiltinToolContributor {
     pub agent_manager: Arc<AgentManager>,
     pub message_store: Arc<AgentMessageStore>,
     pub skills: Arc<SkillManager>,
+    pub tool_registry: Weak<crate::tool_registry::ToolRegistry>,
     pub file_states: Arc<FileStateStore>,
     pub images: Arc<crate::images::ImageGenerator>,
     pub(crate) process_launcher: Arc<ProcessLauncher>,
@@ -124,11 +128,18 @@ impl ToolContributor for BuiltinToolContributor {
                 self.message_store.clone(),
                 self.agent_manager.clone(),
             )),
-            Arc::new(TeamTasksTool::new(
-                self.pool.clone(),
-                self.message_store.clone(),
-                self.agent_manager.clone(),
-            )),
+            Arc::new(
+                TeamTasksTool::new(
+                    self.pool.clone(),
+                    self.message_store.clone(),
+                    self.agent_manager.clone(),
+                )
+                .with_capabilities(
+                    self.tool_registry.clone(),
+                    self.skills.clone(),
+                    Some(self.provider.clone()),
+                ),
+            ),
             Arc::new(MemoryTool::new(
                 self.pool.clone(),
                 self.message_store.clone(),

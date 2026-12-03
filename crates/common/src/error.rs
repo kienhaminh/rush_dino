@@ -77,13 +77,27 @@ impl From<figment::Error> for AppError {
     }
 }
 
-#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ApiErrorEnvelope {
     pub error: String,
     #[serde(default)]
     pub code: Option<String>,
     #[serde(default)]
     pub retryable: bool,
+}
+
+impl ApiErrorEnvelope {
+    pub fn new(code: impl Into<String>, error: impl Into<String>, retryable: bool) -> Self {
+        Self {
+            error: error.into(),
+            code: Some(code.into()),
+            retryable,
+        }
+    }
+
+    pub fn into_response(self, status: StatusCode) -> axum::response::Response {
+        (status, Json(self)).into_response()
+    }
 }
 
 impl AppError {
@@ -116,13 +130,6 @@ impl AppError {
             _ => false,
         }
     }
-}
-
-#[derive(Debug, Serialize)]
-struct ErrorBody {
-    error: String,
-    code: &'static str,
-    retryable: bool,
 }
 
 impl IntoResponse for AppError {
@@ -162,12 +169,7 @@ impl IntoResponse for AppError {
             other => other.to_string(),
         };
 
-        let body = Json(ErrorBody {
-            error: client_message,
-            code,
-            retryable,
-        });
-        (status, body).into_response()
+        ApiErrorEnvelope::new(code, client_message, retryable).into_response(status)
     }
 }
 
