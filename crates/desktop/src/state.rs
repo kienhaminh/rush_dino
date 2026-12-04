@@ -10,8 +10,8 @@ use crate::client::profiles::{
     is_loopback_url, load_saved_servers, save_saved_servers,
 };
 use crate::client::{
-    ApiClient, BackendProcess, ConversationFeed, FeedSnapshot, SavedServers, SecretStore,
-    ServerKind, default_secret_store,
+    ApiClient, BackendProcess, ConversationFeed, FeedSnapshot, LiveStreamDraft, SavedServers,
+    SecretStore, ServerKind, default_secret_store,
 };
 use crate::dev_state;
 use crate::models::{
@@ -116,11 +116,13 @@ pub struct AppState {
     pub team_activity: Vec<TeamMessage>,
     pub direct_bot_messages: Vec<TeamMessage>,
     pub conversation_state: Option<ConversationState>,
+    pub live_draft: Option<LiveStreamDraft>,
     pub messages_version: u64,
     pub agents_version: u64,
     pub activity_version: u64,
     pub direct_messages_version: u64,
     pub conv_state_version: u64,
+    pub live_draft_version: u64,
     pub feed_connected: bool,
     pub feed_error: Option<String>,
     pub last_error: Option<String>,
@@ -282,11 +284,13 @@ impl AppState {
             team_activity: Vec::new(),
             direct_bot_messages: Vec::new(),
             conversation_state: None,
+            live_draft: None,
             messages_version: 0,
             agents_version: 0,
             activity_version: 0,
             direct_messages_version: 0,
             conv_state_version: 0,
+            live_draft_version: 0,
             feed_connected: false,
             feed_error: None,
             last_error: None,
@@ -574,11 +578,13 @@ impl AppState {
         self.team_activity.clear();
         self.direct_bot_messages.clear();
         self.conversation_state = None;
+        self.live_draft = None;
         self.messages_version = self.messages_version.wrapping_add(1);
         self.agents_version = self.agents_version.wrapping_add(1);
         self.activity_version = self.activity_version.wrapping_add(1);
         self.direct_messages_version = self.direct_messages_version.wrapping_add(1);
         self.conv_state_version = self.conv_state_version.wrapping_add(1);
+        self.live_draft_version = self.live_draft_version.wrapping_add(1);
         self.feed_connected = false;
         self.feed_error = None;
         self.last_error = None;
@@ -702,8 +708,10 @@ impl AppState {
         self.has_older_messages = false;
         self.loading_older_messages = false;
         self.conversation_state = None;
+        self.live_draft = None;
         self.messages_version = self.messages_version.wrapping_add(1);
         self.conv_state_version = self.conv_state_version.wrapping_add(1);
+        self.live_draft_version = self.live_draft_version.wrapping_add(1);
         self.last_feed_metadata_refresh = None;
         self.pending_metadata_debounce = false;
         self.feed_error = None;
@@ -1368,6 +1376,12 @@ impl AppState {
             false
         };
 
+        let live_draft_changed = self.live_draft != snapshot.live_draft;
+        if live_draft_changed {
+            self.live_draft = snapshot.live_draft;
+            self.live_draft_version = self.live_draft_version.wrapping_add(1);
+        }
+
         let connected_changed = self.feed_connected != snapshot.connected;
         self.feed_connected = snapshot.connected;
         let error_changed = self.feed_error != snapshot.error;
@@ -1403,6 +1417,7 @@ impl AppState {
             ),
             notify: len_or_ptr_changed
                 || state_changed
+                || live_draft_changed
                 || connected_changed
                 || error_changed
                 || failed_changed
@@ -1468,6 +1483,7 @@ mod tests {
                 latest_metrics: None,
                 epoch_id: None,
             }),
+            live_draft: None,
             has_older: false,
             loading_older: false,
             connected: true,
@@ -1489,6 +1505,7 @@ mod tests {
                 latest_metrics: None,
                 epoch_id: None,
             }),
+            live_draft: None,
             has_older: false,
             loading_older: false,
             connected: true,
@@ -1508,6 +1525,7 @@ mod tests {
                 latest_metrics: None,
                 epoch_id: None,
             }),
+            live_draft: None,
             has_older: false,
             loading_older: false,
             connected: true,
@@ -1521,6 +1539,7 @@ mod tests {
             conversation_id: "other-conv".to_owned(),
             messages: Arc::new(Vec::new()),
             state: None,
+            live_draft: None,
             has_older: false,
             loading_older: false,
             connected: true,
@@ -1612,5 +1631,51 @@ mod tests {
 
         state.active_bot_id = Some("researcher".to_owned());
         assert_eq!(state.active_peer_bot_id().as_deref(), Some("researcher"));
+    }
+
+    #[test]
+    fn live_draft_updates_version_without_triggering_metadata_refresh() {
+        let mut state = AppState::new_idle();
+        let conv_id = state.active_conversation_id.clone();
+
+        let stream_snap = FeedSnapshot {
+            conversation_id: conv_id.clone(),
+            messages: state.messages.clone(),
+            state: None,
+            live_draft: Some(LiveStreamDraft {
+                run_id: "r1".to_owned(),
+                text: "streaming...".to_owned(),
+                thinking: String::new(),
+            }),
+            has_older: false,
+            loading_older: false,
+            connected: true,
+            error: None,
+            failed_runs: Vec::new(),
+        };
+        let outcome = state.apply_feed_snapshot_outcome(stream_snap);
+        assert!(outcome.notify);
+        assert_eq!(outcome.refresh, SnapshotMetadataRefresh::None);
+        assert_eq!(state.live_draft_version, 1);
+        assert_eq!(
+            state.live_draft.as_ref().map(|d| d.text.as_str()),
+            Some("streaming...")
+        );
+
+        let cleared_snap = FeedSnapshot {
+            conversation_id: conv_id,
+            messages: Arc::new(vec![test_message("m1", ChatRole::Assistant, "streaming... done")]),
+            state: None,
+            live_draft: None,
+            has_older: false,
+            loading_older: false,
+            connected: true,
+            error: None,
+            failed_runs: Vec::new(),
+        };
+        let outcome2 = state.apply_feed_snapshot_outcome(cleared_snap);
+        assert!(outcome2.notify);
+        assert_eq!(state.live_draft_version, 2);
+        assert!(state.live_draft.is_none());
     }
 }

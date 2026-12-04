@@ -1,5 +1,5 @@
 //! Operator display synchronization; adapters do not assemble independent snapshots.
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use futures::{stream, Stream};
@@ -8,6 +8,7 @@ use rushdino_agent::{
         resync_required, ConversationUpdateReader, ConversationUpdateState, DisplayMessage,
         DisplayOrder, DisplayPage,
     },
+    engine::live_stream::{LiveStreamBus, LiveStreamDelta},
     InputRequest, RunSnapshot,
 };
 use rushdino_common::{
@@ -54,6 +55,23 @@ impl NotificationWatermark {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConversationEventFrame {
+    Changed,
+    Delta(LiveStreamDelta),
+}
+
+struct LiveStreamDropGuard {
+    bus: Arc<LiveStreamBus>,
+    id: String,
+}
+
+impl Drop for LiveStreamDropGuard {
+    fn drop(&mut self) {
+        self.bus.prune_if_unused(&self.id);
+    }
+}
+
 struct ConversationNotifications {
     state: AppState,
     id: String,
@@ -61,9 +79,16 @@ struct ConversationNotifications {
     live_revision: u64,
     live_requests: Vec<InputRequest>,
     commits: broadcast::Receiver<Option<String>>,
+    commits_closed: bool,
+    live_stream: Arc<LiveStreamBus>,
+    // Declared before `_live_stream_guard` so the receiver drops before pruning.
+    deltas: broadcast::Receiver<LiveStreamDelta>,
+    deltas_closed: bool,
+    initial_delta: Option<LiveStreamDelta>,
     interval: time::Interval,
     initial: bool,
     _permit: OwnedSemaphorePermit,
+    _live_stream_guard: LiveStreamDropGuard,
 }
 
 fn live_inputs(state: &AppState, id: &str) -> (u64, Vec<InputRequest>) {
@@ -72,28 +97,48 @@ fn live_inputs(state: &AppState, id: &str) -> (u64, Vec<InputRequest>) {
     (revision, requests)
 }
 
-/// Notifications are hints only; the last applied updates cursor owns recovery.
-pub async fn owned_notifications(
+/// Streams post-commit invalidation hints (`changed`) and ephemeral live token deltas (`delta`).
+pub async fn owned_events(
     state: AppState,
     id: String,
-) -> Result<impl Stream<Item = ()> + Send + 'static> {
-    // Subscribe before reading the baseline watermark so no post-commit hint between the read
-    // and the first select can be missed.
+) -> Result<impl Stream<Item = ConversationEventFrame> + Send + 'static> {
+    // Subscribe before reading the baseline watermark so no post-commit hint or delta between
+    // the read and the first select can be missed.
     let commits = state.runtime.agent_runtime().commit_notifier().subscribe();
-    let watermark = NotificationWatermark::read(&state, &id).await?;
-    let permit = state
+    let live_stream = state.runtime.live_stream_bus();
+    let (deltas, initial_delta) = live_stream.subscribe(&id);
+    let watermark = match NotificationWatermark::read(&state, &id).await {
+        Ok(watermark) => watermark,
+        Err(err) => {
+            drop(deltas);
+            live_stream.prune_if_unused(&id);
+            return Err(err);
+        }
+    };
+    let permit = match state
         .conversation_event_slots
         .clone()
         .try_acquire_owned()
-        .map_err(|_| AppError::Refused {
-            kind: RefusalKind::Conflict,
-            code: "conversation_event_capacity",
-            message: "Too many conversation notification streams; retry later.".into(),
-        })?;
+    {
+        Ok(permit) => permit,
+        Err(_) => {
+            drop(deltas);
+            live_stream.prune_if_unused(&id);
+            return Err(AppError::Refused {
+                kind: RefusalKind::Conflict,
+                code: "conversation_event_capacity",
+                message: "Too many conversation notification streams; retry later.".into(),
+            });
+        }
+    };
     let (live_revision, live_requests) = live_inputs(&state, &id);
     let safety_period = Duration::from_millis(1500);
     let mut interval = time::interval_at(time::Instant::now() + safety_period, safety_period);
     interval.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
+    let live_stream_guard = LiveStreamDropGuard {
+        bus: live_stream.clone(),
+        id: id.clone(),
+    };
     let notifications = ConversationNotifications {
         state,
         id,
@@ -101,23 +146,46 @@ pub async fn owned_notifications(
         live_revision,
         live_requests,
         commits,
+        commits_closed: false,
+        live_stream,
+        deltas,
+        deltas_closed: false,
+        initial_delta,
         interval,
         initial: true,
         _permit: permit,
+        _live_stream_guard: live_stream_guard,
     };
     Ok(stream::unfold(notifications, |mut feed| async move {
         if feed.initial {
             feed.initial = false;
-            return Some(((), feed));
+            return Some((ConversationEventFrame::Changed, feed));
+        }
+        if let Some(delta) = feed.initial_delta.take() {
+            return Some((ConversationEventFrame::Delta(delta), feed));
         }
         loop {
             loop {
                 tokio::select! {
                     biased;
-                    recv = feed.commits.recv() => match recv {
+                    delta = feed.deltas.recv(), if !feed.deltas_closed => match delta {
+                        Ok(delta) => return Some((ConversationEventFrame::Delta(delta), feed)),
+                        Err(broadcast::error::RecvError::Lagged(_)) => {
+                            if let Some(snap) = feed.live_stream.snapshot(&feed.id) {
+                                return Some((ConversationEventFrame::Delta(snap), feed));
+                            }
+                            continue;
+                        }
+                        Err(broadcast::error::RecvError::Closed) => {
+                            feed.deltas_closed = true;
+                            continue;
+                        }
+                    },
+                    recv = feed.commits.recv(), if !feed.commits_closed => match recv {
                         Ok(Some(cid)) if cid != feed.id => continue,
                         Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => break,
                         Err(broadcast::error::RecvError::Closed) => {
+                            feed.commits_closed = true;
                             feed.interval.tick().await;
                             break;
                         }
@@ -158,7 +226,7 @@ pub async fn owned_notifications(
                 feed.live_requests = requests;
             }
             if changed {
-                return Some(((), feed));
+                return Some((ConversationEventFrame::Changed, feed));
             }
         }
     }))

@@ -70,6 +70,7 @@ pub struct RuntimeState {
     metrics_epoch: Arc<std::sync::atomic::AtomicU64>,
     pool: Arc<SqlitePool>,
     runtime: Arc<AgentRuntime>,
+    live_stream_bus: Arc<rushdino_agent::engine::live_stream::LiveStreamBus>,
     system_broker: SharedSystemBroker,
     /// Background processes agents started; they outlive engine swaps (ADR 0060).
     background_processes: Arc<rushdino_agent::background_processes::BackgroundProcesses>,
@@ -167,6 +168,7 @@ impl RuntimeState {
             metrics_epoch: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             pool,
             runtime,
+            live_stream_bus: Arc::new(rushdino_agent::engine::live_stream::LiveStreamBus::new()),
             system_broker,
             spaces: std::sync::OnceLock::new(),
             channel_platforms: crate::channels::ChannelPlatformSlot::default(),
@@ -275,6 +277,10 @@ impl RuntimeState {
 
     pub fn conversation_commit_notifier(&self) -> Arc<rushdino_agent::ConversationCommitNotifier> {
         self.runtime.commit_notifier()
+    }
+
+    pub fn live_stream_bus(&self) -> Arc<rushdino_agent::engine::live_stream::LiveStreamBus> {
+        self.live_stream_bus.clone()
     }
 
     pub fn background_processes(

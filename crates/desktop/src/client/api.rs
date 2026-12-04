@@ -20,6 +20,24 @@ use crate::models::{
     UninstallSpaceResponse, UpdateMode, UpdateStatusSnapshot,
 };
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveStreamDeltaEvent {
+    pub run_id: String,
+    #[serde(default)]
+    pub text_delta: String,
+    #[serde(default)]
+    pub thinking_delta: String,
+    #[serde(default)]
+    pub reset: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConversationSseEvent {
+    Changed,
+    Delta(LiveStreamDeltaEvent),
+}
+
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 #[error("{message}")]
 pub struct ApiError {
@@ -394,12 +412,12 @@ impl ApiClient {
         self.resolve_input_request(request_id, &decision).await
     }
 
-    /// Streams SSE `event: changed` notifications from `/api/conversations/:id/events`.
+    /// Streams SSE `event: changed` and `event: delta` notifications from `/api/conversations/:id/events`.
     pub async fn watch_conversation_events(
         &self,
         conversation_id: &str,
         connected_tx: mpsc::UnboundedSender<bool>,
-        changed_tx: mpsc::UnboundedSender<()>,
+        events_tx: mpsc::UnboundedSender<ConversationSseEvent>,
     ) -> Result<(), ApiError> {
         let path = format!(
             "/api/conversations/{}/events",
@@ -438,6 +456,7 @@ impl ApiClient {
         let mut stream = response.bytes_stream();
         let mut line = Vec::<u8>::new();
         let mut event = String::new();
+        let mut data_buf = String::new();
         let mut has_data = false;
         let mut prev_cr = false;
 
@@ -452,7 +471,7 @@ impl ApiClient {
                 prev_cr = byte == b'\r';
                 if byte != b'\n' && byte != b'\r' {
                     line.push(byte);
-                    if line.len() > 4096 {
+                    if line.len() > 256 * 1024 {
                         return Err(ApiError::new(
                             "Conversation notification exceeds its limit",
                             None,
@@ -464,14 +483,30 @@ impl ApiClient {
                 let text = String::from_utf8_lossy(&line).into_owned();
                 line.clear();
                 if text.is_empty() {
-                    if event == "changed" && has_data {
-                        let _ = changed_tx.send(());
+                    if has_data {
+                        if event == "changed" {
+                            let _ = events_tx.send(ConversationSseEvent::Changed);
+                        } else if event == "delta"
+                            && let Ok(delta) = serde_json::from_str::<LiveStreamDeltaEvent>(&data_buf)
+                        {
+                            let _ = events_tx.send(ConversationSseEvent::Delta(delta));
+                        }
                     }
                     event.clear();
+                    data_buf.clear();
                     has_data = false;
                 } else if let Some(rest) = text.strip_prefix("event:") {
                     event = rest.strip_prefix(' ').unwrap_or(rest).to_owned();
-                } else if text.starts_with("data:") || text == "data" {
+                } else if let Some(rest) = text.strip_prefix("data:") {
+                    if has_data {
+                        data_buf.push('\n');
+                    }
+                    data_buf.push_str(rest.strip_prefix(' ').unwrap_or(rest));
+                    has_data = true;
+                } else if text == "data" {
+                    if has_data {
+                        data_buf.push('\n');
+                    }
                     has_data = true;
                 }
             }

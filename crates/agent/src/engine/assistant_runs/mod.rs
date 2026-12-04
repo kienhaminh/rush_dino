@@ -11,7 +11,7 @@ use rushdino_common::Result;
 use rushdino_providers::Provider;
 
 use crate::{
-    engine::AssistantRunJob,
+    engine::{live_stream::LiveStreamBus, AssistantRunJob},
     react_loop::StreamingEvent,
     runtime::AgentRuntime,
 };
@@ -166,11 +166,39 @@ pub(crate) fn selected_skills_prompt(
 pub(crate) async fn forward_runtime_events(
     runtime: Arc<AgentRuntime>,
     run_id: String,
+    internal_rx: mpsc::Receiver<StreamingEvent>,
+) {
+    forward_runtime_events_with_live_stream(runtime, run_id, None, None, internal_rx).await;
+}
+
+pub(crate) async fn forward_runtime_events_with_live_stream(
+    runtime: Arc<AgentRuntime>,
+    run_id: String,
+    conversation_id: Option<String>,
+    live_stream: Option<Arc<LiveStreamBus>>,
     mut internal_rx: mpsc::Receiver<StreamingEvent>,
 ) {
     while let Some(event) = internal_rx.recv().await {
         match event {
+            StreamingEvent::TextDelta { text } => {
+                if let (Some(cid), Some(bus)) = (conversation_id.as_deref(), live_stream.as_ref()) {
+                    bus.publish_text(cid, &run_id, &text);
+                }
+            }
+            StreamingEvent::ThinkingDelta { thinking } => {
+                if let (Some(cid), Some(bus)) = (conversation_id.as_deref(), live_stream.as_ref()) {
+                    bus.publish_thinking(cid, &run_id, &thinking);
+                }
+            }
+            StreamingEvent::DraftReset => {
+                if let (Some(cid), Some(bus)) = (conversation_id.as_deref(), live_stream.as_ref()) {
+                    bus.reset(cid, &run_id);
+                }
+            }
             StreamingEvent::ToolStart { tool_name, .. } => {
+                if let (Some(cid), Some(bus)) = (conversation_id.as_deref(), live_stream.as_ref()) {
+                    bus.reset(cid, &run_id);
+                }
                 let _ = runtime
                     .mark_tool_started(
                         &run_id,

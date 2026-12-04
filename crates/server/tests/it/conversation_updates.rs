@@ -900,3 +900,50 @@ async fn events_wake_on_app_commits_below_200ms_and_ignore_other_conversations()
     drop(events);
     h.stop().await;
 }
+
+#[tokio::test]
+async fn events_stream_ephemeral_deltas_replay_on_reconnect_and_clear_on_completion() {
+    let home = tempfile::tempdir().unwrap();
+    let h = ToolHarness::start(home.path(), |_| {}).await;
+    let bus = h.state.runtime.live_stream_bus();
+    let mut events = Events::open(&h, "desktop").await;
+
+    bus.publish_thinking("desktop", "run-stream-1", "checking");
+    let frame1 = tokio::time::timeout(Duration::from_millis(200), events.frame())
+        .await
+        .expect("thinking delta")
+        .expect("stream open");
+    assert!(frame1.contains("event: delta"), "{frame1}");
+    assert!(frame1.contains("\"runId\":\"run-stream-1\""), "{frame1}");
+    assert!(frame1.contains("\"thinkingDelta\":\"checking\""), "{frame1}");
+    assert!(frame1.contains("\"reset\":false"), "{frame1}");
+
+    bus.publish_text("desktop", "run-stream-1", "Hello ");
+    let frame2 = tokio::time::timeout(Duration::from_millis(200), events.frame())
+        .await
+        .expect("text delta")
+        .expect("stream open");
+    assert!(frame2.contains("event: delta"), "{frame2}");
+    assert!(frame2.contains("\"textDelta\":\"Hello \""), "{frame2}");
+
+    // Late-joining / reconnecting SSE subscriber receives accumulated draft immediately as reset=true.
+    let mut reconnected = Events::open(&h, "desktop").await;
+    let replay = tokio::time::timeout(Duration::from_millis(200), reconnected.frame())
+        .await
+        .expect("replay delta")
+        .expect("stream open");
+    assert!(replay.contains("event: delta"), "{replay}");
+    assert!(replay.contains("\"reset\":true"), "{replay}");
+    assert!(replay.contains("\"textDelta\":\"Hello \""), "{replay}");
+    assert!(replay.contains("\"thinkingDelta\":\"checking\""), "{replay}");
+
+    // Clearing on completion removes snapshot so a subsequent connect has no stale delta.
+    bus.clear_completed("desktop", "run-stream-1");
+    drop(events);
+    drop(reconnected);
+    let mut after_clear = Events::open(&h, "desktop").await;
+    after_clear.quiet().await;
+
+    drop(after_clear);
+    h.stop().await;
+}

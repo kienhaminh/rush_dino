@@ -349,6 +349,71 @@ pub fn render_active_run_bubble(run: &ConversationRun, rush: RushTheme) -> AnyEl
     }
 }
 
+pub(crate) fn render_live_stream_bubble(
+    run: &ConversationRun,
+    live_text: Option<&SharedString>,
+    live_thinking: Option<&SharedString>,
+    md_style: TextViewStyle,
+    rush: RushTheme,
+) -> AnyElement {
+    if matches!(
+        run.state.as_str(),
+        "awaiting_approval" | "awaiting_input"
+    ) {
+        return render_active_run_bubble(run, rush);
+    }
+    let has_text = live_text.is_some_and(|t| !t.is_empty());
+    let has_thinking = live_thinking.is_some_and(|t| !t.is_empty());
+    if !has_text && !has_thinking {
+        return render_active_run_bubble(run, rush);
+    }
+
+    if let Some(markdown) = live_text.filter(|t| !t.is_empty()) {
+        return v_flex()
+            .w_full()
+            .items_start()
+            .pt_1()
+            .child(render_assistant_markdown_bubble(
+                SharedString::from(format!("live-md-{}", run.id)),
+                SharedString::from(format!("live-copy-{}", run.id)),
+                markdown.clone(),
+                rush,
+                md_style,
+            ))
+            .into_any_element();
+    }
+
+    let thinking = live_thinking.cloned().unwrap_or_default();
+    v_flex()
+        .w_full()
+        .items_start()
+        .pt_1()
+        .child(
+            v_flex()
+                .max_w(BUBBLE_MAX_WIDTH)
+                .gap_1()
+                .px_4()
+                .py_3()
+                .rounded(RADIUS_LG)
+                .bg(rush.item)
+                .child(
+                    div()
+                        .text_size(TYPE_MICRO)
+                        .line_height(px(16.0))
+                        .text_color(rush.text_subtle)
+                        .child("Thinking"),
+                )
+                .child(
+                    div()
+                        .text_size(TYPE_SECONDARY)
+                        .line_height(relative(1.45))
+                        .text_color(rush.text_muted)
+                        .child(thinking),
+                ),
+        )
+        .into_any_element()
+}
+
 fn render_typing_dots_bubble(rush: RushTheme) -> AnyElement {
     v_flex()
         .w_full()

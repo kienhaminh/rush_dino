@@ -499,6 +499,7 @@ fn transcript_plan_precomputes_shared_string_markdown_and_surfaces_server_older_
         &[],
         &[],
         None,
+        None,
         &[],
         60,
         false,
@@ -525,4 +526,81 @@ fn transcript_plan_precomputes_shared_string_markdown_and_surfaces_server_older_
         agent_row[0].markdown.clone().as_ptr(),
         agent_row[0].markdown.as_ptr()
     );
+}
+
+#[test]
+fn transcript_plan_renders_live_draft_inside_active_run_and_remeasures_on_delta() {
+    use crate::client::LiveStreamDraft;
+    use crate::models::{ChatRole, ConversationRun};
+    use crate::views::chat::transcript::{
+        ListSyncPlan, TranscriptRow, build_transcript_plan_with_older, plan_list_sync,
+    };
+
+    let options = build_bot_options(&[]);
+    let main_bot = active_bot_option(&options, None);
+    let history = vec![make_msg("u1", ChatRole::User, "hello")];
+    let active_run = ConversationRun {
+        id: "r1".to_owned(),
+        state: "running".to_owned(),
+        error: None,
+        title: None,
+        active_tool: None,
+        provider: None,
+        model: None,
+        conversation_id: None,
+        abort_requested: None,
+        trace_id: None,
+    };
+
+    let draft1 = LiveStreamDraft {
+        run_id: "r1".to_owned(),
+        text: "Hello".to_owned(),
+        thinking: String::new(),
+    };
+    let plan1 = build_transcript_plan_with_older(
+        main_bot,
+        &history,
+        &[],
+        &[],
+        &[],
+        Some(&active_run),
+        Some(&draft1),
+        &[],
+        60,
+        false,
+        false,
+        false,
+    );
+    assert!(matches!(
+        plan1.rows.last(),
+        Some(TranscriptRow::ActiveRun {
+            live_text: Some(t),
+            ..
+        }) if t.as_ref() == "Hello"
+    ));
+
+    let draft2 = LiveStreamDraft {
+        run_id: "r1".to_owned(),
+        text: "Hello world".to_owned(),
+        thinking: String::new(),
+    };
+    let plan2 = build_transcript_plan_with_older(
+        main_bot,
+        &history,
+        &[],
+        &[],
+        &[],
+        Some(&active_run),
+        Some(&draft2),
+        &[],
+        60,
+        false,
+        false,
+        false,
+    );
+    assert_eq!(plan1.keys, plan2.keys);
+    assert!(matches!(
+        plan_list_sync(&plan1.keys, plan1.tail_fp, &plan2.keys, plan2.tail_fp),
+        ListSyncPlan::Remeasure(_)
+    ));
 }

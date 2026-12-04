@@ -490,6 +490,11 @@ pub(crate) async fn abort_http_run(runtime: &RuntimeState, run_id: &str) -> Resu
     let engine = runtime.engine()?;
     engine.ensure_sees_run(run_id, None).await?;
     let snapshot = engine.abort_run(run_id).await?;
+    if let Some(conversation_id) = snapshot.conversation_id.as_deref() {
+        runtime
+            .live_stream_bus()
+            .reset(conversation_id, &snapshot.id);
+    }
     let _ = runtime.system_broker().discard_run_decisions(run_id).await;
     Ok(engine.get_run(run_id).await.unwrap_or(snapshot))
 }
