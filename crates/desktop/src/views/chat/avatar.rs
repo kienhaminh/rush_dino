@@ -507,10 +507,12 @@ pub fn render_bot_avatar(
     }
 
     // Minimal safe fallback if SVG rasterization ever fails.
+    #[allow(clippy::disallowed_methods)] // Procedural bot avatar palette fallback.
     let fill: Hsla = rgb(resolved.color.rgb_u32).into();
     let eye_w = (size_px * 0.14).max(2.5);
     let eye_h = (size_px * 0.16).max(3.0);
     let gap = (size_px * 0.16).max(3.0);
+    #[allow(clippy::disallowed_methods)] // Procedural bot avatar eye contrast fallback.
     let eye_color = Hsla::from(rgb(0x17191D));
 
     div()

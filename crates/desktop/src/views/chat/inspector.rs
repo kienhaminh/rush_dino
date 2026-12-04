@@ -16,7 +16,7 @@ use crate::models::{
     work_items,
 };
 use crate::theme::{
-    ActiveRushTheme as _, RADIUS_MD, RADIUS_PILL, RushTheme, TYPE_HEADLINE, TYPE_MICRO,
+    ActiveRushTheme as _, DISABLED_OPACITY, RADIUS_MD, RADIUS_PILL, RushTheme, TYPE_HEADLINE, TYPE_MICRO,
     TYPE_SECONDARY, ghost_button, icon_button, section_label,
 };
 use crate::views::chat::avatar::render_bot_avatar;
@@ -402,8 +402,8 @@ fn suggested_section(
 }
 
 /// Setup rows (web `BotModelSettings`): `Model` and reasoning `Effort` selects that open a
-/// popup menu and save on pick; a Space-owned bot shows them read-only with a notice, and
-/// Dino's are locked while its turn runs.
+/// popup menu and save on pick; they are disabled for a Space-owned bot, and for Dino while
+/// its turn runs.
 fn setup_rows(
     app_state: gpui::Entity<crate::state::AppState>,
     picker: gpui::Entity<ModelPicker>,
@@ -453,10 +453,9 @@ fn setup_rows(
             .as_ref()
             .and_then(|c| c.active_run.as_ref())
             .is_some_and(ConversationRun::is_active);
-    let space_owner = non_empty(&agent.space_owner);
     // A save in flight does not lock Setup: locking would close the open model picker (where
     // effort is picked too) for a moment, a flicker on every pick.
-    let locked = space_owner.is_some() || turn_running;
+    let locked = non_empty(&agent.space_owner).is_some() || turn_running;
 
     // Model: the shared two-column picker popover (web `ModelPicker`).
     let model_menu = {
@@ -502,17 +501,10 @@ fn setup_rows(
                 ),
         );
 
-    let mut rows = vec![
+    vec![
         setup_row("Model", model_menu, rush).into_any_element(),
-    ];
-    if turn_running {
-        rows.push(setup_note("Finish the current turn to change setup.", rush));
-    }
-    if let Some(owner) = space_owner {
-        rows.push(setup_note(format!("Managed by the {owner} Space."), rush));
-    }
-    rows.push(setup_row("Event triggers", triggers_button, rush).into_any_element());
-    rows
+        setup_row("Event triggers", triggers_button, rush).into_any_element(),
+    ]
 }
 
 /// Borderless select trigger (web `SelectTrigger` ghost, `sm`): value, then a chevron.
@@ -530,6 +522,7 @@ fn setup_select(
                 .gap_1()
                 .items_center()
                 .text_color(rush.text_muted)
+                .when(disabled, |this| this.opacity(DISABLED_OPACITY))
                 .child(div().min_w_0().truncate().child(value))
                 .child(
                     Icon::new(IconName::ChevronDown)
@@ -537,17 +530,6 @@ fn setup_select(
                         .text_color(rush.icon),
                 ),
         )
-}
-
-fn setup_note(text: impl Into<gpui::SharedString>, rush: RushTheme) -> AnyElement {
-    div()
-        .px(px(INSPECTOR_ROW_PAD_X))
-        .py_2()
-        .text_size(TYPE_MICRO)
-        .line_height(px(16.0))
-        .text_color(rush.text_muted)
-        .child(text.into())
-        .into_any_element()
 }
 
 /// Label/value row: label `text`, value `textMuted`, 13px.

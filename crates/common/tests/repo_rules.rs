@@ -1,0 +1,585 @@
+//! Native Rust architecture, migration, hygiene, and documentation-link invariants.
+
+use std::collections::HashSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use pulldown_cmark::{Event, Parser, Tag};
+use serde_json::Value as JsonValue;
+use sha2::{Digest, Sha256};
+
+const EXPECTED_LEGACY_MANIFEST_SHA256: &str =
+    "ab3615f712a01a89ab3f3b915c99b8a730e94e9d5df857259115b12c89fc8a55";
+
+const PREEXISTING_NO_COMMENT_MIGRATIONS: &[&str] = &[
+    "20261201120000_unrestrict_default_bot_tools.sql",
+    "20261202120000_derived_records_fts.sql",
+    "20261202150000_file_read_state.sql",
+];
+
+const SKIP_DIRS: &[&str] = &[
+    "target",
+    "node_modules",
+    ".git",
+    "dist",
+    ".scratch",
+    ".rushdino",
+    ".impeccable",
+];
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(Path::parent)
+        .expect("crates/common has repo root ancestor")
+        .to_path_buf()
+}
+
+fn rel_posix(root: &Path, path: &Path) -> String {
+    path.strip_prefix(root)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .replace('\\', "/")
+}
+
+fn collect_files(dir: &Path, suffix: &str, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+    paths.sort();
+    for path in paths {
+        if path.is_dir() {
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if !SKIP_DIRS.contains(&name) {
+                collect_files(&path, suffix, out);
+            }
+        } else if path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.ends_with(suffix))
+        {
+            out.push(path);
+        }
+    }
+}
+
+fn tracked_files(root: &Path) -> Option<HashSet<String>> {
+    if !root.join(".git").exists() {
+        return None;
+    }
+    let out = Command::new("git")
+        .args(["ls-files"])
+        .current_dir(root)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    Some(
+        text.lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(ToOwned::to_owned)
+            .collect(),
+    )
+}
+
+fn dep_enables_test_support(val: &toml::Value) -> bool {
+    match val {
+        toml::Value::String(s) => s.contains("test-support"),
+        toml::Value::Table(tbl) => tbl
+            .get("features")
+            .and_then(toml::Value::as_array)
+            .is_some_and(|arr| {
+                arr.iter()
+                    .any(|v| v.as_str().is_some_and(|s| s == "test-support"))
+            }),
+        _ => false,
+    }
+}
+
+fn check_crate_dependencies(root: &Path, errors: &mut Vec<String>) {
+    let crates_dir = root.join("crates");
+    let Ok(entries) = fs::read_dir(&crates_dir) else {
+        return;
+    };
+    let mut manifests: Vec<PathBuf> = entries
+        .flatten()
+        .map(|e| e.path().join("Cargo.toml"))
+        .filter(|p| p.exists())
+        .collect();
+    manifests.sort();
+
+    for manifest in manifests {
+        let rel = rel_posix(root, &manifest);
+        let Ok(raw) = fs::read_to_string(&manifest) else {
+            continue;
+        };
+        let Ok(doc) = raw.parse::<toml::Value>() else {
+            errors.push(format!("{rel}: invalid Cargo.toml"));
+            continue;
+        };
+
+        if let Some(deps) = doc.get("dependencies").and_then(toml::Value::as_table) {
+            if rel == "crates/security/Cargo.toml" && deps.contains_key("rushdino-common") {
+                errors.push(format!(
+                    "{rel}: [dependencies] must not depend on rushdino-common"
+                ));
+            }
+            if rel == "crates/providers/Cargo.toml" && deps.contains_key("rushdino-auth") {
+                errors.push(format!(
+                    "{rel}: [dependencies] must not depend on rushdino-auth"
+                ));
+            }
+            for (dep_name, dep_val) in deps {
+                if dep_enables_test_support(dep_val) {
+                    errors.push(format!(
+                        "{rel}: [dependencies] entry '{dep_name}' must not enable test-support"
+                    ));
+                }
+            }
+        }
+
+        if let Some(default_feats) = doc
+            .get("features")
+            .and_then(toml::Value::as_table)
+            .and_then(|f| f.get("default"))
+            .and_then(toml::Value::as_array)
+        {
+            if default_feats
+                .iter()
+                .any(|v| v.as_str().is_some_and(|s| s.contains("test-support")))
+            {
+                errors.push(format!(
+                    "{rel}: default features must not enable test-support"
+                ));
+            }
+        }
+    }
+}
+
+fn check_adapter_boundaries(root: &Path, errors: &mut Vec<String>) {
+    let mut route_files = Vec::new();
+    collect_files(&root.join("crates/server/src/routes"), ".rs", &mut route_files);
+    for path in route_files {
+        let rel = rel_posix(root, &path);
+        if rel.ends_with("_tests.rs") {
+            continue;
+        }
+        let text = fs::read_to_string(&path).unwrap_or_default();
+        if text.contains("sqlx::query") {
+            errors.push(format!("{rel}: route adapter must not contain sqlx::query"));
+        }
+        let needle = "crate::routes::";
+        let mut rest = text.as_str();
+        while let Some(idx) = rest.find(needle) {
+            let after = &rest[idx + needle.len()..];
+            let mod_name: String = after
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect();
+            if !mod_name.is_empty()
+                && after[mod_name.len()..].starts_with("::")
+                && mod_name != "common"
+            {
+                errors.push(format!(
+                    "{rel}: route adapter must not call crate::routes::{mod_name}"
+                ));
+            }
+            rest = after;
+        }
+    }
+
+    let mut cli_files = Vec::new();
+    collect_files(&root.join("crates/cli/src/commands"), ".rs", &mut cli_files);
+    for path in cli_files {
+        let rel = rel_posix(root, &path);
+        if rel.ends_with("_tests.rs") {
+            continue;
+        }
+        let text = fs::read_to_string(&path).unwrap_or_default();
+        if text.contains("sqlx::query") {
+            errors.push(format!(
+                "{rel}: CLI command adapter must not contain sqlx::query"
+            ));
+        }
+    }
+}
+
+fn is_valid_migration_filename(name: &str) -> bool {
+    let Some(stem) = name.strip_suffix(".sql") else {
+        return false;
+    };
+    let Some((ts, desc)) = stem.split_once('_') else {
+        return false;
+    };
+    ts.len() == 14
+        && ts.bytes().all(|b| b.is_ascii_digit())
+        && !desc.is_empty()
+        && desc
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+}
+
+fn has_bare_begin_query(text: &str) -> bool {
+    for pattern in ["sqlx::query(", "sqlx::query_with("] {
+        let mut rest = text;
+        while let Some(idx) = rest.find(pattern) {
+            let after = rest[idx + pattern.len()..].trim_start();
+            if let Some(quote) = after.chars().next().filter(|c| *c == '"' || *c == '\'') {
+                let inner = &after[1..];
+                if let Some(end) = inner.find(quote) {
+                    let sql = inner[..end].trim().to_ascii_uppercase();
+                    if matches!(
+                        sql.as_str(),
+                        "BEGIN" | "BEGIN DEFERRED" | "BEGIN TRANSACTION"
+                    ) {
+                        return true;
+                    }
+                }
+            }
+            rest = &rest[idx + pattern.len()..];
+        }
+    }
+    false
+}
+
+fn check_sqlite_and_migrations(
+    root: &Path,
+    expected_legacy_hash: &str,
+    errors: &mut Vec<String>,
+) {
+    let mig_dir = root.join("crates/common/migrations");
+    if let Ok(entries) = fs::read_dir(&mig_dir) {
+        let mut sqls: Vec<PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("sql"))
+            .collect();
+        sqls.sort();
+        for sql_path in sqls {
+            let rel = rel_posix(root, &sql_path);
+            let name = sql_path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if !is_valid_migration_filename(name) {
+                errors.push(format!(
+                    "{rel}: migration filename must match YYYYMMDDHHMMSS_description.sql"
+                ));
+            }
+            let raw = fs::read(&sql_path).unwrap_or_default();
+            if raw.contains(&b'\r') {
+                errors.push(format!("{rel}: migration must use LF line endings only"));
+            }
+            let text = String::from_utf8_lossy(&raw);
+            if !PREEXISTING_NO_COMMENT_MIGRATIONS.contains(&name)
+                && !text.trim_start().starts_with("--")
+            {
+                errors.push(format!(
+                    "{rel}: new migrations must start with a '--' contract comment"
+                ));
+            }
+        }
+    }
+
+    let legacy_dir = root.join("crates/common/migrations_legacy");
+    if let Ok(entries) = fs::read_dir(&legacy_dir) {
+        let mut sqls: Vec<PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("sql"))
+            .collect();
+        sqls.sort();
+        let mut manifest_lines = Vec::with_capacity(sqls.len());
+        for sql_path in sqls {
+            let name = sql_path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            let digest = hex::encode(Sha256::digest(fs::read(&sql_path).unwrap_or_default()));
+            manifest_lines.push(format!("{name}:{digest}"));
+        }
+        let actual_hash = hex::encode(Sha256::digest(manifest_lines.join("\n").as_bytes()));
+        if actual_hash != expected_legacy_hash {
+            errors.push(format!(
+                "crates/common/migrations_legacy: frozen legacy migrations were modified \
+                 (expected {expected_legacy_hash}, got {actual_hash})"
+            ));
+        }
+    }
+
+    let mut rust_files = Vec::new();
+    collect_files(&root.join("crates"), ".rs", &mut rust_files);
+    for path in rust_files {
+        let rel = rel_posix(root, &path);
+        if rel == "crates/common/tests/repo_rules.rs" {
+            continue;
+        }
+        let text = fs::read_to_string(&path).unwrap_or_default();
+        if rel != "crates/space/src/ledger.rs" && has_bare_begin_query(&text) {
+            errors.push(format!(
+                "{rel}: write transactions must open with BEGIN IMMEDIATE, not bare BEGIN"
+            ));
+        }
+    }
+}
+
+fn check_test_and_config_hygiene(
+    root: &Path,
+    tracked: Option<&HashSet<String>>,
+    errors: &mut Vec<String>,
+) {
+    let mut candidates = vec![".cargo/config.toml".to_owned(), "Cargo.toml".to_owned()];
+    if let Ok(entries) = fs::read_dir(root.join("crates")) {
+        let mut crate_tomls: Vec<String> = entries
+            .flatten()
+            .map(|e| e.path().join("Cargo.toml"))
+            .filter(|p| p.exists())
+            .map(|p| rel_posix(root, &p))
+            .collect();
+        crate_tomls.sort();
+        candidates.extend(crate_tomls);
+    }
+    if let Ok(entries) = fs::read_dir(root.join(".github/workflows")) {
+        let mut ymls: Vec<String> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("yml"))
+            .map(|p| rel_posix(root, &p))
+            .collect();
+        ymls.sort();
+        candidates.extend(ymls);
+    }
+
+    for rel in candidates {
+        if rel == ".cargo/config.toml"
+            && tracked.is_some_and(|tracked_set| !tracked_set.contains(&rel))
+        {
+            continue;
+        }
+        let path = root.join(&rel);
+        if path.exists()
+            && fs::read_to_string(&path)
+                .unwrap_or_default()
+                .contains("RUST_TEST_THREADS")
+        {
+            errors.push(format!(
+                "{rel}: RUST_TEST_THREADS must remain machine-local, never tracked"
+            ));
+        }
+    }
+
+    let mut rust_files = Vec::new();
+    collect_files(&root.join("crates"), ".rs", &mut rust_files);
+    for path in rust_files {
+        let rel = rel_posix(root, &path);
+        let is_test = rel.ends_with("_tests.rs") || rel.contains("/tests/");
+        if !is_test
+            || rel == "crates/agent/src/tools/bash_tests.rs"
+            || rel == "crates/common/tests/repo_rules.rs"
+        {
+            continue;
+        }
+        let text = fs::read_to_string(&path).unwrap_or_default();
+        for (idx, line) in text.lines().enumerate() {
+            if line.contains("~/.rushdino")
+                && !line.contains("never ~/.rushdino")
+                && !line.trim_start().starts_with("//")
+            {
+                errors.push(format!(
+                    "{rel}:{}: tests must use disposable RUSHDINO_HOME, never ~/.rushdino",
+                    idx + 1
+                ));
+            }
+        }
+    }
+}
+
+fn check_docs_integrity(root: &Path, errors: &mut Vec<String>) {
+    let docs_json = root.join("docs/docs.json");
+    if docs_json.exists() {
+        if let Some(groups) = fs::read_to_string(&docs_json)
+            .ok()
+            .and_then(|s| serde_json::from_str::<JsonValue>(&s).ok())
+            .and_then(|cfg| {
+                cfg.get("navigation")
+                    .and_then(|n| n.get("groups"))
+                    .and_then(JsonValue::as_array)
+                    .cloned()
+            })
+        {
+            for group in groups {
+                if let Some(pages) = group.get("pages").and_then(JsonValue::as_array) {
+                    for page in pages.iter().filter_map(JsonValue::as_str) {
+                        if !root.join("docs").join(format!("{page}.md")).exists() {
+                            errors.push(format!(
+                                "docs/docs.json: referenced page docs/{page}.md is missing"
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut md_files = Vec::new();
+    collect_files(root, ".md", &mut md_files);
+    for md_path in md_files {
+        let rel = rel_posix(root, &md_path);
+        if rel.starts_with("crates/common/src/skills/") || rel.starts_with("spaces/") {
+            continue;
+        }
+        let text = fs::read_to_string(&md_path).unwrap_or_default();
+        for event in Parser::new(&text) {
+            if let Event::Start(Tag::Link { dest_url, .. }) = event {
+                let target = dest_url.trim();
+                if target.starts_with("http://")
+                    || target.starts_with("https://")
+                    || target.starts_with("mailto:")
+                    || target.starts_with('#')
+                {
+                    continue;
+                }
+                let path_part = target.split('#').next().unwrap_or("");
+                if path_part.is_empty() {
+                    continue;
+                }
+                let exists = if let Some(stripped) = path_part.strip_prefix('/') {
+                    let cand = root.join("docs").join(stripped);
+                    cand.exists() || cand.with_extension("md").exists()
+                } else {
+                    md_path
+                        .parent()
+                        .is_some_and(|parent| parent.join(path_part).exists())
+                };
+                if !exists {
+                    errors.push(format!("{rel}: broken markdown link '{target}'"));
+                }
+            }
+        }
+    }
+}
+
+fn check_repo(root: &Path, expected_legacy_hash: &str) -> Vec<String> {
+    let mut errors = Vec::new();
+    let tracked = tracked_files(root);
+    check_crate_dependencies(root, &mut errors);
+    check_adapter_boundaries(root, &mut errors);
+    check_sqlite_and_migrations(root, expected_legacy_hash, &mut errors);
+    check_test_and_config_hygiene(root, tracked.as_ref(), &mut errors);
+    check_docs_integrity(root, &mut errors);
+    errors
+}
+
+fn setup_clean_fixture() -> (tempfile::TempDir, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir_all(root.join("crates/common/migrations")).unwrap();
+    fs::create_dir_all(root.join("crates/common/migrations_legacy")).unwrap();
+    let legacy = root.join("crates/common/migrations_legacy/20260101000000_init.sql");
+    fs::write(&legacy, b"-- init\n").unwrap();
+    let digest = hex::encode(Sha256::digest(b"-- init\n"));
+    let manifest_hash = hex::encode(Sha256::digest(
+        format!("20260101000000_init.sql:{digest}").as_bytes(),
+    ));
+    (dir, manifest_hash)
+}
+
+#[test]
+fn live_repo_satisfies_all_rules() {
+    let errors = check_repo(&repo_root(), EXPECTED_LEGACY_MANIFEST_SHA256);
+    assert!(
+        errors.is_empty(),
+        "repo rule violations:\n{}",
+        errors.join("\n")
+    );
+}
+
+#[test]
+fn clean_fixture_passes() {
+    let (dir, hash) = setup_clean_fixture();
+    assert_eq!(check_repo(dir.path(), &hash), Vec::<String>::new());
+}
+
+#[test]
+fn rejects_security_depending_on_common_and_test_support_in_deps() {
+    let (dir, hash) = setup_clean_fixture();
+    let sec = dir.path().join("crates/security/Cargo.toml");
+    fs::create_dir_all(sec.parent().unwrap()).unwrap();
+    fs::write(
+        &sec,
+        "[package]\nname = \"rushdino-security\"\n[dependencies]\nrushdino-common = { path = \"../common\", features = [\"test-support\"] }\n",
+    )
+    .unwrap();
+    let errors = check_repo(dir.path(), &hash);
+    assert!(errors.iter().any(|e| e.contains("rushdino-common")), "{errors:?}");
+    assert!(errors.iter().any(|e| e.contains("test-support")), "{errors:?}");
+}
+
+#[test]
+fn rejects_route_with_sqlx_or_cross_route() {
+    let (dir, hash) = setup_clean_fixture();
+    let route = dir.path().join("crates/server/src/routes/foo.rs");
+    fs::create_dir_all(route.parent().unwrap()).unwrap();
+    fs::write(
+        &route,
+        "pub fn bad() { let _ = sqlx::query(\"SELECT 1\"); crate::routes::bar::x(); }\n",
+    )
+    .unwrap();
+    let errors = check_repo(dir.path(), &hash);
+    assert!(errors.iter().any(|e| e.contains("sqlx::query")), "{errors:?}");
+    assert!(
+        errors.iter().any(|e| e.contains("crate::routes::bar")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn rejects_bad_migration_name_crlf_and_missing_comment() {
+    let (dir, hash) = setup_clean_fixture();
+    let mig = dir.path().join("crates/common/migrations/bad_name.sql");
+    fs::write(&mig, b"CREATE TABLE t (id TEXT);\r\n").unwrap();
+    let errors = check_repo(dir.path(), &hash);
+    assert!(errors.iter().any(|e| e.contains("YYYYMMDDHHMMSS")), "{errors:?}");
+    assert!(errors.iter().any(|e| e.contains("LF line endings")), "{errors:?}");
+    assert!(
+        errors.iter().any(|e| e.contains("'--' contract comment")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn rejects_legacy_migration_tampering_and_bare_begin() {
+    let (dir, hash) = setup_clean_fixture();
+    let legacy = dir
+        .path()
+        .join("crates/common/migrations_legacy/20260101000000_init.sql");
+    fs::write(&legacy, b"-- tampered\n").unwrap();
+    let store = dir.path().join("crates/agent/src/store.rs");
+    fs::create_dir_all(store.parent().unwrap()).unwrap();
+    fs::write(&store, "fn f() { let _ = sqlx::query(\"BEGIN\"); }\n").unwrap();
+
+    let errors = check_repo(dir.path(), &hash);
+    assert!(
+        errors.iter().any(|e| e.contains("migrations_legacy")),
+        "{errors:?}"
+    );
+    assert!(errors.iter().any(|e| e.contains("BEGIN IMMEDIATE")), "{errors:?}");
+}
+
+#[test]
+fn rejects_broken_markdown_link_and_missing_docs_json_target() {
+    let (dir, hash) = setup_clean_fixture();
+    fs::create_dir_all(dir.path().join("docs")).unwrap();
+    fs::write(
+        dir.path().join("docs/docs.json"),
+        r#"{"navigation":{"groups":[{"group":"G","pages":["missing"]}]}}"#,
+    )
+    .unwrap();
+    fs::write(dir.path().join("docs/index.md"), "See [bad](nope.md).\n").unwrap();
+
+    let errors = check_repo(dir.path(), &hash);
+    assert!(errors.iter().any(|e| e.contains("docs/missing.md")), "{errors:?}");
+    assert!(
+        errors.iter().any(|e| e.contains("broken markdown link")),
+        "{errors:?}"
+    );
+}

@@ -612,6 +612,7 @@ fn quota_window_row(
 
 /// Compact float shadow for the quota card (the mock rail's `--float`): a hair ring, a close
 /// soft shadow and a short drop pulled in at the sides, so the haze stays near the card.
+#[allow(clippy::disallowed_methods)] // Floating quota card elevation exception (`float_ring` + short drop).
 fn quota_card_shadow(rush: &RushTheme) -> Vec<gpui::BoxShadow> {
     let (near, drop) = if rush.is_dark { (0.3, 0.45) } else { (0.04, 0.12) };
     vec![

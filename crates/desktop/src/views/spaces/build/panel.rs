@@ -907,6 +907,7 @@ impl BuildSpaceView {
     }
 }
 
+#[allow(clippy::disallowed_methods)] // Terminal ANSI 24-bit RGB output color.
 fn ansi_color(color: AnsiColor, rush: &RushTheme) -> Hsla {
     match color {
         AnsiColor::Basic(0) => rush.text_subtle,

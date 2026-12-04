@@ -1,0 +1,14 @@
+disallowed-methods = [
+  { path = "gpui::color::rgb", reason = "Use semantic tokens from crates/desktop/src/theme.rs" },
+  { path = "gpui::color::rgba", reason = "Use semantic tokens from crates/desktop/src/theme.rs" },
+  { path = "gpui::color::hsla", reason = "Use semantic tokens from crates/desktop/src/theme.rs" },
+  { path = "gpui::color::linear_gradient", reason = "Gradients are disallowed outside the chat floating header fade" },
+  { path = "gpui::style::BoxShadow::new", reason = "Use theme shadow helpers (shadow_control / shadow_float)" },
+  { path = "gpui::styled::Styled::shadow_2xs", reason = "Resting shadows are disallowed; use theme shadow_float/shadow_control" },
+  { path = "gpui::styled::Styled::shadow_xs", reason = "Resting shadows are disallowed; use theme shadow_float/shadow_control" },
+  { path = "gpui::styled::Styled::shadow_sm", reason = "Resting shadows are disallowed; use theme shadow_float/shadow_control" },
+  { path = "gpui::styled::Styled::shadow_md", reason = "Resting shadows are disallowed; use theme shadow_float/shadow_control" },
+  { path = "gpui::styled::Styled::shadow_lg", reason = "Resting shadows are disallowed; use theme shadow_float/shadow_control" },
+  { path = "gpui::styled::Styled::shadow_xl", reason = "Resting shadows are disallowed; use theme shadow_float/shadow_control" },
+  { path = "gpui::styled::Styled::shadow_2xl", reason = "Resting shadows are disallowed; use theme shadow_float/shadow_control" },
+]

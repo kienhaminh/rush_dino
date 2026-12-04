@@ -1153,11 +1153,14 @@ pub fn render_transcript_area(
                         .h(px(HEADER_FADE_HEIGHT))
                         // Keeps the work area's rounded top-left corner.
                         .rounded_tl(crate::theme::RADIUS_WORK)
-                        .bg(gpui::linear_gradient(
-                            180.0,
-                            gpui::linear_color_stop(rush.canvas.opacity(0.92), 0.0),
-                            gpui::linear_color_stop(rush.canvas.opacity(0.0), 1.0),
-                        )),
+                        .bg({
+                            #[allow(clippy::disallowed_methods)] // Floating chat header fade exception.
+                            gpui::linear_gradient(
+                                180.0,
+                                gpui::linear_color_stop(rush.canvas.opacity(0.92), 0.0),
+                                gpui::linear_color_stop(rush.canvas.opacity(0.0), 1.0),
+                            )
+                        }),
                 )
                 .child(header),
         )

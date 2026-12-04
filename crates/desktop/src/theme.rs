@@ -209,6 +209,7 @@ impl ActiveRushTheme for App {
 }
 
 #[inline]
+#[allow(clippy::disallowed_methods)] // Canonical token constructor inside theme.rs.
 pub fn hex(value: u32) -> Hsla {
     rgb(value).into()
 }
@@ -343,12 +344,14 @@ impl RushTheme {
     }
 
     /// `shadowControl` (web `--elevation-control`): the chosen segment only.
+    #[allow(clippy::disallowed_methods)] // Canonical elevation token in theme.rs.
     pub fn shadow_control(&self) -> Vec<BoxShadow> {
         let alpha = if self.is_dark { 0.24 } else { 0.06 };
         vec![BoxShadow::new(px(0.0), px(1.0), gpui::black().opacity(alpha)).blur_radius(px(2.0))]
     }
 
     /// `shadowFloat` (web `--elevation-float`): menus, popovers, dialogs, palette.
+    #[allow(clippy::disallowed_methods)] // Canonical elevation token in theme.rs.
     pub fn shadow_float(&self) -> Vec<BoxShadow> {
         let drop = if self.is_dark {
             gpui::black().opacity(0.5)
@@ -764,6 +767,9 @@ pub fn secondary_button(id: impl Into<ElementId>) -> Button {
 }
 
 /// Ghost button (`sm`, labelled): `textMuted`, `fill` hover, `selection` press.
+/// The only opacity the UI uses for state: a disabled control's content.
+pub const DISABLED_OPACITY: f32 = 0.45;
+
 pub fn ghost_button(id: impl Into<ElementId>) -> Button {
     sm_button(Button::new(id).ghost())
 }

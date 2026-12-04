@@ -20,6 +20,7 @@ fn format_value(value: Option<f64>) -> String {
 }
 
 /// A paint the swatch can show: `#rgb`, `#rrggbb` or `#rrggbbaa`.
+#[allow(clippy::disallowed_methods)] // Arbitrary design-frame swatch hex preview.
 fn swatch(paint: &str) -> Option<gpui::Hsla> {
     let hex = paint.trim().strip_prefix('#')?;
     let full = match hex.len() {

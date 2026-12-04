@@ -12,3 +12,6 @@ pub mod state;
 pub mod theme;
 pub mod vibrancy;
 pub mod views;
+
+#[cfg(test)]
+mod design_rules_tests;
