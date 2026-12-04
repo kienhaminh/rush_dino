@@ -18,7 +18,7 @@ use crate::theme::{
     RADIUS_CONTROL_SM, RADIUS_MD, RushTheme, TYPE_BODY, TYPE_HEADLINE, TYPE_MICRO,
     TYPE_SECONDARY, icon_button, secondary_button,
 };
-use crate::views::chat::avatar::render_bot_avatar;
+use crate::views::chat::avatar::{STACK_OVERLAP_SHARE, render_stacked_bot_avatar};
 
 use super::{BrainView, INSPECTOR_WIDTH, Selected};
 
@@ -528,8 +528,8 @@ pub(super) fn trail_detail(text: impl Into<SharedString>, color: Hsla) -> AnyEle
         .into_any_element()
 }
 
-/// Overlapping bot avatars, each ringed in `face` (the panel behind them); past
-/// [`STACK_MAX`] the rest are counted.
+/// Overlapping bot avatars, each cutting a gap shaped like itself, in `face` (the panel
+/// behind them), into the one before; past [`STACK_MAX`] the rest are counted.
 pub(super) fn avatar_stack(
     ids: &[String],
     agents: &[AgentSummary],
@@ -537,20 +537,20 @@ pub(super) fn avatar_stack(
     rush: RushTheme,
     cx: &App,
 ) -> AnyElement {
+    const STACK_AVATAR: f32 = 18.0;
     let shown = ids.len().min(STACK_MAX);
     h_flex()
         .flex_shrink_0()
         .items_center()
         .children(ids[..shown].iter().enumerate().map(|(index, id)| {
             div()
-                .when(index > 0, |this| this.ml(px(-4.0)))
-                .p(px(1.0))
-                .rounded_full()
-                .bg(face)
-                .child(render_bot_avatar(
+                .flex()
+                .when(index > 0, |this| this.ml(px(-STACK_AVATAR * STACK_OVERLAP_SHARE)))
+                .child(render_stacked_bot_avatar(
                     agents.iter().find(|a| &a.id == id),
                     id,
-                    18.0,
+                    STACK_AVATAR,
+                    face,
                     cx,
                 ))
         }))

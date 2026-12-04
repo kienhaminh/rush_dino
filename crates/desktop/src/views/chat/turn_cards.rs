@@ -11,6 +11,7 @@ use gpui_component::{
     h_flex,
     highlighter::HighlightTheme,
     text::{TextView, TextViewStyle},
+    tooltip::Tooltip,
     v_flex,
 };
 
@@ -20,7 +21,9 @@ use crate::theme::{
     BUBBLE_MAX_SHARE, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RushTheme, TYPE_BODY, TYPE_MICRO,
     TYPE_SECONDARY, ghost_button, icon_button,
 };
-use crate::views::chat::avatar::render_bot_avatar;
+use crate::views::chat::avatar::{
+    STACK_OVERLAP_SHARE, render_bot_avatar, render_stacked_bot_avatar,
+};
 use crate::views::chat::transcript::RenderedReply;
 use crate::views::chat::view::ChatView;
 
@@ -222,28 +225,28 @@ pub fn render_agent_message_note(
         .text_color(rush.text_subtle)
         .child(prefix.to_owned());
 
-    // Three or more bots stack: each avatar overlaps the one before by a quarter, a 1px
-    // canvas ring keeping their edges apart.
+    // Three or more bots stack with no disc behind them: each overlaps the one before and
+    // cuts a gap shaped like itself into it. Their names show on hover.
     if compact {
+        const STACK_AVATAR: f32 = 18.0;
         let mut stack = h_flex().items_center();
         for (ix, id) in shown.iter().enumerate() {
-            let (agent, _, _) = note_bot_identity(id, agents);
-            let avatar_el = render_bot_avatar(agent, id, 18.0, cx);
+            let (agent, name, role) = note_bot_identity(id, agents);
+            let label = SharedString::from(match role {
+                Some(r) => format!("{name} · {r}"),
+                None => name,
+            });
+            let avatar_el = render_stacked_bot_avatar(agent, id, STACK_AVATAR, rush.canvas, cx);
             let target_id = id.clone();
             stack = stack.child(
                 div()
                     .id(SharedString::from(format!(
                         "agent-note-{note_id}-compact-{ix}-{id}"
                     )))
-                    .when(ix > 0, |this| this.ml(px(-6.0)))
-                    .size(px(20.0))
-                    .rounded(RADIUS_PILL)
-                    .bg(rush.canvas)
+                    .when(ix > 0, |this| this.ml(px(-STACK_AVATAR * STACK_OVERLAP_SHARE)))
                     .flex()
-                    .items_center()
-                    .justify_center()
                     .cursor_pointer()
-                    .hover(|s| s.bg(rush.fill))
+                    .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.select_bot(target_id.clone(), cx);
                     }))
