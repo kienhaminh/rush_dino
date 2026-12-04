@@ -222,8 +222,8 @@ pub fn render_agent_message_note(
         .text_color(rush.text_subtle)
         .child(prefix.to_owned());
 
-    // Three or more bots stack: each avatar overlaps the one before by a quarter, a canvas
-    // ring keeping their edges apart.
+    // Three or more bots stack: each avatar overlaps the one before by a quarter, a 1px
+    // canvas ring keeping their edges apart.
     if compact {
         let mut stack = h_flex().items_center();
         for (ix, id) in shown.iter().enumerate() {
@@ -235,12 +235,10 @@ pub fn render_agent_message_note(
                     .id(SharedString::from(format!(
                         "agent-note-{note_id}-compact-{ix}-{id}"
                     )))
-                    .when(ix > 0, |this| this.ml(px(-8.0)))
-                    .size(px(22.0))
+                    .when(ix > 0, |this| this.ml(px(-6.0)))
+                    .size(px(20.0))
                     .rounded(RADIUS_PILL)
                     .bg(rush.canvas)
-                    .border_1()
-                    .border_color(rush.canvas)
                     .flex()
                     .items_center()
                     .justify_center()
