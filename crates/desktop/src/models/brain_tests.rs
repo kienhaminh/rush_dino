@@ -254,7 +254,7 @@ fn scopes_count_shown_entries_general_first() {
         project,
     ];
     let entries = memory_entries(&records, &[pin("p1", "c", None)], &[]);
-    let scopes = scope_counts(&entries, StatusFilter::InUse);
+    let scopes = scope_counts(&entries, StatusFilter::InUse, &ScopeNames::default());
     let shown: Vec<(Option<&str>, &str, usize)> = scopes
         .iter()
         .map(|s| (s.key.as_deref(), s.label.as_str(), s.count))
@@ -267,9 +267,172 @@ fn scopes_count_shown_entries_general_first() {
             (Some("project:rushdino"), "rushdino", 1)
         ]
     );
-    let groups = group_by_scope(filter_entries(&entries, &MemoryFilter::default()));
+    let groups = group_by_scope(
+        filter_entries(&entries, &MemoryFilter::default()),
+        &ScopeNames::default(),
+    );
     let labels: Vec<&str> = groups.iter().map(|(label, _)| label.as_str()).collect();
     assert_eq!(labels, ["General", "rushdino"]);
+}
+
+// Failure cases: a project or bot shows its raw id although its name is known, an unknown
+// project loses its id label, or scopes sort by id instead of the name on screen.
+#[test]
+fn scopes_read_and_sort_by_project_and_bot_names() {
+    let scoped = |id: &str, scope: &str| {
+        let mut r = record(id, "memory", "active", id, "2026-11-15T09:00:00Z");
+        r.memory_scope = scope.to_owned();
+        r
+    };
+    let records = vec![
+        scoped("r1", "project:p-1"),
+        scoped("r2", "bot:ankylo"),
+        scoped("r3", "project:p-gone"),
+        scoped("r4", "general"),
+    ];
+    let names = ScopeNames::new(
+        [("p-1".to_owned(), "Zebra app".to_owned())],
+        [("ankylo".to_owned(), "Ankylo".to_owned())],
+    );
+    assert_eq!(names.label("project:p-1"), "Zebra app");
+    assert_eq!(names.label("bot:ankylo"), "Ankylo");
+    assert_eq!(names.label("project:p-gone"), "p-gone");
+    assert_eq!(names.label("global"), "General");
+    let entries = memory_entries(&records, &[], &[]);
+    let labels: Vec<String> = scope_counts(&entries, StatusFilter::InUse, &names)
+        .into_iter()
+        .map(|s| s.label)
+        .collect();
+    assert_eq!(labels, ["All", "General", "Ankylo", "p-gone", "Zebra app"]);
+    let groups: Vec<String> = group_by_scope(filter_entries(&entries, &MemoryFilter::default()), &names)
+        .into_iter()
+        .map(|(label, _)| label)
+        .collect();
+    assert_eq!(groups, ["General", "Ankylo", "p-gone", "Zebra app"]);
+}
+
+// Failure cases: a General item does not reach every bot, a project item claims bots the
+// desktop cannot know, a bot's own item reaches the team, or a Guidance target is not a bot.
+#[test]
+fn who_can_use_it_follows_scope_and_target() {
+    let names = ScopeNames::new(
+        [("p-1".to_owned(), "RushDino".to_owned())],
+        [("main".to_owned(), "Dino".to_owned()), ("ankylo".to_owned(), "Ankylo".to_owned())],
+    );
+    let bots = ["main".to_owned(), "ankylo".to_owned()];
+    let general = scope_audience("general", &names, &bots);
+    assert_eq!(general.bots, ["main", "ankylo"]);
+    assert_eq!(general.label, "Whole team");
+    let project = scope_audience("project:p-1", &names, &bots);
+    assert!(project.bots.is_empty());
+    assert_eq!(project.label, "Work in RushDino");
+    let own = scope_audience("bot:ankylo", &names, &bots);
+    assert_eq!(own.bots, ["ankylo"]);
+    assert_eq!(own.label, "Ankylo only");
+
+    assert_eq!(target_bot("main").as_deref(), Some("main"));
+    assert_eq!(target_bot("agent:ankylo").as_deref(), Some("ankylo"));
+    assert_eq!(target_bot("team"), None);
+    assert_eq!(target_bot("skill:deploy"), None);
+}
+
+// Failure cases: backticks show in a row, an unclosed backtick swallows the rest of the text,
+// or punctuation after a code span wraps onto its own line.
+#[test]
+fn backtick_spans_become_inline_code() {
+    let text = "Use `bun`, not npm; run `bun run --cwd web test`.";
+    assert_eq!(plain_text(text), "Use bun, not npm; run bun run --cwd web test.");
+    assert_eq!(
+        inline_code(text),
+        [
+            TextSpan::text("Use "),
+            TextSpan::code("bun"),
+            TextSpan::text(", not npm; run "),
+            TextSpan::code("bun run --cwd web test"),
+            TextSpan::text("."),
+        ]
+    );
+    assert_eq!(inline_code("a `b"), [TextSpan::text("a `b")]);
+    assert_eq!(plain_text("a `b"), "a `b");
+    assert_eq!(inline_code("``"), [TextSpan::text("``")]);
+
+    let words = quote_words("Use `bun`, not `npm test`.");
+    assert_eq!(
+        words,
+        [
+            vec![TextSpan::text("Use")],
+            vec![TextSpan::code("bun"), TextSpan::text(",")],
+            vec![TextSpan::text("not")],
+            vec![TextSpan::code("npm test"), TextSpan::text(".")],
+        ]
+    );
+}
+
+// Failure case: a change the server records reads as a raw operation name, or a pin Main made
+// from the user's words reads like the Dreamer's.
+#[test]
+fn trail_phrases_follow_the_operation() {
+    let op = |operation: &str, action: &str, actor: &str| {
+        let mut c = change("c", actor, action, Some("r1"), "2026-11-14T09:00:00Z");
+        c.operation = operation.to_owned();
+        change_phrase(&c)
+    };
+    assert_eq!(op("add", "added", "dreamer"), "added it");
+    assert_eq!(op("split", "added", "dreamer"), "split it from a broader memory");
+    assert_eq!(op("merge", "edited", "dreamer"), "merged older memories into it");
+    assert_eq!(op("rephrase", "edited", "dreamer"), "reworded it");
+    assert_eq!(op("pin_rephrase", "edited", "dreamer"), "reworded it");
+    assert_eq!(op("retire", "retired", "dreamer"), "retired it");
+    assert_eq!(op("pin_retire", "retired", "dreamer"), "retired it");
+    assert_eq!(op("return", "edited", "dreamer"), "brought it back");
+    assert_eq!(op("reclassify", "edited", "dreamer"), "moved it between short- and long-term");
+    assert_eq!(op("delete", "deleted", "dreamer"), "deleted it");
+    assert_eq!(op("pin_delete", "deleted", "dreamer"), "deleted it");
+    assert_eq!(op("pin_add", "added", "main"), "pinned your words");
+    assert_eq!(op("pin_add", "added", "operator"), "pinned it");
+    assert_eq!(op("something_new", "edited", "dreamer"), "edited it");
+
+    let mut reworded = change("c", "dreamer", "edited", Some("r1"), "2026-11-14T09:00:00Z");
+    reworded.operation = "rephrase".to_owned();
+    reworded.previous_text = Some("The web app uses npm.".to_owned());
+    assert_eq!(change_was(&reworded), Some("The web app uses npm."));
+    reworded.operation = "merge".to_owned();
+    assert_eq!(change_was(&reworded), None);
+}
+
+// Failure cases: a row hides a Guidance item's kind or its measured uses, or a pin loses
+// "your words".
+#[test]
+fn rows_name_their_source_and_uses() {
+    let mut guidance = record("r1", "guidance", "active", "When x, y", "2026-11-14T09:00:00Z");
+    guidance.evidence = vec!["o1".to_owned(), "o2".to_owned()];
+    guidance.effect = Some(GuidanceEffect {
+        opportunities: 31,
+        ..Default::default()
+    });
+    let mut memory = record("r2", "memory", "active", "Facts", "2026-11-14T09:00:00Z");
+    memory.evidence = vec!["o1".to_owned()];
+    let entries = memory_entries(&[guidance, memory], &[pin("p1", "Ask", None)], &[]);
+    let by_id = |id: &str| entries.iter().find(|e| e.id == id).unwrap();
+    assert_eq!(entry_source(by_id("r1")), "Guidance · 2 observations");
+    assert_eq!(entry_source(by_id("r2")), "1 observation");
+    assert_eq!(entry_source(by_id("p1")), "Pinned · your words");
+    assert_eq!(uses_label(by_id("r1")).as_deref(), Some("31×"));
+    assert_eq!(uses_label(by_id("r2")), None);
+}
+
+// Failure cases: Esc leaves search before closing the inspector, hides a search that still
+// holds a query, or leaves History while search is open.
+#[test]
+fn escape_closes_inspector_then_clears_and_hides_search_then_history() {
+    let step = |inspector: bool, search_open: bool, query: &str, history: bool| {
+        escape_step(inspector, search_open, query, history)
+    };
+    assert_eq!(step(true, true, "bun", true), Some(EscapeStep::CloseInspector));
+    assert_eq!(step(false, true, "bun", true), Some(EscapeStep::ClearSearch));
+    assert_eq!(step(false, true, "", true), Some(EscapeStep::HideSearch));
+    assert_eq!(step(false, false, "", true), Some(EscapeStep::LeaveHistory));
+    assert_eq!(step(false, false, "", false), None);
 }
 
 #[test]
@@ -365,8 +528,11 @@ fn recent_change_shows_only_todays_last_change() {
         ),
     ];
     assert_eq!(
-        recent_change("r1", &changes, &now()).as_deref(),
-        Some("Edited 10:10")
+        recent_change("r1", &changes, &now()),
+        Some(RecentChange {
+            action: "Edited",
+            time: "10:10".to_owned()
+        })
     );
     assert_eq!(recent_change("r2", &changes, &now()), None);
 }
@@ -392,14 +558,6 @@ fn changes_filter_by_kind_and_query() {
     assert_eq!(ids(KindFilter::All, None, "tests"), ["c2"]);
     assert_eq!(ids(KindFilter::All, Some("main"), ""), ["c1"]);
     assert_eq!(ids(KindFilter::All, Some("dreamer"), "tests"), ["c2"]);
-}
-
-#[test]
-fn pin_topic_reads_as_words() {
-    assert_eq!(pin_topic("user", "branch_naming"), "Branch naming");
-    assert_eq!(pin_topic("user", "git"), "Git");
-    assert_eq!(pin_topic("main", "tone"), "Main · Tone");
-    assert_eq!(pin_topic("user", ""), "You");
 }
 
 #[test]

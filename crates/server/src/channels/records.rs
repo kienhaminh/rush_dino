@@ -32,6 +32,13 @@ pub struct ChannelView {
     pub seats: Vec<ChannelSeatView>,
     pub last_message_at: Option<String>,
     pub message_count: i64,
+    /// The lead's one-line headline, untrusted outside text; empty until the lead writes one.
+    pub headline: String,
+    /// The lead's short summary, untrusted outside text; empty until the lead writes one.
+    pub summary: String,
+    pub summary_updated_at: Option<String>,
+    /// Incoming messages kept without a turn (docs/features/channels.md#review).
+    pub held_count: i64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -339,12 +346,18 @@ fn view_from_row(row: &sqlx::sqlite::SqliteRow) -> ChannelView {
         seats: Vec::new(),
         last_message_at: row.get("last_message_at"),
         message_count: row.get("message_count"),
+        headline: row.get("headline"),
+        summary: row.get("summary"),
+        summary_updated_at: row.get("summary_updated_at"),
+        held_count: row.get("held_count"),
     }
 }
 
 const CHANNEL_SELECT: &str = "SELECT c.*, \
     (SELECT MAX(created_at) FROM channel_messages m WHERE m.channel_id = c.id) AS last_message_at, \
-    (SELECT COUNT(*) FROM channel_messages m WHERE m.channel_id = c.id) AS message_count \
+    (SELECT COUNT(*) FROM channel_messages m WHERE m.channel_id = c.id) AS message_count, \
+    (SELECT COUNT(*) FROM channel_messages m \
+     WHERE m.channel_id = c.id AND m.direction = 'in' AND m.state = 'held') AS held_count \
     FROM channels c";
 
 fn to_seat_views(seats: Vec<SeatAccount>) -> Vec<ChannelSeatView> {
@@ -495,13 +508,12 @@ pub(crate) async fn update_channel(
 }
 
 /// Sets a seat's role; making a bot the lead turns the old lead into a member.
-pub(crate) async fn set_seat_role(
+pub(crate) async fn change_seat_role(
     pool: &SqlitePool,
-    platforms: &ChannelPlatformRegistry,
     channel_id: &str,
     bot_id: &str,
     role: &str,
-) -> Result<ChannelView> {
+) -> Result<()> {
     if !SEAT_ROLES.contains(&role) {
         return Err(AppError::Validation(format!("unknown seat role: {role}")));
     }
@@ -529,7 +541,7 @@ pub(crate) async fn set_seat_role(
         )));
     }
     tx.commit().await?;
-    get_channel(pool, platforms, channel_id).await
+    Ok(())
 }
 
 pub(crate) async fn list_channel_messages(
@@ -595,6 +607,11 @@ pub(crate) async fn set_participant_role(
     platform_user_id: &str,
     role: &str,
 ) -> Result<ParticipantView> {
+    if role == "operator" {
+        return Err(AppError::Validation(
+            "the operator is recognised from pairing; set staff, customer or blocked".into(),
+        ));
+    }
     if !PARTICIPANT_ROLES.contains(&role) {
         return Err(AppError::Validation(format!(
             "unknown participant role: {role}"

@@ -2,22 +2,38 @@
 //! the outbox (docs/features/channels.md).
 
 mod card;
+mod managed;
 mod outbox;
 pub(crate) mod platform;
 mod records;
+mod review;
 mod routing;
+
+use std::sync::{Arc, OnceLock};
 
 use rushdino_agent::ChannelTurnInput;
 use rushdino_common::Result;
 
 use crate::runtime_state::RuntimeState;
 
+pub(crate) use managed::{
+    ensure_roles_caller, list_channels_for_main, people_for_main, read_summary,
+    set_person_for_main, set_seat_for_main, write_summary,
+};
 pub(crate) use outbox::run_outbox_worker;
 pub(crate) use platform::{ChannelPlatform, ChannelPlatformRegistry, DeliveryError};
 pub(crate) use records::{
-    get_channel, list_channel_messages, list_channels, set_participant_role, set_seat_role,
-    update_channel, ChannelMessageView, ChannelUpdate, ChannelView, ParticipantView,
+    get_channel, list_channel_messages, list_channels, update_channel, ChannelMessageView,
+    ChannelUpdate, ChannelView,
 };
+pub(crate) use review::{
+    channel_activity, channel_operator_ids, channel_people, channel_work, platform_operator_ids,
+    ChannelActivityItem, ChannelPersonView, ChannelWorkItem, PendingQuestion,
+};
+
+/// The platform registry, filled once the app state exists; engine-built tools read it at call
+/// time because the first engine is built before it.
+pub(crate) type ChannelPlatformSlot = Arc<OnceLock<Arc<ChannelPlatformRegistry>>>;
 
 /// The kind of an outside chat.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

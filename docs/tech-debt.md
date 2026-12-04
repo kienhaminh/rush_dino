@@ -22,3 +22,7 @@ Order of work: the core first, following the adopted list in [Fast local chat](a
 ## Automatic release updates
 
 - **Release signing key awaits provisioning.** Ed25519 manifest verification (`SHA256SUMS` + `SHA256SUMS.sig`) and `RELEASE_SIGNING_KEY` workflow signing are implemented, but the repository secret and pinned verifying key in `TRUSTED_SIGNING_KEYS` have not been provisioned yet.
+
+## Board
+
+- **The Board reads a task's Space from its labels** (`build:` and the other Space prefixes), not from a task field, so a task without one is in no Space view.

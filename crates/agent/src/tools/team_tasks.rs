@@ -301,6 +301,7 @@ impl TypedTool for TeamTasksTool {
                         expected_proof: args.expected_proof,
                         labels: args.labels.unwrap_or_default(),
                         created_by: Some(ctx.actor_or_main().to_owned()),
+                        origin_channel_id: crate::channel_turn::channel_of_context(ctx),
                     })
                     .await?;
                 Ok(json!(task))

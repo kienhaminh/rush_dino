@@ -5,7 +5,7 @@ use gpui::{
 };
 use gpui_component::{h_flex, v_flex};
 
-use crate::app_menu::{CloseWindow, Minimize, NewConversation, OpenSettings, Zoom};
+use crate::app_menu::{CloseWindow, Minimize, NewConversation, OpenSettings, ToggleSidebar, Zoom};
 use crate::dev_state::{self, SavedWindowBounds};
 
 use crate::fonts::UI_FONT_FAMILY;
@@ -128,7 +128,11 @@ impl RootShell {
 fn has_page_sidebar(section: NavSection, space_page_open: bool) -> bool {
     matches!(
         section,
-        NavSection::Chat | NavSection::Brain | NavSection::Settings
+        NavSection::Chat
+            | NavSection::Brain
+            | NavSection::Board
+            | NavSection::Channels
+            | NavSection::Settings
     ) || (section == NavSection::Spaces && space_page_open)
 }
 
@@ -185,6 +189,9 @@ impl Render for RootShell {
             .on_action(|_: &CloseWindow, window, _| window.remove_window())
             .on_action(|_: &Minimize, window, _| window.minimize_window())
             .on_action(|_: &Zoom, window, _| window.zoom_window())
+            .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| {
+                this.app_state.update(cx, |s, cx| s.toggle_page_sidebar(cx));
+            }))
             // The one `chrome` layer: rail and page sidebars show it through, so a vibrant
             // tint is never stacked twice.
             .bg(rush.chrome_frame())

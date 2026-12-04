@@ -116,6 +116,11 @@ pub struct CreateBotTaskInput {
     #[serde(default)]
     pub labels: Vec<String>,
     pub created_by: Option<String>,
+    /// The channel whose turn creates the task; set from the turn's context, never from a request
+    /// (docs/features/channels.md#review).
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub origin_channel_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, schemars::JsonSchema)]
@@ -229,8 +234,10 @@ impl BotTaskStore {
         sqlx::query(
             "INSERT INTO bot_tasks ( \
              id, title, description, status, priority, assigned_agent, position, \
-             last_message_id, expected_proof, labels_json, created_by, created_at, updated_at, completed_at \
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, ?8, ?9, ?10, ?11, ?11, ?12)",
+             last_message_id, expected_proof, labels_json, created_by, created_at, updated_at, completed_at, \
+             origin_channel_id \
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, ?8, ?9, ?10, ?11, ?11, ?12, \
+             (SELECT id FROM channels WHERE id = ?13))",
         )
         .bind(&id)
         .bind(&title)
@@ -244,6 +251,7 @@ impl BotTaskStore {
         .bind(&created_by)
         .bind(&now)
         .bind(&completed_at)
+        .bind(input.origin_channel_id.as_deref())
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;

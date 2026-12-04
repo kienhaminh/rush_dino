@@ -10,6 +10,7 @@ use crate::spaces::SpaceHost;
 
 pub mod build;
 pub mod capabilities;
+pub mod channels;
 pub mod design;
 pub mod office;
 pub mod research;
@@ -17,6 +18,8 @@ pub mod spaces;
 
 /// Server-owned core tools exposed to Main and teammates regardless of enabled Spaces.
 pub struct ServerCoreToolContributor {
+    pub pool: Arc<sqlx::SqlitePool>,
+    pub channel_platforms: crate::channels::ChannelPlatformSlot,
     pub spaces: Option<Arc<SpaceHost>>,
     pub config_path: PathBuf,
     pub credentials_path: PathBuf,
@@ -37,6 +40,11 @@ impl ToolContributor for ServerCoreToolContributor {
                 self.credentials_path.clone(),
                 self.effective_profile_id.clone(),
                 self.effective_provider_kind.clone(),
+            )),
+            Arc::new(channels::ChannelSummaryTool::new(self.pool.clone())),
+            Arc::new(channels::ChannelRolesTool::new(
+                self.pool.clone(),
+                self.channel_platforms.clone(),
             )),
         ]
     }

@@ -28,6 +28,11 @@ pub struct BotCapabilityContext<'a> {
 
 /// Ensures the caller is Main (`Turn::Main` at delegation depth 0) outside any external channel.
 pub fn ensure_main_operator_turn(ctx: &ToolExecutionContext) -> Result<()> {
+    ensure_main_operator_turn_to(ctx, "create or update bots")
+}
+
+/// [`ensure_main_operator_turn`] for another operator-only action, named in the refusal.
+pub fn ensure_main_operator_turn_to(ctx: &ToolExecutionContext, action: &str) -> Result<()> {
     let is_main = Caller::from_context(ctx)
         .as_ref()
         .is_some_and(Caller::is_main);
@@ -35,7 +40,7 @@ pub fn ensure_main_operator_turn(ctx: &ToolExecutionContext) -> Result<()> {
         return Err(AppError::Refused {
             kind: RefusalKind::Forbidden,
             code: "main_operator_turn_required",
-            message: "only Main in an operator conversation may create or update bots".to_owned(),
+            message: format!("only Main in an operator conversation may {action}"),
         });
     }
     Ok(())

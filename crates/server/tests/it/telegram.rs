@@ -387,13 +387,16 @@ async fn a_group_waits_for_review_then_the_lead_bot_answers_it_with_its_own_acco
     ));
     let (_, channels) = support::eventually(
         || api.call(Method::GET, "/api/channels", None),
-        |(_, body)| body.as_array().is_some_and(|list| !list.is_empty()),
+        |(_, body)| body[0]["heldCount"] == 1,
     )
     .await;
     let channel = &channels[0];
     assert_eq!(channel["state"], "pending");
     assert_eq!(channel["kind"], "group");
     assert_eq!(channel["title"], "VIP customers");
+    assert_eq!(channel["headline"], "");
+    assert_eq!(channel["summary"], "");
+    assert_eq!(channel["summaryUpdatedAt"], Value::Null);
     assert_eq!(channel["seats"][0]["botId"], "main");
     assert_eq!(channel["seats"][0]["role"], "lead");
     let channel_id = channel["id"].as_str().unwrap().to_owned();
@@ -501,6 +504,69 @@ async fn a_group_waits_for_review_then_the_lead_bot_answers_it_with_its_own_acco
         "{messages}"
     );
     assert_eq!(messages[0]["senderRole"], "customer");
+
+    // 5. The review routes: what the bots did, what was started there, and who wrote.
+    let (status, activity) = api
+        .call(
+            Method::GET,
+            &format!("/api/channels/{channel_id}/activity"),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{activity}");
+    assert!(
+        activity
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["kind"] == "reply"
+                && item["botId"] == "main"
+                && item["text"] == "replied in the chat"
+                && item["failed"] == false),
+        "{activity}"
+    );
+    let (status, tasks) = api
+        .call(
+            Method::GET,
+            &format!("/api/channels/{channel_id}/tasks"),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{tasks}");
+    assert_eq!(tasks, json!([]));
+    let (status, people) = api
+        .call(
+            Method::GET,
+            &format!("/api/channels/{channel_id}/people"),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{people}");
+    let people: Vec<(String, String, bool, i64)> = people
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|person| {
+            (
+                person["platformUserId"].as_str().unwrap().to_owned(),
+                person["role"].as_str().unwrap().to_owned(),
+                person["isOperator"].as_bool().unwrap(),
+                person["messageCount"].as_i64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        people,
+        [
+            ("777".to_owned(), "operator".to_owned(), true, 0),
+            ("55".to_owned(), "customer".to_owned(), false, 2),
+        ]
+    );
+    let (status, _) = api
+        .call(Method::GET, "/api/channels/missing/activity", None)
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
     tokio::time::sleep(std::time::Duration::from_millis(800)).await;
     assert_eq!(
         tg.sent_messages

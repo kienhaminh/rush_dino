@@ -78,6 +78,8 @@ pub struct RuntimeState {
     pub thinking_level_override: Arc<RwLock<Option<ThinkingLevel>>>,
     /// The Spaces the binary lists; set once at startup, before the first engine is built.
     spaces: std::sync::OnceLock<Arc<crate::spaces::SpaceHost>>,
+    /// The outside-chat platforms, set once the app state builds them.
+    channel_platforms: crate::channels::ChannelPlatformSlot,
 }
 
 impl RuntimeState {
@@ -89,6 +91,19 @@ impl RuntimeState {
 
     pub(crate) fn spaces(&self) -> Option<&Arc<crate::spaces::SpaceHost>> {
         self.spaces.get()
+    }
+
+    pub(crate) fn set_channel_platforms(
+        &self,
+        platforms: Arc<crate::channels::ChannelPlatformRegistry>,
+    ) {
+        if self.channel_platforms.set(platforms).is_err() {
+            tracing::warn!("channel platforms were already set; keeping the first registry");
+        }
+    }
+
+    pub(crate) fn channel_platforms_slot(&self) -> crate::channels::ChannelPlatformSlot {
+        self.channel_platforms.clone()
     }
 
     /// Makes `spaces` the live `[spaces]` setting and switches the listed Spaces to match it.
@@ -154,6 +169,7 @@ impl RuntimeState {
             runtime,
             system_broker,
             spaces: std::sync::OnceLock::new(),
+            channel_platforms: crate::channels::ChannelPlatformSlot::default(),
             thinking_level_override: Arc::new(RwLock::new(initial_thinking)),
         }
     }

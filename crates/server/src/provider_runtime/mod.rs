@@ -131,6 +131,8 @@ pub async fn refresh_runtime_from_disk(
             };
             let tool_contributors: Vec<Arc<dyn ToolContributor>> = vec![Arc::new(
                 crate::agent_tools::ServerCoreToolContributor {
+                    pool: runtime.pool(),
+                    channel_platforms: runtime.channel_platforms_slot(),
                     spaces: runtime.spaces().cloned(),
                     config_path: runtime.config_path().to_path_buf(),
                     credentials_path: runtime.credentials_path().to_path_buf(),

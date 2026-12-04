@@ -25,11 +25,14 @@ _Avoid_: Integration, connector
 **Seat**:
 A bot's place in a channel: `lead` (answers by default), `member` (answers when addressed) or `observer` (reads only).
 
+**Channel summary**:
+The lead bot's one-line headline and short paragraph about what a channel is about, written in that channel's own turns. Untrusted outside text shown on the operator's Channels page.
+
 **Channel card**:
 The server-built description of where a channel turn is happening (platform, channel, seat, sender and role, limits, operator notes), added to every channel turn.
 
 **Participant**:
-A person on an outside platform, with an operator-set role: `operator`, `staff`, `customer` or `blocked`.
+A person on an outside platform, with a platform-wide role: `operator` (recognised from pairing), or `staff`, `customer` or `blocked`, which Dino (Main) sets when the operator asks in an operator conversation.
 _Avoid_: User (the operator), member (a seat role)
 
 **Shared record** (planned):

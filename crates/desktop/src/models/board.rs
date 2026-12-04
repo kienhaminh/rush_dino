@@ -1,6 +1,6 @@
 //! Board tasks, attention items and bot Telegram status for the chat inspector's Work and
 //! Communication sections (`/api/tasks`, `/api/attention`, `/api/agents/:id/telegram`), and the
-//! Board page's rules: columns, filters, labels, names, times and the drawer's proof link.
+//! Board page's rules: columns, sidebar views, filter, names, card meta and the drawer's links.
 
 use serde::{Deserialize, Serialize};
 
@@ -89,8 +89,9 @@ pub struct WorkItem {
 }
 
 /// Work rows for a bot, matching the web `workItems`: Dino first lists the attention items,
-/// then every bot's active tasks; a peer bot lists only its own tasks. Backlog is left out,
-/// active tasks keep board order, and done tasks follow, most recently completed first.
+/// then every bot's active tasks; a peer bot lists only its own tasks. To do (`backlog`) is
+/// left out, active tasks keep board order, and done tasks follow, most recently completed
+/// first.
 pub fn work_items(tasks: &[BotTask], attention: &[AttentionItem], agent_id: &str) -> Vec<WorkItem> {
     let is_main = agent_id == "main";
     let mut items: Vec<WorkItem> = if is_main {
@@ -149,7 +150,7 @@ fn task_item(task: &BotTask, mark: WorkMark) -> WorkItem {
 /// Board column label for a task status.
 pub fn task_status_label(status: &str) -> &'static str {
     match status {
-        "backlog" => "Backlog",
+        "backlog" => "To do",
         "in_progress" => "In progress",
         "review" => "Review",
         "blocked" => "Blocked",
@@ -171,7 +172,7 @@ pub fn telegram_summary(status: Option<&BotTelegramStatus>, bot_name: &str) -> S
 }
 
 // ---------------------------------------------------------------------------------------------
-// Board page (web `BoardPage`, `TaskDrawer`, `taskMeta.ts`): read-only columns, filters, drawer.
+// Board page: read-only columns, sidebar views, the search filter, card meta and the drawer.
 // ---------------------------------------------------------------------------------------------
 
 /// One Board column: the status it holds, its label, and the hint shown while it is empty.
@@ -186,7 +187,7 @@ pub struct BoardColumn {
 pub const BOARD_COLUMNS: [BoardColumn; 5] = [
     BoardColumn {
         status: "backlog",
-        label: "Backlog",
+        label: "To do",
         hint: "Queued for a bot",
     },
     BoardColumn {
@@ -211,9 +212,6 @@ pub const BOARD_COLUMNS: [BoardColumn; 5] = [
     },
 ];
 
-/// Bot filter value for tasks without an assignee.
-pub const BOARD_UNASSIGNED: &str = "unassigned";
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BoardPriority {
     Urgent,
@@ -223,9 +221,6 @@ pub enum BoardPriority {
 }
 
 impl BoardPriority {
-    /// Filter menu order.
-    pub const ALL: [Self; 4] = [Self::Urgent, Self::High, Self::Medium, Self::Low];
-
     /// Reads a task's priority; anything unknown reads as the server default, medium.
     pub fn parse(raw: &str) -> Self {
         match raw.trim().to_ascii_lowercase().as_str() {
@@ -255,9 +250,11 @@ impl BoardPriority {
     }
 }
 
-/// A status dot's tone. Blocked stays idle: failed tasks sync to it too, so it is not "needs you".
+/// A status dot's tone. Work not yet started or awaiting a check is a hollow ring; blocked
+/// stays idle, since failed tasks sync to it too, so it is not "needs you".
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BoardDotTone {
+    Queued,
     Idle,
     Running,
     Done,
@@ -265,6 +262,7 @@ pub enum BoardDotTone {
 
 pub fn board_status_tone(status: &str) -> BoardDotTone {
     match status {
+        "backlog" | "review" => BoardDotTone::Queued,
         "in_progress" => BoardDotTone::Running,
         "done" => BoardDotTone::Done,
         _ => BoardDotTone::Idle,
@@ -276,21 +274,38 @@ const INTERNAL_LABEL_PREFIXES: [&str; 9] = [
     "build", "research", "office", "design", "mission", "session", "space", "run", "loop",
 ];
 
+/// Spaces that file a task under them with a `<space>:<id>` label, by Space id.
+const BOARD_SPACE_IDS: [&str; 4] = ["build", "research", "office", "design"];
+
+fn label_prefix(label: &str) -> Option<&str> {
+    label.trim().split_once(':').map(|(prefix, _)| prefix)
+}
+
 fn is_internal_label(label: &str) -> bool {
-    label.trim().split_once(':').is_some_and(|(prefix, _)| {
+    label_prefix(label).is_some_and(|prefix| {
         INTERNAL_LABEL_PREFIXES
             .iter()
             .any(|p| p.eq_ignore_ascii_case(prefix))
     })
 }
 
-/// A task's labels without the internal linkage ones.
-pub fn board_visible_labels(labels: &[String]) -> Vec<&str> {
+/// A task's labels without the internal linkage ones (searched, not shown).
+fn board_visible_labels(labels: &[String]) -> Vec<&str> {
     labels
         .iter()
         .map(String::as_str)
         .filter(|label| !is_internal_label(label))
         .collect()
+}
+
+/// The Space a task belongs to: the first Space its labels name, as the Space id.
+pub fn board_task_space(task: &BotTask) -> Option<&'static str> {
+    task.labels.iter().find_map(|label| {
+        let prefix = label_prefix(label)?;
+        BOARD_SPACE_IDS
+            .into_iter()
+            .find(|id| id.eq_ignore_ascii_case(prefix))
+    })
 }
 
 /// Display name for an assignee or author: Dino, You (the operator), a bot's name, else the id.
@@ -311,51 +326,38 @@ pub fn board_assignee(task: &BotTask) -> Option<&str> {
     task.assigned_agent.as_deref().filter(|id| !id.is_empty())
 }
 
-/// The Board filter bar: search, bots (ids or [`BOARD_UNASSIGNED`]) and priorities.
+/// The sidebar view the Board shows: every task, one bot's, or one Space's.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum BoardScope {
+    #[default]
+    All,
+    /// Tasks assigned to this bot id.
+    Bot(String),
+    /// Tasks filed under this Space id.
+    Space(String),
+}
+
+/// What the Board shows: the chosen sidebar view, narrowed by the search text.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BoardFilter {
     pub search: String,
-    pub bots: Vec<String>,
-    pub priorities: Vec<BoardPriority>,
+    pub scope: BoardScope,
 }
 
 impl BoardFilter {
     pub fn is_active(&self) -> bool {
-        !self.search.trim().is_empty() || !self.bots.is_empty() || !self.priorities.is_empty()
+        !self.search.trim().is_empty() || self.scope != BoardScope::All
     }
 
-    pub fn toggle_bot(&mut self, id: &str) {
-        match self.bots.iter().position(|b| b == id) {
-            Some(index) => {
-                self.bots.remove(index);
-            }
-            None => self.bots.push(id.to_owned()),
-        }
-    }
-
-    pub fn toggle_priority(&mut self, priority: BoardPriority) {
-        match self.priorities.iter().position(|p| *p == priority) {
-            Some(index) => {
-                self.priorities.remove(index);
-            }
-            None => self.priorities.push(priority),
-        }
-    }
-
-    /// Bots and priorities must match when chosen; search is a case-insensitive substring of
-    /// the title, description or a visible label.
+    /// The task is in the chosen view, and the search is a case-insensitive substring of its
+    /// title, description or a visible label.
     pub fn matches(&self, task: &BotTask) -> bool {
-        if !self.bots.is_empty() {
-            let bot = board_assignee(task).unwrap_or(BOARD_UNASSIGNED);
-            if !self.bots.iter().any(|b| b == bot) {
-                return false;
-            }
-        }
-        if !self.priorities.is_empty()
-            && !self
-                .priorities
-                .contains(&BoardPriority::parse(&task.priority))
-        {
+        let in_view = match &self.scope {
+            BoardScope::All => true,
+            BoardScope::Bot(id) => board_assignee(task) == Some(id.as_str()),
+            BoardScope::Space(id) => board_task_space(task) == Some(id.as_str()),
+        };
+        if !in_view {
             return false;
         }
         let term = self.search.trim().to_lowercase();
@@ -385,6 +387,89 @@ pub fn board_columns<'a>(tasks: &'a [BotTask], filter: &BoardFilter) -> [Vec<&'a
     columns
 }
 
+/// The Board sidebar's views with their task counts (tasks on a column only).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BoardSidebar {
+    pub all: usize,
+    /// Bot ids: Dino, the peer bots by name, then any other assignee.
+    pub bots: Vec<(String, usize)>,
+    /// Space ids that have tasks, by id.
+    pub spaces: Vec<(String, usize)>,
+}
+
+/// The sidebar's views. The chosen view keeps its row even when it no longer has tasks.
+pub fn board_sidebar(
+    tasks: &[BotTask],
+    agents: &[AgentSummary],
+    selected: &BoardScope,
+) -> BoardSidebar {
+    let on_board: Vec<&BotTask> = tasks
+        .iter()
+        .filter(|t| BOARD_COLUMNS.iter().any(|c| c.status == t.status))
+        .collect();
+    let count = |scope: &BoardScope| {
+        let filter = BoardFilter {
+            search: String::new(),
+            scope: scope.clone(),
+        };
+        on_board.iter().filter(|t| filter.matches(t)).count()
+    };
+
+    let mut peers: Vec<&AgentSummary> = agents.iter().filter(|a| a.id != "main").collect();
+    peers.sort_by(|a, b| {
+        a.name
+            .to_lowercase()
+            .cmp(&b.name.to_lowercase())
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    let mut bot_ids: Vec<String> = std::iter::once("main".to_owned())
+        .chain(peers.into_iter().map(|a| a.id.clone()))
+        .collect();
+    let mut others: Vec<String> = on_board
+        .iter()
+        .filter_map(|t| board_assignee(t))
+        .filter(|id| !bot_ids.iter().any(|b| b == id))
+        .map(str::to_owned)
+        .collect();
+    if let BoardScope::Bot(id) = selected
+        && !bot_ids.contains(id)
+    {
+        others.push(id.clone());
+    }
+    others.sort();
+    others.dedup();
+    bot_ids.extend(others);
+
+    let mut space_ids: Vec<String> = on_board
+        .iter()
+        .filter_map(|t| board_task_space(t))
+        .map(str::to_owned)
+        .collect();
+    if let BoardScope::Space(id) = selected {
+        space_ids.push(id.clone());
+    }
+    space_ids.sort();
+    space_ids.dedup();
+
+    BoardSidebar {
+        all: on_board.len(),
+        bots: bot_ids
+            .into_iter()
+            .map(|id| {
+                let n = count(&BoardScope::Bot(id.clone()));
+                (id, n)
+            })
+            .collect(),
+        spaces: space_ids
+            .into_iter()
+            .map(|id| {
+                let n = count(&BoardScope::Space(id.clone()));
+                (id, n)
+            })
+            .collect(),
+    }
+}
+
 /// What an empty column says: its hint, or that the filter matched nothing in it.
 pub fn board_empty_column_text(column: &BoardColumn, filter: &BoardFilter) -> &'static str {
     if filter.is_active() {
@@ -394,95 +479,18 @@ pub fn board_empty_column_text(column: &BoardColumn, filter: &BoardFilter) -> &'
     }
 }
 
-/// Moves a filter menu's keyboard highlight over `len` options: "down" and "up" step and
-/// wrap, starting from the first or last option; any other key leaves it.
-pub fn board_menu_step(current: Option<usize>, len: usize, key: &str) -> Option<usize> {
-    if len == 0 {
-        return None;
-    }
-    match (key, current) {
-        ("down", None) => Some(0),
-        ("down", Some(i)) => Some((i + 1) % len),
-        ("up", None) => Some(len - 1),
-        ("up", Some(i)) => Some((i + len - 1) % len),
-        _ => current.filter(|i| *i < len),
-    }
-}
-
-/// Bot filter options: Unassigned, Dino, then the peer bots.
-pub fn board_bot_options(agents: &[AgentSummary]) -> Vec<String> {
-    [BOARD_UNASSIGNED.to_owned(), "main".to_owned()]
-        .into_iter()
-        .chain(
-            agents
-                .iter()
-                .filter(|a| a.id != "main")
-                .map(|a| a.id.clone()),
-        )
-        .collect()
-}
-
-/// What the bot filter's trigger shows.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum BoardBotTrigger {
-    All,
-    Unassigned,
-    One(String),
-    /// "N bots" after up to three avatars (Unassigned has none).
-    Many {
-        count: usize,
-        avatars: Vec<String>,
-    },
-}
-
-pub fn board_bot_trigger(selected: &[String]) -> BoardBotTrigger {
-    match selected {
-        [] => BoardBotTrigger::All,
-        [only] if only == BOARD_UNASSIGNED => BoardBotTrigger::Unassigned,
-        [only] => BoardBotTrigger::One(only.clone()),
-        _ => BoardBotTrigger::Many {
-            count: selected.len(),
-            avatars: selected
-                .iter()
-                .filter(|id| *id != BOARD_UNASSIGNED)
-                .take(3)
-                .cloned()
-                .collect(),
-        },
-    }
-}
-
-pub fn board_priority_trigger(selected: &[BoardPriority]) -> String {
-    match selected {
-        [] => "All priorities".to_owned(),
-        [only] => only.label().to_owned(),
-        _ => format!("{} priorities", selected.len()),
-    }
-}
-
-/// A task timestamp as "Nov 3, 14:05" in `tz`; "—" when missing, the raw text when unreadable.
-pub fn format_task_time<Tz: chrono::TimeZone>(value: Option<&str>, tz: &Tz) -> String
-where
-    Tz::Offset: std::fmt::Display,
-{
-    let Some(raw) = value.filter(|v| !v.trim().is_empty()) else {
-        return "—".to_owned();
-    };
-    match chrono::DateTime::parse_from_rfc3339(raw.trim()) {
-        Ok(at) => at.with_timezone(tz).format("%b %-d, %H:%M").to_string(),
-        Err(_) => raw.to_owned(),
-    }
-}
-
 /// How the drawer shows a task's expected proof.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BoardProof {
     None,
+    /// A link to a pull (or merge) request, with its number.
+    PullRequest { url: String, number: u64 },
     Link(String),
     Text(String),
 }
 
-/// A bare `http(s)://…` URL with no whitespace is a link; other text is shown as is.
+/// A bare `http(s)://…` URL with no whitespace is a link (a pull request when its path names
+/// one); other text is shown as is.
 pub fn board_expected_proof(value: Option<&str>) -> BoardProof {
     let Some(text) = value.map(str::trim).filter(|t| !t.is_empty()) else {
         return BoardProof::None;
@@ -492,10 +500,67 @@ pub fn board_expected_proof(value: Option<&str>) -> BoardProof {
         .or_else(|| text.strip_prefix("http://"));
     match rest {
         Some(rest) if !rest.is_empty() && !rest.chars().any(char::is_whitespace) => {
-            BoardProof::Link(text.to_owned())
+            match pull_request_number(rest) {
+                Some(number) => BoardProof::PullRequest {
+                    url: text.to_owned(),
+                    number,
+                },
+                None => BoardProof::Link(text.to_owned()),
+            }
         }
         _ => BoardProof::Text(text.to_owned()),
     }
+}
+
+/// Path words that name a pull or merge request (GitHub, Bitbucket, GitLab).
+const PULL_REQUEST_SEGMENTS: [&str; 4] = ["pull", "pulls", "pull-requests", "merge_requests"];
+
+/// The only hosts whose links show as "PR #n". A bot can write any proof URL, so any other
+/// host stays a plain link with its full address.
+const PULL_REQUEST_HOSTS: [&str; 3] = ["github.com", "gitlab.com", "bitbucket.org"];
+
+/// The number after a pull request word in a URL's path (`host/…/pull/482/…`).
+fn pull_request_number(host_and_path: &str) -> Option<u64> {
+    let path = host_and_path.split(['?', '#']).next()?;
+    let mut parts = path.split('/');
+    let host = parts.next()?.to_ascii_lowercase();
+    if !PULL_REQUEST_HOSTS.contains(&host.as_str()) {
+        return None;
+    }
+    let segments: Vec<&str> = parts.collect();
+    segments.windows(2).find_map(|pair| {
+        PULL_REQUEST_SEGMENTS
+            .contains(&pair[0])
+            .then(|| pair[1].parse().ok())
+            .flatten()
+    })
+}
+
+/// The end of a card's footer: a done task's completion time in `now`'s zone (the time
+/// today, the weekday within the past week, else the date); otherwise its pull request number.
+pub fn board_card_meta<Tz: chrono::TimeZone>(
+    task: &BotTask,
+    now: &chrono::DateTime<Tz>,
+) -> Option<String>
+where
+    Tz::Offset: std::fmt::Display,
+{
+    if task.status != "done" {
+        return match board_expected_proof(task.expected_proof.as_deref()) {
+            BoardProof::PullRequest { number, .. } => Some(format!("#{number}")),
+            _ => None,
+        };
+    }
+    let at = chrono::DateTime::parse_from_rfc3339(completed_at(task).trim())
+        .ok()?
+        .with_timezone(&now.timezone());
+    let days = (now.date_naive() - at.date_naive()).num_days();
+    let format = match days {
+        0 => "%H:%M",
+        1..=6 => "%a",
+        _ => "%b %-d",
+    };
+    Some(at.format(format).to_string())
 }
 
 /// What the Board body shows: loading until the first load, then an error over the columns.
@@ -675,33 +740,50 @@ mod tests {
         assert_eq!(board_agent_name("ghost", &agents), "ghost");
     }
 
+    fn labelled(id: &str, status: &str, agent: Option<&str>, labels: &[&str]) -> BotTask {
+        BotTask {
+            assigned_agent: agent.map(str::to_owned),
+            labels: labels.iter().map(|l| (*l).to_owned()).collect(),
+            ..board_task(id, status, 0)
+        }
+    }
+
     #[test]
-    fn filter_matches_bots_priorities_and_search() {
-        let mut task = board_task("a", "backlog", 0);
+    fn a_task_belongs_to_the_first_space_its_labels_name() {
+        let space = |labels: &[&str]| board_task_space(&labelled("t", "backlog", None, labels));
+        assert_eq!(space(&["ui", " Build:3e8379", "office:p1"]), Some("build"));
+        assert_eq!(space(&["research:x"]), Some("research"));
+        // A thread label and other linkage labels are not a Space.
+        assert_eq!(space(&["build-thread:ime", "session:1", "build"]), None);
+        assert_eq!(space(&[]), None);
+    }
+
+    #[test]
+    fn filter_matches_the_chosen_view_and_the_search() {
+        let mut task = labelled("a", "backlog", Some("builder"), &["Desktop", "build:123"]);
         task.title = "Fix SSE reconnect".to_owned();
         task.description = "Cursor resets".to_owned();
-        task.labels = vec!["Desktop".to_owned(), "build:123".to_owned()];
-        task.assigned_agent = Some(String::new());
 
         let mut filter = BoardFilter::default();
         assert!(!filter.is_active());
         assert!(filter.matches(&task));
 
-        // An empty assignee counts as unassigned.
-        filter.toggle_bot(BOARD_UNASSIGNED);
+        filter.scope = BoardScope::Bot("builder".to_owned());
         assert!(filter.is_active());
         assert!(filter.matches(&task));
-        filter.toggle_bot(BOARD_UNASSIGNED);
-        filter.toggle_bot("builder");
+        filter.scope = BoardScope::Bot("reviewer".to_owned());
         assert!(!filter.matches(&task));
-        task.assigned_agent = Some("builder".to_owned());
-        assert!(filter.matches(&task));
-
-        filter.toggle_priority(BoardPriority::Urgent);
+        // An empty assignee is nobody's.
+        task.assigned_agent = Some(String::new());
+        filter.scope = BoardScope::Bot(String::new());
         assert!(!filter.matches(&task));
-        filter.toggle_priority(BoardPriority::Medium);
-        assert!(filter.matches(&task));
 
+        filter.scope = BoardScope::Space("build".to_owned());
+        assert!(filter.matches(&task));
+        filter.scope = BoardScope::Space("office".to_owned());
+        assert!(!filter.matches(&task));
+
+        filter.scope = BoardScope::Space("build".to_owned());
         for (term, hit) in [
             ("sse", true),
             ("CURSOR", true),
@@ -713,10 +795,51 @@ mod tests {
             assert_eq!(filter.matches(&task), hit, "search {term:?}");
         }
 
+        filter.scope = BoardScope::All;
         filter.search = "  ".to_owned();
-        filter.bots.clear();
-        filter.priorities.clear();
         assert!(!filter.is_active(), "a blank search is no filter");
+    }
+
+    #[test]
+    fn sidebar_counts_every_bot_and_only_spaces_with_tasks() {
+        let agents = vec![
+            agent("reviewer", "Reviewer"),
+            agent("main", "Dino"),
+            agent("builder", "builder two"),
+            agent("architect", "Architect"),
+        ];
+        let tasks = vec![
+            labelled("1", "backlog", Some("builder"), &["build:s1"]),
+            labelled("2", "done", Some("builder"), &["build:s2", "office:p"]),
+            labelled("3", "review", Some("main"), &["research:e1"]),
+            labelled("4", "blocked", Some("ghost"), &[]),
+            labelled("5", "in_progress", None, &[]),
+            // Not on a column: counted nowhere.
+            labelled("6", "archived", Some("builder"), &["design:d"]),
+        ];
+        let sidebar = board_sidebar(&tasks, &agents, &BoardScope::All);
+        assert_eq!(sidebar.all, 5);
+        let rows = |rows: &[(String, usize)]| {
+            rows.iter()
+                .map(|(id, n)| format!("{id} {n}"))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            rows(&sidebar.bots),
+            ["main 1", "architect 0", "builder 2", "reviewer 0", "ghost 1"]
+        );
+        assert_eq!(rows(&sidebar.spaces), ["build 2", "research 1"]);
+    }
+
+    // Failure case: the chosen view's row vanishes once its last task moves away, leaving an
+    // empty board with nothing chosen in the sidebar.
+    #[test]
+    fn the_chosen_view_keeps_its_row_without_tasks() {
+        let tasks = vec![labelled("1", "backlog", None, &["build:s1"])];
+        let sidebar = board_sidebar(&tasks, &[], &BoardScope::Space("office".to_owned()));
+        assert!(sidebar.spaces.contains(&("office".to_owned(), 0)));
+        let sidebar = board_sidebar(&tasks, &[], &BoardScope::Bot("gone".to_owned()));
+        assert!(sidebar.bots.contains(&("gone".to_owned(), 0)));
     }
 
     #[test]
@@ -745,29 +868,36 @@ mod tests {
         assert_eq!(
             statuses,
             [
-                ("backlog", "Backlog", "Queued for a bot"),
+                ("backlog", "To do", "Queued for a bot"),
                 ("in_progress", "In progress", "Active bot work"),
                 ("review", "Review", "Awaiting verification"),
                 ("blocked", "Blocked", "Needs operator input"),
                 ("done", "Done", "Completed"),
             ]
         );
+        assert_eq!(task_status_label("backlog"), "To do");
     }
 
     #[test]
-    fn dot_tone_marks_only_running_and_done() {
+    fn dot_tone_rings_queued_work_and_marks_running_and_done() {
+        assert_eq!(board_status_tone("backlog"), BoardDotTone::Queued);
+        assert_eq!(board_status_tone("review"), BoardDotTone::Queued);
         assert_eq!(board_status_tone("in_progress"), BoardDotTone::Running);
         assert_eq!(board_status_tone("done"), BoardDotTone::Done);
-        for status in ["backlog", "review", "blocked"] {
-            assert_eq!(board_status_tone(status), BoardDotTone::Idle, "{status}");
-        }
+        assert_eq!(board_status_tone("blocked"), BoardDotTone::Idle);
     }
 
     #[test]
     fn priorities_parse_label_and_fill_bars() {
-        let order: Vec<_> = BoardPriority::ALL.iter().map(|p| p.label()).collect();
-        assert_eq!(order, ["Urgent", "High", "Medium", "Low"]);
-        let bars: Vec<_> = BoardPriority::ALL.iter().map(|p| p.bar_level()).collect();
+        let all = [
+            BoardPriority::Urgent,
+            BoardPriority::High,
+            BoardPriority::Medium,
+            BoardPriority::Low,
+        ];
+        let labels: Vec<_> = all.iter().map(|p| p.label()).collect();
+        assert_eq!(labels, ["Urgent", "High", "Medium", "Low"]);
+        let bars: Vec<_> = all.iter().map(|p| p.bar_level()).collect();
         assert_eq!(bars, [3, 3, 2, 1]);
         assert_eq!(BoardPriority::parse("URGENT"), BoardPriority::Urgent);
         assert_eq!(BoardPriority::parse("low"), BoardPriority::Low);
@@ -775,67 +905,12 @@ mod tests {
     }
 
     #[test]
-    fn filter_options_and_trigger_labels() {
-        let agents = vec![
-            agent("builder", "Builder"),
-            agent("main", "Dino"),
-            agent("reviewer", "Reviewer"),
-        ];
-        assert_eq!(
-            board_bot_options(&agents),
-            ["unassigned", "main", "builder", "reviewer"]
-        );
-
-        let ids = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
-        assert_eq!(board_bot_trigger(&[]), BoardBotTrigger::All);
-        assert_eq!(
-            board_bot_trigger(&ids(&["unassigned"])),
-            BoardBotTrigger::Unassigned
-        );
-        assert_eq!(
-            board_bot_trigger(&ids(&["builder"])),
-            BoardBotTrigger::One("builder".to_owned())
-        );
-        assert_eq!(
-            board_bot_trigger(&ids(&["unassigned", "a", "b", "c", "d"])),
-            BoardBotTrigger::Many {
-                count: 5,
-                avatars: ids(&["a", "b", "c"]),
-            }
-        );
-
-        assert_eq!(board_priority_trigger(&[]), "All priorities");
-        assert_eq!(board_priority_trigger(&[BoardPriority::High]), "High");
-        assert_eq!(
-            board_priority_trigger(&[BoardPriority::High, BoardPriority::Low]),
-            "2 priorities"
-        );
-    }
-
-    #[test]
-    fn task_times_format_in_the_given_zone() {
-        let utc = chrono::Utc;
-        let plus7 = chrono::FixedOffset::east_opt(7 * 3600).unwrap();
-        assert_eq!(
-            format_task_time(Some("2026-11-03T14:05:00Z"), &utc),
-            "Nov 3, 14:05"
-        );
-        assert_eq!(
-            format_task_time(Some("2026-11-03T20:30:00Z"), &plus7),
-            "Nov 4, 03:30"
-        );
-        assert_eq!(format_task_time(Some("not a date"), &utc), "not a date");
-        assert_eq!(format_task_time(None, &utc), "—");
-        assert_eq!(format_task_time(Some(""), &utc), "—");
-    }
-
-    #[test]
     fn expected_proof_is_a_link_only_for_a_bare_http_url() {
         assert_eq!(board_expected_proof(None), BoardProof::None);
         assert_eq!(board_expected_proof(Some("   ")), BoardProof::None);
         assert_eq!(
-            board_expected_proof(Some(" https://github.com/x/pull/1 ")),
-            BoardProof::Link("https://github.com/x/pull/1".to_owned())
+            board_expected_proof(Some(" https://example.com/report ")),
+            BoardProof::Link("https://example.com/report".to_owned())
         );
         assert_eq!(
             board_expected_proof(Some("http://a")),
@@ -843,7 +918,7 @@ mod tests {
         );
         for text in [
             "https://",
-            "see https://x.com",
+            "see https://github.com/x/y/pull/1",
             "https://x.com and more",
             "ftp://x",
             "Tests pass",
@@ -854,6 +929,73 @@ mod tests {
                 "{text}"
             );
         }
+    }
+
+    #[test]
+    fn a_pull_or_merge_request_link_carries_its_number() {
+        let pr = |url: &str| match board_expected_proof(Some(url)) {
+            BoardProof::PullRequest { url, number } => Some((url, number)),
+            _ => None,
+        };
+        assert_eq!(
+            pr("https://github.com/rushdino/rushdino/pull/482"),
+            Some(("https://github.com/rushdino/rushdino/pull/482".to_owned(), 482))
+        );
+        assert_eq!(pr("https://github.com/o/r/pull/7/files").map(|p| p.1), Some(7));
+        assert_eq!(
+            pr("https://gitlab.com/o/r/-/merge_requests/31").map(|p| p.1),
+            Some(31)
+        );
+        for not_pr in [
+            "https://github.com/o/r/issues/4",
+            "https://github.com/o/r/pull/new",
+            "https://example.com/pull",
+            "https://pull/12",
+            // Another host would show as "PR #1" and hide where a click goes.
+            "https://evil.example/o/r/pull/1",
+            "https://github.com.evil.example/o/r/pull/1",
+            "https://github.com@evil.example/o/r/pull/1",
+        ] {
+            assert_eq!(pr(not_pr), None, "{not_pr}");
+        }
+        assert_eq!(
+            board_expected_proof(Some("https://evil.example/o/r/pull/1")),
+            BoardProof::Link("https://evil.example/o/r/pull/1".to_owned())
+        );
+    }
+
+    #[test]
+    fn card_meta_shows_when_done_else_the_pull_request() {
+        // 2026-11-04 is a Wednesday; the zone is UTC+7.
+        let zone = chrono::FixedOffset::east_opt(7 * 3600).unwrap();
+        let now = chrono::DateTime::parse_from_rfc3339("2026-11-04T10:00:00+07:00")
+            .unwrap()
+            .with_timezone(&zone);
+        let done = |at: Option<&str>, updated: &str| BotTask {
+            completed_at: at.map(str::to_owned),
+            updated_at: updated.to_owned(),
+            expected_proof: Some("https://github.com/o/r/pull/9".to_owned()),
+            ..board_task("d", "done", 0)
+        };
+        let meta = |task: &BotTask| board_card_meta(task, &now);
+        // Today in the local zone, though yesterday in UTC.
+        assert_eq!(meta(&done(Some("2026-11-03T20:30:00Z"), "")).as_deref(), Some("03:30"));
+        // Late yesterday is yesterday, though under 24 hours ago.
+        assert_eq!(meta(&done(Some("2026-11-03T16:00:00Z"), "")).as_deref(), Some("Tue"));
+        assert_eq!(meta(&done(Some("2026-11-02T09:00:00Z"), "")).as_deref(), Some("Mon"));
+        assert_eq!(meta(&done(Some("2026-10-28T09:00:00Z"), "")).as_deref(), Some("Oct 28"));
+        // No completion time: when it last changed.
+        assert_eq!(meta(&done(None, "2026-11-04T01:00:00Z")).as_deref(), Some("08:00"));
+        assert_eq!(meta(&done(None, "not a date")), None);
+
+        let open = |proof: Option<&str>| BotTask {
+            expected_proof: proof.map(str::to_owned),
+            ..board_task("o", "review", 0)
+        };
+        assert_eq!(meta(&open(Some("https://github.com/o/r/pull/482"))).as_deref(), Some("#482"));
+        assert_eq!(meta(&open(Some("https://example.com/report"))), None);
+        assert_eq!(meta(&open(Some("Tests pass"))), None);
+        assert_eq!(meta(&open(None)), None);
     }
 
     #[test]
@@ -901,24 +1043,12 @@ mod tests {
             "No matching tasks"
         );
         let filter = BoardFilter {
-            priorities: vec![BoardPriority::Urgent],
+            scope: BoardScope::Bot("builder".to_owned()),
             ..Default::default()
         };
         assert_eq!(
             board_empty_column_text(column, &filter),
             "No matching tasks"
         );
-    }
-
-    // Failure case: the arrow keys do not move the filter menu's highlight, or run off its ends.
-    #[test]
-    fn the_filter_menu_highlight_steps_and_wraps() {
-        assert_eq!(board_menu_step(None, 4, "down"), Some(0));
-        assert_eq!(board_menu_step(None, 4, "up"), Some(3));
-        assert_eq!(board_menu_step(Some(3), 4, "down"), Some(0));
-        assert_eq!(board_menu_step(Some(0), 4, "up"), Some(3));
-        assert_eq!(board_menu_step(Some(1), 4, "enter"), Some(1));
-        assert_eq!(board_menu_step(Some(5), 4, "x"), None);
-        assert_eq!(board_menu_step(None, 0, "down"), None);
     }
 }

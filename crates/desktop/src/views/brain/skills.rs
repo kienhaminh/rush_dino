@@ -2,8 +2,8 @@
 //! built-in, with an inspector for details and Apply / Dismiss actions on proposals.
 
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled, div, prelude::FluentBuilder as _, px,
+    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, Styled, div,
+    px,
 };
 use gpui_component::{Disableable as _, Sizable as _, h_flex, scroll::ScrollableElement as _, v_flex};
 
@@ -13,21 +13,37 @@ use crate::models::brain::{
     pending_skill_proposals, plural, proposal_status_label,
 };
 use crate::theme::{
-    ActiveRushTheme as _, RADIUS_MD, RushTheme, TYPE_BODY, TYPE_MICRO, primary_button,
+    ActiveRushTheme as _, RADIUS_MD, RushTheme, TYPE_MICRO, primary_button,
     secondary_button,
 };
 
 use super::parts::{self, LIST_PAD_X};
-use super::{BrainView, Selected};
+use super::{BrainContext, BrainView, Selected};
 
 pub(super) fn render(
     view: &mut BrainView,
     data: &BrainData,
-    main_name: &str,
+    context: &BrainContext,
     floating: bool,
     rush: RushTheme,
     cx: &mut Context<BrainView>,
 ) -> AnyElement {
+    let main_name = context.main_name.as_str();
+    let with_header = |body: AnyElement| {
+        v_flex()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .child(view.header_row(
+                "brain-skills-drag",
+                Vec::new(),
+                Vec::new(),
+                view.collapsed_title(&context.names),
+                rush,
+            ))
+            .child(div().flex_1().min_h_0().child(body))
+            .into_any_element()
+    };
     let skills = match &data.skills {
         BrainLoad::Ready(skills) => skills,
         BrainLoad::Failed(detail) => {
@@ -74,42 +90,28 @@ pub(super) fn render(
         let mut sections: Vec<AnyElement> = Vec::new();
         if !pending.is_empty() {
             let count = pending.len();
-            sections.push(
-                v_flex()
-                    .w_full()
-                    .gap_px()
-                    .child(div().px_2().pb_1().child(parts::heading(
-                        "Proposals",
-                        Some(count),
-                        rush,
-                    )))
-                    .children(pending.iter().map(|proposal| {
-                        let is_selected =
-                            selected_proposal.as_deref() == Some(proposal.id.as_str());
-                        proposal_row(proposal, is_selected, rush, cx)
-                    }))
-                    .into_any_element(),
-            );
+            let rows: Vec<AnyElement> = pending
+                .iter()
+                .map(|proposal| {
+                    let is_selected = selected_proposal.as_deref() == Some(proposal.id.as_str());
+                    proposal_row(proposal, is_selected, rush, cx)
+                })
+                .collect();
+            sections.push(parts::group("Proposals", Some(count), rows, rush));
         }
         for (label, items) in [("Yours", yours), ("Built-in", built_in)] {
             if items.is_empty() {
                 continue;
             }
-            sections.push(
-                v_flex()
-                    .w_full()
-                    .gap_px()
-                    .child(div().px_2().pb_1().child(parts::heading(
-                        label,
-                        Some(items.len()),
-                        rush,
-                    )))
-                    .children(items.into_iter().map(|skill| {
-                        let is_selected = selected_skill.as_deref() == Some(skill.name.as_str());
-                        skill_row(skill, main_name, is_selected, rush, cx)
-                    }))
-                    .into_any_element(),
-            );
+            let count = items.len();
+            let rows: Vec<AnyElement> = items
+                .into_iter()
+                .map(|skill| {
+                    let is_selected = selected_skill.as_deref() == Some(skill.name.as_str());
+                    skill_row(skill, main_name, is_selected, rush, cx)
+                })
+                .collect();
+            sections.push(parts::group(label, Some(count), rows, rush));
         }
         div()
             .id("brain-skills-scroll")
@@ -119,8 +121,8 @@ pub(super) fn render(
                 v_flex()
                     .w_full()
                     .gap_4()
-                    .px(px(LIST_PAD_X - 8.0))
-                    .pt_4()
+                    .px(px(LIST_PAD_X))
+                    .pt_1()
                     .pb_5()
                     .children(sections),
             )
@@ -154,53 +156,28 @@ pub(super) fn render(
     }
 }
 
-fn with_header(body: AnyElement) -> AnyElement {
-    div().flex_1().min_w_0().size_full().child(body).into_any_element()
-}
-
 fn proposal_row(
     proposal: &SkillProposal,
     selected: bool,
     rush: RushTheme,
     cx: &mut Context<BrainView>,
 ) -> AnyElement {
-    let id = proposal.id.clone();
-    let row = v_flex()
-        .id(SharedString::from(format!("brain-proposal-{}", proposal.id)))
-        .w_full()
-        .gap(px(2.0))
-        .px(px(7.0))
-        .py(px(7.0))
-        .rounded(px(8.0))
-        .cursor_pointer()
-        .when(selected, |this| this.bg(rush.selection))
-        .when(!selected, |this| this.hover(|s| s.bg(rush.fill)))
-        .active(|s| s.bg(rush.selection));
-    parts::activatable(row, rush, cx, move |this, window, cx| {
-        let next = Selected::SkillProposal(id.clone());
-        let toggled = (this.selected.as_ref() != Some(&next)).then_some(next);
-        this.select(toggled, window, cx);
-    })
-    .child(
-        div()
-            .truncate()
-            .text_size(TYPE_BODY)
-            .line_height(px(20.0))
-            .text_color(rush.text)
-            .child(proposal.skill.clone()),
+    parts::list_row(
+        format!("brain-proposal-{}", proposal.id),
+        Selected::SkillProposal(proposal.id.clone()),
+        selected,
+        rush,
+        cx,
     )
-    .child(
-        div()
-            .truncate()
-            .text_size(TYPE_MICRO)
-            .line_height(px(16.0))
-            .text_color(rush.accent_text)
-            .child(format!(
-                "{} · {}",
-                proposal_status_label(&proposal.status),
-                proposal.rationale.trim()
-            )),
-    )
+    .child(parts::row_title(proposal.skill.clone(), rush))
+    .child(parts::row_meta(
+        format!(
+            "{} · {}",
+            proposal_status_label(&proposal.status),
+            proposal.rationale.trim()
+        ),
+        rush.accent_text,
+    ))
     .into_any_element()
 }
 
@@ -217,38 +194,15 @@ fn skill_row(
         meta.push(skill.description.clone());
     }
     meta.push(used_by(skill, main_name));
-    let row = v_flex()
-        .id(SharedString::from(format!("brain-skill-{}", skill.name)))
-        .w_full()
-        .gap(px(2.0))
-        .px(px(7.0))
-        .py(px(7.0))
-        .rounded(px(8.0))
-        .cursor_pointer()
-        .when(selected, |this| this.bg(rush.selection))
-        .when(!selected, |this| this.hover(|s| s.bg(rush.fill)))
-        .active(|s| s.bg(rush.selection));
-    parts::activatable(row, rush, cx, move |this, window, cx| {
-        let next = Selected::Skill(name.clone());
-        let toggled = (this.selected.as_ref() != Some(&next)).then_some(next);
-        this.select(toggled, window, cx);
-    })
-    .child(
-        div()
-            .truncate()
-            .text_size(TYPE_BODY)
-            .line_height(px(20.0))
-            .text_color(rush.text)
-            .child(skill.name.clone()),
+    parts::list_row(
+        format!("brain-skill-{}", skill.name),
+        Selected::Skill(name),
+        selected,
+        rush,
+        cx,
     )
-    .child(
-        div()
-            .truncate()
-            .text_size(TYPE_MICRO)
-            .line_height(px(16.0))
-            .text_color(rush.text_subtle)
-            .child(meta.join(" · ")),
-    )
+    .child(parts::row_title(skill.name.clone(), rush))
+    .child(parts::row_meta(meta.join(" · "), rush.text_subtle))
     .into_any_element()
 }
 

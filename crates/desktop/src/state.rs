@@ -132,6 +132,8 @@ pub struct AppState {
     pub work_error: Option<String>,
     /// Task whose Board drawer is open; the drawer reads it from `bot_tasks` each render.
     pub board_task_id: Option<String>,
+    /// Pages whose sidebar is hidden (⌘\), for this session only.
+    pub page_sidebars: crate::shell::page_sidebar::PageSidebars,
     /// The Brain page's data (`views::brain` loads it).
     pub brain: crate::models::brain::BrainData,
     /// The open Space page and each desktop Space page's data (`views::spaces` loads it).
@@ -293,6 +295,7 @@ impl AppState {
             work_loaded: false,
             work_error: None,
             board_task_id: None,
+            page_sidebars: Default::default(),
             brain: Default::default(),
             space_pages: Default::default(),
             telegram_status: HashMap::new(),
@@ -641,6 +644,13 @@ impl AppState {
                 self.refresh_setup_catalog(cx);
             }
             NavSection::Brain | NavSection::Channels => {}
+        }
+    }
+
+    /// Hides or shows the open page's sidebar (⌘\, View › Toggle Sidebar).
+    pub fn toggle_page_sidebar(&mut self, cx: &mut Context<Self>) {
+        if self.page_sidebars.toggle(self.active_section) {
+            cx.notify();
         }
     }
 

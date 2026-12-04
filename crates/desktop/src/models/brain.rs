@@ -338,6 +338,9 @@ pub struct BrainData {
     pub sim: BrainLoad<Vec<SimEntry>>,
     pub agenda: BrainLoad<Vec<LearningAgendaItem>>,
     pub briefs: BrainLoad<Vec<ResearchBrief>>,
+    /// Build projects, read only to name project scopes; the route is missing while the Build
+    /// Space is not installed, and then scopes keep their ids.
+    pub projects: BrainLoad<Vec<super::space_build::BuildRepo>>,
     pub undo: HashMap<String, UndoState>,
     pub proposal_action: HashMap<String, UndoState>,
     pub agenda_action: HashMap<String, UndoState>,
@@ -363,6 +366,7 @@ impl BrainData {
         self.sim.mark_loading();
         self.agenda.mark_loading();
         self.briefs.mark_loading();
+        self.projects.mark_loading();
         self.generation
     }
 
@@ -596,10 +600,83 @@ fn scope_key(scope: &str) -> String {
 }
 
 /// "General", or a project's or bot's id.
-pub fn scope_label(key: &str) -> String {
+fn scope_label(key: &str) -> String {
     match key {
         "" | "global" | "general" => "General".to_owned(),
         other => other.split_once(':').map_or(other, |(_, id)| id).to_owned(),
+    }
+}
+
+/// The names the desktop knows for project and bot scopes: Build projects by id, bots by id.
+/// A scope it cannot name keeps its id.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ScopeNames {
+    projects: HashMap<String, String>,
+    bots: HashMap<String, String>,
+}
+
+impl ScopeNames {
+    pub fn new(
+        projects: impl IntoIterator<Item = (String, String)>,
+        bots: impl IntoIterator<Item = (String, String)>,
+    ) -> Self {
+        let named = |(id, name): (String, String)| {
+            let name = name.trim().to_owned();
+            (!name.is_empty()).then_some((id, name))
+        };
+        Self {
+            projects: projects.into_iter().filter_map(named).collect(),
+            bots: bots.into_iter().filter_map(named).collect(),
+        }
+    }
+
+    /// "General", a project's or bot's name, else its id.
+    pub fn label(&self, key: &str) -> String {
+        let named = match key.split_once(':') {
+            Some(("project", id)) => self.projects.get(id),
+            Some(("bot", id)) => self.bots.get(id),
+            _ => None,
+        };
+        named.cloned().unwrap_or_else(|| scope_label(key))
+    }
+
+    /// A bot's name, else its id.
+    pub fn bot(&self, id: &str) -> String {
+        self.bots.get(id).cloned().unwrap_or_else(|| id.to_owned())
+    }
+}
+
+/// The bots an item reaches through its scope, and how to say it. A project's members are not
+/// known to the desktop, so a project names its work instead of listing bots.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Audience {
+    pub bots: Vec<String>,
+    pub label: String,
+}
+
+pub fn scope_audience(key: &str, names: &ScopeNames, bots: &[String]) -> Audience {
+    match key.split_once(':') {
+        Some(("project", _)) => Audience {
+            bots: Vec::new(),
+            label: format!("Work in {}", names.label(key)),
+        },
+        Some(("bot", id)) => Audience {
+            bots: vec![id.to_owned()],
+            label: format!("{} only", names.bot(id)),
+        },
+        _ => Audience {
+            bots: bots.to_vec(),
+            label: "Whole team".to_owned(),
+        },
+    }
+}
+
+/// The bot a Guidance target names: `main` or `agent:<id>`; other targets name no bot.
+pub fn target_bot(target: &str) -> Option<String> {
+    match target.split_once(':') {
+        None if target == "main" => Some("main".to_owned()),
+        Some(("agent", id)) if !id.is_empty() => Some(id.to_owned()),
+        _ => None,
     }
 }
 
@@ -706,19 +783,28 @@ pub struct ScopeCount {
     pub count: usize,
 }
 
-fn scope_order(key: &str) -> (bool, String) {
-    (key != "general", scope_label(key).to_lowercase())
+/// General first, then by the name on screen; the key breaks ties between equal names.
+fn scope_order(key: &str, names: &ScopeNames) -> (bool, String, String) {
+    (
+        key != "general",
+        names.label(key).to_lowercase(),
+        key.to_owned(),
+    )
 }
 
 /// All, General, then each other scope by name, counting entries with `status`.
-pub fn scope_counts(entries: &[MemoryEntry], status: StatusFilter) -> Vec<ScopeCount> {
-    let mut counts: BTreeMap<(bool, String), (String, usize)> = BTreeMap::new();
-    counts.insert(scope_order("general"), ("general".to_owned(), 0));
+pub fn scope_counts(
+    entries: &[MemoryEntry],
+    status: StatusFilter,
+    names: &ScopeNames,
+) -> Vec<ScopeCount> {
+    let mut counts: BTreeMap<(bool, String, String), (String, usize)> = BTreeMap::new();
+    counts.insert(scope_order("general", names), ("general".to_owned(), 0));
     let mut all = 0;
     for entry in entries.iter().filter(|e| e.status == status) {
         all += 1;
         counts
-            .entry(scope_order(&entry.scope))
+            .entry(scope_order(&entry.scope, names))
             .or_insert_with(|| (entry.scope.clone(), 0))
             .1 += 1;
     }
@@ -728,7 +814,7 @@ pub fn scope_counts(entries: &[MemoryEntry], status: StatusFilter) -> Vec<ScopeC
         count: all,
     })
     .chain(counts.into_values().map(|(key, count)| ScopeCount {
-        label: scope_label(&key),
+        label: names.label(&key),
         key: Some(key),
         count,
     }))
@@ -736,18 +822,124 @@ pub fn scope_counts(entries: &[MemoryEntry], status: StatusFilter) -> Vec<ScopeC
 }
 
 /// Groups already-filtered entries by scope, General first, keeping their order.
-pub fn group_by_scope(entries: Vec<&MemoryEntry>) -> Vec<(String, Vec<&MemoryEntry>)> {
-    let mut groups: BTreeMap<(bool, String), Vec<&MemoryEntry>> = BTreeMap::new();
+pub fn group_by_scope<'a>(
+    entries: Vec<&'a MemoryEntry>,
+    names: &ScopeNames,
+) -> Vec<(String, Vec<&'a MemoryEntry>)> {
+    let mut groups: BTreeMap<(bool, String, String), Vec<&MemoryEntry>> = BTreeMap::new();
     for entry in entries {
         groups
-            .entry(scope_order(&entry.scope))
+            .entry(scope_order(&entry.scope, names))
             .or_default()
             .push(entry);
     }
     groups
         .into_values()
-        .map(|items| (scope_label(&items[0].scope), items))
+        .map(|items| (names.label(&items[0].scope), items))
         .collect()
+}
+
+/// Where a row's item came from: a pin is the user's words; a record rests on Observations.
+pub fn entry_source(entry: &MemoryEntry) -> String {
+    let observations = plural(entry.evidence, "observation", "observations");
+    match entry.kind {
+        EntryKind::Pinned => "Pinned · your words".to_owned(),
+        EntryKind::Guidance => format!("Guidance · {observations}"),
+        EntryKind::Memory => observations,
+    }
+}
+
+/// A Guidance item's measured uses ("31×"); nothing else is measured yet.
+pub fn uses_label(entry: &MemoryEntry) -> Option<String> {
+    entry.uses.map(|uses| format!("{}×", uses.max(0)))
+}
+
+// ---- Inline code
+
+/// A run of an item's text: plain, or code the bots wrote between backticks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextSpan {
+    pub text: String,
+    pub code: bool,
+}
+
+impl TextSpan {
+    pub fn text(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            code: false,
+        }
+    }
+
+    pub fn code(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            code: true,
+        }
+    }
+}
+
+/// Splits `text` at matched backticks; an unmatched or empty pair stays as written.
+pub fn inline_code(text: &str) -> Vec<TextSpan> {
+    let mut spans: Vec<TextSpan> = Vec::new();
+    let push_text = |spans: &mut Vec<TextSpan>, part: &str| {
+        if part.is_empty() {
+            return;
+        }
+        match spans.last_mut() {
+            Some(last) if !last.code => last.text.push_str(part),
+            _ => spans.push(TextSpan::text(part)),
+        }
+    };
+    let mut rest = text;
+    while let Some(open) = rest.find('`') {
+        let after = &rest[open + 1..];
+        match after.find('`') {
+            Some(close) if close > 0 => {
+                push_text(&mut spans, &rest[..open]);
+                spans.push(TextSpan::code(&after[..close]));
+                rest = &after[close + 1..];
+            }
+            _ => {
+                push_text(&mut spans, &rest[..=open]);
+                rest = after;
+            }
+        }
+    }
+    push_text(&mut spans, rest);
+    spans
+}
+
+/// The text without its backticks, for one-line rows.
+pub fn plain_text(text: &str) -> String {
+    inline_code(text).into_iter().map(|span| span.text).collect()
+}
+
+/// The text as wrap units: words split at whitespace outside code, with a code span and the
+/// punctuation touching it kept together.
+pub fn quote_words(text: &str) -> Vec<Vec<TextSpan>> {
+    let mut words: Vec<Vec<TextSpan>> = Vec::new();
+    let mut current: Vec<TextSpan> = Vec::new();
+    for span in inline_code(text) {
+        if span.code {
+            current.push(span);
+            continue;
+        }
+        let mut parts = span.text.split(char::is_whitespace).peekable();
+        while let Some(part) = parts.next() {
+            if !part.is_empty() {
+                current.push(TextSpan::text(part));
+            }
+            // Whitespace follows every part but the last: the word ends there.
+            if parts.peek().is_some() && !current.is_empty() {
+                words.push(std::mem::take(&mut current));
+            }
+        }
+    }
+    if !current.is_empty() {
+        words.push(current);
+    }
+    words
 }
 
 // ---- Changelog
@@ -766,7 +958,7 @@ pub fn entry_history<'a>(id: &str, changes: &'a [BrainChange]) -> Vec<&'a BrainC
 }
 
 /// Who added a record: its first `added` change, else its first change, else the Dreamer.
-pub fn learned_by(id: &str, changes: &[BrainChange]) -> String {
+fn learned_by(id: &str, changes: &[BrainChange]) -> String {
     let history = entry_history(id, changes);
     history
         .iter()
@@ -804,12 +996,19 @@ pub fn filter_changes<'a>(
         .collect()
 }
 
-/// "Edited 10:10" when the entry's latest change was today.
+/// An entry's change today: "Edited" at "10:10".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecentChange {
+    pub action: &'static str,
+    pub time: String,
+}
+
+/// The entry's latest change, when it was today.
 pub fn recent_change<Tz: TimeZone>(
     id: &str,
     changes: &[BrainChange],
     now: &DateTime<Tz>,
-) -> Option<String>
+) -> Option<RecentChange>
 where
     Tz::Offset: std::fmt::Display,
 {
@@ -817,8 +1016,70 @@ where
     let at = DateTime::parse_from_rfc3339(&last.at)
         .ok()?
         .with_timezone(&now.timezone());
-    (at.date_naive() == now.date_naive())
-        .then(|| format!("{} {}", action_label(&last.action), at.format("%H:%M")))
+    let action = match last.action.as_str() {
+        "added" => "Added",
+        "edited" => "Edited",
+        "retired" => "Retired",
+        "deleted" => "Deleted",
+        _ => "Changed",
+    };
+    (at.date_naive() == now.date_naive()).then(|| RecentChange {
+        action,
+        time: at.format("%H:%M").to_string(),
+    })
+}
+
+/// What a change did, after its actor's name: "Dreamer merged older memories into it".
+pub fn change_phrase(change: &BrainChange) -> String {
+    match change.operation.as_str() {
+        "add" => "added it",
+        "split" => "split it from a broader memory",
+        "merge" => "merged older memories into it",
+        "rephrase" | "pin_rephrase" => "reworded it",
+        "retire" | "pin_retire" => "retired it",
+        "return" => "brought it back",
+        "reclassify" => "moved it between short- and long-term",
+        "delete" | "pin_delete" => "deleted it",
+        "pin_add" if change.actor == "main" => "pinned your words",
+        "pin_add" => "pinned it",
+        _ => return format!("{} it", action_label(&change.action).to_lowercase()),
+    }
+    .to_owned()
+}
+
+/// The text a rewording replaced; a merge's inputs are not one text, so it has none.
+pub fn change_was(change: &BrainChange) -> Option<&str> {
+    matches!(change.operation.as_str(), "rephrase" | "pin_rephrase")
+        .then_some(change.previous_text.as_deref())
+        .flatten()
+        .filter(|text| !text.trim().is_empty())
+}
+
+/// What Esc does next on the Brain page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EscapeStep {
+    CloseInspector,
+    ClearSearch,
+    HideSearch,
+    LeaveHistory,
+}
+
+/// Esc closes the inspector, then clears search, then hides it, then leaves History.
+pub fn escape_step(
+    inspector_open: bool,
+    search_shown: bool,
+    query: &str,
+    history: bool,
+) -> Option<EscapeStep> {
+    if inspector_open {
+        Some(EscapeStep::CloseInspector)
+    } else if !query.is_empty() {
+        Some(EscapeStep::ClearSearch)
+    } else if search_shown {
+        Some(EscapeStep::HideSearch)
+    } else {
+        history.then_some(EscapeStep::LeaveHistory)
+    }
 }
 
 pub fn can_undo(change: &BrainChange, state: Option<&UndoState>) -> bool {
@@ -854,17 +1115,6 @@ pub fn undo_error(status: Option<u16>, message: &str) -> String {
 
 // ---- Labels
 
-/// What a pin is about, in words: "Branch naming", or "Main · Tone" when it is not about you.
-pub fn pin_topic(subject: &str, attribute: &str) -> String {
-    let topic = sentence_case(&attribute.replace(['_', '-'], " "));
-    match (subject, topic.is_empty()) {
-        ("user" | "", true) => "You".to_owned(),
-        ("user" | "", false) => topic,
-        (other, true) => actor_label(other),
-        (other, false) => format!("{} · {topic}", actor_label(other)),
-    }
-}
-
 fn sentence_case(text: &str) -> String {
     let text = text.trim();
     let mut chars = text.chars();
@@ -898,24 +1148,6 @@ pub fn change_kind_label(kind: &str) -> &str {
         "memory" => "Memory",
         "guidance" => "Guidance",
         "pin" => "Pinned",
-        other => other,
-    }
-}
-
-pub fn tier_label(tier: &str) -> &str {
-    match tier {
-        "long_term" => "Long-term",
-        "short_term" => "Short-term",
-        other => other,
-    }
-}
-
-pub fn verdict_label(verdict: &str) -> &str {
-    match verdict {
-        "insufficient_data" => "Too little data",
-        "harmful" => "Harmful",
-        "low_compliance" => "Rarely followed",
-        "measured" => "Measured",
         other => other,
     }
 }

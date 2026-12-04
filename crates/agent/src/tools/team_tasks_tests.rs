@@ -356,3 +356,77 @@ async fn create_and_update_agent_reject_peer_channel_and_background_callers() {
     assert_eq!(manager.get("scout").unwrap().display_name.as_deref(), Some("Scout"));
     assert!(manager.get("new-bot").is_none());
 }
+
+#[tokio::test]
+async fn a_task_created_in_a_channel_turn_records_that_channel_as_its_origin() {
+    let dir = tempfile::tempdir().unwrap();
+    let pool = Arc::new(
+        rushdino_common::test_db::file_pool(&dir.path().join("data.db"))
+            .await
+            .unwrap(),
+    );
+    sqlx::query(
+        "INSERT INTO channels (id, platform, external_chat_id, kind, title, state, conversation_id) \
+         VALUES ('vip', 'telegram', '-100', 'group', 'VIP', 'active', 'channel-vip')",
+    )
+    .execute(pool.as_ref())
+    .await
+    .unwrap();
+    let agent_manager = Arc::new(AgentManager::with_pool(
+        pool.clone(),
+        dir.path().join("agents"),
+    ));
+    let store = Arc::new(AgentMessageStore::new(pool.clone()));
+    let tool = TeamTasksTool::new(pool.clone(), store, agent_manager);
+    let channel_turn = |channel: &str| ToolExecutionContext {
+        actor_id: "sales".to_owned(),
+        conversation_id: Some(format!("inbox-sales@channel-{channel}")),
+        root_chat: Some(crate::runtime_context::RootChat {
+            session_id: Some(format!("channel-{channel}")),
+            conversation_id: format!("channel-{channel}"),
+        }),
+        ..Default::default()
+    };
+    let office_turn = ToolExecutionContext {
+        actor_id: "main".to_owned(),
+        conversation_id: Some("desktop".to_owned()),
+        turn: crate::caller::Turn::Main,
+        ..Default::default()
+    };
+    let origin_of = |ctx: ToolExecutionContext, title: &'static str| {
+        let tool = &tool;
+        let pool = pool.clone();
+        async move {
+            let raw = tool
+                .execute_with_context(&ctx, json!({ "action": "create", "title": title }))
+                .await
+                .unwrap();
+            let id = serde_json::from_str::<Value>(&raw).unwrap()["id"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            sqlx::query_scalar::<_, Option<String>>(
+                "SELECT origin_channel_id FROM bot_tasks WHERE id = ?1",
+            )
+            .bind(id)
+            .fetch_one(pool.as_ref())
+            .await
+            .unwrap()
+        }
+    };
+
+    assert_eq!(
+        origin_of(channel_turn("vip"), "Quote for Anna")
+            .await
+            .as_deref(),
+        Some("vip")
+    );
+    assert_eq!(origin_of(office_turn, "Office work").await, None);
+    // A lane naming a channel that does not exist records no origin instead of failing.
+    assert_eq!(origin_of(channel_turn("ghost"), "Stray").await, None);
+
+    // The origin never comes from a request body.
+    let body: CreateBotTaskInput =
+        serde_json::from_value(json!({ "title": "x", "originChannelId": "vip" })).unwrap();
+    assert_eq!(body.origin_channel_id, None);
+}

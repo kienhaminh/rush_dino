@@ -1,3 +1,4 @@
+pub mod page_sidebar;
 pub mod rail;
 pub mod root;
 pub mod status;

@@ -59,9 +59,9 @@ fn window_point(click: ClickAt, width: f32, height: f32) -> gpui::Point<gpui::Pi
     point(px(x), px(y))
 }
 
-/// Scenes whose last step must change nothing (a blocked key), so no "no visible effect"
-/// warning for them.
-const EXPECTED_NO_EFFECT: &[&str] = &["telegram_dialog_busy_escape"];
+/// Scenes whose steps must end where they started (a blocked key, or search opened, cleared
+/// and hidden again), so no "no visible effect" warning for them.
+const EXPECTED_NO_EFFECT: &[&str] = &["telegram_dialog_busy_escape", "brain_search_hidden"];
 
 struct Scene {
     name: &'static str,
@@ -160,57 +160,84 @@ fn scenes() -> Vec<Scene> {
         click_scene("home_work_board", setup_home, |w, _| (w - 160.0, 192.0)),
         // Inspector Setup "Model" select opens its popup menu.
         click_scene("home_setup_model", setup_home, |w, _| (w - 80.0, 680.0)),
-        // Board: columns, drawer, empty, loading and error; the small window scrolls sideways.
+        // Board: views sidebar, columns, drawer, empty, loading and error; the small window
+        // scrolls sideways.
         scene("board", setup_board, true),
         scene("board_task", setup_board_task, true),
         scene("board_empty", setup_board_empty, false),
         scene("board_loading", setup_board_loading, false),
         scene("board_error", setup_board_error, false),
-        // Bot filter trigger (right of the 220px search) opens its checkbox menu.
-        click_scene("board_filter_bots", setup_board, |_, _| (330.0, 70.0)),
-        // Same menu, then tick Dino and Builder: rows stay open, checked, with "Clear";
-        // the trigger reads "2 bots" and Reset appears.
-        steps_scene(
-            "board_filter_bots_checked",
-            setup_board,
-            Some(|_, _| (330.0, 70.0)),
-            &[|_, _| (370.0, 147.0), |_, _| (370.0, 215.0)],
-            None,
-        ),
+        // The sidebar hidden: the notch keeps Show sidebar and Search, the header names the view.
+        scene("board_collapsed", setup_board_collapsed, true),
+        scene("board_collapsed_task", setup_board_collapsed_task, false),
+        // The sidebar button past the traffic lights hides it; ⌘\ hides it from the keyboard.
+        click_scene("board_collapse_click", setup_board, |_, _| (106.0, 23.0)),
+        steps_scene("board_collapse_key", setup_board, None, &[], Some("cmd-\\")),
+        // Show sidebar in the notch brings it back; Search in the notch focuses Filter tasks.
+        click_scene("board_expand_click", setup_board_collapsed, |_, _| (106.0, 23.0)),
+        steps_scene("board_notch_search", setup_board_collapsed, Some(|_, _| (138.0, 23.0)), &[], Some("s s e")),
+        // A bot view and a Space view (sidebar rows: All tasks, Bots, Spaces).
+        click_scene("board_view_bot", setup_board, |_, _| (180.0, 229.0)),
+        click_scene("board_view_space", setup_board, |_, _| (180.0, 364.0)),
+        // Tab reaches the views, ↓ walks them and Enter chooses the focused one (Dino).
+        steps_scene("board_keyboard_view", setup_board, None, &[], Some("tab tab down enter")),
+        // Many bots: the views list scrolls.
+        scene("board_many_bots", setup_board_many_bots, false),
         // A click on the scrim closes the drawer without opening the card under it.
-        click_scene("board_task_scrim", setup_board_task, |_, _| (180.0, 190.0)),
+        click_scene("board_task_scrim", setup_board_task, |_, _| (560.0, 200.0)),
         // Esc closes the drawer.
         steps_scene("board_task_escape", setup_board_task, None, &[], Some("escape")),
-        // Keyboard in the bot filter: ↓ ↓ highlights Dino, Enter ticks it.
-        steps_scene("board_filter_keys", setup_board, Some(|_, _| (330.0, 70.0)), &[], Some("down down enter")),
-        // ↑ from no highlight goes to the last bot of a long list: it scrolls into sight.
-        steps_scene("board_filter_keys_last", setup_board_many_bots, Some(|_, _| (330.0, 70.0)), &[], Some("up")),
         // A search that matches nothing: every column says so.
-        steps_scene("board_filter_none", setup_board, Some(|_, _| (150.0, 70.0)), &[], Some("z z z")),
+        steps_scene("board_filter_none", setup_board, Some(|_, _| (450.0, 72.0)), &[], Some("z z z")),
         // Esc in search clears it and leaves it.
-        steps_scene("board_search_escape", setup_board, Some(|_, _| (150.0, 70.0)), &[], Some("z z z escape")),
+        steps_scene("board_search_escape", setup_board, Some(|_, _| (450.0, 72.0)), &[], Some("z z z escape")),
         // Brain: Memory list, inspector (docked and floating), History with Undo, Skills,
-        // Knowledge, loading and error.
+        // Knowledge, Learning, loading and error. Sidebar tabs sit at y 61/93/125/157; the
+        // Memory rows used below are a pin (100), Guidance (210), a bot's (357) and a
+        // project's memory with inline code (450).
         scene("brain", setup_brain, true),
-        Scene { small: true, ..click_scene("brain_inspector", setup_brain, |_, _| (472.0, 98.0)) },
-        Scene { small: true, ..click_scene("brain_record_inspector", setup_brain, |_, _| (472.0, 269.0)) },
-        // Esc closes the inspector; "/" focuses search from anywhere on the page.
-        steps_scene("brain_inspector_esc", setup_brain, Some(|_, _| (472.0, 98.0)), &[], Some("escape")),
+        Scene { small: true, ..click_scene("brain_inspector", setup_brain, |_, _| (472.0, 100.0)) },
+        Scene { small: true, ..click_scene("brain_record_inspector", setup_brain, |_, _| (472.0, 450.0)) },
+        click_scene("brain_guidance_inspector", setup_brain, |_, _| (472.0, 210.0)),
+        click_scene("brain_bot_inspector", setup_brain, |_, _| (472.0, 357.0)),
+        // Esc closes the inspector. Search hides until wanted: its button atop the sidebar or
+        // "/" opens it; Esc clears it, then hides it.
+        steps_scene("brain_inspector_esc", setup_brain, Some(|_, _| (472.0, 450.0)), &[], Some("escape")),
+        click_scene("brain_search_open", setup_brain, |_, _| (314.0, 23.0)),
         steps_scene("brain_search", setup_brain, None, &[], Some("/ b u n")),
-        click_scene("brain_history", setup_brain, |w, _| (w - 40.0, 23.0)),
-        click_scene("brain_history_undo_failed", setup_brain_undo_failed, |w, _| (w - 40.0, 23.0)),
-        click_scene("brain_skills", setup_brain, |_, _| (140.0, 164.0)),
-        click_scene("brain_knowledge", setup_brain, |_, _| (140.0, 133.0)),
-        steps_scene("brain_skill_inspector", setup_brain, Some(|_, _| (140.0, 164.0)), &[|_, _| (536.0, 98.0)], None),
-        steps_scene("brain_undo_menu", setup_brain, Some(|w, _| (w - 40.0, 23.0)), &[|w, _| (w - 40.0, 135.0)], None),
+        steps_scene("brain_search_cleared", setup_brain, None, &[], Some("/ b u n escape")),
+        steps_scene("brain_search_hidden", setup_brain, None, &[], Some("/ b u n escape escape")),
+        // The sidebar hidden: the notch keeps Show sidebar and Search, the header names the view.
+        scene("brain_collapsed", setup_brain_collapsed, true),
+        click_scene("brain_collapse_click", setup_brain, |_, _| (106.0, 23.0)),
+        steps_scene("brain_collapse_key", setup_brain, None, &[], Some("cmd-\\")),
+        click_scene("brain_expand_click", setup_brain_collapsed, |_, _| (106.0, 23.0)),
+        steps_scene("brain_notch_search", setup_brain_collapsed, Some(|_, _| (138.0, 23.0)), &[], Some("b u n")),
+        steps_scene("brain_collapsed_inspector", setup_brain_collapsed, Some(|_, _| (300.0, 450.0)), &[], None),
+        // Every tab names itself in the collapsed header; Knowledge's notch has no Search.
+        steps_scene("brain_collapsed_knowledge", setup_brain, Some(|_, _| (140.0, 93.0)), &[], Some("cmd-\\")),
+        steps_scene("brain_collapsed_skills", setup_brain, Some(|_, _| (140.0, 125.0)), &[], Some("cmd-\\")),
+        steps_scene("brain_collapsed_learning", setup_brain_learning, Some(|_, _| (140.0, 157.0)), &[|_, _| (458.0, 23.0)], Some("cmd-\\")),
+        steps_scene("brain_collapsed_history", setup_brain, Some(|w, _| (w - 56.0, 23.0)), &[], Some("cmd-\\")),
+        // A long code span in the quote wraps inside the inspector, docked and floating.
+        Scene { small: true, ..click_scene("brain_long_code_inspector", setup_brain, |_, _| (472.0, 558.0)) },
+        // A staged Guidance item: its row's marker, then its inspector's title.
+        scene("brain_staged", setup_brain_learning, false),
+        click_scene("brain_staged_inspector", setup_brain_learning, |_, _| (472.0, 100.0)),
+        click_scene("brain_history", setup_brain, |w, _| (w - 56.0, 23.0)),
+        click_scene("brain_history_undo_failed", setup_brain_undo_failed, |w, _| (w - 56.0, 23.0)),
+        click_scene("brain_skills", setup_brain, |_, _| (140.0, 125.0)),
+        click_scene("brain_knowledge", setup_brain, |_, _| (140.0, 93.0)),
+        steps_scene("brain_skill_inspector", setup_brain, Some(|_, _| (140.0, 125.0)), &[|_, _| (536.0, 100.0)], None),
+        steps_scene("brain_undo_menu", setup_brain, Some(|w, _| (w - 56.0, 23.0)), &[|w, _| (w - 56.0, 133.0)], None),
         scene("brain_loading", setup_brain_loading, false),
         scene("brain_error", setup_brain_error, false),
-        steps_scene("brain_keyboard_tab", setup_brain, None, &[], Some("tab tab tab")),
-        steps_scene("brain_keyboard_row", setup_brain, None, &[], Some("tab tab tab tab tab tab tab tab tab down down")),
-        steps_scene("brain_skill_proposals", setup_brain_skill_proposals, Some(|_, _| (140.0, 164.0)), &[|_, _| (536.0, 72.0)], None),
-        steps_scene("brain_learning_health", setup_brain_learning, Some(|_, _| (140.0, 195.0)), &[|_, _| (536.0, 238.0)], None),
-        steps_scene("brain_learning_agenda", setup_brain_learning, Some(|_, _| (140.0, 195.0)), &[|_, _| (450.0, 23.0), |_, _| (536.0, 118.0)], None),
-        steps_scene("brain_learning_research", setup_brain_learning, Some(|_, _| (140.0, 195.0)), &[|_, _| (526.0, 23.0), |_, _| (536.0, 148.0)], None),
+        steps_scene("brain_keyboard_tab", setup_brain, None, &[], Some("tab tab tab tab")),
+        steps_scene("brain_keyboard_row", setup_brain, None, &[], Some("tab tab tab tab tab tab tab tab tab tab tab tab tab down down")),
+        steps_scene("brain_skill_proposals", setup_brain_skill_proposals, Some(|_, _| (140.0, 125.0)), &[|_, _| (536.0, 100.0)], None),
+        steps_scene("brain_learning_health", setup_brain_learning, Some(|_, _| (140.0, 157.0)), &[|_, _| (536.0, 238.0)], None),
+        steps_scene("brain_learning_agenda", setup_brain_learning, Some(|_, _| (140.0, 157.0)), &[|_, _| (458.0, 23.0), |_, _| (536.0, 118.0)], None),
+        steps_scene("brain_learning_research", setup_brain_learning, Some(|_, _| (140.0, 157.0)), &[|_, _| (534.0, 23.0), |_, _| (536.0, 148.0)], None),
         // Spaces catalog.
         scene("spaces", setup_spaces, true),
         // Header "Install from package" (right edge of the centred 960px column).
@@ -303,15 +330,21 @@ fn scenes() -> Vec<Scene> {
         Scene { small: true, ..click_scene("routines_dialog_form_small", setup_routines_form, CREATE_ROUTINE) },
         click_scene("triggers_dialog_list", setup_triggers_list, MANAGE_TRIGGERS),
         click_scene("triggers_dialog_form", setup_triggers_form, MANAGE_TRIGGERS),
-        // Channels.
+        // Channels: the chosen chat's review beside its bots, people and notes; the small
+        // window stacks the panel under the chat.
+        scene("channels_active", setup_channels_active, true),
         scene("channels_pending_group", setup_channels, true),
-        scene("channels_active_dm", setup_channels_dm, false),
+        scene("channels_empty_sections", setup_channels_empty_sections, false),
+        scene("channels_section_errors", setup_channels_section_errors, false),
+        scene("channels_detail_loading", setup_channels_detail_loading, false),
         scene("channels_empty", setup_channels_empty, false),
         scene("channels_error", setup_channels_error, false),
         click_scene("channels_state_menu", setup_channels, CHANNEL_STATE_MENU),
         steps_scene("channels_confirm_block", setup_channels, Some(CHANNEL_STATE_MENU), &[CHANNEL_STATE_BLOCKED], None),
         steps_scene("channels_confirm_block_escape", setup_channels, Some(CHANNEL_STATE_MENU), &[CHANNEL_STATE_BLOCKED], Some("escape")),
         steps_scene("channels_keyboard_down", setup_channels, Some(CHANNEL_FIRST_ROW), &[], Some("down")),
+        // A task started from the chat opens its drawer on the Board.
+        click_scene("channels_task_opens_board", setup_channels_active, CHANNEL_FIRST_TASK),
         // Settings.
         scene("settings_general", setup_settings_general, true),
         scene("settings_providers", setup_settings_providers, true),
@@ -363,6 +396,8 @@ fn main() {
         theme::init_theme(app);
         // Paint where the macOS traffic lights sit, so a header under them shows.
         app.set_global(rushdino_desktop::shell::TrafficLightsGuide);
+        // The app's shortcuts (⌘\ toggles the page sidebar), as the menu bar binds them.
+        app.bind_keys(rushdino_desktop::app_menu::key_bindings());
         app.new(|_| {
             let mut state = AppState::new_idle();
             apply_base_fixture(&mut state);
@@ -487,7 +522,7 @@ fn capture_scene(
         let before = cx
             .capture_screenshot(window)
             .expect("Metal offscreen capture_screenshot");
-        cx.simulate_keystrokes(window, keys);
+        press_keys(cx, window, keys);
         settle(cx);
         let after = cx
             .capture_screenshot(window)
@@ -505,6 +540,21 @@ fn capture_scene(
         .expect("close offscreen window");
     cx.run_until_parked();
     effective
+}
+
+/// Presses each key down then up, as a keyboard does: GPUI clicks a focused control on the
+/// Enter or Space key-up, which `simulate_keystrokes` never sends.
+fn press_keys(cx: &mut VisualTestAppContext, window: AnyWindowHandle, keys: &'static str) {
+    for text in keys.split_whitespace() {
+        let keystroke =
+            gpui::Keystroke::parse(text).unwrap_or_else(|_| panic!("Invalid keystroke: {text}"));
+        cx.dispatch_keystroke(window, keystroke.clone());
+        cx.update_window(window, |_, window, cx| {
+            window.dispatch_event(gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }), cx);
+        })
+        .ok();
+    }
+    cx.run_until_parked();
 }
 
 fn settle(cx: &mut VisualTestAppContext) {
@@ -934,20 +984,29 @@ fn setup_board(state: &mut AppState) {
         updated_at: "2026-11-29T18:00:00Z".to_owned(),
         ..Default::default()
     };
+    // Done at 09:41 today in the local zone, so its card shows the same time on every run.
+    let done_today = chrono::Local::now()
+        .date_naive()
+        .and_hms_opt(9, 41, 0)
+        .and_then(|at| at.and_local_timezone(chrono::Local).single())
+        .expect("09:41 today exists locally")
+        .to_rfc3339();
     state.bot_tasks = vec![
         BotTask {
             description: "Dark mode for the Board columns and drawer, matching the mock.".to_owned(),
+            expected_proof: Some("https://github.com/rushdino/rushdino/pull/493".to_owned()),
             labels: vec!["desktop".to_owned(), "build:3e8379".to_owned()],
             ..task("b1", "Dark mode for Board", "backlog", "medium", Some("main"), 0)
         },
         BotTask {
             description: "Write the steps for installing a Space from a package folder or git URL.".to_owned(),
-            labels: vec!["docs".to_owned()],
+            labels: vec!["docs".to_owned(), "office:p-install".to_owned()],
             ..task("b2", "Write docs for installing a Space from a package", "backlog", "low", Some("linh-nguyen"), 1)
         },
         task("b3", "Plan Q1 roadmap", "backlog", "high", None, 2),
         BotTask {
             description: "Retry with backoff after a 503, then switch to the fallback model and record which one answered.".to_owned(),
+            labels: vec!["build:3e8379".to_owned()],
             ..task("p1", "Retry provider after 503", "in_progress", "urgent", Some("builder"), 0)
         },
         BotTask {
@@ -957,7 +1016,7 @@ fn setup_board(state: &mut AppState) {
         BotTask {
             description: "The send button stays enabled during upload, and ⌘↵ sends twice while the IME is composing.".to_owned(),
             expected_proof: Some("https://github.com/rushdino/rushdino/pull/482".to_owned()),
-            labels: vec!["web".to_owned(), "session:de84b4".to_owned()],
+            labels: vec!["web".to_owned(), "build:de84b4".to_owned(), "build-thread:ime".to_owned()],
             ..task("r1", "Fix 2 bugs from the PR #482 review", "review", "high", Some("reviewer"), 0)
         },
         BotTask {
@@ -966,7 +1025,9 @@ fn setup_board(state: &mut AppState) {
             ..task("k1", "Migrate bots to SQLite", "blocked", "high", Some("architect"), 0)
         },
         BotTask {
-            completed_at: Some("2026-11-29T17:40:00Z".to_owned()),
+            completed_at: Some(done_today),
+            expected_proof: Some("https://github.com/rushdino/rushdino/pull/474".to_owned()),
+            labels: vec!["build:3e8379".to_owned()],
             ..task("d1", "Fix SSE reconnect cursor", "done", "medium", Some("builder"), 0)
         },
         BotTask {
@@ -975,6 +1036,16 @@ fn setup_board(state: &mut AppState) {
             ..task("d2", "Review PR #482", "done", "low", Some("reviewer"), 1)
         },
     ];
+}
+
+fn setup_board_collapsed(state: &mut AppState) {
+    setup_board(state);
+    state.page_sidebars.toggle(NavSection::Board);
+}
+
+fn setup_board_collapsed_task(state: &mut AppState) {
+    setup_board_collapsed(state);
+    state.board_task_id = Some("r1".to_owned());
 }
 
 fn setup_board_task(state: &mut AppState) {
@@ -1169,61 +1240,184 @@ fn setup_telegram_connected(state: &mut AppState) {
     })));
 }
 
-/// The detail column starts after the 48 px rail, 20 px padding, the 280 px list and a 16 px gap.
-const CHANNEL_STATE_MENU: ClickAt = |w, _| ((48.0_f32 + 20.0 + 280.0 + 16.0 + 768.0).min(w - 20.0) - 50.0, 62.0);
-const CHANNEL_FIRST_ROW: ClickAt = |_, _| (48.0 + 20.0 + 140.0, 100.0);
-const CHANNEL_STATE_BLOCKED: ClickAt = |w, _| ((48.0_f32 + 20.0 + 280.0 + 16.0 + 768.0).min(w - 20.0) - 60.0, 175.0);
+/// The chosen chat's header (64 px) ends 20 px before the 300 px panel, or before the window's
+/// edge once the panel stacks under the chat (below 1100 px); the state select sits at its end.
+fn channel_header_end(w: f32) -> f32 {
+    if w < 1100.0 { w - 20.0 } else { w - 300.0 - 20.0 }
+}
+const CHANNEL_STATE_MENU: ClickAt = |w, _| (channel_header_end(w) - 45.0, 32.0);
+const CHANNEL_STATE_BLOCKED: ClickAt = |w, _| (channel_header_end(w) - 55.0, 146.0);
+/// The first list row, under the sidebar's 46 px header (48 px rail, 8 px inset).
+const CHANNEL_FIRST_ROW: ClickAt = |_, _| (48.0 + 8.0 + 140.0, 72.0);
+/// The first task row under "Started from this chat" in the active chat.
+const CHANNEL_FIRST_TASK: ClickAt = |_, _| (520.0, 622.0);
+
+/// `hh:mm` today (or `days_ago` days before) in the local zone, as the server's UTC stamp, so
+/// the activity shows the same times on every run.
+fn channel_stamp(days_ago: i64, hour: u32, minute: u32) -> String {
+    (chrono::Local::now().date_naive() - chrono::Duration::days(days_ago))
+        .and_hms_opt(hour, minute, 0)
+        .and_then(|at| at.and_local_timezone(chrono::Local).single())
+        .expect("the time exists locally")
+        .with_timezone(&chrono::Utc)
+        .to_rfc3339()
+}
 
 fn channels_fixture() -> serde_json::Value {
     let seat = |id: &str, name: &str, role: &str, user: Option<&str>| {
         json!({ "botId": id, "botName": name, "role": role, "accountUsername": user })
     };
-    let channel = |id: &str, kind: &str, title: &str, state: &str, notes: &str, seats: serde_json::Value| {
+    let channel = |id: &str, kind: &str, title: &str, state: &str, notes: &str, headline: &str,
+                   summary: &str, held: u64, seats: serde_json::Value| {
         json!({
             "id": id, "platform": "telegram", "externalChatId": "-100", "externalThreadId": "",
             "kind": kind, "title": title, "state": state, "notes": notes,
             "conversationId": format!("channel-{id}"), "createdAt": "2026-11-30T08:00:00Z",
             "updatedAt": "2026-11-30T09:00:00Z", "messageCount": 4, "seats": seats,
+            "headline": headline, "summary": summary,
+            "summaryUpdatedAt": if summary.is_empty() { serde_json::Value::Null } else { json!("2026-12-04T18:40:00Z") },
+            "heldCount": held,
         })
     };
+    let act = |id: &str, kind: &str, bot: (&str, &str), text: &str, peer: Option<(&str, &str)>,
+               title: Option<&str>, error: Option<&str>, at: String| {
+        json!({
+            "id": id, "kind": kind, "botId": bot.0, "botName": bot.1, "text": text,
+            "peerBotId": peer.map(|p| p.0), "peerBotName": peer.map(|p| p.1), "taskTitle": title,
+            "failed": error.is_some(), "errorCode": error.map(|_| "rate_limited"), "error": error, "at": at,
+        })
+    };
+    let work = |id: &str, kind: &str, title: &str, bot: Option<(&str, &str)>, status: &str, task: Option<&str>| {
+        json!({
+            "id": id, "kind": kind, "title": title, "botId": bot.map(|b| b.0), "botName": bot.map(|b| b.1),
+            "status": status, "needsYou": status == "needs_you", "taskId": task,
+            "requestId": if kind == "question" { json!("req-1") } else { serde_json::Value::Null },
+            "createdAt": "2026-12-04T18:00:00Z", "updatedAt": "2026-12-04T18:00:00Z",
+        })
+    };
+    let person = |id: &str, name: &str, user: Option<&str>, role: &str| {
+        json!({
+            "platform": "telegram", "platformUserId": id, "displayName": name, "username": user,
+            "role": role, "isOperator": role == "operator", "messageCount": 3, "lastMessageAt": null,
+        })
+    };
+    let dino = ("main", "Dino");
+    let builder = ("builder", "Builder");
     json!({
+        // The server lists pending chats first.
         "channels": [
-            channel("c1", "group", "Acme VIP customers", "pending", "", json!([
-                seat("main", "Dino", "lead", Some("rushdino_dino_bot")),
-                seat("builder", "Builder", "observer", Some("rushdino_builder_bot")),
-            ])),
-            channel("c2", "dm", "Linh Tran", "active", "Reply in Vietnamese. Never quote prices.", json!([
+            channel("c2", "group", "Hanoi resellers", "pending", "", "", "", 4, json!([
                 seat("main", "Dino", "lead", Some("rushdino_dino_bot")),
             ])),
-            channel("c3", "topic", "", "blocked", "", json!([])),
-            channel("c4", "group", "Weekend volunteers with a really long group title", "paused", "", json!([
-                seat("linh", "Linh Nguyễn", "lead", None),
+            channel("c1", "group", "Acme VIP customers", "active",
+                "Reply in English and keep it short. Never quote prices; pricing questions go to Minh.",
+                "Chasing when order A-1042 ships",
+                "Acme’s VIP buyers are chasing order A-1042. Ana Pereira needs it before Friday; the warehouse says it ships Thursday, and Dino has told her so.",
+                0, json!([
+                    seat("main", "Dino", "lead", Some("rushdino_dino_bot")),
+                    seat("builder", "Builder", "observer", Some("rushdino_builder_bot")),
+                ])),
+            channel("c3", "dm", "Linh Tran", "active", "", "Wants the November invoice resent", "", 0, json!([
+                seat("main", "Dino", "lead", Some("rushdino_dino_bot")),
             ])),
+            channel("c4", "group", "Weekend volunteers with a really long group title", "paused", "",
+                "Planning Saturday’s beach cleanup", "", 0, json!([
+                    seat("linh-nguyen", "Linh Nguyễn", "lead", None),
+                ])),
+            channel("c5", "topic", "", "blocked", "", "", "", 0, json!([])),
+        ],
+        "activity": [
+            act("out:4", "reply", dino, "replied in the chat", None, None, None, channel_stamp(0, 18, 40)),
+            act("peer:3", "answer", builder, "answered Dino", Some(dino), None, None, channel_stamp(0, 18, 32)),
+            act("peer:2", "ask", dino, "asked Builder a question", Some(builder), None, None, channel_stamp(0, 18, 21)),
+            act("out:1", "reply", dino, "couldn't send a reply", None, None, Some("Too many requests"), channel_stamp(0, 18, 13)),
+            act("task:t1", "task", dino, "started a task for Builder", Some(builder),
+                Some("Confirm the A-1042 ship date with the warehouse"), None, channel_stamp(1, 16, 5)),
+        ],
+        "tasks": [
+            work("task:t1", "task", "Confirm the A-1042 ship date with the warehouse", Some(builder), "in_progress", Some("t1")),
+            work("input:req-1", "question", "Ana asks for 10% off her next order", Some(dino), "needs_you", None),
+            work("task:t2", "task", "Resend the November invoice", None, "backlog", Some("t2")),
+        ],
+        "people": [
+            person("777", "Kien", None, "operator"),
+            person("42", "Ana Pereira", Some("ana"), "customer"),
+            person("51", "Minh", Some("minh"), "staff"),
         ],
         "messages": [
-            { "id": "m1", "direction": "in", "senderUserId": "42", "senderName": "Ana Pereira", "senderRole": "customer",
-              "text": "Hi! When does the new order ship?\nWe need it before Friday.", "state": "held", "createdAt": "2026-11-30T09:10:00Z" },
-            { "id": "m2", "direction": "in", "senderUserId": "77", "senderName": "Spam bot", "text": "buy now", "state": "skipped", "createdAt": "2026-11-30T09:11:00Z" },
-            { "id": "m3", "direction": "in", "senderUserId": "7", "senderName": "Operator", "senderRole": "operator",
-              "text": "@rushdino_dino_bot please answer Ana once I set this chat active.", "state": "held", "createdAt": "2026-11-30T09:12:00Z" },
-            { "id": "m4", "direction": "out", "botId": "main", "text": "Thanks Ana, I will check with the team.", "state": "failed",
-              "error": "Telegram refused the message: bot was kicked from the group", "createdAt": "2026-11-30T09:13:00Z" },
-            { "id": "m5", "direction": "in", "senderUserId": "51", "senderName": "Minh", "senderRole": "staff",
-              "text": "<b>not bold</b> **not bold either**", "state": "routed", "createdAt": "2026-11-30T09:14:00Z" },
+            { "id": "m1", "direction": "in", "senderUserId": "42", "senderName": "Thao Nguyen", "senderRole": "customer",
+              "text": "Hi! We resell in Hanoi and want to stock your tea.\nWho do we talk to about wholesale prices?", "state": "held", "createdAt": "2026-12-04T09:10:00Z" },
+            { "id": "m2", "direction": "in", "senderUserId": "77", "senderName": "Spam bot", "text": "buy now", "state": "skipped", "createdAt": "2026-12-04T09:11:00Z" },
+            { "id": "m3", "direction": "in", "senderUserId": "43", "senderName": "Bao", "senderRole": "customer",
+              "text": "We need 200 boxes before Tet.", "state": "held", "createdAt": "2026-12-04T09:12:00Z" },
+            { "id": "m4", "direction": "in", "senderUserId": "44", "senderName": "", "senderRole": "customer",
+              "text": "<b>not bold</b> **not bold either**", "state": "held", "createdAt": "2026-12-04T09:14:00Z" },
         ],
     })
 }
 
+/// The pending chat (first in the list): its held messages, nothing done yet.
 fn setup_channels(state: &mut AppState) {
     state.active_section = NavSection::Channels;
-    channels_snapshot::set(Some(channels_fixture()));
+    let mut fixture = channels_fixture();
+    fixture["activity"] = json!([]);
+    fixture["tasks"] = json!([]);
+    fixture["people"] = json!([
+        { "platform": "telegram", "platformUserId": "42", "displayName": "Thao Nguyen", "username": null,
+          "role": "customer", "isOperator": false, "messageCount": 1, "lastMessageAt": null },
+        { "platform": "telegram", "platformUserId": "43", "displayName": "Bao", "username": null,
+          "role": "customer", "isOperator": false, "messageCount": 1, "lastMessageAt": null },
+    ]);
+    channels_snapshot::set(Some(fixture));
 }
 
-fn setup_channels_dm(state: &mut AppState) {
-    setup_channels(state);
+/// The active group with every section: summary, activity over two days, started work.
+fn setup_channels_active(state: &mut AppState) {
+    state.active_section = NavSection::Channels;
     let mut fixture = channels_fixture();
-    fixture["picked"] = json!("c2");
-    fixture["messages"] = json!([]);
+    fixture["picked"] = json!("c1");
+    channels_snapshot::set(Some(fixture));
+    // The task the first work row opens on the Board.
+    state.bot_tasks = vec![BotTask {
+        id: "t1".to_owned(),
+        title: "Confirm the A-1042 ship date with the warehouse".to_owned(),
+        status: "in_progress".to_owned(),
+        assigned_agent: Some("builder".to_owned()),
+        created_by: "main".to_owned(),
+        updated_at: "2026-12-04T18:00:00Z".to_owned(),
+        created_at: "2026-12-04T18:00:00Z".to_owned(),
+        ..Default::default()
+    }];
+    state.work_loaded = true;
+}
+
+/// An active DM the lead has not summarised, where nothing has happened yet.
+fn setup_channels_empty_sections(state: &mut AppState) {
+    state.active_section = NavSection::Channels;
+    let mut fixture = channels_fixture();
+    fixture["picked"] = json!("c3");
+    fixture["activity"] = json!([]);
+    fixture["tasks"] = json!([]);
+    fixture["people"] = json!([]);
+    channels_snapshot::set(Some(fixture));
+}
+
+/// Each review section failed on its own; the page and the notes still work.
+fn setup_channels_section_errors(state: &mut AppState) {
+    state.active_section = NavSection::Channels;
+    let mut fixture = channels_fixture();
+    fixture["picked"] = json!("c1");
+    fixture["activityError"] = json!("Server returned HTTP 502");
+    fixture["tasksError"] = json!("Server returned HTTP 502");
+    fixture["peopleError"] = json!("Server returned HTTP 502");
+    channels_snapshot::set(Some(fixture));
+}
+
+fn setup_channels_detail_loading(state: &mut AppState) {
+    state.active_section = NavSection::Channels;
+    let mut fixture = channels_fixture();
+    fixture["picked"] = json!("c1");
+    fixture["detailLoading"] = json!(true);
     channels_snapshot::set(Some(fixture));
 }
 
@@ -1641,6 +1835,8 @@ fn setup_metrics_devmode_off(state: &mut AppState) {
 }
 
 fn brain_fixture() -> BrainData {
+    use rushdino_desktop::models::space_build::BuildRepo;
+
     let record = |id: &str, kind: &str, text: &str, evidence: usize, updated: &str| DerivedRecord {
         id: id.to_owned(),
         scope: "global".to_owned(),
@@ -1673,17 +1869,37 @@ fn brain_fixture() -> BrainData {
     });
     let mut retired = record("rec-old", "memory", "The web app uses npm.", 1, "2026-11-13T09:00:00Z");
     retired.status = "retired".to_owned();
+    // Merged at 03:10 today in the local zone, so its row shows the same change on every run.
+    let merged_today = chrono::Local::now()
+        .date_naive()
+        .and_hms_opt(3, 10, 0)
+        .and_then(|at| at.and_local_timezone(chrono::Local).single())
+        .expect("03:10 today exists locally")
+        .to_rfc3339();
+    let in_project = |mut record: DerivedRecord| {
+        record.memory_scope = "project:repo-rushdino".to_owned();
+        record
+    };
+    let mut builder_only = record(
+        "rec-clippy",
+        "memory",
+        "Run `cargo clippy` from inside `crates/desktop` before handing work back.",
+        2,
+        "2026-11-22T09:00:00Z",
+    );
+    builder_only.memory_scope = "bot:builder".to_owned();
     let records = vec![
-        record(
+        in_project(record(
             "rec-bun",
             "memory",
-            "The web app uses bun, not npm; tests run with bun run --cwd web test.",
+            "The web app uses `bun`, not npm; tests run with `bun run --cwd web test`.",
             3,
-            "2026-11-30T03:10:00Z",
-        ),
+            &merged_today,
+        )),
         record("rec-short", "memory", "You like short answers that keep technical terms as they are.", 6, "2026-11-25T09:00:00Z"),
-        record("rec-branch", "memory", "Branches are <type>/<topic>, branched from dev; PRs target dev.", 2, "2026-11-20T09:00:00Z"),
-        record("rec-schema", "memory", "Schema changes go in new migrations only.", 1, "2026-11-18T09:00:00Z"),
+        in_project(record("rec-branch", "memory", "Branches are `<type>/<topic>`, branched from `dev`; PRs target `dev`.", 2, "2026-11-20T09:00:00Z")),
+        in_project(record("rec-schema", "memory", "Schema changes go in new migrations only, such as `crates/common/migrations/20261204120000_channel_review.sql`.", 1, "2026-11-18T09:00:00Z")),
+        builder_only,
         guidance,
         retired,
     ];
@@ -1716,7 +1932,7 @@ fn brain_fixture() -> BrainData {
     };
     let mut pin_add = change("pin-push", "main", "pin", "added", "pin_add", None, "Ask before pushing, opening a PR or writing to the issue tracker.", "2026-11-30T09:42:00Z", false);
     pin_add.pin_id = Some("pin-push".to_owned());
-    let mut merged = change("chg-merge", "dreamer", "memory", "edited", "merge", Some("rec-bun"), "The web app uses bun, not npm; tests run with bun run --cwd web test.", "2026-11-30T03:10:00Z", true);
+    let mut merged = change("chg-merge", "dreamer", "memory", "edited", "merge", Some("rec-bun"), "The web app uses `bun`, not npm; tests run with `bun run --cwd web test`.", &merged_today, true);
     merged.previous_text = Some("The web app uses npm.".to_owned());
     merged.reason = Some("Merged with an older npm memory.".to_owned());
     let mut undone = change("chg-retire", "dreamer", "memory", "retired", "retire", Some("rec-old"), "The web app uses npm.", "2026-11-29T22:00:00Z", false);
@@ -1746,6 +1962,12 @@ fn brain_fixture() -> BrainData {
     data.records = BrainLoad::Ready(records);
     data.pins = BrainLoad::Ready(pins);
     data.changes = BrainLoad::Ready(changes);
+    data.projects = BrainLoad::Ready(vec![BuildRepo {
+        id: "repo-rushdino".to_owned(),
+        name: "RushDino".to_owned(),
+        path: "~/Code/RushDino".to_owned(),
+        ..Default::default()
+    }]);
     data.skills = BrainLoad::Ready(vec![
             skill("handoff", "Hands a task to another bot with its context", true, &["Ankylo"]),
             skill("release-notes", "Writes release notes from merged pull requests", false, &[]),
@@ -1757,6 +1979,11 @@ fn brain_fixture() -> BrainData {
 fn setup_brain(state: &mut AppState) {
     state.active_section = NavSection::Brain;
     state.brain = brain_fixture();
+}
+
+fn setup_brain_collapsed(state: &mut AppState) {
+    setup_brain(state);
+    state.page_sidebars.toggle(NavSection::Brain);
 }
 
 fn setup_brain_undo_failed(state: &mut AppState) {
@@ -2247,6 +2474,7 @@ fn apply_base_fixture(state: &mut AppState) {
     state.work_loaded = true;
     state.work_error = None;
     state.board_task_id = None;
+    state.page_sidebars = Default::default();
     let profile = |id: &str, name: &str, kind: &str, default_model: &str| ProviderProfileSummary {
         id: id.to_owned(),
         name: name.to_owned(),

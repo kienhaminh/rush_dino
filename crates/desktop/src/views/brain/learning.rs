@@ -2,8 +2,8 @@
 //! `third_party` Research Briefs.
 
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, Styled, Window,
+    div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     Disableable as _, Icon, IconName, Sizable as _, h_flex,
@@ -18,18 +18,18 @@ use crate::models::brain::{
     SimEntry, UndoState, agenda_status_label, agreement_label, format_day, plural, scope_display,
     sim_status_label,
 };
-use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
 use crate::theme::{
-    ActiveRushTheme as _, RADIUS_MD, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY,
+    ActiveRushTheme as _, RADIUS_MD, RushTheme, TYPE_MICRO, TYPE_SECONDARY,
     ghost_button, primary_button, secondary_button, segmented_control,
 };
 
 use super::parts::{self, LIST_PAD_X};
-use super::{BrainView, Selected};
+use super::{BrainContext, BrainView, Selected};
 
 pub(super) fn render(
     view: &mut BrainView,
     data: &BrainData,
+    context: &BrainContext,
     floating: bool,
     rush: RushTheme,
     window: &mut Window,
@@ -37,7 +37,7 @@ pub(super) fn render(
 ) -> AnyElement {
     let now = chrono::Local::now();
 
-    let header = render_header(view, rush, cx);
+    let header = render_header(view, context, rush, cx);
     let body = match view.learning_section {
         LearningSection::Health => render_health(view, data, &now, rush, cx),
         LearningSection::Agenda => render_agenda(view, data, &now, rush, cx),
@@ -87,6 +87,7 @@ pub(super) fn render(
 
 fn render_header(
     view: &BrainView,
+    context: &BrainContext,
     rush: RushTheme,
     cx: &mut Context<BrainView>,
 ) -> AnyElement {
@@ -112,28 +113,27 @@ fn render_header(
         },
     );
 
-    h_flex()
-        .h(WINDOW_HEADER_HEIGHT)
-        .flex_shrink_0()
-        .pl(px(LIST_PAD_X - 8.0))
-        .pr(px(LIST_PAD_X - 8.0))
-        .gap_2()
-        .items_center()
-        .child(controls)
-        .child(window_drag(div().id("brain-learning-drag")).flex_1().h_full())
-        .when(view.learning_section == LearningSection::Agenda, |this| {
-            let open = view.agenda_form_open;
-            this.child(
-                secondary_button("brain-agenda-add")
-                    .small()
-                    .label(if open { "Close" } else { "Add gap" })
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.agenda_form_open = !this.agenda_form_open;
-                        cx.notify();
-                    })),
-            )
-        })
-        .into_any_element()
+    let mut trailing = Vec::new();
+    if view.learning_section == LearningSection::Agenda {
+        let open = view.agenda_form_open;
+        trailing.push(
+            secondary_button("brain-agenda-add")
+                .small()
+                .label(if open { "Close" } else { "Add gap" })
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.agenda_form_open = !this.agenda_form_open;
+                    cx.notify();
+                }))
+                .into_any_element(),
+        );
+    }
+    view.header_row(
+        "brain-learning-drag",
+        vec![controls.into_any_element()],
+        trailing,
+        view.collapsed_title(&context.names),
+        rush,
+    )
 }
 
 fn render_health(
@@ -219,20 +219,12 @@ fn render_health(
                     .into_any_element(),
             );
         } else {
-            sections.push(
-                v_flex()
-                    .w_full()
-                    .gap_px()
-                    .child(div().px_2().pb_1().child(parts::heading(
-                        "Improvement ledger",
-                        Some(shown.len()),
-                        rush,
-                    )))
-                    .children(shown.into_iter().map(|entry| {
-                        sim_row(entry, selected_id == Some(entry.id.as_str()), now, rush, cx)
-                    }))
-                    .into_any_element(),
-            );
+            let count = shown.len();
+            let rows: Vec<AnyElement> = shown
+                .into_iter()
+                .map(|entry| sim_row(entry, selected_id == Some(entry.id.as_str()), now, rush, cx))
+                .collect();
+            sections.push(parts::group("Improvement ledger", Some(count), rows, rush));
         }
     }
 
@@ -244,7 +236,7 @@ fn render_health(
             v_flex()
                 .w_full()
                 .gap_4()
-                .px(px(LIST_PAD_X - 8.0))
+                .px(px(LIST_PAD_X))
                 .pt_2()
                 .pb_5()
                 .children(sections),
@@ -291,7 +283,6 @@ fn sim_row(
     rush: RushTheme,
     cx: &mut Context<BrainView>,
 ) -> AnyElement {
-    let id = entry.id.clone();
     let mut meta = vec![
         scope_display(&entry.target_scope),
         sim_status_label(&entry.status).to_owned(),
@@ -301,42 +292,22 @@ fn sim_row(
     }
     meta.push(format_day(&entry.updated_at, now));
 
-    let row = v_flex()
-        .id(SharedString::from(format!("brain-sim-{}", entry.id)))
-        .w_full()
-        .gap(px(2.0))
-        .px(px(7.0))
-        .py(px(7.0))
-        .rounded(px(8.0))
-        .cursor_pointer()
-        .when(selected, |this| this.bg(rush.selection))
-        .when(!selected, |this| this.hover(|s| s.bg(rush.fill)))
-        .active(|s| s.bg(rush.selection));
-    parts::activatable(row, rush, cx, move |this, window, cx| {
-        let next = Selected::SimEntry(id.clone());
-        let toggled = (this.selected.as_ref() != Some(&next)).then_some(next);
-        this.select(toggled, window, cx);
-    })
-    .child(
-        div()
-            .truncate()
-            .text_size(TYPE_BODY)
-            .line_height(px(20.0))
-            .text_color(rush.text)
-            .child(entry.issue_key.clone()),
+    parts::list_row(
+        format!("brain-sim-{}", entry.id),
+        Selected::SimEntry(entry.id.clone()),
+        selected,
+        rush,
+        cx,
     )
-    .child(
-        div()
-            .truncate()
-            .text_size(TYPE_MICRO)
-            .line_height(px(16.0))
-            .text_color(if entry.status == "stale_model" {
-                rush.attention
-            } else {
-                rush.text_subtle
-            })
-            .child(meta.join(" · ")),
-    )
+    .child(parts::row_title(entry.issue_key.clone(), rush))
+    .child(parts::row_meta(
+        meta.join(" · "),
+        if entry.status == "stale_model" {
+            rush.attention
+        } else {
+            rush.text_subtle
+        },
+    ))
     .into_any_element()
 }
 
@@ -540,20 +511,12 @@ fn render_agenda(
         if group.is_empty() {
             continue;
         }
-        sections.push(
-            v_flex()
-                .w_full()
-                .gap_px()
-                .child(div().px_2().pb_1().child(parts::heading(
-                    title,
-                    Some(group.len()),
-                    rush,
-                )))
-                .children(group.into_iter().map(|item| {
-                    agenda_row(item, selected_id == Some(item.id.as_str()), now, rush, cx)
-                }))
-                .into_any_element(),
-        );
+        let count = group.len();
+        let rows: Vec<AnyElement> = group
+            .into_iter()
+            .map(|item| agenda_row(item, selected_id == Some(item.id.as_str()), now, rush, cx))
+            .collect();
+        sections.push(parts::group(title, Some(count), rows, rush));
     }
 
     div()
@@ -564,7 +527,7 @@ fn render_agenda(
             v_flex()
                 .w_full()
                 .gap_4()
-                .px(px(LIST_PAD_X - 8.0))
+                .px(px(LIST_PAD_X))
                 .pt_2()
                 .pb_5()
                 .children(sections),
@@ -579,7 +542,6 @@ fn agenda_row(
     rush: RushTheme,
     cx: &mut Context<BrainView>,
 ) -> AnyElement {
-    let id = item.id.clone();
     let meta = format!(
         "{} · Seen {} · {} · {}",
         scope_display(&item.target_scope),
@@ -587,42 +549,22 @@ fn agenda_row(
         agenda_status_label(&item.status),
         format_day(&item.updated_at, now),
     );
-    let row = v_flex()
-        .id(SharedString::from(format!("brain-agenda-{}", item.id)))
-        .w_full()
-        .gap(px(2.0))
-        .px(px(7.0))
-        .py(px(7.0))
-        .rounded(px(8.0))
-        .cursor_pointer()
-        .when(selected, |this| this.bg(rush.selection))
-        .when(!selected, |this| this.hover(|s| s.bg(rush.fill)))
-        .active(|s| s.bg(rush.selection));
-    parts::activatable(row, rush, cx, move |this, window, cx| {
-        let next = Selected::Agenda(id.clone());
-        let toggled = (this.selected.as_ref() != Some(&next)).then_some(next);
-        this.select(toggled, window, cx);
-    })
-    .child(
-        div()
-            .truncate()
-            .text_size(TYPE_BODY)
-            .line_height(px(20.0))
-            .text_color(rush.text)
-            .child(item.summary.clone()),
+    parts::list_row(
+        format!("brain-agenda-{}", item.id),
+        Selected::Agenda(item.id.clone()),
+        selected,
+        rush,
+        cx,
     )
-    .child(
-        div()
-            .truncate()
-            .text_size(TYPE_MICRO)
-            .line_height(px(16.0))
-            .text_color(if item.status == "failed" {
-                rush.danger
-            } else {
-                rush.text_subtle
-            })
-            .child(meta),
-    )
+    .child(parts::row_title(item.summary.clone(), rush))
+    .child(parts::row_meta(
+        meta,
+        if item.status == "failed" {
+            rush.danger
+        } else {
+            rush.text_subtle
+        },
+    ))
     .into_any_element()
 }
 
@@ -743,6 +685,12 @@ fn render_research(
         _ => None,
     };
 
+    let count = shown.len();
+    let rows: Vec<AnyElement> = shown
+        .into_iter()
+        .map(|brief| brief_row(brief, selected_id == Some(brief.id.as_str()), now, rush, cx))
+        .collect();
+
     div()
         .id("brain-research-scroll")
         .size_full()
@@ -751,7 +699,7 @@ fn render_research(
             v_flex()
                 .w_full()
                 .gap_3()
-                .px(px(LIST_PAD_X - 8.0))
+                .px(px(LIST_PAD_X))
                 .pt_2()
                 .pb_5()
                 .child(
@@ -764,19 +712,7 @@ fn render_research(
                             "Third-party web research stays read-only and never edits prompts, Guidance, or skills directly.",
                         ),
                 )
-                .child(
-                    v_flex()
-                        .w_full()
-                        .gap_px()
-                        .child(div().px_2().pb_1().child(parts::heading(
-                            "Research briefs",
-                            Some(shown.len()),
-                            rush,
-                        )))
-                        .children(shown.into_iter().map(|brief| {
-                            brief_row(brief, selected_id == Some(brief.id.as_str()), now, rush, cx)
-                        })),
-                ),
+                .child(parts::group("Research briefs", Some(count), rows, rush)),
         )
         .into_any_element()
 }
@@ -788,7 +724,6 @@ fn brief_row(
     rush: RushTheme,
     cx: &mut Context<BrainView>,
 ) -> AnyElement {
-    let id = brief.id.clone();
     let flagged = brief.lint_status == "flagged";
     let lint_label = if flagged { "Flagged" } else { "Passed lint" };
     let meta = format!(
@@ -798,22 +733,13 @@ fn brief_row(
         lint_label,
         format_day(&brief.freshness_at, now),
     );
-    let row = v_flex()
-        .id(SharedString::from(format!("brain-brief-{}", brief.id)))
-        .w_full()
-        .gap(px(2.0))
-        .px(px(7.0))
-        .py(px(7.0))
-        .rounded(px(8.0))
-        .cursor_pointer()
-        .when(selected, |this| this.bg(rush.selection))
-        .when(!selected, |this| this.hover(|s| s.bg(rush.fill)))
-        .active(|s| s.bg(rush.selection));
-    parts::activatable(row, rush, cx, move |this, window, cx| {
-        let next = Selected::Brief(id.clone());
-        let toggled = (this.selected.as_ref() != Some(&next)).then_some(next);
-        this.select(toggled, window, cx);
-    })
+    parts::list_row(
+        format!("brain-brief-{}", brief.id),
+        Selected::Brief(brief.id.clone()),
+        selected,
+        rush,
+        cx,
+    )
     .child(
         h_flex()
             .gap_1p5()
@@ -825,29 +751,12 @@ fn brief_row(
                         .text_color(rush.danger),
                 )
             })
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(TYPE_BODY)
-                    .line_height(px(20.0))
-                    .text_color(rush.text)
-                    .child(brief.query.clone()),
-            ),
+            .child(parts::row_title(brief.query.clone(), rush).flex_1().min_w_0()),
     )
-    .child(
-        div()
-            .truncate()
-            .text_size(TYPE_MICRO)
-            .line_height(px(16.0))
-            .text_color(if flagged {
-                rush.danger
-            } else {
-                rush.text_subtle
-            })
-            .child(meta),
-    )
+    .child(parts::row_meta(
+        meta,
+        if flagged { rush.danger } else { rush.text_subtle },
+    ))
     .into_any_element()
 }
 

@@ -2,6 +2,7 @@ pub mod board;
 pub mod brain;
 pub mod channels;
 pub mod connect;
+pub mod inspector_box;
 pub mod metrics;
 pub mod chat;
 pub mod links;

@@ -110,6 +110,9 @@ fn build_tooling_section(tools: &[ToolDefinition]) -> Vec<String> {
     if tools.iter().any(|tool| tool.name == "message_agent") {
         lines.push("Before messaging another bot or coordinating on `/board`, load `team-coordination`.".to_owned());
     }
+    if tools.iter().any(|tool| tool.name == "channel_roles") {
+        lines.push("When the operator asks to change who leads an outside channel, a seat's role, or a person's role there, use `channel_roles` (Main in operator chat only).".to_owned());
+    }
     lines.push(OPERATOR_ADMIN_NOTE.to_owned());
     lines.push(String::new());
     lines

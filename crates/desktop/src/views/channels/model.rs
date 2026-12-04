@@ -1,8 +1,11 @@
-//! Rules of the Channels page (web `ChannelsPage`): labels, what each channel shows and the
-//! request bodies for the operator-only channel routes.
+//! Rules of the Channels page: labels, what each channel and its review sections show, and the
+//! request bodies for the operator-only channel routes (docs/features/channels.md#review).
 
+use chrono::{DateTime, TimeZone};
 use serde::Deserialize;
 use serde_json::{Value, json};
+
+use crate::models::board::{BoardDotTone, board_status_tone, task_status_label};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -53,66 +56,11 @@ pub enum SeatRole {
 }
 
 impl SeatRole {
-    pub const ALL: [Self; 3] = [Self::Lead, Self::Member, Self::Observer];
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Lead => "lead",
-            Self::Member => "member",
-            Self::Observer => "observer",
-        }
-    }
-
     pub fn label(self) -> &'static str {
         match self {
             Self::Lead => "Lead",
             Self::Member => "Member",
             Self::Observer => "Observer",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SenderRole {
-    Operator,
-    Staff,
-    Customer,
-    Blocked,
-}
-
-/// The roles the operator can give a person (never `operator`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ParticipantRole {
-    Customer,
-    Staff,
-    Blocked,
-}
-
-impl ParticipantRole {
-    pub const ALL: [Self; 3] = [Self::Customer, Self::Staff, Self::Blocked];
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Customer => "customer",
-            Self::Staff => "staff",
-            Self::Blocked => "blocked",
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Customer => "Customer",
-            Self::Staff => "Staff",
-            Self::Blocked => "Blocked",
-        }
-    }
-
-    fn from_sender(role: Option<SenderRole>) -> Self {
-        match role {
-            Some(SenderRole::Staff) => Self::Staff,
-            Some(SenderRole::Blocked) => Self::Blocked,
-            _ => Self::Customer,
         }
     }
 }
@@ -148,39 +96,34 @@ pub struct Channel {
     pub notes: String,
     #[serde(default)]
     pub seats: Vec<ChannelSeat>,
+    /// The lead's one-line headline, `""` when it has written none.
     #[serde(default)]
-    pub last_message_at: Option<String>,
+    pub headline: String,
+    /// The lead's short summary, `""` when it has written none.
     #[serde(default)]
-    pub message_count: u64,
+    pub summary: String,
+    /// Incoming messages held while the chat is not active.
+    #[serde(default)]
+    pub held_count: u64,
 }
 
+/// An incoming or outgoing message; the page shows only a pending chat's held ones.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChannelMessage {
     pub id: String,
     pub direction: String,
     #[serde(default)]
-    pub sender_user_id: Option<String>,
-    #[serde(default)]
     pub sender_name: Option<String>,
-    #[serde(default)]
-    pub sender_role: Option<SenderRole>,
-    #[serde(default)]
-    pub bot_id: Option<String>,
     #[serde(default)]
     pub text: String,
     #[serde(default)]
     pub state: String,
-    #[serde(default)]
-    pub error: Option<String>,
     pub created_at: String,
 }
 
 pub const NOTES_MAX_CHARS: usize = 4000;
-pub const NOTES_PLACEHOLDER: &str =
-    "For example: reply in English, keep it short, never quote prices.";
-pub const PENDING_BANNER: &str = "Nobody answers here yet. Set the channel to Active to let its lead bot reply, or Blocked to ignore it.";
-pub const PRIVACY_HINT: &str = "In a Telegram group a bot sees every message only with privacy mode off in BotFather or as a group admin; otherwise it sees commands, mentions and replies to it.";
+pub const NOTES_PLACEHOLDER: &str = "Tell the bots how to work in this chat";
 pub const EMPTY_TITLE: &str = "No outside chats yet";
 pub const EMPTY_BODY: &str = "Connect a bot to Telegram from its card on Home, then add the bot to a group or send it a message. New chats wait here until you review them.";
 
@@ -200,6 +143,29 @@ pub fn platform_label(platform: &str) -> &str {
     }
 }
 
+/// The uppercase first letter or digit of a name, `"?"` when it has none.
+pub fn initial(name: &str) -> String {
+    name.chars()
+        .find(|c| c.is_alphanumeric())
+        .map(|c| c.to_uppercase().collect())
+        .unwrap_or_else(|| "?".to_owned())
+}
+
+/// What a list row's avatar shows: people for a group, `#` for a topic, the initial of a DM.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KindMark {
+    Group,
+    Topic,
+    Initial(String),
+}
+
+/// A list row's second line; `waiting` lines are in the attention colour.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListMeta {
+    pub text: String,
+    pub waiting: bool,
+}
+
 impl Channel {
     /// The chat's title, or its kind when the platform gave none.
     pub fn display_title(&self) -> String {
@@ -211,37 +177,33 @@ impl Channel {
         }
     }
 
-    /// "Telegram · Group".
-    pub fn place_line(&self) -> String {
-        format!(
-            "{} · {}",
-            platform_label(&self.platform),
-            kind_label(&self.kind)
-        )
+    /// "N new messages" while pending with held messages, else the lead's headline, else the
+    /// platform.
+    pub fn list_meta(&self) -> ListMeta {
+        if self.state == ChannelState::Pending && self.held_count > 0 {
+            let n = self.held_count;
+            return ListMeta {
+                text: format!("{n} new {}", if n == 1 { "message" } else { "messages" }),
+                waiting: true,
+            };
+        }
+        let headline = self.headline.trim();
+        ListMeta {
+            text: if headline.is_empty() {
+                platform_label(&self.platform).to_owned()
+            } else {
+                headline.to_owned()
+            },
+            waiting: false,
+        }
     }
 
-    /// "Telegram · Group · Dino, Builder" (or "no bots").
-    pub fn list_line(&self) -> String {
-        let bots: Vec<&str> = self.seats.iter().map(|s| s.bot_name.as_str()).collect();
-        let bots = if bots.is_empty() {
-            "no bots".to_owned()
-        } else {
-            bots.join(", ")
-        };
-        format!("{} · {bots}", self.place_line())
-    }
-
-    pub fn shows_privacy_hint(&self) -> bool {
-        self.platform == "telegram" && self.kind != "dm"
-    }
-
-    pub fn bot_name<'a>(&'a self, bot_id: Option<&'a str>) -> &'a str {
-        self.seats
-            .iter()
-            .find(|s| Some(s.bot_id.as_str()) == bot_id)
-            .map(|s| s.bot_name.as_str())
-            .or(bot_id)
-            .unwrap_or("bot")
+    pub fn kind_mark(&self) -> KindMark {
+        match self.kind.as_str() {
+            "group" => KindMark::Group,
+            "topic" => KindMark::Topic,
+            _ => KindMark::Initial(initial(&self.display_title())),
+        }
     }
 }
 
@@ -252,63 +214,324 @@ pub fn selected_channel<'a>(channels: &'a [Channel], picked: Option<&str>) -> Op
         .or_else(|| channels.first())
 }
 
-/// Messages the transcript shows: skipped ones are hidden.
-pub fn visible_messages(messages: &[ChannelMessage]) -> Vec<&ChannelMessage> {
-    messages.iter().filter(|m| m.state != "skipped").collect()
+/// The pick after a list refresh: the channel shown before, while it still exists, else the
+/// new first. Pinning it keeps a reorder (a new message, a new pending chat) from swapping
+/// the open chat under the operator.
+pub fn kept_pick(channels: &[Channel], shown: Option<&str>) -> Option<String> {
+    selected_channel(channels, shown).map(|c| c.id.clone())
+}
+
+/// A pending chat's waiting messages: incoming and held, in the order they came.
+pub fn held_messages(messages: &[ChannelMessage]) -> Vec<&ChannelMessage> {
+    messages
+        .iter()
+        .filter(|m| m.direction == "in" && m.state == "held")
+        .collect()
 }
 
 impl ChannelMessage {
-    pub fn incoming(&self) -> bool {
-        self.direction == "in"
-    }
-
-    pub fn author<'a>(&'a self, channel: &'a Channel) -> &'a str {
-        if self.incoming() {
-            self.sender_name.as_deref().unwrap_or("Someone")
-        } else {
-            channel.bot_name(self.bot_id.as_deref())
-        }
-    }
-
-    /// "operator" / "staff" / "customer" / "blocked" for a person, "bot" for the bots.
-    pub fn role_badge(&self) -> &'static str {
-        if !self.incoming() {
-            return "bot";
-        }
-        match self.sender_role {
-            Some(SenderRole::Operator) => "operator",
-            Some(SenderRole::Staff) => "staff",
-            Some(SenderRole::Blocked) => "blocked",
-            Some(SenderRole::Customer) | None => "customer",
-        }
-    }
-
-    /// `held` and `failed` are marked; other states are not.
-    pub fn state_badge(&self) -> Option<(&'static str, Tone)> {
-        match self.state.as_str() {
-            "held" => Some(("held", Tone::Attention)),
-            "failed" => Some(("failed", Tone::Danger)),
-            _ => None,
-        }
-    }
-
-    /// The person whose role the operator may set here: never a bot or the operator.
-    pub fn settable_sender(&self) -> Option<(&str, ParticipantRole)> {
-        if !self.incoming() || self.sender_role == Some(SenderRole::Operator) {
-            return None;
-        }
-        let user = self.sender_user_id.as_deref().filter(|u| !u.is_empty())?;
-        Some((user, ParticipantRole::from_sender(self.sender_role)))
+    pub fn sender(&self) -> &str {
+        self.sender_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .unwrap_or("Someone")
     }
 }
 
-/// Blocking a channel or a person asks first; other changes save at once.
+// ---- What the bots did
+
+/// One thing a bot did in or for the chat (`GET /api/channels/:id/activity`).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelActivity {
+    pub id: String,
+    #[serde(default)]
+    pub bot_id: String,
+    pub bot_name: String,
+    /// A server-written sentence that follows the bot's name; it already names the peer.
+    pub text: String,
+    #[serde(default)]
+    pub peer_bot_name: Option<String>,
+    #[serde(default)]
+    pub task_title: Option<String>,
+    #[serde(default)]
+    pub failed: bool,
+    #[serde(default)]
+    pub error: Option<String>,
+    pub at: String,
+}
+
+/// A run of sentence text, `strong` for a bot's name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Span {
+    pub text: String,
+    pub strong: bool,
+}
+
+fn span(text: impl Into<String>, strong: bool) -> Span {
+    Span {
+        text: text.into(),
+        strong,
+    }
+}
+
+/// Where `name` sits in `text` as a whole word (not inside a longer word).
+fn whole_word(text: &str, name: &str) -> Option<usize> {
+    if name.is_empty() {
+        return None;
+    }
+    text.match_indices(name).map(|(at, _)| at).find(|&at| {
+        let before = text[..at].chars().next_back();
+        let after = text[at + name.len()..].chars().next();
+        !before.is_some_and(char::is_alphanumeric) && !after.is_some_and(char::is_alphanumeric)
+    })
+}
+
+impl ChannelActivity {
+    /// The bot's name, then the server's sentence with the peer's name in it marked; the
+    /// sentence stays verbatim when the peer's name is not a whole word in it.
+    pub fn sentence(&self) -> Vec<Span> {
+        let mut spans = vec![span(self.bot_name.clone(), true)];
+        let text = self.text.trim();
+        let peer = self.peer_bot_name.as_deref().map(str::trim).unwrap_or("");
+        match whole_word(text, peer) {
+            Some(at) => {
+                spans.push(span(format!(" {}", &text[..at]), false));
+                spans.push(span(peer, true));
+                let rest = &text[at + peer.len()..];
+                if !rest.is_empty() {
+                    spans.push(span(rest, false));
+                }
+            }
+            None => spans.push(span(format!(" {text}"), false)),
+        }
+        spans
+    }
+
+    /// A failure's fixed label.
+    pub fn failure(&self) -> Option<&str> {
+        self.failed.then(|| {
+            self.error
+                .as_deref()
+                .map(str::trim)
+                .filter(|e| !e.is_empty())
+                .unwrap_or("Something went wrong")
+        })
+    }
+
+    /// The title of the task a bot started.
+    pub fn detail(&self) -> Option<&str> {
+        self.task_title
+            .as_deref()
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+    }
+}
+
+/// One day of activity: its label ("Today", "30 Nov") and each row with its time.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ActivityDay<'a> {
+    pub label: String,
+    pub rows: Vec<(&'a ChannelActivity, String)>,
+}
+
+/// Activity (newest first) in runs of one local day each.
+pub fn activity_days<'a, Tz: TimeZone>(
+    items: &'a [ChannelActivity],
+    now: &DateTime<Tz>,
+) -> Vec<ActivityDay<'a>>
+where
+    Tz::Offset: std::fmt::Display,
+{
+    let mut days: Vec<ActivityDay<'a>> = Vec::new();
+    for item in items {
+        let at = DateTime::parse_from_rfc3339(&item.at)
+            .ok()
+            .map(|at| at.with_timezone(&now.timezone()));
+        let label = crate::models::brain::format_day(&item.at, now);
+        let time = at
+            .map(|at| at.format("%H:%M").to_string())
+            .unwrap_or_default();
+        match days.last_mut() {
+            Some(day) if day.label == label => day.rows.push((item, time)),
+            _ => days.push(ActivityDay {
+                label,
+                rows: vec![(item, time)],
+            }),
+        }
+    }
+    days
+}
+
+// ---- Started from this chat
+
+/// A board task started from the chat, or something from it that needs the operator
+/// (`GET /api/channels/:id/tasks`).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelWork {
+    pub id: String,
+    /// `task`, `question`, `blocker` or `review_request`.
+    #[serde(default)]
+    pub kind: String,
+    pub title: String,
+    #[serde(default)]
+    pub bot_name: Option<String>,
+    /// The task's board status, or `needs_you`.
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub needs_you: bool,
+    #[serde(default)]
+    pub task_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChipTone {
+    NeedsYou,
+    Board(BoardDotTone),
+}
+
+/// Where a row opens.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WorkLink {
+    /// The task's Board drawer.
+    Task(String),
+    /// Where the Attention List sends what waits on the operator.
+    Attention,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkIcon {
+    Task,
+    Question,
+    Blocker,
+    Review,
+}
+
+impl ChannelWork {
+    /// The status chip: "Needs you", or the task's Board column label and dot.
+    pub fn chip(&self) -> (&'static str, ChipTone) {
+        if self.needs_you {
+            ("Needs you", ChipTone::NeedsYou)
+        } else {
+            (
+                task_status_label(&self.status),
+                ChipTone::Board(board_status_tone(&self.status)),
+            )
+        }
+    }
+
+    pub fn link(&self) -> Option<WorkLink> {
+        if self.needs_you {
+            return Some(WorkLink::Attention);
+        }
+        self.task_id
+            .as_deref()
+            .filter(|id| !id.is_empty())
+            .map(|id| WorkLink::Task(id.to_owned()))
+    }
+
+    pub fn icon(&self) -> WorkIcon {
+        match self.kind.as_str() {
+            "question" => WorkIcon::Question,
+            "blocker" => WorkIcon::Blocker,
+            "review_request" => WorkIcon::Review,
+            _ => WorkIcon::Task,
+        }
+    }
+
+    /// The assignee, or the bot asking.
+    pub fn byline(&self) -> &str {
+        self.bot_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+            .unwrap_or(if self.needs_you {
+                "A bot"
+            } else {
+                "Unassigned"
+            })
+    }
+}
+
+/// What needs the operator first, then the tasks, each in the server's order.
+pub fn work_rows(items: &[ChannelWork]) -> Vec<&ChannelWork> {
+    let mut rows: Vec<&ChannelWork> = items.iter().collect();
+    rows.sort_by_key(|w| !w.needs_you);
+    rows
+}
+
+// ---- People
+
+/// Someone who wrote in the chat, or the operator (`GET /api/channels/:id/people`).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelPerson {
+    #[serde(default)]
+    pub display_name: String,
+    #[serde(default)]
+    pub username: Option<String>,
+    /// `operator`, `staff`, `customer` or `blocked`; platform-wide.
+    #[serde(default)]
+    pub role: String,
+    #[serde(default)]
+    pub is_operator: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PersonRow {
+    pub name: String,
+    pub role: String,
+    pub initial: String,
+}
+
+fn person_role_label(role: &str) -> String {
+    match role {
+        "operator" => "Operator".to_owned(),
+        "staff" => "Staff".to_owned(),
+        "customer" | "" => "Customer".to_owned(),
+        "blocked" => "Blocked".to_owned(),
+        other => other.to_owned(),
+    }
+}
+
+/// The operator first, shown as "You", then everyone else; roles are read-only text.
+pub fn people_rows(people: &[ChannelPerson]) -> Vec<PersonRow> {
+    let mut sorted: Vec<&ChannelPerson> = people.iter().collect();
+    sorted.sort_by_key(|p| !p.is_operator);
+    sorted
+        .into_iter()
+        .map(|p| {
+            let name = if p.is_operator {
+                "You".to_owned()
+            } else if !p.display_name.trim().is_empty() {
+                p.display_name.trim().to_owned()
+            } else if let Some(user) = p
+                .username
+                .as_deref()
+                .map(str::trim)
+                .filter(|u| !u.is_empty())
+            {
+                format!("@{user}")
+            } else {
+                "Someone".to_owned()
+            };
+            PersonRow {
+                initial: initial(&name),
+                role: person_role_label(if p.is_operator { "operator" } else { &p.role }),
+                name,
+            }
+        })
+        .collect()
+}
+
+// ---- Changes
+
+/// Blocking a channel asks first; other changes save at once.
 pub fn state_needs_confirmation(current: ChannelState, next: ChannelState) -> bool {
     next == ChannelState::Blocked && current != ChannelState::Blocked
-}
-
-pub fn participant_needs_confirmation(current: ParticipantRole, next: ParticipantRole) -> bool {
-    next == ParticipantRole::Blocked && current != ParticipantRole::Blocked
 }
 
 pub fn state_body(state: ChannelState) -> Value {
@@ -326,45 +549,39 @@ pub fn notes_body(notes: &str) -> Result<Value, String> {
     Ok(json!({ "notes": notes }))
 }
 
-pub fn role_body(role: &str) -> Value {
-    json!({ "role": role })
-}
-
 pub fn channel_path(id: &str) -> String {
-    format!("/api/channels/{}", crate::client::ApiClient::path_segment(id))
+    format!(
+        "/api/channels/{}",
+        crate::client::ApiClient::path_segment(id)
+    )
 }
 
 pub fn messages_path(id: &str) -> String {
     format!("{}/messages", channel_path(id))
 }
 
-pub fn seat_path(id: &str, bot_id: &str) -> String {
-    format!(
-        "{}/seats/{}",
-        channel_path(id),
-        crate::client::ApiClient::path_segment(bot_id)
-    )
+pub fn activity_path(id: &str) -> String {
+    format!("{}/activity", channel_path(id))
 }
 
-pub fn participant_path(platform: &str, user_id: &str) -> String {
-    format!(
-        "/api/channel-participants/{}/{}",
-        crate::client::ApiClient::path_segment(platform),
-        crate::client::ApiClient::path_segment(user_id)
-    )
+pub fn tasks_path(id: &str) -> String {
+    format!("{}/tasks", channel_path(id))
+}
+
+pub fn people_path(id: &str) -> String {
+    format!("{}/people", channel_path(id))
 }
 
 /// Which change a channel request makes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChannelChange {
     State,
-    Seat,
     Notes,
 }
 
 impl ChannelChange {
-    /// Only a notes save refills the notes field from the server; a state or seat change
-    /// keeps notes the operator is still typing.
+    /// Only a notes save refills the notes field from the server; a state change keeps notes
+    /// the operator is still typing.
     pub fn refills_notes(self) -> bool {
         self == Self::Notes
     }

@@ -260,14 +260,17 @@ api_routes! {
         GET routes::channels::get => "Read one outside chat with its seats",
         PATCH routes::channels::update [body crate::routes::channels::UpdateChannelRequest] => "Set an outside chat's state or notes",
     }
-    "/api/channels/:id/seats/:bot" {
-        PUT routes::channels::put_seat [body crate::routes::channels::RoleRequest] => "Set a seated bot's role in an outside chat",
-    }
     "/api/channels/:id/messages" {
         GET routes::channels::messages => "Read an outside chat's recent messages in and out",
     }
-    "/api/channel-participants/:platform/:user" {
-        PUT routes::channels::put_participant [body crate::routes::channels::RoleRequest] => "Set a person's role on an outside platform",
+    "/api/channels/:id/activity" {
+        GET routes::channels::activity => "Read what the bots did in an outside chat, newest first",
+    }
+    "/api/channels/:id/tasks" {
+        GET routes::channels::tasks => "Read board tasks started from an outside chat and what from it needs the operator",
+    }
+    "/api/channels/:id/people" {
+        GET routes::channels::people => "Read who wrote in an outside chat, and the operator, with platform roles",
     }
     "/api/background-processes" {
         GET routes::background_processes::list => "List the background processes the caller sees",

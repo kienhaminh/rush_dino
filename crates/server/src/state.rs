@@ -72,6 +72,8 @@ impl AppState {
         ));
         let mut platforms = crate::channels::ChannelPlatformRegistry::new();
         platforms.register(telegram.clone());
+        let channel_platforms = Arc::new(platforms);
+        cfg.runtime.set_channel_platforms(channel_platforms.clone());
         Self {
             workers: crate::workers::WorkerSupervisor::new(),
             workers_started: Arc::new(tokio::sync::OnceCell::new()),
@@ -96,7 +98,7 @@ impl AppState {
             )),
             mcp_manager: cfg.mcp_manager,
             telegram,
-            channel_platforms: Arc::new(platforms),
+            channel_platforms,
             pairing: Arc::new(PairingStore::default()),
             update_check_lock: Arc::new(tokio::sync::Mutex::new(())),
         }

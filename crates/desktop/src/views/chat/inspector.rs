@@ -20,6 +20,10 @@ use crate::theme::{
     TYPE_SECONDARY, ghost_button, icon_button, section_label,
 };
 use crate::views::chat::avatar::render_bot_avatar;
+use crate::views::inspector_box::{
+    INSPECTOR_BOX_RADIUS, INSPECTOR_ROW_HEIGHT, INSPECTOR_ROW_PAD_X, INSPECTOR_ROW_RADIUS,
+    box_row_corners, inspector_box, inspector_section,
+};
 use crate::views::chat::model_picker::ModelPicker;
 use crate::views::chat::view::ChatView;
 
@@ -323,47 +327,6 @@ const CLOSE_INSET: f32 = super::transcript::HEADER_PILL_TOP + (46.0 - 28.0) / 2.
 
 /// Inspector column width (mock `.ins`, web Bot Info panel).
 const INSPECTOR_WIDTH: f32 = 340.0;
-/// Inspector box corner radius (mock `.box`).
-const INSPECTOR_BOX_RADIUS: f32 = 10.0;
-/// Row height inside an inspector box (mock `.kv2` / `.sg`).
-const INSPECTOR_ROW_HEIGHT: f32 = 40.0;
-/// Rows fill their box edge to edge, like the Telegram row: their hover fill rounds only the
-/// corners it shares with the box (its inner radius, inside the 1px ring), and their side
-/// padding keeps content 11px in.
-const INSPECTOR_ROW_RADIUS: f32 = INSPECTOR_BOX_RADIUS - 1.0;
-const INSPECTOR_ROW_PAD_X: f32 = 11.0;
-
-/// Section label (13/18 `textSubtle`, 2px inset) above its body, 6px apart.
-fn inspector_section(label: &'static str, body: impl IntoElement, rush: RushTheme) -> AnyElement {
-    v_flex()
-        .w_full()
-        .gap_1p5()
-        .child(section_label(label, &rush).px(px(2.0)))
-        .child(body)
-        .into_any_element()
-}
-
-/// Rounds a box row's hover fill only at the box corners it touches: the top pair on the
-/// first row, the bottom pair on the last.
-fn box_row_corners<E: gpui::Styled>(row: E, first: bool, last: bool) -> E {
-    let radius = px(INSPECTOR_ROW_RADIUS);
-    let row = if first { row.rounded_t(radius) } else { row };
-    if last { row.rounded_b(radius) } else { row }
-}
-
-/// Inspector box: rows on `canvas` inside a 1px `hair` ring with 10px corners; rows run
-/// edge to edge and show their own hover fill, not dividers (mock `.box`, a DESIGN_RULES
-/// exception).
-fn inspector_box(rows: impl IntoIterator<Item = AnyElement>, rush: RushTheme) -> Div {
-    v_flex()
-        .w_full()
-        .rounded(px(INSPECTOR_BOX_RADIUS))
-        .border_1()
-        .border_color(rush.hair)
-        .bg(rush.canvas)
-        .children(rows)
-}
-
 /// "Suggested" shortcuts with a Hide/Show toggle (mock `.sg`): the bot's routines dialog.
 fn suggested_section(
     hidden: bool,

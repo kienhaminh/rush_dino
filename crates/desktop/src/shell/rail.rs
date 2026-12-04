@@ -18,7 +18,7 @@ use std::rc::Rc;
 
 use crate::brand_logos::render_provider_logo;
 use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
-use crate::models::{ConversationRun, QuotaWindow, SubscriptionMetrics};
+use crate::models::{ConversationRun, QuotaWindow, SpaceView, SubscriptionMetrics};
 use crate::state::{AppState, NavSection, ServerStatus, SettingsSectionKind};
 use crate::theme::{ActiveRushTheme, RADIUS_MD, RADIUS_PILL, RushTheme, TYPE_MICRO, TYPE_SECONDARY};
 use crate::views::settings::usage::{
@@ -74,25 +74,7 @@ pub fn render_rail(app_state: &Entity<AppState>, _window: &mut Window, cx: &App)
         .iter()
         .filter(|space| space.installed && space.enabled)
         .map(|space| {
-            let icon_hint = space.screens.first().map(|s| s.icon.as_str()).unwrap_or("");
-            let icon = if icon_hint == "code" || space.id == "build" || space.id == "coding" {
-                KitIcon::CodeXml
-            } else if icon_hint == "file" || space.id == "office" {
-                KitIcon::BriefcaseBusiness
-            } else if icon_hint == "search" || space.id == "research" {
-                KitIcon::ZoomIn
-            } else if icon_hint == "palette" || space.id == "design" {
-                KitIcon::Palette
-            } else if space.id == "music" {
-                KitIcon::Music
-            } else {
-                KitIcon::Boxes
-            };
-            let label = space
-                .screens
-                .first()
-                .map(|s| s.label.clone())
-                .unwrap_or_else(|| capitalize(&space.id));
+            let (label, icon) = space_name_and_icon(&space.id, &state.spaces);
             (space.id.clone(), label, icon)
         })
         .collect();
@@ -271,6 +253,33 @@ fn rail_nav_item(
                 }),
         )
         .into_any_element()
+}
+
+/// A Space's name and icon as the rail shows them: its first screen's label and icon hint,
+/// else the capitalised id and an icon picked by id.
+pub(crate) fn space_name_and_icon(space_id: &str, spaces: &[SpaceView]) -> (String, KitIcon) {
+    let screen = spaces
+        .iter()
+        .find(|space| space.id == space_id)
+        .and_then(|space| space.screens.first());
+    let icon_hint = screen.map(|s| s.icon.as_str()).unwrap_or("");
+    let icon = if icon_hint == "code" || space_id == "build" || space_id == "coding" {
+        KitIcon::CodeXml
+    } else if icon_hint == "file" || space_id == "office" {
+        KitIcon::BriefcaseBusiness
+    } else if icon_hint == "search" || space_id == "research" {
+        KitIcon::ZoomIn
+    } else if icon_hint == "palette" || space_id == "design" {
+        KitIcon::Palette
+    } else if space_id == "music" {
+        KitIcon::Music
+    } else {
+        KitIcon::Boxes
+    };
+    let label = screen
+        .map(|s| s.label.clone())
+        .unwrap_or_else(|| capitalize(space_id));
+    (label, icon)
 }
 
 fn rail_button_variant(selected: bool, cx: &App) -> ButtonCustomVariant {
