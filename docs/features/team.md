@@ -103,4 +103,4 @@ Why: forwarded reports read as several voices and bury the answer. Work that wen
 | `crates/server/src/routes/system.rs` | System summary, capabilities, MCP status, and attention inbox routes |
 | `crates/server/src/routes/agent_loops.rs` | Recurring bot loop CRUD and run routes |
 | `crates/server/src/routes/runs.rs` | Run, session, and UI background run admission/listing routes |
-| `crates/desktop/src/views/team`, `crates/desktop/src/views/chat/avatar.rs`, `crates/desktop/src/views/routines`, `crates/desktop/src/views/triggers` | Bot editor, avatars and moods, recurring loops, and event triggers on Home |
+| `crates/desktop/src/views/chat/bot_form.rs`, `crates/desktop/src/views/chat/inspector.rs`, `crates/desktop/src/views/chat/avatar.rs`, `crates/desktop/src/views/routines`, `crates/desktop/src/views/triggers` | Bot editor, avatars and moods, recurring loops, and event triggers on Home |

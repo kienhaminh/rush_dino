@@ -1021,3 +1021,7 @@ impl<T: Copy + PartialEq + 'static> gpui::RenderOnce for SegmentedControl<T> {
         track
     }
 }
+
+#[cfg(test)]
+#[path = "theme_tests.rs"]
+mod theme_tests;
