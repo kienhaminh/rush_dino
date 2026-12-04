@@ -292,7 +292,6 @@ pub fn render_agent_message_note(
 
     h_flex()
         .w_full()
-        .py_1()
         .justify_center()
         .child(row)
         .into_any_element()

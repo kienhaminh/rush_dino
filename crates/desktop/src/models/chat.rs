@@ -132,6 +132,47 @@ impl ChatMessage {
     }
 }
 
+/// How the agent runtime marks the input of a turn of Dino's that something other than the
+/// operator started (its `caller::turn_input`): this line, then a blank line, then the body.
+const AGENT_TURN_MARK: &str = "[Started by agent ";
+const AGENT_TURN_END: &str = ", not the user]\n\n";
+/// How a batch of team updates (actor `team`) names each sender in its body.
+const BATCH_SENDER_MARK: &str = "### Message from `";
+/// Actors that are the app itself, not a bot: a retry after a failure and a routine.
+const APP_ACTORS: [&str; 2] = ["recovery", "loop"];
+/// Prefixes of the app's own senders: an outside chat and an event trigger.
+const APP_SENDER_PREFIXES: [&str; 2] = ["channel:", "trigger:"];
+
+/// The bots whose message started a turn of Dino's, or `None` when `content` is the
+/// operator's own words. A batch names each sender once, in order; a turn the app itself
+/// started names none.
+pub fn turn_senders(content: &str) -> Option<Vec<String>> {
+    let (actor, body) = content
+        .strip_prefix(AGENT_TURN_MARK)?
+        .split_once(AGENT_TURN_END)?;
+    if APP_ACTORS.contains(&actor) || APP_SENDER_PREFIXES.iter().any(|p| actor.starts_with(p)) {
+        return Some(Vec::new());
+    }
+    if actor != "team" {
+        return Some(vec![actor.to_owned()]);
+    }
+    let mut senders: Vec<String> = Vec::new();
+    for line in body.lines() {
+        let Some(sender) = line
+            .strip_prefix(BATCH_SENDER_MARK)
+            .and_then(|rest| rest.split_once('`'))
+            .map(|(sender, _)| sender)
+            .filter(|sender| !sender.is_empty())
+        else {
+            continue;
+        };
+        if !senders.iter().any(|known| known == sender) {
+            senders.push(sender.to_owned());
+        }
+    }
+    Some(senders)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConversationSummary {

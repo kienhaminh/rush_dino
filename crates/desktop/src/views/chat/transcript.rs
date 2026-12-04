@@ -12,7 +12,9 @@ use gpui::{
 use gpui_component::{Icon, IconName, h_flex, scroll::ScrollableElement as _, text::TextViewStyle, v_flex};
 
 use crate::client::LiveStreamDraft;
-use crate::models::{AgentMood, AgentSummary, ChatMessage, ConversationRun, InputRequest, TeamMessage};
+use crate::models::{
+    AgentMood, AgentSummary, ChatMessage, ConversationRun, InputRequest, TeamMessage, turn_senders,
+};
 use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
 use crate::theme::{
     ActiveRushTheme as _, COLUMN_MAX_WIDTH, RADIUS_PILL, RushTheme,
@@ -37,8 +39,11 @@ const SAME_SENDER_GAP: Pixels = px(4.0);
 const TRANSCRIPT_TOP_INSET: Pixels = px(56.0);
 /// Extra top space on a sender change, so the total reaches DESIGN.md's `16px`.
 const SENDER_CHANGE_EXTRA: Pixels = px(12.0);
-/// Extra top space before a handoff note (`Messaged …`), so it sits `12px` from the bubble.
+/// Extra top space before a note (`Messaged …`, `Message from …`), so it sits `12px` from the
+/// bubble above.
 const NOTE_EXTRA: Pixels = px(8.0);
+/// Extra top space on the row after a note, so the bubble it introduces sits `8px` below it.
+const AFTER_NOTE_EXTRA: Pixels = px(4.0);
 
 #[derive(Clone)]
 pub(crate) struct RenderedReply {
@@ -94,9 +99,11 @@ pub(crate) enum TranscriptRow {
         trace_element_id: Option<SharedString>,
         extra_top: Pixels,
     },
+    /// Bots Dino messaged (`Messaged`), or whose message started its turn (`Message from`).
     AgentNote {
         id: String,
         target_agent_ids: Vec<String>,
+        prefix: &'static str,
         extra_top: Pixels,
     },
     PeerHandoffNote {
@@ -142,7 +149,7 @@ pub(crate) enum TranscriptRow {
 }
 
 impl TranscriptRow {
-    fn extra_top(&self) -> Pixels {
+    pub(crate) fn extra_top(&self) -> Pixels {
         match self {
             Self::LoadOlder { .. } | Self::DayDivider(_) => px(0.0),
             Self::MainUserTurn { extra_top, .. }
@@ -156,6 +163,26 @@ impl TranscriptRow {
             | Self::FailedRun { extra_top, .. }
             | Self::PendingInputRequest { extra_top, .. } => *extra_top,
         }
+    }
+
+    fn extra_top_mut(&mut self) -> Option<&mut Pixels> {
+        match self {
+            Self::LoadOlder { .. } | Self::DayDivider(_) => None,
+            Self::MainUserTurn { extra_top, .. }
+            | Self::MainAgentTurn { extra_top, .. }
+            | Self::AgentNote { extra_top, .. }
+            | Self::PeerHandoffNote { extra_top, .. }
+            | Self::PeerOperatorMessage { extra_top, .. }
+            | Self::PeerBotReply { extra_top, .. }
+            | Self::PeerWorking { extra_top }
+            | Self::ActiveRun { extra_top, .. }
+            | Self::FailedRun { extra_top, .. }
+            | Self::PendingInputRequest { extra_top, .. } => Some(extra_top),
+        }
+    }
+
+    fn is_note(&self) -> bool {
+        matches!(self, Self::AgentNote { .. } | Self::PeerHandoffNote { .. })
     }
 }
 
@@ -316,7 +343,9 @@ pub(crate) fn build_transcript_plan_with_older(
         let last_user_prompt: Option<SharedString> = combined_messages
             .iter()
             .rev()
-            .find(|m| m.role == crate::models::ChatRole::User)
+            .find(|m| {
+                m.role == crate::models::ChatRole::User && turn_senders(&m.content).is_none()
+            })
             .map(|m| SharedString::from(m.content.clone()));
         let first_day_label = visible_turns
             .first()
@@ -333,6 +362,19 @@ pub(crate) fn build_transcript_plan_with_older(
         }
         for (ix, turn) in visible_turns.iter().enumerate() {
             match turn {
+                // A bot's message that woke Dino reads as a note of who sent it; a wake-up
+                // by the app itself (a retry, a routine, a trigger) shows nothing.
+                TranscriptTurn::User(msg) if let Some(senders) = turn_senders(&msg.content) => {
+                    if !senders.is_empty() {
+                        keys.push(format!("from:{}", msg.id));
+                        rows.push(TranscriptRow::AgentNote {
+                            id: msg.id.clone(),
+                            target_agent_ids: senders,
+                            prefix: "Message from",
+                            extra_top: NOTE_EXTRA,
+                        });
+                    }
+                }
                 TranscriptTurn::User(msg) => {
                     let trace_id = msg.trace_id.clone().filter(|_| developer_mode);
                     let trace_element_id = trace_id
@@ -402,6 +444,7 @@ pub(crate) fn build_transcript_plan_with_older(
                     rows.push(TranscriptRow::AgentNote {
                         id: group.id.clone(),
                         target_agent_ids: group.target_agent_ids.clone(),
+                        prefix: "Messaged",
                         extra_top: NOTE_EXTRA,
                     });
                 }
@@ -563,6 +606,15 @@ pub(crate) fn build_transcript_plan_with_older(
         });
     }
 
+    // A note belongs to the bubble it introduces: the row after it sits close.
+    for ix in 1..rows.len() {
+        if rows[ix - 1].is_note()
+            && let Some(extra) = rows[ix].extra_top_mut()
+        {
+            *extra = AFTER_NOTE_EXTRA;
+        }
+    }
+
     let mut hasher = DefaultHasher::new();
     if let Some(last) = rows.last() {
         hash_row_tail(last, &mut hasher);
@@ -711,8 +763,9 @@ fn render_transcript_row(
         TranscriptRow::AgentNote {
             id,
             target_agent_ids,
+            prefix,
             ..
-        } => render_agent_message_note(id, target_agent_ids, agents, "Messaged", rush, cx),
+        } => render_agent_message_note(id, target_agent_ids, agents, prefix, rush, cx),
         TranscriptRow::PeerHandoffNote {
             id,
             target_id,
