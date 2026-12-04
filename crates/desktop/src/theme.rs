@@ -764,6 +764,9 @@ pub fn secondary_button(id: impl Into<ElementId>) -> Button {
 }
 
 /// Ghost button (`sm`, labelled): `textMuted`, `fill` hover, `selection` press.
+/// The only opacity the UI uses for state: a disabled control's content.
+pub const DISABLED_OPACITY: f32 = 0.45;
+
 pub fn ghost_button(id: impl Into<ElementId>) -> Button {
     sm_button(Button::new(id).ghost())
 }
