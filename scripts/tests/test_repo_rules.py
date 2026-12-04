@@ -73,12 +73,14 @@ class RepoRulesLintTests(unittest.TestCase):
         view = self.root / "crates/desktop/src/views/foo.rs"
         view.parent.mkdir(parents=True)
         view.write_text(
-            "fn ui() { div().font_weight(FontWeight::BOLD).bg(rgb(0x112233)).shadow_md(); }\n"
+            'fn ui() { div().font_weight(FontWeight::BOLD).bg(rgb(0x112233)).shadow_md(); primary_button("a").label("OK"); primary_button("b"); }\n'
         )
         errors = self._lint()
         self.assertTrue(any("FontWeight::BOLD" in e for e in errors), errors)
         self.assertTrue(any("rgb()/rgba()/hsla()" in e for e in errors), errors)
         self.assertTrue(any(".shadow_*" in e for e in errors), errors)
+        self.assertTrue(any("generic button labels" in e for e in errors), errors)
+        self.assertTrue(any("primary_button()" in e for e in errors), errors)
 
     def test_rejects_missing_docs_json_target_and_broken_link(self):
         (self.root / "docs").mkdir()

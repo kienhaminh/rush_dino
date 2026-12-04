@@ -48,6 +48,13 @@ BOX_SHADOW_ALLOWLIST = frozenset(
     }
 )
 
+PRIMARY_BUTTON_MULTI_ALLOWLIST = frozenset(
+    {
+        "crates/desktop/src/views/settings/components.rs",
+        "crates/desktop/src/views/spaces/mod.rs",
+    }
+)
+
 MIGRATION_FILENAME_RE = re.compile(r"^\d{14}_[a-z0-9_]+\.sql$")
 CROSS_ROUTE_RE = re.compile(r"\bcrate::routes::([a-zA-Z0-9_]+)::")
 FORBIDDEN_WEIGHT_RE = re.compile(
@@ -56,6 +63,8 @@ FORBIDDEN_WEIGHT_RE = re.compile(
 RAW_COLOR_RE = re.compile(r"(?<![a-zA-Z0-9_])(?:rgb|rgba|hsla)\s*\(")
 SHADOW_HELPER_RE = re.compile(r"\.shadow_(?:2xs|xs|sm|md|lg|xl)\s*\(")
 BOX_SHADOW_CTOR_RE = re.compile(r"\bBoxShadow\s*(?:::new\s*\(|\{)")
+GENERIC_LABEL_RE = re.compile(r"""\.label\(\s*"(?:OK|Ok|Submit)"\s*\)""")
+PRIMARY_BUTTON_CALL_RE = re.compile(r"\bprimary_button\s*\(")
 BEGIN_SQL_RE = re.compile(
     r"""sqlx::query(?:_with)?\s*\(\s*["']\s*BEGIN(?:\s+(?:DEFERRED|TRANSACTION))?\s*["']"""
 )
@@ -244,6 +253,19 @@ def _check_desktop_design(root: Path, errors: list[str]) -> None:
         if rel not in BOX_SHADOW_ALLOWLIST and BOX_SHADOW_CTOR_RE.search(text):
             errors.append(
                 f"{rel}: BoxShadow literals are disallowed outside theme.rs"
+            )
+        if not rel.endswith("_tests.rs") and GENERIC_LABEL_RE.search(text):
+            errors.append(
+                f"{rel}: generic button labels ('OK'/'Submit') are disallowed; use verb-first labels"
+            )
+        if (
+            rel.startswith("crates/desktop/src/views/")
+            and not rel.endswith("_tests.rs")
+            and rel not in PRIMARY_BUTTON_MULTI_ALLOWLIST
+            and len(PRIMARY_BUTTON_CALL_RE.findall(text)) > 1
+        ):
+            errors.append(
+                f"{rel}: at most one primary_button() call per view file"
             )
 
 
