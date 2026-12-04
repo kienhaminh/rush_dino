@@ -17,7 +17,7 @@ use gpui_component::{
 use crate::fonts::{MONO_FONT_FAMILY, mono_font};
 use crate::models::ConversationRun;
 use crate::theme::{
-    BUBBLE_MAX_WIDTH, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RushTheme, TYPE_BODY, TYPE_MICRO,
+    BUBBLE_MAX_SHARE, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RushTheme, TYPE_BODY, TYPE_MICRO,
     TYPE_SECONDARY, ghost_button, icon_button,
 };
 use crate::views::chat::avatar::render_bot_avatar;
@@ -39,7 +39,7 @@ pub fn render_direct_operator_message(
         .when(add_top_gap, |this| this.pt_1p5())
         .child(
             div()
-                .max_w(BUBBLE_MAX_WIDTH)
+                .max_w(relative(BUBBLE_MAX_SHARE))
                 .px_4()
                 .py_2()
                 .rounded(RADIUS_LG)
@@ -68,7 +68,7 @@ fn render_assistant_markdown_bubble(
     md_style: TextViewStyle,
 ) -> AnyElement {
     div()
-        .max_w(BUBBLE_MAX_WIDTH)
+        .max_w(relative(BUBBLE_MAX_SHARE))
         .px_4()
         .py_3()
         .rounded(RADIUS_LG)
@@ -211,11 +211,12 @@ pub fn render_agent_message_note(
     let hidden = target_agent_ids.len().saturating_sub(shown.len());
     let compact = target_agent_ids.len() >= VISIBLE_NOTE_BOTS;
 
+    // Reads as one sentence: word gaps stay near a space's width, pills included.
     let mut row = h_flex()
         .flex_wrap()
         .items_center()
         .justify_center()
-        .gap_1()
+        .gap(px(2.0))
         .text_size(TYPE_MICRO)
         .line_height(px(16.0))
         .text_color(rush.text_subtle)
@@ -269,10 +270,10 @@ pub fn render_agent_message_note(
                     )))
                     .h(px(22.0))
                     .items_center()
-                    .gap_1p5()
+                    .gap_1()
                     .rounded(RADIUS_PILL)
-                    .pl(px(3.0))
-                    .pr(px(6.0))
+                    .pl(px(2.0))
+                    .pr(px(4.0))
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(rush.text_muted)
                     .cursor_pointer()
@@ -389,7 +390,7 @@ pub(crate) fn render_live_stream_bubble(
         .pt_1()
         .child(
             v_flex()
-                .max_w(BUBBLE_MAX_WIDTH)
+                .max_w(relative(BUBBLE_MAX_SHARE))
                 .gap_1()
                 .px_4()
                 .py_3()
@@ -468,7 +469,7 @@ fn render_waiting_bubble(label: &str, rush: RushTheme) -> AnyElement {
 pub fn render_failed_run_notice(error: Option<&str>, rush: RushTheme) -> AnyElement {
     // Inline borderless alert (DESIGN.md §4): status colour paired with an icon and label.
     h_flex()
-        .max_w(BUBBLE_MAX_WIDTH)
+        .max_w(relative(BUBBLE_MAX_SHARE))
         .items_start()
         .gap_2()
         .py_1()

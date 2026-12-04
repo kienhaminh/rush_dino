@@ -1,7 +1,7 @@
-use gpui::{Hsla, px};
+use gpui::Hsla;
 
 use super::{
-    BUBBLE_MAX_WIDTH, COLUMN_MAX_WIDTH, RADIUS_CONTROL_SM, RADIUS_LG, RADIUS_MD, RADIUS_PILL,
+    BUBBLE_MAX_SHARE, RADIUS_CONTROL_SM, RADIUS_LG, RADIUS_MD, RADIUS_PILL,
     RADIUS_SM, RADIUS_TRACK, RADIUS_XS, RushTheme, TYPE_BODY, TYPE_EYEBROW, TYPE_HEADING,
     TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE,
 };
@@ -104,5 +104,5 @@ fn radius_and_typography_scales_are_strictly_ordered() {
         assert!(pair[0] < pair[1], "type scale order violated: {pair:?}");
     }
 
-    assert!(BUBBLE_MAX_WIDTH <= COLUMN_MAX_WIDTH * 0.8 + px(0.01));
+    assert!((BUBBLE_MAX_SHARE - 0.8).abs() < f32::EPSILON, "bubbles cap at 80% of the column");
 }
