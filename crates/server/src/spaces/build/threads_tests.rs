@@ -39,6 +39,8 @@ fn task(id: &str, position: i64, status: BotTaskStatus, labels: &[&str]) -> BotT
         created_at: "2026-01-01T00:00:00Z".to_owned(),
         updated_at: "2026-01-01T00:00:00Z".to_owned(),
         completed_at: None,
+        parent_id: None,
+        areas: Vec::new(),
     }
 }
 

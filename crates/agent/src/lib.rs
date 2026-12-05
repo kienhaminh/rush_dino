@@ -58,6 +58,8 @@ mod skill_manager;
 mod steering;
 pub mod system_broker;
 pub mod system_prompt;
+pub mod team_board;
+pub mod team_hierarchy;
 pub mod team_inbox;
 pub mod team_ops;
 pub mod tool_call_metrics;
@@ -85,7 +87,8 @@ pub use agent_progress::{
 };
 pub use background_scope::BackgroundKind;
 pub use bot_tasks::{
-    BotTask, BotTaskPriority, BotTaskStatus, BotTaskStore, CreateBotTaskInput, UpdateBotTaskInput,
+    BotTask, BotTaskNote, BotTaskPriority, BotTaskStatus, BotTaskStore, CreateBotTaskInput,
+    TurnTaskOutcome, UpdateBotTaskInput,
 };
 pub use conversation_updates::ConversationCommitNotifier;
 pub use engine::assistant_runs::{AtomicRunAdmission, RunStart};

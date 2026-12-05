@@ -5,7 +5,10 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use rushdino_agent::{BotTask, BotTaskStatus, BotTaskStore, CreateBotTaskInput, UpdateBotTaskInput};
+use rushdino_agent::{
+    team_hierarchy::{HierarchyStore, OPERATOR},
+    BotTask, BotTaskNote, BotTaskStatus, BotTaskStore, CreateBotTaskInput, UpdateBotTaskInput,
+};
 use rushdino_common::{AppError, Result};
 
 use crate::{
@@ -51,7 +54,44 @@ pub async fn create_task(
 ) -> Result<Json<BotTask>> {
     validate_assigned_agent(&state, payload.assigned_agent.as_deref()).await?;
     let store = BotTaskStore::new(state.pool());
-    Ok(Json(store.create(payload).await?))
+    let task = store.create(payload).await?;
+    operator_touched(&state, task.assigned_agent.as_deref()).await?;
+    Ok(Json(task))
+}
+
+/// The operator changed a bot's board, so its auto-pull run starts over.
+async fn operator_touched(state: &AppState, bot: Option<&str>) -> Result<()> {
+    if let Some(bot) = bot {
+        HierarchyStore::new(state.pool()).reset_autopull_streak(bot).await?;
+    }
+    Ok(())
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AddNoteRequest {
+    pub body: String,
+}
+
+pub async fn list_notes(
+    Path(id): Path<String>,
+    State(state): State<AppState>,
+) -> Result<Json<Value>> {
+    let items: Vec<BotTaskNote> = BotTaskStore::new(state.pool()).notes(&id).await?;
+    Ok(Json(json!({ "items": items })))
+}
+
+/// POST /api/tasks/:id/notes — the note reaches the bot at its next turn, never mid-turn.
+pub async fn add_note(
+    Path(id): Path<String>,
+    State(state): State<AppState>,
+    Json(payload): Json<AddNoteRequest>,
+) -> Result<Json<BotTaskNote>> {
+    let store = BotTaskStore::new(state.pool());
+    let note = store.add_note(&id, OPERATOR, &payload.body).await?;
+    let task = store.get(&id).await?;
+    operator_touched(&state, task.as_ref().and_then(|t| t.assigned_agent.as_deref())).await?;
+    Ok(Json(note))
 }
 
 pub async fn get_task(
@@ -73,7 +113,9 @@ pub async fn update_task(
 ) -> Result<Json<BotTask>> {
     validate_assigned_agent(&state, payload.assigned_agent.as_deref()).await?;
     let store = BotTaskStore::new(state.pool());
-    Ok(Json(store.update(&id, payload).await?))
+    let task = store.update(&id, payload).await?;
+    operator_touched(&state, task.assigned_agent.as_deref()).await?;
+    Ok(Json(task))
 }
 
 pub async fn delete_task(

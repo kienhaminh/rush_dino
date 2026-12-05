@@ -430,3 +430,118 @@ async fn a_task_created_in_a_channel_turn_records_that_channel_as_its_origin() {
         serde_json::from_value(json!({ "title": "x", "originChannelId": "vip" })).unwrap();
     assert_eq!(body.origin_channel_id, None);
 }
+
+async fn team_with_pm() -> (tempfile::TempDir, Arc<AgentMessageStore>, TeamTasksTool) {
+    let (dir, manager, _registry, _skills, _tool) = setup_team_tasks_with_bots().await;
+    for id in ["pm", "dev", "qa", "writer"] {
+        let mut bot = crate::agent_manager::default_main_template();
+        bot.name = id.to_owned();
+        manager.save_bot(&bot).await.unwrap();
+    }
+    let pool = Arc::new(
+        rushdino_common::test_db::file_pool(&dir.path().join("data.db"))
+            .await
+            .unwrap(),
+    );
+    let hierarchy = crate::team_hierarchy::HierarchyStore::new(pool.clone());
+    hierarchy.set_reports_to("dev", Some("pm")).await.unwrap();
+    hierarchy.set_reports_to("qa", Some("pm")).await.unwrap();
+    let store = Arc::new(AgentMessageStore::new(pool.clone()));
+    let tool = TeamTasksTool::new(pool, store.clone(), manager);
+    (dir, store, tool)
+}
+
+fn as_bot(id: &str) -> ToolExecutionContext {
+    ToolExecutionContext {
+        actor_id: id.to_owned(),
+        ..Default::default()
+    }
+}
+
+async fn run(tool: &TeamTasksTool, actor: &str, args: Value) -> Result<Value> {
+    tool.execute_with_context(&as_bot(actor), args)
+        .await
+        .map(|raw| serde_json::from_str(&raw).unwrap())
+}
+
+#[tokio::test]
+async fn board_rights_follow_the_branch() {
+    let (_dir, store, tool) = team_with_pm().await;
+    let dev_task = run(&tool, "pm", json!({"action": "create", "title": "Login", "assigned_agent": "dev"}))
+        .await
+        .unwrap();
+    let dev_id = dev_task["id"].as_str().unwrap().to_owned();
+    let qa_task = run(&tool, "pm", json!({"action": "create", "title": "Checks", "assigned_agent": "qa"}))
+        .await
+        .unwrap();
+    let qa_id = qa_task["id"].as_str().unwrap().to_owned();
+
+    // A peer can neither edit nor claim another peer's task, nor assign work to it.
+    assert!(run(&tool, "dev", json!({"action": "update", "id": qa_id, "priority": "high"})).await.is_err());
+    let claim = run(&tool, "dev", json!({"action": "claim", "id": qa_id})).await.unwrap_err();
+    assert!(claim.to_string().contains("qa's board"), "{claim}");
+    assert!(run(&tool, "dev", json!({"action": "create", "title": "x", "assigned_agent": "qa"})).await.is_err());
+
+    // Unassigned new work from a bot lands on its own board.
+    let own = run(&tool, "dev", json!({"action": "create", "title": "Refactor"})).await.unwrap();
+    assert_eq!(own["assignedAgent"], "dev");
+
+    // dev lists only its own board.
+    let listed = run(&tool, "dev", json!({"action": "list"})).await.unwrap();
+    let titles: Vec<&str> = listed["items"].as_array().unwrap().iter().map(|t| t["title"].as_str().unwrap()).collect();
+    assert!(titles.contains(&"Login") && titles.contains(&"Refactor") && !titles.contains(&"Checks"));
+
+    // The manager edits and annotates below it; the note does not change the task.
+    run(&tool, "pm", json!({"action": "update", "id": dev_id, "priority": "urgent"})).await.unwrap();
+    run(&tool, "pm", json!({"action": "add_note", "id": dev_id, "note": "Use the token API"})).await.unwrap();
+    let board = run(&tool, "pm", json!({"action": "my_board"})).await.unwrap();
+    assert_eq!(board["directReports"], json!(["dev", "qa"]));
+    assert!(board["boards"]["dev"].as_array().unwrap().len() >= 2);
+    assert!(board["boards"]["qa"].as_array().unwrap().len() == 1);
+    let got = run(&tool, "dev", json!({"action": "get", "id": dev_id})).await.unwrap();
+    assert_eq!(got["notes"][0]["body"], "Use the token API");
+
+    // Work for another branch goes to that bot's manager.
+    let req = run(&tool, "writer", json!({"action": "request_work", "agent_id": "qa", "title": "Proofread the guide"}))
+        .await
+        .unwrap();
+    assert_eq!(req["sentTo"], "pm");
+    let pm_inbox = store.inbox("pm", true).await.unwrap();
+    assert!(pm_inbox.iter().any(|m| m.content.contains("Work request from writer for qa")));
+}
+
+#[tokio::test]
+async fn bot_completes_its_task_and_sees_whats_next() {
+    let (_dir, _store, tool) = team_with_pm().await;
+    let a = run(&tool, "pm", json!({"action": "create", "title": "A", "assigned_agent": "dev"})).await.unwrap();
+    run(&tool, "pm", json!({"action": "create", "title": "B", "assigned_agent": "dev", "priority": "high"})).await.unwrap();
+    let id = a["id"].as_str().unwrap();
+    run(&tool, "dev", json!({"action": "claim", "id": id})).await.unwrap();
+    let blocked = run(&tool, "dev", json!({"action": "complete", "id": id, "status": "blocked"})).await;
+    assert!(blocked.is_err(), "blocked needs a reason");
+    let done = run(&tool, "dev", json!({"action": "complete", "id": id, "note": "shipped"})).await.unwrap();
+    assert_eq!(done["task"]["status"], "done");
+    assert_eq!(done["nextOnBoard"]["title"], "B");
+}
+
+#[tokio::test]
+async fn only_main_in_operator_chat_sets_reporting_lines() {
+    let (_dir, _store, tool) = team_with_pm().await;
+    assert!(run(&tool, "pm", json!({"action": "set_reports_to", "agent_id": "writer", "reports_to": "pm"})).await.is_err());
+    let main_ctx = ToolExecutionContext {
+        actor_id: "main".to_owned(),
+        turn: crate::caller::Turn::Main,
+        conversation_id: Some("conv-desktop".to_owned()),
+        ..Default::default()
+    };
+    let raw = tool
+        .execute_with_context(&main_ctx, json!({"action": "set_reports_to", "agent_id": "writer", "reports_to": "dev"}))
+        .await
+        .unwrap();
+    let set: Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(set["reportsTo"], "dev");
+    let cycle = tool
+        .execute_with_context(&main_ctx, json!({"action": "set_reports_to", "agent_id": "pm", "reports_to": "writer"}))
+        .await;
+    assert!(cycle.is_err());
+}

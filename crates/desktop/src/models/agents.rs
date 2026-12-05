@@ -56,6 +56,12 @@ pub struct AgentSummary {
     pub space_lead: bool,
     #[serde(default)]
     pub team_role: Option<String>,
+    /// The bot this one reports to (`main` for the top level).
+    #[serde(default)]
+    pub reports_to: Option<String>,
+    /// Whether this bot's auto-pull of its next board task is paused.
+    #[serde(default)]
+    pub autopull_paused: bool,
     #[serde(default)]
     pub model_tier: Option<String>,
     #[serde(default)]
@@ -121,4 +127,78 @@ pub struct PersistAgentRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub space_lead: Option<bool>,
     pub create: bool,
+}
+
+/// The direct manager of `id` among `agents`; Main when unset or unknown.
+fn manager_in<'a>(agents: &'a [AgentSummary], agent: &'a AgentSummary) -> &'a str {
+    agent
+        .reports_to
+        .as_deref()
+        .filter(|m| *m != agent.id && agents.iter().any(|a| a.id == *m))
+        .unwrap_or("main")
+}
+
+/// Every bot below `id` in the reporting lines (not `id` itself). Main has everyone below it.
+pub fn bots_below(agents: &[AgentSummary], id: &str) -> std::collections::HashSet<String> {
+    let mut below = std::collections::HashSet::new();
+    if id == "main" {
+        below.extend(agents.iter().filter(|a| a.id != "main").map(|a| a.id.clone()));
+        return below;
+    }
+    let mut stack = vec![id.to_owned()];
+    while let Some(cur) = stack.pop() {
+        for a in agents.iter().filter(|a| a.id != "main" && manager_in(agents, a) == cur) {
+            if a.id != id && below.insert(a.id.clone()) {
+                stack.push(a.id.clone());
+            }
+        }
+    }
+    below
+}
+
+/// Peer bots in team order: each manager followed by the bots that report to it, siblings by
+/// name, with how many levels each sits below Main (1 for a bot directly under Main).
+pub fn team_order<'a>(agents: &'a [AgentSummary], peers: &[&'a AgentSummary]) -> Vec<(&'a AgentSummary, usize)> {
+    let ids: std::collections::HashSet<&str> = peers.iter().map(|a| a.id.as_str()).collect();
+    let mut out: Vec<(&AgentSummary, usize)> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    fn visit<'a>(
+        agents: &'a [AgentSummary],
+        peers: &[&'a AgentSummary],
+        ids: &std::collections::HashSet<&str>,
+        parent: &str,
+        depth: usize,
+        seen: &mut std::collections::HashSet<String>,
+        out: &mut Vec<(&'a AgentSummary, usize)>,
+    ) {
+        let mut kids: Vec<&'a AgentSummary> = peers
+            .iter()
+            .copied()
+            .filter(|a| {
+                let m = manager_in(agents, a);
+                // A bot whose manager is filtered out of `peers` shows at the top level.
+                m == parent || (parent == "main" && !ids.contains(m))
+            })
+            .collect();
+        kids.sort_by(|a, b| {
+            a.name
+                .to_ascii_lowercase()
+                .cmp(&b.name.to_ascii_lowercase())
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        for kid in kids {
+            if seen.insert(kid.id.clone()) {
+                out.push((kid, depth));
+                visit(agents, peers, ids, &kid.id, depth + 1, seen, out);
+            }
+        }
+    }
+    visit(agents, peers, &ids, "main", 1, &mut seen, &mut out);
+    // Anything left (a reporting cycle) still shows, at the top level.
+    for peer in peers {
+        if seen.insert(peer.id.clone()) {
+            out.push((peer, 1));
+        }
+    }
+    out
 }

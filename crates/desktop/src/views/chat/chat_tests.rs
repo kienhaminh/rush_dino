@@ -56,6 +56,8 @@ fn make_agent(id: &str, name: &str, space_id: Option<&str>, space_lead: bool) ->
         space_id: space_id.map(str::to_owned),
         space_lead,
         team_role: None,
+        reports_to: None,
+        autopull_paused: false,
         model_tier: None,
         profile_id: None,
         model: None,

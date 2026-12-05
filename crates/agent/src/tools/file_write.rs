@@ -27,11 +27,32 @@ pub struct FileWriteTool {
     /// The workspace root. All writes are restricted to this directory.
     workspace: PathBuf,
     states: Arc<FileStateStore>,
+    /// Set in the app so a write in another bot's work area carries a heads-up.
+    pool: Option<Arc<sqlx::SqlitePool>>,
 }
 
 impl FileWriteTool {
     pub fn new(workspace: PathBuf, states: Arc<FileStateStore>) -> Self {
-        Self { workspace, states }
+        Self {
+            workspace,
+            states,
+            pool: None,
+        }
+    }
+
+    pub fn with_pool(mut self, pool: Arc<sqlx::SqlitePool>) -> Self {
+        self.pool = Some(pool);
+        self
+    }
+
+    async fn with_area_warning(&self, ctx: &ToolContext, target: &std::path::Path, out: String) -> String {
+        let Some(pool) = self.pool.clone() else {
+            return out;
+        };
+        match crate::team_board::area_warning(pool, ctx.actor_or_main(), &target.display().to_string()).await {
+            Some(warning) => format!("{out}\n\n{warning}"),
+            None => out,
+        }
     }
 }
 
@@ -152,13 +173,14 @@ impl TypedTool for FileWriteTool {
         )
         .await?;
         let path = changed.path.display();
-        Ok(if changed.created {
+        let out = if changed.created {
             format!("Created {path} ({} lines).", args.content.lines().count())
         } else if changed.diff.is_empty() {
             format!("Wrote {path}; the content was already the same.")
         } else {
             format!("Overwrote {path}.\n{}", changed.diff)
-        })
+        };
+        Ok(self.with_area_warning(ctx, &target, out).await)
     }
 }
 

@@ -99,6 +99,8 @@ mod tests {
             space_id: None,
             space_lead: false,
             team_role: None,
+            reports_to: None,
+            autopull_paused: false,
             model_tier: None,
             profile_id: None,
             model: None,

@@ -89,10 +89,16 @@ pub struct WorkItem {
 }
 
 /// Work rows for a bot, matching the web `workItems`: Dino first lists the attention items,
-/// then every bot's active tasks; a peer bot lists only its own tasks. To do (`backlog`) is
+/// then every bot's active tasks; a peer bot lists its own tasks and those of the bots below it
+/// (`below`, from the reporting lines). To do (`backlog`) is
 /// left out, active tasks keep board order, and done tasks follow, most recently completed
 /// first.
-pub fn work_items(tasks: &[BotTask], attention: &[AttentionItem], agent_id: &str) -> Vec<WorkItem> {
+pub fn work_items(
+    tasks: &[BotTask],
+    attention: &[AttentionItem],
+    agent_id: &str,
+    below: &std::collections::HashSet<String>,
+) -> Vec<WorkItem> {
     let is_main = agent_id == "main";
     let mut items: Vec<WorkItem> = if is_main {
         attention
@@ -109,7 +115,11 @@ pub fn work_items(tasks: &[BotTask], attention: &[AttentionItem], agent_id: &str
     };
     let mut done: Vec<&BotTask> = Vec::new();
     for task in tasks {
-        if !is_main && task.assigned_agent.as_deref() != Some(agent_id) {
+        let in_scope = task
+            .assigned_agent
+            .as_deref()
+            .is_some_and(|bot| bot == agent_id || below.contains(bot));
+        if !is_main && !in_scope {
             continue;
         }
         match task.status.as_str() {
@@ -619,7 +629,7 @@ mod tests {
             id: "a1".to_owned(),
             title: "Approve shell".to_owned(),
         }];
-        let items = work_items(&tasks, &attention, "main");
+        let items = work_items(&tasks, &attention, "main", &Default::default());
         let ids: Vec<_> = items.iter().map(|i| i.id.as_str()).collect();
         assert_eq!(ids, ["a1", "run", "stuck", "new", "old"]);
         let marks: Vec<_> = items.iter().map(|i| i.mark).collect();
@@ -647,9 +657,22 @@ mod tests {
             id: "a1".to_owned(),
             title: "Approve".to_owned(),
         }];
-        let items = work_items(&tasks, &attention, "builder");
+        let items = work_items(&tasks, &attention, "builder", &Default::default());
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].id, "mine");
+    }
+
+    #[test]
+    fn manager_lists_its_reports_tasks_too() {
+        let tasks = vec![
+            task("mine", "in_progress", Some("pm"), None),
+            task("dev's", "in_progress", Some("dev"), None),
+            task("writer's", "in_progress", Some("writer"), None),
+        ];
+        let below = std::collections::HashSet::from(["dev".to_owned()]);
+        let items = work_items(&tasks, &[], "pm", &below);
+        let ids: Vec<&str> = items.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(ids, vec!["mine", "dev's"]);
     }
 
     #[test]
@@ -685,6 +708,34 @@ mod tests {
 
     fn agent(id: &str, name: &str) -> AgentSummary {
         serde_json::from_value(serde_json::json!({ "id": id, "name": name })).unwrap()
+    }
+
+    #[test]
+    fn roster_lists_reports_under_their_manager() {
+        let mut agents = vec![
+            agent("main", "Dino"),
+            agent("pm", "Pam"),
+            agent("dev", "Ada"),
+            agent("qa", "Quinn"),
+            agent("writer", "Bea"),
+            agent("intern", "Ike"),
+        ];
+        agents[2].reports_to = Some("pm".to_owned());
+        agents[3].reports_to = Some("pm".to_owned());
+        agents[5].reports_to = Some("dev".to_owned());
+        let peers: Vec<&AgentSummary> = agents.iter().filter(|a| a.id != "main").collect();
+        let order: Vec<(&str, usize)> = crate::models::team_order(&agents, &peers)
+            .into_iter()
+            .map(|(a, d)| (a.id.as_str(), d))
+            .collect();
+        assert_eq!(
+            order,
+            vec![("writer", 1), ("pm", 1), ("dev", 2), ("intern", 3), ("qa", 2)]
+        );
+        let below = crate::models::bots_below(&agents, "pm");
+        assert_eq!(below.len(), 3);
+        assert!(below.contains("intern") && !below.contains("pm"));
+        assert_eq!(crate::models::bots_below(&agents, "main").len(), 5);
     }
 
     #[test]

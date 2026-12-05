@@ -89,6 +89,31 @@ pub async fn update_agent(
     ))
 }
 
+#[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SetAgentTeamRequest {
+    /// The bot this one reports to; `main` (or empty) puts it directly under Main.
+    pub reports_to: Option<String>,
+    /// Pause (true) or resume (false) the bot pulling its next board task by itself.
+    pub autopull_paused: Option<bool>,
+}
+
+/// PUT /api/agents/:id/team — the operator sets a bot's place in the hierarchy.
+pub async fn set_agent_team(
+    Path(id): Path<String>,
+    State(state): State<AppState>,
+    Json(payload): Json<SetAgentTeamRequest>,
+) -> Result<Json<AgentListItem>> {
+    let hierarchy = rushdino_agent::team_hierarchy::HierarchyStore::new(state.pool());
+    if let Some(manager) = payload.reports_to.as_deref() {
+        hierarchy.set_reports_to(&id, Some(manager)).await?;
+    }
+    if let Some(paused) = payload.autopull_paused {
+        hierarchy.set_autopull_paused(&id, paused).await?;
+    }
+    Ok(Json(agent_workspace_service::get_agent(&state, &id).await?))
+}
+
 /// Clears an auto-pause and the Agent's consecutive-failure count.
 pub async fn resume_agent(
     Path(id): Path<String>,

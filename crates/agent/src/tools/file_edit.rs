@@ -44,11 +44,32 @@ pub struct FileEditTool {
     /// The workspace root. All edits are restricted to this directory.
     workspace: PathBuf,
     states: Arc<FileStateStore>,
+    /// Set in the app so a write in another bot's work area carries a heads-up.
+    pool: Option<Arc<sqlx::SqlitePool>>,
 }
 
 impl FileEditTool {
     pub fn new(workspace: PathBuf, states: Arc<FileStateStore>) -> Self {
-        Self { workspace, states }
+        Self {
+            workspace,
+            states,
+            pool: None,
+        }
+    }
+
+    pub fn with_pool(mut self, pool: Arc<sqlx::SqlitePool>) -> Self {
+        self.pool = Some(pool);
+        self
+    }
+
+    async fn with_area_warning(&self, ctx: &ToolContext, target: &std::path::Path, out: String) -> String {
+        let Some(pool) = self.pool.clone() else {
+            return out;
+        };
+        match crate::team_board::area_warning(pool, ctx.actor_or_main(), &target.display().to_string()).await {
+            Some(warning) => format!("{out}\n\n{warning}"),
+            None => out,
+        }
     }
 }
 
@@ -137,14 +158,15 @@ impl TypedTool for FileEditTool {
         )
         .await?;
         let count = edits.len();
-        Ok(format!(
+        let out = format!(
             "Edited {} ({count} edit{}, {} replacement{}).\n{}",
             changed.path.display(),
             if count == 1 { "" } else { "s" },
             changed.replacements,
             if changed.replacements == 1 { "" } else { "s" },
             changed.diff
-        ))
+        );
+        Ok(self.with_area_warning(ctx, &target, out).await)
     }
 }
 

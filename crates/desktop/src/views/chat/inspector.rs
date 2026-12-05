@@ -69,7 +69,13 @@ pub fn render_inspector(
         })
     });
 
-    let work = work_items(&app_state.bot_tasks, &app_state.attention_items, &active_bot_id);
+    let below = crate::models::bots_below(&app_state.agents, &active_bot_id);
+    let work = work_items(
+        &app_state.bot_tasks,
+        &app_state.attention_items,
+        &active_bot_id,
+        &below,
+    );
     let work_total = work.len();
     let work_visible = view.work_visible();
     let has_more_work = work_total > work_visible;
@@ -85,7 +91,10 @@ pub fn render_inspector(
                     assigned_agent,
                     status,
                 } => {
-                    if is_main_id(&active_bot_id) {
+                    // A row from another bot's board (Dino's view, or a manager's) says whose it is.
+                    if is_main_id(&active_bot_id)
+                        || assigned_agent.as_deref() != Some(active_bot_id.as_str())
+                    {
                         match assigned_agent.as_deref() {
                             Some(id) => agent_display_name(&app_state.agents, id),
                             None => "Unassigned".to_owned(),
