@@ -101,6 +101,8 @@ pub(crate) struct ActiveMessageSignal {
     pub content: String,
     pub state: AgentMessageState,
     pub kind: String,
+    /// A reply (deliverable) to an earlier message, not a new request.
+    pub is_reply: bool,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]

@@ -485,6 +485,10 @@ impl InboxDispatcher {
                 if let (Some(runtime), Some(rid)) =
                     (self.runtime.as_ref(), tracked_run_id.as_deref())
                 {
+                    if stopped_by_abort(runtime.database_pool().as_ref(), rid).await {
+                        let _ = runtime.mark_failed(rid, super::OPERATOR_CANCELLED).await;
+                        return Err(super::operator_cancelled());
+                    }
                     let _ = runtime.mark_failed(rid, &error.to_string()).await;
                 }
                 return Err(error);
@@ -718,4 +722,22 @@ impl Drop for DelegationProcessGuard {
             }
         }
     }
+}
+
+/// Whether `run_id` stopped because it, or a run it belongs to, was aborted (by the operator,
+/// or by a mission being deleted), rather than because the work failed.
+async fn stopped_by_abort(pool: &sqlx::SqlitePool, run_id: &str) -> bool {
+    sqlx::query_scalar::<_, bool>(
+        "WITH RECURSIVE owners(id, parent_run_id, state, abort_requested) AS (\
+           SELECT id, parent_run_id, state, abort_requested FROM runtime_runs WHERE id = ?1 \
+           UNION ALL \
+           SELECT r.id, r.parent_run_id, r.state, r.abort_requested \
+           FROM runtime_runs r JOIN owners o ON r.id = o.parent_run_id\
+         ) \
+         SELECT EXISTS(SELECT 1 FROM owners WHERE abort_requested = 1 OR state = 'aborted')",
+    )
+    .bind(run_id)
+    .fetch_one(pool)
+    .await
+    .unwrap_or(false)
 }

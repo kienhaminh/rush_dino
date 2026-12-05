@@ -22,6 +22,25 @@ mod turn;
 
 pub const HEARTBEAT_INTERVAL_SECS: u64 = 15;
 
+/// Why a teammate's inbox message failed when the operator (or the work it belongs to) was
+/// aborted. Not a failure of the teammate: Main is not asked to recover it and auto-pause does
+/// not count it.
+pub(crate) const OPERATOR_CANCELLED: &str = "cancelled by the operator";
+/// The refusal code an inbox turn returns when its run was stopped by an abort.
+const RUN_ABORTED_CODE: &str = "inbox_run_aborted";
+
+fn operator_cancelled() -> AppError {
+    AppError::Refused {
+        kind: rushdino_common::RefusalKind::Conflict,
+        code: RUN_ABORTED_CODE,
+        message: OPERATOR_CANCELLED.to_owned(),
+    }
+}
+
+fn is_operator_cancelled(error: &AppError) -> bool {
+    matches!(error, AppError::Refused { code, .. } if *code == RUN_ABORTED_CODE)
+}
+
 pub(crate) struct InboxTask {
     pub task: tokio::task::JoinHandle<()>,
     pub stop: tokio::sync::watch::Sender<bool>,

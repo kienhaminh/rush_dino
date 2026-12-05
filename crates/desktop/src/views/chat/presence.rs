@@ -17,12 +17,22 @@ use gpui::{
 };
 use gpui_component::tooltip::Tooltip;
 
-use crate::models::{AgentMood, AgentSummary, ConversationRun};
+use crate::models::{AgentMood, AgentSummary, ConversationRun, ConversationState};
 use crate::theme::{ActiveRushTheme as _, RADIUS_PILL, TYPE_SECONDARY};
 use crate::views::chat::avatar::{
     AvatarPose, BotAvatarExpression, POSE_PAD, avatar_canvas_px, bot_accent,
     rasterize_posed_avatar, render_bot_avatar_as, resolve_shown_avatar,
 };
+
+/// Main waits on the operator only for its own questions. A teammate's question shows up in the
+/// same chat but comes from the teammate's run; that teammate is the one waiting.
+pub fn main_has_pending_question(state: &ConversationState) -> bool {
+    let main_run = state.active_run.as_ref().map(|run| run.id.as_str());
+    state
+        .pending_input_requests
+        .iter()
+        .any(|req| req.run_id.is_none() || req.run_id.as_deref() == main_run)
+}
 
 /// How long a finished bot keeps its "done" face before settling back to idle.
 pub const DONE_HOLD: Duration = Duration::from_secs(6);
@@ -70,8 +80,9 @@ impl BotPresence {
     pub fn of_peer(agent: &AgentSummary, has_message_in_progress: bool) -> Self {
         match agent.mood {
             AgentMood::Blocked => Self::Blocked,
-            AgentMood::WaitingApproval => Self::Blocked,
-            _ if agent.pending_approval_count > 0 => Self::Blocked,
+            // A pending question to the operator reads as waiting, as it does for Main.
+            AgentMood::WaitingApproval => Self::Waiting,
+            _ if agent.pending_approval_count > 0 => Self::Waiting,
             AgentMood::Focused | AgentMood::Researching | AgentMood::Collaborating => Self::Working,
             AgentMood::Idle if has_message_in_progress => Self::Working,
             AgentMood::Idle => Self::Idle,
@@ -663,6 +674,28 @@ mod tests {
     }
 
     #[test]
+    fn a_teammates_question_does_not_make_main_wait() {
+        let request = |run_id: Option<&str>| -> crate::models::InputRequest {
+            serde_json::from_value(serde_json::json!({
+                "requestId": "q1",
+                "runId": run_id,
+                "payload": {"spec": {"title": "Continue?", "fields": []}},
+            }))
+            .expect("input request")
+        };
+        let mut state: ConversationState =
+            serde_json::from_value(serde_json::json!({})).expect("empty state");
+        assert!(!main_has_pending_question(&state));
+        state.pending_input_requests = vec![request(Some("peer-run"))];
+        assert!(!main_has_pending_question(&state));
+        state.active_run = Some(run("awaiting_input", None));
+        state.pending_input_requests = vec![request(Some("r1"))];
+        assert!(main_has_pending_question(&state));
+        state.pending_input_requests = vec![request(None)];
+        assert!(main_has_pending_question(&state));
+    }
+
+    #[test]
     fn peers_read_their_mood_and_approvals() {
         let mut agent: AgentSummary =
             serde_json::from_value(serde_json::json!({"id": "reviewer", "name": "Reviewer"}))
@@ -672,10 +705,13 @@ mod tests {
         agent.mood = AgentMood::Researching;
         assert_eq!(BotPresence::of_peer(&agent, false), BotPresence::Working);
         agent.pending_approval_count = 1;
-        assert_eq!(BotPresence::of_peer(&agent, false), BotPresence::Blocked);
+        assert_eq!(BotPresence::of_peer(&agent, false), BotPresence::Waiting);
         agent.pending_approval_count = 0;
         agent.mood = AgentMood::WaitingApproval;
+        assert_eq!(BotPresence::of_peer(&agent, false), BotPresence::Waiting);
         assert!(BotPresence::of_peer(&agent, false).needs_you());
+        agent.mood = AgentMood::Blocked;
+        assert_eq!(BotPresence::of_peer(&agent, false), BotPresence::Blocked);
     }
 
     #[test]

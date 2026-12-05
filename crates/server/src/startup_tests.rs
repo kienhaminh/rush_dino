@@ -238,6 +238,14 @@ async fn startup_reconciles_processing_inbox_messages_without_pausing_bot() {
         after.failure_reason.as_deref(),
         Some("server restarted before inbox message finished")
     );
+    let blockers: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM agent_messages \
+         WHERE from_agent = 'architect' AND to_agent = 'main' AND kind = 'blocker'",
+    )
+    .fetch_one(pool.as_ref())
+    .await
+    .unwrap();
+    assert_eq!(blockers, 1, "Main is asked to finish the interrupted task");
 
     let statuses = rushdino_agent::derive_agent_statuses(
         pool.as_ref(),

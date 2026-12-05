@@ -5,10 +5,7 @@ use sqlx::Row;
 use rushdino_common::Result;
 
 use super::InboxDispatcher;
-use crate::{
-    agent_message_store::{inbox_conversation_id, AgentMessage, AgentMessageState, SendMessageOptions},
-    team_inbox::MAX_MISSION_HOPS,
-};
+use crate::agent_message_store::{inbox_conversation_id, AgentMessage};
 
 impl InboxDispatcher {
     pub(super) async fn reconcile_aborted_queues(&self, active: &HashSet<String>) {
@@ -17,6 +14,7 @@ impl InboxDispatcher {
         }
         const REASON: &str = "inbox worker stopped during reload or shutdown";
         let pool = self.turn.conversation.pool();
+        let mut interrupted = Vec::new();
         for queue_key in active {
             let rows = match sqlx::query(
                 "SELECT id, to_agent, loop_id FROM agent_messages WHERE queue_key = ?1 AND state = 'processing'",
@@ -43,6 +41,9 @@ impl InboxDispatcher {
                 self.store
                     .sync_failed_dependents(&id, loop_id.as_deref(), REASON)
                     .await;
+                if let Ok(Some(message)) = self.store.get(&id).await {
+                    interrupted.push(message);
+                }
                 if let Some(processes) = self.processes.as_ref() {
                     let fallback_run_id = format!("inbox:{id}");
                     processes
@@ -85,6 +86,8 @@ impl InboxDispatcher {
                 }
             }
         }
+        self.store.queue_interrupted_blockers(interrupted).await;
+        self.message_notify.notify_one();
     }
 
     pub(super) async fn fail_claimed_messages(&self, queue_key: &str, error: &str) -> Result<()> {
@@ -218,6 +221,25 @@ impl InboxDispatcher {
                     .await;
                 }
             }
+            if let Err(err) = &processed {
+                if super::is_operator_cancelled(err) {
+                    // Stopped on purpose: not the teammate's failure, nothing for Main to redo.
+                    self.fail_message(&message.id, super::OPERATOR_CANCELLED)
+                        .await?;
+                    let _ = crate::bot_tasks::BotTaskStore::new(
+                        self.turn.conversation.pool().clone(),
+                    )
+                    .sync_from_message(&message.id, crate::bot_tasks::BotTaskStatus::Blocked)
+                    .await;
+                    tracing::info!(
+                        agent = %agent_id,
+                        queue_key,
+                        message_id = %message.id,
+                        "inbox message cancelled by an abort"
+                    );
+                    continue;
+                }
+            }
             self.safety
                 .record_agent_outcome(&agent_id, &message.id, &processed)
                 .await;
@@ -294,35 +316,14 @@ impl InboxDispatcher {
         message: &AgentMessage,
         error_summary: &str,
     ) {
-        if agent_id == crate::agent_manager::MAIN_BOT_ID
-            || message.hop_count >= MAX_MISSION_HOPS
-            || (message.from_agent != crate::agent_manager::MAIN_BOT_ID
-                && message.root_chat_conversation_id.is_none())
-        {
-            return;
-        }
         let body = crate::run_recovery::build_teammate_blocker_message(
             agent_id,
             &message.content,
             error_summary,
         );
-        let options = SendMessageOptions {
-            from: agent_id.to_owned(),
-            to: crate::agent_manager::MAIN_BOT_ID.to_owned(),
-            content: body,
-            state: AgentMessageState::Pending,
-            kind: Some("blocker".to_owned()),
-            root_chat_conversation_id: message
-                .root_chat_conversation_id
-                .clone()
-                .or_else(|| Some(rushdino_common::models::DESKTOP_CONVERSATION_ID.to_owned())),
-            root_run_id: message.root_run_id.clone(),
-            mission_id: message.mission_id.clone(),
-            hop_count: Some(message.hop_count.saturating_add(1)),
-            ..Default::default()
-        };
-        match self.store.send_structured(options).await {
-            Ok(_) => self.message_notify.notify_one(),
+        match self.store.queue_blocker_to_main(agent_id, message, body).await {
+            Ok(true) => self.message_notify.notify_one(),
+            Ok(false) => {}
             Err(error) => tracing::warn!(
                 agent = %agent_id,
                 message_id = %message.id,

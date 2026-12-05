@@ -754,6 +754,26 @@ async fn teammate_inbox_turn_populates_run_pool_and_aborts_via_cancellation_toke
     assert_eq!(updated.state, crate::runtime::RunState::Aborted);
     let msg_after = store.get(&msg.id).await.unwrap().unwrap();
     assert_eq!(msg_after.state, AgentMessageState::Failed);
+    assert_eq!(
+        msg_after.failure_reason.as_deref(),
+        Some(super::OPERATOR_CANCELLED)
+    );
+    // The operator stopped this work: Main is not asked to recover or redo it.
+    let all = store.list_all(10).await.unwrap();
+    assert!(
+        !all.iter().any(|m| m.to_agent == "main" && m.kind == "blocker"),
+        "an operator abort must not queue a blocker for main: {all:?}"
+    );
+    let failures: Vec<i64> = sqlx::query_scalar(
+        "SELECT consecutive_failures FROM auto_pause WHERE item_kind='agent' AND item_id='writer'",
+    )
+    .fetch_all(pool.as_ref())
+    .await
+    .unwrap();
+    assert!(
+        failures.iter().all(|n| *n == 0),
+        "an operator abort is not a failure toward auto-pause: {failures:?}"
+    );
 
     let _ = fs::remove_dir_all(&temp_dir);
 }
