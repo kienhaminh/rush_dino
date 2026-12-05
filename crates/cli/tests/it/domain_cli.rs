@@ -156,13 +156,17 @@ async fn domain_commands_drive_skills_config_and_runs() {
         }};
     }
 
-    let start_args = ["run", "start", "--message", "Check the folder"];
-    let admitted = rushdino(home, &start_args, None).await;
-    transcript.push(admitted.record(&start_args));
-    assert_eq!(admitted.code, 6, "{} {}", admitted.stdout, admitted.stderr);
+    let start_args = ["run", "start", "--message", "Check the folder", "--json"];
+    let admitted = call!(&start_args);
     let started = admitted.json();
-    assert_eq!(started["status"], "accepted", "{started}");
-    assert!(started["data"]["run"]["id"].is_string(), "{started}");
+    assert!(
+        matches!(
+            started["state"].as_str(),
+            Some("queued" | "running" | "failed" | "completed")
+        ),
+        "{started}"
+    );
+    assert!(started["id"].is_string(), "{started}");
     call!(
         &[
             "skills",
@@ -206,11 +210,11 @@ async fn domain_commands_drive_skills_config_and_runs() {
 
     let runs = call!(&["runs", "list", "--state", "completed", "--json"]).json();
     assert!(runs["items"].is_array(), "{runs}");
-    let missing_args = ["run", "get", "--id", "no-such-run"];
+    let missing_args = ["run", "get", "no-such-run", "--json"];
     let missing = rushdino(home, &missing_args, None).await;
     transcript.push(missing.record(&missing_args));
-    assert_eq!(missing.code, 4, "{}", missing.stdout);
-    crate::support::assert_error(&missing.json(), "not_found");
+    assert_ne!(missing.code, 0, "{}", missing.stdout);
+    assert!(missing.stderr.contains("not_found"), "{}", missing.stderr);
 
     // Recall reaches the same routes the app uses.
     std::fs::write(

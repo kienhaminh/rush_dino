@@ -21,12 +21,12 @@ use gpui_component::{
 
 use crate::models::space_pages::space_gate;
 use crate::models::space_research::composer_placeholder;
-use crate::state::AppState;
+use crate::state::{AppState, NavSection};
 use crate::theme::ActiveRushTheme;
 use crate::views::spaces::gate::{GateCopy, GateHost, GateState, render_gate};
 use crate::views::spaces::mission_feed::{FeedHost, FeedState};
 
-pub(crate) const NAV_WIDTH: f32 = 268.0;
+pub(crate) const NAV_WIDTH: f32 = crate::theme::PAGE_SIDEBAR_WIDTH;
 pub(crate) const INSPECTOR_WIDTH: f32 = 340.0;
 /// Narrower than this, the inspector floats over the feed instead of taking a column.
 pub(crate) const INSPECTOR_DOCK_MIN: f32 = 1100.0;
@@ -96,7 +96,14 @@ impl ResearchSpaceView {
             InputEvent::PressEnter { shift: false, .. } => this.submit(window, cx),
             _ => {}
         });
-        let state_sub = cx.observe(&app_state, |_, _, cx| cx.notify());
+        let state_sub = cx.observe(&app_state, |_, state, cx| {
+            let s = state.read(cx);
+            if s.active_section == NavSection::Spaces
+                && s.space_pages.active.as_deref() == Some("research")
+            {
+                cx.notify();
+            }
+        });
         app_state.update(cx, |s, cx| s.load_research(cx));
         Self::start_refresh(app_state.clone(), cx);
         let seen_sent = app_state.read(cx).space_pages.research.sent;
@@ -214,7 +221,7 @@ impl Render for ResearchSpaceView {
         let center = self.render_center(rush, floating, window, cx);
         let inspector = self.inspector_shown(window).then(|| self.render_inspector(rush, floating, cx));
 
-        let mut center_box = div().relative().flex_1().min_w_0().h_full().bg(rush.canvas).child(center);
+        let mut center_box = div().relative().flex_1().min_w_0().h_full().bg(rush.canvas).rounded_tl(crate::theme::RADIUS_WORK).rounded_bl(crate::theme::RADIUS_WORK).child(center);
         let mut docked = None;
         if floating {
             center_box = center_box.children(inspector);
@@ -244,8 +251,8 @@ impl FeedHost for ResearchSpaceView {
         &mut self.feed
     }
 
-    fn answer(&mut self, request_id: String, values: Option<serde_json::Value>, command: Option<String>, cx: &mut Context<Self>) {
-        self.app_state.update(cx, |s, cx| s.research_answer(request_id, values, command, cx));
+    fn answer(&mut self, request_id: String, values: Option<serde_json::Value>, cx: &mut Context<Self>) {
+        self.app_state.update(cx, |s, cx| s.research_answer(request_id, values, cx));
     }
 }
 

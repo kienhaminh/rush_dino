@@ -8,6 +8,7 @@ fn settings_round_trip_and_default_is_off_for_manual_use() {
         tmp.path(),
         Settings {
             mode: Some(UpdateMode::Download),
+            ..Default::default()
         },
     )
     .unwrap();
@@ -328,11 +329,15 @@ impl ManagedFixture {
                 "#!{}\n{}",
                 python.trim(),
                 r#"
-import http.server,json,os,pathlib,signal,time
+import http.server,json,os,pathlib,signal,sys,time
 home=pathlib.Path(os.environ['RUSHDINO_HOME'])
 def terminate(*args):
     with (home/'terms').open('a') as log: log.write('%.6f\n'%time.monotonic())
 signal.signal(signal.SIGTERM,terminate)
+if (home/'mode').read_text()=='crash':
+    with (home/'starts').open('a') as log:
+        log.write('%d %.6f\n'%(os.getpid(),time.monotonic()))
+    sys.exit(2)
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         self.server.requests=getattr(self.server,'requests',0)+1
@@ -427,6 +432,7 @@ fn fast_watchdog() -> WatchdogPolicy {
         healthy_reset: Duration::from_secs(60),
         restart_backoff: Duration::from_millis(150),
         max_restarts: 2,
+        budget_window: Duration::from_secs(10 * 60),
         stop_grace: Duration::from_millis(30),
     }
 }
@@ -757,4 +763,305 @@ async fn managed_health_probe_bounds_headers_body_and_rejects_invalid_health() {
             .unwrap());
         assert!(child.try_wait().unwrap().is_some());
     }
+}
+
+#[tokio::test]
+async fn apply_staged_skips_preflight_when_server_readiness_is_busy() {
+    use sha2::{Digest, Sha256};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let home = tempfile::tempdir().unwrap();
+    updates::directory(home.path()).unwrap();
+    let candidate = updates::staged_binary_path(home.path(), "9.9.9");
+    let bytes = b"#!/bin/sh\necho should-not-run\n";
+    std::fs::write(&candidate, bytes).unwrap();
+    let staged = StagedUpdate {
+        version: "9.9.9".into(),
+        path: candidate,
+        sha256: hex::encode(Sha256::digest(bytes)),
+    };
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let seen_paths = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let seen_bg = seen_paths.clone();
+    let server = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut buf = [0u8; 4096];
+        let n = socket.read(&mut buf).await.unwrap();
+        let req = String::from_utf8_lossy(&buf[..n]);
+        if let Some(first_line) = req.lines().next() {
+            seen_bg.lock().unwrap().push(first_line.to_owned());
+        }
+        let body = r#"{"ready":false,"busy":["agent_run"],"leaseSeconds":0}"#;
+        let resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let _ = socket.write_all(resp.as_bytes()).await;
+        let _ = socket.shutdown().await;
+    });
+
+    let client = crate::api_client::ApiClient::for_url_for_tests(format!("http://{addr}"));
+    let mut child = Command::new("/bin/sh").args(["-c", "sleep 5"]).spawn().unwrap();
+    staging::apply_staged_ready_and_install(home.path(), &staged, &mut child, &client)
+        .await
+        .unwrap();
+    let _ = child.kill().await;
+    server.await.unwrap();
+
+    assert!(!home.path().join("updates/preflight.db").exists());
+    let seen = seen_paths.lock().unwrap();
+    assert_eq!(seen.len(), 1);
+    assert!(seen[0].starts_with("GET /api/version/readiness"), "{seen:?}");
+}
+
+#[tokio::test]
+#[cfg(unix)]
+async fn repair_failed_install_restores_validating_backups_and_enforces_safety_guards() {
+    use sqlx::Connection;
+
+    let home = tempfile::tempdir().unwrap();
+    updates::directory(home.path()).unwrap();
+    let exe = home.path().join("rushdino");
+    let binary_backup = home.path().join("updates/rushdino-previous");
+    let db = home.path().join("data.db");
+    let db_backup = home.path().join("updates/rollback.db");
+
+    std::fs::write(&exe, b"broken-candidate").unwrap();
+    std::fs::write(&binary_backup, b"working-previous").unwrap();
+
+    let mut backup_conn = sqlx::SqliteConnection::connect_with(
+        &sqlx::sqlite::SqliteConnectOptions::new()
+            .filename(&db_backup)
+            .create_if_missing(true),
+    )
+    .await
+    .unwrap();
+    sqlx::query("CREATE TABLE update_maintenance (singleton INTEGER); INSERT INTO update_maintenance VALUES (1); CREATE TABLE notes (v TEXT); INSERT INTO notes VALUES ('clean');")
+        .execute(&mut backup_conn)
+        .await
+        .unwrap();
+    backup_conn.close().await.unwrap();
+
+    std::fs::write(&db, b"corrupt-db").unwrap();
+
+    let write_journal = |phase: &str, bin_bak: &Path| {
+        release::write_json_atomic(
+            &home.path().join("updates/installing.json"),
+            &InstallBackup {
+                executable: exe.clone(),
+                binary_backup: bin_bak.to_path_buf(),
+                database: db.clone(),
+                database_backup: db_backup.clone(),
+                phase: phase.to_owned(),
+                version: "9.0.0".to_owned(),
+            },
+        )
+        .unwrap();
+    };
+
+    // Refused while managed launcher lock is held.
+    write_journal("validating", &binary_backup);
+    let held_lock = acquire_lock(home.path()).unwrap();
+    assert!(staging::repair_failed_install(home.path()).await.is_err());
+    drop(held_lock);
+
+    // Refused outside validating phase.
+    write_journal("activating", &binary_backup);
+    assert!(staging::repair_failed_install(home.path()).await.is_err());
+
+    // Refused if backup is a symlink.
+    let symlink_bak = home.path().join("updates/symlink-bak");
+    std::os::unix::fs::symlink(&binary_backup, &symlink_bak).unwrap();
+    write_journal("validating", &symlink_bak);
+    assert!(staging::repair_failed_install(home.path()).await.is_err());
+
+    // Valid repair succeeds: restores binary + DB, clears lease, writes failure.json, removes journal.
+    write_journal("validating", &binary_backup);
+    staging::repair_failed_install(home.path()).await.unwrap();
+    assert_eq!(std::fs::read(&exe).unwrap(), b"working-previous");
+    assert!(!home.path().join("updates/installing.json").exists());
+    assert!(home.path().join("updates/failure.json").exists());
+
+    let mut db_conn = sqlx::SqliteConnection::connect_with(
+        &sqlx::sqlite::SqliteConnectOptions::new().filename(&db),
+    )
+    .await
+    .unwrap();
+    let val: String = sqlx::query_scalar("SELECT v FROM notes")
+        .fetch_one(&mut db_conn)
+        .await
+        .unwrap();
+    let leases: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM update_maintenance")
+        .fetch_one(&mut db_conn)
+        .await
+        .unwrap();
+    assert_eq!(val, "clean");
+    assert_eq!(leases, 0);
+}
+
+#[test]
+fn held_version_blocks_automatic_candidate_and_resumes_after_unhold() {
+    let tmp = tempfile::tempdir().unwrap();
+    updates::directory(tmp.path()).unwrap();
+    let staged = StagedUpdate {
+        version: "9.9.9".into(),
+        path: updates::staged_binary_path(tmp.path(), "9.9.9"),
+        sha256: "11".repeat(32),
+    };
+    std::fs::write(&staged.path, b"candidate").unwrap();
+    updates::persist_staged(tmp.path(), &staged).unwrap();
+
+    assert!(release::automatic_candidate_allowed(tmp.path()));
+
+    write_settings(
+        tmp.path(),
+        Settings {
+            mode: Some(UpdateMode::Auto),
+            held_version: Some("1.2.3".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(!release::automatic_candidate_allowed(tmp.path()));
+
+    write_settings(
+        tmp.path(),
+        Settings {
+            mode: Some(UpdateMode::Auto),
+            held_version: None,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(release::automatic_candidate_allowed(tmp.path()));
+}
+
+#[tokio::test]
+#[cfg(unix)]
+async fn crash_budget_persists_across_nonzero_exits_and_watchdog_restarts() {
+    let fixture = ManagedFixture::new("crash");
+    let policy = WatchdogPolicy {
+        restart_backoff: Duration::from_millis(40),
+        max_restarts: 2,
+        budget_window: Duration::from_secs(60),
+        ..fast_watchdog()
+    };
+
+    let (stop1, stopped1) = tokio::sync::oneshot::channel::<()>();
+    let supervise1 = run_managed_at(
+        fixture.home.path(),
+        &fixture.executable,
+        || fixture.endpoint(),
+        policy,
+        async {
+            let _ = stopped1.await;
+        },
+    );
+    let exercise1 = async {
+        fixture.wait_for_starts(3).await;
+        // Wait past child_check interval so third crash hits exhaustion and pauses rather than exiting.
+        sleep(Duration::from_millis(1_300)).await;
+        assert_eq!(fixture.starts().len(), 3);
+        stop1.send(()).expect("launcher must stay paused alive");
+    };
+    let (res1, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(supervise1, exercise1)
+    })
+    .await
+    .unwrap();
+    res1.unwrap();
+
+    let budget_path = fixture.home.path().join("updates/crash-budget.json");
+    assert!(budget_path.exists());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(&budget_path)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+    }
+
+    // Respawning the launcher inside the window stays paused until operator restart-request.
+    let (stop2, stopped2) = tokio::sync::oneshot::channel::<()>();
+    let supervise2 = run_managed_at(
+        fixture.home.path(),
+        &fixture.executable,
+        || fixture.endpoint(),
+        policy,
+        async {
+            let _ = stopped2.await;
+        },
+    );
+    let exercise2 = async {
+        sleep(Duration::from_millis(300)).await;
+        assert_eq!(
+            fixture.starts().len(),
+            3,
+            "exhausted budget must persist across launcher restart"
+        );
+        std::fs::write(fixture.home.path().join("mode"), "healthy").unwrap();
+        std::fs::write(
+            fixture.home.path().join("updates/restart-request"),
+            b"requested\n",
+        )
+        .unwrap();
+        fixture.wait_for_starts(4).await;
+        assert!(!budget_path.exists(), "explicit restart clears crash budget");
+        stop2.send(()).unwrap();
+    };
+    let (res2, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(supervise2, exercise2)
+    })
+    .await
+    .unwrap();
+    res2.unwrap();
+}
+
+#[tokio::test]
+#[cfg(unix)]
+async fn probe_candidate_uses_explicit_home_env() {
+    use sha2::{Digest, Sha256};
+
+    let home = tempfile::tempdir().unwrap();
+    updates::directory(home.path()).unwrap();
+    let candidate = updates::staged_binary_path(home.path(), "9.9.9");
+    let seen_home_file = home.path().join("seen-home");
+    let script = format!(
+        "#!/bin/sh\nprintf '%s' \"$RUSHDINO_HOME\" > '{}'\n",
+        seen_home_file.display()
+    );
+    std::fs::write(&candidate, script.as_bytes()).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&candidate, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let staged = StagedUpdate {
+        version: "9.9.9".into(),
+        path: candidate,
+        sha256: hex::encode(Sha256::digest(script.as_bytes())),
+    };
+    let ok = staging::probe_candidate(home.path(), &staged, &home.path().join("preflight.db"))
+        .await
+        .unwrap();
+    assert!(ok);
+    assert_eq!(
+        std::fs::read_to_string(&seen_home_file).unwrap(),
+        home.path().to_string_lossy()
+    );
+
+    std::fs::write(home.path().join("updates/preflight.db"), b"db").unwrap();
+    std::fs::write(home.path().join("updates/preflight.db-wal"), b"wal").unwrap();
+    std::fs::write(home.path().join("updates/preflight.db-shm"), b"shm").unwrap();
+    staging::cleanup_preflight_database(home.path());
+    assert!(!home.path().join("updates/preflight.db").exists());
+    assert!(!home.path().join("updates/preflight.db-wal").exists());
+    assert!(!home.path().join("updates/preflight.db-shm").exists());
 }

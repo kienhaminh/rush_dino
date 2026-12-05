@@ -89,4 +89,29 @@ impl RuntimeLogStore {
             })
             .collect())
     }
+
+    pub async fn list_incidents(&self, limit: i64) -> Result<Vec<RuntimeLogRow>> {
+        let rows = sqlx::query(
+            "SELECT id, level, target, message, fields, created_at \
+             FROM runtime_logs \
+             WHERE level IN ('warn', 'error', 'fatal') \
+             ORDER BY created_at DESC, id DESC \
+             LIMIT ?1",
+        )
+        .bind(limit)
+        .fetch_all(self.pool.as_ref())
+        .await?;
+
+        Ok(rows
+            .into_iter()
+            .map(|row| RuntimeLogRow {
+                id: row.get("id"),
+                level: row.get("level"),
+                target: row.get("target"),
+                message: row.get("message"),
+                fields: row.get("fields"),
+                created_at: row.get("created_at"),
+            })
+            .collect())
+    }
 }

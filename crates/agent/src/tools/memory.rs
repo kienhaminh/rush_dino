@@ -1,6 +1,8 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use schemars::JsonSchema;
+use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use sqlx::SqlitePool;
 
@@ -14,12 +16,46 @@ use crate::{
     observations::ObservationStore,
     recall::{history::HistoryRecall, memory::MemoryRecall},
     team_inbox::TeamInbox,
-    tool_registry::Tool,
-    runtime_context::current_tool_execution_context,
+    tool_contract::{ToolAvailability, ToolCategory, ToolContext, ToolMetadata, TypedTool},
 };
 
 const SELF_NOTES_WRITE_MAX_CHARS: usize = 8000;
 const SELF_RULES_WRITE_MAX_CHARS: usize = 4000;
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MemoryAction {
+    SearchMemory,
+    SearchHistory,
+    ReadHistory,
+    GetHistory,
+    Inbox,
+    ReadSelf,
+    UpdateSelfNotes,
+    UpdateSelfRules,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct MemoryArgs {
+    /// Recall, inbox, or self-management action to execute
+    pub action: MemoryAction,
+    /// Search terms (`search_memory`, `search_history`)
+    pub query: Option<String>,
+    /// Maximum results to return
+    pub limit: Option<i64>,
+    /// Target conversation id (`read_history`, `get_history`)
+    pub conversation_id: Option<String>,
+    /// Specific message id (`get_history`)
+    pub message_id: Option<String>,
+    /// Turn offset (`read_history`)
+    pub offset: Option<i64>,
+    /// Optional source filter (`search_history`)
+    pub source: Option<String>,
+    /// Cursor `{createdAt, messageId, rank}` for pagination
+    pub before: Option<Map<String, Value>>,
+    /// Markdown text for `update_self_notes` (max 8000 chars) or `update_self_rules` (max 4000 chars)
+    pub content: Option<String>,
+}
 
 /// Unified in-process recall, inbox, and self-management tool.
 pub struct MemoryTool {
@@ -40,16 +76,109 @@ impl MemoryTool {
             agent_manager,
         }
     }
+
+    async fn call_self_action(&self, ctx: &ToolContext, args: MemoryArgs) -> Result<String> {
+        if ctx.turn == Turn::Background {
+            return Err(AppError::Validation(
+                "a background session cannot read or update bot self-management state".to_owned(),
+            ));
+        }
+        if !matches!(args.action, MemoryAction::ReadSelf)
+            && crate::channel_turn::channel_of_context(ctx).is_some()
+        {
+            return Err(AppError::Validation(
+                "a turn from an outside channel cannot change the bot's rules or seat notes"
+                    .to_owned(),
+            ));
+        }
+        let actor_id = ctx.actor_or_main().to_owned();
+        match args.action {
+            MemoryAction::ReadSelf => {
+                let rules = self
+                    .agent_manager
+                    .get(&actor_id)
+                    .and_then(|bot| bot.rules)
+                    .unwrap_or_default();
+                let self_notes = AgentTaskMemory::new(self.pool.clone())
+                    .load_bot_memory(&actor_id)
+                    .await
+                    .unwrap_or_default();
+                Ok(json!({
+                    "botId": actor_id,
+                    "rules": rules,
+                    "selfNotes": self_notes,
+                })
+                .to_string())
+            }
+            MemoryAction::UpdateSelfNotes => {
+                let content = args.content.ok_or_else(|| {
+                    AppError::Validation("content is required for update_self_notes".to_owned())
+                })?;
+                let trimmed = content.trim();
+                if trimmed.chars().count() > SELF_NOTES_WRITE_MAX_CHARS {
+                    return Err(AppError::Validation(format!(
+                        "self notes must be {SELF_NOTES_WRITE_MAX_CHARS} characters or fewer"
+                    )));
+                }
+                let saved = AgentTaskMemory::new(self.pool.clone())
+                    .save_bot_memory(&actor_id, trimmed, "self")
+                    .await?;
+                Ok(json!({
+                    "botId": actor_id,
+                    "version": saved.version,
+                    "saved": true,
+                })
+                .to_string())
+            }
+            MemoryAction::UpdateSelfRules => {
+                let content = args.content.ok_or_else(|| {
+                    AppError::Validation("content is required for update_self_rules".to_owned())
+                })?;
+                let trimmed = content.trim();
+                if trimmed.chars().count() > SELF_RULES_WRITE_MAX_CHARS {
+                    return Err(AppError::Validation(format!(
+                        "self rules must be {SELF_RULES_WRITE_MAX_CHARS} characters or fewer"
+                    )));
+                }
+                self.agent_manager
+                    .update_self_rules(&actor_id, trimmed)
+                    .await?;
+                Ok(json!({
+                    "botId": actor_id,
+                    "saved": true,
+                })
+                .to_string())
+            }
+            _ => unreachable!("non-self action routed to call_self_action"),
+        }
+    }
 }
 
 #[async_trait]
-impl Tool for MemoryTool {
+impl TypedTool for MemoryTool {
+    type Args = MemoryArgs;
+    type Output = String;
+
     fn name(&self) -> &str {
         "memory"
     }
 
-    fn concurrency_safe(&self) -> bool {
-        false
+    fn metadata(&self) -> ToolMetadata {
+        ToolMetadata::builtin("memory", ToolCategory::Registered, ToolAvailability::BaseBot)
+    }
+
+    fn concurrency_safe_for_args(&self, args: &Value) -> bool {
+        matches!(
+            args.get("action").and_then(Value::as_str),
+            Some(
+                "search_memory"
+                    | "search_history"
+                    | "read_history"
+                    | "get_history"
+                    | "inbox"
+                    | "read_self"
+            )
+        )
     }
 
     fn description(&self) -> &str {
@@ -58,178 +187,68 @@ impl Tool for MemoryTool {
          read and update your own working rules and seat notes (`read_self`, `update_self_notes`, `update_self_rules`)."
     }
 
-    fn parameters(&self) -> Value {
-        json!({
-            "type": "object",
-            "properties": {
-                "action": {
-                    "type": "string",
-                    "enum": [
-                        "search_memory",
-                        "search_history",
-                        "read_history",
-                        "get_history",
-                        "inbox",
-                        "read_self",
-                        "update_self_notes",
-                        "update_self_rules"
-                    ],
-                    "description": "Recall, inbox, or self-management action to execute"
-                },
-                "query": { "type": "string", "description": "Search terms (search_memory, search_history)" },
-                "limit": { "type": "integer", "description": "Maximum results to return" },
-                "conversation_id": { "type": "string", "description": "Target conversation id (read_history, get_history)" },
-                "message_id": { "type": "string", "description": "Specific message id (get_history)" },
-                "offset": { "type": "integer", "description": "Turn offset (read_history)" },
-                "source": { "type": "string", "description": "Optional source filter (search_history)" },
-                "before": { "type": "object", "description": "Cursor {createdAt, messageId, rank} for pagination" },
-                "content": { "type": "string", "description": "Markdown text for update_self_notes (max 8000 chars) or update_self_rules (max 4000 chars)" }
-            },
-            "required": ["action"]
-        })
-    }
-
-    async fn execute(&self, args: Value) -> Result<String> {
-        let action = args
-            .get("action")
-            .and_then(Value::as_str)
-            .ok_or_else(|| AppError::Validation("action is required".to_owned()))?;
-
-        match action {
-            "search_memory" => {
+    async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
+        match args.action {
+            MemoryAction::SearchMemory => {
                 let mut forward = Map::new();
-                if let Some(q) = args.get("query") {
-                    forward.insert("query".to_owned(), q.clone());
+                if let Some(q) = args.query {
+                    forward.insert("query".to_owned(), Value::String(q));
                 }
-                if let Some(limit) = args.get("limit") {
-                    forward.insert("maxResults".to_owned(), limit.clone());
+                if let Some(limit) = args.limit {
+                    forward.insert("maxResults".to_owned(), json!(limit));
                 }
                 MemoryRecall::new(ObservationStore::new(self.pool.clone()))
-                    .run(Value::Object(forward))
+                    .run(ctx, Value::Object(forward))
                     .await
             }
-            "search_history" | "read_history" | "get_history" => {
-                let mapped_action = match action {
-                    "search_history" => "search",
-                    "read_history" => "read",
+            MemoryAction::SearchHistory
+            | MemoryAction::ReadHistory
+            | MemoryAction::GetHistory => {
+                let mapped_action = match args.action {
+                    MemoryAction::SearchHistory => "search",
+                    MemoryAction::ReadHistory => "read",
                     _ => "get",
                 };
                 let mut forward = Map::new();
                 forward.insert("action".to_owned(), Value::String(mapped_action.to_owned()));
-                for (src, dst) in [
-                    ("query", "query"),
-                    ("limit", "limit"),
-                    ("conversation_id", "conversationId"),
-                    ("message_id", "messageId"),
-                    ("offset", "offset"),
-                    ("source", "source"),
-                    ("before", "before"),
-                ] {
-                    if let Some(val) = args.get(src).filter(|v| !v.is_null()) {
-                        forward.insert(dst.to_owned(), val.clone());
-                    }
+                if let Some(q) = args.query {
+                    forward.insert("query".to_owned(), Value::String(q));
+                }
+                if let Some(limit) = args.limit {
+                    forward.insert("limit".to_owned(), json!(limit));
+                }
+                if let Some(cid) = args.conversation_id {
+                    forward.insert("conversationId".to_owned(), Value::String(cid));
+                }
+                if let Some(mid) = args.message_id {
+                    forward.insert("messageId".to_owned(), Value::String(mid));
+                }
+                if let Some(offset) = args.offset {
+                    forward.insert("offset".to_owned(), json!(offset));
+                }
+                if let Some(source) = args.source {
+                    forward.insert("source".to_owned(), Value::String(source));
+                }
+                if let Some(before) = args.before {
+                    forward.insert("before".to_owned(), Value::Object(before));
                 }
                 HistoryRecall::new(self.pool.clone())
-                    .run(Value::Object(forward))
+                    .run(ctx, Value::Object(forward))
                     .await
             }
-            "inbox" => {
-                if current_tool_execution_context().is_some_and(|ctx| ctx.turn == Turn::Background) {
+            MemoryAction::Inbox => {
+                if ctx.turn == Turn::Background {
                     return Err(AppError::Validation(
                         "a background session only reads; it has no inbox".to_owned(),
                     ));
                 }
                 TeamInbox::new(self.message_store.clone(), self.agent_manager.clone())
-                    .run(json!({ "action": "check" }))
+                    .run(ctx, json!({ "action": "check" }))
                     .await
             }
-            "read_self" | "update_self_notes" | "update_self_rules" => {
-                let ctx = current_tool_execution_context();
-                if ctx.as_ref().is_some_and(|c| c.turn == Turn::Background) {
-                    return Err(AppError::Validation(
-                        "a background session cannot read or update bot self-management state"
-                            .to_owned(),
-                    ));
-                }
-                if action != "read_self"
-                    && ctx
-                        .as_ref()
-                        .and_then(crate::channel_turn::channel_of_context)
-                        .is_some()
-                {
-                    return Err(AppError::Validation(
-                        "a turn from an outside channel cannot change the bot's rules or seat notes"
-                            .to_owned(),
-                    ));
-                }
-                let actor_id = ctx
-                    .map(|c| c.actor_id)
-                    .filter(|id| !id.trim().is_empty())
-                    .unwrap_or_else(|| crate::agent_manager::MAIN_BOT_ID.to_owned());
-                match action {
-                    "read_self" => {
-                        let rules = self
-                            .agent_manager
-                            .get(&actor_id)
-                            .and_then(|bot| bot.rules)
-                            .unwrap_or_default();
-                        let self_notes = AgentTaskMemory::new(self.pool.clone())
-                            .load_bot_memory(&actor_id)
-                            .await
-                            .unwrap_or_default();
-                        Ok(json!({
-                            "botId": actor_id,
-                            "rules": rules,
-                            "selfNotes": self_notes,
-                        })
-                        .to_string())
-                    }
-                    "update_self_notes" => {
-                        let content = args
-                            .get("content")
-                            .and_then(Value::as_str)
-                            .ok_or_else(|| {
-                                AppError::Validation("content is required for update_self_notes".to_owned())
-                            })?;
-                        let trimmed = content.trim();
-                        if trimmed.chars().count() > SELF_NOTES_WRITE_MAX_CHARS {
-                            return Err(AppError::Validation(format!(
-                                "self notes must be {SELF_NOTES_WRITE_MAX_CHARS} characters or fewer"
-                            )));
-                        }
-                        let saved = AgentTaskMemory::new(self.pool.clone())
-                            .save_bot_memory(&actor_id, trimmed, "self")
-                            .await?;
-                        Ok(json!({
-                            "botId": actor_id,
-                            "version": saved.version,
-                            "saved": true,
-                        })
-                        .to_string())
-                    }
-                    _ => {
-                        let content = args
-                            .get("content")
-                            .and_then(Value::as_str)
-                            .ok_or_else(|| {
-                                AppError::Validation("content is required for update_self_rules".to_owned())
-                            })?;
-                        let trimmed = content.trim();
-                        if trimmed.chars().count() > SELF_RULES_WRITE_MAX_CHARS {
-                            return Err(AppError::Validation(format!(
-                                "self rules must be {SELF_RULES_WRITE_MAX_CHARS} characters or fewer"
-                            )));
-                        }
-                        self.agent_manager.update_self_rules(&actor_id, trimmed).await?;
-                        Ok(json!({
-                            "botId": actor_id,
-                            "saved": true,
-                        })
-                        .to_string())
-                    }
-                }
-            }
-            other => Err(AppError::Validation(format!("unknown action: {other}"))),
+            MemoryAction::ReadSelf
+            | MemoryAction::UpdateSelfNotes
+            | MemoryAction::UpdateSelfRules => self.call_self_action(ctx, args).await,
         }
     }
 }

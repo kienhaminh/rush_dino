@@ -283,15 +283,6 @@ async fn dictation_rejects_invalid_start_and_limits_concurrent_sessions() {
     let client = reqwest::Client::new();
     assert_eq!(
         client
-            .get(format!("{base}/api/dictation/client"))
-            .send()
-            .await
-            .unwrap()
-            .status(),
-        401
-    );
-    assert_eq!(
-        client
             .get(format!("{base}/api/dictation/capabilities"))
             .send()
             .await
@@ -309,17 +300,6 @@ async fn dictation_rejects_invalid_start_and_limits_concurrent_sessions() {
         .get("/api/dictation/capabilities")
         .await;
     assert_eq!(capability["available"], true);
-    let response = client
-        .get(format!("{base}/api/dictation/client"))
-        .header(
-            "authorization",
-            support::signed::authorization(API_SECRET, "GET", "/api/dictation/client", b""),
-        )
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(response.headers()["cache-control"], "no-store");
-    assert!(response.text().await.unwrap().contains("rushdinoDictation"));
 }
 
 #[tokio::test]

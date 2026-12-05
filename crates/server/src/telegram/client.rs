@@ -1,17 +1,29 @@
+use std::time::Duration;
+
 use serde::Deserialize;
 
 use rushdino_common::{AppError, Result};
 
+use crate::channels::DeliveryError;
+
 use super::TelegramManager;
 
 pub(super) const TELEGRAM_API_DEFAULT_BASE: &str = "https://api.telegram.org";
-pub(super) const TELEGRAM_MAX_MESSAGE_CHARS: usize = 4000;
+pub(crate) const TELEGRAM_MAX_MESSAGE_CHARS: usize = 4000;
+
+#[derive(Debug, Deserialize)]
+struct TelegramResponseParameters {
+    #[serde(default)]
+    retry_after: Option<u64>,
+}
 
 #[derive(Debug, Deserialize)]
 struct TelegramApiResponse<T> {
     ok: bool,
     result: Option<T>,
     error_code: Option<i64>,
+    #[serde(default)]
+    parameters: Option<TelegramResponseParameters>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -49,10 +61,6 @@ pub struct TelegramChat {
     pub username: Option<String>,
     #[serde(default)]
     pub title: Option<String>,
-    #[serde(default)]
-    pub first_name: Option<String>,
-    #[serde(default)]
-    pub last_name: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -165,14 +173,36 @@ impl TelegramManager {
         target: TelegramTarget,
         text: &str,
     ) -> Result<Option<i64>> {
+        self.send_to_classified(token, target, text)
+            .await
+            .map_err(|err| AppError::Provider(err.message().to_owned()))
+    }
+
+    /// Sends `text` in chunks, preserving whether an error is safe to retry (at-most-once).
+    pub(crate) async fn send_to_classified(
+        &self,
+        token: &str,
+        target: TelegramTarget,
+        text: &str,
+    ) -> std::result::Result<Option<i64>, DeliveryError> {
         let mut first = None;
         for (index, chunk) in chunk_telegram_text(text, TELEGRAM_MAX_MESSAGE_CHARS)
             .into_iter()
             .enumerate()
         {
             let reply_to = if index == 0 { target.reply_to } else { None };
-            let id = self.send_message(token, target, reply_to, &chunk).await?;
-            first.get_or_insert(id);
+            match self.send_message(token, target, reply_to, &chunk).await {
+                Ok(id) => {
+                    first.get_or_insert(id);
+                }
+                Err(err) => {
+                    // Once chunk #0 is sent, retrying the whole message would duplicate it.
+                    if index > 0 {
+                        return Err(DeliveryError::Permanent(err.message().to_owned()));
+                    }
+                    return Err(err);
+                }
+            }
         }
         Ok(first)
     }
@@ -183,7 +213,7 @@ impl TelegramManager {
         target: TelegramTarget,
         reply_to: Option<i64>,
         text: &str,
-    ) -> Result<i64> {
+    ) -> std::result::Result<i64, DeliveryError> {
         let base = self.api_base.read().await.clone();
         let url = format!("{base}/bot{token}/sendMessage");
         let mut body = serde_json::json!({
@@ -197,56 +227,125 @@ impl TelegramManager {
             body["reply_parameters"] =
                 serde_json::json!({ "message_id": reply_to, "allow_sending_without_reply": true });
         }
-        let response = self
-            .client
-            .post(url)
-            .json(&body)
-            .send()
-            .await
-            .map_err(|_| {
-                AppError::Provider(
-                    "Telegram API request failed. Check network access and try again.".into(),
+        let response = self.client.post(url).json(&body).send().await.map_err(|err| {
+            // Only pure connect failures guarantee the request never left the client.
+            if err.is_connect() {
+                DeliveryError::Transient {
+                    message: "Telegram API connection failed. Check network access and try again."
+                        .to_owned(),
+                    retry_after: None,
+                }
+            } else {
+                DeliveryError::Permanent(
+                    "Telegram API request failed. Check network access and try again.".to_owned(),
                 )
-            })?;
-        let sent: serde_json::Value = parse_telegram_response(response).await?;
+            }
+        })?;
+        let sent: serde_json::Value = parse_delivery_response(response).await?;
         Ok(serde_json::from_value::<SentMessage>(sent)
             .map(|sent| sent.message_id)
             .unwrap_or_default())
     }
 }
 
-async fn parse_telegram_response<T: serde::de::DeserializeOwned>(
+enum ParsedTelegramError {
+    App(AppError),
+    Delivery(DeliveryError),
+}
+
+async fn parse_telegram_api_body<T: serde::de::DeserializeOwned>(
     response: reqwest::Response,
-) -> Result<T> {
+) -> std::result::Result<T, ParsedTelegramError> {
     let status = response.status();
     if status == reqwest::StatusCode::UNAUTHORIZED {
-        return Err(AppError::Validation(
-            "Telegram rejected the bot token. Check or replace the token.".into(),
-        ));
+        let msg = "Telegram rejected the bot token. Check or replace the token.".to_owned();
+        return Err(ParsedTelegramError::App(AppError::Validation(msg)));
     }
     if status == reqwest::StatusCode::CONFLICT {
-        return Err(AppError::Conflict(
-            "Another client is already polling this Telegram bot.".into(),
-        ));
+        let msg = "Another client is already polling this Telegram bot.".to_owned();
+        return Err(ParsedTelegramError::App(AppError::Conflict(msg)));
     }
     let body = response
         .json::<TelegramApiResponse<T>>()
         .await
-        .map_err(|_| AppError::Provider("Telegram returned an invalid response.".into()))?;
-    if !body.ok {
-        return Err(match body.error_code {
-            Some(401) => AppError::Validation(
-                "Telegram rejected the bot token. Check or replace the token.".into(),
-            ),
-            Some(409) => {
-                AppError::Conflict("Another client is already polling this Telegram bot.".into())
+        .map_err(|_| {
+            if matches!(status.as_u16(), 429 | 502 | 503 | 504) {
+                ParsedTelegramError::Delivery(DeliveryError::Transient {
+                    message: format!("Telegram API returned HTTP {}.", status.as_u16()),
+                    retry_after: None,
+                })
+            } else {
+                ParsedTelegramError::Delivery(DeliveryError::Permanent(
+                    "Telegram returned an invalid response.".to_owned(),
+                ))
             }
-            Some(code) => AppError::Provider(format!("Telegram API returned error {code}.")),
-            None => AppError::Provider(format!("Telegram API returned HTTP {}.", status.as_u16())),
+        })?;
+    if !body.ok {
+        let retry_after = body
+            .parameters
+            .and_then(|params| params.retry_after)
+            .map(Duration::from_secs);
+        return Err(match body.error_code {
+            Some(401) => ParsedTelegramError::App(AppError::Validation(
+                "Telegram rejected the bot token. Check or replace the token.".into(),
+            )),
+            Some(409) => ParsedTelegramError::App(AppError::Conflict(
+                "Another client is already polling this Telegram bot.".into(),
+            )),
+            Some(429) => ParsedTelegramError::Delivery(DeliveryError::Transient {
+                message: "Telegram API rate limit exceeded (429).".to_owned(),
+                retry_after,
+            }),
+            Some(code @ 502..=504) => {
+                ParsedTelegramError::Delivery(DeliveryError::Transient {
+                    message: format!("Telegram API returned transient error {code}."),
+                    retry_after: None,
+                })
+            }
+            Some(code) => ParsedTelegramError::Delivery(DeliveryError::Permanent(format!(
+                "Telegram API returned error {code}."
+            ))),
+            None if matches!(status.as_u16(), 429 | 502 | 503 | 504) => {
+                ParsedTelegramError::Delivery(DeliveryError::Transient {
+                    message: format!("Telegram API returned HTTP {}.", status.as_u16()),
+                    retry_after,
+                })
+            }
+            None => ParsedTelegramError::Delivery(DeliveryError::Permanent(format!(
+                "Telegram API returned HTTP {}.",
+                status.as_u16()
+            ))),
         });
     }
-    body.result
-        .ok_or_else(|| AppError::Provider("Telegram API response had no result.".into()))
+    body.result.ok_or_else(|| {
+        ParsedTelegramError::Delivery(DeliveryError::Permanent(
+            "Telegram API response had no result.".to_owned(),
+        ))
+    })
+}
+
+async fn parse_telegram_response<T: serde::de::DeserializeOwned>(
+    response: reqwest::Response,
+) -> Result<T> {
+    parse_telegram_api_body(response)
+        .await
+        .map_err(|err| match err {
+            ParsedTelegramError::App(app_err) => app_err,
+            ParsedTelegramError::Delivery(delivery) => {
+                AppError::Provider(delivery.message().to_owned())
+            }
+        })
+}
+
+async fn parse_delivery_response<T: serde::de::DeserializeOwned>(
+    response: reqwest::Response,
+) -> std::result::Result<T, DeliveryError> {
+    parse_telegram_api_body(response)
+        .await
+        .map_err(|err| match err {
+            ParsedTelegramError::App(app_err) => DeliveryError::Permanent(app_err.to_string()),
+            ParsedTelegramError::Delivery(delivery) => delivery,
+        })
 }
 
 pub(crate) fn chunk_telegram_text(text: &str, max_chars: usize) -> Vec<String> {

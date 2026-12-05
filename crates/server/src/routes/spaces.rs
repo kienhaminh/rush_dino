@@ -4,22 +4,21 @@ use axum::{
     extract::{Path, State},
     Json,
 };
-use rushdino_common::{AppConfig, AppError, Result};
+use rushdino_common::{AppError, Result};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::{
-    agent_workspace_service::offline_agent_manager,
-    spaces::SpaceView,
+    spaces::{install_space_and_enable, toggle_space_enabled, uninstall_space, SpaceView},
     state::AppState,
 };
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
 pub struct ToggleSpaceRequest {
     pub enabled: Option<bool>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct InstallSpaceRequest {
     pub source: String,
 }
@@ -50,57 +49,9 @@ pub async fn install_space(
     State(state): State<AppState>,
     Json(payload): Json<InstallSpaceRequest>,
 ) -> Result<Json<SpaceView>> {
-    let spaces = state
-        .runtime
-        .spaces()
-        .ok_or_else(|| AppError::Validation("spaces runtime is not initialized".into()))?;
-    let id = spaces.install_package(&payload.source).await?;
-
-    let _config_guard = state.runtime.config_write_lock.lock().await;
-    let _config_file_guard = state.runtime.lock_config_file().await?;
-    let mut updated = AppConfig::load_from_path(&state.config_path)?;
-    if !updated.spaces.enabled.iter().any(|item| item == &id) {
-        updated.spaces.enabled.push(id.clone());
-    }
-    updated.save_to_path(&state.config_path)?;
-    state.runtime.switch_spaces(&updated.spaces).await;
-    seed_space_starter_bots(&state, &id).await?;
-
-    let view = spaces
-        .status()
-        .await?
-        .into_iter()
-        .find(|space| space.id == id)
-        .ok_or_else(|| AppError::NotFound(format!("space `{id}` is not installed")))?;
-    Ok(Json(view))
-}
-
-async fn seed_space_starter_bots(state: &AppState, space_id: &str) -> Result<()> {
-    let Some(spaces) = state.runtime.spaces() else {
-        return Ok(());
-    };
-    let space = spaces.ledger().space(space_id)?.clone();
-    let starters = rushdino_space::checked_starter_bots(space.as_ref())?;
-    if starters.is_empty() {
-        return Ok(());
-    }
-    let offline = if state.engine_opt().is_none() {
-        Some(offline_agent_manager(state).await?)
-    } else {
-        None
-    };
-    let engine = state.engine_opt();
-    let manager = engine
-        .as_ref()
-        .map(|eng| eng.agent_manager())
-        .or(offline.as_ref())
-        .expect("agent manager");
-    for template in starters {
-        if manager.get(&template.name).is_none() {
-            manager.save_bot(&template).await?;
-        }
-    }
-    Ok(())
+    Ok(Json(
+        install_space_and_enable(&state.runtime, &payload.source).await?,
+    ))
 }
 
 pub async fn toggle_space(
@@ -108,35 +59,10 @@ pub async fn toggle_space(
     State(state): State<AppState>,
     payload: Option<Json<ToggleSpaceRequest>>,
 ) -> Result<Json<SpaceView>> {
-    let spaces = state
-        .runtime
-        .spaces()
-        .ok_or_else(|| AppError::NotFound(format!("space `{id}` is not in this build")))?;
-    spaces.ledger().space(&id)?;
-
     let want_enabled = payload.and_then(|Json(body)| body.enabled);
-    let _config_guard = state.runtime.config_write_lock.lock().await;
-    let _config_file_guard = state.runtime.lock_config_file().await?;
-    let mut updated = AppConfig::load_from_path(&state.config_path)?;
-    let currently_enabled = updated.spaces.enabled.iter().any(|item| item == &id);
-    let next_enabled = want_enabled.unwrap_or(!currently_enabled);
-    if next_enabled {
-        if !currently_enabled {
-            updated.spaces.enabled.push(id.clone());
-        }
-    } else {
-        updated.spaces.enabled.retain(|item| item != &id);
-    }
-    updated.save_to_path(&state.config_path)?;
-    state.runtime.switch_spaces(&updated.spaces).await;
-
-    let view = spaces
-        .status()
-        .await?
-        .into_iter()
-        .find(|space| space.id == id)
-        .ok_or_else(|| AppError::NotFound(format!("space `{id}` is not in this build")))?;
-    Ok(Json(view))
+    Ok(Json(
+        toggle_space_enabled(&state.runtime, &id, want_enabled).await?,
+    ))
 }
 
 pub async fn query_space(
@@ -152,14 +78,10 @@ pub async fn query_space(
     Ok(Json(result))
 }
 
-pub async fn uninstall_space(
+pub async fn uninstall_space_route(
     Path(id): Path<String>,
     State(state): State<AppState>,
 ) -> Result<Json<Value>> {
-    let spaces = state
-        .runtime
-        .spaces()
-        .ok_or_else(|| AppError::NotFound(format!("space `{id}` is not in this build")))?;
-    let backup = spaces.uninstall(&id).await?;
+    let backup = uninstall_space(&state.runtime, &id).await?;
     Ok(Json(json!({ "id": id, "backup": backup })))
 }

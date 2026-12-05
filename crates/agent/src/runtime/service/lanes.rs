@@ -63,25 +63,6 @@ impl AgentRuntime {
         }
     }
 
-    pub(super) async fn remove_queued_run(
-        &self,
-        conversation_id: &str,
-        run_id: &str,
-    ) -> Result<bool> {
-        let Some(lane) = self.existing_lane(conversation_id) else {
-            return Ok(false);
-        };
-        let mut guard = lane.lock().await;
-        let before = guard.queue.len();
-        guard.queue.retain(|candidate| candidate != run_id);
-        let removed = before != guard.queue.len();
-        if removed {
-            self.renumber_queue(&guard).await?;
-        }
-        self.retire_if_idle(conversation_id, &lane, &guard);
-        Ok(removed)
-    }
-
     /// Writes queue positions in one transaction; the caller holds the lane's lock.
     pub(super) async fn renumber_queue(&self, lane: &ConversationLane) -> Result<()> {
         let positions: Vec<(String, i64)> = lane
@@ -104,6 +85,39 @@ impl AgentRuntime {
             .entry(lane_id.to_owned())
             .or_insert_with(|| Arc::new(Mutex::new(ConversationLane::new())))
             .clone()
+    }
+
+    pub(crate) async fn lock_lane_owned(
+        &self,
+        lane_id: &str,
+    ) -> tokio::sync::OwnedMutexGuard<ConversationLane> {
+        let lane = self.lane(lane_id);
+        rushdino_common::timing::measure("lane_admit", "lock", lane.lock_owned()).await
+    }
+
+    pub(crate) fn retire_if_idle_owned(
+        &self,
+        lane_id: &str,
+        guard: &tokio::sync::OwnedMutexGuard<ConversationLane>,
+    ) {
+        self.retire_if_idle(
+            lane_id,
+            tokio::sync::OwnedMutexGuard::mutex(guard),
+            guard,
+        );
+    }
+
+    pub(super) fn retire_if_idle_by_id(&self, lane_id: &str, guard: &ConversationLane) {
+        if guard.active_run_id.is_some() || !guard.queue.is_empty() {
+            return;
+        }
+        let mut lanes = self.lanes.lock().unwrap_or_else(|error| error.into_inner());
+        if lanes
+            .get(lane_id)
+            .is_some_and(|held| Arc::strong_count(held) <= 2)
+        {
+            lanes.remove(lane_id);
+        }
     }
 
     pub(super) fn existing_lane(&self, lane_id: &str) -> Option<Lane> {
@@ -150,5 +164,6 @@ pub(super) fn enqueue_run(lane: &mut ConversationLane, run_id: &str) -> (bool, u
 }
 
 pub(super) fn row_missing(error: &rushdino_common::AppError) -> bool {
-    matches!(error, rushdino_common::AppError::Db(error) if matches!(**error, sqlx::Error::RowNotFound))
+    matches!(error, rushdino_common::AppError::NotFound(_))
+        || matches!(error, rushdino_common::AppError::Db(error) if matches!(**error, sqlx::Error::RowNotFound))
 }

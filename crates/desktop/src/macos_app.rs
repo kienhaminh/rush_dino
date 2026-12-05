@@ -15,7 +15,7 @@ pub const APP_ICON_ICNS: &[u8] = include_bytes!("../assets/macos/AppIcon.icns");
 /// Computes the native macOS window title for the active section and open Space.
 pub fn window_title(section: NavSection, active_space_id: Option<&str>) -> String {
     match section {
-        NavSection::Chat | NavSection::Team => APP_NAME.to_owned(),
+        NavSection::Chat => APP_NAME.to_owned(),
         NavSection::Spaces => match active_space_id.filter(|id| !id.trim().is_empty()) {
             Some(id) => format!("{APP_NAME} — {}", display_space_name(id)),
             None => format!("{APP_NAME} — {}", section.label()),
@@ -111,7 +111,6 @@ mod tests {
     #[test]
     fn window_title_formats_each_section_and_open_space() {
         assert_eq!(window_title(NavSection::Chat, None), "RushDino");
-        assert_eq!(window_title(NavSection::Team, None), "RushDino");
         assert_eq!(window_title(NavSection::Brain, None), "RushDino — Brain");
         assert_eq!(window_title(NavSection::Board, None), "RushDino — Board");
         assert_eq!(window_title(NavSection::Channels, None), "RushDino — Channels");

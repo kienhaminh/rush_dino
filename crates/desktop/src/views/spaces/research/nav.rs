@@ -14,7 +14,7 @@ use gpui_kit_assets::IconName as KitIcon;
 
 use super::{NAV_WIDTH, ProjectForm, ResearchSpaceView};
 use crate::models::space_research::{ResearchView, experiment_tree};
-use crate::shell::{PAGE_HEADER_HEIGHT, clear_lights_beside_rail, window_drag};
+use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
 use crate::theme::{
     RADIUS_LG, RADIUS_MD, RADIUS_PILL, RushTheme, TYPE_MICRO, TYPE_SECONDARY, icon_button,
     secondary_button,
@@ -74,7 +74,7 @@ impl ResearchSpaceView {
         });
     }
 
-    pub(crate) fn render_nav(&mut self, rush: RushTheme, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_nav(&mut self, rush: RushTheme, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let page = &self.app_state.read(cx).space_pages.research;
         let loaded = page.loaded;
         let error = page.error.clone();
@@ -88,9 +88,9 @@ impl ResearchSpaceView {
         let view = page.new_experiment.is_none().then_some(page.view);
 
         let header = window_drag(div().id("research-nav-header"))
-            .h(PAGE_HEADER_HEIGHT)
+            .h(WINDOW_HEADER_HEIGHT)
             .flex_shrink_0()
-            .pl(clear_lights_beside_rail(px(16.0), window))
+            .pl(crate::shell::LIGHTS_INSET)
             .pr(px(8.0))
             .flex()
             .items_center()
@@ -237,8 +237,6 @@ impl ResearchSpaceView {
             .w(px(NAV_WIDTH))
             .h_full()
             .flex_shrink_0()
-            .border_r_1()
-            .border_color(rush.hair)
             .child(header)
             .child(
                 v_flex()
@@ -261,7 +259,7 @@ impl ResearchSpaceView {
             .p(px(10.0))
             .mb_1()
             .rounded(RADIUS_LG)
-            .bg(rush.sunken)
+            .bg(rush.item)
             .child(label("Folder", rush))
             .child(Input::new(&form.path).small())
             .child(label("Name (optional)", rush))

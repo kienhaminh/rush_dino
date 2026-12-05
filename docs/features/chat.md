@@ -5,7 +5,7 @@ description: "One conversation with Main, steered while it runs."
 
 The operator works with RushDino through one conversation with Main. Main answers itself or delegates, and every answer comes back in Main's voice.
 
-<Info>**Status:** Built. Opening a direct chat with a teammate is planned, not built. The chat list renders every message; windowing it is on the [tech debt](../tech-debt.md) list.</Info>
+<Info>**Status:** Built. The chat list renders every message; windowing it is on the [tech debt](../tech-debt.md) list.</Info>
 
 ## Rules
 
@@ -15,28 +15,28 @@ The operator works with RushDino through one conversation with Main. Main answer
 - **Agent transcripts are execution state,** not conversations the operator joins.
 - **A message sent while Main is busy steers that run.** It is delivered in order at the next safe tool-round boundary. The runtime neither aborts and restarts the turn nor queues another one; completed tool effects and delivered replies stay, and a run cannot finish while an accepted steering message is unread.
 - **Steering is durable or refused.** An accepted message is stored and visible as a user message; a closed run refuses it. Retrying the same message is idempotent, and a refused one is never silently turned into new work.
-- **Steering changes only the instructions.** Only the operator steers. The run keeps its model, skills and permission scope, and a steering message neither answers a pending question nor approves a command.
+- **Steering changes only the instructions.** Only the operator steers. The run keeps its model, skills and permission scope, and a steering message does not answer a pending question.
 - **Stop is run cancellation through the API.** It cancels the in-flight model request without waiting for a reply, and no completion reply is published afterwards. The app has no Stop control.
 - **Context keeps tool rounds whole.** Main's model context pairs each completed tool call with its result and withholds an incomplete round; the stored transcript stays complete.
-- **Server-owned recovery and wake-up.** When a Main run stops on a recoverable runtime failure (transient provider/network error, iteration limit, loop stall, or unexpected worker failure) and `agent.auto_recovery` is enabled (the default), the failed run remains recorded as `failed`, and the server handles recovery itself: it wakes Main in one bounded recovery run on the same conversation lane (with an ephemeral internal recovery brief, never a fake user bubble) so Main can pivot safely or proactively tell the operator what happened and what it needs. Aborted runs, spend-budget halts, security/validation/auth refusals, and uncertain shell-approval crashes are never auto-retried, and a recovery run never chains another recovery. The server does not inject synthetic error banners or fallback notices into chat; run and command failures stay in Traces, and the agent itself sends a normal chat message whenever the operator needs to know.
-- **Direct chat with a teammate is planned.** Not built; [The core](../architecture.md#the-core) lists it as open. Spaces add no conversation of their own: they share this Main.
+- **Server-owned recovery and wake-up.** When a Main run stops on a recoverable runtime failure (transient provider/network error, iteration limit, loop stall, or unexpected worker failure) and `agent.auto_recovery` is enabled (the default), the failed run remains recorded as `failed`, and the server handles recovery itself: it wakes Main in one bounded recovery run on the same conversation lane (with an ephemeral internal recovery brief, never a fake user bubble) so Main can pivot safely or proactively tell the operator what happened and what it needs. Aborted runs, spend-budget halts, and security/validation/auth refusals are never auto-retried, and a recovery run never chains another recovery. The server does not inject synthetic error banners or fallback notices into chat; run and command failures stay in Traces, and the agent itself sends a normal chat message whenever the operator needs to know.
+- **Direct peer conversations and Spaces.** Home lets the operator chat directly with Dino (`main`) or any peer bot; Main remains the default primary conversation. Spaces share Main on their own session/file conversations rather than creating separate bot identities.
 
-Why: the operator needs one place that is always there to start from. A correction should change ongoing work rather than wait behind the answer it corrects; aborting and restarting the turn could repeat completed effects. Being the only place is a limit, not a goal: the operator should be able to talk to the teammate doing the work. General sessions keep separate work, such as CLI runs and evaluation trials, out of Main's transcript without giving any other agent a conversation of its own.
+Why: the operator needs one place that is always there to start from. A correction should change ongoing work rather than wait behind the answer it corrects; aborting and restarting the turn could repeat completed effects. General sessions keep separate work, such as CLI runs and evaluation trials, out of Main's transcript while Home allows talking directly to any teammate when desired.
 
 ### When agents ask
 
-- **Tools run without approval.** The one gate is a shell command the install's security level holds for the operator; a run with no chat to ask in fails that command.
+- **Tools run without approval.** Tools and shell commands run autonomously inside the runtime guardrails without per-command approval prompts.
 - **A question only when the answer changes the work.** An agent asks through a question or form card while the run waits. Progress messages never ask and never capture an answer.
 - **A secret is never typed into chat,** because the value would reach the model. Credentials are entered in Settings.
 
-Why: approving every tool call makes the operator an inbox. The operator chooses the shell security level once instead, and agents stay bounded by tool scope, cancellation and execution limits.
+Why: approving every tool call makes the operator an inbox. Runtime guardrails protect credentials, mission folders, and runtime state instead, and agents stay bounded by tool scope, cancellation, and execution limits.
 
 ### Display feed
 
 - **A bounded display feed, not the transcript.** Main chat reads a bounded snapshot of the newest messages and then deltas. Older messages load as pages, and a failed page keeps the transcript and can be retried. The feed synchronizes current display state, not every intermediate transition.
-- **Notices over a stream, state over HTTP.** A server-sent stream only says that a conversation changed; it carries no transcript and no recovery cursor. HTTP owns chat admission, steering, approval answers and the snapshot and delta reads. A client reconciles from its last applied delta, so a dropped or reconnected stream loses nothing, and it falls back to polling when the stream fails.
+- **Notices over a stream, state over HTTP.** A server-sent stream only says that a conversation changed; it carries no transcript and no recovery cursor. HTTP owns chat admission, steering, question answers, and the snapshot and delta reads. A client reconciles from its last applied delta, so a dropped or reconnected stream loses nothing, and it falls back to polling when the stream fails.
 - **The cursor is opaque and scoped.** It is signed and bound to the operator, the conversation, its reset generation and the server instance. An expired, foreign, reset or restarted cursor is answered with a resync, which replaces the display with a fresh bounded snapshot; a conversation the caller cannot access stays not found.
-- **One consistent read.** Messages, run state, traces, metrics and approvals in one response come from one read; a concurrent change retries it. Identity, never text, deduplicates bubbles, and a live change wins over an overlapping history page.
+- **One consistent read.** Messages, run state, traces, metrics and pending questions in one response come from one read; a concurrent change retries it. Identity, never text, deduplicates bubbles, and a live change wins over an overlapping history page.
 - **No WebSocket and no token stream.** Chat has no WebSocket; only dictation has one. A run consumes whole model replies, and nothing reaches the operator except `send_user` messages and run completion. Each `send_user` message is its own bubble and appears while the run continues.
 - **Bounded on the server.** Streams share a concurrency limit and release it on disconnect, and retained change history is bounded; a client too far behind resyncs.
 
@@ -50,6 +50,7 @@ Related: [Harness](tools-and-commands.md#harness), [Workspace](desktop-app.md#wo
 | --- | --- |
 | `crates/server/src/routes/chat.rs` | HTTP admission of a chat turn |
 | `crates/server/src/routes/conversations.rs` | Conversation reads, the display feed and its stream |
+| `crates/server/src/routes/runs.rs`, `crates/server/src/routes/input_requests.rs` | Run lifecycle (`404 NotFound` on unknown run IDs) and pending question answers |
 | `crates/agent/src/conversation/` | The conversation domain |
 | `crates/agent/src/steering.rs` | Steering requests for the active Main run |
 | `crates/agent/src/conversation_updates.rs` | Bounded display reads and invalidations behind the feed |

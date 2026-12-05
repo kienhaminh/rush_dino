@@ -3,13 +3,18 @@
 use std::path::PathBuf;
 
 use async_trait::async_trait;
-use serde_json::{json, Value};
+use schemars::JsonSchema;
+use serde::Deserialize;
+use serde_json::Value;
 
-use rushdino_agent::tool_registry::Tool;
-use rushdino_common::{config::Provider, Result};
+use rushdino_agent::{ToolCategory, ToolContext, ToolMetadata, TypedTool};
+use rushdino_common::{config::Provider, AppError, Result};
 
-use super::to_pretty_json;
 use crate::capabilities_service::build_capabilities_response;
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CapabilitiesArgs {}
 
 pub struct CapabilitiesTool {
     config_path: PathBuf,
@@ -35,13 +40,12 @@ impl CapabilitiesTool {
 }
 
 #[async_trait]
-impl Tool for CapabilitiesTool {
+impl TypedTool for CapabilitiesTool {
+    type Args = CapabilitiesArgs;
+    type Output = Value;
+
     fn name(&self) -> &str {
         "capabilities"
-    }
-
-    fn concurrency_safe(&self) -> bool {
-        true
     }
 
     fn description(&self) -> &str {
@@ -49,22 +53,19 @@ impl Tool for CapabilitiesTool {
          and configured RushDino provider transport layers before external CLI delegation."
     }
 
-    fn parameters(&self) -> Value {
-        json!({
-            "type": "object",
-            "properties": {},
-            "additionalProperties": false
-        })
+    fn metadata(&self) -> ToolMetadata {
+        ToolMetadata::server_core("capabilities", ToolCategory::Registered)
+            .with_concurrency_safe(true)
     }
 
-    async fn execute(&self, _args: Value) -> Result<String> {
+    async fn call(&self, _ctx: &ToolContext, _args: Self::Args) -> Result<Self::Output> {
         let report = build_capabilities_response(
             &self.config_path,
             &self.credentials_path,
             self.effective_profile_id.as_deref(),
             self.effective_provider_kind.as_ref(),
         )?;
-        to_pretty_json(&report)
+        serde_json::to_value(report).map_err(|e| AppError::Agent(e.to_string()))
     }
 }
 

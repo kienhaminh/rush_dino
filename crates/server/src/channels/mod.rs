@@ -2,27 +2,38 @@
 //! the outbox (docs/features/channels.md).
 
 mod card;
+mod managed;
 mod outbox;
+pub(crate) mod platform;
 mod records;
+mod review;
 mod routing;
 
-use chrono::Utc;
-use uuid::Uuid;
+use std::sync::{Arc, OnceLock};
 
 use rushdino_agent::ChannelTurnInput;
 use rushdino_common::Result;
 
-use crate::state::AppState;
+use crate::runtime_state::RuntimeState;
 
-pub use outbox::{recover_interrupted_sends, spawn_outbox_worker, tick as outbox_tick};
+pub(crate) use managed::{
+    ensure_roles_caller, list_channels_for_main, people_for_main, read_summary,
+    set_person_for_main, set_seat_for_main, write_summary,
+};
+pub(crate) use outbox::run_outbox_worker;
+pub(crate) use platform::{ChannelPlatform, ChannelPlatformRegistry, DeliveryError};
 pub(crate) use records::{
-    get_channel, list_channel_messages, list_channels, set_participant_role, set_seat_role,
-    update_channel, ChannelUpdate,
+    get_channel, list_channel_messages, list_channels, update_channel, ChannelMessageView,
+    ChannelUpdate, ChannelView,
 };
-pub use records::{
-    ChannelMessageView, ChannelSeatView, ChannelView, ParticipantView, CHANNEL_STATES,
-    PARTICIPANT_ROLES, SEAT_ROLES,
+pub(crate) use review::{
+    channel_activity, channel_operator_ids, channel_people, channel_work, platform_operator_ids,
+    ChannelActivityItem, ChannelPersonView, ChannelWorkItem, PendingQuestion,
 };
+
+/// The platform registry, filled once the app state exists; engine-built tools read it at call
+/// time because the first engine is built before it.
+pub(crate) type ChannelPlatformSlot = Arc<OnceLock<Arc<ChannelPlatformRegistry>>>;
 
 /// The kind of an outside chat.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,10 +93,15 @@ pub enum IngestOutcome {
 }
 
 /// Records an inbound message and, when the channel is active, queues it for one seated bot.
-pub async fn ingest(state: &AppState, inbound: InboundMessage) -> Result<IngestOutcome> {
-    let pool = state.pool();
+pub async fn ingest(
+    runtime: &RuntimeState,
+    channel_platforms: &ChannelPlatformRegistry,
+    inbound: InboundMessage,
+) -> Result<IngestOutcome> {
+    let pool = runtime.pool();
     let pool = pool.as_ref();
     let channel = records::upsert_channel(pool, &inbound).await?;
+    runtime.set_has_channels(true);
     records::ensure_seat(pool, &channel.id, &inbound.bot_id).await?;
     let role = records::upsert_participant(pool, &inbound).await?;
     let role = if inbound.sender_is_operator {
@@ -94,48 +110,52 @@ pub async fn ingest(state: &AppState, inbound: InboundMessage) -> Result<IngestO
         role
     };
 
-    let message_row_id = Uuid::new_v4().to_string();
-    let now = Utc::now().to_rfc3339();
-    let inserted = sqlx::query(
-        "INSERT OR IGNORE INTO channel_messages \
-         (id, channel_id, direction, platform_message_id, sender_user_id, sender_name, \
-          reply_to_platform_message_id, text, state, created_at, updated_at) \
-         VALUES (?1, ?2, 'in', ?3, ?4, ?5, ?6, ?7, 'received', ?8, ?8)",
+    let Some(message_row_id) = records::insert_inbound(
+        pool,
+        &channel.id,
+        &inbound.message_id,
+        &inbound.sender_user_id,
+        &inbound.sender_name,
+        inbound.reply_to_message_id.as_deref(),
+        &inbound.text,
     )
-    .bind(&message_row_id)
-    .bind(&channel.id)
-    .bind(&inbound.message_id)
-    .bind(&inbound.sender_user_id)
-    .bind(&inbound.sender_name)
-    .bind(&inbound.reply_to_message_id)
-    .bind(&inbound.text)
-    .bind(&now)
-    .execute(pool)
     .await?
-    .rows_affected();
-    if inserted == 0 {
+    else {
         return Ok(IngestOutcome::Duplicate);
-    }
+    };
 
     let row_id = message_row_id.as_str();
     let hold = |reason: String| async move {
         records::mark_inbound(pool, row_id, "held", None, None, Some(&reason)).await?;
         Ok::<_, rushdino_common::AppError>(IngestOutcome::Held(reason))
     };
+    if let Err(err) = crate::input_guard::validate_inbound_text(&inbound.text) {
+        return hold(err.to_string()).await;
+    }
     if channel.state != "active" {
         return hold(format!("channel is {}", channel.state)).await;
     }
     if role == "blocked" {
         return hold("sender is blocked".to_owned()).await;
     }
-    let seats = records::seats_with_accounts(pool, &channel.id).await?;
+    let seats = records::seats_with_accounts(
+        pool,
+        channel_platforms,
+        &channel.id,
+        &channel.platform,
+    )
+    .await?;
     let Some(chosen) = routing::choose(&seats, &inbound) else {
         return hold("no seated bot answers this message".to_owned()).await;
     };
-    let Some(engine) = state.engine_opt() else {
+    let Some(engine) = runtime.engine_opt() else {
         return hold("RushDino has no connected model provider".to_owned()).await;
     };
+    let platform = channel_platforms
+        .get(&channel.platform)
+        .map(|adapter| adapter.as_ref());
     let card = card::build(&card::CardInput {
+        platform,
         channel: &channel,
         seats: &seats,
         bot_id: &chosen.bot_id,
@@ -161,6 +181,7 @@ pub async fn ingest(state: &AppState, inbound: InboundMessage) -> Result<IngestO
         None,
     )
     .await?;
+    runtime.notify_channel_outbox();
     Ok(IngestOutcome::Routed {
         bot_id: chosen.bot_id.clone(),
         agent_message_id,

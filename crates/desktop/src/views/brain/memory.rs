@@ -2,8 +2,9 @@
 //! the item inspector.
 
 use gpui::{
-    Anchor, AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled, Window, div,
+    Anchor, AnyElement, Context, FontWeight, HighlightStyle, InteractiveElement as _, IntoElement,
+    ParentElement as _, SharedString, Styled, StyledText, Window,
+    div,
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
@@ -12,38 +13,40 @@ use gpui_component::{
     scroll::ScrollableElement as _,
     v_flex,
 };
+use gpui_kit_assets::IconName as KitIcon;
 
 use crate::models::brain::{
-    ACTORS, BrainChange, BrainData, EntryKind, KindFilter, MemoryEntry, Order, StatusFilter,
-    UNDO_REASONS, UndoState, action_label, actor_label, can_undo, change_kind_label, entry_history,
-    filter_changes, filter_entries, format_day, format_when, group_by_scope, memory_entries,
-    pin_topic, plural, recent_change, scope_label, tier_label, verdict_label,
+    ACTORS, BrainChange, BrainData, BrainLoad, EntryKind, KindFilter, MemoryEntry, MemoryFilter,
+    Order, StatusFilter, UNDO_REASONS, UndoState, action_label, actor_label, can_undo,
+    change_kind_label, change_phrase, change_was, entry_history, entry_source, filter_changes,
+    filter_entries, format_day, format_when, group_by_scope, memory_entries, plain_text, plural,
+    recent_change, record_scope_key, record_state, scope_audience, target_bot, uses_label,
 };
-use crate::shell::{PAGE_HEADER_HEIGHT, window_drag};
 use crate::theme::{
-    ActiveRushTheme as _, RADIUS_SM, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, ghost_button,
+    ActiveRushTheme as _, RADIUS_MD, RushTheme, TYPE_MICRO, TYPE_SECONDARY, ghost_button,
 };
+use crate::views::chat::avatar::render_bot_avatar;
 
-use super::parts::{self, LIST_PAD_X};
-use super::{BrainView, Selected};
+use super::parts::{self, LIST_PAD_X, TrailStep};
+use super::{BrainContext, BrainView, Selected};
 
 pub(super) fn render(
     view: &mut BrainView,
+    data: &BrainData,
+    context: &BrainContext,
     floating: bool,
     rush: RushTheme,
-    window: &mut Window,
     cx: &mut Context<BrainView>,
 ) -> AnyElement {
-    let data = view.app_state.read(cx).brain.clone();
     let now = chrono::Local::now();
     let mut filter = view.filter.clone();
     filter.query = view.query.clone();
 
-    let header = render_header(view, &data, rush, cx);
+    let header = render_header(view, data, context, rush, cx);
     let body = if view.history {
-        render_history(view, &data, &filter, &now, rush, cx)
+        render_history(view, data, &filter, &now, rush, cx)
     } else {
-        render_list(view, &data, &filter, &now, rush, cx)
+        render_list(view, data, context, &filter, &now, rush, cx)
     };
     let main = v_flex()
         .flex_1()
@@ -54,7 +57,7 @@ pub(super) fn render(
 
     let inspector = match &view.selected {
         Some(Selected::Entry(id)) => {
-            render_inspector(view, &data, id, floating, &now, rush, window, cx)
+            render_inspector(view, data, context, id, floating, &now, rush, cx)
         }
         _ => None,
     };
@@ -74,10 +77,12 @@ pub(super) fn render(
     }
 }
 
-/// Filter menu (kind · learned by · order · status) on the left, History on the right.
+/// The list toolbar (mock `.br-filters`): the filter menu (kind · learned by · order · status)
+/// on the left, History on the right.
 fn render_header(
     view: &BrainView,
     data: &BrainData,
+    context: &BrainContext,
     rush: RushTheme,
     cx: &mut Context<BrainView>,
 ) -> AnyElement {
@@ -108,12 +113,25 @@ fn render_header(
         .collect();
     let brain = cx.entity();
 
+    let mut label: Vec<AnyElement> = Vec::new();
+    for (index, part) in summary.into_iter().enumerate() {
+        if index > 0 {
+            label.push(div().text_color(rush.text_subtle).child("·").into_any_element());
+        }
+        label.push(div().child(part).into_any_element());
+    }
     let menu = ghost_button("brain-filter")
         .child(
             h_flex()
                 .gap_1p5()
                 .items_center()
-                .child(summary.join(" · "))
+                .text_color(rush.text)
+                .child(
+                    Icon::new(KitIcon::ListFilter)
+                        .size(px(14.0))
+                        .text_color(rush.icon),
+                )
+                .children(label)
                 .child(
                     Icon::new(IconName::ChevronDown)
                         .size(px(12.0))
@@ -192,38 +210,34 @@ fn render_header(
                 )
         });
 
-    h_flex()
-        .h(PAGE_HEADER_HEIGHT)
-        .flex_shrink_0()
-        .pl(px(LIST_PAD_X - 8.0))
-        .pr(px(LIST_PAD_X - 8.0))
-        .gap_2()
-        .items_center()
-        .child(menu)
-        .child(window_drag(div().id("brain-memory-drag")).flex_1().h_full())
-        .child(
-            ghost_button("brain-history")
-                .label("History")
-                .selected(view.history)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.history = !this.history;
-                    cx.notify();
-                })),
-        )
-        .into_any_element()
+    let history_button = ghost_button("brain-history")
+        .label("History")
+        .selected(view.history)
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.history = !this.history;
+            cx.notify();
+        }));
+    view.header_row(
+        "brain-memory-drag",
+        vec![menu.into_any_element()],
+        vec![history_button.into_any_element()],
+        view.collapsed_title(&context.names),
+        rush,
+    )
 }
 
 fn render_list(
     view: &BrainView,
     data: &BrainData,
-    filter: &crate::models::brain::MemoryFilter,
+    context: &BrainContext,
+    filter: &MemoryFilter,
     now: &chrono::DateTime<chrono::Local>,
     rush: RushTheme,
     cx: &mut Context<BrainView>,
 ) -> AnyElement {
     let records = match &data.records {
-        crate::models::brain::BrainLoad::Ready(records) => records,
-        crate::models::brain::BrainLoad::Failed(detail) => {
+        BrainLoad::Ready(records) => records,
+        BrainLoad::Failed(detail) => {
             return parts::load_error(
                 "brain-records-retry",
                 "Couldn't load Memory",
@@ -268,22 +282,20 @@ fn render_list(
             Some(Selected::Entry(id)) => Some(id.clone()),
             _ => None,
         };
-        let groups = group_by_scope(shown).into_iter().map(|(label, items)| {
-            let count = items.len();
-            v_flex()
-                .w_full()
-                .gap_px()
-                .child(
-                    div()
-                        .px(px(10.0))
-                        .pb_1()
-                        .child(parts::heading(label, Some(count), rush)),
-                )
-                .children(items.into_iter().map(|entry| {
-                    let is_selected = selected.as_deref() == Some(entry.id.as_str());
-                    memory_row(entry, changes, is_selected, now, rush, cx)
-                }))
-        });
+        let groups: Vec<AnyElement> = group_by_scope(shown, &context.names)
+            .into_iter()
+            .map(|(label, items)| {
+                let count = items.len();
+                let rows: Vec<AnyElement> = items
+                    .into_iter()
+                    .map(|entry| {
+                        let is_selected = selected.as_deref() == Some(entry.id.as_str());
+                        memory_row(entry, changes, is_selected, now, rush, cx)
+                    })
+                    .collect();
+                parts::group(label, Some(count), rows, rush)
+            })
+            .collect();
         div()
             .id("brain-memory-scroll")
             .size_full()
@@ -291,8 +303,8 @@ fn render_list(
             .child(
                 v_flex()
                     .w_full()
-                    .gap(px(18.0))
-                    .px(px(LIST_PAD_X - 10.0))
+                    .gap_4()
+                    .px(px(LIST_PAD_X))
                     .pt_1()
                     .pb_5()
                     .children(groups),
@@ -307,6 +319,8 @@ fn render_list(
         .into_any_element()
 }
 
+/// A Memory row (mock `.br-m`): the text, then what changed today in `accentText`, where it
+/// came from, who learned it, a Guidance item's uses and the Staged marker.
 fn memory_row(
     entry: &MemoryEntry,
     changes: &[BrainChange],
@@ -315,73 +329,56 @@ fn memory_row(
     rush: RushTheme,
     cx: &mut Context<BrainView>,
 ) -> AnyElement {
-    let id = entry.id.clone();
     let mut meta: Vec<AnyElement> = Vec::new();
     if let Some(recent) = recent_change(&entry.id, changes, now) {
         meta.push(
-            div()
+            h_flex()
+                .flex_shrink_0()
+                .gap_1()
                 .text_color(rush.accent_text)
-                .font_weight(FontWeight::MEDIUM)
-                .child(recent)
+                .child(div().font_weight(FontWeight::MEDIUM).child(recent.action))
+                .child(parts::mono(recent.time))
                 .into_any_element(),
         );
     }
-    let source = match entry.kind {
-        EntryKind::Pinned => "your words".to_owned(),
-        _ => plural(entry.evidence, "observation", "observations"),
-    };
-    meta.push(div().child(entry.kind.label()).into_any_element());
-    meta.push(div().child(source).into_any_element());
+    meta.push(div().child(entry_source(entry)).into_any_element());
     meta.push(div().child(actor_label(&entry.actor)).into_any_element());
-    if let Some(uses) = entry.uses {
+    if let Some(uses) = uses_label(entry) {
+        meta.push(div().child(uses).into_any_element());
+    }
+    if entry.staged {
         meta.push(
             div()
-                .child(plural(uses.max(0) as usize, "use", "uses"))
+                .text_color(rush.attention)
+                .child("Staged · waits for sleep")
                 .into_any_element(),
         );
     }
-    let meta = itertools_join(meta, rush);
 
-    let row = v_flex()
-        .id(SharedString::from(format!("brain-entry-{}", entry.id)))
-        .w_full()
-        .gap(px(2.0))
-        .px(px(9.0))
-        .py(px(8.0))
-        .rounded(px(8.0))
-        .cursor_pointer()
-        .when(selected, |this| this.bg(rush.selection))
-        .when(!selected, |this| this.hover(|s| s.bg(rush.fill)))
-        .active(|s| s.bg(rush.selection));
-    parts::activatable(row, rush, cx, move |this, window, cx| {
-        let next = Selected::Entry(id.clone());
-        let toggled = (this.selected.as_ref() != Some(&next)).then_some(next);
-        this.select(toggled, window, cx);
-    })
-    .child(
-        div()
-            .truncate()
-            .text_size(TYPE_BODY)
-            .line_height(px(20.0))
-            .text_color(rush.text)
-            .child(entry.text.clone()),
+    parts::list_row(
+        format!("brain-entry-{}", entry.id),
+        Selected::Entry(entry.id.clone()),
+        selected,
+        rush,
+        cx,
     )
+    .child(parts::row_title(plain_text(&entry.text), rush))
     .child(
         h_flex()
             .min_w_0()
-            .gap(px(6.0))
+            .gap_1p5()
             .overflow_hidden()
             .whitespace_nowrap()
             .text_size(TYPE_MICRO)
             .line_height(px(16.0))
             .text_color(rush.text_subtle)
-            .children(meta),
+            .children(dotted(meta, rush)),
     )
     .into_any_element()
 }
 
 /// Joins meta parts with a subtle middle dot.
-fn itertools_join(parts: Vec<AnyElement>, rush: RushTheme) -> Vec<AnyElement> {
+fn dotted(parts: Vec<AnyElement>, rush: RushTheme) -> Vec<AnyElement> {
     let mut out = Vec::with_capacity(parts.len() * 2);
     for (index, part) in parts.into_iter().enumerate() {
         if index > 0 {
@@ -400,14 +397,14 @@ fn itertools_join(parts: Vec<AnyElement>, rush: RushTheme) -> Vec<AnyElement> {
 fn render_history(
     view: &BrainView,
     data: &BrainData,
-    filter: &crate::models::brain::MemoryFilter,
+    filter: &MemoryFilter,
     now: &chrono::DateTime<chrono::Local>,
     rush: RushTheme,
     cx: &mut Context<BrainView>,
 ) -> AnyElement {
     let changes = match &data.changes {
-        crate::models::brain::BrainLoad::Ready(changes) => changes,
-        crate::models::brain::BrainLoad::Failed(detail) => {
+        BrainLoad::Ready(changes) => changes,
+        BrainLoad::Failed(detail) => {
             return parts::load_error(
                 "brain-changes-retry",
                 "Couldn't load the changelog",
@@ -431,9 +428,10 @@ fn render_history(
         return parts::notice(title, detail, None, rush);
     }
     let count = shown.len();
-    let rows = shown
+    let rows: Vec<AnyElement> = shown
         .into_iter()
-        .map(|change| change_row(view, data, change, true, now, rush, cx));
+        .map(|change| history_row(view, data, change, now, rush, cx))
+        .collect();
     div()
         .id("brain-history-scroll")
         .size_full()
@@ -441,32 +439,62 @@ fn render_history(
         .child(
             v_flex()
                 .w_full()
-                .gap_2()
-                .px(px(LIST_PAD_X - 10.0))
+                .px(px(LIST_PAD_X))
                 .pt_1()
                 .pb_5()
-                .child(
-                    div()
-                        .px(px(10.0))
-                        .child(parts::heading("History", Some(count), rush)),
-                )
-                .child(v_flex().w_full().gap_px().children(rows)),
+                .child(parts::group("History", Some(count), rows, rush)),
         )
         .into_any_element()
 }
 
-/// One changelog entry. In History (`full`) it shows the text and kind and opens its item;
-/// in the inspector trail it reads "Dreamer edited it".
-fn change_row(
+/// The undo state of a change: Undone, Undoing…, the Undo menu, or nothing.
+fn undo_control(
     view: &BrainView,
     data: &BrainData,
     change: &BrainChange,
-    full: bool,
+    place: &'static str,
+    rush: RushTheme,
+) -> Option<AnyElement> {
+    let undo = data.undo.get(&change.id);
+    let status = |text: &'static str| {
+        div()
+            .h(px(24.0))
+            .flex()
+            .items_center()
+            .px(px(UNDO_LABEL_PAD))
+            .text_size(TYPE_MICRO)
+            .text_color(rush.text_subtle)
+            .child(text)
+            .into_any_element()
+    };
+    if change.undone_at.is_some() || matches!(undo, Some(UndoState::Done)) {
+        Some(status("Undone"))
+    } else if matches!(undo, Some(UndoState::Pending)) {
+        Some(status("Undoing…"))
+    } else if can_undo(change, undo) {
+        Some(undo_menu(view, change, place))
+    } else {
+        None
+    }
+}
+
+fn undo_error(data: &BrainData, change: &BrainChange) -> Option<String> {
+    match data.undo.get(&change.id) {
+        Some(UndoState::Failed(message)) => Some(message.clone()),
+        _ => None,
+    }
+}
+
+/// One changelog entry in History: what was done, the text, its kind and who; it opens its
+/// item while that item still exists.
+fn history_row(
+    view: &BrainView,
+    data: &BrainData,
+    change: &BrainChange,
     now: &chrono::DateTime<chrono::Local>,
     rush: RushTheme,
     cx: &mut Context<BrainView>,
 ) -> AnyElement {
-    let undo = data.undo.get(&change.id);
     let target = change
         .record_id
         .clone()
@@ -481,171 +509,81 @@ fn change_row(
                 .ready()
                 .is_some_and(|p| p.iter().any(|x| &x.id == id))
     });
-
     let text = change
         .text
-        .clone()
-        .or_else(|| change.previous_text.clone())
+        .as_deref()
+        .or(change.previous_text.as_deref())
+        .map(plain_text)
         .unwrap_or_default();
-    let line = if full {
-        h_flex()
-            .min_w_0()
-            .flex_1()
-            .gap_2()
-            .items_center()
-            .child(
-                div()
-                    .w(px(56.0))
-                    .flex_shrink_0()
-                    .text_size(TYPE_MICRO)
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(rush.text_muted)
-                    .child(action_label(&change.action).to_owned()),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(TYPE_SECONDARY)
-                    .text_color(rush.text)
-                    .child(text),
-            )
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .text_size(TYPE_MICRO)
-                    .text_color(rush.text_subtle)
-                    .child(format!(
-                        "{} · {}",
-                        change_kind_label(&change.kind),
-                        actor_label(&change.actor)
-                    )),
-            )
-    } else {
-        h_flex().min_w_0().flex_1().child(
+
+    let line = h_flex()
+        .w_full()
+        .min_h(px(24.0))
+        .gap_2()
+        .items_center()
+        .child(
             div()
-                .min_w_0()
-                .text_size(TYPE_SECONDARY)
-                .line_height(px(18.0))
+                .w(px(56.0))
+                .flex_shrink_0()
+                .text_size(TYPE_MICRO)
+                .font_weight(FontWeight::MEDIUM)
                 .text_color(rush.text_muted)
+                .child(action_label(&change.action).to_owned()),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(TYPE_SECONDARY)
+                .text_color(rush.text)
+                .child(text),
+        )
+        .child(
+            div()
+                .flex_shrink_0()
+                .text_size(TYPE_MICRO)
+                .text_color(rush.text_subtle)
                 .child(format!(
-                    "{} {} it",
-                    actor_label(&change.actor),
-                    action_label(&change.action).to_lowercase()
+                    "{} · {}",
+                    change_kind_label(&change.kind),
+                    actor_label(&change.actor)
                 )),
         )
-    };
-
-    let control: AnyElement = if change.undone_at.is_some() || matches!(undo, Some(UndoState::Done))
-    {
-        div()
-            .text_size(TYPE_MICRO)
-            .text_color(rush.text_subtle)
-            .px(px(UNDO_LABEL_PAD))
-            .child("Undone")
-            .into_any_element()
-    } else if matches!(undo, Some(UndoState::Pending)) {
-        div()
-            .text_size(TYPE_MICRO)
-            .text_color(rush.text_subtle)
-            .px(px(UNDO_LABEL_PAD))
-            .child("Undoing…")
-            .into_any_element()
-    } else if can_undo(change, undo) {
-        undo_menu(view, change, full, cx)
-    } else {
-        div().into_any_element()
-    };
-
-    let error = match undo {
-        Some(UndoState::Failed(message)) => Some(message.clone()),
-        _ => None,
-    };
-    let clickable = full && exists;
-    let open = target.clone();
+        .child(
+            div()
+                .flex_shrink_0()
+                .child(parts::mono(format_when(&change.at, now)).text_color(rush.text_subtle)),
+        )
+        .child(
+            h_flex()
+                .flex_shrink_0()
+                .w(px(UNDO_COLUMN))
+                .justify_end()
+                .children(undo_control(view, data, change, "h", rush)),
+        );
 
     let row = v_flex()
-        .id(SharedString::from(format!(
-            "brain-change-{}-{}",
-            if full { "h" } else { "t" },
-            change.id
-        )))
+        .id(SharedString::from(format!("brain-change-h-{}", change.id)))
         .w_full()
-        .px(px(if clickable {
-            9.0
-        } else if full {
-            10.0
-        } else {
-            0.0
-        }))
-        .py(px(if clickable {
-            6.0
-        } else if full {
-            7.0
-        } else {
-            3.0
-        }))
-        .rounded(RADIUS_SM);
-    let row = if clickable {
-        parts::activatable(
+        .px(px(9.0))
+        .py(px(7.0))
+        .rounded(RADIUS_MD);
+    let row = match target.filter(|_| exists) {
+        Some(id) => parts::activatable(
             row.cursor_pointer().hover(|s| s.bg(rush.fill)),
             rush,
             cx,
-            move |this, window, cx| {
-                if let Some(id) = open.clone() {
-                    this.select(Some(Selected::Entry(id)), window, cx);
-                }
-            },
-        )
-    } else {
-        row
+            move |this, window, cx| this.select(Some(Selected::Entry(id.clone())), window, cx),
+        ),
+        // Keep the focus ring's 1px so every row lines up.
+        None => row.border_1().border_color(gpui::transparent_black()),
     };
-    row.child(
-        h_flex()
-            .w_full()
-            .min_h(px(24.0))
-            .gap_2()
-            .items_center()
-            .child(line)
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .child(parts::mono(format_when(&change.at, now)).text_color(rush.text_subtle)),
-            )
-            .child(
-                h_flex()
-                    .flex_shrink_0()
-                    .when(full, |this| this.w(px(UNDO_COLUMN)))
-                    .justify_end()
-                    .child(control),
-            ),
-    )
-    .when(!full, |this| {
-        this.when_some(
-            change.reason.clone().filter(|r| !r.is_empty()),
-            |this, reason| {
-                this.child(
-                    div()
-                        .text_size(TYPE_MICRO)
-                        .line_height(px(16.0))
-                        .text_color(rush.text_subtle)
-                        .child(reason),
-                )
-            },
-        )
-    })
-    .when_some(error, |this, error| {
-        this.child(
-            div()
-                .pl(px(if full { 64.0 } else { 0.0 }))
-                .text_size(TYPE_MICRO)
-                .line_height(px(16.0))
-                .text_color(rush.danger)
-                .child(error),
-        )
-    })
-    .into_any_element()
+    row.child(line)
+        .when_some(undo_error(data, change), |this, error| {
+            this.child(div().pl(px(64.0)).child(parts::trail_detail(error, rush.danger)))
+        })
+        .into_any_element()
 }
 
 /// The History column for Undo / Undoing… / Undone, wide enough for the longest.
@@ -653,20 +591,10 @@ const UNDO_COLUMN: f32 = 72.0;
 /// Inset of the Undone / Undoing… text, so it lines up with the Undo button's label.
 const UNDO_LABEL_PAD: f32 = 6.0;
 
-fn undo_menu(
-    view: &BrainView,
-    change: &BrainChange,
-    full: bool,
-    cx: &mut Context<BrainView>,
-) -> AnyElement {
+fn undo_menu(view: &BrainView, change: &BrainChange, place: &'static str) -> AnyElement {
     let app_state = view.app_state.clone();
     let change_id = change.id.clone();
-    let id = SharedString::from(format!(
-        "brain-undo-{}-{}",
-        if full { "h" } else { "t" },
-        change.id
-    ));
-    let _ = cx;
+    let id = SharedString::from(format!("brain-undo-{place}-{}", change.id));
     ghost_button(id)
         .xsmall()
         .label("Undo")
@@ -691,18 +619,95 @@ fn reload(view: &BrainView) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui
     move |_, _, cx| app_state.update(cx, |s, cx| s.load_brain(cx))
 }
 
+/// "**Dreamer** reworded it": the actor in `text` at weight 500, the rest in the line's color.
+fn actor_line(actor: &str, phrase: &str, rush: RushTheme) -> AnyElement {
+    let text = format!("{actor} {phrase}");
+    let bold = HighlightStyle {
+        font_weight: Some(FontWeight::MEDIUM),
+        color: Some(rush.text),
+        ..Default::default()
+    };
+    StyledText::new(text)
+        .with_highlights([(0..actor.len(), bold)])
+        .into_any_element()
+}
+
+/// Who made a change, as the trail shows them: Main's avatar, else a plain icon.
+fn actor_icon(actor: &str, context: &BrainContext, rush: RushTheme, cx: &gpui::App) -> AnyElement {
+    match actor {
+        "main" => render_bot_avatar(
+            context.agents.iter().find(|a| a.id == "main"),
+            "main",
+            20.0,
+            cx,
+        ),
+        "dreamer" => parts::trail_icon(Icon::new(KitIcon::Moon), rush),
+        _ => parts::trail_icon(Icon::new(KitIcon::User), rush),
+    }
+}
+
+/// One change in the inspector trail: who did what, when, why, and Undo.
+fn change_step(
+    view: &BrainView,
+    data: &BrainData,
+    context: &BrainContext,
+    change: &BrainChange,
+    now: &chrono::DateTime<chrono::Local>,
+    rush: RushTheme,
+    cx: &gpui::App,
+) -> TrailStep {
+    let mut details = Vec::new();
+    if let Some(was) = change_was(change) {
+        details.push(parts::trail_detail(
+            format!("Was: {}", plain_text(was)),
+            rush.text_subtle,
+        ));
+    }
+    if let Some(reason) = change.reason.as_deref().filter(|r| !r.trim().is_empty()) {
+        details.push(parts::trail_detail(reason.to_owned(), rush.text_subtle));
+    }
+    if let Some(error) = undo_error(data, change) {
+        details.push(parts::trail_detail(error, rush.danger));
+    }
+    TrailStep {
+        icon: actor_icon(&change.actor, context, rush, cx),
+        line: actor_line(&actor_label(&change.actor), &change_phrase(change), rush),
+        time: Some(format_when(&change.at, now)),
+        control: undo_control(view, data, change, "t", rush),
+        details,
+    }
+}
+
+/// "Scope: [stack] Whole team", or a Guidance target's bot.
+fn reach_value(
+    bots: &[String],
+    label: String,
+    context: &BrainContext,
+    face: gpui::Hsla,
+    rush: RushTheme,
+    cx: &gpui::App,
+) -> AnyElement {
+    h_flex()
+        .gap_2()
+        .items_center()
+        .when(!bots.is_empty(), |this| {
+            this.child(parts::avatar_stack(bots, &context.agents, face, rush, cx))
+        })
+        .child(label)
+        .into_any_element()
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_inspector(
     view: &BrainView,
     data: &BrainData,
+    context: &BrainContext,
     id: &str,
     floating: bool,
     now: &chrono::DateTime<chrono::Local>,
     rush: RushTheme,
-    window: &mut Window,
     cx: &mut Context<BrainView>,
 ) -> Option<AnyElement> {
-    let _ = window;
     let record = data
         .records
         .ready()
@@ -712,20 +717,19 @@ fn render_inspector(
         .ready()
         .and_then(|p| p.iter().find(|x| x.id == id));
     let changes = data.changes_or_empty();
-    let history = entry_history(id, changes);
-    let mut trail: Vec<AnyElement> = history
-        .iter()
-        .map(|change| change_row(view, data, change, false, now, rush, cx))
+    let mut steps: Vec<TrailStep> = entry_history(id, changes)
+        .into_iter()
+        .map(|change| change_step(view, data, context, change, now, rush, cx))
         .collect();
+    // The avatars in "Who can use it" ring in the panel's own face.
+    let face = if floating { rush.raised } else { rush.canvas };
+    let names = &context.names;
 
-    let (title, body): (String, Vec<AnyElement>) = if let Some(record) = record {
-        let kind = if record.kind == "guidance" {
-            "Guidance"
-        } else {
-            "Memory"
-        };
+    let (title, body): (Vec<String>, Vec<AnyElement>) = if let Some(record) = record {
+        let scope = record_scope_key(record);
+        let guidance = record.kind == "guidance";
         let stats = match &record.effect {
-            Some(effect) if record.kind == "guidance" => [
+            Some(effect) if guidance => [
                 (
                     "Used",
                     plural(effect.opportunities.max(0) as usize, "time", "times"),
@@ -739,59 +743,71 @@ fn render_inspector(
                 ("Learned", format_day(&record.created_at, now)),
             ],
         };
-        trail.insert(
+        steps.insert(
             0,
-            parts::body_text(
-                format!(
+            TrailStep {
+                icon: parts::trail_icon(Icon::new(KitIcon::MessageSquareText), rush),
+                line: format!(
                     "Backed by {}",
                     plural(record.evidence.len(), "observation", "observations")
-                ),
-                rush,
-            ),
-        );
-        let mut who = vec![parts::kv_row(
-            "Scope",
-            if record.scope == "global" || record.scope.is_empty() {
-                "Whole team".to_owned()
-            } else {
-                scope_label(&record.scope)
+                )
+                .into_any_element(),
+                time: None,
+                control: None,
+                details: Vec::new(),
             },
-            rush,
-        )];
-        if let Some(target) = record.target.as_ref().filter(|t| !t.is_empty()) {
-            who.push(parts::kv_row("Target", actor_label(target), rush));
+        );
+
+        let target = record.target.as_deref().filter(|t| !t.is_empty());
+        let mut who = Vec::new();
+        match target.and_then(target_bot) {
+            // A targeted Guidance item reaches its target, whatever its scope.
+            Some(bot) => {
+                who.push(parts::kv_row("Scope", names.label(scope), rush));
+                who.push(parts::kv_row(
+                    "Target",
+                    reach_value(
+                        std::slice::from_ref(&bot),
+                        names.bot(&bot),
+                        context,
+                        face,
+                        rush,
+                        cx,
+                    ),
+                    rush,
+                ));
+            }
+            None => {
+                let audience = scope_audience(scope, names, &context.bots);
+                who.push(parts::kv_row(
+                    "Scope",
+                    reach_value(&audience.bots, audience.label, context, face, rush, cx),
+                    rush,
+                ));
+                if let Some(target) = target {
+                    who.push(parts::kv_row("Target", actor_label(target), rush));
+                }
+            }
         }
-        if !record.conditions.is_empty() {
-            who.push(parts::kv_row("When", record.conditions.clone(), rush));
-        }
-        if !record.tier.is_empty() {
-            who.push(parts::kv_row(
-                "Kept in",
-                tier_label(&record.tier).to_owned(),
-                rush,
-            ));
-        }
-        who.push(parts::kv_row(
-            "Status",
-            crate::models::brain::record_state(&record.status)
-                .map_or_else(|| record.status.clone(), |status| status.label().to_owned()),
-            rush,
-        ));
-        if let Some(effect) = &record.effect {
-            who.push(parts::kv_row(
-                "Verdict",
-                verdict_label(&effect.verdict).to_owned(),
-                rush,
-            ));
-        }
+
         let mut body = vec![parts::quote(record.text.clone(), rush)];
         if !record.qualifiers.is_empty() {
             body.push(parts::body_text(record.qualifiers.join(" · "), rush));
         }
         body.push(parts::stats(stats, rush));
-        body.push(parts::section("Where it came from", trail, rush));
+        body.push(parts::section("Where it came from", parts::trail(steps, rush), rush));
         body.push(parts::section("Who can use it", who, rush));
-        (format!("{kind} · {}", scope_label(&record.scope)), body)
+
+        let mut title = vec![names.label(scope)];
+        if guidance {
+            title.push(EntryKind::Guidance.label().to_owned());
+        }
+        if record.status == "staged" {
+            title.push("Staged".to_owned());
+        } else if record_state(&record.status) == Some(StatusFilter::Retired) {
+            title.push(StatusFilter::Retired.label().to_owned());
+        }
+        (title, body)
     } else {
         let pin = pin?;
         let status = if pin.superseded_by.is_some() {
@@ -801,13 +817,21 @@ fn render_inspector(
         } else {
             "Over budget"
         };
-        if trail.is_empty() {
-            trail.push(parts::body_text("Pinned from your own words", rush));
+        if steps.is_empty() {
+            steps.push(TrailStep {
+                icon: parts::trail_icon(Icon::new(KitIcon::User), rush),
+                line: "Pinned from your own words".into_any_element(),
+                time: Some(format_when(&pin.created_at, now)),
+                control: None,
+                details: Vec::new(),
+            });
         }
-        let who = vec![
-            parts::kv_row("Scope", "Whole team".to_owned(), rush),
-            parts::kv_row("About", pin_topic(&pin.subject, &pin.attribute), rush),
-        ];
+        let audience = scope_audience("general", names, &context.bots);
+        let who = vec![parts::kv_row(
+            "Scope",
+            reach_value(&audience.bots, audience.label, context, face, rush, cx),
+            rush,
+        )];
         let body = vec![
             parts::quote(pin.text.clone(), rush),
             parts::stats(
@@ -818,16 +842,19 @@ fn render_inspector(
                 ],
                 rush,
             ),
-            parts::section("Where it came from", trail, rush),
+            parts::section("Where it came from", parts::trail(steps, rush), rush),
             parts::section("Who can use it", who, rush),
         ];
-        (format!("{} · General", EntryKind::Pinned.label()), body)
+        (
+            vec![names.label("general"), EntryKind::Pinned.label().to_owned()],
+            body,
+        )
     };
 
     let shadow = cx.rush_theme().shadow_float();
     Some(parts::inspector(
         "brain-memory-inspector",
-        title,
+        title.join(" · "),
         body,
         floating,
         cx.listener(|this, _, window, cx| this.select(None, window, cx)),

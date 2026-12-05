@@ -6,13 +6,14 @@ pub enum Provider {
     OpenAI,
     OpenRouter,
     Anthropic,
+    Antigravity,
     OpenCode,
     /// Vercel AI Gateway: an OpenAI-compatible router across many vendors' models.
     Vercel,
 }
 
 impl Provider {
-    /// OpenAI and Anthropic connect only by subscription sign-in, never by API key.
+    /// OpenAI and Anthropic connect only by subscription sign-in or a ready local CLI, never by API key.
     pub fn signs_in_only(&self) -> bool {
         matches!(self, Provider::OpenAI | Provider::Anthropic)
     }
@@ -21,24 +22,43 @@ impl Provider {
         match self {
             Provider::OpenAI => "OpenAI",
             Provider::Anthropic => "Anthropic",
+            Provider::Antigravity => "Antigravity",
             Provider::OpenRouter => "OpenRouter",
             Provider::OpenCode => "OpenCode",
             Provider::Vercel => "Vercel AI Gateway",
         }
     }
 
-    /// Whether `kind` may connect with `auth_method`: a sign-in-only kind takes subscription
-    /// sign-in, or the message telling the operator to sign in.
+    /// Whether `kind` may connect with `auth_method`.
     pub fn check_connection(&self, auth_method: &AuthMethod) -> std::result::Result<(), String> {
-        if self.signs_in_only() && *auth_method != AuthMethod::OAuth {
-            return Err(format!(
-                "{} connects only by subscription sign-in, not an API key. \
+        match (self, auth_method) {
+            (Provider::Antigravity, AuthMethod::Cli) => Ok(()),
+            (Provider::Antigravity, _) => Err(
+                "Antigravity connects only through the local `agy` CLI (sign in with `agy` on this machine)."
+                    .to_owned(),
+            ),
+            (Provider::OpenAI | Provider::Anthropic, AuthMethod::OAuth | AuthMethod::Cli) => Ok(()),
+            (Provider::OpenAI | Provider::Anthropic, AuthMethod::ApiKey) => Err(format!(
+                "{} connects only by subscription sign-in or local CLI, not an API key. \
                  Sign in from Settings › Providers in the RushDino desktop app.",
                 self.display_name()
-            ));
+            )),
+            (Provider::OpenRouter | Provider::Vercel, AuthMethod::ApiKey) => Ok(()),
+            (Provider::OpenRouter | Provider::Vercel, _) => {
+                Err(format!("{} requires API-key authentication.", self.display_name()))
+            }
+            (Provider::OpenCode, AuthMethod::ApiKey | AuthMethod::Cli) => Ok(()),
+            (Provider::OpenCode, AuthMethod::OAuth) => {
+                Err("OpenCode connects by API key or local `opencode` CLI.".to_owned())
+            }
         }
-        Ok(())
     }
+}
+
+pub const CLI_PROFILE_PREFIX: &str = "cli:";
+
+pub fn is_cli_profile_id(id: &str) -> bool {
+    id.starts_with(CLI_PROFILE_PREFIX)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -46,6 +66,7 @@ impl Provider {
 pub enum AuthMethod {
     ApiKey,
     OAuth,
+    Cli,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -67,7 +88,7 @@ impl ProviderProfile {
         self.provider_kind
             .check_connection(&self.auth_method)
             .map_err(crate::AppError::Provider)?;
-        if self.provider_kind.signs_in_only() {
+        if self.provider_kind.signs_in_only() && self.auth_method == AuthMethod::OAuth {
             self.sign_in_endpoint().map_err(crate::AppError::Provider)?;
         }
         Ok(())
@@ -171,6 +192,12 @@ pub struct NewProfile {
 impl NewProfile {
     pub fn validate(&self) -> crate::Result<()> {
         use crate::AppError;
+        if self.auth_method == AuthMethod::Cli || self.provider_kind == Provider::Antigravity {
+            return Err(AppError::Validation(
+                "Local CLI providers are discovered automatically and cannot be added manually"
+                    .into(),
+            ));
+        }
         let has_key = !self
             .api_key
             .as_deref()
@@ -201,6 +228,7 @@ impl NewProfile {
                 .provider_kind
                 .check_connection(&self.auth_method)
                 .map_err(AppError::Validation)?,
+            Provider::Antigravity => unreachable!("handled above"),
         }
         Ok(())
     }

@@ -4,11 +4,13 @@
 pub mod api;
 mod blocks;
 mod bot;
+mod editor;
 pub mod load;
 mod page;
+pub mod tab;
 mod tree;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::time::Duration;
 
 use gpui::{
@@ -20,14 +22,15 @@ use gpui_component::{
     input::{InputEvent, InputState, TextareaState},
 };
 
-use crate::models::space_office::{Focus, OfficeView, PagePatch, SAVE_DELAY_MS, is_live};
+use crate::models::space_office::{OfficeView, PagePatch, is_live};
 use crate::models::space_pages::space_gate;
-use crate::state::AppState;
+use crate::state::{AppState, NavSection};
 use crate::theme::ActiveRushTheme;
 use crate::views::spaces::gate::{GateCopy, GateHost, GateState, render_gate};
 use crate::views::spaces::mission_feed::{FeedHost, FeedState};
+use editor::{PageEditorHost, PageEditorState, schedule_editor_save, wire_editor_subscriptions};
 
-pub(crate) const TREE_WIDTH: f32 = 244.0;
+pub(crate) const TREE_WIDTH: f32 = crate::theme::PAGE_SIDEBAR_WIDTH;
 pub(crate) const BOT_WIDTH: f32 = 300.0;
 /// Narrower than this, Dino's panel is left out (docs: no layout below about 1000 px yet).
 pub(crate) const BOT_MIN_WINDOW: f32 = 1000.0;
@@ -61,21 +64,11 @@ pub struct OfficeSpaceView {
     pub(crate) search: Entity<InputState>,
     /// Tree pages whose children are folded away.
     pub(crate) folded: HashSet<String>,
-    /// The page whose fields the editor inputs hold.
-    pub(crate) editing: Option<String>,
-    pub(crate) title: Entity<InputState>,
-    pub(crate) block_inputs: HashMap<String, Entity<TextareaState>>,
-    pub(crate) cell_inputs: HashMap<String, Entity<InputState>>,
-    pub(crate) input_subs: HashMap<String, Subscription>,
-    pub(crate) tags_input: Option<Entity<InputState>>,
-    pub(crate) ship_input: Entity<InputState>,
-    pub(crate) ship_error: Option<&'static str>,
-    pub(crate) pending_focus: Option<Focus>,
+    pub(crate) editor: PageEditorState,
     /// The Trash page awaiting the second click of Delete.
     pub(crate) confirm_delete: Option<String>,
     pub(crate) composer: Entity<TextareaState>,
     placeholder_working: bool,
-    save_generation: u64,
     ticks: u32,
     _subscriptions: Vec<Subscription>,
 }
@@ -83,24 +76,13 @@ pub struct OfficeSpaceView {
 impl OfficeSpaceView {
     pub fn new(app_state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
-        let title = cx.new(|cx| InputState::new(window, cx).placeholder("Untitled"));
-        let ship_input = cx.new(|cx| InputState::new(window, cx).placeholder("YYYY-MM-DD"));
+        let editor = PageEditorState::new(window, cx);
         let composer = cx.new(|cx| TextareaState::new(window, cx).placeholder("Ask Dino…").auto_grow(1, 6).submit_on_enter(true));
-        let subs = vec![
+        let mut subs = vec![
             cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
                     cx.notify();
                 }
-            }),
-            cx.subscribe_in(&title, window, |this, input, event: &InputEvent, _, cx| {
-                if matches!(event, InputEvent::Change) {
-                    let text = input.read(cx).value().replace('\n', " ");
-                    this.edit_if_changed(|page| (page.summary.title != text).then(|| PagePatch { title: Some(text.clone()), ..Default::default() }), cx);
-                }
-            }),
-            cx.subscribe_in(&ship_input, window, |this, _, event: &InputEvent, _, cx| match event {
-                InputEvent::PressEnter { .. } | InputEvent::Blur => this.commit_ship_date(cx),
-                _ => {}
             }),
             cx.subscribe_in(&composer, window, |this, _, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => {
@@ -110,12 +92,19 @@ impl OfficeSpaceView {
                 InputEvent::PressEnter { shift: false, .. } => this.ask(window, cx),
                 _ => {}
             }),
-            cx.observe(&app_state, |_, _, cx| cx.notify()),
+            cx.observe(&app_state, |_, state, cx| {
+                let s = state.read(cx);
+                if s.active_section == NavSection::Spaces
+                    && s.space_pages.active.as_deref() == Some("office")
+                {
+                    cx.notify();
+                }
+            }),
         ];
         app_state.update(cx, |s, cx| s.load_office(cx));
         Self::start_refresh(app_state.clone(), cx);
         let seen_sent = app_state.read(cx).space_pages.office.sent;
-        Self {
+        let mut view = Self {
             seen_sent,
             app_state,
             focus_handle: cx.focus_handle(),
@@ -123,22 +112,17 @@ impl OfficeSpaceView {
             feed: FeedState::default(),
             search,
             folded: HashSet::new(),
-            editing: None,
-            title,
-            block_inputs: HashMap::new(),
-            cell_inputs: HashMap::new(),
-            input_subs: HashMap::new(),
-            tags_input: None,
-            ship_input,
-            ship_error: None,
-            pending_focus: None,
+            editor,
             confirm_delete: None,
             composer,
             placeholder_working: false,
-            save_generation: 0,
             ticks: 0,
-            _subscriptions: subs,
-        }
+            _subscriptions: Vec::new(),
+        };
+        let [s1, s2] = wire_editor_subscriptions(&view, window, cx);
+        subs.extend([s1, s2]);
+        view._subscriptions = subs;
+        view
     }
 
     fn start_refresh(app_state: Entity<AppState>, cx: &mut Context<Self>) {
@@ -170,58 +154,6 @@ impl OfficeSpaceView {
         });
     }
 
-    /// Records an edit of the open page (when `make` returns one) and schedules its save.
-    pub(crate) fn edit_if_changed(&mut self, make: impl FnOnce(&crate::models::space_office::Page) -> Option<PagePatch>, cx: &mut Context<Self>) {
-        let Some(page) = self.app_state.read(cx).space_pages.office.shown_page() else {
-            return;
-        };
-        if self.editing.as_deref() != Some(page.summary.id.as_str()) {
-            return;
-        }
-        let Some(patch) = make(&page) else {
-            return;
-        };
-        let id = page.summary.id.clone();
-        self.app_state.update(cx, |s, cx| s.office_edit(&id, patch, cx));
-        self.schedule_save(cx);
-    }
-
-    /// Saves about a second after typing stops.
-    fn schedule_save(&mut self, cx: &mut Context<Self>) {
-        self.save_generation += 1;
-        let generation = self.save_generation;
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(SAVE_DELAY_MS)).await;
-            let _ = this.update(cx, |view, cx| {
-                if view.save_generation == generation {
-                    view.app_state.update(cx, |s, cx| s.office_flush(cx));
-                }
-            });
-        })
-        .detach();
-    }
-
-    fn commit_ship_date(&mut self, cx: &mut Context<Self>) {
-        let text = self.ship_input.read(cx).value().to_string();
-        match crate::models::space_office::parse_ship_date(&text) {
-            Ok(date) => {
-                self.ship_error = None;
-                self.edit_if_changed(
-                    |page| {
-                        (page.properties.ship_date != date).then(|| {
-                            let mut properties = page.properties.clone();
-                            properties.ship_date = date.clone();
-                            PagePatch { properties: Some(properties), ..Default::default() }
-                        })
-                    },
-                    cx,
-                );
-            }
-            Err(err) => self.ship_error = Some(err),
-        }
-        cx.notify();
-    }
-
     pub(crate) fn ask(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         let text = self.composer.read(cx).value().to_string();
         // The composer empties once the server accepts the question (see `render`).
@@ -248,21 +180,65 @@ impl OfficeSpaceView {
     }
 
     pub(crate) fn take_slash(&mut self, cx: &mut Context<Self>) -> Option<(String, usize)> {
-        let open = self.slash(cx);
-        if open.is_some() {
-            self.set_slash(None, cx);
-        }
-        open
+        self.editor_take_slash(cx)
     }
 
     fn on_key(&mut self, event: &gpui::KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         if event.keystroke.key != "escape" {
             return;
         }
-        if self.take_slash(cx).is_some() || self.confirm_delete.take().is_some() || self.tags_input.take().is_some() {
+        if self.take_slash(cx).is_some()
+            || self.confirm_delete.take().is_some()
+            || self.editor.tags_input.take().is_some()
+        {
             cx.stop_propagation();
             cx.notify();
         }
+    }
+}
+
+impl PageEditorHost for OfficeSpaceView {
+    fn editor(&self) -> &PageEditorState {
+        &self.editor
+    }
+
+    fn editor_mut(&mut self) -> &mut PageEditorState {
+        &mut self.editor
+    }
+
+    fn editor_shown_page(&self, cx: &gpui::App) -> Option<crate::models::space_office::Page> {
+        self.app_state.read(cx).space_pages.office.shown_page()
+    }
+
+    fn editor_slash(&self, cx: &gpui::App) -> Option<(String, usize)> {
+        self.slash(cx)
+    }
+
+    fn editor_set_slash(&mut self, slash: Option<(String, usize)>, cx: &mut Context<Self>) {
+        self.set_slash(slash, cx);
+    }
+
+    fn editor_edit_if_changed(
+        &mut self,
+        make: impl FnOnce(&crate::models::space_office::Page) -> Option<PagePatch>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(page) = self.editor_shown_page(cx) else {
+            return;
+        };
+        if self.editor.editing.as_deref() != Some(page.summary.id.as_str()) {
+            return;
+        }
+        let Some(patch) = make(&page) else {
+            return;
+        };
+        let id = page.summary.id.clone();
+        self.app_state.update(cx, |s, cx| s.office_edit(&id, patch, cx));
+        schedule_editor_save(self, cx);
+    }
+
+    fn editor_flush(&mut self, cx: &mut Context<Self>) {
+        self.app_state.update(cx, |s, cx| s.office_flush(cx));
     }
 }
 
@@ -289,7 +265,7 @@ impl Render for OfficeSpaceView {
         };
         self.sync_placeholder(&main, window, cx);
         let wide = f32::from(window.viewport_size().width) >= BOT_MIN_WINDOW;
-        let tree = self.render_tree(rush, window, cx);
+        let tree = self.render_tree(rush, cx);
         let center = self.render_center(rush, window, cx);
         let bot = (show_bot && wide).then(|| self.render_bot(&main, rush, window, cx));
         h_flex()
@@ -299,7 +275,7 @@ impl Render for OfficeSpaceView {
             .capture_key_down(cx.listener(Self::on_key))
             .size_full()
             .child(tree)
-            .child(div().flex_1().min_w_0().h_full().bg(rush.canvas).child(center))
+            .child(div().flex_1().min_w_0().h_full().bg(rush.canvas).rounded_tl(crate::theme::RADIUS_WORK).rounded_bl(crate::theme::RADIUS_WORK).child(center))
             .children(bot.map(|b| div().w(px(BOT_WIDTH)).flex_shrink_0().h_full().child(b)))
             .into_any_element()
     }
@@ -310,8 +286,8 @@ impl FeedHost for OfficeSpaceView {
         &mut self.feed
     }
 
-    fn answer(&mut self, request_id: String, values: Option<serde_json::Value>, command: Option<String>, cx: &mut Context<Self>) {
-        self.app_state.update(cx, |s, cx| s.office_answer(request_id, values, command, cx));
+    fn answer(&mut self, request_id: String, values: Option<serde_json::Value>, cx: &mut Context<Self>) {
+        self.app_state.update(cx, |s, cx| s.office_answer(request_id, values, cx));
     }
 }
 

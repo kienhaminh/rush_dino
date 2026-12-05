@@ -276,20 +276,22 @@ async fn queued_assignment_uses_the_originating_main_profile() {
         .expect("Main reaches provider");
     let marker = "origin profile assignment";
     let engine = state.engine().expect("engine");
-    let assigned = rushdino_agent::runtime_context::with_tool_execution_context(
-        rushdino_agent::runtime_context::ToolExecutionContext {
-            actor_id: "main".into(),
-            conversation_id: Some("desktop".into()),
-            run_id: Some(run_id),
-            ..Default::default()
-        },
-        engine.assign_work_to_agent(rushdino_agent::AssignWorkInput {
-            agent_id: "profile-worker".into(),
-            message: marker.into(),
-        }),
-    )
-    .await
-    .expect("assign work");
+    let ctx = rushdino_agent::runtime_context::ToolExecutionContext {
+        actor_id: "main".into(),
+        conversation_id: Some("desktop".into()),
+        run_id: Some(run_id),
+        ..Default::default()
+    };
+    let assigned = engine
+        .assign_work_to_agent(
+            rushdino_agent::AssignWorkInput {
+                agent_id: "profile-worker".into(),
+                message: marker.into(),
+            },
+            Some(&ctx),
+        )
+        .await
+        .expect("assign work");
     barrier.release();
     let inbox = support::eventually(
         || async {

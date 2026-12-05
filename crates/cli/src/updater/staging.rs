@@ -4,7 +4,6 @@ use std::{
 };
 
 use rushdino_common::{
-    init,
     updates::{self, StagedUpdate},
     AppError, Result,
 };
@@ -32,16 +31,19 @@ pub(super) struct InstallBackup {
     pub(super) version: String,
 }
 
-pub(super) async fn apply_staged(home: &Path, child: &mut Child, explicit: bool) -> Result<()> {
+pub(super) async fn prepare_preflight_candidate(
+    home: &Path,
+    explicit: bool,
+) -> Result<Option<(StagedUpdate, bool)>> {
     if !explicit
         && read_settings(home)?
             .mode
             .is_some_and(|mode| mode != UpdateMode::Auto)
     {
-        return Ok(());
+        return Ok(None);
     }
     let Some(staged) = staged_update(home) else {
-        return Ok(());
+        return Ok(None);
     };
     if active_version()
         .await
@@ -49,14 +51,37 @@ pub(super) async fn apply_staged(home: &Path, child: &mut Child, explicit: bool)
     {
         let _ = tokio::fs::remove_file(home.join("updates/staged.json")).await;
         let _ = tokio::fs::remove_file(home.join("updates/apply-request")).await;
-        return Ok(());
+        return Ok(None);
     }
-    updates::verify_staged(&staged)?;
+    let client = crate::api_client::ApiClient::try_new()?;
+    let ready = preflight_staged(home, &staged, &client).await?;
+    Ok(Some((staged, ready)))
+}
+
+pub(super) async fn preflight_staged(
+    home: &Path,
+    staged: &StagedUpdate,
+    client: &crate::api_client::ApiClient,
+) -> Result<bool> {
+    updates::verify_staged(staged)?;
+    let readiness = tokio::time::timeout(
+        Duration::from_secs(10),
+        client.get("/api/version/readiness"),
+    )
+    .await
+    .map_err(|_| AppError::Agent("update readiness check timed out".into()))??;
+    if readiness.get("ready").and_then(|v| v.as_bool()) != Some(true) {
+        return Ok(false);
+    }
+    struct PreflightCleanup<'a>(&'a Path);
+    impl Drop for PreflightCleanup<'_> {
+        fn drop(&mut self) {
+            cleanup_preflight_database(self.0);
+        }
+    }
+    let _cleanup = PreflightCleanup(home);
     let backup_db = snapshot_database(home).await?;
-    let probed = probe_candidate(&staged, &backup_db).await;
-    // The preflight copy holds the whole database; it is needed only while the probe runs.
-    remove_database_files(&backup_db);
-    if !probed? {
+    if !probe_candidate(home, staged, &backup_db).await? {
         record_failure(
             home,
             &staged.version,
@@ -66,7 +91,15 @@ pub(super) async fn apply_staged(home: &Path, child: &mut Child, explicit: bool)
             "candidate failed its configuration and database preflight".into(),
         ));
     }
-    let client = crate::api_client::ApiClient::try_new()?;
+    Ok(true)
+}
+
+pub(super) async fn commit_staged(
+    home: &Path,
+    staged: &StagedUpdate,
+    child: &mut Child,
+    client: &crate::api_client::ApiClient,
+) -> Result<()> {
     let prepared = tokio::time::timeout(
         Duration::from_secs(10),
         client.post("/api/version/prepare", json!({})),
@@ -80,7 +113,7 @@ pub(super) async fn apply_staged(home: &Path, child: &mut Child, explicit: bool)
         let _ = client.post("/api/version/cancel", json!({})).await;
         return Err(error);
     }
-    let result = install_and_restart(home, &staged, child).await;
+    let result = install_and_restart(home, staged, child).await;
     // A failure before the journal exists leaves nothing to repair: bring the old server back
     // instead of leaving the service without a backend.
     if result.is_err()
@@ -90,6 +123,23 @@ pub(super) async fn apply_staged(home: &Path, child: &mut Child, explicit: bool)
         *child = spawn_server_at(&binary_path()?, home)?;
     }
     result
+}
+
+#[cfg(test)]
+pub(super) async fn apply_staged_ready_and_install(
+    home: &Path,
+    staged: &StagedUpdate,
+    child: &mut Child,
+    client: &crate::api_client::ApiClient,
+) -> Result<()> {
+    if !preflight_staged(home, staged, client).await? {
+        return Ok(());
+    }
+    commit_staged(home, staged, child, client).await
+}
+
+pub(super) fn cleanup_preflight_database(home: &Path) {
+    remove_database_files(&home.join("updates/preflight.db"));
 }
 
 fn remove_database_files(path: &Path) {
@@ -139,13 +189,17 @@ async fn snapshot_database_at(path: &Path, database: &Path) -> Result<PathBuf> {
     Ok(path.to_path_buf())
 }
 
-async fn probe_candidate(staged: &StagedUpdate, database: &Path) -> Result<bool> {
+pub(super) async fn probe_candidate(
+    home: &Path,
+    staged: &StagedUpdate,
+    database: &Path,
+) -> Result<bool> {
     let output = tokio::time::timeout(
         Duration::from_secs(30),
         Command::new(&staged.path)
             .args(["updates", "probe", "--database"])
             .arg(database)
-            .env("RUSHDINO_HOME", init::default_home_dir())
+            .env("RUSHDINO_HOME", home)
             .kill_on_drop(true)
             .output(),
     )
@@ -184,6 +238,11 @@ pub(super) async fn install_and_restart_at(
         phase: "validating".into(),
         version: staged.version.clone(),
     };
+    let activation_timeout = read_settings(home)
+        .map(|settings| settings.activation_timeout())
+        .unwrap_or_else(|_| {
+            Duration::from_secs(rushdino_common::updates::DEFAULT_ACTIVATION_TIMEOUT_SECS)
+        });
     let result = prepare_install(home, staged, &backup);
     if let Err(error) = result {
         *child = spawn_server_at(executable, home)?;
@@ -192,7 +251,7 @@ pub(super) async fn install_and_restart_at(
     let validation = async {
         replace_from(&staged.path, &backup.executable)?;
         *child = spawn_validation_at(executable, home)?;
-        if !wait_for_health(staged, Duration::from_secs(45), true, config, child).await {
+        if !wait_for_health(staged, activation_timeout, true, config, child).await {
             return Err(AppError::Agent(
                 "candidate failed validation health check".into(),
             ));
@@ -216,7 +275,7 @@ pub(super) async fn install_and_restart_at(
     write_json_atomic(&home.join("updates/installing.json"), &backup)?;
     clear_database_lease(&backup.database).await?;
     *child = spawn_server_at(executable, home)?;
-    if !wait_for_health(staged, Duration::from_secs(45), false, config, child).await {
+    if !wait_for_health(staged, activation_timeout, false, config, child).await {
         record_failure(
             home,
             &staged.version,
@@ -233,6 +292,11 @@ pub(super) async fn install_and_restart_at(
         "staged.json",
     ] {
         let _ = std::fs::remove_file(home.join("updates").join(name));
+    }
+    if let Ok(mut settings) = read_settings(home) {
+        if settings.held_version.take().is_some() {
+            updates::write_settings(home, &settings)?;
+        }
     }
     // The installed copy is the executable now; the rollback backups stay until the next update.
     let _ = std::fs::remove_file(&staged.path);
@@ -304,5 +368,51 @@ async fn clear_database_lease(path: &Path) -> Result<()> {
         .execute(&mut connection)
         .await?;
     connection.close().await?;
+    Ok(())
+}
+
+pub(super) async fn repair_failed_install(home: &Path) -> Result<()> {
+    let _lock = super::acquire_lock(home).map_err(|_| {
+        AppError::Validation(
+            "cannot repair while the managed update service is running; stop it first".into(),
+        )
+    })?;
+    let installing_path = home.join("updates/installing.json");
+    let bytes = std::fs::read(&installing_path).map_err(|err| {
+        if err.kind() == std::io::ErrorKind::NotFound {
+            AppError::Validation(
+                "no interrupted installation (`installing.json`) to repair".into(),
+            )
+        } else {
+            err.into()
+        }
+    })?;
+    let backup: InstallBackup = serde_json::from_slice(&bytes)
+        .map_err(|e| AppError::Validation(format!("invalid installing.json journal: {e}")))?;
+    if backup.phase != "validating" {
+        return Err(AppError::Validation(format!(
+            "refusing repair in phase `{}`: automatic rollback is only allowed during `validating`",
+            backup.phase
+        )));
+    }
+    verify_regular_file(&backup.binary_backup, "binary backup")?;
+    verify_regular_file(&backup.database_backup, "database backup")?;
+    restore_install(&backup)?;
+    clear_database_lease(&backup.database).await?;
+    record_failure(home, &backup.version, "repaired interrupted install via CLI")?;
+    std::fs::remove_file(&installing_path)?;
+    Ok(())
+}
+
+fn verify_regular_file(path: &Path, label: &str) -> Result<()> {
+    let meta = std::fs::symlink_metadata(path).map_err(|e| {
+        AppError::Validation(format!("missing {label} at `{}`: {e}", path.display()))
+    })?;
+    if !meta.file_type().is_file() {
+        return Err(AppError::Validation(format!(
+            "{label} at `{}` must be a regular non-symlink file",
+            path.display()
+        )));
+    }
     Ok(())
 }

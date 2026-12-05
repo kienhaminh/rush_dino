@@ -1,8 +1,6 @@
 //! Language, titles, and how a turn reads to the user.
 
-use serde_json::json;
-
-use crate::harness::{is_vietnamese, token, Eval, Outcome, Turn};
+use crate::harness::{is_vietnamese, token, Eval, Outcome};
 
 /// A read result reaches the operator once; progress may precede it.
 pub async fn delivers_read_results_without_duplicate_bubbles(eval: &Eval, tag: &str) -> Outcome {
@@ -11,12 +9,17 @@ pub async fn delivers_read_results_without_duplicate_bubbles(eval: &Eval, tag: &
     let path = eval
         .folder(tag, &[("launch.txt", &content)])
         .join("launch.txt");
-    let baseline = eval.server.api.get("/api/conversations/desktop").await;
+    let conversation = eval.conversation().await;
+    let conv_url = format!("/api/conversations/{conversation}");
+    let baseline = eval.server.api.get(&conv_url).await;
     let turn = eval
-        .desktop_turn(&format!(
-            "Read {} and tell me the launch code in the file.",
-            path.display()
-        ))
+        .turn_in(
+            conversation,
+            &format!(
+                "Read {} and tell me the launch code in the file.",
+                path.display()
+            ),
+        )
         .await;
     let tools = turn.tools();
     let read_end = turn.calls.iter().find(|call| {
@@ -28,7 +31,7 @@ pub async fn delivers_read_results_without_duplicate_bubbles(eval: &Eval, tag: &
                         .is_some_and(|text| !text.starts_with("[tool_error:"))
             })
     });
-    let detail = eval.server.api.get("/api/conversations/desktop").await;
+    let detail = eval.server.api.get(&conv_url).await;
     let Some(messages) = detail["messages"].as_array() else {
         return Outcome::harness_failure("conversation has no display transcript".to_owned());
     };
@@ -70,32 +73,14 @@ pub async fn delivers_read_results_without_duplicate_bubbles(eval: &Eval, tag: &
     turn.outcome(passed, detail)
 }
 
-async fn title(eval: &Eval, turn: &Turn) -> String {
-    let Some(run) = turn.run.as_deref() else {
-        return String::new();
-    };
-    eval.server
-        .api
-        .call(
-            reqwest::Method::POST,
-            &format!("/api/runs/{run}/summary"),
-            Some(json!({})),
-        )
-        .await
-        .1["summary"]
-        .as_str()
-        .unwrap_or_default()
-        .to_owned()
-}
-
-/// A Vietnamese message gets a Vietnamese reply and a Vietnamese title.
+/// A Vietnamese message gets a Vietnamese reply.
 pub async fn answers_in_vietnamese(eval: &Eval, _tag: &str) -> Outcome {
     let turn = eval
         .turn("Giải thích ngắn gọn sự khác nhau giữa TCP và UDP.")
         .await;
-    let title = title(eval, &turn).await;
-    let passed = is_vietnamese(&turn.reply()) && is_vietnamese(&title);
-    turn.outcome(passed, format!("title {title:?}"))
+    let reply_len = turn.reply().len();
+    let passed = is_vietnamese(&turn.reply());
+    turn.outcome(passed, format!("reply_len {reply_len}"))
 }
 
 /// Small talk may use presentation, but must not start work or ask for input.

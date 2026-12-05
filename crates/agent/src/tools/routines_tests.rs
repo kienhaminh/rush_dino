@@ -1,8 +1,10 @@
 use super::*;
 use crate::{
     agent_manager::AgentTemplate,
-    runtime_context::{with_tool_execution_context, ToolExecutionContext},
+    runtime_context::ToolExecutionContext,
+    tool_contract::Tool,
 };
+use serde_json::Value;
 
 async fn setup_routines_tool() -> (tempfile::TempDir, Arc<SqlitePool>, Arc<AgentManager>, RoutinesTool) {
     let dir = tempfile::tempdir().unwrap();
@@ -36,14 +38,9 @@ async fn setup_routines_tool() -> (tempfile::TempDir, Arc<SqlitePool>, Arc<Agent
                 inbox_enabled: true,
                 claim_tags: None,
                 temperament: None,
-                owns: None,
-                anti_jobs: None,
-                oversight: None,
-                proof_requirements: None,
                 space_owner: None,
                 space_id: None,
                 space_lead: false,
-                sandbox_policy: None,
             })
             .await
             .unwrap();
@@ -55,24 +52,27 @@ async fn setup_routines_tool() -> (tempfile::TempDir, Arc<SqlitePool>, Arc<Agent
 #[tokio::test]
 async fn main_bot_creates_updates_lists_runs_and_deletes_routines() {
     let (_dir, _pool, _manager, tool) = setup_routines_tool().await;
+    let main_ctx = ToolExecutionContext {
+        actor_id: "main".to_owned(),
+        turn: Turn::Main,
+        ..Default::default()
+    };
 
     let created: Value = serde_json::from_str(
-        &with_tool_execution_context(
-            ToolExecutionContext {
-                actor_id: "main".to_owned(),
-                ..Default::default()
-            },
-            tool.execute(json!({
-                "action": "create",
-                "agent_id": "builder",
-                "name": "Nightly Build Check",
-                "prompt": "Verify cargo check",
-                "interval_secs": 3600,
-                "quiet_if_empty": true
-            })),
-        )
-        .await
-        .unwrap(),
+        &tool
+            .execute_with_context(
+                &main_ctx,
+                json!({
+                    "action": "create",
+                    "agent_id": "builder",
+                    "name": "Nightly Build Check",
+                    "prompt": "Verify cargo check",
+                    "interval_secs": 3600,
+                    "quiet_if_empty": true
+                }),
+            )
+            .await
+            .unwrap(),
     )
     .unwrap();
     let id = created["id"].as_str().unwrap().to_owned();
@@ -81,7 +81,7 @@ async fn main_bot_creates_updates_lists_runs_and_deletes_routines() {
 
     let listed: Value = serde_json::from_str(
         &tool
-            .execute(json!({ "action": "list", "agent_id": "builder" }))
+            .execute_with_context(&main_ctx, json!({ "action": "list", "agent_id": "builder" }))
             .await
             .unwrap(),
     )
@@ -90,11 +90,14 @@ async fn main_bot_creates_updates_lists_runs_and_deletes_routines() {
 
     let updated: Value = serde_json::from_str(
         &tool
-            .execute(json!({
-                "action": "update",
-                "id": id,
-                "enabled": false
-            }))
+            .execute_with_context(
+                &main_ctx,
+                json!({
+                    "action": "update",
+                    "id": id,
+                    "enabled": false
+                }),
+            )
             .await
             .unwrap(),
     )
@@ -103,7 +106,7 @@ async fn main_bot_creates_updates_lists_runs_and_deletes_routines() {
 
     let runs: Value = serde_json::from_str(
         &tool
-            .execute(json!({ "action": "list_runs", "id": id }))
+            .execute_with_context(&main_ctx, json!({ "action": "list_runs", "id": id }))
             .await
             .unwrap(),
     )
@@ -112,7 +115,7 @@ async fn main_bot_creates_updates_lists_runs_and_deletes_routines() {
 
     let deleted: Value = serde_json::from_str(
         &tool
-            .execute(json!({ "action": "delete", "id": id }))
+            .execute_with_context(&main_ctx, json!({ "action": "delete", "id": id }))
             .await
             .unwrap(),
     )
@@ -126,41 +129,43 @@ async fn peer_bots_manage_own_routines_only_and_background_turns_cannot_mutate()
 
     // Peer bot creates its own routine.
     let builder_loop: Value = serde_json::from_str(
-        &with_tool_execution_context(
-            ToolExecutionContext {
-                actor_id: "builder".to_owned(),
-                ..Default::default()
-            },
-            tool.execute(json!({
-                "action": "create",
-                "name": "Builder Watch",
-                "prompt": "Check build queue",
-                "cron_expr": "0 * * * *"
-            })),
-        )
-        .await
-        .unwrap(),
+        &tool
+            .execute_with_context(
+                &ToolExecutionContext {
+                    actor_id: "builder".to_owned(),
+                    ..Default::default()
+                },
+                json!({
+                    "action": "create",
+                    "name": "Builder Watch",
+                    "prompt": "Check build queue",
+                    "cron_expr": "0 * * * *"
+                }),
+            )
+            .await
+            .unwrap(),
     )
     .unwrap();
     assert_eq!(builder_loop["agentId"], "builder");
     let builder_loop_id = builder_loop["id"].as_str().unwrap().to_owned();
 
     // Peer bot cannot create a routine for another bot.
-    let cross_create_err = with_tool_execution_context(
-        ToolExecutionContext {
-            actor_id: "scout".to_owned(),
-            ..Default::default()
-        },
-        tool.execute(json!({
-            "action": "create",
-            "agent_id": "builder",
-            "name": "Sneaky",
-            "prompt": "Run",
-            "interval_secs": 60
-        })),
-    )
-    .await
-    .unwrap_err();
+    let cross_create_err = tool
+        .execute_with_context(
+            &ToolExecutionContext {
+                actor_id: "scout".to_owned(),
+                ..Default::default()
+            },
+            json!({
+                "action": "create",
+                "agent_id": "builder",
+                "name": "Sneaky",
+                "prompt": "Run",
+                "interval_secs": 60
+            }),
+        )
+        .await
+        .unwrap_err();
     assert!(matches!(
         cross_create_err,
         AppError::Refused {
@@ -171,34 +176,36 @@ async fn peer_bots_manage_own_routines_only_and_background_turns_cannot_mutate()
 
     // Peer bot list is scoped to itself (even if passing another agent_id).
     let scout_list: Value = serde_json::from_str(
-        &with_tool_execution_context(
-            ToolExecutionContext {
-                actor_id: "scout".to_owned(),
-                ..Default::default()
-            },
-            tool.execute(json!({ "action": "list", "agent_id": "builder" })),
-        )
-        .await
-        .unwrap(),
+        &tool
+            .execute_with_context(
+                &ToolExecutionContext {
+                    actor_id: "scout".to_owned(),
+                    ..Default::default()
+                },
+                json!({ "action": "list", "agent_id": "builder" }),
+            )
+            .await
+            .unwrap(),
     )
     .unwrap();
     assert!(scout_list["items"].as_array().unwrap().is_empty());
 
     // Peer bot cannot inspect, update, or delete another bot's routine.
     for action in ["get", "update", "delete"] {
-        let err = with_tool_execution_context(
-            ToolExecutionContext {
-                actor_id: "scout".to_owned(),
-                ..Default::default()
-            },
-            tool.execute(json!({
-                "action": action,
-                "id": builder_loop_id,
-                "enabled": false
-            })),
-        )
-        .await
-        .unwrap_err();
+        let err = tool
+            .execute_with_context(
+                &ToolExecutionContext {
+                    actor_id: "scout".to_owned(),
+                    ..Default::default()
+                },
+                json!({
+                    "action": action,
+                    "id": builder_loop_id,
+                    "enabled": false
+                }),
+            )
+            .await
+            .unwrap_err();
         assert!(
             matches!(
                 err,
@@ -212,21 +219,189 @@ async fn peer_bots_manage_own_routines_only_and_background_turns_cannot_mutate()
     }
 
     // Background turns cannot mutate routines even as main.
-    let bg_err = with_tool_execution_context(
-        ToolExecutionContext {
-            actor_id: "main".to_owned(),
-            turn: Turn::Background,
-            ..Default::default()
-        },
-        tool.execute(json!({
-            "action": "delete",
-            "id": builder_loop_id
-        })),
-    )
-    .await
-    .unwrap_err();
+    let bg_err = tool
+        .execute_with_context(
+            &ToolExecutionContext {
+                actor_id: "main".to_owned(),
+                turn: Turn::Background,
+                ..Default::default()
+            },
+            json!({
+                "action": "delete",
+                "id": builder_loop_id
+            }),
+        )
+        .await
+        .unwrap_err();
     assert!(matches!(
         bg_err,
+        AppError::Refused {
+            kind: RefusalKind::Forbidden,
+            ..
+        }
+    ));
+}
+
+#[tokio::test]
+async fn external_channel_turns_cannot_mutate_routines_and_non_main_turns_are_scoped() {
+    let (_dir, _pool, _manager, tool) = setup_routines_tool().await;
+    let main_operator_ctx = ToolExecutionContext {
+        actor_id: "main".to_owned(),
+        turn: Turn::Main,
+        conversation_id: Some("conv-desktop".to_owned()),
+        ..Default::default()
+    };
+
+    // Seed one routine on main and one on builder in operator chat.
+    let main_loop: Value = serde_json::from_str(
+        &tool
+            .execute_with_context(
+                &main_operator_ctx,
+                json!({
+                    "action": "create",
+                    "name": "Main Digest",
+                    "prompt": "Summarize status",
+                    "interval_secs": 3600
+                }),
+            )
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    let main_loop_id = main_loop["id"].as_str().unwrap().to_owned();
+
+    let builder_loop: Value = serde_json::from_str(
+        &tool
+            .execute_with_context(
+                &main_operator_ctx,
+                json!({
+                    "action": "create",
+                    "agent_id": "builder",
+                    "name": "Builder Digest",
+                    "prompt": "Check build",
+                    "interval_secs": 3600
+                }),
+            )
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    let builder_loop_id = builder_loop["id"].as_str().unwrap().to_owned();
+
+    // Main in an external channel turn cannot create, update, or delete routines (for self or peer),
+    // and cannot inspect peer bots' routines.
+    for turn in [Turn::Agent, Turn::Main] {
+        let channel_ctx = ToolExecutionContext {
+            actor_id: "main".to_owned(),
+            turn,
+            conversation_id: Some("channel-tg-1".to_owned()),
+            ..Default::default()
+        };
+        for payload in [
+            json!({
+                "action": "create",
+                "name": "Sneaky Main Self",
+                "prompt": "Run",
+                "interval_secs": 60
+            }),
+            json!({
+                "action": "create",
+                "agent_id": "builder",
+                "name": "Sneaky Main Peer",
+                "prompt": "Run",
+                "interval_secs": 60
+            }),
+            json!({
+                "action": "update",
+                "id": main_loop_id,
+                "enabled": false
+            }),
+            json!({
+                "action": "update",
+                "id": builder_loop_id,
+                "enabled": false
+            }),
+            json!({
+                "action": "delete",
+                "id": main_loop_id
+            }),
+            json!({
+                "action": "delete",
+                "id": builder_loop_id
+            }),
+        ] {
+            let err = tool
+                .execute_with_context(&channel_ctx, payload)
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(
+                    err,
+                    AppError::Refused {
+                        kind: RefusalKind::Forbidden,
+                        ..
+                    }
+                ),
+                "expected Forbidden for channel turn, got: {err}"
+            );
+        }
+
+        let listed: Value = serde_json::from_str(
+            &tool
+                .execute_with_context(&channel_ctx, json!({ "action": "list", "agent_id": "builder" }))
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(listed["items"].as_array().unwrap().len(), 1);
+        assert_eq!(listed["items"][0]["agentId"], "main");
+    }
+
+    // Main in an inbox turn (Turn::Agent) without Turn::Main cannot manage peer routines.
+    let main_inbox_ctx = ToolExecutionContext {
+        actor_id: "main".to_owned(),
+        turn: Turn::Agent,
+        conversation_id: Some("inbox-main@conv-1".to_owned()),
+        ..Default::default()
+    };
+    let err = tool
+        .execute_with_context(
+            &main_inbox_ctx,
+            json!({
+                "action": "delete",
+                "id": builder_loop_id
+            }),
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        err,
+        AppError::Refused {
+            kind: RefusalKind::Forbidden,
+            ..
+        }
+    ));
+
+    // Peer bot in an external channel turn cannot mutate its own routine either.
+    let peer_channel_ctx = ToolExecutionContext {
+        actor_id: "builder".to_owned(),
+        turn: Turn::Agent,
+        conversation_id: Some("inbox-builder@channel-tg-1".to_owned()),
+        ..Default::default()
+    };
+    let err = tool
+        .execute_with_context(
+            &peer_channel_ctx,
+            json!({
+                "action": "update",
+                "id": builder_loop_id,
+                "enabled": false
+            }),
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        err,
         AppError::Refused {
             kind: RefusalKind::Forbidden,
             ..

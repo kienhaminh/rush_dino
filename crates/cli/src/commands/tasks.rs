@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 
 use rushdino_common::{AppError, Result};
 
-use super::{client, print_json};
+use super::{client, print_json, segment, with_query};
 
 const STATUSES: &[&str] = &["backlog", "in_progress", "review", "blocked", "done"];
 const PRIORITIES: &[&str] = &["low", "medium", "high", "urgent"];
@@ -253,24 +253,6 @@ fn parse_labels(raw: &str) -> Vec<String> {
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
         .collect()
-}
-
-fn with_query(path: &str, query: &[(&str, String)]) -> String {
-    if query.is_empty() {
-        return path.to_owned();
-    }
-    let mut url = reqwest::Url::parse("http://localhost").expect("static URL");
-    url.query_pairs_mut()
-        .extend_pairs(query.iter().map(|(k, v)| (*k, v.as_str())));
-    format!("{path}?{}", url.query().unwrap_or_default())
-}
-
-fn segment(raw: &str) -> String {
-    let mut url = reqwest::Url::parse("http://localhost/").expect("static URL");
-    if let Ok(mut segments) = url.path_segments_mut() {
-        segments.push(raw);
-    }
-    url.path().trim_start_matches('/').to_owned()
 }
 
 fn print_task(task: &Value) {

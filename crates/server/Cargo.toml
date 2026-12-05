@@ -19,7 +19,11 @@ bench = false
 [features]
 # Integration-only state builders and the loopback mock that stands in for a signed-in
 # OpenAI or Anthropic account, enabled through the self dev-dependency.
-test-support = ["rushdino-common/test-support", "rushdino-providers/test-support"]
+test-support = [
+    "rushdino-auth/test-support",
+    "rushdino-common/test-support",
+    "rushdino-providers/test-support",
+]
 
 [dependencies]
 async-trait.workspace = true
@@ -39,11 +43,13 @@ serde_json.workspace = true
 sqlx.workspace = true
 sysinfo = { version = "0.38.2", default-features = false, features = ["system", "disk"] }
 tokio.workspace = true
-tower-http.workspace = true
+tokio-util.workspace = true
+tower-http = { workspace = true, features = ["compression-gzip"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true
 uuid.workspace = true
 reqwest.workspace = true
+schemars.workspace = true
 anyhow.workspace = true
 url.workspace = true
 bytes = "1"

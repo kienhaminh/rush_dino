@@ -92,18 +92,38 @@ pub struct DevPanel {
     polling: bool,
     /// Mirrors the chat's bot panel (closed → nothing here is on screen).
     inspector_open: bool,
+    last_connection_generation: u64,
     _subscriptions: Vec<Subscription>,
 }
 
 impl DevPanel {
     pub fn new(app_state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
-        // A new reply (new trace id) re-reads the breakdown while Context is shown.
-        let sub = cx.observe(&app_state, |this, _, cx| {
-            if this.context_open {
+        let initial_gen = app_state.read(cx).connection_generation;
+        // A new reply (new trace id) re-reads the breakdown while Context is actually visible.
+        let sub = cx.observe(&app_state, |this, state, cx| {
+            let (next_gen, context_visible, panel_visible) = {
+                let s = state.read(cx);
+                let panel_vis = this.inspector_open
+                    && s.developer_mode
+                    && s.active_section == NavSection::Chat
+                    && s.active_bot_id.as_deref() == Some("main");
+                (s.connection_generation, this.context_open && panel_vis, panel_vis)
+            };
+            let prev_gen = this.last_connection_generation;
+            if next_gen != prev_gen {
+                this.last_connection_generation = next_gen;
+                this.trace = Slot::default();
+                this.host = Slot::default();
+                this.compact_result = None;
+                this.compact_key.clear();
+            }
+            if context_visible {
                 this.ensure_trace(false, cx);
             }
             this.sync_polling(cx);
-            cx.notify();
+            if panel_visible || next_gen != prev_gen {
+                cx.notify();
+            }
         });
         #[cfg_attr(not(feature = "visual-snapshot"), allow(unused_mut))]
         let mut panel = Self {
@@ -117,6 +137,7 @@ impl DevPanel {
             host: Slot::default(),
             polling: false,
             inspector_open: true,
+            last_connection_generation: initial_gen,
             _subscriptions: vec![sub],
         };
         #[cfg(feature = "visual-snapshot")]
@@ -209,7 +230,7 @@ impl DevPanel {
             self.inspector_open,
             s.developer_mode,
             s.active_bot_id.as_deref(),
-            matches!(s.active_section, NavSection::Chat | NavSection::Team),
+            s.active_section == NavSection::Chat,
         )
     }
 
@@ -784,7 +805,7 @@ fn code(text: impl Into<SharedString>, rush: &RushTheme) -> AnyElement {
     div()
         .p_2()
         .rounded(RADIUS_SM)
-        .bg(rush.fill)
+        .bg(rush.sunken)
         .font_family(MONO_FONT_FAMILY)
         .text_size(TYPE_MICRO)
         .text_color(rush.text)

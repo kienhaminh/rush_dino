@@ -29,9 +29,8 @@ impl DotTone {
     }
 }
 
-/// A Settings section title; it drags the window, as the page's top has no header row.
 pub fn page_header(title: impl Into<SharedString>, rush: &RushTheme) -> Div {
-    crate::shell::window_drag(div())
+    div()
         .text_size(TYPE_TITLE)
         .line_height(px(26.0))
         .font_weight(gpui::FontWeight::MEDIUM)
@@ -43,23 +42,24 @@ pub fn page_header(title: impl Into<SharedString>, rush: &RushTheme) -> Div {
 /// element, rows on `item` fill separated by `hair` dividers, and an optional footnote.
 pub fn settings_group(
     title: Option<&str>,
-    badge: Option<AnyElement>,
+    trailing: Option<AnyElement>,
     footer: Option<&str>,
     content: impl IntoIterator<Item = AnyElement>,
     rush: &RushTheme,
 ) -> Div {
     let mut outer = v_flex().w_full().gap_1p5();
 
-    if title.is_some() || badge.is_some() {
+    if title.is_some() || trailing.is_some() {
         outer = outer.child(
             h_flex()
                 .items_center()
+                .justify_between()
                 .gap_2()
                 .px(px(2.0))
                 .when_some(title, |this, label| {
                     this.child(section_label(label.to_owned(), rush))
                 })
-                .when_some(badge, |this, b| this.child(b)),
+                .when_some(trailing, |this, b| this.child(b)),
         );
     }
 
@@ -200,12 +200,10 @@ pub fn status_line(
         .into_any_element()
 }
 
-/// Status text in `fg` with an optional leading dot. Kept for callers; it no longer draws a pill
-/// face (DESIGN_RULES: no decorative pills or badges), so `_bg` is ignored.
+/// Status text in `fg` with an optional leading dot.
 pub fn pill_badge(
     text: impl Into<SharedString>,
     fg: Hsla,
-    _bg: Hsla,
     dot_color: Option<Hsla>,
 ) -> AnyElement {
     h_flex()
@@ -234,12 +232,7 @@ pub fn neutral_chip(text: impl Into<SharedString>, mono: bool, rush: &RushTheme)
 }
 
 pub fn using_credits_pill(rush: &RushTheme) -> AnyElement {
-    pill_badge(
-        "Using credits",
-        rush.attention,
-        rush.attention_surface,
-        Some(rush.attention_fill),
-    )
+    pill_badge("Using credits", rush.attention, Some(rush.attention_fill))
 }
 
 pub fn inline_feedback(message: &str, is_error: bool, rush: &RushTheme) -> AnyElement {

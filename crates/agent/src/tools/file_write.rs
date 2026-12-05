@@ -4,16 +4,24 @@ use std::{
 };
 
 use async_trait::async_trait;
-use serde_json::{json, Value};
+use schemars::JsonSchema;
+use serde::Deserialize;
 
 use rushdino_common::{AppError, Result};
 
 use crate::{
     file_edit_ops,
     file_state::{session_key, FileStateStore},
-    tool_registry::Tool,
-    runtime_context::current_tool_execution_context,
+    tool_contract::{ToolAvailability, ToolCategory, ToolContext, ToolMetadata, TypedTool},
 };
+
+#[derive(Deserialize, JsonSchema)]
+pub struct FileWriteArgs {
+    /// File to create or overwrite, relative to the workspace or absolute under it
+    pub path: String,
+    /// The whole new content of the file
+    pub content: String,
+}
 
 pub struct FileWriteTool {
     /// The workspace root. All writes are restricted to this directory.
@@ -101,9 +109,16 @@ fn canonicalize_existing_prefix(path: &Path) -> Result<PathBuf> {
 }
 
 #[async_trait]
-impl Tool for FileWriteTool {
+impl TypedTool for FileWriteTool {
+    type Args = FileWriteArgs;
+    type Output = String;
+
     fn name(&self) -> &str {
         "write"
+    }
+
+    fn metadata(&self) -> ToolMetadata {
+        ToolMetadata::builtin("write", ToolCategory::Files, ToolAvailability::FullWorkspace)
     }
 
     fn description(&self) -> &str {
@@ -114,60 +129,31 @@ impl Tool for FileWriteTool {
          \"content\": \"- ship the fix\\n\"}"
     }
 
-    fn parameters(&self) -> Value {
-        json!({
-            "type": "object",
-            "properties": {
-                "path": {
-                    "type": "string",
-                    "description": "File to create or overwrite, relative to the workspace or absolute under it"
-                },
-                "content": {
-                    "type": "string",
-                    "description": "The whole new content of the file"
-                }
-            },
-            "required": ["path", "content"]
-        })
-    }
-
-    async fn execute(&self, args: Value) -> Result<String> {
-        let path_str = args
-            .get("path")
-            .and_then(Value::as_str)
-            .ok_or_else(|| AppError::Validation("missing required parameter 'path'".to_owned()))?;
-
-        let content = args.get("content").and_then(Value::as_str).ok_or_else(|| {
-            AppError::Validation("missing required parameter 'content'".to_owned())
-        })?;
-
-        let context = current_tool_execution_context();
-        let effective_workspace = context
-            .as_ref()
-            .and_then(|ctx| ctx.workspace_override.clone())
+    async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
+        let effective_workspace = ctx
+            .workspace_override
+            .clone()
             .unwrap_or_else(|| self.workspace.clone());
 
-        let target = resolve_write_target(&effective_workspace, path_str)?;
+        let target = resolve_write_target(&effective_workspace, &args.path)?;
         file_edit_ops::protect_runtime_config(&target, &self.workspace)?;
 
         // Checked last, after any approval wait, so the target is judged as it is when written.
-        if context.as_ref().is_some_and(|ctx| ctx.workspace_fenced) {
-            crate::mission_folders::ensure_live(
-                context.as_ref().and_then(|ctx| ctx.mission_id.as_deref()),
-            )?;
+        if ctx.workspace_fenced {
+            crate::mission_folders::ensure_live(ctx.mission_id.as_deref())?;
             crate::mission_folders::check_write(&effective_workspace, &target)?;
         }
         let changed = file_edit_ops::write_file(
             &self.states,
-            &session_key(context.as_ref()),
+            &session_key(Some(ctx)),
             &target,
-            path_str,
-            content,
+            &args.path,
+            &args.content,
         )
         .await?;
         let path = changed.path.display();
         Ok(if changed.created {
-            format!("Created {path} ({} lines).", content.lines().count())
+            format!("Created {path} ({} lines).", args.content.lines().count())
         } else if changed.diff.is_empty() {
             format!("Wrote {path}; the content was already the same.")
         } else {

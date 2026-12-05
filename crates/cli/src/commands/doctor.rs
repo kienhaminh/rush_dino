@@ -1,14 +1,14 @@
 // crates/cli/src/commands/doctor.rs
 //
-// `rushdino doctor [--json]` — aggregates data from three server endpoints
-// and prints a structured diagnostic report about the running system.
+// `rushdino doctor [--json]` — aggregates diagnostic findings and recent incidents
+// from the running server and prints a structured report.
 
 use colored::Colorize;
 use serde_json::{json, Value};
 
 use rushdino_common::Result;
 
-use crate::api_client::ApiClient;
+use super::{client, print_json};
 
 #[derive(clap::Args, Debug)]
 pub struct DoctorArgs {
@@ -18,40 +18,21 @@ pub struct DoctorArgs {
 }
 
 pub async fn run(args: DoctorArgs) -> Result<()> {
-    let client = match ApiClient::try_new() {
-        Ok(c) => c,
-        Err(_) => {
-            println!(
-                "{} Server not running — start with {}",
-                "✖".red(),
-                "rushdino start".bold()
-            );
-            return Ok(());
-        }
-    };
+    let client = client()?;
 
-    // Fetch all data concurrently; ignore individual endpoint failures and show what we can.
-    let doctor = client
-        .get("/api/system/doctor")
-        .await
-        .unwrap_or(Value::Null);
-    let summary = client
-        .get("/api/system/summary")
-        .await
-        .unwrap_or(Value::Null);
+    let (doctor, summary) = tokio::try_join!(
+        client.get("/api/system/doctor"),
+        client.get("/api/system/summary"),
+    )?;
 
     let findings = doctor.as_array().cloned().unwrap_or_default();
     let incidents = summary["incidents"].as_array().cloned().unwrap_or_default();
 
     if args.json {
-        println!(
-            "{}",
-            json!({
-                "findings": findings,
-                "incidents": incidents,
-            })
-        );
-        return Ok(());
+        return print_json(&json!({
+            "findings": findings,
+            "incidents": incidents,
+        }));
     }
 
     print_report(&findings, &incidents);

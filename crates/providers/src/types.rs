@@ -119,7 +119,45 @@ impl ThinkingLevel {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CliBackendKind {
+    Claude,
+    Antigravity,
+    Codex,
+    OpenCode,
+}
+
+impl CliBackendKind {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Claude => "anthropic",
+            Self::Antigravity => "antigravity",
+            Self::Codex => "openai",
+            Self::OpenCode => "opencode",
+        }
+    }
+
+    pub fn provider_kind(&self) -> rushdino_common::config::Provider {
+        match self {
+            Self::Claude => rushdino_common::config::Provider::Anthropic,
+            Self::Antigravity => rushdino_common::config::Provider::Antigravity,
+            Self::Codex => rushdino_common::config::Provider::OpenAI,
+            Self::OpenCode => rushdino_common::config::Provider::OpenCode,
+        }
+    }
+}
+
+/// Loopback MCP bridge exposed by `rushdino-agent` to a single headless CLI turn.
+#[derive(Debug, Clone)]
+pub struct McpBridgeEndpoint {
+    pub url: String,
+    pub bearer_token: String,
+    pub server_name: String,
+    pub tool_names: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ChatRequest {
     pub messages: Vec<Message>,
     pub tools: Option<Vec<ToolDefinition>>,
@@ -131,6 +169,8 @@ pub struct ChatRequest {
     pub prompt_cache_key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub system_layers: Option<Vec<String>>,
+    #[serde(skip)]
+    pub mcp_bridge: Option<McpBridgeEndpoint>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -306,19 +346,40 @@ pub struct OpenRouterModelInfo {
     pub free_detected_at: Option<i64>,
 }
 
+/// Async OAuth token provider supplied by the auth/runtime layer so `rushdino-providers`
+/// stays decoupled from `rushdino-auth`.
+#[async_trait::async_trait]
+pub trait TokenProvider: Send + Sync + std::fmt::Debug {
+    async fn valid_token(&self) -> rushdino_common::Result<String>;
+}
+
 /// Authentication for OpenAI, which connects only by subscription sign-in.
-/// - `Codex`: ChatGPT OAuth token, routes to `https://chatgpt.com/backend-api/codex/responses`
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "method", rename_all = "snake_case")]
+/// - `Codex`: static ChatGPT OAuth token (used in tests/direct construction)
+/// - `CodexProfile`: profile-backed token resolved via [`TokenProvider`]
+#[derive(Debug, Clone)]
 pub enum OpenAIAuth {
-    Codex { access_token: String },
+    Codex {
+        access_token: String,
+    },
+    CodexProfile {
+        token_provider: std::sync::Arc<dyn TokenProvider>,
+    },
+}
+
+impl OpenAIAuth {
+    pub async fn oauth_token(&self) -> rushdino_common::Result<String> {
+        match self {
+            Self::Codex { access_token } => Ok(access_token.trim().to_owned()),
+            Self::CodexProfile { token_provider } => token_provider.valid_token().await,
+        }
+    }
 }
 
 /// Authentication method for Anthropic providers.
 /// - `ApiKey`: standard API key sent as `x-api-key` header
 /// - `OAuth`: OAuth access token sent as `Authorization: Bearer` header
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "method", rename_all = "snake_case")]
+/// - `OAuthProfile`: profile-backed token resolved via [`TokenProvider`]
+#[derive(Debug, Clone)]
 pub enum AnthropicAuth {
     ApiKey {
         api_key: String,
@@ -328,8 +389,7 @@ pub enum AnthropicAuth {
     },
     /// A pinned connection whose token is resolved again before every request.
     OAuthProfile {
-        profile: rushdino_common::config::ProviderProfile,
-        credentials_path: std::path::PathBuf,
+        token_provider: std::sync::Arc<dyn TokenProvider>,
     },
 }
 
@@ -337,13 +397,7 @@ impl AnthropicAuth {
     pub async fn oauth_token(&self) -> rushdino_common::Result<String> {
         match self {
             Self::OAuth { access_token } => Ok(access_token.trim().to_owned()),
-            Self::OAuthProfile {
-                profile,
-                credentials_path,
-            } => {
-                let mut credentials = rushdino_common::CredentialsConfig::default();
-                rushdino_auth::valid_access_token(profile, &mut credentials, credentials_path).await
-            }
+            Self::OAuthProfile { token_provider } => token_provider.valid_token().await,
             Self::ApiKey { .. } => Err(rushdino_common::AppError::Validation(
                 "OAuth profile required".into(),
             )),
@@ -351,8 +405,7 @@ impl AnthropicAuth {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
+#[derive(Debug, Clone)]
 pub enum ProviderConfig {
     OpenAI {
         auth: OpenAIAuth,
@@ -381,7 +434,14 @@ pub enum ProviderConfig {
         model: String,
         api_key: String,
         base_url: Option<String>,
-        #[serde(default)]
         routes: BTreeMap<String, crate::opencode::OpenCodeApi>,
+    },
+    /// Headless local CLI backend (`claude`, `agy`, `codex`, `opencode`) authenticated by the
+    /// operator's own CLI login without extracting credentials.
+    CliHeadless {
+        backend: CliBackendKind,
+        binary: std::path::PathBuf,
+        home: std::path::PathBuf,
+        model: String,
     },
 }

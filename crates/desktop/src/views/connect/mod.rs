@@ -1,9 +1,10 @@
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AppContext as _, ClipboardItem, Context, Entity, InteractiveElement, IntoElement, KeyDownEvent,
-    ParentElement, Render, ScrollHandle, StatefulInteractiveElement, Styled, Subscription, Task,
-    Window, div, prelude::FluentBuilder as _, px,
+    AppContext as _, ClipboardItem, Context, Entity, FocusHandle, Focusable as _,
+    InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render, ScrollHandle,
+    StatefulInteractiveElement, Styled, Subscription, Task, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     Disableable, Icon, IconName, Sizable as _, h_flex,
@@ -54,6 +55,7 @@ enum PairPhase {
 
 pub struct ServerConnectView {
     app_state: Entity<AppState>,
+    focus_handle: FocusHandle,
     page_scroll: ScrollHandle,
     url_input: Entity<InputState>,
     device_name_input: Entity<InputState>,
@@ -71,12 +73,40 @@ impl ServerConnectView {
         let url_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder("rushdino.tailnet.ts.net")
         });
-        let device_default = pairing::default_device_name();
+        let env_device_name = pairing::default_device_name_from_env();
+        let initial_default = env_device_name
+            .clone()
+            .unwrap_or_else(|| "RushDino Desktop".to_owned());
         let device_name_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder("MacBook Pro")
-                .default_value(device_default)
+                .default_value(initial_default.clone())
         });
+        if env_device_name.is_none() {
+            let runtime = app_state.read(cx).runtime().clone();
+            cx.spawn_in(window, async move |this, cx| {
+                let (tx, rx) = tokio::sync::oneshot::channel();
+                runtime.spawn_blocking(move || {
+                    let _ = tx.send(pairing::default_device_name());
+                });
+                let Ok(resolved) = rx.await else {
+                    return;
+                };
+                if resolved == initial_default {
+                    return;
+                }
+                let _ = this.update_in(cx, |view, window, cx| {
+                    let untouched = view.device_name_input.read(cx).value() == initial_default
+                        && !view.device_name_input.focus_handle(cx).is_focused(window);
+                    if untouched {
+                        view.device_name_input.update(cx, |input, cx| {
+                            input.set_value(resolved, window, cx);
+                        });
+                    }
+                });
+            })
+            .detach();
+        }
 
         let url_sub = cx.subscribe(&url_input, |this, _, event: &InputEvent, cx| match event {
             InputEvent::PressEnter { .. } => this.start_pair(cx),
@@ -95,15 +125,29 @@ impl ServerConnectView {
                 }
                 _ => {}
             });
+        let state_sub = cx.observe(&app_state, |this, state, cx| {
+            let s = state.read(cx);
+            let showing = s.show_server_connect || matches!(s.server_status, ServerStatus::Unconfigured);
+            if !s.show_server_connect {
+                this.poll_task = None;
+                if matches!(this.phase, PairPhase::Waiting { .. } | PairPhase::Starting) {
+                    this.phase = PairPhase::Idle;
+                }
+            }
+            if showing {
+                cx.notify();
+            }
+        });
 
         Self {
             app_state,
+            focus_handle: cx.focus_handle(),
             page_scroll: ScrollHandle::new(),
             url_input,
             device_name_input,
             phase: PairPhase::Idle,
             poll_task: None,
-            _subscriptions: vec![url_sub, device_sub],
+            _subscriptions: vec![url_sub, device_sub, state_sub],
         }
     }
 
@@ -127,7 +171,6 @@ impl ServerConnectView {
         cx.notify();
 
         let runtime = self.app_state.read(cx).runtime().clone();
-        self.app_state.update(cx, |_, _| {});
         cx.spawn(async move |this, cx| {
             let (tx, rx) = tokio::sync::oneshot::channel();
             runtime.spawn(async move {
@@ -283,33 +326,32 @@ impl Render for ServerConnectView {
 
         div()
             .id("server-connect-scroll")
+            .track_focus(&self.focus_handle)
             .size_full()
             .bg(rush.canvas)
             .overflow_y_scroll()
             .track_scroll(&self.page_scroll)
             .vertical_scrollbar(&self.page_scroll)
-            .on_key_down(move |event: &KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" && can_close {
+                    this.cancel_pair(cx);
                     app_for_esc.update(cx, |s, cx| s.close_server_connect(cx));
                 }
-            })
-            // The page's blank top drags the window (the first-run screen has no rail); it
-            // scrolls away with the page.
-            .child(crate::shell::window_drag(div().id("server-connect-top")).w_full().h(px(32.0)))
+            }))
             .child(
                 v_flex()
                     .w_full()
                     .max_w(px(540.0))
                     .mx_auto()
                     .px_6()
-                    .pb_8()
+                    .py_8()
                     .gap_6()
                     .child(
                         v_flex()
                             .w_full()
                             .gap_1p5()
                             .child(
-                                crate::shell::window_drag(h_flex().id("server-connect-title"))
+                                h_flex()
                                     .w_full()
                                     .items_center()
                                     .justify_between()
@@ -325,10 +367,11 @@ impl Render for ServerConnectView {
                                         this.child(
                                             ghost_button("server-connect-close")
                                                 .label("Close")
-                                                .on_click(move |_, _, cx| {
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.cancel_pair(cx);
                                                     app_for_close
                                                         .update(cx, |s, cx| s.close_server_connect(cx));
-                                                }),
+                                                })),
                                         )
                                     }),
                             )
@@ -527,7 +570,7 @@ fn render_waiting_panel(
                     div()
                         .text_size(TYPE_MICRO)
                         .text_color(rush.text_muted)
-                        .child("Run on your server (or via Railway SSH):"),
+                        .child("Run on your server:"),
                 )
                 .child(
                     div()
@@ -628,8 +671,15 @@ fn render_saved_group(
                     ),
             );
 
-        let mut actions = h_flex().flex_shrink_0().items_center().gap_1p5();
-        if !is_active {
+        let mut actions = h_flex().flex_shrink_0().items_center().gap_2();
+        if is_active {
+            actions = actions.child(
+                div()
+                    .text_size(TYPE_MICRO)
+                    .text_color(rush.success)
+                    .child("Connected"),
+            );
+        } else {
             actions = actions.child(
                 secondary_button(("server-connect", idx))
                     .label("Connect")

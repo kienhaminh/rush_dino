@@ -20,7 +20,7 @@ use crate::models::space_build::{
     BuildRepo, BuildSession, PinnedItem, StatusTone, filter_tree, latest_sessions, pinned_items,
     project_tree, session_matches, sidebar_counts, status_tone,
 };
-use crate::shell::{PAGE_HEADER_HEIGHT, clear_lights_beside_rail, window_drag};
+use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
 use crate::theme::{RADIUS_MD, RADIUS_PILL, RushTheme, TYPE_MICRO, TYPE_SECONDARY, icon_button};
 
 pub(crate) use crate::views::spaces::mission_feed::tone_color;
@@ -37,7 +37,7 @@ pub(crate) fn status_dot(tone: StatusTone, rush: &RushTheme) -> Option<AnyElemen
 }
 
 impl BuildSpaceView {
-    pub(crate) fn render_sidebar(&mut self, rush: RushTheme, window: &gpui::Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_sidebar(&mut self, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
         let state = self.app_state.read(cx);
         let page = &state.space_pages.build;
         let (need_you, running) = sidebar_counts(&page.sessions);
@@ -60,9 +60,9 @@ impl BuildSpaceView {
         let view_kind = self.sidebar_view;
         let this = cx.entity();
         let header = window_drag(div().id("build-side-header"))
-            .h(PAGE_HEADER_HEIGHT)
+            .h(WINDOW_HEADER_HEIGHT)
             .flex_shrink_0()
-            .pl(clear_lights_beside_rail(px(16.0), window))
+            .pl(crate::shell::LIGHTS_INSET)
             .pr(px(8.0))
             .flex()
             .items_center()
@@ -76,7 +76,7 @@ impl BuildSpaceView {
                     .overflow_hidden()
                     .gap_2()
                     .when(loaded && error.is_none(), |this| {
-                        this.child(count(need_you, "Need You")).child(count(running, "Running"))
+                        this.child(count(need_you, "Needs you")).child(count(running, "Running"))
                     }),
             )
             .child(
@@ -224,8 +224,6 @@ impl BuildSpaceView {
             .w(px(SIDEBAR_WIDTH))
             .h_full()
             .flex_shrink_0()
-            .border_r_1()
-            .border_color(rush.hair)
             .child(header)
             .when(self.search_open, |this| {
                 this.child(

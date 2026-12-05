@@ -24,7 +24,7 @@ use gpui_kit_assets::IconName as LucideIcon;
 use crate::fonts::mono_font;
 use crate::models::space_pages::has_desktop_page;
 use crate::models::{BundledSpaceSpec, SpaceView};
-use crate::state::AppState;
+use crate::state::{AppState, NavSection};
 use crate::theme::{
     ActiveRushTheme, RADIUS_LG, RADIUS_MD, RushTheme, TYPE_BODY, TYPE_HEADLINE, TYPE_MICRO,
     TYPE_SECONDARY, TYPE_TITLE, destructive_button, ghost_button, icon_button, primary_button,
@@ -72,6 +72,7 @@ pub struct SpacesView {
     selected_space_id: Option<String>,
     synced_presets_for_space: Option<String>,
     toggling_space_id: Option<String>,
+    confirm_uninstall_space_id: Option<String>,
     uninstalling_space_id: Option<String>,
     installing_source: Option<String>,
     install_drawer_open: bool,
@@ -110,7 +111,11 @@ impl SpacesView {
         });
 
         let state_sub = cx.observe(&app_state, |this, state, cx| {
-            let spaces = state.read(cx).spaces.clone();
+            let s = state.read(cx);
+            if s.active_section != NavSection::Spaces {
+                return;
+            }
+            let spaces = s.spaces.clone();
             this.reconcile_selection(&spaces);
             cx.notify();
         });
@@ -148,6 +153,7 @@ impl SpacesView {
             selected_space_id: initial_selected,
             synced_presets_for_space: None,
             toggling_space_id: None,
+            confirm_uninstall_space_id: None,
             uninstalling_space_id: None,
             installing_source: None,
             install_drawer_open: false,
@@ -394,6 +400,7 @@ impl SpacesView {
         };
         let runtime = state.runtime().clone();
 
+        self.confirm_uninstall_space_id = None;
         self.uninstalling_space_id = Some(space_id.clone());
         self.feedback_error = None;
         self.feedback_notice = None;
@@ -502,31 +509,19 @@ impl SpacesView {
     /// Page heading block at the top of the content column: title and lead line on the left,
     /// the ghost "Install from package" action bottom-aligned on the right.
     fn render_header(&self, rush: &RushTheme, cx: &mut Context<Self>) -> AnyElement {
-        // The title row drags the window, as the catalog has no header row.
-        crate::shell::window_drag(h_flex().id("spaces-catalog-header"))
+        h_flex()
             .w_full()
             .items_end()
             .gap_3()
             .child(
-                v_flex()
+                div()
                     .flex_1()
                     .min_w_0()
-                    .gap_1()
-                    .child(
-                        div()
-                            .text_size(TYPE_TITLE)
-                            .line_height(px(26.0))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(rush.text)
-                            .child("Spaces"),
-                    )
-                    .child(
-                        div()
-                            .text_size(TYPE_BODY)
-                            .line_height(px(21.0))
-                            .text_color(rush.text_muted)
-                            .child("Each Space is its own workspace, with the tools and bots that fit it."),
-                    ),
+                    .text_size(TYPE_TITLE)
+                    .line_height(px(26.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rush.text)
+                    .child("Spaces"),
             )
             .child(
                 ghost_button("spaces-toggle-package-install")
@@ -604,12 +599,16 @@ impl SpacesView {
     fn render_installed_card(
         &self,
         space: &SpaceView,
+        developer_mode: bool,
         rush: &RushTheme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let space_id = space.id.clone();
         let busy = self.is_busy();
         let is_toggling = self.toggling_space_id.as_deref() == Some(space_id.as_str());
+        let is_uninstalling = self.uninstalling_space_id.as_deref() == Some(space_id.as_str());
+        let confirming_uninstall =
+            !space.enabled && self.confirm_uninstall_space_id.as_deref() == Some(space_id.as_str());
         let is_inspecting =
             self.query_drawer_open && self.selected_space_id.as_deref() == Some(space_id.as_str());
         let bots_summary = format_space_bots_summary(space);
@@ -654,32 +653,82 @@ impl SpacesView {
                                 .ml_auto()
                                 .items_center()
                                 .gap_1()
-                                .child(
-                                    ghost_button(SharedString::from(format!(
-                                        "space-inspect-{space_id}"
-                                    )))
-                                    .label(if is_inspecting { "Hide" } else { "Query" })
-                                    .on_click({
-                                        let space_id = space_id.clone();
-                                        cx.listener(move |this, _, window, cx| {
-                                            this.open_query_drawer(space_id.clone(), window, cx);
+                                .when(developer_mode, |this| {
+                                    this.child(
+                                        ghost_button(SharedString::from(format!(
+                                            "space-inspect-{space_id}"
+                                        )))
+                                        .label(if is_inspecting { "Hide" } else { "Query" })
+                                        .on_click({
+                                            let space_id = space_id.clone();
+                                            cx.listener(move |this, _, window, cx| {
+                                                this.open_query_drawer(space_id.clone(), window, cx);
+                                            })
+                                        }),
+                                    )
+                                })
+                                .when(!space.enabled && !confirming_uninstall, |this| {
+                                    this.child(
+                                        ghost_button(SharedString::from(format!(
+                                            "space-uninstall-{space_id}"
+                                        )))
+                                        .label(if is_uninstalling {
+                                            "Uninstalling…"
+                                        } else {
+                                            "Uninstall"
                                         })
-                                    }),
-                                )
-                                .child(
-                                    ghost_button(SharedString::from(format!(
-                                        "space-toggle-{space_id}"
-                                    )))
-                                    .label(toggle_label)
-                                    .disabled(busy)
-                                    .on_click({
-                                        let next_enabled = !space.enabled;
-                                        let space_id = space_id.clone();
-                                        cx.listener(move |this, _, _, cx| {
-                                            this.toggle_space(space_id.clone(), next_enabled, cx);
-                                        })
-                                    }),
-                                )
+                                        .disabled(busy)
+                                        .on_click({
+                                            let space_id = space_id.clone();
+                                            cx.listener(move |this, _, _, cx| {
+                                                this.confirm_uninstall_space_id =
+                                                    Some(space_id.clone());
+                                                cx.notify();
+                                            })
+                                        }),
+                                    )
+                                })
+                                .when(confirming_uninstall, |this| {
+                                    this.child(
+                                        ghost_button(SharedString::from(format!(
+                                            "space-uninstall-cancel-{space_id}"
+                                        )))
+                                        .label("Cancel")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.confirm_uninstall_space_id = None;
+                                            cx.notify();
+                                        })),
+                                    )
+                                    .child(
+                                        destructive_button(SharedString::from(format!(
+                                            "space-uninstall-confirm-{space_id}"
+                                        )))
+                                        .label("Uninstall")
+                                        .disabled(busy)
+                                        .on_click({
+                                            let space_id = space_id.clone();
+                                            cx.listener(move |this, _, _, cx| {
+                                                this.uninstall_space(space_id.clone(), cx);
+                                            })
+                                        }),
+                                    )
+                                })
+                                .when(!confirming_uninstall, |this| {
+                                    this.child(
+                                        ghost_button(SharedString::from(format!(
+                                            "space-toggle-{space_id}"
+                                        )))
+                                        .label(toggle_label)
+                                        .disabled(busy)
+                                        .on_click({
+                                            let next_enabled = !space.enabled;
+                                            let space_id = space_id.clone();
+                                            cx.listener(move |this, _, _, cx| {
+                                                this.toggle_space(space_id.clone(), next_enabled, cx);
+                                            })
+                                        }),
+                                    )
+                                })
                                 .when(space.enabled && has_desktop_page(&space_id), |this| this.child(
                                     secondary_button(SharedString::from(format!(
                                         "space-open-{space_id}"
@@ -902,9 +951,6 @@ impl Render for SpacesView {
     }
 }
 
-/// The Spaces catalog's centred column width.
-const CATALOG_MAX_WIDTH: gpui::Pixels = px(960.0);
-
 impl SpacesView {
     /// The open Space's desktop page, made on first use.
     fn space_page(&mut self, space_id: &str, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -951,6 +997,7 @@ impl SpacesView {
         }
         let rush = *cx.rush_theme();
         let state = self.app_state.read(cx);
+        let developer_mode = state.developer_mode;
         let spaces = state.spaces.clone();
         let catalog = state.space_catalog.clone();
         let available = available_space_catalog(&catalog, &spaces);
@@ -961,27 +1008,15 @@ impl SpacesView {
             "No Spaces installed yet. Install one below, or from a package."
         };
 
-        // The centred column's left edge in the window.
-        let page_width = window.viewport_size().width - crate::shell::rail::RAIL_WIDTH;
-        let column_left =
-            crate::shell::rail::RAIL_WIDTH + ((page_width - CATALOG_MAX_WIDTH).max(px(0.0)) / 2.0);
         v_flex().relative().size_full().child(
             div().flex_1().min_h_0().overflow_y_scrollbar().child(
                 div()
                     .w_full()
-                    .max_w(CATALOG_MAX_WIDTH)
+                    .max_w(px(960.0))
                     .mx_auto()
                     .px_8()
-                    // Only at narrow widths, where the column starts at the rail, would the
-                    // title sit against the traffic lights.
-                    .pl(crate::shell::clear_lights(px(32.0), column_left, window))
+                    .pt_6()
                     .pb_6()
-                    // The catalog's blank top drags the window; it scrolls away with the page.
-                    .child(
-                        crate::shell::window_drag(div().id("spaces-catalog-top"))
-                            .w_full()
-                            .h(px(24.0)),
-                    )
                     .child(
                         v_flex()
                             .gap_6()
@@ -1026,13 +1061,18 @@ impl SpacesView {
                                             spaces
                                                 .iter()
                                                 .map(|space| {
-                                                    self.render_installed_card(space, &rush, cx)
+                                                    self.render_installed_card(
+                                                        space,
+                                                        developer_mode,
+                                                        &rush,
+                                                        cx,
+                                                    )
                                                 })
                                                 .collect(),
                                         )
                                     }),
                             )
-                            .when(self.query_drawer_open, |el| {
+                            .when(developer_mode && self.query_drawer_open, |el| {
                                 el.when_some(selected_space, |el, space| {
                                     el.child(self.render_query_drawer(&space, cx))
                                 })

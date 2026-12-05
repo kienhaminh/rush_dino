@@ -44,13 +44,30 @@ pub(crate) fn estimate_message_tokens(message: &Message) -> usize {
     content_tokens + tool_tokens
 }
 
-/// Returns `true` when total estimated tokens exceed the threshold fraction of `max_tokens`.
-pub fn needs_compaction(
+/// Estimates tokens across active tool schemas presented to the model.
+pub fn estimate_tool_definitions_tokens(
+    tools: &[rushdino_providers::types::ToolDefinition],
+) -> usize {
+    tools
+        .iter()
+        .map(|tool| {
+            let params = serde_json::to_string(&tool.parameters).unwrap_or_default();
+            estimate_tokens(&tool.name)
+                + estimate_tokens(&tool.description)
+                + estimate_tokens(&params)
+        })
+        .sum()
+}
+
+/// Returns `true` when estimated message and active tool-schema tokens exceed the threshold.
+pub fn needs_compaction_with_tools(
     messages: &[Message],
+    tools: &[rushdino_providers::types::ToolDefinition],
     max_tokens: usize,
     ratios: &CompactionConfig,
 ) -> bool {
-    let total: usize = messages.iter().map(estimate_message_tokens).sum();
+    let total: usize = messages.iter().map(estimate_message_tokens).sum::<usize>()
+        + estimate_tool_definitions_tokens(tools);
     (total as f64) > (max_tokens as f64 * ratios.threshold)
 }
 
@@ -264,18 +281,27 @@ const SUMMARY_PREFIX: &str = "[Conversation history — compacted]\n\n";
 
 /// The exchange that stands in for compacted history.
 pub fn summary_pair(summary: &str) -> [Message; 2] {
-    [
-        Message::new(
-            Uuid::new_v4().to_string(),
-            Role::User,
-            format!("{SUMMARY_PREFIX}{summary}"),
-        ),
-        Message::new(
-            Uuid::new_v4().to_string(),
-            Role::Assistant,
-            "Understood, I have the context from the earlier part of this conversation.".to_owned(),
-        ),
-    ]
+    summary_pair_at(summary, None)
+}
+
+/// The exchange that stands in for compacted history, anchored to a persisted timestamp so
+/// cross-turn prompt prefixes remain byte-identical across turns.
+pub fn summary_pair_at(summary: &str, compacted_at: Option<chrono::DateTime<chrono::Utc>>) -> [Message; 2] {
+    let mut user = Message::new(
+        Uuid::new_v4().to_string(),
+        Role::User,
+        format!("{SUMMARY_PREFIX}{summary}"),
+    );
+    let mut assistant = Message::new(
+        Uuid::new_v4().to_string(),
+        Role::Assistant,
+        "Understood, I have the context from the earlier part of this conversation.".to_owned(),
+    );
+    if let Some(ts) = compacted_at {
+        user.created_at = ts;
+        assistant.created_at = ts;
+    }
+    [user, assistant]
 }
 
 /// The summary text when `message` opens a compacted exchange.
@@ -360,6 +386,7 @@ async fn summarize_history(provider: &Provider, messages: &[Message]) -> Result<
             thinking_level: Some(ThinkingLevel::Off),
             prompt_cache_key: None,
             system_layers: None,
+            mcp_bridge: None,
         },
         crate::tracing::Purpose::Compaction,
         None,

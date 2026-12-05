@@ -10,14 +10,17 @@ use rushdino_common::{
 use super::InboxDispatcher;
 use crate::{
     agent_message_store::{AgentMessage, AgentMessageState, SendMessageOptions},
-    conversation_completion::{TranscriptPolicy, TurnCompletion},
+    background_processes::{reason, BackgroundProcesses},
     engine::{
-        assistant_runs::{forward_runtime_events, history_ids},
+        assistant_runs::forward_runtime_events,
         bootstrap::{bot_system_prompt_params, resolve_skills_for_prompt, title_from},
-        persist_usage_metric_from_execution, AgentConfig,
+        turn_pipeline::{
+            assemble_turn_messages, build_recall_hint, prepare_prior_history,
+            run_and_complete_turn, TurnExecutionInput,
+        },
+        AgentConfig,
     },
-    react_loop::run_react_loop,
-    runtime_context::{with_tool_execution_context, RootChat, ToolExecutionContext},
+    runtime_context::{RootChat, ToolExecutionContext},
     system_prompt::build_system_prompt,
     team_inbox::MAX_MISSION_HOPS,
     tool_registry::parse_tool_list,
@@ -68,13 +71,70 @@ impl InboxDispatcher {
             .join("workspace");
         std::fs::create_dir_all(&agent_workspace)
             .map_err(|e| AppError::Agent(format!("failed to create agent workspace: {e}")))?;
+        let conv_id = crate::agent_message_store::inbox_conversation_id(agent_name, queue_key);
+        let from_channel = crate::channel_turn::channel_of_sender(&message.from_agent).is_some()
+            || crate::channel_turn::channel_of_conversation(&conv_id).is_some();
+        let from_trigger = crate::event_triggers::trigger_of_sender(&message.from_agent)
+            .is_some()
+            || crate::event_triggers::trigger_of_conversation(&conv_id).is_some();
+
+        let provider_label = provider.label().to_owned();
+        let active_model = child_config
+            .model_override
+            .clone()
+            .unwrap_or_else(|| provider.model().to_owned());
+        let model_key = format!("{provider_label}/{active_model}");
+        let user_msg_id = format!("inbox-user:{}", message.id);
+        let pool = self.turn.conversation.pool();
+
+        // Run independent pre-TTFT DB lookups & conversation setup concurrently.
+        let (
+            folder_res,
+            guidance_res,
+            pins,
+            self_notes,
+            recent_task_log,
+            prior_res,
+        ) = tokio::join!(
+            crate::mission_folders::folder_for(
+                pool.as_ref(),
+                message.mission_id.as_deref(),
+            ),
+            crate::dreaming::records::agent_guidance_section(
+                pool.as_ref(),
+                agent_name,
+                true,
+            ),
+            async {
+                if from_channel {
+                    None
+                } else {
+                    crate::pinned_instructions::PinnedInstructions::new(
+                        pool.clone(),
+                        self.turn.config.pinned_instructions_max_chars,
+                    )
+                    .brief()
+                    .await
+                }
+            },
+            self.task_memory.load_bot_memory(agent_name),
+            self.task_memory.load_recent_task_log(agent_name, 2000),
+            async {
+                self.turn
+                    .conversation
+                    .create_agent_conversation_with_id(&conv_id, &format!("{agent_name}: inbox"))
+                    .await?;
+                prepare_prior_history(
+                    &self.turn.conversation,
+                    &conv_id,
+                    &model_key,
+                    std::slice::from_ref(&user_msg_id),
+                )
+                .await
+            },
+        );
         // A turn on a Build Session's mission works in, and writes only to, the project folder.
-        let (agent_workspace, workspace_fenced) = match crate::mission_folders::folder_for(
-            self.turn.conversation.pool().as_ref(),
-            message.mission_id.as_deref(),
-        )
-        .await?
-        {
+        let (agent_workspace, workspace_fenced) = match folder_res? {
             Some(folder) => (folder, true),
             None => (agent_workspace, false),
         };
@@ -85,25 +145,9 @@ impl InboxDispatcher {
             ),
             ..child_config
         };
+        let agent_guidance = guidance_res?;
+        let prior_history = prior_res?;
 
-        let conv_id = crate::agent_message_store::inbox_conversation_id(agent_name, queue_key);
-        self.turn
-            .conversation
-            .create_agent_conversation_with_id(&conv_id, &format!("{agent_name}: inbox"))
-            .await?;
-        let agent_guidance = crate::dreaming::records::agent_guidance_section(
-            self.turn.conversation.pool().as_ref(),
-            agent_name,
-            true,
-        )
-        .await?;
-
-        let pins = crate::pinned_instructions::PinnedInstructions::new(
-            self.turn.conversation.pool().clone(),
-            self.turn.config.pinned_instructions_max_chars,
-        )
-        .brief()
-        .await;
         let loaded_skills: Vec<_> = template
             .skills
             .as_deref()
@@ -121,54 +165,29 @@ impl InboxDispatcher {
                 .join("\n\n")
         });
 
-        let provider_kind = format!("{:?}", provider.kind_and_auth().0).to_ascii_lowercase();
-        let active_model = child_config
-            .model_override
-            .as_deref()
-            .unwrap_or_else(|| provider.model());
-        let model_key = format!("{provider_kind}/{active_model}");
-        let mut prior_history = self
-            .turn
-            .conversation
-            .context_messages_with_policy(&conv_id, &model_key, false)
-            .await?;
-        prior_history = crate::context::completed_tool_history(&prior_history);
-        if let Some(last) = prior_history.last_mut() {
-            last.cache_breakpoint = Some(true);
-        }
-
-        let prompt_skills = resolve_skills_for_prompt(self.turn.skill_manager.as_ref()).await;
+        let tool_defs = scoped_ctx.active_definitions();
+        let prompt_skills = if tool_defs.iter().any(|t| t.name == "skill_search") {
+            Vec::new()
+        } else {
+            resolve_skills_for_prompt(self.turn.skill_manager.as_ref()).await
+        };
         let mut peers = vec![self.turn.agent_manager.get_main()];
         peers.extend(self.turn.agent_manager.list());
         let mut params = bot_system_prompt_params(
             &self.turn.config.system_prompt,
             &agent_workspace,
             prompt_skills,
-            scoped_ctx.active_definitions(),
+            tool_defs,
             Some(&template),
             &peers,
         );
-        params.self_notes = self.task_memory.load_bot_memory(agent_name).await;
+        params.self_notes = self_notes;
         params.assigned_skills = assigned_skills;
-        params.recent_task_log = self
-            .task_memory
-            .load_recent_task_log(agent_name, 2000)
-            .await;
         if !agent_guidance.trim().is_empty() {
             params.guidance = Some(agent_guidance);
         }
         if let Some(body) = pins {
             params.pinned_instructions = Some(crate::pinned_instructions::titled(&body));
-        }
-        if let Some(engine) = self.upgrade_engine() {
-            params.security_mode = Some(
-                match engine.process_launcher.guard.policy() {
-                    crate::caller::PermissionPolicy::Standard => "Standard",
-                    crate::caller::PermissionPolicy::AutoReview => "Auto Review",
-                    crate::caller::PermissionPolicy::FullAccess => "Full Access",
-                }
-                .to_owned(),
-            );
         }
         let mut system_msg = Message::new(
             Uuid::new_v4().to_string(),
@@ -178,14 +197,29 @@ impl InboxDispatcher {
         system_msg.cache_breakpoint = Some(true);
 
         let is_operator_direct = matches!(message.from_agent.as_str(), "operator" | "user");
-        let from_channel = crate::channel_turn::channel_of_sender(&message.from_agent).is_some();
+        let append_task_log = |mut text: String| {
+            if let Some(log) = recent_task_log
+                .as_deref()
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+            {
+                text.push_str("\n\n## Recent Task Log\n\n");
+                text.push_str(log);
+            }
+            text
+        };
         let user_content = if is_operator_direct {
-            message.content.clone()
+            append_task_log(message.content.clone())
         } else if from_channel {
-            crate::channel_turn::channel_turn_input(
+            append_task_log(crate::channel_turn::channel_turn_input(
                 message.channel_card.as_deref(),
                 &message.content,
-            )
+            ))
+        } else if from_trigger {
+            append_task_log(crate::event_triggers::trigger_turn_input(
+                message.channel_card.as_deref(),
+                &message.content,
+            ))
         } else {
             let reply_hint = if message.reply_to_message_id.is_some() {
                 format!(
@@ -227,6 +261,13 @@ impl InboxDispatcher {
                     .join("\n");
                 extra_blocks.push(format!("## Attached Artifacts\n\n{list}"));
             }
+            if let Some(log) = recent_task_log
+                .as_deref()
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+            {
+                extra_blocks.push(format!("## Recent Task Log\n\n{log}"));
+            }
             let extra_suffix = if extra_blocks.is_empty() {
                 String::new()
             } else {
@@ -252,44 +293,22 @@ impl InboxDispatcher {
                 reply_hint
             )
         };
-        let user_msg = Message::new(
-            Uuid::new_v4().to_string(),
-            Role::User,
-            user_content.clone(),
-        );
+        let user_msg = Message::new(user_msg_id, Role::User, user_content.clone());
         self.turn
             .conversation
-            .save_message(&conv_id, &user_msg)
+            .save_message_idempotent(&conv_id, &user_msg)
             .await?;
 
         let pool_arc = self.turn.conversation.pool();
-        let pool = pool_arc.as_ref();
-        let recall_sources = crate::recall_hint::RecallSources {
-            pool,
-            scopes: crate::memory_scope::RecallScopes::for_turn(
-                pool,
-                agent_name,
-                message.mission_id.as_deref(),
-            )
-            .await,
-        };
-        let recall_hint = crate::recall_hint::hint(&recall_sources, &user_content)
-            .await
-            .map(|hint| {
-                let mut msg = Message::new(Uuid::new_v4().to_string(), Role::User, hint);
-                msg.is_ephemeral = Some(true);
-                msg
-            });
-
-        let mut messages =
-            Vec::with_capacity(1 + prior_history.len() + usize::from(recall_hint.is_some()) + 1);
-        messages.push(system_msg);
-        messages.extend(prior_history);
-        if let Some(hint_msg) = recall_hint {
-            messages.push(hint_msg);
-        }
-        messages.push(user_msg);
-        let opening = history_ids(&messages);
+        let recall_hint = build_recall_hint(
+            pool_arc.as_ref(),
+            agent_name,
+            message.mission_id.as_deref(),
+            &user_content,
+        )
+        .await;
+        let (messages, opening) =
+            assemble_turn_messages(system_msg, prior_history, recall_hint, user_msg);
 
         let root_chat = message
             .root_chat_conversation_id
@@ -301,11 +320,12 @@ impl InboxDispatcher {
             });
         let span_name = format!("inbox: {agent_name}");
         let metrics_identity = identity.clone().unwrap_or_else(|| ModelIdentity {
-            provider: provider_kind.clone(),
+            provider: provider_label.clone(),
             model: active_model.to_owned(),
             auth_method: match provider.kind_and_auth().1 {
                 rushdino_common::config::AuthMethod::ApiKey => "apikey",
                 rushdino_common::config::AuthMethod::OAuth => "oauth",
+                rushdino_common::config::AuthMethod::Cli => "cli",
             }
             .to_owned(),
         });
@@ -344,8 +364,8 @@ impl InboxDispatcher {
                         conversation_id: &conv_id,
                         title: &format!("{agent_name}: {}", title_from(&message.content)),
                         input_text: &message.content,
-                        provider: &provider_kind,
-                        model: active_model,
+                        provider: &provider_label,
+                        model: &active_model,
                         fallback_profile_id: template
                             .profile_id
                             .as_deref()
@@ -378,18 +398,24 @@ impl InboxDispatcher {
             (None, None, None)
         };
 
+        let effective_run_id = tracked_run_id
+            .clone()
+            .unwrap_or_else(|| format!("inbox:{}", message.id));
+        let run_pool = tracked_run_id
+            .as_ref()
+            .and(self.runtime.as_ref())
+            .map(|runtime| runtime.database_pool());
+        let cancellation_token = match (self.runtime.as_ref(), tracked_run_id.as_deref()) {
+            (Some(runtime), Some(rid)) => Some(runtime.cancellation_token(rid).await),
+            _ => None,
+        };
         let child_ctx = ToolExecutionContext {
             actor_id: agent_name.to_owned(),
             session_id: Some(conv_id.clone()),
             conversation_id: Some(conv_id.clone()),
-            run_id: tracked_run_id.clone(),
+            run_id: Some(effective_run_id.clone()),
             delegation_depth: 0,
             turn: crate::caller::Turn::Agent,
-            permission_policy: message.permission_policy,
-            permission_task: message
-                .permission_verified
-                .then(|| message.permission_task.clone())
-                .flatten(),
             workspace_override: Some(agent_workspace),
             workspace_fenced,
             root_run_id: message.root_run_id.clone(),
@@ -400,61 +426,55 @@ impl InboxDispatcher {
             )),
             mission_id: message.mission_id.clone(),
             hop_count: message.hop_count,
-            permission_verified: message.permission_verified,
-            oversight: None,
+            turn_provider: Some(provider.clone()),
+            run_pool,
+            cancellation_token,
         };
 
-        let run = crate::model_choice::with_provider(
-            Some(provider.clone()),
-            with_tool_execution_context(
-                child_ctx,
-                Box::pin(run_react_loop(
-                    provider,
-                    registry,
-                    scoped_ctx,
-                    messages,
-                    &child_config,
-                    event_tx,
-                    None,
-                    Some(&trace),
-                )),
-            ),
-        );
-        let result =
-            crate::tracing::purpose::within(crate::tracing::Purpose::Inbox, Box::pin(run)).await;
-        if let Some(handle) = forwarder {
-            let _ = handle.await;
+        let mut process_guard =
+            DelegationProcessGuard::new(self.processes.clone(), effective_run_id.clone());
+        let mut usage_metrics = UsageMetricsStore::new(self.turn.conversation.pool().clone());
+        if let Some(runtime) = self.runtime.as_ref() {
+            usage_metrics = usage_metrics.with_commit_notifier(runtime.commit_notifier());
         }
-        if let Err(error) = &result {
-            let msg = error.to_string();
-            trace.finish_error(Some(&msg));
-            if let (Some(runtime), Some(rid)) = (self.runtime.as_ref(), tracked_run_id.as_deref()) {
-                let _ = runtime.mark_failed(rid, &msg).await;
+        let result = run_and_complete_turn(TurnExecutionInput {
+            provider,
+            tool_registry: registry,
+            session_ctx: scoped_ctx,
+            tool_context: &child_ctx,
+            messages,
+            config: &child_config,
+            event_tx,
+            forwarder,
+            effective_run_id: &effective_run_id,
+            tracked_run_id: tracked_run_id.as_deref(),
+            publish_run_output: tracked_run_id.is_some(),
+            conversation: &self.turn.conversation,
+            conversation_id: &conv_id,
+            opening_ids: &opening,
+            usage_metrics: &usage_metrics,
+            metrics_identity: &metrics_identity,
+            tracer: None,
+            trace: &trace,
+            trace_purpose: Some(crate::tracing::Purpose::Inbox),
+            user_msg_id_to_link: None,
+        })
+        .await;
+        process_guard.finish().await;
+        let response = match result {
+            Ok(response) => response,
+            Err(error) => {
+                if let (Some(runtime), Some(rid)) =
+                    (self.runtime.as_ref(), tracked_run_id.as_deref())
+                {
+                    let _ = runtime.mark_failed(rid, &error.to_string()).await;
+                }
+                return Err(error);
             }
-        }
-        let (response, all_messages, _timing) = result?;
+        };
         if let (Some(runtime), Some(rid)) = (self.runtime.as_ref(), tracked_run_id.as_deref()) {
             let _ = runtime.mark_completed(rid, &response.content).await;
         }
-
-        self.turn
-            .conversation
-            .complete_turn(
-                &conv_id,
-                TurnCompletion {
-                    notification_run: None,
-                    run_output: None,
-                    opening_ids: &opening,
-                    messages: &all_messages,
-                    transcript: TranscriptPolicy::Preserve,
-                },
-            )
-            .await
-            .inspect_err(|error| trace.finish_error(Some(&error.to_string())))?;
-        let usage_metrics = UsageMetricsStore::new(self.turn.conversation.pool().clone());
-        persist_usage_metric_from_execution(&usage_metrics, &conv_id, &response, &metrics_identity)
-            .await;
-        trace.finish_ok(Some(&response.content));
 
         self.store.mark_processed(&message.id).await?;
         let mut quiet_routine = false;
@@ -524,9 +544,6 @@ impl InboxDispatcher {
             root_run_id: message.root_run_id.clone(),
             kind: Some("deliverable".to_owned()),
             hop_count: Some(message.hop_count.saturating_add(1)),
-            permission_policy: Some(message.permission_policy),
-            permission_task: message.permission_task.clone(),
-            permission_verified: Some(message.permission_verified),
             ..Default::default()
         };
         self.store.send_structured(reply_opts).await?;
@@ -550,66 +567,120 @@ impl InboxDispatcher {
         Ok(())
     }
 
-    async fn process_main_message(&self, message: AgentMessage) -> Result<()> {
-        let engine = self.upgrade_engine();
-        let reply = if let Some(engine) = engine {
-            engine.wake_main_from_inbox(&message).await?
-        } else {
-            String::new()
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(super) async fn process_main_message(&self, message: AgentMessage) -> Result<()> {
+        self.process_main_messages(vec![message]).await
+    }
+
+    pub(super) async fn process_main_messages(&self, messages: Vec<AgentMessage>) -> Result<()> {
+        let Some(engine) = self.upgrade_engine() else {
+            for message in &messages {
+                self.store.requeue(&message.id).await?;
+            }
+            return Err(AppError::Agent(
+                "main engine unavailable; message requeued".to_owned(),
+            ));
         };
-        // Main's answer to an outside chat goes back to it, like a teammate's (channels.md).
-        if crate::channel_turn::channel_of_sender(&message.from_agent).is_some() {
-            self.store
-                .send_structured(SendMessageOptions {
-                    from: crate::agent_manager::MAIN_BOT_ID.to_owned(),
-                    to: message.from_agent.clone(),
-                    content: reply.clone(),
-                    state: AgentMessageState::Processed,
-                    reply_to_message_id: Some(message.id.clone()),
-                    mission_id: message.mission_id.clone(),
-                    root_chat_conversation_id: message.root_chat_conversation_id.clone(),
-                    root_run_id: message.root_run_id.clone(),
-                    kind: Some("deliverable".to_owned()),
-                    hop_count: Some(message.hop_count.saturating_add(1)),
-                    permission_policy: Some(message.permission_policy),
-                    permission_verified: Some(false),
-                    ..Default::default()
-                })
-                .await?;
-        }
-        if let Some(loop_id) = message.loop_id.as_deref() {
-            let store =
-                crate::agent_loops::AgentLoopStore::new(self.turn.conversation.pool().clone());
-            let quiet = store
-                .get(loop_id)
-                .await
-                .ok()
-                .flatten()
-                .is_some_and(|l| l.quiet_if_empty)
-                && crate::agent_loops::is_quiet_reply(&reply);
-            let status = if quiet { "quiet" } else { "completed" };
-            let summary = if quiet {
-                None
-            } else if reply.trim().is_empty() {
-                Some("Dispatched to Dino".to_owned())
-            } else {
-                Some(title_from(&reply).to_owned())
-            };
-            let _ = store
-                .finish_run_by_message(
-                    loop_id,
-                    &message.id,
-                    status,
-                    summary.as_deref(),
-                    None,
-                    chrono::Utc::now(),
-                )
+        let reply = engine.wake_main_from_inbox_batch(&messages).await?;
+        let pool = self.turn.conversation.pool();
+        let task_store = crate::bot_tasks::BotTaskStore::new(pool.clone());
+        for message in &messages {
+            // Main's answer to an outside chat goes back to it, like a teammate's (channels.md).
+            if crate::channel_turn::channel_of_sender(&message.from_agent).is_some() {
+                self.store
+                    .send_structured(SendMessageOptions {
+                        from: crate::agent_manager::MAIN_BOT_ID.to_owned(),
+                        to: message.from_agent.clone(),
+                        content: reply.clone(),
+                        state: AgentMessageState::Processed,
+                        reply_to_message_id: Some(message.id.clone()),
+                        mission_id: message.mission_id.clone(),
+                        root_chat_conversation_id: message.root_chat_conversation_id.clone(),
+                        root_run_id: message.root_run_id.clone(),
+                        kind: Some("deliverable".to_owned()),
+                        hop_count: Some(message.hop_count.saturating_add(1)),
+                        ..Default::default()
+                    })
+                    .await?;
+            }
+            if let Some(loop_id) = message.loop_id.as_deref() {
+                let store = crate::agent_loops::AgentLoopStore::new(pool.clone());
+                let quiet = store
+                    .get(loop_id)
+                    .await
+                    .ok()
+                    .flatten()
+                    .is_some_and(|l| l.quiet_if_empty)
+                    && crate::agent_loops::is_quiet_reply(&reply);
+                let status = if quiet { "quiet" } else { "completed" };
+                let summary = if quiet {
+                    None
+                } else if reply.trim().is_empty() {
+                    Some("Dispatched to Dino".to_owned())
+                } else {
+                    Some(title_from(&reply).to_owned())
+                };
+                let _ = store
+                    .finish_run_by_message(
+                        loop_id,
+                        &message.id,
+                        status,
+                        summary.as_deref(),
+                        None,
+                        chrono::Utc::now(),
+                    )
+                    .await;
+            }
+            self.store.mark_processed(&message.id).await?;
+            let _ = task_store
+                .sync_from_message(&message.id, crate::bot_tasks::BotTaskStatus::Done)
                 .await;
         }
-        self.store.mark_processed(&message.id).await?;
-        let _ = crate::bot_tasks::BotTaskStore::new(self.turn.conversation.pool().clone())
-            .sync_from_message(&message.id, crate::bot_tasks::BotTaskStatus::Done)
-            .await;
         Ok(())
+    }
+}
+
+struct DelegationProcessGuard {
+    processes: Option<Arc<BackgroundProcesses>>,
+    run_id: String,
+    cleaned: bool,
+}
+
+impl DelegationProcessGuard {
+    fn new(processes: Option<Arc<BackgroundProcesses>>, run_id: String) -> Self {
+        Self {
+            processes,
+            run_id,
+            cleaned: false,
+        }
+    }
+
+    async fn finish(&mut self) {
+        if self.cleaned {
+            return;
+        }
+        self.cleaned = true;
+        if let Some(processes) = self.processes.take() {
+            processes
+                .stop_run(&self.run_id, reason::DELEGATION_ENDED)
+                .await;
+        }
+    }
+}
+
+impl Drop for DelegationProcessGuard {
+    fn drop(&mut self) {
+        if self.cleaned {
+            return;
+        }
+        self.cleaned = true;
+        if let Some(processes) = self.processes.take() {
+            let run_id = std::mem::take(&mut self.run_id);
+            if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                handle.spawn(async move {
+                    processes.stop_run(&run_id, reason::DELEGATION_ENDED).await;
+                });
+            }
+        }
     }
 }

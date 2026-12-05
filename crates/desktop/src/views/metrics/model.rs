@@ -9,9 +9,8 @@ pub const UNAVAILABLE: &str = "—";
 pub const PRICE_UNAVAILABLE: &str = "Price unavailable";
 pub const NO_SERIES: &str = "Summary available; no time series to show.";
 pub const NO_MEASUREMENTS: &str = "No token or latency measurements in this range.";
-pub const SUBTITLE: &str = "Usage, costs, and performance for the selected time range.";
 pub const LOAD_ERROR_TITLE: &str = "Unable to load metrics";
-pub const SERVER_NOT_READY: &str = "The local server is not ready yet. Try again in a moment.";
+pub const SERVER_NOT_READY: &str = "The server is not ready yet. Try again in a moment.";
 const TOP_MODELS: usize = 8;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -446,6 +445,9 @@ pub struct Slot<T> {
     /// First-load failure (no data) or the failed refresh shown above the figures.
     pub error: Option<String>,
     pub loading: bool,
+    /// Marked when the panel refreshes on revisit so other cached tabs re-fetch when opened
+    /// while keeping their current figures visible.
+    pub stale: bool,
     pub generation: u64,
     /// The request the shown data answers (a tab reloads when its request changes).
     pub key: String,
@@ -453,21 +455,32 @@ pub struct Slot<T> {
 
 impl<T> Default for Slot<T> {
     fn default() -> Self {
-        Self { data: None, error: None, loading: false, generation: 0, key: String::new() }
+        Self {
+            data: None,
+            error: None,
+            loading: false,
+            stale: false,
+            generation: 0,
+            key: String::new(),
+        }
     }
 }
 
 impl<T> Slot<T> {
     /// Starts a read and returns its number.
     /// Whether a tab must send `key`: always when forced (Refresh, range change, Try again);
-    /// otherwise only for a new request (range, filter, or never loaded). An unchanged one
-    /// keeps what is shown, and a failed one waits for Try again.
+    /// otherwise for a stale slot, a new request (range, filter, or never loaded). An unchanged
+    /// fresh one keeps what is shown, and a failed one waits for Try again.
     pub fn needs(&self, key: &str, force: bool) -> bool {
-        force || self.key != key || !(self.data.is_some() || self.loading || self.error.is_some())
+        force
+            || (!self.loading && self.stale)
+            || self.key != key
+            || !(self.data.is_some() || self.loading || self.error.is_some())
     }
 
     pub fn start(&mut self) -> u64 {
         self.loading = true;
+        self.stale = false;
         self.generation += 1;
         self.generation
     }

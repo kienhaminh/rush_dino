@@ -12,9 +12,10 @@ use serde::Serialize;
 
 use crate::state::AppState;
 
-const FILTER_KEYS: [&str; 7] = [
+const FILTER_KEYS: [&str; 8] = [
     "model",
     "provider",
+    "botId",
     "agentId",
     "purpose",
     "conversationId",
@@ -27,7 +28,7 @@ const FILTER_KEYS: [&str; 7] = [
 pub struct CohortFilterDto {
     pub model: Option<String>,
     pub provider: Option<String>,
-    pub agent_id: Option<String>,
+    pub bot_id: Option<String>,
     pub purposes: Vec<String>,
     pub conversation_id: Option<String>,
     pub from: Option<String>,
@@ -39,7 +40,7 @@ impl CohortFilterDto {
         Self {
             model: filter.model.clone(),
             provider: filter.provider.clone(),
-            agent_id: filter.agent_id.clone(),
+            bot_id: filter.agent_id.clone(),
             purposes: filter.purposes.clone(),
             conversation_id: filter.conversation_id.clone(),
             from: filter.from.clone(),
@@ -114,7 +115,7 @@ pub(crate) fn filter_of(params: &HashMap<String, String>, prefix: &str) -> Resul
     Ok(RollupFilter {
         from: instant("from")?,
         to: instant("to")?,
-        agent_id: value("agentId"),
+        agent_id: value("botId").or_else(|| value("agentId")),
         provider: value("provider"),
         model: value("model"),
         epoch_id: None,
@@ -134,13 +135,13 @@ fn group_key(dimension: &str) -> Result<fn(&RollupRow) -> &str> {
     Ok(match dimension {
         "model" => |row| &row.dims.model,
         "provider" => |row| &row.dims.provider,
-        "agent" => |row| &row.dims.agent_id,
+        "bot" | "agent" => |row| &row.dims.agent_id,
         "purpose" => |row| &row.dims.purpose,
         "conversation" => |row| &row.dims.conversation_id,
         "day" => |row| &row.dims.day,
         other => {
             return Err(AppError::Validation(format!(
-                "groupBy must be model, provider, agent, purpose, conversation or day, got {other}"
+                "groupBy must be model, provider, bot, agent, purpose, conversation or day, got {other}"
             )));
         }
     })

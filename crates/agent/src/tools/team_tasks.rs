@@ -1,26 +1,154 @@
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use async_trait::async_trait;
+use rushdino_providers::Provider;
+use schemars::JsonSchema;
+use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
 
 use rushdino_common::{AppError, Result};
 
+use super::require_non_empty;
 use crate::{
-    agent_manager::{AgentManager, AgentTemplate},
+    agent_manager::{AgentManager, AgentTemplate, BotAvatarSpec},
     agent_message_store::AgentMessageStore,
     bot_tasks::{BotTaskStatus, BotTaskStore, CreateBotTaskInput, UpdateBotTaskInput},
+    skill_manager::SkillManager,
     team_inbox::{SendAgentMessageInput, TeamInbox},
-    team_ops::normalize_agent_name,
-    tool_registry::Tool,
-    runtime_context::current_tool_execution_context,
+    team_ops::{
+        create_agent_for_caller, normalize_agent_name, update_agent_for_caller,
+        BotCapabilityContext, PersistTeammateInput,
+    },
+    tool_contract::{ToolAvailability, ToolCategory, ToolContext, ToolMetadata, TypedTool},
+    tool_registry::ToolRegistry,
 };
 
-/// In-process Kanban board (`bot_tasks`) and read-only bot roster tool.
+#[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TeamTaskAction {
+    List,
+    Get,
+    Create,
+    Update,
+    Delete,
+    Dispatch,
+    ListAgents,
+    GetAgent,
+    CreateAgent,
+    UpdateAgent,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TeamTaskStatusArg {
+    Backlog,
+    InProgress,
+    Review,
+    Blocked,
+    Done,
+}
+
+impl TeamTaskStatusArg {
+    fn as_str(&self) -> &'static str {
+        match self {
+            Self::Backlog => "backlog",
+            Self::InProgress => "in_progress",
+            Self::Review => "review",
+            Self::Blocked => "blocked",
+            Self::Done => "done",
+        }
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TeamTaskPriorityArg {
+    Low,
+    Medium,
+    High,
+    Urgent,
+}
+
+impl TeamTaskPriorityArg {
+    fn as_str(&self) -> &'static str {
+        match self {
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+            Self::Urgent => "urgent",
+        }
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct TeamTasksArgs {
+    /// Operation to execute
+    pub action: TeamTaskAction,
+    /// Task id (for `get`, `update`, `delete`, `dispatch`) or bot id (for `get_agent`)
+    pub id: Option<String>,
+    /// Task title (`create`, `update`)
+    pub title: Option<String>,
+    /// Task details (`create`, `update`)
+    pub description: Option<String>,
+    /// Filter status (`list`) or target status (`create`, `update`)
+    pub status: Option<TeamTaskStatusArg>,
+    /// Task priority (`create`, `update`)
+    pub priority: Option<TeamTaskPriorityArg>,
+    /// Assigned bot id (`create`, `update`)
+    pub assigned_agent: Option<String>,
+    /// Column position (`update`)
+    pub position: Option<i64>,
+    /// Expected proof of completion (`create`, `update`)
+    pub expected_proof: Option<String>,
+    /// Task labels such as `build:<session_id>`
+    pub labels: Option<Vec<String>>,
+    /// Target bot id override for `dispatch`, or bot id for `create_agent` / `update_agent`
+    pub agent_id: Option<String>,
+    /// Bot name/id fallback for `create_agent` when `agent_id` is omitted
+    pub name: Option<String>,
+    /// Bot display name (`create_agent`, `update_agent`)
+    pub display_name: Option<String>,
+    /// Bot system prompt (`create_agent`, `update_agent`)
+    pub system_prompt: Option<String>,
+    /// Bot self-declared rules (`create_agent`, `update_agent`; pass empty string to clear)
+    pub rules: Option<String>,
+    /// Comma-separated skills (`create_agent`, `update_agent`)
+    pub skills: Option<String>,
+    /// Comma-separated tools allowlist (`create_agent`, `update_agent`; pass empty string to clear)
+    pub tools: Option<String>,
+    /// Bot icon emoji (`create_agent`, `update_agent`)
+    pub icon: Option<String>,
+    /// Bot accent color (`create_agent`, `update_agent`; pass empty string to clear)
+    pub color: Option<String>,
+    /// Procedural avatar configuration (`create_agent`, `update_agent`)
+    pub avatar: Option<BotAvatarSpec>,
+    /// Comma-separated claim tags (`create_agent`, `update_agent`)
+    pub claim_tags: Option<String>,
+    /// Whether the bot accepts inbox dispatches (`create_agent`, `update_agent`)
+    pub inbox_enabled: Option<bool>,
+    /// Model capability tier (`fast`, `balanced`, `deep`) (`create_agent`, `update_agent`)
+    pub model_tier: Option<String>,
+    /// Provider profile id (`create_agent`, `update_agent`; pass empty string to clear)
+    pub profile_id: Option<String>,
+    /// Pinned model id (`create_agent`, `update_agent`; pass empty string to clear)
+    pub model: Option<String>,
+    /// Reasoning effort (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `adaptive`)
+    pub effort: Option<String>,
+    /// Filter assignee on `list` (`unassigned` or bot id)
+    pub agent: Option<String>,
+    /// Search query on `list`
+    pub q: Option<String>,
+}
+
+/// In-process Kanban board (`bot_tasks`) and bot roster/definition tool.
 pub struct TeamTasksTool {
     tasks: BotTaskStore,
     agent_manager: Arc<AgentManager>,
     inbox: TeamInbox,
+    tool_registry: Option<Weak<ToolRegistry>>,
+    skills: Option<Arc<SkillManager>>,
+    provider: Option<Arc<Provider>>,
 }
 
 impl TeamTasksTool {
@@ -33,7 +161,22 @@ impl TeamTasksTool {
             tasks: BotTaskStore::new(pool),
             inbox: TeamInbox::new(message_store, agent_manager.clone()),
             agent_manager,
+            tool_registry: None,
+            skills: None,
+            provider: None,
         }
+    }
+
+    pub fn with_capabilities(
+        mut self,
+        tool_registry: Weak<ToolRegistry>,
+        skills: Arc<SkillManager>,
+        provider: Option<Arc<Provider>>,
+    ) -> Self {
+        self.tool_registry = Some(tool_registry);
+        self.skills = Some(skills);
+        self.provider = provider;
+        self
     }
 
     fn validate_assigned_agent(&self, raw: Option<&str>) -> Result<()> {
@@ -45,155 +188,161 @@ impl TeamTasksTool {
         }
         Ok(())
     }
+
+    async fn persist_agent_action(
+        &self,
+        ctx: &ToolContext,
+        args: TeamTasksArgs,
+        create: bool,
+    ) -> Result<Value> {
+        let raw_name = if create {
+            args.agent_id.or(args.name)
+        } else {
+            args.agent_id
+        };
+        let name = require_non_empty(raw_name, "agent_id")?;
+        let input = PersistTeammateInput {
+            name,
+            display_name: args.display_name,
+            description: args.description,
+            system_prompt: args.system_prompt.unwrap_or_default(),
+            rules: args.rules,
+            icon: args.icon,
+            tools: args.tools,
+            skills: args.skills,
+            color: args.color,
+            avatar: args.avatar,
+            inbox_enabled: args.inbox_enabled,
+            claim_tags: args.claim_tags,
+            profile_id: args.profile_id,
+            model: args.model,
+            model_tier: args.model_tier,
+            effort: args.effort,
+            ..PersistTeammateInput::default()
+        };
+        let registry_arc = self.tool_registry.as_ref().and_then(Weak::upgrade);
+        let caps = BotCapabilityContext {
+            tool_registry: registry_arc.as_deref(),
+            skill_manager: self.skills.as_deref(),
+            provider: self.provider.as_deref(),
+        };
+        let saved = if create {
+            create_agent_for_caller(ctx, &self.agent_manager, caps, input).await?
+        } else {
+            update_agent_for_caller(ctx, &self.agent_manager, caps, input).await?
+        };
+        Ok(bot_summary(saved))
+    }
 }
 
 #[async_trait]
-impl Tool for TeamTasksTool {
+impl TypedTool for TeamTasksTool {
+    type Args = TeamTasksArgs;
+    type Output = Value;
+
     fn name(&self) -> &str {
         "team_tasks"
     }
 
+    fn metadata(&self) -> ToolMetadata {
+        ToolMetadata::builtin(
+            "team_tasks",
+            ToolCategory::Registered,
+            ToolAvailability::BaseBot,
+        )
+    }
+
+    fn concurrency_safe_for_args(&self, args: &Value) -> bool {
+        matches!(
+            args.get("action").and_then(Value::as_str),
+            Some("list" | "get" | "list_agents" | "get_agent")
+        )
+    }
+
     fn description(&self) -> &str {
-        "Manage shared Kanban board tasks (`backlog`, `in_progress`, `review`, `blocked`, `done`) \
-         and inspect available team bots without leaving the backend."
+        "Manage shared Kanban board tasks (`backlog`, `in_progress`, `review`, `blocked`, `done`), \
+         inspect available team bots (`list_agents`, `get_agent`), and (for Main in operator chat) \
+         create or update bot definitions (`create_agent`, `update_agent`)."
     }
 
-    fn parameters(&self) -> Value {
-        json!({
-            "type": "object",
-            "properties": {
-                "action": {
-                    "type": "string",
-                    "enum": ["list", "get", "create", "update", "delete", "dispatch", "list_agents", "get_agent"],
-                    "description": "Operation to execute"
-                },
-                "id": { "type": "string", "description": "Task id (for get, update, delete, dispatch) or bot id (for get_agent)" },
-                "title": { "type": "string", "description": "Task title (create, update)" },
-                "description": { "type": "string", "description": "Task details (create, update)" },
-                "status": {
-                    "type": "string",
-                    "enum": ["backlog", "in_progress", "review", "blocked", "done"],
-                    "description": "Filter status (list) or target status (create, update)"
-                },
-                "priority": {
-                    "type": "string",
-                    "enum": ["low", "medium", "high", "urgent"],
-                    "description": "Task priority (create, update)"
-                },
-                "assigned_agent": { "type": "string", "description": "Assigned bot id (create, update)" },
-                "position": { "type": "integer", "description": "Column position (update)" },
-                "expected_proof": { "type": "string", "description": "Expected proof of completion (create, update)" },
-                "labels": {
-                    "type": "array",
-                    "items": { "type": "string" },
-                    "description": "Task labels such as 'build:<session_id>'"
-                },
-                "agent_id": { "type": "string", "description": "Target bot id override for dispatch" },
-                "agent": { "type": "string", "description": "Filter assignee on list ('unassigned' or bot id)" },
-                "q": { "type": "string", "description": "Search query on list" }
-            },
-            "required": ["action"]
-        })
-    }
-
-    async fn execute(&self, args: Value) -> Result<String> {
-        let action = args
-            .get("action")
-            .and_then(Value::as_str)
-            .ok_or_else(|| AppError::Validation("action is required".to_owned()))?;
-
-        let result = match action {
-            "list" => {
+    async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
+        match args.action {
+            TeamTaskAction::List => {
                 let status = args
-                    .get("status")
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(BotTaskStatus::parse)
+                    .status
+                    .map(|s| BotTaskStatus::parse(s.as_str()))
                     .transpose()?;
                 let items = self
                     .tasks
-                    .list(
-                        status,
-                        args.get("agent").and_then(Value::as_str),
-                        args.get("q").and_then(Value::as_str),
-                    )
+                    .list(status, args.agent.as_deref(), args.q.as_deref())
                     .await?;
-                json!({ "items": items })
+                Ok(json!({ "items": items }))
             }
-            "get" => {
-                let id = required_str(&args, "id")?;
+            TeamTaskAction::Get => {
+                let id = require_non_empty(args.id, "id")?;
                 let task = self
                     .tasks
                     .get(&id)
                     .await?
                     .ok_or_else(|| AppError::NotFound(format!("unknown task: {id}")))?;
-                json!(task)
+                Ok(json!(task))
             }
-            "create" => {
-                let title = required_str(&args, "title")?;
-                let assigned_agent = optional_str(&args, "assigned_agent");
-                self.validate_assigned_agent(assigned_agent.as_deref())?;
-                let created_by = current_tool_execution_context()
-                    .map(|ctx| ctx.actor_id)
-                    .filter(|actor| !actor.trim().is_empty())
-                    .unwrap_or_else(|| "main".to_owned());
+            TeamTaskAction::Create => {
+                let title = require_non_empty(args.title, "title")?;
+                self.validate_assigned_agent(args.assigned_agent.as_deref())?;
                 let task = self
                     .tasks
                     .create(CreateBotTaskInput {
                         title,
-                        description: optional_str(&args, "description").unwrap_or_default(),
-                        status: optional_str(&args, "status"),
-                        priority: optional_str(&args, "priority"),
-                        assigned_agent,
-                        expected_proof: optional_str(&args, "expected_proof"),
-                        labels: parse_string_list(&args, "labels")?,
-                        created_by: Some(created_by),
+                        description: args.description.unwrap_or_default(),
+                        status: args.status.map(|s| s.as_str().to_owned()),
+                        priority: args.priority.map(|p| p.as_str().to_owned()),
+                        assigned_agent: args.assigned_agent,
+                        expected_proof: args.expected_proof,
+                        labels: args.labels.unwrap_or_default(),
+                        created_by: Some(ctx.actor_or_main().to_owned()),
+                        origin_channel_id: crate::channel_turn::channel_of_context(ctx),
                     })
                     .await?;
-                json!(task)
+                Ok(json!(task))
             }
-            "update" => {
-                let id = required_str(&args, "id")?;
-                let assigned_agent = optional_str(&args, "assigned_agent");
-                self.validate_assigned_agent(assigned_agent.as_deref())?;
+            TeamTaskAction::Update => {
+                let id = require_non_empty(args.id, "id")?;
+                self.validate_assigned_agent(args.assigned_agent.as_deref())?;
                 let task = self
                     .tasks
                     .update(
                         &id,
                         UpdateBotTaskInput {
-                            title: optional_str(&args, "title"),
-                            description: optional_str(&args, "description"),
-                            status: optional_str(&args, "status"),
-                            priority: optional_str(&args, "priority"),
-                            assigned_agent,
-                            position: args.get("position").and_then(Value::as_i64),
-                            expected_proof: optional_str(&args, "expected_proof"),
-                            labels: args
-                                .get("labels")
-                                .filter(|v| !v.is_null())
-                                .map(|_| parse_string_list(&args, "labels"))
-                                .transpose()?,
+                            title: args.title,
+                            description: args.description,
+                            status: args.status.map(|s| s.as_str().to_owned()),
+                            priority: args.priority.map(|p| p.as_str().to_owned()),
+                            assigned_agent: args.assigned_agent,
+                            position: args.position,
+                            expected_proof: args.expected_proof,
+                            labels: args.labels,
                         },
                     )
                     .await?;
-                json!(task)
+                Ok(json!(task))
             }
-            "delete" => {
-                let id = required_str(&args, "id")?;
+            TeamTaskAction::Delete => {
+                let id = require_non_empty(args.id, "id")?;
                 if !self.tasks.delete(&id).await? {
                     return Err(AppError::NotFound(format!("unknown task: {id}")));
                 }
-                json!({ "deleted": true, "id": id })
+                Ok(json!({ "deleted": true, "id": id }))
             }
-            "dispatch" => {
-                let id = required_str(&args, "id")?;
+            TeamTaskAction::Dispatch => {
+                let id = require_non_empty(args.id, "id")?;
                 let task = self
                     .tasks
                     .get(&id)
                     .await?
                     .ok_or_else(|| AppError::NotFound(format!("unknown task: {id}")))?;
-                let target_agent = optional_str(&args, "agent_id")
+                let target_agent = args
+                    .agent_id
                     .map(|raw| normalize_agent_name(&raw))
                     .filter(|s| !s.is_empty())
                     .or_else(|| task.assigned_agent.clone())
@@ -218,47 +367,49 @@ impl Tool for TeamTasksTool {
 
                 let delivered = self
                     .inbox
-                    .send_message(SendAgentMessageInput {
-                        to: target_agent.clone(),
-                        content: prompt,
-                        kind: Some("request".to_owned()),
-                        expected_proof: task.expected_proof.clone(),
-                        ..SendAgentMessageInput::default()
-                    })
+                    .send_message(
+                        ctx,
+                        SendAgentMessageInput {
+                            to: target_agent.clone(),
+                            content: prompt,
+                            kind: Some("request".to_owned()),
+                            expected_proof: task.expected_proof.clone(),
+                            ..SendAgentMessageInput::default()
+                        },
+                    )
                     .await?;
                 let updated = self
                     .tasks
                     .mark_dispatched(&id, &target_agent, &delivered.message.id)
                     .await?;
-                json!({
+                Ok(json!({
                     "task": updated,
                     "messageId": delivered.message.id,
                     "status": delivered.status,
                     "blockedReason": delivered.blocked_reason,
-                })
+                }))
             }
-            "list_agents" => {
+            TeamTaskAction::ListAgents => {
                 let items: Vec<Value> = self
                     .agent_manager
                     .list()
                     .into_iter()
                     .map(bot_summary)
                     .collect();
-                json!({ "items": items })
+                Ok(json!({ "items": items }))
             }
-            "get_agent" => {
-                let raw_id = required_str(&args, "id")?;
+            TeamTaskAction::GetAgent => {
+                let raw_id = require_non_empty(args.id, "id")?;
                 let id = normalize_agent_name(&raw_id);
                 let agent = self
                     .agent_manager
                     .get(&id)
                     .ok_or_else(|| AppError::NotFound(format!("unknown agent: {id}")))?;
-                bot_summary(agent)
+                Ok(bot_summary(agent))
             }
-            other => return Err(AppError::Validation(format!("unknown action: {other}"))),
-        };
-
-        serde_json::to_string_pretty(&result).map_err(|e| AppError::Agent(e.to_string()))
+            TeamTaskAction::CreateAgent => self.persist_agent_action(ctx, args, true).await,
+            TeamTaskAction::UpdateAgent => self.persist_agent_action(ctx, args, false).await,
+        }
     }
 }
 
@@ -269,43 +420,19 @@ fn bot_summary(agent: AgentTemplate) -> Value {
         "description": agent.description,
         "rules": agent.rules,
         "icon": agent.icon,
-        "owns": agent.owns,
-        "antiJobs": agent.anti_jobs,
-        "oversight": agent.oversight,
-        "proofRequirements": agent.proof_requirements,
+        "color": agent.color,
+        "avatar": agent.avatar,
         "claimTags": agent.claim_tags,
         "tools": agent.tools,
         "skills": agent.skills,
         "inboxEnabled": agent.inbox_enabled,
+        "modelTier": agent.model_tier,
+        "profileId": agent.profile_id,
+        "model": agent.model,
+        "effort": agent.effort,
+        "spaceId": agent.space_id,
+        "spaceLead": agent.space_lead,
     })
-}
-
-fn required_str(args: &Value, key: &str) -> Result<String> {
-    args.get(key)
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
-        .ok_or_else(|| AppError::Validation(format!("{key} is required")))
-}
-
-fn optional_str(args: &Value, key: &str) -> Option<String> {
-    args.get(key).and_then(Value::as_str).map(str::to_owned)
-}
-
-fn parse_string_list(args: &Value, key: &str) -> Result<Vec<String>> {
-    match args.get(key) {
-        None | Some(Value::Null) => Ok(Vec::new()),
-        Some(Value::Array(items)) => items
-            .iter()
-            .map(|item| {
-                item.as_str()
-                    .map(str::to_owned)
-                    .ok_or_else(|| AppError::Validation(format!("{key} entries must be strings")))
-            })
-            .collect(),
-        Some(_) => Err(AppError::Validation(format!("{key} must be an array"))),
-    }
 }
 
 #[cfg(test)]

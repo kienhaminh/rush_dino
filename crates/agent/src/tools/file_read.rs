@@ -4,7 +4,8 @@ use std::{
 };
 
 use async_trait::async_trait;
-use serde_json::{json, Value};
+use schemars::JsonSchema;
+use serde::Deserialize;
 
 use rushdino_common::{AppError, Result};
 use rushdino_security::validation::validate_path;
@@ -12,12 +13,23 @@ use rushdino_security::validation::validate_path;
 use crate::{
     file_edit_ops,
     file_state::{session_key, FileStateStore},
-    tool_registry::Tool,
-    runtime_context::current_tool_execution_context,
+    tool_contract::{ToolAvailability, ToolCategory, ToolContext, ToolMetadata, TypedTool},
 };
 
 /// Default maximum number of lines returned per read.
 const DEFAULT_LIMIT: usize = 2000;
+
+#[derive(Deserialize, JsonSchema)]
+pub struct FileReadArgs {
+    /// Absolute path to any file on the filesystem, or a relative path resolved from the rushdino home directory
+    /// (e.g. `documents/notes.txt`, `memory/daily/2026-03-21.md`).
+    pub path: String,
+    /// Line number to start reading from (0-indexed, default 0)
+    pub offset: Option<u64>,
+    /// Maximum number of lines to return (default 2000)
+    #[schemars(range(min = 1))]
+    pub limit: Option<u64>,
+}
 
 pub struct FileReadTool {
     /// Home directory (~/.rushdino). Relative paths are resolved here so that
@@ -32,8 +44,14 @@ impl FileReadTool {
         Self { home_dir, states }
     }
 
-    async fn read(&self, path: &Path, offset: usize, limit: usize) -> Result<String> {
-        let session = session_key(current_tool_execution_context().as_ref());
+    async fn read(
+        &self,
+        ctx: &ToolContext,
+        path: &Path,
+        offset: usize,
+        limit: usize,
+    ) -> Result<String> {
+        let session = session_key(Some(ctx));
         file_edit_ops::read_file(&self.states, &session, path, offset, limit).await
     }
 }
@@ -41,21 +59,26 @@ impl FileReadTool {
 /// The root a relative `read` path resolves from: the agent's workspace when the
 /// file exists there, so it reads what `edit` and `write` would change, else the
 /// home, so memory and Documents paths do not shift with the workspace.
-pub(crate) fn read_root(home: &Path, relative: &str) -> PathBuf {
-    current_tool_execution_context()
-        .and_then(|ctx| ctx.workspace_override)
+pub(crate) fn read_root(ctx: &ToolContext, home: &Path, relative: &str) -> PathBuf {
+    ctx.workspace_override
+        .as_ref()
         .filter(|workspace| workspace.join(relative).exists())
+        .cloned()
         .unwrap_or_else(|| home.to_path_buf())
 }
 
 #[async_trait]
-impl Tool for FileReadTool {
+impl TypedTool for FileReadTool {
+    type Args = FileReadArgs;
+    type Output = String;
+
     fn name(&self) -> &str {
         "read"
     }
 
-    fn concurrency_safe(&self) -> bool {
-        true
+    fn metadata(&self) -> ToolMetadata {
+        ToolMetadata::builtin("read", ToolCategory::Files, ToolAvailability::BaseBot)
+            .with_concurrency_safe(true)
     }
 
     fn description(&self) -> &str {
@@ -65,46 +88,10 @@ impl Tool for FileReadTool {
          Example: {\"path\": \"/work/app/src/main.rs\", \"offset\": 2000}"
     }
 
-    fn parameters(&self) -> Value {
-        json!({
-            "type": "object",
-            "properties": {
-                "path": {
-                    "type": "string",
-                    "description": "Absolute path to any file on the filesystem, or a relative path \
-                                    resolved from the rushdino home directory \
-                                    (e.g. `documents/notes.txt`, `memory/daily/2026-03-21.md`)."
-                },
-                "offset": {
-                    "type": "integer",
-                    "description": "Line number to start reading from (0-indexed, default 0)",
-                    "minimum": 0
-                },
-                "limit": {
-                    "type": "integer",
-                    "description": "Maximum number of lines to return (default 2000)",
-                    "minimum": 1
-                }
-            },
-            "required": ["path"]
-        })
-    }
-
-    async fn execute(&self, args: Value) -> Result<String> {
-        let path_str = args
-            .get("path")
-            .and_then(Value::as_str)
-            .ok_or_else(|| AppError::Validation("path is required".to_owned()))?;
-
-        let offset = args.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
-
-        let limit = args
-            .get("limit")
-            .and_then(Value::as_u64)
-            .map(|v| v as usize)
-            .unwrap_or(DEFAULT_LIMIT);
-
-        let path = Path::new(path_str);
+    async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
+        let offset = args.offset.unwrap_or(0) as usize;
+        let limit = args.limit.map(|v| v as usize).unwrap_or(DEFAULT_LIMIT);
+        let path = Path::new(&args.path);
 
         // INTENTIONAL: Absolute paths bypass all root validation by design.
         // The agent is trusted — the operator controls which agents run and what
@@ -118,10 +105,10 @@ impl Tool for FileReadTool {
                 ));
             }
             let resolved = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-            self.read(&resolved, offset, limit).await
+            self.read(ctx, &resolved, offset, limit).await
         } else {
-            let root = read_root(&self.home_dir, path_str);
-            let target = root.join(path_str);
+            let root = read_root(ctx, &self.home_dir, &args.path);
+            let target = root.join(&args.path);
             let canonical = validate_path(&target, std::slice::from_ref(&root))
                 .map_err(|e| AppError::Validation(format!("invalid path: {e}")))?;
             if file_edit_ops::is_read_denied(&canonical, &self.home_dir) {
@@ -131,7 +118,7 @@ impl Tool for FileReadTool {
                         .to_owned(),
                 ));
             }
-            self.read(&canonical, offset, limit).await
+            self.read(ctx, &canonical, offset, limit).await
         }
     }
 }

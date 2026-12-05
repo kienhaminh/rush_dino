@@ -25,7 +25,7 @@ pub async fn publish_progress(
     if exists {
         return Ok(id);
     }
-    let (count, recent): (i64, bool) = sqlx::query_as("SELECT count(*),COALESCE(MAX(julianday(created_at))>julianday('now','-15 seconds'),0) FROM user_notifications WHERE run_id=? AND kind='progress'")
+    let (count, recent): (i64, bool) = sqlx::query_as("SELECT count(*),COALESCE(MAX(unixepoch(created_at,'subsec'))>unixepoch('now','-15 seconds','subsec'),0) FROM user_notifications WHERE run_id=? AND kind='progress'")
         .bind(run_id).fetch_one(&mut *connection).await?;
     if count >= 3 || recent {
         return Err(AppError::Conflict("Keep updates for meaningful milestones: at most 3 per run and 15 seconds apart. Continue working instead of retrying this update.".into()));
@@ -34,6 +34,33 @@ pub async fn publish_progress(
         .bind(&id).bind(conversation_id).bind(run_id).bind(text).bind(Utc::now().to_rfc3339())
         .execute(connection).await?;
     Ok(id)
+}
+
+/// Inserts an idempotent runtime notice keyed by `user_message_id` when a detected follow-up
+/// pinned instruction exceeds or crowds out the active pin budget.
+pub async fn publish_pin_budget_notice(
+    pool: &sqlx::SqlitePool,
+    conversation_id: &str,
+    run_id: &str,
+    user_message_id: &str,
+    text: &str,
+) -> Result<bool> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(false);
+    }
+    let id = format!("pin_budget:{user_message_id}");
+    let inserted = sqlx::query(
+        "INSERT OR IGNORE INTO user_notifications(id,conversation_id,run_id,kind,text,created_at) VALUES(?1,?2,?3,'progress',?4,?5)",
+    )
+    .bind(id)
+    .bind(conversation_id)
+    .bind(run_id)
+    .bind(text)
+    .bind(Utc::now().to_rfc3339())
+    .execute(pool)
+    .await?;
+    Ok(inserted.rows_affected() > 0)
 }
 
 pub async fn record_outcome(connection: &mut SqliteConnection, message_id: &str) -> Result<()> {

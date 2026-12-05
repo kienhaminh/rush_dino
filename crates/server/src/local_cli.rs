@@ -10,6 +10,9 @@ use serde::Serialize;
 const SYSTEM_BIN_DIRS: &[&str] = &["/opt/homebrew/bin", "/usr/local/bin"];
 const HOME_BIN_DIRS: &[&str] = &[
     ".local/bin",
+    ".opencode/bin",
+    ".gemini/bin",
+    ".gemini/antigravity-cli/bin",
     ".npm-global/bin",
     ".bun/bin",
     ".volta/bin",
@@ -95,12 +98,14 @@ impl LocalCliProbe {
             .or_else(dirs::home_dir)
             .unwrap_or_default();
         let mut search_dirs = config.bin_dirs.clone();
-        if let Some(path) = std::env::var_os("PATH") {
-            search_dirs.extend(std::env::split_paths(&path));
+        if config.discover_system_paths {
+            if let Some(path) = std::env::var_os("PATH") {
+                search_dirs.extend(std::env::split_paths(&path));
+            }
+            search_dirs.extend(SYSTEM_BIN_DIRS.iter().map(PathBuf::from));
+            search_dirs.extend(HOME_BIN_DIRS.iter().map(|dir| home.join(dir)));
+            search_dirs.extend(nvm_bin_dirs(&home));
         }
-        search_dirs.extend(SYSTEM_BIN_DIRS.iter().map(PathBuf::from));
-        search_dirs.extend(HOME_BIN_DIRS.iter().map(|dir| home.join(dir)));
-        search_dirs.extend(nvm_bin_dirs(&home));
         let mut seen = std::collections::HashSet::new();
         search_dirs.retain(|dir| seen.insert(dir.clone()));
         Self { home, search_dirs }
@@ -111,9 +116,19 @@ impl LocalCliProbe {
         self.find_binary("codex")
     }
 
-    /// The Antigravity CLI, used for image generation.
+    /// The Claude Code CLI.
+    pub fn locate_claude(&self) -> Option<PathBuf> {
+        self.find_binary("claude")
+    }
+
+    /// The Antigravity CLI, used for image generation and headless `acp` runs.
     pub fn locate_antigravity(&self) -> Option<PathBuf> {
         self.find_binary("agy")
+    }
+
+    /// The OpenCode CLI.
+    pub fn locate_opencode(&self) -> Option<PathBuf> {
+        self.find_binary("opencode")
     }
 
     /// Probe all supported local CLIs and return their structured capability metadata.
@@ -166,6 +181,60 @@ fn is_executable(path: &Path) -> bool {
 #[cfg(not(unix))]
 fn is_executable(path: &Path) -> bool {
     path.is_file()
+}
+
+const LOCAL_CLI_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(60);
+
+struct CachedLocalCliEntry {
+    config: LocalClisConfig,
+    observed_at: std::time::Instant,
+    probe: LocalCliProbe,
+    capabilities: Vec<LocalCliCapability>,
+}
+
+/// 60s TTL cache for `LocalCliProbe` and `detect_all()` to avoid repeated filesystem walks on
+/// Tokio worker threads during `GET /api/system/capabilities` and `GET /api/metrics`.
+#[derive(Default)]
+pub struct LocalCliCache {
+    cached: std::sync::RwLock<Option<CachedLocalCliEntry>>,
+}
+
+impl LocalCliCache {
+    pub fn probe(&self, config: &LocalClisConfig) -> LocalCliProbe {
+        if let Some(entry) = self.cached.read().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            if entry.observed_at.elapsed() < LOCAL_CLI_CACHE_TTL && entry.config == *config {
+                return entry.probe.clone();
+            }
+        }
+        self.refresh(config).0
+    }
+
+    pub fn detect_all(&self, config: &LocalClisConfig) -> Vec<LocalCliCapability> {
+        if let Some(entry) = self.cached.read().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            if entry.observed_at.elapsed() < LOCAL_CLI_CACHE_TTL && entry.config == *config {
+                return entry.capabilities.clone();
+            }
+        }
+        self.refresh(config).1
+    }
+
+    fn refresh(&self, config: &LocalClisConfig) -> (LocalCliProbe, Vec<LocalCliCapability>) {
+        let mut guard = self.cached.write().unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = guard.as_ref() {
+            if entry.observed_at.elapsed() < LOCAL_CLI_CACHE_TTL && entry.config == *config {
+                return (entry.probe.clone(), entry.capabilities.clone());
+            }
+        }
+        let probe = LocalCliProbe::from_config(config);
+        let capabilities = probe.detect_all();
+        *guard = Some(CachedLocalCliEntry {
+            config: config.clone(),
+            observed_at: std::time::Instant::now(),
+            probe: probe.clone(),
+            capabilities: capabilities.clone(),
+        });
+        (probe, capabilities)
+    }
 }
 
 #[cfg(test)]

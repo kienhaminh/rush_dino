@@ -16,7 +16,7 @@ use rushdino_common::{
 
 use crate::{
     caller::Caller,
-    system_broker::{ImageGenerationRequest, SharedSystemBroker},
+    system_broker::{ImageGenerationRequest, SharedImageGenerator},
 };
 
 #[path = "images_routing.rs"]
@@ -28,7 +28,7 @@ pub const ASPECT_RATIOS: [&str; 10] = [
 ];
 pub const PROVIDERS: [&str; 4] = ["auto", "codex", "antigravity", "gemini"];
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ImageRequest {
     pub prompt: String,
@@ -61,7 +61,7 @@ pub struct ImageGenerator {
     images_dir: PathBuf,
     endpoint: String,
     usage_store: Option<Arc<ServiceUsageStore>>,
-    image_broker: Option<SharedSystemBroker>,
+    image_broker: Option<SharedImageGenerator>,
 }
 
 /// Longest one Gemini request may take.
@@ -89,7 +89,7 @@ impl ImageGenerator {
         self
     }
 
-    pub fn with_image_broker(mut self, broker: SharedSystemBroker) -> Self {
+    pub fn with_image_broker(mut self, broker: SharedImageGenerator) -> Self {
         self.image_broker = Some(broker);
         self
     }

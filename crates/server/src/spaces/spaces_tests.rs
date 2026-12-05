@@ -24,7 +24,11 @@ impl Tool for CountNotes {
     fn parameters(&self) -> Value {
         json!({ "type": "object", "properties": {} })
     }
-    async fn execute(&self, _args: Value) -> rushdino_common::Result<String> {
+    async fn execute_with_context(
+        &self,
+        _ctx: &rushdino_agent::ToolContext,
+        _args: Value,
+    ) -> rushdino_common::Result<String> {
         let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM notes_items")
             .fetch_one(self.reader.pool())
             .await?;
@@ -41,7 +45,7 @@ static MIGRATIONS: [SpaceMigration; 1] = [SpaceMigration::static_new(
 struct Notes {
     id: &'static str,
     tools: &'static [&'static str],
-    teammates: Vec<SpaceTeammateSpec>,
+    starter_bots: Vec<SpaceTeammateSpec>,
 }
 
 impl Space for Notes {
@@ -54,8 +58,8 @@ impl Space for Notes {
     fn migrations(&self) -> &[SpaceMigration] {
         &MIGRATIONS
     }
-    fn teammates(&self) -> Vec<SpaceTeammateSpec> {
-        self.teammates.clone()
+    fn starter_bots(&self) -> Vec<SpaceTeammateSpec> {
+        self.starter_bots.clone()
     }
     fn main_tools(&self, reader: SpaceReader) -> Vec<Arc<dyn Tool>> {
         self.tools
@@ -75,7 +79,7 @@ async fn host(space: Notes) -> (tempfile::TempDir, SpaceHost) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("data.db");
     let pool = db::open_and_migrate(&path).await.unwrap();
-    let host = SpaceHost::new(pool, &path, vec![Arc::new(space)])
+    let host = SpaceHost::new_with_packages_dir(pool, &path, vec![Arc::new(space)], None)
         .await
         .unwrap();
     (dir, host)
@@ -96,7 +100,7 @@ async fn switching_a_space_on_and_off_adds_and_removes_mains_functions() {
     let (_dir, host) = host(Notes {
         id: "notes",
         tools: &["notes_count"],
-        teammates: Vec::new(),
+        starter_bots: Vec::new(),
     })
     .await;
     let registry = ToolRegistry::new();
@@ -110,7 +114,7 @@ async fn switching_a_space_on_and_off_adds_and_removes_mains_functions() {
         "reads the Space's own table"
     );
 
-    registry.retain_external(&[]);
+    registry.retain_mcp_sources(&[]);
     assert_eq!(
         names(&registry),
         ["notes_count"],
@@ -149,7 +153,7 @@ async fn a_space_whose_functions_break_the_rules_stays_off_and_says_why() {
         let (_dir, host) = host(Notes {
             id: "notes",
             tools,
-            teammates: Vec::new(),
+            starter_bots: Vec::new(),
         })
         .await;
         let registry = ToolRegistry::new();
@@ -166,7 +170,7 @@ async fn a_space_this_build_does_not_list_is_reported_not_fatal() {
     let (_dir, host) = host(Notes {
         id: "notes",
         tools: &["notes_count"],
-        teammates: Vec::new(),
+        starter_bots: Vec::new(),
     })
     .await;
     let registry = ToolRegistry::new();
@@ -180,7 +184,7 @@ async fn space_host_exposes_lead_bot_and_bot_summaries() {
     let (_dir, host) = host(Notes {
         id: "notes",
         tools: &["notes_count"],
-        teammates: vec![
+        starter_bots: vec![
             SpaceTeammateSpec {
                 name: "notes-scribe".to_owned(),
                 display_name: Some("Scribe".to_owned()),
@@ -200,9 +204,7 @@ async fn space_host_exposes_lead_bot_and_bot_summaries() {
     })
     .await;
     let registry = ToolRegistry::new();
-    assert_eq!(host.lead_bot_id("notes"), None);
     host.switch(&["notes".to_owned()], Some(&registry)).await;
-    assert_eq!(host.lead_bot_id("notes").as_deref(), Some("notes-lead"));
 
     let view = &host.status().await.unwrap()[0];
     assert_eq!(view.lead_bot.as_deref(), Some("notes-lead"));

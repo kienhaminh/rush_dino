@@ -24,7 +24,6 @@ impl Consolidator<'_> {
         let attribute = records::canonical_attribute(self.pool, &claim.attribute).await?;
         let Some((rejection, at)) = records::rejection_of(
             self.pool,
-            self.scope,
             &claim.subject,
             &attribute,
             &claim.scope,
@@ -61,7 +60,7 @@ impl Consolidator<'_> {
         evidence: &[String],
     ) -> Checked<()> {
         let Some((rejection, at)) =
-            records::turned_down_edit(self.pool, self.scope, operation, records).await?
+            records::turned_down_edit(self.pool, operation, records).await?
         else {
             return Ok(());
         };

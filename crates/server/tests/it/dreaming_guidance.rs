@@ -296,13 +296,7 @@ async fn unsupported_guidance_targets_are_dropped_with_their_target_in_the_journ
     assert_eq!(dreamed["status"], "completed", "{dreamed}");
     let journal = env.journal().await;
     let changes = journal["changes"].as_array().unwrap();
-    for target in [
-        "agent:writer",
-        "team",
-        "skill:review",
-        "tool:bash",
-        "user_preferences",
-    ] {
+    for target in ["team", "skill:review", "tool:bash", "user_preferences"] {
         assert!(
             changes.iter().any(|change| change["operation"] == "add"
                 && change["status"] == "dropped"
@@ -312,6 +306,14 @@ async fn unsupported_guidance_targets_are_dropped_with_their_target_in_the_journ
             "{target}: {journal}"
         );
     }
+    assert!(
+        changes.iter().any(|change| change["operation"] == "add"
+            && change["status"] == "dropped"
+            && change["reason"].as_str().is_some_and(
+                |reason| reason.contains("unknown bot writer")
+            )),
+        "agent:writer: {journal}"
+    );
     write_artifact(
         "dreaming_unsupported_guidance.json",
         &json!({"journal":journal, "records":env.records().await}),

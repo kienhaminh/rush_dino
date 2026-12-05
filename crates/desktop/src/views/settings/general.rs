@@ -8,7 +8,7 @@ use serde_json::Value;
 use crate::brand_logos::render_provider_logo;
 use crate::client::ServerKind;
 use crate::fonts::MONO_FONT_FAMILY;
-use crate::models::ProviderKind;
+use crate::models::{ProviderKind, UpdateMode};
 use crate::state::ServerStatus;
 use crate::theme::{
     AppearancePreference, RADIUS_PILL, RushTheme, TYPE_MICRO, TYPE_SECONDARY, kv_row,
@@ -142,9 +142,6 @@ pub fn render_general_section(
     if let Some(provider) = health.as_ref().and_then(|h| h.provider.as_deref()) {
         health_parts.push(format!("Provider {}", provider_display_name(provider)));
     }
-    if let Some(sandbox) = health.as_ref().and_then(|h| h.shell_sandbox) {
-        health_parts.push(if sandbox { "Sandbox on" } else { "Sandbox off" }.to_owned());
-    }
 
     let switch_server_btn = soft_button("settings-server-switch", cx, rush)
         .label("Switch server")
@@ -214,7 +211,7 @@ pub fn render_general_section(
     {
         "installed on server"
     } else {
-        "installed on this Mac"
+        "installed locally"
     };
 
     // Coding agent CLIs group from GET /api/system/capabilities
@@ -225,42 +222,40 @@ pub fn render_general_section(
                 .update(cx, |s, cx| s.refresh_capabilities(cx));
         }));
 
-    let clis_rows: Vec<AnyElement> = match state.capabilities.as_ref() {
-        None => vec![
-            settings_row(
-                "Detected CLIs",
-                None,
-                Some("Checking for codex, claude, agy and opencode…".to_owned()),
-                [refresh_caps_btn.into_any_element()],
-                rush,
-            )
-            .into_any_element(),
-        ],
-        Some(caps) if caps.local_clis.is_empty() => vec![
-            settings_row(
-                "Detected CLIs",
-                None,
-                Some("No coding agent CLIs found on PATH.".to_owned()),
-                [refresh_caps_btn.into_any_element()],
-                rush,
-            )
-            .into_any_element(),
-        ],
-        Some(caps) => {
-            let available = caps.local_clis.iter().filter(|c| c.available).count();
-            let mut rows = vec![
+    let (cli_summary, clis_rows): (Option<String>, Vec<AnyElement>) = match state.capabilities.as_ref() {
+        None => (
+            None,
+            vec![
                 settings_row(
-                    "Detected CLIs",
+                    "Checking for codex, claude, agy and opencode…",
                     None,
-                    Some(format!(
-                        "{available} of {} {cli_host_label}",
-                        caps.local_clis.len()
-                    )),
-                    [refresh_caps_btn.into_any_element()],
+                    None,
+                    std::iter::empty::<AnyElement>(),
                     rush,
                 )
                 .into_any_element(),
-            ];
+            ],
+        ),
+        Some(caps) if caps.local_clis.is_empty() => (
+            None,
+            vec![
+                settings_row(
+                    "No coding agent CLIs found on PATH.",
+                    None,
+                    None,
+                    std::iter::empty::<AnyElement>(),
+                    rush,
+                )
+                .into_any_element(),
+            ],
+        ),
+        Some(caps) => {
+            let available = caps.local_clis.iter().filter(|c| c.available).count();
+            let summary = Some(format!(
+                "{available} of {} {cli_host_label}",
+                caps.local_clis.len()
+            ));
+            let mut rows = Vec::new();
             for cli in &caps.local_clis {
                 // A missing CLI has no path; its status label already says so.
                 let path_or_hint = cli.path.clone().or_else(|| {
@@ -305,11 +300,25 @@ pub fn render_general_section(
                     .into_any_element(),
                 );
             }
-            rows
+            (summary, rows)
         }
     };
 
-    let clis_group = settings_group(Some("Coding agent CLIs"), None, None, clis_rows, rush);
+    let cli_trailing = h_flex()
+        .items_center()
+        .gap_2()
+        .when_some(cli_summary, |this, s| {
+            this.child(
+                div()
+                    .text_size(TYPE_MICRO)
+                    .text_color(rush.text_subtle)
+                    .child(s),
+            )
+        })
+        .child(refresh_caps_btn)
+        .into_any_element();
+
+    let clis_group = settings_group(Some("Coding agent CLIs"), Some(cli_trailing), None, clis_rows, rush);
 
     let developer_mode = state.developer_mode;
     let app_for_developer = view.app_state.clone();
@@ -321,7 +330,7 @@ pub fn render_general_section(
             "Developer mode",
             None,
             Some(
-                "Show the read-only runtime configuration below, the detailed Metrics tabs, message traces, and the Context and Activity Monitor in the bot panel."
+                "Show runtime configuration, detailed Metrics tabs, message traces, and the bot panel's Developer section."
                     .to_owned(),
             ),
             [Switch::new("settings-developer-mode")
@@ -339,6 +348,7 @@ pub fn render_general_section(
         rush,
     );
 
+    let updates_group = render_updates_group(view, rush, cx);
     let model_group = render_default_model_group(view, rush, cx);
 
     v_flex()
@@ -346,6 +356,7 @@ pub fn render_general_section(
         .gap_6()
         .child(page_header("General", rush))
         .child(server_group)
+        .child(updates_group)
         .child(render_connectors_group(view, rush))
         .child(clis_group)
         .child(appearance_group)
@@ -384,7 +395,7 @@ fn render_default_model_group(
         div()
             .text_size(TYPE_MICRO)
             .text_color(rush.text_subtle)
-            .child("No provider profiles yet. Add one in Providers.")
+            .child("No provider profiles configured yet.")
             .into_any_element()
     } else {
         h_flex()
@@ -499,9 +510,6 @@ fn render_config_summary_group(view: &SettingsView, rush: &RushTheme) -> gpui::D
                 .to_owned()
         };
         let log_level = text_at("/log_level", "—");
-        let permission_policy = super::security::policy_from_config(cfg)
-            .map(|p| p.label().to_owned())
-            .unwrap_or_else(|| "—".to_owned());
         let thinking = text_at("/agent/thinking_level", "Default");
         let data_dir = text_at("/data_dir", "—");
         let max_ctx = cfg
@@ -514,7 +522,6 @@ fn render_config_summary_group(view: &SettingsView, rush: &RushTheme) -> gpui::D
             .w_full()
             .py_2()
             .child(kv_row("Log level", log_level, rush))
-            .child(kv_row("Permission policy", permission_policy, rush))
             .child(kv_row("Thinking level", thinking, rush))
             .child(kv_row("Max context tokens", max_ctx, rush))
             .child(kv_row(
@@ -537,4 +544,171 @@ fn render_config_summary_group(view: &SettingsView, rush: &RushTheme) -> gpui::D
     };
 
     settings_group(Some("Configuration"), None, None, [content], rush)
+}
+
+fn render_updates_group(
+    view: &SettingsView,
+    rush: &RushTheme,
+    cx: &mut Context<SettingsView>,
+) -> gpui::Div {
+    let state = view.app_state.read(cx);
+    let has_api = state.api.is_some();
+    let health_version = state.health.as_ref().and_then(|h| h.version.clone());
+    let status = view.update_status.as_ref();
+
+    let (tone, summary) = match status {
+        Some(s) if s.interrupted_install.is_some() => (DotTone::Bad, "Repair required"),
+        Some(s) if s.failure.is_some() => (DotTone::Bad, "Update failed"),
+        Some(s) if s.staged.is_some() => (DotTone::Live, "Update ready"),
+        Some(s) if s.apply_requested => (DotTone::Live, "Update queued"),
+        Some(_) => (DotTone::Ok, "Up to date"),
+        None if has_api && view.loading_data => (DotTone::Live, "Checking status"),
+        None => (DotTone::Idle, "Status unavailable"),
+    };
+
+    let current_version = status
+        .map(|s| s.current_version.clone())
+        .or(health_version);
+    let version_detail = match (
+        current_version.as_deref(),
+        status.and_then(|s| s.staged.as_ref()),
+    ) {
+        (Some(cur), Some(staged)) => Some(format!("v{cur} → v{}", staged.version)),
+        (Some(cur), None) => Some(format!("v{cur}")),
+        (None, Some(staged)) => Some(format!("Staged v{}", staged.version)),
+        (None, None) => None,
+    };
+
+    let mut detail_parts: Vec<String> = Vec::new();
+    if let Some(held) = status.and_then(|s| s.held_version.as_deref()) {
+        detail_parts.push(format!("Pinned hold on v{held}; automatic upgrades are skipped"));
+    }
+    if let Some(last) = status.and_then(|s| s.last_update.as_ref()) {
+        detail_parts.push(format!("Last installed v{} ({})", last.version, last.status));
+    }
+    if let Some(check) = status.and_then(|s| s.last_check.as_ref()) {
+        let short_ts = check.at.split('T').next().unwrap_or(&check.at);
+        if let Some(err) = check.error.as_deref() {
+            detail_parts.push(format!("Last check ({short_ts}) failed: {err}"));
+        } else {
+            detail_parts.push(format!("Last checked {short_ts}"));
+        }
+    }
+    if let Some(s) = status
+        && (!s.managed_service || !s.install_supported)
+    {
+        detail_parts.push(
+            "Self-install runs only on managed service installs.".to_owned(),
+        );
+    }
+
+    let check_btn = soft_button("settings-updates-check", cx, rush)
+        .label("Check for updates")
+        .disabled(view.update_busy || !has_api)
+        .on_click(cx.listener(|this, _, _, cx| this.check_updates(cx)));
+
+    let mut actions = vec![check_btn.into_any_element()];
+    if let Some(s) = status
+        && s.failure.is_some()
+        && s.interrupted_install.is_none()
+        && s.managed_service
+        && s.install_supported
+    {
+        let retry_btn = soft_button("settings-updates-retry", cx, rush)
+            .label("Retry update")
+            .disabled(view.update_busy || !has_api)
+            .on_click(cx.listener(|this, _, _, cx| this.retry_update(cx)));
+        actions.push(retry_btn.into_any_element());
+    }
+
+    let mut rows = vec![
+        settings_row(
+            "Installed version",
+            Some(status_line(tone, summary, version_detail.as_deref(), true, rush)),
+            (!detail_parts.is_empty()).then(|| detail_parts.join(" · ")),
+            actions,
+            rush,
+        )
+        .into_any_element(),
+    ];
+
+    if let Some(s) = status {
+        let settings_view = cx.entity().downgrade();
+        let active_mode = s.mode.unwrap_or(s.effective_mode);
+        let mode_detail = if s.mode.is_none() {
+            format!("Defaulting to {} for this installation.", s.effective_mode.as_str_label())
+        } else {
+            "Applies to future stable releases.".to_owned()
+        };
+        rows.push(
+            settings_row(
+                "Update mode",
+                None,
+                Some(mode_detail),
+                [segmented_control(
+                    "settings-updates-mode",
+                    &[
+                        (UpdateMode::Auto, "Auto"),
+                        (UpdateMode::Download, "Download only"),
+                        (UpdateMode::Off, "Off"),
+                    ],
+                    active_mode,
+                    rush,
+                    move |mode, _, cx| {
+                        let _ = settings_view.update(cx, |this, cx| this.set_update_mode(mode, cx));
+                    },
+                )],
+                rush,
+            )
+            .into_any_element(),
+        );
+
+        if let Some(interrupted) = s.interrupted_install.as_ref() {
+            rows.push(
+                div()
+                    .py_3()
+                    .child(inline_feedback(
+                        &format!(
+                            "Interrupted update to v{} during `{}`. Inspect status and run `rushdino updates repair` on the host before retrying.",
+                            interrupted.version, interrupted.phase
+                        ),
+                        true,
+                        rush,
+                    ))
+                    .into_any_element(),
+            );
+        } else if let Some(fail) = s.failure.as_ref() {
+            rows.push(
+                div()
+                    .py_3()
+                    .child(inline_feedback(
+                        &format!("v{}: {}", fail.version, fail.message),
+                        true,
+                        rush,
+                    ))
+                    .into_any_element(),
+            );
+        }
+    }
+
+    if let Some((msg, is_err)) = view.update_feedback.as_ref() {
+        rows.push(
+            div()
+                .py_3()
+                .child(inline_feedback(msg, *is_err, rush))
+                .into_any_element(),
+        );
+    }
+
+    settings_group(Some("Updates"), None, None, rows, rush)
+}
+
+impl UpdateMode {
+    fn as_str_label(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Download => "download only",
+            Self::Off => "off",
+        }
+    }
 }

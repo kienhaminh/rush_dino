@@ -370,7 +370,7 @@ pub fn compare_ready(a: &CohortFilter, b: &CohortFilter) -> bool {
 pub fn compare_path(from: &str, a: &CohortFilter, b: &CohortFilter) -> String {
     let mut pairs = vec![("from".to_owned(), from)];
     for (prefix, c) in [("a.", a), ("b.", b)] {
-        for (key, value) in [("model", &c.model), ("agentId", &c.agent), ("purpose", &c.purpose)] {
+        for (key, value) in [("model", &c.model), ("botId", &c.agent), ("purpose", &c.purpose)] {
             pairs.push((format!("{prefix}{key}"), value.as_str()));
         }
     }
@@ -529,7 +529,7 @@ pub struct Skills {
 #[serde(rename_all = "camelCase", default)]
 pub struct CacheBreak {
     pub conversation_id: String,
-    pub agent_id: Option<String>,
+    pub bot_id: Option<String>,
     pub breaks: f64,
     pub cache_write_tokens_after: f64,
 }
@@ -539,7 +539,7 @@ pub struct CacheBreak {
 pub struct LoopItem {
     pub trace_id: String,
     pub conversation_id: Option<String>,
-    pub agent_id: Option<String>,
+    pub bot_id: Option<String>,
     pub llm_calls: f64,
     pub tool_calls: f64,
     pub total_tokens: f64,
@@ -629,7 +629,7 @@ impl BottlenecksResponse {
             .cache_breaks
             .iter()
             .map(|c| {
-                let agent = c.agent_id.as_deref().map(|a| format!(" · {a}")).unwrap_or_default();
+                let agent = c.bot_id.as_deref().map(|a| format!(" · {a}")).unwrap_or_default();
                 (
                     format!("Conversation {}{agent}", short_id(&c.conversation_id)),
                     format!(
@@ -644,7 +644,7 @@ impl BottlenecksResponse {
             .loops
             .iter()
             .map(|l| {
-                let title = match (&l.conversation_id, &l.agent_id) {
+                let title = match (&l.conversation_id, &l.bot_id) {
                     (Some(c), _) => format!("Conversation {}", short_id(c)),
                     (None, Some(a)) => format!("Agent {a}"),
                     (None, None) => "Long turn".to_owned(),

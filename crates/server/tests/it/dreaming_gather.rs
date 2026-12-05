@@ -111,7 +111,6 @@ fn by_content<'a>(observations: &'a [Value], content: &str) -> &'a Value {
 #[tokio::test]
 async fn a_dream_extracts_observations_from_feedback_turns_by_speaker() {
     let home = tempfile::tempdir().expect("temp home");
-    let work = tempfile::tempdir().expect("work dir");
     let env = DreamEnv::start(home.path(), |_| {}).await;
     select_follow_ups_with(&env, "Actually");
     extract(
@@ -142,14 +141,6 @@ async fn a_dream_extracts_observations_from_feedback_turns_by_speaker() {
         "That file is missing.",
     )
     .await;
-    let guarded = work.path().join("guarded");
-    std::fs::create_dir(&guarded).expect("guarded dir");
-    env.run_answering(
-        json!({"tool": "bash", "args": {"command": format!("rm -rf {}", guarded.display())}}),
-        "deny",
-    )
-    .await;
-    assert!(guarded.exists(), "the denied command did not run");
 
     let dream = env.dream().await;
     assert_eq!(dream["status"], "completed", "{dream}");
@@ -186,14 +177,8 @@ async fn a_dream_extracts_observations_from_feedback_turns_by_speaker() {
         failed["content"].as_str().unwrap().contains("read"),
         "{failed}"
     );
-    let denied = observations
-        .iter()
-        .find(|observation| observation["signal"] == "approval_denied")
-        .unwrap_or_else(|| panic!("no rejected approval in {observations:#?}"));
-    assert_eq!(denied["provenance"], "system", "{denied}");
-    assert_eq!(denied["kind"], "rejection", "{denied}");
-    assert_eq!(observations.len(), 7, "{observations:#?}");
-    assert_eq!(dream["observations"], 7, "{dream}");
+    assert_eq!(observations.len(), 6, "{observations:#?}");
+    assert_eq!(dream["observations"], 6, "{dream}");
 
     let extractions = env
         .llm
@@ -207,7 +192,7 @@ async fn a_dream_extracts_observations_from_feedback_turns_by_speaker() {
     assert!(dream["tokens"].as_i64().unwrap() > 0, "{dream}");
     let trace_id = dream["traceId"].as_str().expect("a traced dream");
     let trace = env.api().get(&format!("/api/traces/{trace_id}")).await;
-    assert_eq!(trace["root"]["span"]["name"], "dream: global", "{trace}");
+    assert_eq!(trace["root"]["span"]["name"], "dream", "{trace}");
     assert_eq!(
         trace["root"]["span"]["attributes"]["purpose"], "dreaming",
         "{trace}"

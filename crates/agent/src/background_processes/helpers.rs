@@ -70,15 +70,11 @@ fn shell_quote(word: &str) -> String {
 /// `disown`, `setsid`) that the call's process group would kill or that would escape every
 /// stop; such a process belongs in `rushdino process start`.
 pub fn backgrounding_hint(command: &str) -> Option<String> {
-    let trimmed = command.trim_end();
-    let trailing_ampersand = trimmed.ends_with('&') && !trimmed.ends_with("&&") && {
-        let before = trimmed[..trimmed.len() - 1].trim_end();
-        !before.ends_with(['>', '<', '|'])
-    };
+    let background_ampersand = has_unquoted_background_ampersand(command);
     let detaches = unquoted_words(command)
         .iter()
         .any(|word| matches!(word.as_str(), "nohup" | "disown" | "setsid"));
-    if !trailing_ampersand && !detaches {
+    if !background_ampersand && !detaches {
         return None;
     }
     Some(
@@ -88,6 +84,57 @@ pub fn backgrounding_hint(command: &str) -> Option<String> {
          then monitor or stop it with `action: \"wait\"`, `\"logs\"`, or `\"stop\"`."
             .to_owned(),
     )
+}
+
+/// Returns `true` if `command` contains an unquoted, unescaped backgrounding `&`
+/// anywhere (including mid-command or multiline), excluding `&&`, `>&`, `<&`, `|&`, `&>`,
+/// and shell comments.
+fn has_unquoted_background_ampersand(command: &str) -> bool {
+    let bytes = command.as_bytes();
+    let mut quote: Option<u8> = None;
+    let mut escaped = false;
+    let mut comment = false;
+    for (i, &b) in bytes.iter().enumerate() {
+        if comment {
+            if b == b'\n' {
+                comment = false;
+            }
+            continue;
+        }
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match (quote, b) {
+            (Some(b'\''), b'\'') => quote = None,
+            (Some(b'\''), _) => {}
+            (Some(b'"'), b'\\') => escaped = true,
+            (Some(b'"'), b'"') => quote = None,
+            (Some(b'"'), _) => {}
+            (None, b'\\') => escaped = true,
+            (None, b'\'') | (None, b'"') => quote = Some(b),
+            (None, b'#')
+                if i == 0
+                    || bytes[i - 1].is_ascii_whitespace()
+                    || b";&|()".contains(&bytes[i - 1]) =>
+            {
+                comment = true;
+            }
+            (None, b'&') => {
+                let prev = i.checked_sub(1).and_then(|p| bytes.get(p).copied());
+                let next = bytes.get(i + 1).copied();
+                let non_background_op = matches!(
+                    prev,
+                    Some(b'&' | b'>' | b'<' | b'|')
+                ) || matches!(next, Some(b'&' | b'>'));
+                if !non_background_op {
+                    return true;
+                }
+            }
+            (None, _) | (Some(_), _) => {}
+        }
+    }
+    false
 }
 
 /// The words of `command` outside quotes, split at blanks and shell operators.

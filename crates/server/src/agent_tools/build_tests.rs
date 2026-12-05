@@ -26,7 +26,11 @@ async fn build_space_tool_schema_and_roundtrip_work() {
 
     let runtime = Arc::new(AgentRuntime::new(pool.clone()));
     let bg = BackgroundProcesses::new(dir.path().to_path_buf());
-    let tool = BuildSpaceTool::new(pool.clone(), runtime, bg);
+    let tool = BuildSpaceTool::new(
+        crate::spaces::build::BuildStore::new(pool.clone()),
+        runtime,
+        bg,
+    );
     assert_eq!(tool.name(), "build_space");
     let params = tool.parameters();
     let props = params["properties"].as_object().unwrap();
@@ -198,12 +202,12 @@ async fn build_space_tool_schema_and_roundtrip_work() {
         .execute(json!({ "action": "bogus" }))
         .await
         .unwrap_err();
-    assert!(err.to_string().contains("unknown build action"));
+    assert!(err.to_string().contains("unknown variant `bogus`"), "{err}");
 }
 
 #[tokio::test]
 async fn dino_names_threads_and_the_overview_counts_their_tasks() {
-    use rushdino_agent::runtime_context::{with_tool_execution_context, ToolExecutionContext};
+    use rushdino_agent::runtime_context::ToolExecutionContext;
 
     let dir = tempfile::tempdir().unwrap();
     let db_path = dir.path().join("data.db");
@@ -225,19 +229,18 @@ async fn dino_names_threads_and_the_overview_counts_their_tasks() {
     .unwrap();
     let runtime = Arc::new(AgentRuntime::new(pool.clone()));
     let tool = BuildSpaceTool::new(
-        pool.clone(),
+        crate::spaces::build::BuildStore::new(pool.clone()),
         runtime,
         BackgroundProcesses::new(dir.path().to_path_buf()),
     );
     let as_bot = |actor: &str, mission: Option<&str>, args: Value| {
-        with_tool_execution_context(
-            ToolExecutionContext {
-                actor_id: actor.to_owned(),
-                mission_id: mission.map(str::to_owned),
-                ..Default::default()
-            },
-            tool.execute(args),
-        )
+        let ctx = ToolExecutionContext {
+            actor_id: actor.to_owned(),
+            mission_id: mission.map(str::to_owned),
+            ..Default::default()
+        };
+        let tool = &tool;
+        async move { tool.execute_with_context(&ctx, args).await }
     };
 
     let refused = as_bot(

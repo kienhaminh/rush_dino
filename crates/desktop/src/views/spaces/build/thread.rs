@@ -22,7 +22,7 @@ use crate::models::space_build::{
     run_active, status_label, status_tone, timeline,
 };
 use crate::models::{AgentSummary, BotTask, InputRequest};
-use crate::shell::{PAGE_HEADER_HEIGHT, window_drag};
+use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
 use crate::theme::{
     RADIUS_LG, RADIUS_PILL, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, ghost_button,
     icon_button, secondary_button,
@@ -80,7 +80,7 @@ impl BuildSpaceView {
         };
         let panel_hidden = session.is_some() && (!self.panel_open || floating);
         window_drag(div().id("build-thread-header"))
-            .h(PAGE_HEADER_HEIGHT)
+            .h(WINDOW_HEADER_HEIGHT)
             .flex_shrink_0()
             .px(px(20.0))
             .flex()
@@ -194,9 +194,7 @@ impl BuildSpaceView {
         let card = v_flex()
             .w_full()
             .rounded(RADIUS_LG)
-            .border_1()
-            .border_color(rush.hair)
-            .bg(rush.canvas)
+            .bg(rush.item)
             .overflow_hidden()
             .when(rows.is_empty(), |this| {
                 this.child(
@@ -228,8 +226,7 @@ impl BuildSpaceView {
             .px_3()
             .gap_2p5()
             .rounded(RADIUS_LG)
-            .border_1()
-            .border_color(rush.hair)
+            .bg(rush.item)
             .text_size(TYPE_SECONDARY)
             .text_color(rush.text)
             .cursor_pointer()
@@ -355,9 +352,9 @@ impl BuildSpaceView {
                             .px_3()
                             .pt_3()
                             .pb(px(10.0))
-                            .rounded(px(20.0))
+                            .rounded(RADIUS_LG)
                             .border_1()
-                            .border_color(rush.hair)
+                            .border_color(rush.hair2)
                             .bg(rush.surface)
                             .child(
                                 div().text_size(TYPE_BODY).text_color(rush.text).child(

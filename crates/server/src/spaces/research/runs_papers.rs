@@ -8,7 +8,6 @@ use rushdino_common::{AppError, Result};
 
 use super::{
     checked_status,
-    experiments::load_experiment_in,
     now_iso, parse_metrics, parse_series,
     projects::{load_project, touch_project},
     short_label,
@@ -51,7 +50,7 @@ pub struct ResearchPaper {
     pub created_at: String,
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RunInput {
     pub label: Option<String>,
@@ -65,7 +64,7 @@ pub struct RunInput {
     pub series: Option<Vec<f64>>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CreatePaperRequest {
     pub title: String,
@@ -84,32 +83,34 @@ pub(crate) struct RunFields {
     pub(crate) series: Vec<f64>,
 }
 
-fn map_run(row: sqlx::sqlite::SqliteRow) -> ResearchRun {
-    ResearchRun {
-        id: row.get("id"),
-        experiment_id: row.get("experiment_id"),
-        label: row.get("label"),
-        backend: row.get("backend"),
-        status: row.get("status"),
-        sessions_done: row.get("sessions_done"),
-        sessions_total: row.get("sessions_total"),
-        metrics: parse_metrics(&row.get::<String, _>("metrics")),
-        series: parse_series(&row.get::<String, _>("series")),
-        created_at: row.get("created_at"),
-        updated_at: row.get("updated_at"),
-        finished_at: row.get("finished_at"),
-    }
+fn map_run(row: sqlx::sqlite::SqliteRow) -> Result<ResearchRun> {
+    let metrics_raw: String = row.try_get("metrics")?;
+    let series_raw: String = row.try_get("series")?;
+    Ok(ResearchRun {
+        id: row.try_get("id")?,
+        experiment_id: row.try_get("experiment_id")?,
+        label: row.try_get("label")?,
+        backend: row.try_get("backend")?,
+        status: row.try_get("status")?,
+        sessions_done: row.try_get("sessions_done")?,
+        sessions_total: row.try_get("sessions_total")?,
+        metrics: parse_metrics(&metrics_raw),
+        series: parse_series(&series_raw),
+        created_at: row.try_get("created_at")?,
+        updated_at: row.try_get("updated_at")?,
+        finished_at: row.try_get("finished_at")?,
+    })
 }
 
 async fn load_run(pool: &sqlx::SqlitePool, id: &str) -> Result<ResearchRun> {
-    sqlx::query(&format!(
+    let row = sqlx::query(&format!(
         "SELECT {RUN_COLUMNS} FROM research_runs r WHERE r.id = ?1"
     ))
     .bind(id)
     .fetch_optional(pool)
     .await?
-    .map(map_run)
-    .ok_or_else(|| AppError::NotFound(format!("unknown research run: {id}")))
+    .ok_or_else(|| AppError::NotFound(format!("unknown research run: {id}")))?;
+    map_run(row)
 }
 
 pub(crate) async fn list_runs(
@@ -127,7 +128,7 @@ pub(crate) async fn list_runs(
     .bind(experiment_id)
     .fetch_all(pool)
     .await?;
-    Ok(rows.into_iter().map(map_run).collect())
+    rows.into_iter().map(map_run).collect()
 }
 
 pub(crate) async fn list_papers(
@@ -144,19 +145,21 @@ pub(crate) async fn list_papers(
     .bind(experiment_id)
     .fetch_all(pool)
     .await?;
-    Ok(rows
-        .into_iter()
-        .map(|row| ResearchPaper {
-            id: row.get("id"),
-            project_id: row.get("project_id"),
-            experiment_id: row.get("experiment_id"),
-            title: row.get("title"),
-            source: row.get("source"),
-            url: row.get("url"),
-            quote: row.get("quote"),
-            created_at: row.get("created_at"),
+    rows.into_iter()
+        .map(|row| {
+            Ok(ResearchPaper {
+                id: row.try_get("id")?,
+                project_id: row.try_get("project_id")?,
+                experiment_id: row.try_get("experiment_id")?,
+                title: row.try_get("title")?,
+                source: row.try_get("source")?,
+                url: row.try_get("url")?,
+                quote: row.try_get("quote")?,
+                created_at: row.try_get("created_at")?,
+            })
         })
-        .collect())
+        .collect::<std::result::Result<Vec<_>, sqlx::Error>>()
+        .map_err(Into::into)
 }
 
 pub(crate) fn apply_run_input(mut fields: RunFields, input: RunInput) -> Result<RunFields> {
@@ -220,11 +223,10 @@ fn is_finished(status: &str) -> bool {
 
 pub async fn create_run_row(
     pool: &sqlx::SqlitePool,
-    runtime: &rushdino_agent::AgentRuntime,
     id: &str,
     payload: RunInput,
 ) -> Result<ResearchRun> {
-    let experiment = load_experiment_in(pool, runtime, id).await?;
+    let project_id = super::load_experiment_project_id(pool, id).await?;
     let label = match payload.label.as_deref() {
         Some(label) => short_label(label, "run label", 40)?,
         None => {
@@ -232,7 +234,7 @@ pub async fn create_run_row(
                 "SELECT COUNT(*) FROM research_runs r JOIN research_experiments e \
                  ON e.id = r.experiment_id WHERE e.project_id = ?1",
             )
-            .bind(&experiment.project_id)
+            .bind(&project_id)
             .fetch_one(pool)
             .await?;
             format!("r-{:04}", count + 1)
@@ -257,7 +259,7 @@ pub async fn create_run_row(
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10, ?11)",
     )
     .bind(&run_id)
-    .bind(&experiment.id)
+    .bind(id)
     .bind(label)
     .bind(&fields.backend)
     .bind(&fields.status)
@@ -269,7 +271,7 @@ pub async fn create_run_row(
     .bind(is_finished(&fields.status).then_some(&now))
     .execute(pool)
     .await?;
-    touch_project(pool, &experiment.project_id).await?;
+    touch_project(pool, &project_id).await?;
     load_run(pool, &run_id).await
 }
 
@@ -322,7 +324,6 @@ pub async fn update_run_row(
 
 pub async fn create_paper_row(
     pool: &sqlx::SqlitePool,
-    runtime: &rushdino_agent::AgentRuntime,
     project_id: &str,
     payload: CreatePaperRequest,
 ) -> Result<ResearchPaper> {
@@ -370,17 +371,18 @@ pub async fn create_paper_row(
         .filter(|s| !s.is_empty())
     {
         Some(experiment_id) => {
-            let experiment = load_experiment_in(pool, runtime, experiment_id).await?;
-            if experiment.project_id != project.id {
+            let exp_project_id = super::load_experiment_project_id(pool, experiment_id).await?;
+            if exp_project_id != project.id {
                 return Err(AppError::Validation(
                     "the experiment belongs to another project".into(),
                 ));
             }
-            Some(experiment.id)
+            Some(experiment_id.to_owned())
         }
         None => None,
     };
     let id = Uuid::new_v4().to_string();
+    let created_at = now_iso();
     sqlx::query(
         "INSERT INTO research_papers (id, project_id, experiment_id, title, source, url, quote, created_at) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
@@ -392,15 +394,20 @@ pub async fn create_paper_row(
     .bind(&source)
     .bind(&url)
     .bind(quote)
-    .bind(now_iso())
+    .bind(&created_at)
     .execute(pool)
     .await?;
     touch_project(pool, &project.id).await?;
-    list_papers(pool, Some(&project.id), None)
-        .await?
-        .into_iter()
-        .find(|paper| paper.id == id)
-        .ok_or_else(|| AppError::NotFound(format!("unknown research paper: {id}")))
+    Ok(ResearchPaper {
+        id,
+        project_id: project.id,
+        experiment_id,
+        title,
+        source,
+        url,
+        quote: quote.to_owned(),
+        created_at,
+    })
 }
 
 pub(crate) async fn delete_paper_row(pool: &sqlx::SqlitePool, id: &str) -> Result<()> {

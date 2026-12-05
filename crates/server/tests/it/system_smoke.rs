@@ -268,12 +268,15 @@ async fn offline_app_smoke_covers_core_routes() {
         "/api/runs",
         "/api/input-requests",
         "/api/system/summary",
-        "/api/system/memory-notes",
+        "/api/system/prompt",
         "/api/system/tools",
     ] {
         let (status, _body) = send_empty(&app, Method::GET, route).await;
         assert_eq!(status, StatusCode::OK, "route {route} should be healthy");
     }
+
+    let (status, body) = send_empty(&app, Method::GET, "/api/runs/does-not-exist").await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "missing run should 404: {body}");
 
     let _ = std::fs::remove_dir_all(home);
 }

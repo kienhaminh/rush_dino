@@ -21,7 +21,6 @@ fn input_req(conversation_id: &str, title: &str) -> InputRequest {
                 fields: vec![],
                 sections: vec![],
             },
-            approval: None,
         },
         created_at: "2026-11-25T00:00:00Z".to_owned(),
     }

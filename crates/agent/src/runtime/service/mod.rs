@@ -1,10 +1,4 @@
-use std::{
-    collections::{HashMap, VecDeque},
-    sync::{
-        atomic::{AtomicU8, Ordering},
-        Arc,
-    },
-};
+use std::{collections::{HashMap, VecDeque}, sync::Arc};
 
 use sqlx::SqlitePool;
 use tokio::sync::{Mutex, Notify};
@@ -62,7 +56,7 @@ pub struct AbortRunOutcome {
 /// Assistant runs execute one at a time per conversation so concurrent runs
 /// cannot interleave writes to the same history.
 #[derive(Debug)]
-pub(super) struct ConversationLane {
+pub(crate) struct ConversationLane {
     pub(super) active_run_id: Option<String>,
     pub(super) queue: VecDeque<String>,
 }
@@ -76,7 +70,7 @@ impl ConversationLane {
     }
 }
 
-pub(super) type Lane = Arc<Mutex<ConversationLane>>;
+pub(crate) type Lane = Arc<Mutex<ConversationLane>>;
 
 pub struct AgentRuntime {
     pub(super) store: RunStore,
@@ -85,9 +79,9 @@ pub struct AgentRuntime {
     pub(super) lanes: std::sync::Mutex<HashMap<String, Lane>>,
     pub(super) context_lanes: std::sync::Mutex<HashMap<String, std::sync::Weak<Mutex<()>>>>,
     pub(super) waiters: Mutex<HashMap<String, Arc<Notify>>>,
+    pub(super) run_tokens: std::sync::Mutex<HashMap<String, tokio_util::sync::CancellationToken>>,
     inbox_notify: Arc<Notify>,
-    permission_policy: Arc<AtomicU8>,
-    sandbox: Arc<std::sync::atomic::AtomicBool>,
+    pub(super) commit_notifier: Arc<crate::ConversationCommitNotifier>,
 }
 
 impl AgentRuntime {
@@ -139,40 +133,17 @@ impl AgentRuntime {
             lanes: std::sync::Mutex::new(HashMap::new()),
             context_lanes: Default::default(),
             waiters: Mutex::new(HashMap::new()),
+            run_tokens: std::sync::Mutex::new(HashMap::new()),
             inbox_notify: Arc::new(Notify::new()),
-            permission_policy: Arc::new(AtomicU8::new(0)),
-            sandbox: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            commit_notifier: Arc::new(crate::ConversationCommitNotifier::new()),
         }
     }
 
-    pub fn permission_policy_handle(&self) -> Arc<AtomicU8> {
-        self.permission_policy.clone()
+    pub fn commit_notifier(&self) -> Arc<crate::ConversationCommitNotifier> {
+        self.commit_notifier.clone()
     }
 
-    /// The operator's Sandbox switch; on, agent shells run in the fence where the host has one.
-    pub fn sandbox_handle(&self) -> Arc<std::sync::atomic::AtomicBool> {
-        self.sandbox.clone()
-    }
-
-    pub fn sandbox(&self) -> bool {
-        self.sandbox.load(Ordering::Acquire)
-    }
-
-    pub fn set_sandbox(&self, on: bool) {
-        self.sandbox.store(on, Ordering::Release);
-    }
-
-    pub fn set_permission_policy(&self, policy: rushdino_common::config::PermissionPolicy) {
-        use rushdino_common::config::PermissionPolicy;
-        let value = match policy {
-            PermissionPolicy::Standard => 0,
-            PermissionPolicy::AutoReview => 1,
-            PermissionPolicy::FullAccess => 2,
-        };
-        self.permission_policy.store(value, Ordering::Release);
-    }
-
-    pub(crate) fn inbox_notify(&self) -> Arc<Notify> {
+    pub fn inbox_notify(&self) -> Arc<Notify> {
         self.inbox_notify.clone()
     }
 

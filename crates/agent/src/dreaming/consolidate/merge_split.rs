@@ -100,6 +100,7 @@ impl Consolidator<'_> {
         if first.kind == "guidance" {
             let candidate = Candidate {
                 excluded_ids: &input_ids,
+                target: first.target.as_deref(),
                 text,
                 qualifiers: &qualifiers,
                 evidence: &evidence,
@@ -190,6 +191,7 @@ impl Consolidator<'_> {
             if input.kind == "guidance" {
                 let candidate = Candidate {
                     excluded_ids: std::slice::from_ref(&input.id),
+                    target: input.target.as_deref(),
                     text,
                     qualifiers: &qualifiers,
                     evidence: &input.evidence,

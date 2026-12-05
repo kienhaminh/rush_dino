@@ -18,9 +18,10 @@ use crate::theme::{
     RADIUS_CONTROL_SM, RADIUS_LG, RushTheme, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY,
     ghost_button,
 };
-use crate::views::chat::approval_card::{CALLOUT_MAX_WIDTH, request_action_button};
 use crate::views::chat::helpers::{validate_form_values, visible_form_fields};
-use crate::views::chat::input_requests::RequestDraft;
+use crate::views::chat::input_requests::{
+    CALLOUT_MAX_WIDTH, RequestDraft, request_action_button,
+};
 use crate::views::chat::view::ChatView;
 
 pub fn render_form_card(
@@ -93,7 +94,7 @@ pub fn render_form_card(
                     ghost_button(SharedString::from(format!("form-skip-{}", req.request_id)))
                         .label(req.payload.spec.cancel_label.as_deref().unwrap_or("Skip"))
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.resolve_input_request(req_id_skip.clone(), None, None, cx);
+                            this.resolve_input_request(req_id_skip.clone(), None, cx);
                         })),
                 )
                 .child(
@@ -113,7 +114,6 @@ pub fn render_form_card(
                         this.resolve_input_request(
                             req_id_submit.clone(),
                             Some(Value::Object(submit_map.clone())),
-                            None,
                             cx,
                         );
                     })),

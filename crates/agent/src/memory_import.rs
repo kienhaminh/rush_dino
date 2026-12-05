@@ -61,7 +61,13 @@ async fn import_with(
         return Ok(report);
     }
     let found = find_files(home);
-    let mut tx = pool.begin().await?;
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let done: Option<i64> = sqlx::query_scalar("SELECT id FROM memory_file_import")
+        .fetch_optional(&mut *tx)
+        .await?;
+    if done.is_some() {
+        return Ok(report);
+    }
     for file in &found {
         let content = read_no_follow(&file.path)?;
         let relative = file
@@ -239,10 +245,10 @@ async fn import_general(
         let evidence = serde_json::to_string(&[format!("operator file {relative}#L{line}")])
             .map_err(|error| AppError::Agent(error.to_string()))?;
         let result = sqlx::query(
-            "INSERT OR IGNORE INTO derived_records (id, scope, kind, subject, attribute, \
+            "INSERT OR IGNORE INTO derived_records (id, kind, subject, attribute, \
              claim_scope, polarity, tier, text, evidence_json, status, version, created_at, \
              updated_at, memory_scope) \
-             VALUES (?1, 'global', 'memory', ?2, ?3, 'global', 'positive', 'long_term', ?4, ?5, \
+             VALUES (?1, 'memory', ?2, ?3, 'global', 'positive', 'long_term', ?4, ?5, \
              'active', 1, ?6, ?6, 'general')",
         )
         .bind(&id)

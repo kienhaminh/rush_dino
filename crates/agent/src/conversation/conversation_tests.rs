@@ -187,3 +187,65 @@ async fn user_and_agent_conversations_use_explicit_kinds() {
         vec!["agent-chat-1"]
     );
 }
+
+#[tokio::test]
+async fn compacted_summary_prefix_stays_byte_identical_across_turns() {
+    let manager = setup_manager().await;
+    let conversation = manager
+        .create_conversation_with_id("conv-compact-cache", "Compact Cache")
+        .await
+        .expect("create conversation");
+    let t0 = chrono::DateTime::parse_from_rfc3339("2026-06-01T10:00:00Z")
+        .unwrap()
+        .with_timezone(&Utc);
+    for (idx, (role, text)) in [
+        (Role::User, "first question"),
+        (Role::Assistant, "first answer"),
+        (Role::User, "second question"),
+        (Role::Assistant, "second answer"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut msg = Message::new(format!("msg-{idx}"), role, text);
+        msg.created_at = t0 + chrono::Duration::seconds(idx as i64);
+        manager
+            .save_message(&conversation.id, &msg)
+            .await
+            .expect("save message");
+    }
+    manager
+        .persist_context_compaction(&conversation.id, "p/a", "msg-2", "earlier summary", None)
+        .await
+        .expect("persist compaction");
+
+    let turn_1 = manager
+        .context_messages(&conversation.id, "p/a")
+        .await
+        .expect("turn 1 context");
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    let turn_2 = manager
+        .context_messages(&conversation.id, "p/a")
+        .await
+        .expect("turn 2 context");
+
+    assert_eq!(turn_1[0].created_at, turn_2[0].created_at);
+    assert_eq!(turn_1[1].created_at, turn_2[1].created_at);
+    assert_eq!(turn_1[0].content, turn_2[0].content);
+
+    let mut req_1 = rushdino_providers::types::ChatRequest {
+        messages: turn_1,
+        ..Default::default()
+    };
+    let mut req_2 = rushdino_providers::types::ChatRequest {
+        messages: turn_2,
+        ..Default::default()
+    };
+    crate::prompt_cache::prepare_chat_request(&mut req_1, None);
+    crate::prompt_cache::prepare_chat_request(&mut req_2, None);
+
+    assert!(!req_1.messages[0].content.starts_with("[sent "));
+    assert_eq!(req_1.messages[0].content, req_2.messages[0].content);
+    assert_eq!(req_1.messages[1].content, req_2.messages[1].content);
+    assert_eq!(req_1.messages[2].content, req_2.messages[2].content);
+}

@@ -244,29 +244,19 @@ async fn a_shared_correction_reverts_no_item_and_two_harms_revert_one() {
 
     // A hand label disagreeing with Jev on one turn shows in the calibration.
     let id = english["id"].as_str().unwrap();
-    let measured = env
-        .api()
-        .get(&format!("/api/dreams/records/{id}/measurements"))
-        .await;
-    let demo = measured["measurements"]
-        .as_array()
-        .expect("measurements")
+    let measured = env.record_measurements(id).await;
+    let demo = measured
         .iter()
         .find(|turn| turn["request"] == "Summarize the demo")
         .cloned()
-        .unwrap_or_else(|| panic!("the demo turn: {measured:#}"));
+        .unwrap_or_else(|| panic!("the demo turn: {measured:#?}"));
     assert_eq!(
         (&demo["complied"], &demo["harm"]),
         (&json!(true), &json!(true))
     );
     let turn = demo["id"].as_str().unwrap();
-    env.api()
-        .post(
-            &format!("/api/dreams/measurements/{turn}/label"),
-            json!({"opportunity": true, "complied": false}),
-        )
-        .await;
-    let calibration = env.api().get("/api/dreams/calibration?scope=global").await;
+    env.label_measurement(turn, true, false).await;
+    let calibration = env.calibration().await;
     assert_eq!(calibration["labeled"], 1, "{calibration}");
     assert_eq!(calibration["opportunityAgreement"], 1.0, "{calibration}");
     assert_eq!(calibration["complianceAgreement"], 0.0, "{calibration}");
@@ -407,13 +397,8 @@ async fn an_unanswered_reply_does_not_stop_measuring_other_conversations() {
     let dreamed = env.dream().await;
     assert_eq!(dreamed["status"], "completed", "{dreamed}");
     let id = english["id"].as_str().unwrap();
-    let measured = env
-        .api()
-        .get(&format!("/api/dreams/records/{id}/measurements"))
-        .await;
-    let mut requests: Vec<&str> = measured["measurements"]
-        .as_array()
-        .expect("measurements")
+    let measured = env.record_measurements(id).await;
+    let mut requests: Vec<&str> = measured
         .iter()
         .filter_map(|turn| turn["request"].as_str())
         .filter(|request| request.starts_with("Summarize"))
@@ -426,7 +411,7 @@ async fn an_unanswered_reply_does_not_stop_measuring_other_conversations() {
             "Summarize the plan",
             "Summarize the retro"
         ],
-        "{measured:#}"
+        "{measured:#?}"
     );
     write_artifact(
         "dreaming_measurement_conversations.json",
@@ -456,19 +441,14 @@ async fn a_new_instruction_after_a_complied_reply_is_not_harm() {
     let records = env.records().await;
     let english = record(&records, ENGLISH);
     let id = english["id"].as_str().unwrap();
-    let measured = env
-        .api()
-        .get(&format!("/api/dreams/records/{id}/measurements"))
-        .await;
+    let measured = env.record_measurements(id).await;
     // Neither a new instruction nor a follow-up the model did not classify is a correction.
     for request in ["Summarize the retro", "Summarize the demo"] {
-        let turn = measured["measurements"]
-            .as_array()
-            .expect("measurements")
+        let turn = measured
             .iter()
             .find(|turn| turn["request"] == request)
             .cloned()
-            .unwrap_or_else(|| panic!("the {request} turn: {measured:#}"));
+            .unwrap_or_else(|| panic!("the {request} turn: {measured:#?}"));
         assert_eq!(
             (&turn["complied"], &turn["harm"], &turn["flagged"]),
             (&json!(true), &json!(false), &json!(false)),
@@ -581,12 +561,7 @@ async fn historical_regressions_rerun_under_the_fixed_runtime_model() {
     two_applied_items(&env).await;
     let records = env.records().await;
     let id = record(&records, ENGLISH)["id"].as_str().unwrap().to_owned();
-    let cases = |body: Value| body["cases"].as_array().cloned().expect("cases");
-    let tested = cases(
-        env.api()
-            .get(&format!("/api/dreams/records/{id}/cases"))
-            .await,
-    );
+    let tested = env.record_cases(&id).await;
     assert!(
         !tested.is_empty() && tested.iter().all(|case| case["model"] == RUNTIME_MODEL),
         "{tested:#?}"
@@ -597,11 +572,7 @@ async fn historical_regressions_rerun_under_the_fixed_runtime_model() {
     let dreamed = env.dream().await;
     assert_eq!(dreamed["status"], "completed", "{dreamed}");
 
-    let rerun = cases(
-        env.api()
-            .get(&format!("/api/dreams/records/{id}/cases"))
-            .await,
-    );
+    let rerun = env.record_cases(&id).await;
     let next: Vec<&Value> = rerun
         .iter()
         .filter(|case| case["model"] == RUNTIME_MODEL)
@@ -647,16 +618,12 @@ async fn an_item_that_failed_the_regression_suite_does_not_return_untested() {
     env.restart(home.path()).await;
     let dreamed = env.dream().await;
     assert_eq!(dreamed["status"], "completed", "{dreamed}");
-    let rerun = env
-        .api()
-        .get(&format!("/api/dreams/records/{english_id}/cases"))
-        .await;
-    let rerun_cases = rerun["cases"].as_array().expect("rerun cases");
+    let rerun_cases = env.record_cases(&english_id).await;
     assert!(
         rerun_cases
             .iter()
             .any(|case| { case["model"] == RUNTIME_MODEL && case["passed"] == false }),
-        "the failed case is saved under the current model: {rerun:#}"
+        "the failed case is saved under the current model: {rerun_cases:#?}"
     );
     let records = env.records().await;
     let english = record(&records, ENGLISH).clone();

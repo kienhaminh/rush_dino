@@ -202,7 +202,7 @@ fn task_row(
 }
 
 fn card(rush: RushTheme) -> gpui::Div {
-    v_flex().p_3().rounded(RADIUS_LG).bg(rush.sunken)
+    v_flex().p_3().rounded(RADIUS_LG).bg(rush.item)
 }
 
 fn dot(color: gpui::Hsla) -> AnyElement {

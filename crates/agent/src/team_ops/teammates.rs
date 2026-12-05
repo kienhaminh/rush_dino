@@ -1,15 +1,116 @@
-use rushdino_common::{AppError, Result};
+use rushdino_common::{error::RefusalKind, AppError, Result};
 use uuid::Uuid;
 
-use crate::agent_manager::{validate_avatar, AgentManager, AgentTemplate, OversightLevel};
+use crate::{
+    agent_manager::{
+        default_avatar_for_new_bot, shown_avatar_color, validate_avatar, AgentManager,
+        AgentTemplate, MAIN_BOT_ID,
+    },
+    caller::Caller,
+    runtime_context::ToolExecutionContext,
+    skill_manager::SkillManager,
+    tool_registry::ToolRegistry,
+};
 
 use super::{
     validation::{
-        assign_temperament, default_temperament, normalize_agent_name, validate_effort,
-        validate_model_tier, validate_oversight,
+        assign_temperament, default_temperament, normalize_agent_name, resolve_configured_tools,
+        validate_capabilities, validate_effort, validate_model_tier,
     },
-    PersistTeammateInput, DEFAULT_DATA_TOOLS, DEFAULT_TEAM_TOOLS,
+    PersistTeammateInput,
 };
+
+/// Optional live capability and provider context used when an in-process agent tool creates or
+/// updates a bot definition.
+#[derive(Default)]
+pub struct BotCapabilityContext<'a> {
+    pub tool_registry: Option<&'a ToolRegistry>,
+    pub skill_manager: Option<&'a SkillManager>,
+    pub provider: Option<&'a rushdino_providers::Provider>,
+}
+
+/// Ensures the caller is Main (`Turn::Main` at delegation depth 0) outside any external channel.
+pub fn ensure_main_operator_turn(ctx: &ToolExecutionContext) -> Result<()> {
+    ensure_main_operator_turn_to(ctx, "create or update bots")
+}
+
+/// [`ensure_main_operator_turn`] for another operator-only action, named in the refusal.
+pub fn ensure_main_operator_turn_to(ctx: &ToolExecutionContext, action: &str) -> Result<()> {
+    let is_main = Caller::from_context(ctx)
+        .as_ref()
+        .is_some_and(Caller::is_main);
+    if !is_main || crate::channel_turn::channel_of_context(ctx).is_some() {
+        return Err(AppError::Refused {
+            kind: RefusalKind::Forbidden,
+            code: "main_operator_turn_required",
+            message: format!("only Main in an operator conversation may {action}"),
+        });
+    }
+    Ok(())
+}
+
+/// Creates a new peer bot for Main in an operator conversation, preserving Space boundaries and
+/// validating requested capabilities.
+pub async fn create_agent_for_caller(
+    ctx: &ToolExecutionContext,
+    manager: &AgentManager,
+    caps: BotCapabilityContext<'_>,
+    mut input: PersistTeammateInput,
+) -> Result<AgentTemplate> {
+    ensure_main_operator_turn(ctx)?;
+    input.create = true;
+    input.space_id = None;
+    input.space_lead = None;
+    let slug = normalize_agent_name(input.name.trim());
+    if slug == MAIN_BOT_ID {
+        return Err(AppError::Conflict(
+            "a bot with id \"main\" already exists".to_owned(),
+        ));
+    }
+    if let (Some(registry), Some(skills)) = (caps.tool_registry, caps.skill_manager) {
+        validate_capabilities(
+            registry,
+            skills,
+            input.tools.as_deref(),
+            input.skills.as_deref(),
+        )?;
+    }
+    let unset = |v: &Option<String>| v.as_deref().is_none_or(|s| s.trim().is_empty());
+    if unset(&input.model) && unset(&input.model_tier) {
+        if let Some(provider) = caps.provider {
+            input.model = Some(crate::model_choice::default_bot_model(provider).to_owned());
+        }
+    }
+    persist_teammate_async(manager, input).await
+}
+
+/// Updates an existing bot for Main in an operator conversation, preserving omitted fields and
+/// existing Space assignment (`space_id`, `is_space_lead`).
+pub async fn update_agent_for_caller(
+    ctx: &ToolExecutionContext,
+    manager: &AgentManager,
+    caps: BotCapabilityContext<'_>,
+    mut input: PersistTeammateInput,
+) -> Result<AgentTemplate> {
+    ensure_main_operator_turn(ctx)?;
+    let id = normalize_agent_name(&input.name);
+    if id.is_empty() {
+        return Err(AppError::Validation("agent_id is required".to_owned()));
+    }
+    let existing = manager
+        .get(&id)
+        .ok_or_else(|| AppError::NotFound(format!("unknown agent: {id}")))?;
+    input.name = id;
+    input.create = false;
+    input.space_id = None;
+    input.space_lead = None;
+    if let (Some(registry), Some(skills)) = (caps.tool_registry, caps.skill_manager) {
+        let tools = resolve_configured_tools(input.tools.as_deref(), existing.tools.as_deref());
+        let skills_list = input.skills.as_deref().or(existing.skills.as_deref());
+        validate_capabilities(registry, skills, tools.as_deref(), skills_list)?;
+    }
+    persist_teammate_async(manager, input).await
+}
 
 /// Create a brand-new teammate on disk, refusing duplicates with `409 Conflict`.
 pub fn create_agent(
@@ -35,7 +136,6 @@ fn build_teammate_template(
         ("model", &input.model),
         ("model_tier", &input.model_tier),
         ("effort", &input.effort),
-        ("oversight", &input.oversight),
         ("space_id", &input.space_id),
     ] {
         if value
@@ -121,24 +221,10 @@ fn build_teammate_template(
         input.system_prompt.trim().to_owned()
     };
 
-    let tools = if is_main {
-        input
-            .tools
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-            .or_else(|| existing.as_ref().and_then(|t| t.tools.clone()))
-    } else {
-        match input.tools {
-            Some(ref raw) if !raw.trim().is_empty() => Some(raw.trim().to_owned()),
-            _ if input.data_capable => Some(DEFAULT_DATA_TOOLS.to_owned()),
-            _ => existing
-                .as_ref()
-                .and_then(|teammate| teammate.tools.clone())
-                .or_else(|| Some(DEFAULT_TEAM_TOOLS.to_owned())),
-        }
-    };
+    let tools = resolve_configured_tools(
+        input.tools.as_deref(),
+        existing.as_ref().and_then(|teammate| teammate.tools.as_deref()),
+    );
 
     let model_tier = match input.model_tier.as_deref() {
         Some(raw) => Some(validate_model_tier(raw)?),
@@ -212,13 +298,6 @@ fn build_teammate_template(
         }
     };
 
-    let oversight = match input.oversight.as_deref() {
-        Some(raw) if !raw.trim().is_empty() => Some(validate_oversight(raw)?),
-        _ => existing
-            .as_ref()
-            .and_then(|teammate| teammate.oversight)
-            .or_else(|| existing.is_none().then_some(OversightLevel::HandOver)),
-    };
     let clearable = |incoming: &Option<String>, fallback: Option<String>| -> Option<String> {
         match incoming.as_deref() {
             Some(raw) => {
@@ -229,17 +308,6 @@ fn build_teammate_template(
         }
     };
     let rules = clearable(&input.rules, existing.as_ref().and_then(|t| t.rules.clone()));
-    let owns = clearable(&input.owns, existing.as_ref().and_then(|t| t.owns.clone()));
-    let anti_jobs = clearable(
-        &input.anti_jobs,
-        existing.as_ref().and_then(|t| t.anti_jobs.clone()),
-    );
-    let proof_requirements = clearable(
-        &input.proof_requirements,
-        existing
-            .as_ref()
-            .and_then(|t| t.proof_requirements.clone()),
-    );
     let color = clearable(&input.color, existing.as_ref().and_then(|t| t.color.clone()));
     let space_id = clearable(
         &input.space_id,
@@ -254,6 +322,16 @@ fn build_teammate_template(
     };
     let avatar = match input.avatar.as_ref() {
         Some(spec) => Some(validate_avatar(spec)?),
+        None if existing.is_none() && !is_main => {
+            let others = manager.list();
+            let mut taken: Vec<&str> = others
+                .iter()
+                .filter(|t| t.name != name)
+                .map(|t| shown_avatar_color(&t.name, t.avatar.as_ref()))
+                .collect();
+            taken.push(shown_avatar_color("main", None));
+            Some(default_avatar_for_new_bot(&name, &taken))
+        }
         None => existing.as_ref().and_then(|t| t.avatar.clone()),
     };
 
@@ -283,14 +361,9 @@ fn build_teammate_template(
             .claim_tags
             .or_else(|| existing.as_ref().and_then(|t| t.claim_tags.clone())),
         temperament,
-        owns,
-        anti_jobs,
-        oversight,
-        proof_requirements,
         space_owner: None,
         space_id,
         space_lead,
-        sandbox_policy: existing.as_ref().and_then(|t| t.sandbox_policy.clone()),
     })
 }
 

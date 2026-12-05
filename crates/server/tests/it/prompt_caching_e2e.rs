@@ -82,6 +82,13 @@ async fn mock_anthropic_handler(
 
 fn count_breakpoints(body: &Value) -> usize {
     let mut count = 0;
+    if let Some(tools) = body.get("tools").and_then(Value::as_array) {
+        for tool in tools {
+            if tool.get("cache_control").is_some() {
+                count += 1;
+            }
+        }
+    }
     if let Some(system) = body.get("system").and_then(Value::as_array) {
         for block in system {
             if block.get("cache_control").is_some() {
@@ -206,23 +213,26 @@ async fn prompt_caching_e2e_full_verification() {
         "system layers must be byte-identical between turn 2 and turn 3"
     );
 
-    // System prompt has breakpoint on last layer >= 1024 tokens
-    assert!(sys_turn1
-        .as_array()
-        .expect("system blocks")
-        .iter()
-        .any(|b| b.get("cache_control").is_some()));
+    // System prompt skips the 12-token CLAUDE_CODE_IDENTITY block and caches caller_system.
+    let sys_blocks = sys_turn1.as_array().expect("system blocks");
+    assert!(
+        sys_blocks[0].get("cache_control").is_none(),
+        "CLAUDE_CODE_IDENTITY should not consume a cache breakpoint"
+    );
+    assert_eq!(sys_blocks[1]["cache_control"]["type"], "ephemeral");
 
-    // Verification 2: Anthropic sign-in marks the identity block, the caller's system text and
-    // the newest message; with the tools breakpoint that stays within Anthropic's limit of 4.
+    // Verification 2: Anthropic sign-in uses the 4-breakpoint layout
+    // (tools, caller_system, prior_history, messages.last); Turn 1 has no prior_history (3 bps),
+    // and Turns 2–3 use all 4 breakpoints.
     let bp_turn1 = count_breakpoints(&requests[0]);
     let bp_turn2 = count_breakpoints(&requests[1]);
     let bp_turn3 = count_breakpoints(&requests[2]);
-    for (turn, count) in [bp_turn1, bp_turn2, bp_turn3].into_iter().enumerate() {
-        assert_eq!(count, 3, "turn {} breakpoints", turn + 1);
-    }
+    assert_eq!(bp_turn1, 3, "turn 1 breakpoints");
+    assert_eq!(bp_turn2, 4, "turn 2 breakpoints");
+    assert_eq!(bp_turn3, 4, "turn 3 breakpoints");
 
-    // Verification 3: Only the newest message carries a breakpoint; history never does.
+    // Verification 3: Only prior_history's tail and the newest message carry rolling breakpoints;
+    // earlier history messages carry none.
     let t2_msgs = requests[1]["messages"].as_array().expect("turn 2 messages");
     assert_eq!(t2_msgs.len(), 3);
     assert_eq!(t2_msgs[0]["role"], "user");
@@ -231,9 +241,17 @@ async fn prompt_caching_e2e_full_verification() {
     assert_eq!(t3_msgs.len(), 5);
     for msgs in [t2_msgs, t3_msgs] {
         let (last, history) = msgs.split_last().expect("messages");
-        assert!(history.iter().all(|m| m["content"]
+        let (prior_tail, earlier_history) = history.split_last().expect("prior history");
+        assert!(earlier_history.iter().all(|m| m["content"]
             .as_array()
             .is_none_or(|blocks| blocks.iter().all(|b| b.get("cache_control").is_none()))));
+        let prior_blocks = prior_tail["content"]
+            .as_array()
+            .expect("prior_history tail blocks");
+        assert_eq!(
+            prior_blocks.last().unwrap()["cache_control"]["type"],
+            "ephemeral"
+        );
         let last_blocks = last["content"].as_array().expect("newest message blocks");
         assert_eq!(
             last_blocks.last().unwrap()["cache_control"]["type"],

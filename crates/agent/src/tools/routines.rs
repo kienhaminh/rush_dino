@@ -2,19 +2,64 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use chrono::Utc;
-use serde_json::{json, Value};
+use schemars::JsonSchema;
+use serde::Deserialize;
+use serde_json::json;
 use sqlx::SqlitePool;
 
 use rushdino_common::{error::RefusalKind, AppError, Result};
 
+use super::require_non_empty;
 use crate::{
     agent_loops::{AgentLoop, AgentLoopStore, CreateAgentLoopInput, UpdateAgentLoopInput},
     agent_manager::{AgentManager, MAIN_BOT_ID},
-    caller::Turn,
-    runtime_context::current_tool_execution_context,
+    caller::{Caller, Turn},
     team_ops::normalize_agent_name,
-    tool_registry::Tool,
+    tool_contract::{ToolAvailability, ToolCategory, ToolContext, ToolMetadata, TypedTool},
 };
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RoutineAction {
+    List,
+    Get,
+    ListRuns,
+    Create,
+    Update,
+    Delete,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct RoutinesArgs {
+    /// Routine operation to execute
+    pub action: RoutineAction,
+    /// Routine id (`get`, `list_runs`, `update`, `delete`)
+    pub id: Option<String>,
+    /// Target bot id (`list`, `create`; peer bots are scoped to themselves)
+    pub agent_id: Option<String>,
+    /// Routine display name (`create`, `update`)
+    pub name: Option<String>,
+    /// Prompt dispatched into the bot inbox on each run (`create`, `update`)
+    pub prompt: Option<String>,
+    /// Interval in seconds between runs; pass null to clear on update
+    #[serde(default, deserialize_with = "super::deserialize_double_option")]
+    pub interval_secs: Option<Option<i64>>,
+    /// 5-field cron expression; pass null to clear on update
+    #[serde(default, deserialize_with = "super::deserialize_double_option")]
+    pub cron_expr: Option<Option<String>>,
+    /// Schedule timezone (`UTC` or `local`)
+    #[serde(default, deserialize_with = "super::deserialize_double_option")]
+    pub timezone: Option<Option<String>>,
+    /// Suppress delivery when reply is `[NO_UPDATE]` or empty
+    pub quiet_if_empty: Option<bool>,
+    /// Whether the recurring schedule is active
+    pub enabled: Option<bool>,
+    /// Optional model tier (`fast`, `balanced`, `deep`)
+    #[serde(default, deserialize_with = "super::deserialize_double_option")]
+    pub model_tier: Option<Option<String>>,
+    /// Maximum run history rows to return (`list_runs`, default 20)
+    pub limit: Option<i64>,
+}
 
 /// In-process recurring routine (`agent_loops`) management tool for Main and peer bots.
 pub struct RoutinesTool {
@@ -54,23 +99,28 @@ fn forbidden(code: &'static str, message: impl Into<String>) -> AppError {
     }
 }
 
-fn required_str(args: &Value, key: &str) -> Result<String> {
-    args.get(key)
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
-        .ok_or_else(|| AppError::Validation(format!("{key} is required")))
-}
-
-fn opt_str(args: &Value, key: &str) -> Option<String> {
-    args.get(key).and_then(Value::as_str).map(str::to_owned)
-}
-
 #[async_trait]
-impl Tool for RoutinesTool {
+impl TypedTool for RoutinesTool {
+    type Args = RoutinesArgs;
+    type Output = String;
+
     fn name(&self) -> &str {
         "routines"
+    }
+
+    fn metadata(&self) -> ToolMetadata {
+        ToolMetadata::builtin(
+            "routines",
+            ToolCategory::Registered,
+            ToolAvailability::BaseBot,
+        )
+    }
+
+    fn concurrency_safe_for_args(&self, args: &serde_json::Value) -> bool {
+        matches!(
+            args.get("action").and_then(serde_json::Value::as_str),
+            Some("list" | "get" | "list_runs")
+        )
     }
 
     fn description(&self) -> &str {
@@ -78,81 +128,63 @@ impl Tool for RoutinesTool {
          and check their run history (`list_runs`)."
     }
 
-    fn parameters(&self) -> Value {
-        json!({
-            "type": "object",
-            "properties": {
-                "action": {
-                    "type": "string",
-                    "enum": ["list", "get", "list_runs", "create", "update", "delete"],
-                    "description": "Routine operation to execute"
-                },
-                "id": { "type": "string", "description": "Routine id (get, list_runs, update, delete)" },
-                "agent_id": { "type": "string", "description": "Target bot id (list, create; peer bots are scoped to themselves)" },
-                "name": { "type": "string", "description": "Routine display name (create, update)" },
-                "prompt": { "type": "string", "description": "Prompt dispatched into the bot inbox on each run (create, update)" },
-                "interval_secs": { "type": ["integer", "null"], "description": "Interval in seconds between runs; pass null to clear on update" },
-                "cron_expr": { "type": ["string", "null"], "description": "5-field cron expression; pass null to clear on update" },
-                "timezone": { "type": ["string", "null"], "description": "Schedule timezone (`UTC` or `local`)" },
-                "quiet_if_empty": { "type": "boolean", "description": "Suppress delivery when reply is `[NO_UPDATE]` or empty" },
-                "enabled": { "type": "boolean", "description": "Whether the recurring schedule is active" },
-                "model_tier": { "type": ["string", "null"], "description": "Optional model tier (`fast`, `balanced`, `deep`)" },
-                "limit": { "type": "integer", "description": "Maximum run history rows to return (list_runs, default 20)" }
-            },
-            "required": ["action"]
-        })
-    }
-
-    async fn execute(&self, args: Value) -> Result<String> {
-        let action = required_str(&args, "action")?;
-        let ctx = current_tool_execution_context();
-        let (actor_id, turn) = match ctx {
-            Some(c) => (normalize_agent_name(&c.actor_id), c.turn),
-            None => (MAIN_BOT_ID.to_owned(), Turn::Main),
-        };
+    async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
+        let actor_id = normalize_agent_name(ctx.actor_or_main());
         let actor_id = if actor_id.is_empty() {
             MAIN_BOT_ID.to_owned()
         } else {
             actor_id
         };
-        let is_main = actor_id == MAIN_BOT_ID;
+        let in_channel = crate::channel_turn::channel_of_context(ctx).is_some();
+        let is_main =
+            Caller::from_context(ctx).as_ref().is_some_and(Caller::is_main) && !in_channel;
+        let is_mutating = matches!(
+            args.action,
+            RoutineAction::Create | RoutineAction::Update | RoutineAction::Delete
+        );
 
-        if turn == Turn::Background && matches!(action.as_str(), "create" | "update" | "delete") {
+        if ctx.turn == Turn::Background && is_mutating {
             return Err(forbidden(
                 "background_turn_read_only",
                 "routines cannot be modified in read-only background turns",
             ));
         }
+        if in_channel && is_mutating {
+            return Err(forbidden(
+                "channel_turn_forbidden",
+                "a turn from an outside channel cannot create, update, or delete routines",
+            ));
+        }
 
         let now = Utc::now();
-        match action.as_str() {
-            "list" => {
-                let requested = opt_str(&args, "agent_id")
-                    .map(|id| normalize_agent_name(&id))
+        match args.action {
+            RoutineAction::List => {
+                let requested = args
+                    .agent_id
+                    .as_deref()
+                    .map(normalize_agent_name)
                     .filter(|s| !s.is_empty());
-                let filter = if is_main {
-                    requested
-                } else {
-                    Some(actor_id)
-                };
+                let filter = if is_main { requested } else { Some(actor_id) };
                 let items = self.store.list(filter.as_deref()).await?;
                 Ok(json!({ "items": items }).to_string())
             }
-            "get" => {
-                let id = required_str(&args, "id")?;
+            RoutineAction::Get => {
+                let id = require_non_empty(args.id, "id")?;
                 let item = self.load_checked(&id, &actor_id, is_main).await?;
                 Ok(json!(item).to_string())
             }
-            "list_runs" => {
-                let id = required_str(&args, "id")?;
+            RoutineAction::ListRuns => {
+                let id = require_non_empty(args.id, "id")?;
                 let _ = self.load_checked(&id, &actor_id, is_main).await?;
-                let limit = args.get("limit").and_then(Value::as_i64).unwrap_or(20);
+                let limit = args.limit.unwrap_or(20);
                 let items = self.store.list_runs(&id, limit).await?;
                 Ok(json!({ "items": items }).to_string())
             }
-            "create" => {
-                let requested = opt_str(&args, "agent_id")
-                    .map(|id| normalize_agent_name(&id))
+            RoutineAction::Create => {
+                let requested = args
+                    .agent_id
+                    .as_deref()
+                    .map(normalize_agent_name)
                     .filter(|s| !s.is_empty());
                 let target_agent = match requested {
                     Some(id) if !is_main && id != actor_id => {
@@ -170,57 +202,48 @@ impl Tool for RoutinesTool {
                         &self.agent_manager,
                         CreateAgentLoopInput {
                             agent_id: target_agent,
-                            name: required_str(&args, "name")?,
-                            prompt: required_str(&args, "prompt")?,
-                            interval_secs: args.get("interval_secs").and_then(Value::as_i64),
-                            cron_expr: opt_str(&args, "cron_expr"),
-                            enabled: args.get("enabled").and_then(Value::as_bool),
-                            model_tier: opt_str(&args, "model_tier"),
-                            timezone: opt_str(&args, "timezone"),
-                            quiet_if_empty: args.get("quiet_if_empty").and_then(Value::as_bool),
+                            name: require_non_empty(args.name, "name")?,
+                            prompt: require_non_empty(args.prompt, "prompt")?,
+                            interval_secs: args.interval_secs.flatten(),
+                            cron_expr: args.cron_expr.flatten(),
+                            enabled: args.enabled,
+                            model_tier: args.model_tier.flatten(),
+                            timezone: args.timezone.flatten(),
+                            quiet_if_empty: args.quiet_if_empty,
                         },
                         now,
                     )
                     .await?;
                 Ok(json!(created).to_string())
             }
-            "update" => {
-                let id = required_str(&args, "id")?;
+            RoutineAction::Update => {
+                let id = require_non_empty(args.id, "id")?;
                 let _ = self.load_checked(&id, &actor_id, is_main).await?;
                 let updated = self
                     .store
                     .update(
                         &id,
                         UpdateAgentLoopInput {
-                            name: opt_str(&args, "name"),
-                            prompt: opt_str(&args, "prompt"),
-                            interval_secs: args
-                                .get("interval_secs")
-                                .map(|value| value.as_i64()),
-                            cron_expr: args
-                                .get("cron_expr")
-                                .map(|value| value.as_str().map(str::to_owned)),
-                            enabled: args.get("enabled").and_then(Value::as_bool),
-                            model_tier: args
-                                .get("model_tier")
-                                .map(|value| value.as_str().map(str::to_owned)),
-                            timezone: args
-                                .get("timezone")
-                                .map(|value| value.as_str().map(str::to_owned)),
-                            quiet_if_empty: args.get("quiet_if_empty").and_then(Value::as_bool),
+                            name: args.name,
+                            prompt: args.prompt,
+                            interval_secs: args.interval_secs,
+                            cron_expr: args.cron_expr,
+                            enabled: args.enabled,
+                            model_tier: args.model_tier,
+                            timezone: args.timezone,
+                            quiet_if_empty: args.quiet_if_empty,
                         },
                         now,
                     )
                     .await?;
                 Ok(json!(updated).to_string())
             }
-            "delete" => {
-                let id = required_str(&args, "id")?;
+            RoutineAction::Delete => {
+                let id = require_non_empty(args.id, "id")?;
                 let _ = self.load_checked(&id, &actor_id, is_main).await?;
                 self.store.delete(&id).await?;
                 Ok(json!({ "deleted": true, "id": id }).to_string())
             }
-            other => Err(AppError::Validation(format!("unknown action: {other}"))),
         }
     }
 }

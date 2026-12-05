@@ -61,17 +61,10 @@ pub struct AgentMessage {
     pub kind: String,
     pub expected_proof: Option<String>,
     pub boundaries: Option<String>,
-    pub oversight_override: Option<String>,
     pub artifact_refs: Vec<String>,
     pub hop_count: u8,
     /// The server-built channel card of a channel turn (docs/features/channels.md).
     pub channel_card: Option<String>,
-    #[serde(skip)]
-    pub(crate) permission_policy: crate::caller::PermissionPolicy,
-    #[serde(skip)]
-    pub(crate) permission_task: Option<String>,
-    #[serde(skip)]
-    pub(crate) permission_verified: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -91,35 +84,55 @@ pub struct SendMessageOptions {
     pub kind: Option<String>,
     pub expected_proof: Option<String>,
     pub boundaries: Option<String>,
-    pub oversight_override: Option<String>,
     pub artifact_refs: Vec<String>,
     pub hop_count: Option<u8>,
+    pub source_conversation_id: Option<String>,
     pub channel_card: Option<String>,
-    pub permission_policy: Option<crate::caller::PermissionPolicy>,
-    pub permission_task: Option<String>,
-    pub permission_verified: Option<bool>,
 }
 
-pub(crate) fn policy_key(policy: crate::caller::PermissionPolicy) -> &'static str {
-    match policy {
-        crate::caller::PermissionPolicy::Standard => "standard",
-        crate::caller::PermissionPolicy::AutoReview => "auto_review",
-        crate::caller::PermissionPolicy::FullAccess => "full_access",
+impl SendMessageOptions {
+    /// Populates unset provenance and source conversation fields from an explicit execution context.
+    pub fn with_execution_context(mut self, ctx: &crate::runtime_context::ToolExecutionContext) -> Self {
+        if self.root_chat_conversation_id.is_none() {
+            self.root_chat_conversation_id = ctx
+                .root_chat
+                .as_ref()
+                .map(|root| root.conversation_id.clone())
+                .or_else(|| {
+                    ctx.conversation_id
+                        .as_deref()
+                        .filter(|conv| !is_inbox_conversation(conv))
+                        .map(str::to_owned)
+                })
+                .or_else(|| origin_of_conversation(ctx.conversation_id.as_deref()).map(str::to_owned));
+        }
+        if self.root_run_id.is_none() {
+            self.root_run_id = ctx.root_run_id.clone().or_else(|| ctx.run_id.clone());
+        }
+        if self.mission_id.is_none() {
+            self.mission_id = ctx.mission_id.clone().or_else(|| ctx.run_id.clone());
+        }
+        if self.hop_count.is_none() {
+            self.hop_count = Some(
+                if ctx
+                    .conversation_id
+                    .as_deref()
+                    .is_some_and(is_inbox_conversation)
+                {
+                    ctx.hop_count.saturating_add(1)
+                } else {
+                    ctx.hop_count
+                },
+            );
+        }
+        if self.source_conversation_id.is_none() {
+            self.source_conversation_id = ctx.conversation_id.clone();
+        }
+        self
     }
 }
 
-pub(crate) fn policy_from_db(value: &str) -> Result<crate::caller::PermissionPolicy> {
-    match value {
-        "standard" => Ok(crate::caller::PermissionPolicy::Standard),
-        "auto_review" => Ok(crate::caller::PermissionPolicy::AutoReview),
-        "full_access" => Ok(crate::caller::PermissionPolicy::FullAccess),
-        _ => Err(rushdino_common::AppError::Validation(
-            "invalid persisted permission policy".into(),
-        )),
-    }
-}
-
-const INBOX_PREFIX: &str = "inbox-";
+pub(crate) const INBOX_PREFIX: &str = "inbox-";
 
 pub(crate) fn is_inbox_conversation(id: &str) -> bool {
     id.starts_with(INBOX_PREFIX)
@@ -158,11 +171,11 @@ pub(crate) fn inbox_conversation_id(agent_name: &str, queue_key: &str) -> String
 
 pub(super) const SELECT_COLUMNS: &str =
     "id, from_agent, to_agent, content, read, created_at, state, \
-    reply_to_message_id, failure_reason, permission_policy, permission_task, \
+    reply_to_message_id, failure_reason, \
     assignment_tier, assignment_profile_id, assignment_model, \
     mission_id, root_chat_conversation_id, root_run_id, loop_id, kind, \
-    expected_proof, boundaries, oversight_override, artifact_refs_json, \
-    hop_count, permission_verified, channel_card";
+    expected_proof, boundaries, artifact_refs_json, \
+    hop_count, channel_card";
 
 pub struct AgentMessageStore {
     pub(super) pool: Arc<SqlitePool>,
@@ -190,8 +203,6 @@ impl AgentMessageStore {
 
     pub(super) fn map_row(row: sqlx::sqlite::SqliteRow) -> Result<AgentMessage> {
         let state: String = row.try_get("state")?;
-        let permission_verified = row.try_get::<i64, _>("permission_verified").unwrap_or(0) != 0;
-        let stored_task: Option<String> = row.try_get("permission_task")?;
         let artifact_refs_json: Option<String> = row.try_get("artifact_refs_json")?;
         let artifact_refs = artifact_refs_json
             .as_deref()
@@ -219,18 +230,9 @@ impl AgentMessageStore {
             kind: row.try_get("kind")?,
             expected_proof: row.try_get("expected_proof")?,
             boundaries: row.try_get("boundaries")?,
-            oversight_override: row.try_get("oversight_override")?,
             artifact_refs,
             hop_count,
             channel_card: row.try_get("channel_card")?,
-            permission_policy: policy_from_db(&row.try_get::<String, _>("permission_policy")?)?,
-            // Unverified legacy/forged rows cannot supply operator authorization for Auto Review.
-            permission_task: if permission_verified {
-                stored_task
-            } else {
-                None
-            },
-            permission_verified,
         })
     }
 }

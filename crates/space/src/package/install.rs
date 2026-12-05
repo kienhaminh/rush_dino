@@ -3,6 +3,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::Arc,
+    time::Duration,
 };
 
 use rushdino_common::{skill_format, AppError, Result};
@@ -147,66 +148,102 @@ pub fn load_packages_from_dir(spaces_dir: &Path) -> Result<Vec<Arc<dyn Space>>> 
     Ok(out)
 }
 
+const GIT_CLONE_TIMEOUT: Duration = Duration::from_secs(60);
+
+pub(super) async fn clone_remote_git(source: &str, dest: &Path, timeout_duration: Duration) -> Result<()> {
+    let mut command = Command::new("git");
+    command
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .args(["clone", "--depth", "1", "--", source])
+        .arg(dest)
+        .kill_on_drop(true);
+    let output = tokio::time::timeout(timeout_duration, command.output())
+        .await
+        .map_err(|_| {
+            AppError::Validation(format!(
+                "git clone timed out after {}s for `{source}`",
+                timeout_duration.as_secs()
+            ))
+        })?
+        .map_err(AppError::Io)?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        return Err(AppError::Validation(format!(
+            "git clone failed for `{source}`: {stderr}"
+        )));
+    }
+    Ok(())
+}
+
 pub async fn install_package_from_source(
     source: &str,
     spaces_dir: &Path,
 ) -> Result<(FolderSpace, PathBuf)> {
-    let source = source.trim();
+    let source = source.trim().to_owned();
     if source.is_empty() || source.starts_with('-') || source.chars().any(char::is_control) {
         return Err(AppError::Validation(
             "space install source must be a non-empty local path or git URL".into(),
         ));
     }
 
-    fs::create_dir_all(spaces_dir)?;
-    let staging = tempfile::Builder::new()
-        .prefix(".install-")
-        .tempdir_in(spaces_dir)?;
-    let staged_pkg = staging.path().join("pkg");
+    let spaces_dir = spaces_dir.to_owned();
+    let remote_git = is_remote_git_url(&source);
+    let source_for_prep = source.clone();
+    let spaces_dir_for_prep = spaces_dir.clone();
 
-    if write_bundled_package(source, &staged_pkg)? {
-        // Bundled package assets written to staging directory.
-    } else if is_remote_git_url(source) {
-        let output = Command::new("git")
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .args(["clone", "--depth", "1", "--", source])
-            .arg(&staged_pkg)
-            .output()
-            .await
-            .map_err(AppError::Io)?;
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-            return Err(AppError::Validation(format!(
-                "git clone failed for `{source}`: {stderr}"
-            )));
+    let (staging, staged_pkg) = tokio::task::spawn_blocking(move || -> Result<_> {
+        fs::create_dir_all(&spaces_dir_for_prep)?;
+        let staging = tempfile::Builder::new()
+            .prefix(".install-")
+            .tempdir_in(&spaces_dir_for_prep)?;
+        let staged_pkg = staging.path().join("pkg");
+
+        if write_bundled_package(&source_for_prep, &staged_pkg)? {
+            // Bundled package assets written to staging directory.
+        } else if !remote_git {
+            let src_path = Path::new(&source_for_prep);
+            if !src_path.is_dir() {
+                return Err(AppError::Validation(format!(
+                    "space source `{source_for_prep}` is neither an existing directory nor an allowed git URL (https://, ssh://, git@)"
+                )));
+            }
+            copy_dir_no_symlinks(src_path, &staged_pkg)?;
         }
-        let git_dir = staged_pkg.join(".git");
-        if git_dir.exists() {
-            fs::remove_dir_all(&git_dir)?;
-        }
-    } else {
-        let src_path = Path::new(source);
-        if !src_path.is_dir() {
-            return Err(AppError::Validation(format!(
-                "space source `{source}` is neither an existing directory nor an allowed git URL (https://, ssh://, git@)"
-            )));
-        }
-        copy_dir_no_symlinks(src_path, &staged_pkg)?;
+
+        Ok((staging, staged_pkg))
+    })
+    .await
+    .map_err(|err| AppError::Agent(format!("space install preparation task failed: {err}")))??;
+
+    if remote_git {
+        clone_remote_git(&source, &staged_pkg, GIT_CLONE_TIMEOUT).await?;
     }
 
-    let loaded = load_package(&staged_pkg)?;
-    let target_dir = spaces_dir.join(&loaded.id);
-    if target_dir.exists() {
-        return Err(AppError::Conflict(format!(
-            "space package `{}` is already installed at `{}`",
-            loaded.id,
-            target_dir.display()
-        )));
-    }
+    tokio::task::spawn_blocking(move || -> Result<(FolderSpace, PathBuf)> {
+        let _staging = staging;
+        if remote_git {
+            let git_dir = staged_pkg.join(".git");
+            if git_dir.exists() {
+                fs::remove_dir_all(&git_dir)?;
+            }
+        }
 
-    fs::rename(&staged_pkg, &target_dir)?;
-    let final_loaded = load_package(&target_dir)?;
-    Ok((final_loaded, target_dir))
+        let loaded = load_package(&staged_pkg)?;
+        let target_dir = spaces_dir.join(&loaded.id);
+        if target_dir.exists() {
+            return Err(AppError::Conflict(format!(
+                "space package `{}` is already installed at `{}`",
+                loaded.id,
+                target_dir.display()
+            )));
+        }
+
+        fs::rename(&staged_pkg, &target_dir)?;
+        let final_loaded = load_package(&target_dir)?;
+        Ok((final_loaded, target_dir))
+    })
+    .await
+    .map_err(|err| AppError::Agent(format!("space install finalization task failed: {err}")))?
 }
 
 pub fn remove_package_dir(spaces_dir: &Path, id: &str) -> Result<bool> {

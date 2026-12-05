@@ -1,3 +1,4 @@
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use rand::RngCore;
@@ -6,6 +7,15 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 const PAIRING_HTTP_TIMEOUT: Duration = Duration::from_secs(5);
+
+fn shared_pairing_client() -> &'static Client {
+    static CLIENT: OnceLock<Client> = OnceLock::new();
+    CLIENT.get_or_init(|| {
+        Client::builder()
+            .build()
+            .expect("failed to build shared pairing HTTP client")
+    })
+}
 
 #[derive(Debug, Clone)]
 pub struct ActivePairing {
@@ -71,15 +81,20 @@ pub fn generate_challenge() -> (String, String) {
     (request_secret, challenge_hash)
 }
 
-pub fn default_device_name() -> String {
-    let from_env = ["HOSTNAME", "COMPUTERNAME"]
+pub fn default_device_name_from_env() -> Option<String> {
+    ["HOSTNAME", "COMPUTERNAME"]
         .into_iter()
         .find_map(|key| {
             std::env::var(key)
                 .ok()
                 .map(|val| val.trim().to_owned())
                 .filter(|val| !val.is_empty())
-        });
+        })
+        .map(|name| name.chars().take(64).collect())
+}
+
+pub fn default_device_name() -> String {
+    let from_env = default_device_name_from_env();
 
     #[cfg(target_os = "macos")]
     let resolved = from_env.or_else(|| {
@@ -103,13 +118,11 @@ pub fn default_device_name() -> String {
 /// Verifies `/healthz` reachability and initiates a challenge-bound pairing request.
 pub async fn start_pairing(base_url: &str, device_name: &str) -> Result<ActivePairing, String> {
     let base_url = base_url.trim_end_matches('/').to_owned();
-    let client = Client::builder()
-        .timeout(PAIRING_HTTP_TIMEOUT)
-        .build()
-        .map_err(|err| format!("Failed to initialize HTTP client: {err}"))?;
+    let client = shared_pairing_client();
 
     let health_resp = client
         .get(format!("{base_url}/healthz"))
+        .timeout(PAIRING_HTTP_TIMEOUT)
         .send()
         .await
         .map_err(|err| format_connection_error(&base_url, &err.to_string()))?;
@@ -137,6 +150,7 @@ pub async fn start_pairing(base_url: &str, device_name: &str) -> Result<ActivePa
 
     let resp = client
         .post(format!("{base_url}/api/pair/start"))
+        .timeout(PAIRING_HTTP_TIMEOUT)
         .json(&StartPairBody {
             device_name,
             challenge_hash: &challenge_hash,
@@ -176,13 +190,11 @@ pub async fn start_pairing(base_url: &str, device_name: &str) -> Result<ActivePa
 }
 
 pub async fn poll_pairing(pairing: &ActivePairing) -> Result<PairingPollResult, String> {
-    let client = Client::builder()
-        .timeout(PAIRING_HTTP_TIMEOUT)
-        .build()
-        .map_err(|err| format!("Failed to initialize HTTP client: {err}"))?;
+    let client = shared_pairing_client();
 
     let resp = client
         .post(format!("{}/api/pair/complete", pairing.base_url))
+        .timeout(PAIRING_HTTP_TIMEOUT)
         .json(&CompletePairBody {
             request_id: &pairing.request_id,
             request_secret: &pairing.request_secret,

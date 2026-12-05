@@ -164,17 +164,16 @@ async fn system_capabilities_reports_layers_clis_and_redacts_secrets() {
         .tool_registry()
         .get("capabilities")
         .expect("capabilities tool");
-    let caps_raw = rushdino_agent::runtime_context::with_tool_execution_context(
-        rushdino_agent::runtime_context::ToolExecutionContext {
-            actor_id: "forge".to_owned(),
-            conversation_id: Some("inbox-forge@desktop".to_owned()),
-            run_id: Some("run-cap-1".to_owned()),
-            ..Default::default()
-        },
-        caps_tool.execute(serde_json::json!({})),
-    )
-    .await
-    .expect("in-process capabilities");
+    let ctx = rushdino_agent::runtime_context::ToolExecutionContext {
+        actor_id: "forge".to_owned(),
+        conversation_id: Some("inbox-forge@desktop".to_owned()),
+        run_id: Some("run-cap-1".to_owned()),
+        ..Default::default()
+    };
+    let caps_raw = caps_tool
+        .execute_with_context(&ctx, serde_json::json!({}))
+        .await
+        .expect("in-process capabilities");
     let caps_json: Value = serde_json::from_str(&caps_raw).expect("capabilities json");
     assert!(caps_json["localClis"].is_array(), "{caps_json}");
     let denied_res = reqwest::Client::new()

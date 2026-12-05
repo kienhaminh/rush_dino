@@ -1,16 +1,16 @@
 mod config;
 mod resolve;
+pub(crate) mod subscriptions;
 
 use std::sync::{atomic::Ordering, Arc};
 
 use rushdino_agent::{
-    engine_deps::EngineBuildInput, tool_registry::Tool, AgentConfig, AgentEngine,
+    engine_deps::EngineBuildInput, jev::JevClient, AgentConfig, AgentEngine, ToolContributor,
 };
-use rushdino_common::jev::JevClient;
 use rushdino_common::{
     config::{AuthMethod, Provider},
     service_usage::ServiceUsageStore,
-    AppConfig, CredentialsConfig, Result,
+    Result,
 };
 use rushdino_providers::{types::ProviderConfig, ProviderService};
 
@@ -19,10 +19,15 @@ use crate::{
     runtime_state::{RuntimeState, RuntimeStatus},
 };
 
-pub(crate) use config::provider_config_from_profile;
-pub use config::provider_kind_label;
+pub(crate) use config::{provider_config_from_profile_with_cache, provider_kind_label, TokenSourceCache};
+#[cfg(test)]
+pub(crate) use resolve::resolve_default_provider;
+#[cfg(test)]
 pub use resolve::resolve_selected_provider;
-pub(crate) use resolve::{profile_model, resolve_default_provider, DEFAULT_MAIN_MODEL};
+pub(crate) use resolve::{
+    resolve_default_provider_with_deps, resolve_selected_provider_with_deps, ProviderResolveDeps,
+    DEFAULT_MAIN_MODEL,
+};
 
 #[derive(Debug)]
 pub struct ResolvedRuntimeProvider {
@@ -31,88 +36,73 @@ pub struct ResolvedRuntimeProvider {
     pub provider_config: ProviderConfig,
 }
 
-pub fn collect_trace_secrets(credentials: &CredentialsConfig) -> Vec<String> {
-    let mut secrets = Vec::new();
-    for key in [
-        credentials.brave_api_key.as_ref(),
-        credentials.typesafe_api_key.as_ref(),
-        credentials.gemini_api_key.as_ref(),
-        credentials.api_secret.as_ref(),
-    ] {
-        if let Some(value) = key.map(|s| s.trim()).filter(|v| !v.is_empty()) {
-            secrets.push(value.to_owned());
-        }
-    }
-    for profile in credentials.profiles.values() {
-        for value in [
-            profile.api_key.as_ref(),
-            profile.access_token.as_ref(),
-            profile.refresh_token.as_ref(),
-        ] {
-            if let Some(value) = value.map(|s| s.trim()).filter(|v| !v.is_empty()) {
-                secrets.push(value.to_owned());
-            }
-        }
-    }
-    for token in credentials.telegram_bot_tokens.values() {
-        let trimmed = token.trim();
-        if !trimmed.is_empty() {
-            secrets.push(trimmed.to_owned());
-        }
-    }
-    secrets
-}
-
 /// Reload configuration and rebuild the agent engine.
 pub async fn refresh_runtime_from_disk(
     runtime: &RuntimeState,
     mcp_manager: Option<&McpManager>,
 ) -> Result<()> {
     let _refresh = runtime.refresh_lock.lock().await;
-    let _config = runtime.config_write_lock.lock().await;
-    let file_lock = runtime.lock_config_file().await?;
-    let config = Arc::new(AppConfig::load_from_path(runtime.config_path())?);
-    let credentials =
-        CredentialsConfig::load_from_path(runtime.credentials_path())?.with_env_fallbacks();
-    drop(file_lock);
+    let guard = runtime.config_store().lock_write().await?;
+    let config = Arc::new(guard.load_config()?);
+    let credentials = guard.load_credentials_with_env()?;
+    drop(guard);
+    runtime.update_redactor(&credentials);
     let mut status = RuntimeStatus::default();
-    let resolve_res =
-        crate::background_choice::resolve(config.as_ref(), runtime.credentials_path()).await;
+    let resolve_res = resolve_default_provider_with_deps(
+        config.as_ref(),
+        &credentials,
+        runtime.credentials_path(),
+        ProviderResolveDeps {
+            catalogs: Some(runtime.catalogs()),
+            cli_providers: Some(runtime.cli_providers()),
+            token_sources: Some(runtime.token_sources()),
+        },
+    )
+    .await;
 
     match resolve_res {
         Ok(resolved) => {
+            // Re-read credentials after `resolve` in case OAuth token rotation persisted new secrets.
+            let credentials = runtime
+                .config_store()
+                .load_credentials_with_env_cached()
+                .map(|c| (*c).clone())
+                .unwrap_or(credentials);
+            runtime.update_redactor_from_env_credentials(&credentials);
             let pool = runtime.pool();
             let service_usage = Arc::new(ServiceUsageStore::new(pool.clone()));
             let provider = Arc::new(ProviderService::from_config(&resolved.provider_config)?);
 
-            let review_jev = credentials
-                .typesafe_api_key
-                .clone()
-                .filter(|key| !key.trim().is_empty())
-                .map(|key| {
-                    #[cfg(feature = "test-support")]
-                    if let Some(client) = runtime.test_jev.load_full() {
-                        return Ok(Arc::new(
-                            (*client).clone().with_usage_store(service_usage.clone()),
-                        ));
-                    }
-                    JevClient::new(key)
-                        .map(|client| Arc::new(client.with_usage_store(service_usage.clone())))
-                })
-                .transpose()?;
             let jev = if config.agent.jev {
-                review_jev.clone()
+                credentials
+                    .typesafe_api_key
+                    .clone()
+                    .filter(|key| !key.trim().is_empty())
+                    .map(|key| {
+                        #[cfg(feature = "test-support")]
+                        if let Some(client) = runtime.test_jev.load_full() {
+                            return Ok(Arc::new(
+                                (*client).clone().with_usage_store(service_usage.clone()),
+                            ));
+                        }
+                        JevClient::new(key)
+                            .map(|client| Arc::new(client.with_usage_store(service_usage.clone())))
+                    })
+                    .transpose()?
             } else {
                 None
             };
 
-            let auth_method = match &resolved.provider_config {
-                ProviderConfig::OpenRouter { .. }
-                | ProviderConfig::OpenCode { .. }
-                | ProviderConfig::Vercel { .. } => AuthMethod::ApiKey,
-                // OpenAI and Anthropic connect only by subscription sign-in.
-                ProviderConfig::OpenAI { .. } | ProviderConfig::Anthropic { .. } => {
-                    AuthMethod::OAuth
+            let auth_method = if provider.is_cli_headless() {
+                AuthMethod::Cli
+            } else {
+                match resolved.provider_kind {
+                    // OpenAI and Anthropic connect only by subscription sign-in (or CLI handled above).
+                    Provider::OpenAI | Provider::Anthropic => AuthMethod::OAuth,
+                    Provider::Antigravity => AuthMethod::Cli,
+                    Provider::OpenRouter | Provider::OpenCode | Provider::Vercel => {
+                        AuthMethod::ApiKey
+                    }
                 }
             };
             let agent_config = AgentConfig {
@@ -136,41 +126,47 @@ pub async fn refresh_runtime_from_disk(
                 compaction: config.compaction.clone(),
                 pinned_instructions_max_chars: config.prompt.pinned_instructions_max_chars,
                 auto_recovery: config.agent.auto_recovery,
+                context_window_lookup: Some(runtime.catalogs().context_window_lookup()),
                 ..AgentConfig::default()
             };
-            let extra_tools: Vec<Arc<dyn Tool>> = crate::agent_tools::build_core_backend_tools(
-                runtime.spaces().cloned(),
-                runtime.config_path().to_path_buf(),
-                runtime.credentials_path().to_path_buf(),
-                Some(resolved.profile_id.clone()),
-                Some(resolved.provider_kind.clone()),
-            );
-            let mut engine_inner = AgentEngine::new(
+            let tool_contributors: Vec<Arc<dyn ToolContributor>> = vec![Arc::new(
+                crate::agent_tools::ServerCoreToolContributor {
+                    pool: runtime.pool(),
+                    channel_platforms: runtime.channel_platforms_slot(),
+                    spaces: runtime.spaces().cloned(),
+                    config_path: runtime.config_path().to_path_buf(),
+                    credentials_path: runtime.credentials_path().to_path_buf(),
+                    effective_profile_id: Some(resolved.profile_id.clone()),
+                    effective_provider_kind: Some(resolved.provider_kind.clone()),
+                },
+            )];
+            let engine_inner = AgentEngine::new(
                 EngineBuildInput {
                     provider,
                     pool,
                     home_dir: config.data_dir.clone(),
-                    brave_api_key: credentials.brave_api_key.clone(),
-                    brave_search_endpoint: config.brave_search_endpoint.clone(),
+                    tinyfish_api_key: credentials.tinyfish_api_key.clone(),
+                    tinyfish_search_endpoint: config.tinyfish_search_endpoint.clone(),
                     allowed_external_hosts: config.security.allowed_external_hosts.clone(),
                     gemini_api_key: credentials.gemini_api_key.clone(),
                     config: agent_config,
                     runtime: runtime.agent_runtime(),
                     system_broker: runtime.system_broker(),
                     jev,
-                    review_jev,
                     tracing_config: config.tracing.clone(),
-                    trace_secrets: collect_trace_secrets(&credentials),
+                    trace_secrets: credentials.secret_values(),
+                    shared_redactor: Some(runtime.redactor().clone()),
                     safety: runtime.safety().clone(),
                     capabilities: config.capabilities.clone(),
                     background: Some(Arc::new(runtime.background_choices())),
                     background_processes: runtime.background_processes().clone(),
-                    extra_tools,
+                    tool_contributors,
+                    thinking_level_override: Some(runtime.thinking_level_override.clone()),
                 },
                 provider_kind_label(&resolved.provider_kind).to_owned(),
                 auth_method,
             )?;
-            engine_inner.set_thinking_level_override_arc(runtime.thinking_level_override.clone());
+            engine_inner.set_live_stream_bus(runtime.live_stream_bus());
             engine_inner.hydrate_bots().await?;
             // Re-register MCP tools into the fresh engine's tool registry.
             if let Some(mgr) = mcp_manager {
@@ -191,7 +187,22 @@ pub async fn refresh_runtime_from_disk(
             status.effective_provider_kind = Some(resolved.provider_kind);
             status.unavailable_error = None;
             status.chat_ready = true;
-            runtime.update_available(config, engine, status);
+            // Re-read config and credentials under ConfigWriteGuard so concurrent non-reload
+            // config/thinking_level/spaces updates are never overwritten by a stale snapshot.
+            let publish_guard = runtime.config_store().lock_write().await?;
+            let latest_config = Arc::new(publish_guard.load_config()?);
+            let latest_credentials = publish_guard.load_credentials_with_env()?;
+            runtime.update_redactor(&latest_credentials);
+            runtime.sync_thinking_level(&latest_config);
+            runtime.safety().set_limits(latest_config.limits.clone());
+            if latest_config.spaces != config.spaces {
+                if let Some(spaces) = runtime.spaces() {
+                    spaces.register_into_engine(&engine);
+                }
+            }
+            runtime.update_available(latest_config, engine, status);
+            drop(publish_guard);
+            runtime.agent_runtime().commit_notifier().notify_all();
         }
         Err(err) => {
             if let Some(previous) = runtime.engine_opt() {
@@ -199,7 +210,15 @@ pub async fn refresh_runtime_from_disk(
             }
             status.unavailable_error = Some(err.to_string());
             tracing::info!("provider connection required: {err}");
-            runtime.update_unavailable(config, status);
+            let publish_guard = runtime.config_store().lock_write().await?;
+            let latest_config = Arc::new(publish_guard.load_config()?);
+            let latest_credentials = publish_guard.load_credentials_with_env()?;
+            runtime.update_redactor(&latest_credentials);
+            runtime.sync_thinking_level(&latest_config);
+            runtime.safety().set_limits(latest_config.limits.clone());
+            runtime.update_unavailable(latest_config, status);
+            drop(publish_guard);
+            runtime.agent_runtime().commit_notifier().notify_all();
         }
     }
 

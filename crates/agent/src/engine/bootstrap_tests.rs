@@ -10,8 +10,7 @@ fn prompt_in(
     home: &std::path::Path,
     main_bot: Option<&crate::agent_manager::AgentTemplate>,
 ) -> SystemPromptParams {
-    let memory = MemoryManager::new(home.to_path_buf());
-    system_prompt_params(&AgentConfig::default(), &memory, vec![], vec![], main_bot, &[])
+    system_prompt_params(&AgentConfig::default(), home, vec![], vec![], main_bot, &[])
 }
 
 #[test]

@@ -14,7 +14,9 @@ use sha2::{Digest, Sha256};
 use sqlx::{sqlite::SqliteRow, Row, SqlitePool};
 use uuid::Uuid;
 
-use rushdino_common::{jev::JevClient, AppError, Result};
+use rushdino_common::{AppError, Result};
+
+use crate::jev::JevClient;
 
 /// Characters of pin text delivered to one context when the configuration names no budget.
 pub const DEFAULT_BUDGET_CHARS: usize = 2000;

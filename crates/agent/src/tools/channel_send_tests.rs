@@ -1,5 +1,8 @@
 use super::*;
-use crate::runtime_context::{with_tool_execution_context, RootChat, ToolExecutionContext};
+use crate::{
+    runtime_context::{RootChat, ToolExecutionContext},
+    tool_contract::Tool,
+};
 
 async fn pool_with_channels() -> (tempfile::TempDir, Arc<SqlitePool>) {
     let dir = tempfile::tempdir().unwrap();
@@ -63,12 +66,13 @@ async fn queued(pool: &SqlitePool, channel: &str) -> Vec<(String, String)> {
 async fn an_office_turn_posts_into_a_seated_channel() {
     let (_dir, pool) = pool_with_channels().await;
     let tool = ChannelSendTool::new(pool.clone());
-    let out = with_tool_execution_context(
-        office_turn("sales"),
-        tool.execute(json!({ "channel_id": "vip", "text": "New delivery date: Friday" })),
-    )
-    .await
-    .unwrap();
+    let out = tool
+        .execute_with_context(
+            &office_turn("sales"),
+            json!({ "channel_id": "vip", "text": "New delivery date: Friday" }),
+        )
+        .await
+        .unwrap();
     assert!(out.contains("\"queued\":true"), "{out}");
     assert_eq!(
         queued(&pool, "vip").await,
@@ -80,14 +84,16 @@ async fn an_office_turn_posts_into_a_seated_channel() {
 async fn listing_shows_only_the_callers_seats() {
     let (_dir, pool) = pool_with_channels().await;
     let tool = ChannelSendTool::new(pool);
-    let out = with_tool_execution_context(office_turn("sales"), tool.execute(json!({})))
+    let out = tool
+        .execute_with_context(&office_turn("sales"), json!({}))
         .await
         .unwrap();
     assert!(
         out.contains("\"vip\"") && out.contains("\"other\""),
         "{out}"
     );
-    let own = with_tool_execution_context(channel_turn("sales", "vip"), tool.execute(json!({})))
+    let own = tool
+        .execute_with_context(&channel_turn("sales", "vip"), json!({}))
         .await
         .unwrap();
     assert!(
@@ -100,12 +106,13 @@ async fn listing_shows_only_the_callers_seats() {
 async fn a_channel_turn_cannot_post_into_another_channel() {
     let (_dir, pool) = pool_with_channels().await;
     let tool = ChannelSendTool::new(pool.clone());
-    let err = with_tool_execution_context(
-        channel_turn("sales", "vip"),
-        tool.execute(json!({ "channel_id": "other", "text": "leak" })),
-    )
-    .await
-    .unwrap_err();
+    let err = tool
+        .execute_with_context(
+            &channel_turn("sales", "vip"),
+            json!({ "channel_id": "other", "text": "leak" }),
+        )
+        .await
+        .unwrap_err();
     assert!(err.to_string().contains("same channel"), "{err}");
     assert!(queued(&pool, "other").await.is_empty());
 }
@@ -119,25 +126,27 @@ async fn observers_unseated_bots_and_inactive_channels_are_refused() {
         ("watcher", "other", "no seat"),
         ("sales", "held", "pending"),
     ] {
-        let err = with_tool_execution_context(
-            office_turn(actor),
-            tool.execute(json!({ "channel_id": channel, "text": "hi" })),
-        )
-        .await
-        .unwrap_err();
+        let err = tool
+            .execute_with_context(
+                &office_turn(actor),
+                json!({ "channel_id": channel, "text": "hi" }),
+            )
+            .await
+            .unwrap_err();
         assert!(
             err.to_string().contains(expected),
             "{actor}/{channel}: {err}"
         );
     }
-    let background = with_tool_execution_context(
-        ToolExecutionContext {
-            turn: Turn::Background,
-            ..office_turn("sales")
-        },
-        tool.execute(json!({ "channel_id": "vip", "text": "hi" })),
-    )
-    .await
-    .unwrap_err();
+    let background = tool
+        .execute_with_context(
+            &ToolExecutionContext {
+                turn: Turn::Background,
+                ..office_turn("sales")
+            },
+            json!({ "channel_id": "vip", "text": "hi" }),
+        )
+        .await
+        .unwrap_err();
     assert!(background.to_string().contains("background"));
 }

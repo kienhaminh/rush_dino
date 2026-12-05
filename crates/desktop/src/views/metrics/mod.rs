@@ -40,8 +40,9 @@ use gpui::{
     size,
 };
 use gpui_component::{
-    Disableable, IconName, Sizable as _, h_flex, spinner::Spinner, tooltip::Tooltip, v_flex,
+    Disableable, Sizable as _, h_flex, spinner::Spinner, tooltip::Tooltip, v_flex,
 };
+use gpui_kit_assets::IconName as KitIcon;
 
 use crate::state::{AppState, NavSection, SettingsSectionKind};
 use crate::theme::{
@@ -51,13 +52,25 @@ use crate::theme::{
 
 use self::model::{
     Kpi, LOAD_ERROR_TITLE, LoadState, MetricsRange, NO_MEASUREMENTS, NO_SERIES, Overview,
-    SERVER_NOT_READY, SUBTITLE, compact, duration, label, latency_tooltip, metrics_path, nice_max, number,
+    SERVER_NOT_READY, compact, duration, label, latency_tooltip, metrics_path, nice_max, number,
     percent, token_stack, token_tooltip, tz_offset_minutes,
 };
 
 const CHART_HEIGHT: f32 = 132.0;
 const SPARK_HEIGHT: f32 = 22.0;
 const AXIS_WIDTH: f32 = 44.0;
+
+/// Whether `MetricsPanel` should reload overview (and force-refresh the active tab once
+/// overview lands) on an `AppState` notification. Reloads when the panel becomes visible
+/// or owes an initial/post-reconnect load, while suppressing duplicate in-flight loads.
+pub(crate) fn should_reload_on_metrics_observe(
+    visible: bool,
+    was_visible: bool,
+    needs_load: bool,
+    loading: bool,
+) -> bool {
+    visible && !loading && (!was_visible || needs_load)
+}
 
 pub struct MetricsPanel {
     app_state: Entity<AppState>,
@@ -66,19 +79,41 @@ pub struct MetricsPanel {
     /// A read is owed: set at start and when one was refused because the server was not
     /// ready, so the page loads by itself once it is.
     needs_load: bool,
+    was_visible: bool,
     /// The Developer-mode tabs, each loaded only while it is shown.
     tabs: tabs::TabsState,
+    last_connection_generation: u64,
     _subscriptions: Vec<Subscription>,
 }
 
 impl MetricsPanel {
     pub fn new(app_state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
+        let initial_gen = app_state.read(cx).connection_generation;
         // Loads when the section is shown and the server is ready; no polling.
-        let sub = cx.observe(&app_state, |this, _, cx| {
-            if this.needs_load && !this.load.loading && this.visible(cx) {
+        let sub = cx.observe(&app_state, |this, state, cx| {
+            #[cfg(feature = "visual-snapshot")]
+            if snapshot::current().is_some() {
+                return;
+            }
+            let next_gen = state.read(cx).connection_generation;
+            if next_gen != this.last_connection_generation {
+                this.last_connection_generation = next_gen;
+                this.load = LoadState::default();
+                this.needs_load = true;
+                this.tabs = tabs::TabsState::default();
+            }
+            let visible = this.visible(cx);
+            let should_reload = should_reload_on_metrics_observe(
+                visible,
+                this.was_visible,
+                this.needs_load,
+                this.load.loading,
+            );
+            this.was_visible = visible;
+            if should_reload {
                 this.reload(cx);
-            } else if this.visible(cx) {
-                // A tab shown again (Developer mode turned back on, the section reopened)
+            } else if visible && !this.load.loading {
+                // A tab shown again (Developer mode turned back on, or sub-tab switched)
                 // loads when its range or filter changed meanwhile or it never loaded.
                 this.ensure_tab(false, cx);
             }
@@ -89,11 +124,23 @@ impl MetricsPanel {
             range: MetricsRange::default(),
             load: LoadState::default(),
             needs_load: true,
+            was_visible: false,
             tabs: tabs::TabsState::default(),
+            last_connection_generation: initial_gen,
             _subscriptions: vec![sub],
         };
         #[cfg(feature = "visual-snapshot")]
-        panel.apply_snapshot();
+        {
+            panel.apply_snapshot();
+            if snapshot::current().is_some() {
+                panel.was_visible = panel.visible(cx);
+                return panel;
+            }
+        }
+        if panel.visible(cx) {
+            panel.was_visible = true;
+            panel.reload(cx);
+        }
         panel
     }
 
@@ -145,6 +192,7 @@ impl MetricsPanel {
         };
         let rt = state.runtime().clone();
         self.needs_load = false;
+        self.tabs.mark_stale();
         let sent = self.load.start();
         let offset = tz_offset_minutes(chrono::Local::now().offset().local_minus_utc());
         let path = metrics_path(self.range, offset);
@@ -605,36 +653,25 @@ impl Render for MetricsPanel {
         )
         .disabled(!ready);
         let refresh = secondary_button("metrics-refresh")
-            .icon(IconName::Redo)
+            .icon(KitIcon::RotateCw)
             .label("Refresh")
             .small()
             .loading(self.load.loading)
             .disabled(!ready || self.load.loading)
             .on_click(cx.listener(|this, _, _, cx| this.reload(cx)));
 
-        // The section's header row: its blank part drags the window.
-        let header = crate::shell::window_drag(h_flex().id("metrics-header"))
+        let header = h_flex()
             .w_full()
             .justify_between()
             .items_start()
             .gap_4()
             .child(
-                v_flex()
-                    .gap_1()
-                    .child(
-                        div()
-                            .text_size(TYPE_TITLE)
-                            .line_height(px(26.0))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(rush.text)
-                            .child("Metrics"),
-                    )
-                    .child(
-                        div()
-                            .text_size(TYPE_SECONDARY)
-                            .text_color(rush.text_muted)
-                            .child(SUBTITLE),
-                    ),
+                div()
+                    .text_size(TYPE_TITLE)
+                    .line_height(px(26.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rush.text)
+                    .child("Metrics"),
             )
             .child(h_flex().gap_2().items_center().child(range_control).child(refresh));
 
@@ -643,7 +680,7 @@ impl Render for MetricsPanel {
                 .gap_2()
                 .p_3()
                 .rounded(RADIUS_XS)
-                .bg(rush.danger.opacity(0.08))
+                .bg(rush.danger_surface)
                 .child(heading(LOAD_ERROR_TITLE, &rush))
                 .child(muted(message, &rush))
                 .when(retry, |this| {

@@ -13,6 +13,8 @@ async fn core_startup_and_provider_refresh_leave_background_work_pending() {
     let config_path = home.path().join("config.toml");
     let credentials_path = home.path().join("credentials.toml");
     let mut config = AppConfig::load_from_path(&config_path).unwrap();
+    config.local_clis.discover_system_paths = false;
+    config.save_to_path(&config_path).unwrap();
     let credentials = CredentialsConfig::default();
     credentials.save_to_path(&credentials_path).unwrap();
     let pool = Arc::new(
@@ -21,7 +23,7 @@ async fn core_startup_and_provider_refresh_leave_background_work_pending() {
             .unwrap(),
     );
     let store = AgentMessageStore::new(pool.clone());
-    sqlx::query("INSERT INTO dream_runs (id,scope,trigger,status,started_at) VALUES ('stale','global','manual','running','2020-01-01T00:00:00Z')")
+    sqlx::query("INSERT INTO dream_runs (id,trigger,status,started_at) VALUES ('stale','manual','running','2020-01-01T00:00:00Z')")
         .execute(pool.as_ref())
         .await
         .unwrap();
@@ -80,8 +82,8 @@ async fn core_startup_and_provider_refresh_leave_background_work_pending() {
         profile_id: "fixture".into(),
         model: "fixture".into(),
     });
-    config.save_to_path(&state.config_path).unwrap();
-    let mut credentials = CredentialsConfig::load_from_path(&state.credentials_path).unwrap();
+    config.save_to_path(state.config_path()).unwrap();
+    let mut credentials = CredentialsConfig::load_from_path(state.credentials_path()).unwrap();
     credentials.profiles.insert(
         "fixture".into(),
         ProfileSecrets {
@@ -89,7 +91,7 @@ async fn core_startup_and_provider_refresh_leave_background_work_pending() {
             ..Default::default()
         },
     );
-    credentials.save_to_path(&state.credentials_path).unwrap();
+    credentials.save_to_path(state.credentials_path()).unwrap();
     let bot_mgr = rushdino_agent::AgentManager::with_pool(pool.clone(), home.path().join("agents"));
     bot_mgr
         .save_bot(&rushdino_agent::AgentTemplate {
@@ -110,14 +112,9 @@ async fn core_startup_and_provider_refresh_leave_background_work_pending() {
             inbox_enabled: true,
             claim_tags: None,
             temperament: None,
-            owns: None,
-            anti_jobs: None,
-            oversight: None,
-            proof_requirements: None,
             space_owner: None,
             space_id: None,
             space_lead: false,
-            sandbox_policy: None,
         })
         .await
         .unwrap();
@@ -148,7 +145,7 @@ async fn core_startup_and_provider_refresh_leave_background_work_pending() {
     let connected = config.clone();
     config.profiles.clear();
     config.chat_model_choice = None;
-    config.save_to_path(&state.config_path).unwrap();
+    config.save_to_path(state.config_path()).unwrap();
     crate::refresh_engine_provider(&state).await.unwrap();
     assert!(state.engine_opt().is_none());
     let clone = state.clone();
@@ -165,7 +162,7 @@ async fn core_startup_and_provider_refresh_leave_background_work_pending() {
             .status,
         "interrupted"
     );
-    connected.save_to_path(&state.config_path).unwrap();
+    connected.save_to_path(state.config_path()).unwrap();
     crate::refresh_engine_provider(&state).await.unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {

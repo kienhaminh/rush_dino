@@ -3,7 +3,7 @@
 
 use std::{borrow::Cow, collections::HashSet, sync::Arc};
 
-use rushdino_agent::{tool_registry::Tool, AgentTemplate, OversightLevel, Skill};
+use rushdino_agent::{tool_registry::Tool, AgentTemplate, Skill, ToolSource};
 use rushdino_common::{models::DESKTOP_CONVERSATION_ID, skill_format, AppError, Result};
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
@@ -69,10 +69,6 @@ pub struct SpaceTeammateSpec {
     pub inbox_enabled: bool,
     pub claim_tags: Option<String>,
     pub temperament: Option<String>,
-    pub owns: Option<String>,
-    pub anti_jobs: Option<String>,
-    pub oversight: Option<OversightLevel>,
-    pub proof_requirements: Option<String>,
 }
 
 impl Default for SpaceTeammateSpec {
@@ -92,16 +88,13 @@ impl Default for SpaceTeammateSpec {
             inbox_enabled: true,
             claim_tags: None,
             temperament: None,
-            owns: None,
-            anti_jobs: None,
-            oversight: None,
-            proof_requirements: None,
         }
     }
 }
 
 impl SpaceTeammateSpec {
-    fn build_agent_template(&self, space_id: &str, space_owner: Option<String>) -> AgentTemplate {
+    /// Converts this spec into an ordinary editable DB bot attached to `space_id` (`space_owner: None`).
+    pub fn to_starter_agent_template(&self, space_id: &str) -> AgentTemplate {
         AgentTemplate {
             name: self.name.clone(),
             display_name: self.display_name.clone(),
@@ -120,24 +113,10 @@ impl SpaceTeammateSpec {
             inbox_enabled: self.inbox_enabled,
             claim_tags: self.claim_tags.clone(),
             temperament: self.temperament.clone(),
-            owns: self.owns.clone(),
-            anti_jobs: self.anti_jobs.clone(),
-            oversight: self.oversight,
-            proof_requirements: self.proof_requirements.clone(),
-            space_owner,
+            space_owner: None,
             space_id: Some(space_id.to_owned()),
             space_lead: self.lead,
-            sandbox_policy: None,
         }
-    }
-
-    pub fn to_agent_template(&self, space_id: &str) -> AgentTemplate {
-        self.build_agent_template(space_id, Some(space_id.to_owned()))
-    }
-
-    /// Converts this spec into an ordinary editable DB bot attached to `space_id` (`space_owner: None`).
-    pub fn to_starter_agent_template(&self, space_id: &str) -> AgentTemplate {
-        self.build_agent_template(space_id, None)
     }
 }
 
@@ -187,10 +166,6 @@ pub trait Space: Send + Sync {
     fn migrations(&self) -> &[SpaceMigration];
     /// Read-only functions Main may call while the Space is on, named `<id>_<name>`.
     fn main_tools(&self, reader: SpaceReader) -> Vec<Arc<dyn Tool>>;
-    /// Space-owned teammates active while the Space is on.
-    fn teammates(&self) -> Vec<SpaceTeammateSpec> {
-        Vec::new()
-    }
     /// Starter bots seeded once into SQLite `bots` when the Space package is installed.
     fn starter_bots(&self) -> Vec<SpaceTeammateSpec> {
         Vec::new()
@@ -222,9 +197,9 @@ impl SpaceReader {
     }
 }
 
-/// The tool source name under which a Space's functions are registered.
-pub fn tool_source(id: &str) -> String {
-    format!("{}{id}", rushdino_agent::tool_registry::SPACE_SOURCE_PREFIX)
+/// The tool source under which a Space's functions are registered.
+pub fn tool_source(id: &str) -> ToolSource {
+    ToolSource::Space(id.to_owned())
 }
 
 pub(crate) fn validate_id(id: &str) -> Result<()> {
@@ -302,15 +277,6 @@ fn validate_bot_specs(id: &str, specs: Vec<SpaceTeammateSpec>) -> Result<Vec<Spa
         }
     }
     Ok(specs)
-}
-
-/// The teammates `space` declares, validated and tagged with `space_owner`.
-pub fn checked_teammates(space: &dyn Space) -> Result<Vec<AgentTemplate>> {
-    let id = space.id();
-    Ok(validate_bot_specs(id, space.teammates())?
-        .into_iter()
-        .map(|spec| spec.to_agent_template(id))
-        .collect())
 }
 
 /// Starter bots `space` declares, validated and converted to ordinary DB bot templates (`space_owner: None`).

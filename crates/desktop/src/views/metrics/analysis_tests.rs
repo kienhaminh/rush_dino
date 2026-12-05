@@ -25,7 +25,7 @@ fn analysis_routes_escape_their_values() {
     assert_eq!(bottlenecks_path("x"), "/api/metrics/bottlenecks?from=x");
     let a = CohortFilter { model: "gpt 6".into(), ..Default::default() };
     let path = compare_path("x", &a, &CohortFilter::default());
-    assert!(path.contains("a.model=gpt%206&a.agentId=&a.purpose=&b.model=&b.agentId=&b.purpose="));
+    assert!(path.contains("a.model=gpt%206&a.botId=&a.purpose=&b.model=&b.botId=&b.purpose="));
     assert_eq!(cache_path(MetricsRange::Week, 420, ""), "/api/metrics/prompt-cache?range=7d&tzOffsetMinutes=420");
     assert!(cache_path(MetricsRange::Day, -300, "c1").ends_with("tzOffsetMinutes=-300&conversationId=c1"));
 }
@@ -87,8 +87,8 @@ fn bottlenecks_read_like_the_web() {
         "promptParts": [{ "part": "toolResults", "tokens": 12000, "share": 0.25, "within": "history", "traceIds": ["p1", "p2"] }],
         "tools": [{ "name": "bash", "calls": 3, "resultTokens": 9000, "meanResultTokens": 3000, "carriedTokens": 18000 }],
         "skills": { "note": "Index cost is per call.", "items": [] },
-        "cacheBreaks": [{ "conversationId": "conversation-0123456789", "agentId": "main", "breaks": 2, "cacheWriteTokensAfter": 5000 }],
-        "loops": [{ "traceId": "t1", "conversationId": null, "agentId": null, "llmCalls": 30, "toolCalls": 29, "totalTokens": 900000 }]
+        "cacheBreaks": [{ "conversationId": "conversation-0123456789", "botId": "main", "breaks": 2, "cacheWriteTokensAfter": 5000 }],
+        "loops": [{ "traceId": "t1", "conversationId": null, "botId": null, "llmCalls": 30, "toolCalls": 29, "totalTokens": 900000 }]
     }))
     .unwrap();
     let s = r.sections();

@@ -1,5 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use gpui::{Bounds, Pixels, point, px, size};
 use serde::{Deserialize, Serialize};
@@ -13,6 +15,7 @@ pub const DEV_STATE_ENV: &str = "RUSHDINO_DESKTOP_DEV_STATE";
 
 const MIN_WINDOW_WIDTH: f32 = 640.0;
 const MIN_WINDOW_HEIGHT: f32 = 480.0;
+const SAVE_DEBOUNCE: Duration = Duration::from_millis(300);
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct SavedWindowBounds {
@@ -51,9 +54,145 @@ pub fn load_from(path: &Path) -> Option<DevSessionState> {
     serde_json::from_str::<DevSessionState>(&raw).ok()
 }
 
+struct Buffer {
+    path: Option<PathBuf>,
+    loaded: bool,
+    cached: Option<DevSessionState>,
+    dirty: bool,
+    last_edit: Instant,
+    worker_started: bool,
+}
+
+pub(crate) struct DebouncedDevState {
+    inner: Arc<DebouncedInner>,
+}
+
+struct DebouncedInner {
+    state: Mutex<Buffer>,
+    cvar: Condvar,
+    debounce: Duration,
+}
+
+impl DebouncedDevState {
+    pub(crate) fn new(path: Option<PathBuf>, debounce: Duration) -> Self {
+        Self {
+            inner: Arc::new(DebouncedInner {
+                state: Mutex::new(Buffer {
+                    path,
+                    loaded: false,
+                    cached: None,
+                    dirty: false,
+                    last_edit: Instant::now(),
+                    worker_started: false,
+                }),
+                cvar: Condvar::new(),
+                debounce,
+            }),
+        }
+    }
+
+    pub(crate) fn load(&self) -> Option<DevSessionState> {
+        let mut buf = self.inner.state.lock().ok()?;
+        let path = buf.path.as_ref()?;
+        if !buf.loaded {
+            buf.cached = load_from(path);
+            buf.loaded = true;
+        }
+        buf.cached.clone()
+    }
+
+    pub(crate) fn update(&self, f: impl FnOnce(&mut DevSessionState)) {
+        let Ok(mut buf) = self.inner.state.lock() else {
+            return;
+        };
+        let Some(path) = buf.path.clone() else {
+            return;
+        };
+        if !buf.loaded {
+            buf.cached = load_from(&path);
+            buf.loaded = true;
+        }
+        let current = buf.cached.get_or_insert_with(DevSessionState::default);
+        let before = current.clone();
+        f(current);
+        if *current == before {
+            return;
+        }
+        buf.dirty = true;
+        buf.last_edit = Instant::now();
+        if !buf.worker_started {
+            buf.worker_started = true;
+            let inner = Arc::clone(&self.inner);
+            let _ = std::thread::Builder::new()
+                .name("rushdino-dev-state".to_owned())
+                .spawn(move || Self::worker_loop(inner));
+        }
+        self.inner.cvar.notify_one();
+    }
+
+    pub(crate) fn flush(&self) {
+        let pending = {
+            let Ok(mut buf) = self.inner.state.lock() else {
+                return;
+            };
+            if !buf.dirty {
+                return;
+            }
+            buf.dirty = false;
+            match (buf.path.clone(), buf.cached.clone()) {
+                (Some(path), Some(state)) => Some((path, state)),
+                _ => None,
+            }
+        };
+        if let Some((path, state)) = pending {
+            save_to(&path, &state);
+        }
+    }
+
+    fn worker_loop(inner: Arc<DebouncedInner>) {
+        let Ok(mut buf) = inner.state.lock() else {
+            return;
+        };
+        loop {
+            while !buf.dirty {
+                let Ok(next) = inner.cvar.wait(buf) else {
+                    return;
+                };
+                buf = next;
+            }
+            let elapsed = buf.last_edit.elapsed();
+            if elapsed < inner.debounce {
+                let wait_for = inner.debounce - elapsed;
+                let Ok((next, _)) = inner.cvar.wait_timeout(buf, wait_for) else {
+                    return;
+                };
+                buf = next;
+                continue;
+            }
+            buf.dirty = false;
+            let snapshot = match (buf.path.clone(), buf.cached.clone()) {
+                (Some(path), Some(state)) => Some((path, state)),
+                _ => None,
+            };
+            drop(buf);
+            if let Some((path, state)) = snapshot {
+                save_to(&path, &state);
+            }
+            let Ok(next) = inner.state.lock() else {
+                return;
+            };
+            buf = next;
+        }
+    }
+}
+
+fn global_store() -> &'static DebouncedDevState {
+    static STORE: OnceLock<DebouncedDevState> = OnceLock::new();
+    STORE.get_or_init(|| DebouncedDevState::new(dev_state_path(), SAVE_DEBOUNCE))
+}
+
 pub fn load() -> Option<DevSessionState> {
-    let path = dev_state_path()?;
-    load_from(&path)
+    global_store().load()
 }
 
 pub fn save_to(path: &Path, state: &DevSessionState) {
@@ -73,12 +212,11 @@ pub fn save_to(path: &Path, state: &DevSessionState) {
 }
 
 pub fn update(f: impl FnOnce(&mut DevSessionState)) {
-    let Some(path) = dev_state_path() else {
-        return;
-    };
-    let mut current = load_from(&path).unwrap_or_default();
-    f(&mut current);
-    save_to(&path, &current);
+    global_store().update(f);
+}
+
+pub fn flush() {
+    global_store().flush();
 }
 
 pub fn to_gpui_bounds(saved: SavedWindowBounds) -> Option<Bounds<Pixels>> {
@@ -166,5 +304,46 @@ mod tests {
         .expect("clamped");
         assert_eq!(f32::from(clamped.size.width), MIN_WINDOW_WIDTH);
         assert_eq!(f32::from(clamped.size.height), MIN_WINDOW_HEIGHT);
+    }
+
+    #[test]
+    fn debounced_store_caches_reads_and_coalesces_writes_on_flush() {
+        let dir = std::env::temp_dir().join(format!(
+            "rushdino-desktop-debounced-test-{}",
+            std::process::id()
+        ));
+        let path = dir.join("dev-state.json");
+        let _ = fs::remove_dir_all(&dir);
+
+        let initial = DevSessionState {
+            active_section: NavSection::Chat,
+            appearance: AppearancePreference::Dark,
+            ..Default::default()
+        };
+        save_to(&path, &initial);
+
+        let store = DebouncedDevState::new(Some(path.clone()), Duration::from_secs(60));
+        assert_eq!(store.load(), Some(initial));
+
+        // Second load hits in-memory cache even if disk file is deleted.
+        let _ = fs::remove_file(&path);
+        assert!(store.load().is_some());
+
+        // Rapid updates coalesce in memory and flush writes the latest state cleanly.
+        store.update(|s| s.active_section = NavSection::Brain);
+        store.update(|s| s.active_section = NavSection::Settings);
+        assert_eq!(
+            store.load().map(|s| s.active_section),
+            Some(NavSection::Settings)
+        );
+        assert!(!path.exists(), "write should remain debounced before flush");
+
+        store.flush();
+        assert_eq!(
+            load_from(&path).map(|s| s.active_section),
+            Some(NavSection::Settings)
+        );
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

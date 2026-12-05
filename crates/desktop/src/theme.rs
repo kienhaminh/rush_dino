@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use gpui::{
     AnyElement, App, BoxShadow, Div, ElementId, Global, Hsla, InteractiveElement, IntoElement,
     ParentElement, Pixels, SharedString, StatefulInteractiveElement, Styled, Window,
@@ -39,10 +41,13 @@ pub const RADIUS_SM: Pixels = px(6.0);
 pub const RADIUS_TRACK: Pixels = px(7.0);
 pub const RADIUS_MD: Pixels = px(10.0);
 pub const RADIUS_LG: Pixels = px(14.0);
+/// Width of every page sidebar (Home, Brain, Settings, Space sidebars) on the `chrome` frame.
+pub const PAGE_SIDEBAR_WIDTH: f32 = 288.0;
+/// Left corners of the `canvas` work area where it meets `chrome` (rail or page sidebar).
+pub const RADIUS_WORK: Pixels = px(12.0);
 pub const RADIUS_PILL: Pixels = px(999.0);
 
 /// Type scale in points/pixels (`DESIGN.md` §4).
-pub const TYPE_DISPLAY: Pixels = px(32.0);
 pub const TYPE_HEADING: Pixels = px(24.0);
 pub const TYPE_TITLE: Pixels = px(20.0);
 pub const TYPE_HEADLINE: Pixels = px(15.0);
@@ -53,8 +58,8 @@ pub const TYPE_EYEBROW: Pixels = px(11.0);
 
 /// Readable column width for chat transcript and composer (`docs/design.md` §5.1).
 pub const COLUMN_MAX_WIDTH: Pixels = px(768.0);
-/// Maximum width of a chat bubble (`80%` of `COLUMN_MAX_WIDTH`).
-pub const BUBBLE_MAX_WIDTH: Pixels = px(768.0 * 0.8);
+/// Maximum width of a chat bubble: `80%` of the column it sits in, however narrow.
+pub const BUBBLE_MAX_SHARE: f32 = 0.8;
 
 /// 8-color chart palette (`DESIGN.md` §2.1).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -204,6 +209,7 @@ impl ActiveRushTheme for App {
 }
 
 #[inline]
+#[allow(clippy::disallowed_methods)] // Canonical token constructor inside theme.rs.
 pub fn hex(value: u32) -> Hsla {
     rgb(value).into()
 }
@@ -338,25 +344,37 @@ impl RushTheme {
     }
 
     /// `shadowControl` (web `--elevation-control`): the chosen segment only.
+    #[allow(clippy::disallowed_methods)] // Canonical elevation token in theme.rs.
     pub fn shadow_control(&self) -> Vec<BoxShadow> {
         let alpha = if self.is_dark { 0.24 } else { 0.06 };
         vec![BoxShadow::new(px(0.0), px(1.0), gpui::black().opacity(alpha)).blur_radius(px(2.0))]
     }
 
     /// `shadowFloat` (web `--elevation-float`): menus, popovers, dialogs, palette.
+    #[allow(clippy::disallowed_methods)] // Canonical elevation token in theme.rs.
     pub fn shadow_float(&self) -> Vec<BoxShadow> {
-        let (drop, ring) = if self.is_dark {
-            (gpui::black().opacity(0.5), gpui::white().opacity(0.07))
+        let drop = if self.is_dark {
+            gpui::black().opacity(0.5)
         } else {
-            (gpui::black().opacity(0.12), gpui::black().opacity(0.06))
+            gpui::black().opacity(0.12)
         };
         vec![
             BoxShadow::new(px(0.0), px(16.0), drop).blur_radius(px(40.0)),
-            BoxShadow::new(px(0.0), px(0.0), ring).spread_radius(px(1.0)),
+            BoxShadow::new(px(0.0), px(0.0), self.float_ring()).spread_radius(px(1.0)),
         ]
     }
 
-    /// Fill of the window frame (rail, page sidebars): `chrome`, or its tint when
+    /// The 1px ring `shadowFloat` draws around a floating layer, for shapes that must continue
+    /// it (a popover's pointer).
+    pub fn float_ring(&self) -> Hsla {
+        if self.is_dark {
+            gpui::white().opacity(0.07)
+        } else {
+            gpui::black().opacity(0.06)
+        }
+    }
+
+    /// Fill of the window frame (header row, rail, page sidebars): `chrome`, or its tint when
     /// macOS vibrancy is on. Only the shell root paints it, once.
     pub fn chrome_frame(&self) -> Hsla {
         if self.chrome_vibrant {
@@ -610,6 +628,7 @@ pub fn apply_appearance(
 
     ComponentTheme::update(cx, |theme| {
         rush.apply_to_component_colors(&mut theme.colors);
+        theme.highlight_theme = Arc::new(build_highlight_theme(&rush, is_dark));
         theme.font_family = UI_FONT_FAMILY.into();
         theme.mono_font_family = MONO_FONT_FAMILY.into();
         // `gpui_component::Root` sets `window.set_rem_size(theme.font_size)`; keep the standard
@@ -621,6 +640,90 @@ pub fn apply_appearance(
         theme.window_radius = px(16.0);
         theme.shadow = false;
     });
+}
+
+fn build_highlight_theme(
+    rush: &RushTheme,
+    dark: bool,
+) -> gpui_component::highlighter::HighlightTheme {
+    use gpui_component::highlighter::{HighlightTheme, ThemeStyle};
+
+    let mut ht = if dark {
+        (*HighlightTheme::default_dark()).clone()
+    } else {
+        (*HighlightTheme::default_light()).clone()
+    };
+    ht.name = if dark {
+        "RushDino Dark".to_owned()
+    } else {
+        "RushDino Light".to_owned()
+    };
+    ht.style.editor_background = Some(rush.sunken);
+    ht.style.editor_foreground = Some(rush.text);
+    ht.style.editor_gutter_background = Some(rush.sunken);
+    ht.style.editor_active_line = Some(rush.fill);
+    ht.style.editor_line_number = Some(rush.text_subtle);
+    ht.style.editor_active_line_number = Some(rush.text_muted);
+
+    let set_color = |slot: &mut Option<ThemeStyle>, color: Hsla| {
+        if let Some(style) = slot.as_mut() {
+            style.color = Some(color);
+        }
+    };
+    let s = &mut ht.style.syntax;
+    for slot in [
+        &mut s.keyword,
+        &mut s.preproc,
+        &mut s.tag,
+        &mut s.variable_special,
+    ] {
+        set_color(slot, rush.syntax_keyword);
+    }
+    for slot in [
+        &mut s.string,
+        &mut s.string_escape,
+        &mut s.string_regex,
+        &mut s.string_special,
+        &mut s.string_special_symbol,
+    ] {
+        set_color(slot, rush.syntax_string);
+    }
+    for slot in [&mut s.number, &mut s.boolean, &mut s.constant] {
+        set_color(slot, rush.syntax_number);
+    }
+    for slot in [&mut s.comment, &mut s.comment_doc] {
+        set_color(slot, rush.text_subtle);
+    }
+    for slot in [
+        &mut s.function,
+        &mut s.title,
+        &mut s.link_uri,
+        &mut s.link_text,
+    ] {
+        set_color(slot, rush.accent_text);
+    }
+    for slot in [
+        &mut s.type_,
+        &mut s.constructor,
+        &mut s.enum_,
+        &mut s.attribute,
+        &mut s.label,
+    ] {
+        set_color(slot, rush.series.indigo);
+    }
+    for slot in [&mut s.property, &mut s.variable, &mut s.primary] {
+        set_color(slot, rush.text);
+    }
+    for slot in [
+        &mut s.operator,
+        &mut s.punctuation,
+        &mut s.punctuation_bracket,
+        &mut s.punctuation_delimiter,
+        &mut s.punctuation_list_marker,
+    ] {
+        set_color(slot, rush.text_muted);
+    }
+    ht
 }
 
 /// Re-applies the theme when the OS appearance changes while preference is `System`.
@@ -664,6 +767,9 @@ pub fn secondary_button(id: impl Into<ElementId>) -> Button {
 }
 
 /// Ghost button (`sm`, labelled): `textMuted`, `fill` hover, `selection` press.
+/// The only opacity the UI uses for state: a disabled control's content.
+pub const DISABLED_OPACITY: f32 = 0.45;
+
 pub fn ghost_button(id: impl Into<ElementId>) -> Button {
     sm_button(Button::new(id).ghost())
 }
@@ -671,6 +777,18 @@ pub fn ghost_button(id: impl Into<ElementId>) -> Button {
 /// Destructive button (`sm`): `danger` on `dangerSurface`.
 pub fn destructive_button(id: impl Into<ElementId>) -> Button {
     sm_button(Button::new(id).danger())
+}
+
+/// Square destructive icon button (`sm`, 24px). [`sm_button`]'s side padding would squeeze an
+/// icon-only face to nothing, so this one has none. Add `.icon(..)` and `.tooltip(..)`.
+pub fn destructive_icon_button(id: impl Into<ElementId>) -> Button {
+    Button::new(id)
+        .danger()
+        .xsmall()
+        .w(px(24.0))
+        .h(px(24.0))
+        .px_0()
+        .rounded(RADIUS_CONTROL_SM)
 }
 
 /// Square ghost icon button, 24px with 5px corners and a 14px icon. Add `.icon(..)` and,
@@ -781,6 +899,7 @@ pub fn segmented<T: Copy + PartialEq + 'static>(
         selected,
         rush: *rush,
         disabled: false,
+        fill: false,
         on_select: std::rc::Rc::new(on_select),
     }
 }
@@ -811,6 +930,7 @@ pub struct SegmentedControl<T: Copy + PartialEq + 'static> {
     selected: T,
     rush: RushTheme,
     disabled: bool,
+    fill: bool,
     on_select: SegmentHandler<T>,
 }
 
@@ -818,6 +938,12 @@ impl<T: Copy + PartialEq + 'static> SegmentedControl<T> {
     /// Dimmed, not focusable, and clicks and keys do nothing.
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    /// Spans the full width, splitting it evenly between the segments.
+    pub fn fill(mut self, fill: bool) -> Self {
+        self.fill = fill;
         self
     }
 }
@@ -828,6 +954,7 @@ impl<T: Copy + PartialEq + 'static> gpui::RenderOnce for SegmentedControl<T> {
 
         let rush = self.rush;
         let disabled = self.disabled;
+        let fill = self.fill;
         let focus = window
             .use_keyed_state(ElementId::from(self.id_prefix), cx, |_, cx| cx.focus_handle())
             .read(cx)
@@ -843,6 +970,7 @@ impl<T: Copy + PartialEq + 'static> gpui::RenderOnce for SegmentedControl<T> {
             .gap(px(2.0))
             .rounded(RADIUS_TRACK)
             .bg(rush.fill)
+            .when(fill, |this| this.w_full())
             .when(disabled, |this| this.opacity(0.5))
             .when(!disabled, |this| {
                 let on_select = self.on_select.clone();
@@ -869,6 +997,7 @@ impl<T: Copy + PartialEq + 'static> gpui::RenderOnce for SegmentedControl<T> {
                     .justify_center()
                     .h(px(24.0))
                     .px_2p5()
+                    .when(fill, |this| this.flex_1())
                     .rounded(RADIUS_CONTROL_SM)
                     .border_1()
                     .border_color(gpui::transparent_black())
@@ -898,3 +1027,7 @@ impl<T: Copy + PartialEq + 'static> gpui::RenderOnce for SegmentedControl<T> {
         track
     }
 }
+
+#[cfg(test)]
+#[path = "theme_tests.rs"]
+mod theme_tests;

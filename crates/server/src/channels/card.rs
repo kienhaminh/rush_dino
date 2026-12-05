@@ -1,9 +1,13 @@
 //! The channel card: where a channel turn happens, built from stored records only
 //! (docs/features/channels.md#channel-turns).
 
-use super::records::{ChannelRow, SeatAccount};
+use super::{
+    platform::ChannelPlatform,
+    records::{ChannelRow, SeatAccount},
+};
 
 pub(super) struct CardInput<'a> {
+    pub platform: Option<&'a dyn ChannelPlatform>,
     pub channel: &'a ChannelRow,
     pub seats: &'a [SeatAccount],
     pub bot_id: &'a str,
@@ -12,13 +16,10 @@ pub(super) struct CardInput<'a> {
     pub sender_role: &'a str,
 }
 
-fn platform_line(platform: &str) -> String {
-    match platform {
-        "telegram" => "Telegram. Plain text, no Markdown rendering; at most 4000 characters per \
-                       message, longer answers are split."
-            .to_owned(),
-        other => other.to_owned(),
-    }
+fn platform_line(platform: Option<&dyn ChannelPlatform>, fallback_id: &str) -> String {
+    platform
+        .map(|adapter| adapter.format_hint())
+        .unwrap_or_else(|| fallback_id.to_owned())
 }
 
 fn kind_label(kind: &str) -> &str {
@@ -56,7 +57,10 @@ fn one_line(text: &str) -> String {
 pub(super) fn build(input: &CardInput<'_>) -> String {
     let channel = input.channel;
     let mut lines = vec![
-        format!("- Platform: {}", platform_line(&channel.platform)),
+        format!(
+            "- Platform: {}",
+            platform_line(input.platform, &channel.platform)
+        ),
         format!(
             "- Channel: \"{}\" ({}), channel id `{}`",
             one_line(&channel.title),

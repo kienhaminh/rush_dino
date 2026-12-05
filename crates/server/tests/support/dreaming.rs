@@ -1,7 +1,7 @@
 //! A server child process wired to the recorded LLM and a scripted Jev, with helpers
 //! to trigger a dream and wait for it (ADR 0035).
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex,
@@ -15,7 +15,7 @@ use axum::{
     routing::post,
     Json, Router,
 };
-use reqwest::Method;
+use rushdino_agent::{dreaming, observations::ObservationStore};
 use rushdino_common::{
     config::{AuthMethod, Provider, ProviderProfile},
     AppConfig, CredentialsConfig,
@@ -23,7 +23,7 @@ use rushdino_common::{
 use serde_json::{json, Map, Value};
 
 use super::{
-    server::{start_server_with_env, wait_until, ServerProcess},
+    server::{open_db, start_server_with_env, ServerProcess},
     signed::{OwnedServer, Signed},
     tool_llm::{serve_llm, Llm, Responder},
 };
@@ -92,6 +92,7 @@ pub struct DreamEnv {
     pub server: ServerProcess,
     pub llm: Llm,
     pub jev: Jev,
+    home: PathBuf,
     port: u16,
     jev_endpoint: String,
     _llm_server: OwnedServer,
@@ -101,6 +102,15 @@ pub struct DreamEnv {
 impl DreamEnv {
     /// `configure` adjusts the config after the recorded provider is set.
     pub async fn start(home: &Path, configure: impl FnOnce(&mut AppConfig)) -> Self {
+        Self::start_with(home, configure, |_| {}).await
+    }
+
+    /// `configure` and `configure_credentials` adjust config and credentials after defaults.
+    pub async fn start_with(
+        home: &Path,
+        configure: impl FnOnce(&mut AppConfig),
+        configure_credentials: impl FnOnce(&mut CredentialsConfig),
+    ) -> Self {
         let (llm, llm_server) = serve_llm().await;
         let jev = Jev::default();
         let jev_server = OwnedServer::start(
@@ -122,9 +132,11 @@ impl DreamEnv {
             profile_id: "recorded".to_owned(),
             model: "recorded".to_owned(),
         });
-        // Tests start every dream; a run inside the overnight window must not start its own.
+        // Tests start every dream; a run inside the overnight window must not start its own,
+        // and turns sent right before `env.dream()` must commit immediately when no run is active.
         config.agent.jev = true;
         config.dreaming.scheduled = false;
+        config.dreaming.idle_commit_cooldown_minutes = 0;
         let port = std::net::TcpListener::bind("127.0.0.1:0")
             .expect("free port")
             .local_addr()
@@ -148,6 +160,7 @@ impl DreamEnv {
                 ..Default::default()
             },
         );
+        configure_credentials(&mut credentials);
         credentials
             .save_to_path(&home.join("credentials.toml"))
             .expect("save credentials");
@@ -159,6 +172,7 @@ impl DreamEnv {
             server,
             llm,
             jev,
+            home: home.to_path_buf(),
             port,
             jev_endpoint,
             _llm_server: llm_server,
@@ -213,12 +227,88 @@ impl DreamEnv {
     /// The Observations `dream` extracted, oldest first.
     pub async fn observations(&self, dream: &Value) -> Vec<Value> {
         let id = dream["id"].as_str().expect("dream id");
-        self.api()
-            .get(&format!("/api/dreams/{id}/observations"))
-            .await["observations"]
+        let pool = Arc::new(open_db(&self.home).await);
+        let observations = ObservationStore::new(pool)
+            .by_dream(id)
+            .await
+            .unwrap_or_else(|err| panic!("observations of {dream}: {err}"));
+        serde_json::to_value(observations)
+            .expect("serialize observations")
             .as_array()
             .cloned()
-            .unwrap_or_else(|| panic!("observations of {dream}"))
+            .unwrap_or_default()
+    }
+
+    /// The comprehension cases a Guidance item passed.
+    pub async fn record_cases(&self, record_id: &str) -> Vec<Value> {
+        let pool = open_db(&self.home).await;
+        let cases = dreaming::records::cases(&pool, record_id)
+            .await
+            .expect("cases");
+        serde_json::to_value(cases)
+            .expect("serialize cases")
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// The Main turns measured for a Guidance item, oldest first.
+    pub async fn record_measurements(&self, record_id: &str) -> Vec<Value> {
+        let pool = open_db(&self.home).await;
+        let measurements = dreaming::measure::list(&pool, record_id)
+            .await
+            .expect("measurements");
+        serde_json::to_value(measurements)
+            .expect("serialize measurements")
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Records a hand label on a measured turn for calibration tests.
+    pub async fn label_measurement(
+        &self,
+        id: &str,
+        opportunity: bool,
+        complied: bool,
+    ) -> Value {
+        let pool = open_db(&self.home).await;
+        let updated = dreaming::measure::label(&pool, id, opportunity, complied)
+            .await
+            .expect("label measurement");
+        serde_json::to_value(updated).expect("serialize measurement")
+    }
+
+    /// How Jev's Guidance judgments agree with hand labels.
+    pub async fn calibration(&self) -> Value {
+        let pool = open_db(&self.home).await;
+        let summary =
+            dreaming::measure::calibration(&pool)
+                .await
+                .expect("calibration");
+        serde_json::to_value(summary).expect("serialize calibration")
+    }
+
+    /// Review-only skill proposals and skipped observation audit.
+    pub async fn skill_proposals(&self) -> Value {
+        let pool = open_db(&self.home).await;
+        let listed =
+            dreaming::skill_proposals::list(&pool)
+                .await
+                .expect("skill proposals");
+        serde_json::to_value(listed).expect("serialize skill proposals")
+    }
+
+    /// Records a review decision on a skill proposal without changing the skill.
+    pub async fn decide_skill_proposal(
+        &self,
+        id: &str,
+        decision: &str,
+    ) -> rushdino_common::Result<Value> {
+        let pool = open_db(&self.home).await;
+        let proposal =
+            dreaming::skill_proposals::decide(&pool, &self.home, id, decision).await?;
+        Ok(serde_json::to_value(proposal).expect("serialize proposal"))
     }
 
     /// The global journal of dream changes, newest first.
@@ -232,46 +322,6 @@ impl DreamEnv {
             .as_array()
             .cloned()
             .expect("records")
-    }
-
-    /// Starts a Main run on `message` and answers each question it asks with `decision`,
-    /// until the run ends.
-    pub async fn run_answering(&self, message: Value, decision: &str) {
-        let (status, run) = self
-            .api()
-            .call(
-                Method::POST,
-                "/api/runs",
-                Some(json!({"message": message.to_string(), "conversationId": "desktop"})),
-            )
-            .await;
-        assert!(status.is_success(), "{run}");
-        let run = run["id"].as_str().expect("run id").to_owned();
-        wait_until("the run to end", || async {
-            let pending = self.api().get("/api/input-requests").await;
-            if let Some(card) = pending["items"].as_array().and_then(|items| items.first()) {
-                let id = card["requestId"].as_str().expect("request id");
-                self.api()
-                    .post(
-                        &format!("/api/input-requests/{id}"),
-                        json!({"status": "submitted", "values": {"decision": decision}}),
-                    )
-                    .await;
-                return None;
-            }
-            let waited = self
-                .api()
-                .get(&format!(
-                    "/api/runs/{run}/wait?timeoutMs=200&requireTerminal=true"
-                ))
-                .await;
-            matches!(
-                waited["state"].as_str(),
-                Some("completed" | "failed" | "aborted")
-            )
-            .then_some(())
-        })
-        .await;
     }
 }
 

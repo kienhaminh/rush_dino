@@ -3,11 +3,11 @@ use std::io::Read;
 
 use clap::Subcommand;
 use colored::Colorize;
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
 
 use rushdino_common::{AppError, Result};
 
-use super::{client, print_json};
+use super::{client, print_json, segment};
 
 #[derive(clap::Args, Debug)]
 pub struct OfficeArgs {
@@ -78,14 +78,12 @@ pub enum OfficeAction {
         #[arg(long)]
         json: bool,
     },
-}
-
-fn segment(raw: &str) -> String {
-    let mut url = reqwest::Url::parse("http://localhost/").expect("static URL");
-    if let Ok(mut segments) = url.path_segments_mut() {
-        segments.push(raw);
-    }
-    url.path().trim_start_matches('/').to_owned()
+    /// Permanently delete a trashed Office page
+    Delete {
+        id: String,
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 fn title_of(page: &Value) -> &str {
@@ -119,7 +117,7 @@ pub async fn run(args: OfficeArgs) -> Result<()> {
                 .filter(|page| page["trashed"] != Value::Bool(true))
                 .collect();
             if json {
-                return print_json(&Value::Array(items));
+                return print_json(&json!({ "items": items }));
             }
             if items.is_empty() {
                 println!("{} No Office pages.", "i".yellow());
@@ -213,6 +211,19 @@ pub async fn run(args: OfficeArgs) -> Result<()> {
                 return print_json(&page);
             }
             print_link(&page);
+        }
+        OfficeAction::Delete { id, json } => {
+            let data = client
+                .delete(&format!("/api/spaces/office/pages/{}", segment(&id)))
+                .await?;
+            if json {
+                return print_json(&data);
+            }
+            println!(
+                "{} deleted Office page {}",
+                "✔".green(),
+                data["id"].as_str().unwrap_or(&id).bold()
+            );
         }
     }
     Ok(())

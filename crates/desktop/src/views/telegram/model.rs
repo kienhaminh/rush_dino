@@ -1,7 +1,6 @@
 //! Rules of the Telegram dialog (web `BotTelegramDialog`), kept apart from rendering.
 
 use serde::Deserialize;
-use serde_json::{Value, json};
 
 /// `GET/PUT/DELETE /api/agents/:id/telegram` and `POST …/telegram/pair` response.
 #[derive(Clone, Default, Deserialize)]
@@ -41,11 +40,7 @@ pub fn validate_token(raw: &str) -> Result<String, &'static str> {
     }
 }
 
-pub fn connect_body(token: &str) -> Value {
-    json!({ "botToken": token })
-}
-
-pub const SERVER_NOT_READY: &str = "The local server is not ready yet. Try again in a moment.";
+pub const SERVER_NOT_READY: &str = "The server is not ready yet. Try again in a moment.";
 
 /// The dialog may close (×, Escape, backdrop, Enter) only while no request is running.
 pub fn may_close(busy: bool) -> bool {

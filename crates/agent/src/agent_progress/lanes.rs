@@ -1,9 +1,10 @@
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 
 use chrono::{DateTime, Duration, Utc};
+use sqlx::Row;
 
 use rushdino_common::{
-    models::{Conversation, Message, Role, ToolCall},
+    models::ToolCall,
     Result,
 };
 
@@ -60,15 +61,88 @@ pub async fn build_lanes_from_conversation_store(
         now,
     } = window;
     let cutoff = now - Duration::minutes(i64::from(lookback_minutes.max(1)));
-    let conversations = conversation.list_conversations().await?;
-    let mut events = Vec::new();
+    let cutoff_str = cutoff.to_rfc3339();
+    let pool = conversation.pool();
+    // Only scan conversations updated within the lookback window that actually issued a
+    // `message_agent` tool call, and project minimal columns instead of full transcripts.
+    let active_conv_ids: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT c.id FROM conversations c \
+         JOIN messages m ON m.conversation_id = c.id \
+         WHERE c.owner_id = 'local' AND c.kind = 'user' AND c.updated_at >= ?1 \
+           AND m.role = 'assistant' AND m.tool_calls LIKE '%message_agent%'",
+    )
+    .bind(&cutoff_str)
+    .fetch_all(pool.as_ref())
+    .await?;
 
-    for record in conversations
-        .into_iter()
-        .filter(|item| item.updated_at >= cutoff)
-    {
-        let messages = conversation.get_messages(&record.id).await?;
-        events.extend(extract_agent_message_events(&record, &messages));
+    let mut events = Vec::new();
+    if !active_conv_ids.is_empty() {
+        for chunk in active_conv_ids.chunks(200) {
+            let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+                "SELECT conversation_id, id, role, tool_calls, created_at, \
+                 CASE WHEN role = 'tool' AND content LIKE '[tool_error:%' THEN 1 ELSE 0 END AS is_error \
+                 FROM messages WHERE conversation_id IN (",
+            );
+            let mut sep = qb.separated(",");
+            for id in chunk {
+                sep.push_bind(id);
+            }
+            sep.push_unseparated(") ORDER BY conversation_id ASC, created_at ASC, rowid ASC");
+            let rows = qb.build().fetch_all(pool.as_ref()).await?;
+            let mut pending_by_conv: HashMap<String, VecDeque<PendingToolCall>> = HashMap::new();
+            for row in rows {
+                let conv_id: String = row.try_get("conversation_id")?;
+                let role: String = row.try_get("role")?;
+                let created_at_raw: String = row.try_get("created_at")?;
+                let Ok(created_at) = DateTime::parse_from_rfc3339(&created_at_raw)
+                    .map(|dt| dt.with_timezone(&Utc))
+                else {
+                    continue;
+                };
+                match role.as_str() {
+                    "assistant" => {
+                        let raw_calls: Option<String> = row.try_get("tool_calls")?;
+                        if let Some(tool_calls) = raw_calls
+                            .as_deref()
+                            .and_then(|json| serde_json::from_str::<Vec<ToolCall>>(json).ok())
+                        {
+                            let pending = pending_by_conv.entry(conv_id).or_default();
+                            for call in tool_calls {
+                                pending.push_back(PendingToolCall {
+                                    call,
+                                    started_at: created_at,
+                                });
+                            }
+                        }
+                    }
+                    "tool" => {
+                        let Some(call) = pending_by_conv
+                            .get_mut(&conv_id)
+                            .and_then(VecDeque::pop_front)
+                        else {
+                            continue;
+                        };
+                        if call.call.name != "message_agent" {
+                            continue;
+                        }
+                        let msg_id: String = row.try_get("id")?;
+                        let is_error: bool = row.try_get::<i64, _>("is_error")? != 0;
+                        events.push(AgentProgressEvent {
+                            id: format!("{conv_id}:{}:{msg_id}", call.call.id),
+                            agent_id: target_agent_name(&call.call)
+                                .unwrap_or_else(|| "unknown-agent".to_owned()),
+                            title: agent_message_title(&call.call),
+                            source_tool: call.call.name.clone(),
+                            conversation_id: conv_id,
+                            started_at: call.started_at,
+                            completed_at: created_at,
+                            is_error,
+                        });
+                    }
+                    _ => {}
+                }
+            }
+        }
     }
 
     let mut identities = templates
@@ -223,51 +297,6 @@ fn event_to_card(
     }
 }
 
-fn extract_agent_message_events(
-    conversation: &Conversation,
-    messages: &[Message],
-) -> Vec<AgentProgressEvent> {
-    let mut pending = VecDeque::<PendingToolCall>::new();
-    let mut events = Vec::new();
-
-    for message in messages {
-        match message.role {
-            Role::Assistant => {
-                if let Some(tool_calls) = &message.tool_calls {
-                    for call in tool_calls {
-                        pending.push_back(PendingToolCall {
-                            call: call.clone(),
-                            started_at: message.created_at,
-                        });
-                    }
-                }
-            }
-            Role::Tool => {
-                let Some(call) = pending.pop_front() else {
-                    continue;
-                };
-                if call.call.name != "message_agent" {
-                    continue;
-                }
-                events.push(AgentProgressEvent {
-                    id: format!("{}:{}:{}", conversation.id, call.call.id, message.id),
-                    agent_id: target_agent_name(&call.call)
-                        .unwrap_or_else(|| "unknown-agent".to_owned()),
-                    title: agent_message_title(&call.call),
-                    source_tool: call.call.name.clone(),
-                    conversation_id: conversation.id.clone(),
-                    started_at: call.started_at,
-                    completed_at: message.created_at,
-                    is_error: message.content.starts_with("[tool_error:"),
-                });
-            }
-            _ => {}
-        }
-    }
-
-    events
-}
-
 fn target_agent_name(call: &ToolCall) -> Option<String> {
     call.arguments
         .get("to")
@@ -303,7 +332,7 @@ fn agent_identity_from_template(template: AgentTemplate) -> AgentProgressAgentId
     }
 }
 
-pub(crate) fn humanize_agent_name(raw: &str) -> String {
+pub fn humanize_agent_name(raw: &str) -> String {
     raw.split('-')
         .filter(|part| !part.is_empty())
         .map(|part| {

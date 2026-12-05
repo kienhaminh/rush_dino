@@ -10,11 +10,11 @@ use gpui_kit_assets::IconName as KitIcon;
 
 use super::{OfficeSpaceView, TREE_WIDTH};
 use crate::models::space_office::{OfficeView, PageNode, page_title, search_pages, section_label, section_tree};
-use crate::shell::{PAGE_HEADER_HEIGHT, clear_lights_beside_rail, window_drag};
+use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
 use crate::theme::{RADIUS_MD, RushTheme, TYPE_MICRO, TYPE_SECONDARY, icon_button};
 
 impl OfficeSpaceView {
-    pub(crate) fn render_tree(&mut self, rush: RushTheme, window: &gpui::Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_tree(&mut self, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
         let page = &self.app_state.read(cx).space_pages.office;
         let pages = page.pages.clone();
         let view = page.view;
@@ -86,9 +86,9 @@ impl OfficeSpaceView {
         }
 
         let header = window_drag(div().id("office-tree-header"))
-            .h(PAGE_HEADER_HEIGHT)
+            .h(WINDOW_HEADER_HEIGHT)
             .flex_shrink_0()
-            .pl(clear_lights_beside_rail(px(14.0), window))
+            .pl(crate::shell::LIGHTS_INSET)
             .pr(px(8.0))
             .flex()
             .items_center()
@@ -102,15 +102,13 @@ impl OfficeSpaceView {
             .w(px(TREE_WIDTH))
             .h_full()
             .flex_shrink_0()
-            .border_r_1()
-            .border_color(rush.hair)
             .child(header)
             .child(v_flex().id("office-tree-list").flex_1().min_h_0().overflow_y_scrollbar().px(px(6.0)).gap_px().children(list))
             .child(
                 div().px(px(6.0)).pb_2().child(
                     row("office-trash", view == OfficeView::Trash, rush)
                         .on_click(cx.listener(|this, _, _, cx| this.app_state.update(cx, |s, cx| s.office_show(OfficeView::Trash, cx))))
-                        .child(Icon::new(IconName::Delete).size(px(15.0)).text_color(rush.icon))
+                        .child(Icon::new(KitIcon::Trash).size(px(15.0)).text_color(rush.icon))
                         .child(div().flex_1().child("Trash"))
                         .when(trash_count > 0, |this| this.child(div().text_size(TYPE_MICRO).text_color(rush.text_subtle).child(trash_count.to_string()))),
                 ),

@@ -108,7 +108,7 @@ async fn insert_running_dream(database: &Path, id: &str) -> Result<(), sqlx::Err
         &sqlx::sqlite::SqliteConnectOptions::new().filename(database),
     )
     .await?;
-    sqlx::query("INSERT INTO dream_runs (id,scope,trigger,status,started_at) VALUES (?, 'global', 'manual', 'running', 'test')")
+    sqlx::query("INSERT INTO dream_runs (id,trigger,status,started_at) VALUES (?, 'manual', 'running', 'test')")
         .bind(id)
         .execute(&mut connection)
         .await?;

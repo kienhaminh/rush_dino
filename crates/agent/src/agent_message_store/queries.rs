@@ -72,29 +72,43 @@ impl AgentMessageStore {
         kind: Option<&str>,
         mission_id: Option<&str>,
     ) -> Result<Vec<AgentMessage>> {
-        let sql = format!(
-            "SELECT {SELECT_COLUMNS} FROM agent_messages \
-             WHERE (?1 IS NULL OR created_at < ?1 OR (created_at = ?1 AND id < ?2)) \
-               AND (?3 IS NULL OR from_agent = ?3 OR to_agent = ?3) \
-               AND (?4 IS NULL OR state = ?4) \
-               AND (?6 IS NULL OR created_at >= ?6) \
-               AND (?7 IS NULL OR created_at < ?7) \
-               AND (?8 IS NULL OR kind = ?8) \
-               AND (?9 IS NULL OR mission_id = ?9) \
-             ORDER BY created_at DESC, id DESC LIMIT ?5"
-        );
-        let rows = sqlx::query(&sql)
-            .bind(before.map(|(created_at, _)| created_at))
-            .bind(before.map(|(_, id)| id))
-            .bind(agent)
-            .bind(state.map(AgentMessageState::as_str))
-            .bind(limit)
-            .bind(since)
-            .bind(until)
-            .bind(kind)
-            .bind(mission_id)
-            .fetch_all(self.pool.as_ref())
-            .await?;
+        let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new(format!(
+            "SELECT {SELECT_COLUMNS} FROM agent_messages WHERE 1=1"
+        ));
+        if let Some((created_at, id)) = before {
+            qb.push(" AND (created_at < ")
+                .push_bind(created_at)
+                .push(" OR (created_at = ")
+                .push_bind(created_at)
+                .push(" AND id < ")
+                .push_bind(id)
+                .push("))");
+        }
+        if let Some(agent) = agent {
+            qb.push(" AND (from_agent = ")
+                .push_bind(agent)
+                .push(" OR to_agent = ")
+                .push_bind(agent)
+                .push(")");
+        }
+        if let Some(state) = state {
+            qb.push(" AND state = ").push_bind(state.as_str());
+        }
+        if let Some(since) = since {
+            qb.push(" AND created_at >= ").push_bind(since);
+        }
+        if let Some(until) = until {
+            qb.push(" AND created_at < ").push_bind(until);
+        }
+        if let Some(kind) = kind {
+            qb.push(" AND kind = ").push_bind(kind);
+        }
+        if let Some(mission_id) = mission_id {
+            qb.push(" AND mission_id = ").push_bind(mission_id);
+        }
+        qb.push(" ORDER BY created_at DESC, id DESC LIMIT ")
+            .push_bind(limit);
+        let rows = qb.build().fetch_all(self.pool.as_ref()).await?;
 
         rows.into_iter().map(Self::map_row).collect()
     }
@@ -141,33 +155,64 @@ impl AgentMessageStore {
     }
 
     pub async fn claim_next_pending(&self, agent_name: &str) -> Result<Option<AgentMessage>> {
-        let row = sqlx::query(
-            "SELECT id FROM agent_messages \
-             WHERE queue_key = ?1 AND state = 'pending' \
-             ORDER BY created_at ASC LIMIT 1",
-        )
-        .bind(agent_name)
-        .fetch_optional(self.pool.as_ref())
-        .await?;
-
-        let Some(row) = row else {
-            return Ok(None);
-        };
-        let id: String = row.try_get("id")?;
-
-        let updated = sqlx::query(
+        let sql = format!(
             "UPDATE agent_messages SET state = 'processing' \
-             WHERE id = ?1 AND state = 'pending'",
+             WHERE id = ( \
+                 SELECT id FROM agent_messages \
+                 WHERE queue_key = ?1 AND state = 'pending' \
+                 ORDER BY created_at ASC, rowid ASC LIMIT 1 \
+             ) AND state = 'pending' \
+             RETURNING {SELECT_COLUMNS}"
+        );
+        let row = sqlx::query(&sql)
+            .bind(agent_name)
+            .fetch_optional(self.pool.as_ref())
+            .await?;
+
+        row.map(Self::map_row).transpose()
+    }
+
+    /// Returns true if any non-main teammate still has pending or processing work for `mission_id`.
+    pub(crate) async fn has_active_siblings_for_mission(&self, mission_id: &str) -> Result<bool> {
+        let active: bool = sqlx::query_scalar(
+            "SELECT EXISTS( \
+                 SELECT 1 FROM agent_messages \
+                 WHERE mission_id = ?1 \
+                   AND to_agent != 'main' \
+                   AND state IN ('pending', 'processing') \
+             )",
         )
-        .bind(&id)
-        .execute(self.pool.as_ref())
+        .bind(mission_id)
+        .fetch_one(self.pool.as_ref())
         .await?;
+        Ok(active)
+    }
 
-        if updated.rows_affected() == 0 {
-            return Ok(None);
-        }
-
-        self.get(&id).await
+    /// Atomically claims all currently pending deliverables for `(queue_key, mission_id)` so
+    /// parallel teammate replies coalesce into one synthesis turn on `main`.
+    pub(crate) async fn claim_pending_mission_deliverables(
+        &self,
+        queue_key: &str,
+        mission_id: &str,
+    ) -> Result<Vec<AgentMessage>> {
+        let sql = format!(
+            "UPDATE agent_messages SET state = 'processing' \
+             WHERE queue_key = ?1 \
+               AND mission_id = ?2 \
+               AND state = 'pending' \
+               AND kind = 'deliverable' \
+               AND loop_id IS NULL \
+             RETURNING {SELECT_COLUMNS}"
+        );
+        let rows = sqlx::query(&sql)
+            .bind(queue_key)
+            .bind(mission_id)
+            .fetch_all(self.pool.as_ref())
+            .await?;
+        let mut messages: Vec<AgentMessage> =
+            rows.into_iter().map(Self::map_row).collect::<Result<_>>()?;
+        messages.sort_by(|a, b| a.created_at.cmp(&b.created_at).then_with(|| a.id.cmp(&b.id)));
+        Ok(messages)
     }
 
     pub async fn mark_processed(&self, message_id: &str) -> Result<()> {

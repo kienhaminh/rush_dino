@@ -9,11 +9,19 @@ use rushdino_common::Result;
 
 use crate::state::AppState;
 
+/// Bot messages that ask for the operator's attention, as an SQL list.
+pub(crate) const ATTENTION_MESSAGE_KINDS_SQL: &str = "('blocker', 'question', 'review_request')";
+
+/// Such a message needs the operator while pending, or for 24 hours after it was sent.
+pub(crate) fn attention_message_cutoff(now: chrono::DateTime<Utc>) -> String {
+    (now - Duration::hours(24)).to_rfc3339_opts(SecondsFormat::Secs, true)
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AttentionSummary {
     pub total: usize,
-    pub approvals: usize,
+    pub questions: usize,
     pub paused: usize,
     pub blockers: usize,
     pub failed_routines: usize,
@@ -50,21 +58,16 @@ pub struct AttentionResponse {
 
 pub(crate) async fn collect_attention(state: &AppState) -> Result<AttentionResponse> {
     let mut items = Vec::new();
-    let mut approvals = 0usize;
+    let mut questions = 0usize;
     let mut paused = 0usize;
     let mut blockers = 0usize;
     let mut failed_routines = 0usize;
     let mut budget_alerts = 0usize;
     let mut pending_channels = 0usize;
 
-    // 1. Pending approval / question input requests.
-    for req in state.input_gate.list_pending().await {
-        approvals += 1;
-        let kind = if req.payload.approval.is_some() {
-            "approval"
-        } else {
-            "question"
-        };
+    // 1. Pending question input requests.
+    for req in state.input_gate.list_pending() {
+        questions += 1;
         let detail = req
             .payload
             .spec
@@ -73,7 +76,7 @@ pub(crate) async fn collect_attention(state: &AppState) -> Result<AttentionRespo
             .unwrap_or_else(|| "Waiting for operator input".to_owned());
         items.push(AttentionItem {
             id: format!("input:{}", req.request_id),
-            kind: kind.to_owned(),
+            kind: "question".to_owned(),
             severity: "high".to_owned(),
             title: req.payload.spec.title.clone(),
             detail,
@@ -119,15 +122,14 @@ pub(crate) async fn collect_attention(state: &AppState) -> Result<AttentionRespo
 
     // 3. Active blockers, questions, and review requests from bots.
     let pool = state.pool();
-    let cutoff = (Utc::now() - Duration::hours(24))
-        .to_rfc3339_opts(SecondsFormat::Secs, true);
-    let msg_rows = sqlx::query(
+    let cutoff = attention_message_cutoff(Utc::now());
+    let msg_rows = sqlx::query(&format!(
         "SELECT id, from_agent, to_agent, content, kind, state, created_at \
          FROM agent_messages \
-         WHERE kind IN ('blocker', 'question', 'review_request') \
+         WHERE kind IN {ATTENTION_MESSAGE_KINDS_SQL} \
            AND (state = 'pending' OR created_at >= ?1) \
-         ORDER BY created_at DESC LIMIT 20",
-    )
+         ORDER BY created_at DESC LIMIT 20"
+    ))
     .bind(&cutoff)
     .fetch_all(pool.as_ref())
     .await?;
@@ -268,7 +270,7 @@ pub(crate) async fn collect_attention(state: &AppState) -> Result<AttentionRespo
 
     let summary = AttentionSummary {
         total: items.len(),
-        approvals,
+        questions,
         paused,
         blockers,
         failed_routines,

@@ -68,7 +68,7 @@ impl DesignSpaceView {
                 .justify_center()
                 .gap_2()
                 .p_6()
-                .child(div().text_size(TYPE_HEADLINE).font_weight(FontWeight::SEMIBOLD).text_color(rush.text).child(title))
+                .child(div().text_size(TYPE_HEADLINE).font_weight(FontWeight::MEDIUM).text_color(rush.text).child(title))
                 .child(div().max_w(px(420.0)).text_center().text_size(TYPE_SECONDARY).text_color(rush.text_subtle).child(text))
                 .into_any_element()
         } else {
@@ -111,7 +111,7 @@ impl DesignSpaceView {
                         .p_3()
                         .text_center()
                         .text_size(TYPE_MICRO)
-                        .text_color(gpui::hsla(0.0, 0.0, 0.45, 1.0))
+                        .text_color(rush.text_subtle)
                         .child(note)
                         .into_any_element(),
                 };
@@ -212,8 +212,8 @@ fn toolbar(rush: RushTheme) -> AnyElement {
             .px(px(7.0))
             .justify_center()
             .rounded(RADIUS_TRACK)
-            .when(active, |d| d.bg(rush.accent).text_color(rush.on_accent))
-            .when(!active, |d| d.text_color(rush.text).opacity(0.6))
+            .when(active, |d| d.bg(rush.selection).text_color(rush.accent_text))
+            .when(!active, |d| d.text_color(rush.text_subtle))
             .tooltip({
                 let tip: SharedString = if active { (*label).into() } else { format!("{label} — ask Main in the chat").into() };
                 move |window, cx| Tooltip::new(tip.clone()).build(window, cx)

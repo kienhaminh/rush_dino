@@ -1,22 +1,10 @@
-//! Dream runs and per-scope checkpoints.
+//! Dream runs and checkpoints.
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use sqlx::{sqlite::SqliteRow, Row, Sqlite, SqlitePool, Transaction};
 use uuid::Uuid;
 
 use rushdino_common::{AppError, Result};
-
-/// What a dream reads and writes: Main's install-wide conversations and Memory.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum DreamScope {
-    Global,
-}
-
-impl DreamScope {
-    pub fn as_str(&self) -> &str {
-        "global"
-    }
-}
 
 /// How a dream ended. `Deferred` left semantic changes for when evaluation is available;
 /// `Interrupted` was running when the server stopped.
@@ -45,7 +33,6 @@ impl DreamStatus {
 #[serde(rename_all = "camelCase")]
 pub struct DreamRun {
     pub id: String,
-    pub scope: String,
     pub trigger: String,
     pub status: String,
     pub detail: Option<String>,
@@ -59,7 +46,7 @@ pub struct DreamRun {
     pub finished_at: Option<String>,
 }
 
-/// Where a scope's dreams stopped reading, by rowid or sequence.
+/// Where dreams stopped reading, by rowid or sequence.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Checkpoint {
     pub message_rowid: i64,
@@ -68,15 +55,14 @@ pub struct Checkpoint {
 }
 
 const COLUMNS: &str =
-    "id,scope,trigger,status,detail,observations,operations,tokens,trace_id,started_at,finished_at";
+    "id,trigger,status,detail,observations,operations,tokens,trace_id,started_at,finished_at";
 
-pub(crate) async fn begin(pool: &SqlitePool, scope: &DreamScope) -> Result<DreamRun> {
+pub(crate) async fn begin(pool: &SqlitePool) -> Result<DreamRun> {
     let id = Uuid::new_v4().to_string();
     let inserted = sqlx::query(
-        "INSERT INTO dream_runs (id,scope,trigger,status,started_at) VALUES (?1,?2,?3,'running',?4)",
+        "INSERT INTO dream_runs (id,trigger,status,started_at) VALUES (?1,?2,'running',?3)",
     )
     .bind(&id)
-    .bind(scope.as_str())
     .bind("schedule")
     .bind(Utc::now().to_rfc3339())
     .execute(pool)
@@ -84,7 +70,7 @@ pub(crate) async fn begin(pool: &SqlitePool, scope: &DreamScope) -> Result<Dream
     match inserted {
         Ok(_) => get(pool, &id).await,
         Err(sqlx::Error::Database(error)) if error.is_unique_violation() => Err(
-            AppError::Conflict(format!("a {} dream is already running", scope.as_str())),
+            AppError::Conflict("a dream is already running".to_owned()),
         ),
         Err(error) => Err(error.into()),
     }
@@ -184,12 +170,11 @@ pub async fn get(pool: &SqlitePool, id: &str) -> Result<DreamRun> {
     map_run(&row)
 }
 
-/// The scope's dreams, newest first.
-pub async fn list(pool: &SqlitePool, scope: &DreamScope, limit: i64) -> Result<Vec<DreamRun>> {
+/// Dreams, newest first.
+pub async fn list(pool: &SqlitePool, limit: i64) -> Result<Vec<DreamRun>> {
     sqlx::query(&format!(
-        "SELECT {COLUMNS} FROM dream_runs WHERE scope=? ORDER BY started_at DESC, rowid DESC LIMIT ?"
+        "SELECT {COLUMNS} FROM dream_runs ORDER BY started_at DESC, rowid DESC LIMIT ?"
     ))
-    .bind(scope.as_str())
     .bind(limit)
     .fetch_all(pool)
     .await?
@@ -198,21 +183,20 @@ pub async fn list(pool: &SqlitePool, scope: &DreamScope, limit: i64) -> Result<V
     .collect()
 }
 
-/// A pending skill review, suitable for finding its scope and opening the review.
+/// A pending skill review, suitable for opening the review.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PendingSkillReview {
     pub id: String,
-    pub scope: String,
     pub skill: String,
     pub rationale: String,
     pub created_at: String,
 }
 
-/// Pending skill reviews across all scopes. Decisions remove them from this list.
+/// Pending skill reviews. Decisions remove them from this list.
 pub async fn pending_skill_reviews(pool: &SqlitePool) -> Result<Vec<PendingSkillReview>> {
     let rows = sqlx::query(
-        "SELECT id,scope,skill,rationale,created_at FROM dream_skill_proposals \
+        "SELECT id,skill,rationale,created_at FROM dream_skill_proposals \
          WHERE status='proposed' ORDER BY created_at DESC, id DESC",
     )
     .fetch_all(pool)
@@ -221,7 +205,6 @@ pub async fn pending_skill_reviews(pool: &SqlitePool) -> Result<Vec<PendingSkill
         .map(|row| {
             Ok(PendingSkillReview {
                 id: row.try_get("id")?,
-                scope: row.try_get("scope")?,
                 skill: row.try_get("skill")?,
                 rationale: row.try_get("rationale")?,
                 created_at: row.try_get("created_at")?,
@@ -230,21 +213,19 @@ pub async fn pending_skill_reviews(pool: &SqlitePool) -> Result<Vec<PendingSkill
         .collect()
 }
 
-/// When the scope's last scheduled or manual dream started, if any did.
-pub async fn last_started(pool: &SqlitePool, scope: &DreamScope) -> Result<Option<String>> {
+/// When the last scheduled or manual dream started, if any did.
+pub async fn last_started(pool: &SqlitePool) -> Result<Option<String>> {
     Ok(sqlx::query_scalar(
-        "SELECT started_at FROM dream_runs WHERE scope=? ORDER BY started_at DESC LIMIT 1",
+        "SELECT started_at FROM dream_runs ORDER BY started_at DESC LIMIT 1",
     )
-    .bind(scope.as_str())
     .fetch_optional(pool)
     .await?)
 }
 
-pub(crate) async fn checkpoint(pool: &SqlitePool, scope: &DreamScope) -> Result<Checkpoint> {
+pub(crate) async fn checkpoint(pool: &SqlitePool) -> Result<Checkpoint> {
     let row = sqlx::query(
-        "SELECT message_rowid,tool_rowid,observation_sequence FROM dream_checkpoints WHERE scope=?",
+        "SELECT message_rowid,tool_rowid,observation_sequence FROM dream_checkpoints WHERE singleton=1",
     )
-    .bind(scope.as_str())
     .fetch_optional(pool)
     .await?;
     Ok(match row {
@@ -257,21 +238,19 @@ pub(crate) async fn checkpoint(pool: &SqlitePool, scope: &DreamScope) -> Result<
     })
 }
 
-/// Moves the scope's checkpoint forward, never back.
+/// Moves the checkpoint forward, never back.
 pub(crate) async fn advance(
     tx: &mut Transaction<'_, Sqlite>,
-    scope: &DreamScope,
     to: Checkpoint,
 ) -> Result<()> {
     sqlx::query(
-        "INSERT INTO dream_checkpoints (scope,message_rowid,tool_rowid,observation_sequence,updated_at) \
-         VALUES (?1,?2,?3,?4,?5) ON CONFLICT(scope) DO UPDATE SET \
+        "INSERT INTO dream_checkpoints (singleton,message_rowid,tool_rowid,observation_sequence,updated_at) \
+         VALUES (1,?1,?2,?3,?4) ON CONFLICT(singleton) DO UPDATE SET \
          message_rowid=MAX(message_rowid,excluded.message_rowid), \
          tool_rowid=MAX(tool_rowid,excluded.tool_rowid), \
          observation_sequence=MAX(observation_sequence,excluded.observation_sequence), \
          updated_at=excluded.updated_at",
     )
-    .bind(scope.as_str())
     .bind(to.message_rowid)
     .bind(to.tool_rowid)
     .bind(to.observation_sequence)
@@ -284,7 +263,6 @@ pub(crate) async fn advance(
 fn map_run(row: &SqliteRow) -> Result<DreamRun> {
     Ok(DreamRun {
         id: row.try_get("id")?,
-        scope: row.try_get("scope")?,
         trigger: row.try_get("trigger")?,
         status: row.try_get("status")?,
         detail: row.try_get("detail")?,
@@ -297,29 +275,26 @@ fn map_run(row: &SqliteRow) -> Result<DreamRun> {
     })
 }
 
-/// The last Main reply the scope's dreams measured, by message rowid.
-pub(crate) async fn measured_rowid(pool: &SqlitePool, scope: &DreamScope) -> Result<i64> {
+/// The last Main reply dreams measured, by message rowid.
+pub(crate) async fn measured_rowid(pool: &SqlitePool) -> Result<i64> {
     Ok(
-        sqlx::query_scalar("SELECT measured_rowid FROM dream_checkpoints WHERE scope=?")
-            .bind(scope.as_str())
+        sqlx::query_scalar("SELECT measured_rowid FROM dream_checkpoints WHERE singleton=1")
             .fetch_optional(pool)
             .await?
             .unwrap_or(0),
     )
 }
 
-/// Moves the scope's measured reply forward, never back.
+/// Moves the measured reply forward, never back.
 pub(crate) async fn advance_measured(
     tx: &mut Transaction<'_, Sqlite>,
-    scope: &DreamScope,
     rowid: i64,
 ) -> Result<()> {
     sqlx::query(
-        "INSERT INTO dream_checkpoints (scope,measured_rowid,updated_at) VALUES (?1,?2,?3) \
-         ON CONFLICT(scope) DO UPDATE SET measured_rowid=MAX(measured_rowid,excluded.measured_rowid), \
+        "INSERT INTO dream_checkpoints (singleton,measured_rowid,updated_at) VALUES (1,?1,?2) \
+         ON CONFLICT(singleton) DO UPDATE SET measured_rowid=MAX(measured_rowid,excluded.measured_rowid), \
          updated_at=excluded.updated_at",
     )
-    .bind(scope.as_str())
     .bind(rowid)
     .bind(Utc::now().to_rfc3339())
     .execute(&mut **tx)

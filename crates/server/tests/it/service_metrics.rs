@@ -8,12 +8,11 @@ use axum::{
 };
 use rushdino_agent::{
     images::{ImageGenerator, ImageRequest},
+    jev::JevClient,
     tool_registry::Tool,
     tools::web_search::WebSearchTool,
 };
-use rushdino_common::{
-    jev::JevClient, service_usage::ServiceUsageStore, AppConfig, CredentialsConfig,
-};
+use rushdino_common::{service_usage::ServiceUsageStore, AppConfig, CredentialsConfig};
 use serde_json::{json, Value};
 
 #[tokio::test]
@@ -28,7 +27,7 @@ async fn paid_tool_requests_reach_metrics_without_counting_validation_or_rejecti
     let pool = state.pool();
     let usage = Arc::new(ServiceUsageStore::new(pool.clone()));
     let mock = support::signed::serve(Router::new()
-        .route("/search", get(|| async { Json(json!({"web":{"results":[]}})) }))
+        .route("/search", get(|| async { Json(json!({"results":[]})) }))
         .route("/reject", get(|| async { axum::http::StatusCode::TOO_MANY_REQUESTS }))
         .route("/image", post(|| async { Json(json!({
             "usageMetadata": {"promptTokenCount":100,"candidatesTokenCount":1130,
@@ -90,8 +89,8 @@ async fn paid_tool_requests_reach_metrics_without_counting_validation_or_rejecti
     for query in ["Where do I live?", "priced"] {
         assert_eq!(jev.rank(query, &candidates).await.unwrap(), vec![0.9]);
     }
-    usage.record("brave", "web_search", Some(0.005)).await;
-    sqlx::query("INSERT INTO service_usage(service, operation, estimated_cost_usd, created_at) VALUES ('brave','web_search',10,'2000-01-01T00:00:00Z')")
+    usage.record("tinyfish", "web_search", Some(0.005)).await;
+    sqlx::query("INSERT INTO service_usage(service, operation, estimated_cost_usd, created_at) VALUES ('tinyfish','web_search',10,'2000-01-01T00:00:00Z')")
         .execute(pool.as_ref()).await.unwrap();
 
     let base = support::signed::serve(app).await;

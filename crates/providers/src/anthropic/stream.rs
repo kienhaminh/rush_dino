@@ -9,14 +9,21 @@ use crate::types::{ChatChunk, Usage};
 
 pub(super) fn spawn_anthropic_stream(
     tx: mpsc::Sender<ChatChunk>,
-    response: reqwest::Response,
+    request: reqwest::RequestBuilder,
     call_start: tokio::time::Instant,
     tool_names: HashMap<String, String>,
 ) {
     crate::spawn_stream(tx.clone(), async move {
+        let response = match crate::http::send_stream(request, call_start).await {
+            Ok(r) => r,
+            Err(e) => {
+                let _ = tx.send(ChatChunk::failed(e)).await;
+                return;
+            }
+        };
         let mut watchdog = crate::http::StreamWatchdog::new(call_start);
         let mut stream = response.bytes_stream();
-        let mut buffer = Vec::new();
+        let mut buffer = crate::http::SseLineBuffer::default();
 
         // Accumulate streaming tool call inputs keyed by index.
         // Anthropic sends: content_block_start (type=tool_use, id, name)
@@ -44,11 +51,11 @@ pub(super) fn spawn_anthropic_stream(
                     return;
                 }
             };
-            buffer.extend_from_slice(&chunk);
+            buffer.push_chunk(&chunk);
 
-            while let Some(idx) = buffer.iter().position(|byte| *byte == b'\n') {
-                let line = match std::str::from_utf8(&buffer[..idx]) {
-                    Ok(line) => line.trim().to_owned(),
+            while let Some(line_bytes) = buffer.next_line() {
+                let line = match std::str::from_utf8(line_bytes) {
+                    Ok(line) => line.trim(),
                     Err(_) => {
                         let _ = tx
                             .send(ChatChunk::failed(ProviderFailure::stream(
@@ -58,7 +65,6 @@ pub(super) fn spawn_anthropic_stream(
                         return;
                     }
                 };
-                buffer.drain(..=idx);
 
                 if !line.starts_with("data:") {
                     continue;
@@ -144,10 +150,13 @@ pub(super) fn spawn_anthropic_stream(
                             if let Some(block) = native_blocks.get_mut(&index) {
                                 for key in ["text", "thinking", "signature"] {
                                     if let Some(delta) = value["delta"][key].as_str() {
-                                        let mut text =
-                                            block[key].as_str().unwrap_or_default().to_owned();
-                                        text.push_str(delta);
-                                        block[key] = json!(text);
+                                        if let Some(Value::String(ref mut existing)) =
+                                            block.get_mut(key)
+                                        {
+                                            existing.push_str(delta);
+                                        } else {
+                                            block[key] = Value::String(delta.to_owned());
+                                        }
                                     }
                                 }
                                 if let Some(delta) = value["delta"]["partial_json"].as_str() {
@@ -155,10 +164,6 @@ pub(super) fn spawn_anthropic_stream(
                                 }
                             }
                         }
-                        let slot = value
-                            .get("index")
-                            .and_then(Value::as_u64)
-                            .and_then(|index| tool_slots.get(&index).copied());
                         // Text delta
                         if let Some(text) = value.pointer("/delta/text").and_then(Value::as_str) {
                             // Record time-to-first-text-token (thinking deltas are excluded intentionally).
@@ -173,34 +178,23 @@ pub(super) fn spawn_anthropic_stream(
                         {
                             let _ = tx.send(ChatChunk::thinking(thinking.to_owned())).await;
                         }
-                        // Tool input delta — append partial JSON string
-                        if let (Some(partial), Some(slot)) = (
-                            value.pointer("/delta/partial_json").and_then(Value::as_str),
-                            slot,
-                        ) {
-                            append_tool_partial(&mut pending_tools, slot, partial);
-                        }
                     }
                     "content_block_stop" => {
                         if let Some(index) = value["index"].as_u64() {
                             if let Some(input) = native_inputs.remove(&index) {
-                                if let Some(block) = native_blocks.get_mut(&index) {
-                                    match serde_json::from_str::<Value>(&input) {
-                                        Ok(input) => block["input"] = input,
-                                        Err(_) => malformed_input = true,
+                                match serde_json::from_str::<Value>(&input) {
+                                    Ok(parsed) => {
+                                        if let Some(tool) = tool_slots
+                                            .get(&index)
+                                            .and_then(|slot| pending_tools.get_mut(*slot))
+                                        {
+                                            tool.arguments = parsed.clone();
+                                        }
+                                        if let Some(block) = native_blocks.get_mut(&index) {
+                                            block["input"] = parsed;
+                                        }
                                     }
-                                }
-                            }
-                        }
-                        let tool = value
-                            .get("index")
-                            .and_then(Value::as_u64)
-                            .and_then(|index| tool_slots.get(&index))
-                            .and_then(|slot| pending_tools.get_mut(*slot));
-                        if let Some(tool) = tool {
-                            if let Some(raw) = tool.arguments.as_str() {
-                                if let Ok(parsed) = serde_json::from_str::<Value>(raw) {
-                                    tool.arguments = parsed;
+                                    Err(_) => malformed_input = true,
                                 }
                             }
                         }
@@ -226,6 +220,7 @@ pub(super) fn spawn_anthropic_stream(
                     _ => {}
                 }
             }
+            buffer.compact();
         }
 
         if !stopped {
@@ -278,12 +273,13 @@ pub(super) fn spawn_anthropic_stream(
 }
 
 /// Appends `partial` JSON to the tool call at `slot` in `pending_tools`.
+#[cfg(test)]
 pub(super) fn append_tool_partial(pending_tools: &mut [ToolCall], slot: usize, partial: &str) {
     if let Some(tool) = pending_tools.get_mut(slot) {
-        if let Some(s) = tool.arguments.as_str() {
-            tool.arguments = serde_json::json!(format!("{s}{partial}"));
+        if let Value::String(ref mut s) = tool.arguments {
+            s.push_str(partial);
         } else {
-            tool.arguments = serde_json::json!(partial);
+            tool.arguments = Value::String(partial.to_owned());
         }
     }
 }
@@ -296,21 +292,4 @@ fn anthropic_input_usage(u: &Value) -> (u32, Option<u32>, Option<u32>) {
     let write = field("cache_creation_input_tokens");
     let input = field("input_tokens").unwrap_or(0) + read.unwrap_or(0) + write.unwrap_or(0);
     (input, read, write)
-}
-
-pub(super) fn parse_anthropic_usage(payload: &Value) -> Option<Usage> {
-    let u = payload.get("usage")?;
-    let (input, cache_read_tokens, cache_write_tokens) = anthropic_input_usage(u);
-    let output = u.get("output_tokens").and_then(Value::as_u64).unwrap_or(0) as u32;
-    if input == 0 && output == 0 {
-        return None;
-    }
-    Some(Usage {
-        prompt_tokens: input,
-        completion_tokens: output,
-        total_tokens: input + output,
-        cache_read_tokens,
-        cache_write_tokens,
-        context_tokens: None,
-    })
 }

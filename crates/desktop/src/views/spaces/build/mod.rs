@@ -10,7 +10,7 @@ mod panel;
 mod sidebar;
 mod thread;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use gpui::{
@@ -22,12 +22,15 @@ use gpui_component::{
     input::{InputEvent, InputState, TextareaState},
 };
 
+use super::office::tab::OfficePageTabView;
 use crate::models::space_build::{
-    PanelShortcut, PanelTab, composer_placeholder, panel_shortcut, run_active,
+    ActivePanelTab, OpenOfficeTab, PanelShortcut, PanelTab, composer_placeholder, panel_shortcut,
+    panel_tab_at, run_active, step_panel_tab,
 };
+use crate::models::space_office::{MessageLink, message_link, page_title};
 use crate::models::space_pages::{Load, space_gate};
 use crate::views::spaces::gate::{GateCopy, GateHost, GateState, render_gate};
-use crate::state::AppState;
+use crate::state::{AppState, NavSection};
 use crate::theme::ActiveRushTheme;
 
 const BUILD_GATE: GateCopy = GateCopy {
@@ -45,7 +48,7 @@ const BUILD_GATE: GateCopy = GateCopy {
     ),
 };
 
-pub(crate) const SIDEBAR_WIDTH: f32 = 268.0;
+pub(crate) const SIDEBAR_WIDTH: f32 = crate::theme::PAGE_SIDEBAR_WIDTH;
 pub(crate) const PANEL_WIDTH: f32 = 480.0;
 /// Below this window width the session panel floats over the thread.
 pub(crate) const PANEL_DOCK_MIN: f32 = 1100.0;
@@ -60,10 +63,43 @@ pub(crate) enum SidebarView {
     Latest,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum FilesMode {
+    #[default]
     Tree,
     Docs,
+}
+
+pub(crate) struct SessionPanelState {
+    pub panel_open: bool,
+    pub tab: ActivePanelTab,
+    pub files_mode: FilesMode,
+    pub open_folders: HashSet<String>,
+    pub open_file: Option<String>,
+    pub markdown_source: bool,
+    pub open_change: Option<String>,
+    pub open_process: Option<String>,
+    pub open_threads: HashSet<String>,
+    pub office_tabs: Vec<OpenOfficeTab>,
+    pub office_views: HashMap<String, Entity<OfficePageTabView>>,
+}
+
+impl Default for SessionPanelState {
+    fn default() -> Self {
+        Self {
+            panel_open: true,
+            tab: ActivePanelTab::default(),
+            files_mode: FilesMode::default(),
+            open_folders: HashSet::new(),
+            open_file: None,
+            markdown_source: false,
+            open_change: None,
+            open_process: None,
+            open_threads: HashSet::new(),
+            office_tabs: Vec::new(),
+            office_views: HashMap::new(),
+        }
+    }
 }
 
 pub struct BuildSpaceView {
@@ -78,7 +114,7 @@ pub struct BuildSpaceView {
     /// Project folders the operator toggled in the tree (the open project starts expanded).
     pub(crate) toggled_projects: HashSet<String>,
     pub(crate) panel_open: bool,
-    pub(crate) tab: PanelTab,
+    pub(crate) tab: ActivePanelTab,
     pub(crate) files_mode: FilesMode,
     pub(crate) open_folders: HashSet<String>,
     pub(crate) open_file: Option<String>,
@@ -87,6 +123,9 @@ pub struct BuildSpaceView {
     pub(crate) open_process: Option<String>,
     /// Overview threads (and Other, as "other") whose tasks are shown.
     pub(crate) open_threads: HashSet<String>,
+    pub(crate) office_tabs: Vec<OpenOfficeTab>,
+    pub(crate) office_views: HashMap<String, Entity<OfficePageTabView>>,
+    pub(crate) panel_states: HashMap<String, SessionPanelState>,
     pub(crate) code_view: Option<(String, Entity<gpui_component::input::EditorState>)>,
     pub(crate) feed: crate::views::spaces::mission_feed::FeedState,
     pub(crate) project_name: Entity<InputState>,
@@ -129,7 +168,14 @@ impl BuildSpaceView {
                 cx.notify();
             }
         });
-        let state_sub = cx.observe(&app_state, |_, _, cx| cx.notify());
+        let state_sub = cx.observe(&app_state, |_, state, cx| {
+            let s = state.read(cx);
+            if s.active_section == NavSection::Spaces
+                && s.space_pages.active.as_deref() == Some("build")
+            {
+                cx.notify();
+            }
+        });
 
         app_state.update(cx, |s, cx| s.load_build(cx));
         Self::start_refresh(app_state.clone(), cx);
@@ -145,7 +191,7 @@ impl BuildSpaceView {
             sidebar_view: SidebarView::default(),
             toggled_projects: HashSet::new(),
             panel_open: true,
-            tab: PanelTab::Overview,
+            tab: ActivePanelTab::default(),
             files_mode: FilesMode::Tree,
             open_folders: HashSet::new(),
             open_file: None,
@@ -153,6 +199,9 @@ impl BuildSpaceView {
             open_change: None,
             open_process: None,
             open_threads: HashSet::new(),
+            office_tabs: Vec::new(),
+            office_views: HashMap::new(),
+            panel_states: HashMap::new(),
             code_view: None,
             feed: Default::default(),
             project_name,
@@ -198,9 +247,14 @@ impl BuildSpaceView {
         }
         let git_due = self.ticks.is_multiple_of(GIT_EVERY)
             && self.panel_open
-            && matches!(self.tab, PanelTab::Overview | PanelTab::Changes);
-        let process_due = self.panel_open && self.tab == PanelTab::Processes;
-        let overview_due = self.panel_open && self.tab == PanelTab::Overview;
+            && matches!(
+                self.tab,
+                ActivePanelTab::Fixed(PanelTab::Overview | PanelTab::Changes)
+            );
+        let process_due =
+            self.panel_open && self.tab == ActivePanelTab::Fixed(PanelTab::Processes);
+        let overview_due =
+            self.panel_open && self.tab == ActivePanelTab::Fixed(PanelTab::Overview);
         let process = self.open_process.clone();
         app_state.update(cx, |s, cx| {
             s.load_build(cx);
@@ -226,31 +280,129 @@ impl BuildSpaceView {
     }
 
     pub(crate) fn set_tab(&mut self, tab: PanelTab, cx: &mut Context<Self>) {
+        self.set_active_tab(ActivePanelTab::Fixed(tab), cx);
+    }
+
+    pub(crate) fn set_active_tab(&mut self, tab: ActivePanelTab, cx: &mut Context<Self>) {
         self.tab = tab;
         self.panel_open = true;
         self.load_tab(cx);
         cx.notify();
     }
 
+    pub(crate) fn open_office_tab(&mut self, page_id: String, cx: &mut Context<Self>) {
+        if !self.office_tabs.iter().any(|t| t.page_id == page_id) {
+            let title = self
+                .app_state
+                .read(cx)
+                .space_pages
+                .office
+                .pages
+                .iter()
+                .find(|p| p.id == page_id)
+                .map(|p| page_title(&p.title))
+                .unwrap_or_else(|| "Office page".to_owned());
+            self.office_tabs.push(OpenOfficeTab {
+                page_id: page_id.clone(),
+                title,
+            });
+        }
+        self.set_active_tab(ActivePanelTab::OfficePage(page_id), cx);
+    }
+
+    pub(crate) fn close_office_tab(&mut self, page_id: &str, cx: &mut Context<Self>) {
+        let Some(pos) = self.office_tabs.iter().position(|t| t.page_id == page_id) else {
+            return;
+        };
+        self.office_tabs.remove(pos);
+        self.office_views.remove(page_id);
+        if self.tab == ActivePanelTab::OfficePage(page_id.to_owned()) {
+            let next = self
+                .office_tabs
+                .get(pos)
+                .or_else(|| pos.checked_sub(1).and_then(|i| self.office_tabs.get(i)))
+                .map(|t| ActivePanelTab::OfficePage(t.page_id.clone()))
+                .unwrap_or(ActivePanelTab::Fixed(PanelTab::Processes));
+            self.tab = next;
+            self.load_tab(cx);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn update_office_tab_title(
+        &mut self,
+        session_id: &str,
+        page_id: &str,
+        title: String,
+        cx: &mut Context<Self>,
+    ) {
+        let tabs = if self.panel_session.as_deref() == Some(session_id) {
+            Some(&mut self.office_tabs)
+        } else {
+            self.panel_states
+                .get_mut(session_id)
+                .map(|s| &mut s.office_tabs)
+        };
+        if let Some(tabs) = tabs
+            && let Some(tab) = tabs.iter_mut().find(|t| t.page_id == page_id)
+            && tab.title != title
+        {
+            tab.title = title;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn drop_missing_office_tab(
+        &mut self,
+        session_id: &str,
+        page_id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if self.panel_session.as_deref() == Some(session_id) {
+            self.close_office_tab(page_id, cx);
+        } else if let Some(saved) = self.panel_states.get_mut(session_id)
+            && let Some(pos) = saved.office_tabs.iter().position(|t| t.page_id == page_id)
+        {
+            saved.office_tabs.remove(pos);
+            saved.office_views.remove(page_id);
+            if saved.tab == ActivePanelTab::OfficePage(page_id.to_owned()) {
+                saved.tab = saved
+                    .office_tabs
+                    .get(pos)
+                    .or_else(|| pos.checked_sub(1).and_then(|i| saved.office_tabs.get(i)))
+                    .map(|t| ActivePanelTab::OfficePage(t.page_id.clone()))
+                    .unwrap_or(ActivePanelTab::Fixed(PanelTab::Processes));
+            }
+        }
+    }
+
     /// Loads what the shown tab reads, once per session.
     pub(crate) fn load_tab(&mut self, cx: &mut Context<Self>) {
-        let tab = self.tab;
-        self.app_state.update(cx, |s, cx| {
-            if tab == PanelTab::Overview && s.space_pages.build.overview.is_none() {
-                s.build_load_overview(cx);
+        match self.tab.clone() {
+            ActivePanelTab::Fixed(tab) => {
+                self.app_state.update(cx, |s, cx| {
+                    if tab == PanelTab::Overview && s.space_pages.build.overview.is_none() {
+                        s.build_load_overview(cx);
+                    }
+                    let page = &s.space_pages.build;
+                    match tab {
+                        PanelTab::Overview | PanelTab::Changes if matches!(page.git, Load::Idle) => {
+                            s.build_load_git(cx)
+                        }
+                        PanelTab::Files if matches!(page.tree, Load::Idle) => s.build_load_tree(cx),
+                        PanelTab::Processes if matches!(page.processes, Load::Idle) => {
+                            s.build_load_processes(cx)
+                        }
+                        _ => {}
+                    }
+                });
             }
-            let page = &s.space_pages.build;
-            match tab {
-                PanelTab::Overview | PanelTab::Changes if matches!(page.git, Load::Idle) => {
-                    s.build_load_git(cx)
+            ActivePanelTab::OfficePage(page_id) => {
+                if let Some(view) = self.office_views.get(&page_id).cloned() {
+                    view.update(cx, |v, cx| v.reload(cx));
                 }
-                PanelTab::Files if matches!(page.tree, Load::Idle) => s.build_load_tree(cx),
-                PanelTab::Processes if matches!(page.processes, Load::Idle) => {
-                    s.build_load_processes(cx)
-                }
-                _ => {}
             }
-        });
+        }
     }
 
     /// A different open session starts its panel fresh and reloads what the tab reads.
@@ -270,16 +422,57 @@ impl BuildSpaceView {
         if open == self.panel_session {
             return;
         }
-        self.panel_session = open.clone();
-        self.open_file = None;
-        self.open_change = None;
-        self.open_process = None;
+        if let Some(prev_id) = self.panel_session.take() {
+            let saved = SessionPanelState {
+                panel_open: self.panel_open,
+                tab: self.tab.clone(),
+                files_mode: self.files_mode,
+                open_folders: std::mem::take(&mut self.open_folders),
+                open_file: self.open_file.take(),
+                markdown_source: self.markdown_source,
+                open_change: self.open_change.take(),
+                open_process: self.open_process.take(),
+                open_threads: std::mem::take(&mut self.open_threads),
+                office_tabs: std::mem::take(&mut self.office_tabs),
+                office_views: std::mem::take(&mut self.office_views),
+            };
+            self.panel_states.insert(prev_id, saved);
+        }
+        let next = open
+            .as_ref()
+            .and_then(|id| self.panel_states.remove(id))
+            .unwrap_or_default();
+        self.panel_open = next.panel_open;
+        self.tab = next.tab;
+        self.files_mode = next.files_mode;
+        self.open_folders = next.open_folders;
+        self.open_file = next.open_file;
+        self.markdown_source = next.markdown_source;
+        self.open_change = next.open_change;
+        self.open_process = next.open_process;
+        self.open_threads = next.open_threads;
+        self.office_tabs = next.office_tabs;
+        self.office_views = next.office_views;
         self.code_view = None;
-        self.open_folders.clear();
         self.confirm_delete = false;
         self.project_name_for = None;
+        self.panel_session = open.clone();
         if open.is_some() {
             self.load_tab(cx);
+            let open_file = self.open_file.clone();
+            let open_change = self.open_change.clone();
+            let open_process = self.open_process.clone();
+            self.app_state.update(cx, |s, cx| {
+                if let Some(path) = open_file {
+                    s.build_open_file(path, cx);
+                }
+                if let Some(path) = open_change {
+                    s.build_open_diff(path, cx);
+                }
+                if let Some(id) = open_process {
+                    s.build_load_logs(id, false, cx);
+                }
+            });
         }
         let _ = window;
     }
@@ -312,8 +505,20 @@ impl BuildSpaceView {
             return;
         }
         match shortcut {
-            PanelShortcut::Tab(tab) => self.set_tab(tab, cx),
-            PanelShortcut::Step(forward) => self.set_tab(self.tab.step(forward), cx),
+            PanelShortcut::TabIndex(index) => {
+                if let Some(tab) = panel_tab_at(index, &self.office_tabs) {
+                    self.set_active_tab(tab, cx);
+                }
+            }
+            PanelShortcut::Step(forward) => {
+                let next = step_panel_tab(&self.tab, forward, &self.office_tabs);
+                self.set_active_tab(next, cx);
+            }
+            PanelShortcut::CloseTab => {
+                if let ActivePanelTab::OfficePage(page_id) = self.tab.clone() {
+                    self.close_office_tab(&page_id, cx);
+                }
+            }
             PanelShortcut::TogglePanel => {
                 self.panel_open = !self.panel_open;
                 if self.panel_open {
@@ -351,7 +556,7 @@ impl Render for BuildSpaceView {
         let has_session = self.app_state.read(cx).space_pages.build.open_session_id().is_some();
         let show_panel = has_session && self.panel_open;
 
-        let sidebar = self.render_sidebar(rush, window, cx);
+        let sidebar = self.render_sidebar(rush, cx);
         let center = self.render_center(rush, floating, window, cx);
         let panel = show_panel.then(|| self.render_panel(rush, floating, window, cx));
         let dialog = self.dialog.is_some().then(|| self.render_dialog(rush, window, cx));
@@ -362,6 +567,7 @@ impl Render for BuildSpaceView {
             .min_w_0()
             .h_full()
             .bg(rush.canvas)
+            .rounded_tl(crate::theme::RADIUS_WORK).rounded_bl(crate::theme::RADIUS_WORK)
             .child(center);
         let mut docked = None;
         if floating {
@@ -390,8 +596,18 @@ impl crate::views::spaces::mission_feed::FeedHost for BuildSpaceView {
         &mut self.feed
     }
 
-    fn answer(&mut self, request_id: String, values: Option<serde_json::Value>, command: Option<String>, cx: &mut Context<Self>) {
-        self.app_state.update(cx, |s, cx| s.build_answer(request_id, values, command, cx));
+    fn answer(&mut self, request_id: String, values: Option<serde_json::Value>, cx: &mut Context<Self>) {
+        self.app_state.update(cx, |s, cx| s.build_answer(request_id, values, cx));
+    }
+
+    fn handle_link(&mut self, href: &str, cx: &mut Context<Self>) {
+        if let MessageLink::OfficePage(page_id) = message_link(href)
+            && self.panel_session.is_some()
+        {
+            self.open_office_tab(page_id, cx);
+            return;
+        }
+        crate::views::links::open_message_link(href, cx);
     }
 }
 

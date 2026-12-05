@@ -18,6 +18,7 @@ use gpui_component::{
     spinner::Spinner,
     v_flex,
 };
+use gpui_kit_assets::IconName as KitIcon;
 
 use super::model::{
     NO_SPANS, NO_TRACES, PAGE, SpanFilter, StatusFilter, TimeFilter, TraceDetail, TraceList,
@@ -33,8 +34,8 @@ use crate::theme::{
 };
 use crate::views::metrics::model::Slot;
 
-const LOAD_TITLE: &str = "Unable to load workspace";
-const LOAD_HINT: &str = "Check your local server connection and try again.";
+const LOAD_TITLE: &str = "Unable to load trace";
+const LOAD_HINT: &str = "Check your connection and try again.";
 
 pub struct TraceBrowser {
     app_state: Entity<AppState>,
@@ -272,7 +273,7 @@ impl TraceBrowser {
             ))
             .child(
                 icon_button("trace-refresh")
-                    .icon(IconName::Redo)
+                    .icon(KitIcon::RotateCw)
                     .tooltip("Refresh traces")
                     .disabled(loading)
                     .on_click(cx.listener(|b, _, _, cx| b.refresh(cx))),
@@ -481,7 +482,7 @@ impl TraceBrowser {
                         .items_center()
                         .rounded(RADIUS_SM)
                         .cursor_pointer()
-                        .when(on_path && !selected, |this| this.bg(rush.danger.opacity(0.06)))
+                        .when(on_path && !selected, |this| this.bg(rush.danger_surface))
                         .when(selected, |this| this.bg(rush.selection))
                         .hover(|st| st.bg(rush.fill))
                         .on_click(cx.listener(move |b, _, _, cx| {
@@ -577,7 +578,7 @@ impl TraceBrowser {
             .child(
                 h_flex()
                     .gap_1()
-                    .child(mono(s.kind.to_uppercase(), rush))
+                    .child(mono(s.kind.clone(), rush))
                     .when(is_cause, |this| {
                         this.child(div().font_family(MONO_FONT_FAMILY).text_size(TYPE_MICRO).text_color(rush.danger).child("· root cause"))
                     }),
@@ -608,7 +609,7 @@ impl TraceBrowser {
                         div()
                             .p_2()
                             .rounded(RADIUS_SM)
-                            .bg(rush.fill)
+                            .bg(rush.sunken)
                             .font_family(MONO_FONT_FAMILY)
                             .text_size(TYPE_MICRO)
                             .text_color(rush.text)
@@ -664,7 +665,7 @@ fn loading_state(rush: &RushTheme) -> AnyElement {
         .gap_2()
         .items_center()
         .child(Spinner::new().small())
-        .child(muted("Loading workspace…", rush))
+        .child(muted("Loading trace…", rush))
         .into_any_element()
 }
 

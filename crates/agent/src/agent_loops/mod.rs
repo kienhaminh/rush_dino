@@ -75,7 +75,18 @@ pub struct AgentLoopRun {
     pub finished_at: Option<String>,
 }
 
-#[derive(Debug, Clone, Default)]
+fn deserialize_double_option<'de, T, D>(
+    deserializer: D,
+) -> std::result::Result<Option<Option<T>>, D::Error>
+where
+    T: serde::Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    <Option<T> as serde::Deserialize>::deserialize(deserializer).map(Some)
+}
+
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CreateAgentLoopInput {
     pub agent_id: String,
     pub name: String,
@@ -88,14 +99,19 @@ pub struct CreateAgentLoopInput {
     pub quiet_if_empty: Option<bool>,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct UpdateAgentLoopInput {
     pub name: Option<String>,
     pub prompt: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
     pub interval_secs: Option<Option<i64>>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
     pub cron_expr: Option<Option<String>>,
     pub enabled: Option<bool>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
     pub model_tier: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
     pub timezone: Option<Option<String>>,
     pub quiet_if_empty: Option<bool>,
 }

@@ -170,3 +170,30 @@ fn a_sign_in_token_goes_only_to_the_official_host() {
         assert!(profile.require_usable().is_err(), "{foreign}");
     }
 }
+
+#[test]
+fn antigravity_and_cli_profiles_are_virtual_only() {
+    assert!(is_cli_profile_id("cli:claude"));
+    assert!(!is_cli_profile_id("profile-123"));
+
+    assert!(Provider::Antigravity.check_connection(&AuthMethod::Cli).is_ok());
+    assert!(Provider::Antigravity.check_connection(&AuthMethod::ApiKey).is_err());
+    assert!(Provider::OpenAI.check_connection(&AuthMethod::Cli).is_ok());
+    assert!(Provider::Anthropic.check_connection(&AuthMethod::Cli).is_ok());
+    assert!(Provider::OpenCode.check_connection(&AuthMethod::Cli).is_ok());
+    assert!(Provider::OpenRouter.check_connection(&AuthMethod::Cli).is_err());
+
+    let manual_cli = new_profile(Provider::Anthropic, AuthMethod::Cli, None);
+    assert!(manual_cli.validate().is_err());
+    let manual_agy = new_profile(Provider::Antigravity, AuthMethod::Cli, None);
+    assert!(manual_agy.validate().is_err());
+
+    let cli_profile = ProviderProfile {
+        id: "cli:antigravity".into(),
+        name: "Antigravity".into(),
+        provider_kind: Provider::Antigravity,
+        auth_method: AuthMethod::Cli,
+        base_url: None,
+    };
+    assert!(cli_profile.require_usable().is_ok());
+}

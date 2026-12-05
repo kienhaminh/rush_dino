@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 
 use crate::support::{text_of, tool_llm::ToolHarness};
 
-async fn create_agent(h: &ToolHarness, name: &str, oversight: &str, owns: &str) {
+async fn create_agent(h: &ToolHarness, name: &str) {
     let (status, body) = h
         .api
         .call(
@@ -18,8 +18,6 @@ async fn create_agent(h: &ToolHarness, name: &str, oversight: &str, owns: &str) 
                 "name": name,
                 "description": format!("{name} specialist"),
                 "systemPrompt": format!("You are {name}, an autonomous teammate."),
-                "owns": owns,
-                "oversight": oversight,
                 "tools": "read, message_agent",
                 "inboxEnabled": true,
                 "create": true,
@@ -58,13 +56,7 @@ async fn wait_for_request_matching(
 async fn main_messages_teammate_with_contract_and_auto_wakes_on_reply() {
     let home = tempfile::tempdir().expect("temp home");
     let h = ToolHarness::start(home.path(), |_| {}).await;
-    create_agent(
-        &h,
-        "scout",
-        "hand_over",
-        "Read-only repository verification",
-    )
-    .await;
+    create_agent(&h, "scout").await;
 
     let cmd = json!({
         "tool": "message_agent",
@@ -72,13 +64,12 @@ async fn main_messages_teammate_with_contract_and_auto_wakes_on_reply() {
             "to": "scout",
             "content": "Check the auth handler",
             "expected_proof": "Exact file path and line numbers",
-            "boundaries": "Do not edit any source files",
-            "oversight_override": "approve"
+            "boundaries": "Do not edit any source files"
         }
     });
     h.api.turn("desktop", &cmd.to_string()).await;
 
-    // 1. Scout wakes up asynchronously with the tightened oversight and contract sections.
+    // 1. Scout wakes up asynchronously with the typed contract sections.
     let scout_req = wait_for_request_matching(&h, "scout inbox turn", |req| {
         req["messages"][0]
             .as_str()
@@ -164,8 +155,8 @@ async fn main_messages_teammate_with_contract_and_auto_wakes_on_reply() {
 async fn peer_to_peer_handoff_wakes_requester_without_reply_loop() {
     let home = tempfile::tempdir().expect("temp home");
     let h = ToolHarness::start(home.path(), |_| {}).await;
-    create_agent(&h, "planner", "review", "Coordination and plans").await;
-    create_agent(&h, "builder", "review", "Implementation").await;
+    create_agent(&h, "planner").await;
+    create_agent(&h, "builder").await;
 
     let handoff_call = json!({
         "tool": "message_agent",
@@ -244,8 +235,8 @@ async fn peer_to_peer_handoff_wakes_requester_without_reply_loop() {
 async fn hop_ceiling_holds_peer_loops_while_allowing_escalation_to_main() {
     let home = tempfile::tempdir().expect("temp home");
     let h = ToolHarness::start(home.path(), |_| {}).await;
-    create_agent(&h, "planner", "hand_over", "Planning").await;
-    create_agent(&h, "guardian", "hand_over", "Sensitive changes").await;
+    create_agent(&h, "planner").await;
+    create_agent(&h, "guardian").await;
 
     let engine = h.state.engine().expect("engine");
     let message_agent = engine
@@ -261,15 +252,16 @@ async fn hop_ceiling_holds_peer_loops_while_allowing_escalation_to_main() {
     };
 
     // Exceeding MAX_MISSION_HOPS holds teammate-to-teammate messages, while allowing `main`.
-    let held_resp = rushdino_agent::runtime_context::with_tool_execution_context(
-        planner_ctx.clone(),
-        message_agent.execute(json!({
-            "to": "guardian",
-            "content": "one hop too far"
-        })),
-    )
-    .await
-    .expect("hop cap hold message");
+    let held_resp = message_agent
+        .execute_with_context(
+            &planner_ctx,
+            json!({
+                "to": "guardian",
+                "content": "one hop too far"
+            }),
+        )
+        .await
+        .expect("hop cap hold message");
     assert!(
         held_resp.contains("Held") || held_resp.contains("runaway mission"),
         "expected hop cap hold message: {held_resp}"
@@ -282,16 +274,17 @@ async fn hop_ceiling_holds_peer_loops_while_allowing_escalation_to_main() {
     .unwrap();
     assert_eq!(held_state, "failed");
 
-    let main_resp = rushdino_agent::runtime_context::with_tool_execution_context(
-        planner_ctx,
-        message_agent.execute(json!({
-            "to": "main",
-            "kind": "blocker",
-            "content": "Escalating blocker at hop cap"
-        })),
-    )
-    .await
-    .expect("escalating to main must work");
+    let main_resp = message_agent
+        .execute_with_context(
+            &planner_ctx,
+            json!({
+                "to": "main",
+                "kind": "blocker",
+                "content": "Escalating blocker at hop cap"
+            }),
+        )
+        .await
+        .expect("escalating to main must work");
     assert!(!main_resp.is_empty());
 
     h.stop().await;

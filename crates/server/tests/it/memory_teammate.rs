@@ -6,7 +6,7 @@
 //! - the response keeps a layer split or a file part now that Memory is rows in SQLite.
 //!
 //! Writes `$CARGO_TARGET_TMPDIR/memory_teammate.json`.
-use rushdino_agent::runtime_context::{with_tool_execution_context, ToolExecutionContext};
+use rushdino_agent::runtime_context::ToolExecutionContext;
 use serde_json::{json, Value};
 
 use crate::support::{
@@ -24,8 +24,8 @@ async fn a_teammate_memory_search_returns_labelled_sources() {
         ("other", "bot:builder", "Builder drinks oolong too."),
     ] {
         sqlx::query(
-            "INSERT INTO derived_records (id,scope,kind,subject,attribute,claim_scope,polarity,text,status,created_at,updated_at,memory_scope) \
-             VALUES (?1,'global','memory','drink','tea','global','positive',?2,'active','now','now',?3)",
+            "INSERT INTO derived_records (id,kind,subject,attribute,claim_scope,polarity,text,status,created_at,updated_at,memory_scope) \
+             VALUES (?1,'memory','drink','tea','global','positive',?2,'active','now','now',?3)",
         )
         .bind(id)
         .bind(text)
@@ -37,16 +37,15 @@ async fn a_teammate_memory_search_returns_labelled_sources() {
     let engine = state.engine().expect("engine");
     let registry = engine.tool_registry();
     let tool = registry.get("memory").expect("memory tool");
-    let raw = with_tool_execution_context(
-        ToolExecutionContext {
-            actor_id: "cli-probe".into(),
-            conversation_id: Some("desktop".into()),
-            ..Default::default()
-        },
-        tool.execute(json!({"action": "search_memory", "query": "oolong"})),
-    )
-    .await
-    .expect("memory search");
+    let ctx = ToolExecutionContext {
+        actor_id: "cli-probe".into(),
+        conversation_id: Some("desktop".into()),
+        ..Default::default()
+    };
+    let raw = tool
+        .execute_with_context(&ctx, json!({"action": "search_memory", "query": "oolong"}))
+        .await
+        .expect("memory search");
     let parsed: Value = serde_json::from_str(&raw).expect("json");
     assert_eq!(
         parsed["memory"][0]["text"], "The user drinks oolong tea.",

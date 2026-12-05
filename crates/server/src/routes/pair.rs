@@ -1,29 +1,70 @@
 //! Desktop-only, challenge-bound pairing routes.
-use axum::{extract::State, http::StatusCode, Extension, Json};
+use axum::{
+    extract::State,
+    http::StatusCode,
+    response::{IntoResponse, Response},
+    Json,
+};
+use rushdino_common::{AppError, RefusalKind};
 use rushdino_security::pairing::{CompleteOutcome, PairingError};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::{
-    operator::{AuthenticatedOperator, PilotApiError},
-    state::AppState,
-};
+use crate::state::AppState;
 
-#[derive(Deserialize)]
+/// Unifies pairing HTTP responses on the shared `{ error, code, retryable }` envelope
+/// while preserving 401 and 429 statuses that `AppError` does not model.
+pub enum PairingApiError {
+    App(AppError),
+    Http {
+        status: StatusCode,
+        code: &'static str,
+        message: String,
+    },
+}
+
+impl From<AppError> for PairingApiError {
+    fn from(error: AppError) -> Self {
+        Self::App(error)
+    }
+}
+
+impl IntoResponse for PairingApiError {
+    fn into_response(self) -> Response {
+        match self {
+            Self::App(error) => error.into_response(),
+            Self::Http {
+                status,
+                code,
+                message,
+            } => (
+                status,
+                Json(json!({
+                    "error": message,
+                    "code": code,
+                    "retryable": false,
+                })),
+            )
+                .into_response(),
+        }
+    }
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct StartPairRequest {
     device_name: String,
     challenge_hash: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct CompletePairRequest {
     request_id: String,
     request_secret: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct PairCodeRequest {
     code: String,
@@ -33,7 +74,7 @@ pub struct PairCodeRequest {
 pub async fn start(
     State(state): State<AppState>,
     Json(request): Json<StartPairRequest>,
-) -> Result<Json<Value>, PilotApiError> {
+) -> Result<Json<Value>, PairingApiError> {
     let started = state
         .pairing
         .start(&request.device_name, &request.challenge_hash)
@@ -50,7 +91,7 @@ pub async fn start(
 pub async fn complete(
     State(state): State<AppState>,
     Json(request): Json<CompletePairRequest>,
-) -> Result<(StatusCode, Json<Value>), PilotApiError> {
+) -> Result<(StatusCode, Json<Value>), PairingApiError> {
     let outcome = state
         .pairing
         .complete(&request.request_id, &request.request_secret)
@@ -62,18 +103,19 @@ pub async fn complete(
                 "status": "pending",
             })),
         )),
-        CompleteOutcome::Denied => Err(PilotApiError::new(
-            StatusCode::FORBIDDEN,
-            "pairing_denied",
-            "Pairing request was denied.",
-        )),
+        CompleteOutcome::Denied => Err(AppError::Refused {
+            kind: RefusalKind::Forbidden,
+            code: "pairing_denied",
+            message: "Pairing request was denied.".to_owned(),
+        }
+        .into()),
         CompleteOutcome::Approved { device_name } => {
             tracing::info!(device_name = %device_name, "desktop pairing completed");
             Ok((
                 StatusCode::OK,
                 Json(json!({
                     "status": "approved",
-                    "apiSecret": hex::encode(&state.hmac_auth.secret),
+                    "apiSecret": hex::encode(state.hmac_auth.secret()),
                     "serverName": server_display_name(),
                     "version": env!("CARGO_PKG_VERSION"),
                 })),
@@ -83,11 +125,7 @@ pub async fn complete(
 }
 
 /// `GET /api/pair/requests`: lists pending desktop pairing requests for operator approval.
-pub async fn list_requests(
-    State(state): State<AppState>,
-    principal: Option<Extension<AuthenticatedOperator>>,
-) -> Result<Json<Value>, PilotApiError> {
-    state.operator.owner(principal)?;
+pub async fn list_requests(State(state): State<AppState>) -> Result<Json<Value>, PairingApiError> {
     let requests: Vec<Value> = state
         .pairing
         .list_pending()
@@ -107,10 +145,8 @@ pub async fn list_requests(
 /// `POST /api/pair/approve`: approves a pending desktop pairing code.
 pub async fn approve(
     State(state): State<AppState>,
-    principal: Option<Extension<AuthenticatedOperator>>,
     Json(request): Json<PairCodeRequest>,
-) -> Result<Json<Value>, PilotApiError> {
-    state.operator.owner(principal)?;
+) -> Result<Json<Value>, PairingApiError> {
     let decision = state
         .pairing
         .approve(&request.code)
@@ -131,10 +167,8 @@ pub async fn approve(
 /// `POST /api/pair/deny`: denies a pending desktop pairing code.
 pub async fn deny(
     State(state): State<AppState>,
-    principal: Option<Extension<AuthenticatedOperator>>,
     Json(request): Json<PairCodeRequest>,
-) -> Result<Json<Value>, PilotApiError> {
-    state.operator.owner(principal)?;
+) -> Result<Json<Value>, PairingApiError> {
     let decision = state
         .pairing
         .deny(&request.code)
@@ -152,30 +186,37 @@ pub async fn deny(
     })))
 }
 
-fn map_pairing_error(error: PairingError) -> PilotApiError {
+fn map_pairing_error(error: PairingError) -> PairingApiError {
     match error {
-        PairingError::InvalidDeviceName => {
-            PilotApiError::new(StatusCode::BAD_REQUEST, "invalid_device_name", &error.to_string())
+        PairingError::InvalidDeviceName => AppError::Refused {
+            kind: RefusalKind::Invalid,
+            code: "invalid_device_name",
+            message: error.to_string(),
         }
-        PairingError::InvalidChallengeHash => PilotApiError::new(
-            StatusCode::BAD_REQUEST,
-            "invalid_challenge_hash",
-            &error.to_string(),
-        ),
-        PairingError::TooManyPending => {
-            PilotApiError::new(StatusCode::TOO_MANY_REQUESTS, "pairing_queue_full", &error.to_string())
+        .into(),
+        PairingError::InvalidChallengeHash => AppError::Refused {
+            kind: RefusalKind::Invalid,
+            code: "invalid_challenge_hash",
+            message: error.to_string(),
         }
-        PairingError::InvalidCode => {
-            PilotApiError::new(StatusCode::BAD_REQUEST, "invalid_pairing_code", &error.to_string())
+        .into(),
+        PairingError::TooManyPending => PairingApiError::Http {
+            status: StatusCode::TOO_MANY_REQUESTS,
+            code: "pairing_queue_full",
+            message: error.to_string(),
+        },
+        PairingError::InvalidCode => AppError::Refused {
+            kind: RefusalKind::Invalid,
+            code: "invalid_pairing_code",
+            message: error.to_string(),
         }
-        PairingError::NotFound => {
-            PilotApiError::new(StatusCode::NOT_FOUND, "pairing_not_found", &error.to_string())
-        }
-        PairingError::Unauthorized => PilotApiError::new(
-            StatusCode::UNAUTHORIZED,
-            "pairing_unauthorized",
-            &error.to_string(),
-        ),
+        .into(),
+        PairingError::NotFound => AppError::NotFound(error.to_string()).into(),
+        PairingError::Unauthorized => PairingApiError::Http {
+            status: StatusCode::UNAUTHORIZED,
+            code: "pairing_unauthorized",
+            message: error.to_string(),
+        },
     }
 }
 

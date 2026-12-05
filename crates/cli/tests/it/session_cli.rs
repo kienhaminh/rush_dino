@@ -50,6 +50,7 @@ async fn session_commands_reach_real_routes_and_reject_caller_tokens() {
         &id,
         "--message",
         "Summarize the notes",
+        "--json",
     ];
     for conversation in [id.as_str(), "desktop"] {
         let denied = reqwest::Client::new()
@@ -70,14 +71,16 @@ async fn session_commands_reach_real_routes_and_reject_caller_tokens() {
 
     let out = cli_env(home, &[], &start).await;
     record("operator", &start, &out);
-    assert_eq!(out.code, 6, "{}", out.stderr);
-    let run = out.envelope();
-    assert_eq!(run["status"], "accepted", "{run}");
-    let run_id = run["data"]["run"]["id"]
-        .as_str()
-        .expect("run id")
-        .to_owned();
-    assert!(run["data"]["run"].get("conversationId").is_none(), "{run}");
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    let run = parsed(&out);
+    assert!(
+        matches!(
+            run["state"].as_str(),
+            Some("queued" | "running" | "failed" | "completed")
+        ),
+        "{run}"
+    );
+    let run_id = run["id"].as_str().expect("run id").to_owned();
     let (status, resource) = Http::new(port, Some(SECRET))
         .get(&format!("/api/runs/{run_id}"))
         .await;

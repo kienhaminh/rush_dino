@@ -611,10 +611,6 @@ impl PageDrafts {
         self.drafts.contains_key(id) || self.sending.as_ref().is_some_and(|t| t.id == id)
     }
 
-    pub fn has_unsent(&self) -> bool {
-        !self.drafts.is_empty()
-    }
-
     /// The page as the operator sees it: the server's copy with any draft on top.
     pub fn with_draft(&self, page: &Page) -> Page {
         let mut shown = page.clone();

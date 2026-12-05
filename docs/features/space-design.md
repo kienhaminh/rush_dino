@@ -11,7 +11,7 @@ description: "A Space where bots draw frames as SVG or HTML files in a folder, s
 
 ### Design files, pages and frames
 
-- **A design file is a folder.** It is a name and one existing local folder the operator registers, under the same folder rules as a [Build project](spaces.md#build-space-builtinbuild-v040): an absolute path (or `~/…`) to an existing directory, stored canonical, never the runtime home, inside it or one of its parents, nor the user's home folder or one of its parents. Only the operator registers, renames or removes one; registering a folder again keeps its name unless a new one is given, and removing one leaves the folder untouched.
+- **A design file is a folder.** It is a name and one existing local folder the operator registers, under the same folder rules as a [Build project](spaces.md#build-space-builtinbuild-v050): an absolute path (or `~/…`) to an existing directory, stored canonical, never the runtime home, inside it or one of its parents, nor the user's home folder or one of its parents. Only the operator registers, renames or removes one; registering a folder again keeps its name unless a new one is given, and removing one leaves the folder untouched.
 - **Pages are subfolders.** Every direct subfolder that holds at least one frame is a page, in name order. Frames directly in the design file's folder form a first page named `Frames`. Hidden entries (a name starting with `.`) and symbolic links are ignored.
 - **A frame is one `.svg` or `.html` file** in a page folder, listed in name order; its name is the file name without the extension. Its size comes from the SVG root's `width` and `height` (or its `viewBox`), or from an HTML frame's `<meta name="frame-size" content="<W>x<H>">`; without either it is 1440 × 900.
 - **Frames never run code in the app.** The screen draws every frame as a picture with scripts off, so a frame must be self-contained: inline styles, inline SVG and `data:` images. A file over 2 MB is listed but not drawn, and only the listed file itself is read: a frame or page swapped for a symbolic link is refused.
@@ -24,11 +24,11 @@ Why: a design file the operator can open in any editor, diff and commit is worth
 ### Chat with Main
 
 - **One conversation per design file.** The panel on the right is Main's chat for that file. Each message starts Main on the file's conversation and mission (`design-<id>`) with the `design-workflow` skill, prefixed with the design file, its folder, the page and the selected frame's path, so "this frame" means what the operator sees.
-- **Turns write only in the design file's folder.** The mission is pinned to the folder exactly like a Build Session's: every turn on it (Main's and each teammate turn it reaches) uses the folder as its workspace and the [write fence](safety.md#write-fence) allows writes only there, in the temp directories and in package caches, Full Access included. Removing a design file retires its mission's folder, so a queued turn fails instead of running unfenced.
+- **Turns work in the design file's folder.** The mission is pinned to the folder like a Build Session's: every turn on it (Main's and each teammate turn it reaches) uses the folder as its workspace for shell commands and file-tool confinement ([Safety](safety.md#runtime-guardrails)). Removing a design file retires its mission's folder, stopping in-flight and queued work on that mission.
 - **The panel shows the work.** Your messages, Main's replies and, under each reply, the tools it called as steps. While a run is working the composer steers it.
 - **Default Design team.** Installing `design` seeds its Space Lead `design-lead` (`Design Lead`), `design-ux` (`UX Researcher`), `design-trends` (`Market & UI Scout`), and `design-maker` (`Designer`) into SQLite `bots` (skipping existing IDs), alongside any custom teammates the operator creates or attaches to `design`. Main takes the operator's request and can hand user-behavior analysis, market/UI benchmarking, visual direction, and multi-frame execution to the Design team.
 
-Why: the same fence as Build keeps a design request from writing outside the design file, and passing the selection in the prompt replaces a selection protocol between the screen and the bots.
+Why: the same mission-folder pinning as Build keeps a design request from writing outside the design file, and passing the selection in the prompt replaces a selection protocol between the screen and the bots.
 
 ### Routes and tools
 
@@ -46,5 +46,5 @@ Why: the same fence as Build keeps a design request from writing outside the des
 | `spaces/design/` | The package: `space.toml`, the `design_files` migration, the `design-workflow` skill |
 | `crates/server/src/spaces/design.rs` | Design Space domain file, page, and frame queries |
 | `crates/server/src/agent_tools/` | The in-process `design_space` tool adapter (`space:design:ops`) |
-| `crates/server/src/routes/design_space.rs` | `/api/spaces/design/*` HTTP handlers and fenced chat |
+| `crates/server/src/routes/design_space.rs` | `/api/spaces/design/*` HTTP handlers and mission-pinned chat |
 | `crates/desktop/src/views/spaces/design/`, `crates/desktop/src/models/space_design.rs`, `crates/desktop/src/frame_render.rs` | The desktop Design page, its frame model (a bounded markup reader), and the sandboxed frame drawing; `examples/frame_sandbox_check.rs` checks the sandbox |

@@ -17,7 +17,7 @@ pub(super) async fn process_completions_stream(
 ) {
     let mut watchdog = crate::http::StreamWatchdog::new(call_start);
     let mut stream = response.bytes_stream();
-    let mut buffer = String::new();
+    let mut buffer = crate::http::SseLineBuffer::default();
     // Pending tool calls in stream order, accumulating arguments across deltas:
     // (call_id, name, partial_args)
     let mut pending_calls: Vec<(String, String, String)> = Vec::new();
@@ -38,11 +38,11 @@ pub(super) async fn process_completions_stream(
                 return;
             }
         };
-        buffer.push_str(&String::from_utf8_lossy(&chunk));
+        buffer.push_chunk(&chunk);
 
-        while let Some(idx) = buffer.find('\n') {
-            let line = buffer[..idx].trim().to_owned();
-            buffer = buffer[idx + 1..].to_owned();
+        while let Some(line_bytes) = buffer.next_line() {
+            let line_cow = String::from_utf8_lossy(line_bytes);
+            let line = line_cow.trim();
 
             if !line.starts_with("data:") {
                 continue;
@@ -228,6 +228,7 @@ pub(super) async fn process_completions_stream(
             // AFTER this chunk but BEFORE [DONE] when include_usage=true. Let [DONE]
             // be the terminator so we always capture usage.
         }
+        buffer.compact();
     }
 
     if finish_reason.is_none() {

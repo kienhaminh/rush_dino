@@ -1,4 +1,6 @@
 use super::*;
+use crate::tool_contract::Tool;
+use serde_json::{json, Value};
 
 type Check = fn(&str, &Value);
 type Files = &'static [(&'static str, &'static str)];

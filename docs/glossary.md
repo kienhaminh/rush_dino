@@ -2,7 +2,7 @@
 title: "Glossary"
 ---
 
-Canonical vocabulary for the RushDino product: the agents it runs and what they work with. Words about working on the repository (coding agent, repo skill) are in [Working on the repository](engineering/index.md). `(planned)` distinguishes
+Canonical vocabulary for the RushDino product: the agents it runs and what they work with. `(planned)` distinguishes
 design intent from shipped behavior; [the architecture](architecture.md) describes
 ownership and lifecycle contracts.
 
@@ -25,11 +25,14 @@ _Avoid_: Integration, connector
 **Seat**:
 A bot's place in a channel: `lead` (answers by default), `member` (answers when addressed) or `observer` (reads only).
 
+**Channel summary**:
+The lead bot's one-line headline and short paragraph about what a channel is about, written in that channel's own turns. Untrusted outside text shown on the operator's Channels page.
+
 **Channel card**:
 The server-built description of where a channel turn is happening (platform, channel, seat, sender and role, limits, operator notes), added to every channel turn.
 
 **Participant**:
-A person on an outside platform, with an operator-set role: `operator`, `staff`, `customer` or `blocked`.
+A person on an outside platform, with a platform-wide role: `operator` (recognised from pairing), or `staff`, `customer` or `blocked`, which Dino (Main) sets when the operator asks in an operator conversation.
 _Avoid_: User (the operator), member (a seat role)
 
 **Shared record** (planned):
@@ -95,14 +98,8 @@ A capability level (`fast`, `balanced`, `deep`) set in a bot's or loop's setting
 _Avoid_: Model level, model size
 
 **Model selection**:
-The chat choice between Auto and an explicit provider and model for the next turn. See [Provider connections](features/models.md#provider-connections).
+A bot's saved provider and model, chosen in its panel; there is no Auto choice. See [Provider connections](features/models.md#provider-connections).
 _Avoid_: Model routing mode
-
-**Security level**:
-The operator's install-wide choice of shell authorization: Standard, Auto Review or Full Access. See [Security levels](features/safety.md#security-levels).
-
-**Reviewer**:
-Independent Jev judgments of a proposed shell action's risk, operator authorization, target correspondence and effect clarity using the captured execution scope. A review failure is distinct from a denial. See [Command review](features/safety.md#command-review).
 
 **Background provider**:
 The connected provider used for background work (inbox and Background sessions).
@@ -113,10 +110,13 @@ An Agent's permanent personality: one primary and at most one secondary trait, s
 _Avoid_: Persona, mood
 
 **Working mood**:
-Live operational state of an Agent (`idle`, `focused`, `researching`, `collaborating`, `waiting_approval`, `blocked`) derived from active runs, inbox activity, pending approvals, and auto-pause health. Distinct from permanent Temperament.
+Live operational state of an Agent (`idle`, `focused`, `researching`, `collaborating`, `waiting_approval`, `blocked`) derived from active runs, inbox activity, pending user questions, and auto-pause health. Distinct from permanent Temperament.
 
 **Agent loop**:
 An operator-configured recurring schedule (interval or 5-field UTC cron) that dispatches prompts into a teammate's durable inbox when due, respecting `auto_pause`.
+
+**Event trigger**:
+An operator-configured event rule (webhook payload, local workspace/git event, or alert) with filter, dedupe, cooldown, and explicit trust framing (`external` vs `operator`) that normalizes an incoming event into a bounded inbox dispatch to wake a sleeping bot. See [Sleep, wake, and event triggers](features/team.md#sleep-wake-and-event-triggers).
 
 **Avatar**:
 An Agent's deterministic procedural SVG avatar (`bots.avatar_json`), falling back to its uppercase display-name initial or ID. Main uses a fixed one (`circle` · `happy` · `blue`); the branded Dino mascot is not an Avatar.
@@ -132,7 +132,7 @@ _Avoid_: mobile session, side chat
 An isolated conversation and tool execution context using an Agent definition. Each session keeps its own execution scope, trace and result.
 
 **Steering request**:
-A message the operator adds to Main's current turn to redirect its ongoing work, rather than starting another turn. It is not a Stop request or an answer to an approval or question card.
+A message the operator adds to Main's current turn to redirect its ongoing work, rather than starting another turn. It is not a Stop request or an answer to a question card.
 _Avoid_: Queued turn, interrupt-and-restart
 
 **Managed command**:
@@ -141,14 +141,12 @@ A RushDino management operation whose execution owner retains its intent and unr
 **Background process**:
 A long-running shell command (a dev server, a watcher, a long test run) the server keeps after the `bash` call that started it. See [Background processes](features/tools-and-commands.md#background-processes).
 
-**Detached shell owner**:
-A separate runtime worker that preserves an agent shell and its pending calls while the server is replaced. Its durable result reconnects the suspended tool call; cancellation and active execution time limits still apply.
-
 **Pairing code**:
 A short-lived, non-secret verification code shown inside the desktop app during a challenge-bound pairing request and approved on the server (`rushdino pair approve`) so the desktop app receives its operator credential directly over Tailscale HTTPS into the OS keychain without exposing any secret to logs, terminals, or browsers.
 
 **Server profile**:
 A saved desktop connection target — either a remote RushDino server reached over Tailscale or a local managed server — keeping its endpoint in desktop config and its API secret in the OS keychain.
+
 **Run**:
 One tracked/traced execution: an agent request or delegation. This is the meaning used by runtime runs, and `/api/runs`.
 
@@ -177,13 +175,13 @@ The user and agent environment in which information applies, including its inter
 A short, ephemeral pointer placed just before the user's message when Memory clearly relates to it: at most one Memory item, cut short, with the command to read further. See [Recall hint](features/context.md#recall-hint).
 
 **Dreaming**:
-The scheduled overnight or idle background pass that is the only writer of derived Memory and Guidance items, apart from the one-time import of the old Memory files. See [Dreaming](features/memory.md#dreaming).
+The scheduled overnight or idle background pass that silently writes derived Memory and Guidance items without waking sleeping bots, apart from the one-time import of the old Memory files. See [Dreaming](features/memory.md#dreaming).
 
 **Pinned instruction**:
 An explicit user instruction or correction that reaches briefs and Main's context in the user's own words without waiting for Dreaming, install-wide; a newer one on the same claim key supersedes it. Dreaming maintains it: it may rephrase it faithfully, merge, retire or delete it, keeping the user's original words in the changelog.
 
 **Observation**:
-An immutable record a dream extracts from a turn in the day's messages or work that carries feedback (a user correction or instruction, a rejected approval or a failed tool), linked to that turn and its speaker's provenance; foreground work writes none.
+An immutable record a dream extracts from a turn in the day's messages or work that carries feedback (a user correction or instruction, or a failed tool), linked to that turn and its speaker's provenance; foreground work writes none.
 
 **Guidance item**:
 One learned instruction in the form "when ‹condition›, ‹action›" with a target, evidence and Issue, admitted once it passes a comprehension test (the runtime prompt applies it to a held-out episode and not to a near-miss; it is dropped after two failed rephrases). Targets are `main`, `team`, `agent:*`, `skill:*` and `tool:*`; only `main` Guidance is delivered, and Dreaming applies items by itself, with a changelog entry and an operator undo. Applied items reach Main's prompt on subsequent turns. Dreams measure items, revert harmful ones, retire weak ones and keep each scope within its Guidance budget.
@@ -203,6 +201,18 @@ _Avoid_: Bug, incident
 
 **Improvement**:
 A proposed/applied skill, prompt, Memory, Guidance or preference change with evidence and revert.
+
+**Self-Improvement Memory**:
+Dreaming's structured ledger of past improvement attempts (`Issue`, edit rationale, predicted vs. observed outcome, target bot and model) used to prevent repeated regressions and re-verify model-bound guidance when a bot's model changes. See [Self-Improvement Memory (SIM)](features/memory.md#self-improvement-memory-sim).
+
+**Learning agenda**:
+A bounded queue of recurring unresolved tool failures or operator-queued gaps processed by Dreaming for offline, quarantined web research. See [Gap-driven web research](features/memory.md#gap-driven-web-research).
+
+**Research brief**:
+A cited, `third_party`-tagged synthesis of multiple web sources produced offline by Dreaming under spend limits and injection linting; never writes prompts, Guidance, or skills directly.
+
+**Golden eval suite**:
+An operator-owned declarative evaluation suite covering core paths, failure holdouts, near-miss negatives, and invariant stress cases used to A/B gate Skill/SOP proposals before applying them.
 
 **Context compaction**:
 Summarizing older model context while retaining the full stored chat transcript and the latest exchange. Idle sessions throughout the system use Settings → General's enabled state, inactivity period and context threshold (default: enabled, 45 minutes, no minimum context occupancy); active or waiting work postpones it. See [Context](features/context.md).

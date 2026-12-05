@@ -3,11 +3,12 @@ use std::{
     time::Duration,
 };
 
-use rushdino_common::{
-    updates::{self, StagedUpdate},
-    AppError, Result,
+#[cfg(test)]
+pub(super) use rushdino_common::updates::install_location_supported;
+pub(super) use rushdino_common::updates::{
+    self, install_layout_supported, persist_staged, staged_update, write_json_atomic,
 };
-use serde::Serialize;
+use rushdino_common::Result;
 use serde_json::json;
 
 pub(super) async fn request_apply() -> Result<()> {
@@ -27,21 +28,6 @@ pub(super) fn jitter(interval: Duration) -> Duration {
             .saturating_sub(bound)
             .saturating_add(delta),
     )
-}
-
-pub(super) fn install_layout_supported(exe: &Path) -> bool {
-    !cfg!(debug_assertions) && install_location_supported(exe, dirs::home_dir().as_deref())
-}
-
-pub(super) fn install_location_supported(exe: &Path, home: Option<&Path>) -> bool {
-    if exe.file_name().is_none_or(|name| name != "rushdino") {
-        return false;
-    }
-    let Some(parent) = exe.parent() else {
-        return false;
-    };
-    parent == Path::new("/usr/local/bin")
-        || home.is_some_and(|home| parent == home.join(".local/bin"))
 }
 
 pub(super) async fn maybe_stage(home: &Path, should_check: bool) -> Result<()> {
@@ -115,55 +101,21 @@ pub(super) fn binary_path() -> Result<PathBuf> {
     Ok(path)
 }
 
-pub(super) fn persist_staged(home: &Path, staged: &StagedUpdate) -> Result<()> {
-    updates::directory(home)?;
-    let path = home.join("updates/staged.json");
-    let temp = home.join(format!(
-        "updates/.staged-{:032x}.tmp",
-        rand::random::<u128>()
-    ));
-    std::fs::write(
-        &temp,
-        serde_json::to_vec(staged).map_err(|e| AppError::Agent(e.to_string()))?,
-    )?;
-    std::fs::rename(temp, path)?;
-    Ok(())
-}
-
-/// The recorded staged update, accepted only when it names the launcher's own staged file for
-/// its version. A record pointing anywhere else is ignored rather than executed.
-pub(super) fn staged_update(home: &Path) -> Option<StagedUpdate> {
-    let bytes = std::fs::read(home.join("updates/staged.json")).ok()?;
-    let staged: StagedUpdate = serde_json::from_slice(&bytes).ok()?;
-    let version = semver::Version::parse(&staged.version).ok()?;
-    if staged.path != updates::staged_binary_path(home, &version.to_string()) {
-        tracing::warn!(path = %staged.path.display(), "ignoring a staged update outside the launcher's staging location");
-        return None;
-    }
-    std::fs::symlink_metadata(&staged.path)
-        .is_ok_and(|metadata| metadata.file_type().is_file())
-        .then_some(staged)
-}
-
 pub(super) fn automatic_candidate_allowed(home: &Path) -> bool {
+    if updates::read_settings(home)
+        .ok()
+        .and_then(|settings| settings.held_version)
+        .is_some()
+    {
+        return false;
+    }
     staged_update(home).is_some_and(|staged| {
-        !rushdino_common::release_check::load_skipped_versions(home).contains(&staged.version)
+        !updates::load_skipped_versions(home).contains(&staged.version)
     })
 }
 
 pub(super) fn update_failed(home: &Path) -> bool {
     home.join("updates/failure.json").exists() || home.join("updates/installing.json").exists()
-}
-
-pub(super) fn write_json_atomic(path: &Path, value: &impl Serialize) -> Result<()> {
-    let temporary = path.with_extension(format!("{:032x}.tmp", rand::random::<u128>()));
-    let bytes = serde_json::to_vec(value).map_err(|e| AppError::Agent(e.to_string()))?;
-    let mut file = std::fs::File::create(&temporary)?;
-    std::io::Write::write_all(&mut file, &bytes)?;
-    file.sync_all()?;
-    drop(file);
-    std::fs::rename(&temporary, path)?;
-    Ok(())
 }
 
 pub(super) fn record_failure(home: &Path, version: &str, message: &str) -> Result<()> {

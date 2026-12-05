@@ -21,10 +21,10 @@ Why: a project is where the code and data live, and a branch is the cheapest rec
 ### Turns
 
 - **Main takes every request.** An operator message to an experiment starts Main on the experiment's conversation with `missionId = research-<id>` and the `research-workflow` skill. The prompt header names the experiment, project folder, branch, parent branch, hypothesis and command, so Main checks out the branch, runs or delegates the command and reports.
-- **Bots in an experiment write only in its project folder.** Every turn on an experiment's mission runs with the project folder as its workspace and the [write fence](safety.md#write-fence) allowing writes only there, in the temp directories and in known package caches, exactly as for a Build Session. The mission is pinned when the turn starts and retired when the experiment or its project is removed, so a queued turn stops instead of running unfenced.
+- **Bots in an experiment write only in its project folder.** Every turn on an experiment's mission runs with the project folder as its workspace and [runtime guardrails](safety.md#runtime-guardrails) pinning shell commands and file tools to that folder, exactly as for a Build Session. The mission is pinned when the turn starts and retired when the experiment or its project is removed, so a queued turn stops instead of running outside its folder.
 - **The server never runs the experiment's command.** The command is text for the team. The screen's Run button only sends Main a message asking it to run that command.
 
-Why: the experiment's command is code from the project folder; it runs only inside a fenced bot turn, never in the server, which runs outside the fence.
+Why: the experiment's command is code from the project folder; it runs only inside a bot turn pinned to the experiment folder, never directly inside the server.
 
 ### Runs, metrics and papers
 
@@ -34,7 +34,7 @@ Why: the experiment's command is code from the project folder; it runs only insi
 - **Compute** lists the project's runs that are `queued` or `running`; the tab shows their count live.
 - **Writes go through `research_space`, not query functions.** Bots record runs and papers, update experiments, and clean up experiments or papers (`delete_experiment`, `delete_paper`) in-process via `research_space` (registered while `research` is enabled). `/api/spaces/research/*` and `rushdino research …` are Operator-only; Main's query functions only read.
 
-Why: runs execute in the bots' own fenced shells or on machines the bots reach with their own tools, so the Space records results instead of owning compute; connecting Modal or SSH from the server would put credentials and remote execution outside the fence.
+Why: runs execute in the bots' own mission-pinned shells or on machines the bots reach with their own tools, so the Space records results instead of owning compute; connecting Modal or SSH from the server would put credentials and remote execution outside the bot execution boundary.
 
 ### Screen
 

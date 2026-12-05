@@ -7,6 +7,8 @@ use super::Safety;
 
 /// Warning threshold as a fraction of the configured budget (80%).
 pub const BUDGET_WARNING_RATIO: f64 = 0.80;
+/// Cache spend budget computations briefly to avoid re-scanning SQLite on every poll.
+const BUDGET_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(5);
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -26,22 +28,28 @@ impl Safety {
     /// Computes current UTC daily and rolling 7-day spend against configured USD limits.
     pub async fn budget_status(&self) -> Result<SpendBudgetStatus> {
         let limits = self.limits();
+        if let Some((cached_at, cached)) = self.budget_cache.lock().await.as_ref() {
+            if cached_at.elapsed() < BUDGET_CACHE_TTL
+                && cached.daily_limit_usd == limits.daily_budget_usd
+                && cached.weekly_limit_usd == limits.weekly_budget_usd
+                && cached.allow_over_budget == limits.allow_over_budget
+            {
+                return Ok(cached.clone());
+            }
+        }
         let now = Utc::now();
         let day_start = now
             .date_naive()
             .and_hms_opt(0, 0, 0)
             .expect("midnight UTC is always valid")
             .and_utc()
-            .to_rfc3339_opts(SecondsFormat::Secs, true);
-        let week_start = (now - Duration::days(7)).to_rfc3339_opts(SecondsFormat::Secs, true);
+            .to_rfc3339_opts(SecondsFormat::Secs, false);
+        let week_start = (now - Duration::days(7)).to_rfc3339_opts(SecondsFormat::Secs, false);
 
         let (daily_spent_usd, weekly_spent_usd) = if limits.daily_budget_usd.is_some()
             || limits.weekly_budget_usd.is_some()
         {
-            tokio::try_join!(
-                spend_since(&self.pool, &day_start),
-                spend_since(&self.pool, &week_start),
-            )?
+            spend_day_and_week(&self.pool, &day_start, &week_start).await?
         } else {
             (0.0, 0.0)
         };
@@ -61,7 +69,7 @@ impl Safety {
             || daily_ratio.is_some_and(|r| r >= BUDGET_WARNING_RATIO)
             || weekly_ratio.is_some_and(|r| r >= BUDGET_WARNING_RATIO);
 
-        Ok(SpendBudgetStatus {
+        let status = SpendBudgetStatus {
             daily_spent_usd,
             daily_limit_usd: limits.daily_budget_usd,
             weekly_spent_usd,
@@ -71,7 +79,9 @@ impl Safety {
             weekly_ratio,
             exceeded,
             warning,
-        })
+        };
+        *self.budget_cache.lock().await = Some((std::time::Instant::now(), status.clone()));
+        Ok(status)
     }
 
     /// Blocks new autonomous or interactive runs when a configured budget is exceeded and
@@ -106,60 +116,96 @@ impl Safety {
     }
 }
 
-async fn spend_since(pool: &SqlitePool, since: &str) -> Result<f64> {
-    let trace_micro: i64 = sqlx::query_scalar(
-        "SELECT COALESCE( \
-           (SELECT SUM(COALESCE(cost_micro_usd, 0)) FROM trace_spans \
-            WHERE kind = 'llm_call' AND julianday(started_at) >= julianday(?1)), \
-           0 \
-         ) + COALESCE( \
-           (SELECT SUM(COALESCE(cost_micro_usd, 0)) FROM trace_purpose_rollups \
-            WHERE kind = 'llm_call' AND day > substr(?1, 1, 10) \
-              AND day NOT IN (SELECT DISTINCT substr(started_at, 1, 10) FROM trace_spans WHERE kind = 'llm_call')), \
-           0 \
-         )",
+async fn spend_day_and_week(pool: &SqlitePool, day_start: &str, week_start: &str) -> Result<(f64, f64)> {
+    let (span_day_micro, span_week_micro): (i64, i64) = sqlx::query_as(
+        "SELECT \
+           COALESCE(SUM(CASE WHEN started_at >= ?1 THEN COALESCE(cost_micro_usd, 0) ELSE 0 END), 0), \
+           COALESCE(SUM(COALESCE(cost_micro_usd, 0)), 0) \
+         FROM trace_spans \
+         WHERE kind = 'llm_call' AND started_at >= ?2",
     )
-    .bind(since)
+    .bind(day_start)
+    .bind(week_start)
     .fetch_one(pool)
     .await?;
 
-    let llm_usd = if trace_micro > 0 {
-        trace_micro as f64 / 1_000_000.0
+    let (rollup_day_micro, rollup_week_micro): (i64, i64) = sqlx::query_as(
+        "SELECT \
+           COALESCE(SUM(CASE WHEN day > substr(?1, 1, 10) THEN COALESCE(cost_micro_usd, 0) ELSE 0 END), 0), \
+           COALESCE(SUM(COALESCE(cost_micro_usd, 0)), 0) \
+         FROM trace_purpose_rollups \
+         WHERE kind = 'llm_call' AND day > substr(?2, 1, 10) \
+           AND day NOT IN ( \
+               SELECT DISTINCT substr(started_at, 1, 10) \
+               FROM trace_spans \
+               WHERE kind = 'llm_call' AND started_at >= ?2 \
+           )",
+    )
+    .bind(day_start)
+    .bind(week_start)
+    .fetch_one(pool)
+    .await?;
+
+    let trace_day_micro = span_day_micro + rollup_day_micro;
+    let trace_week_micro = span_week_micro + rollup_week_micro;
+
+    let (llm_day_usd, llm_week_usd) = if trace_day_micro > 0 && trace_week_micro > 0 {
+        (
+            trace_day_micro as f64 / 1_000_000.0,
+            trace_week_micro as f64 / 1_000_000.0,
+        )
     } else {
         let rows = sqlx::query(
-            "SELECT provider, model, prompt_tokens, completion_tokens, \
+            "SELECT created_at, provider, model, prompt_tokens, completion_tokens, \
                     COALESCE(cache_read_tokens, 0) AS cache_read_tokens, \
                     COALESCE(cache_write_tokens, 0) AS cache_write_tokens \
-             FROM usage_metrics WHERE julianday(created_at) >= julianday(?1)",
+             FROM usage_metrics WHERE created_at >= ?1",
         )
-        .bind(since)
+        .bind(week_start)
         .fetch_all(pool)
         .await?;
-        let micro: i64 = rows
-            .into_iter()
-            .map(|row| {
-                rushdino_common::pricing::estimate_cost_micro_usd(
-                    row.get::<&str, _>("provider"),
-                    row.get::<&str, _>("model"),
-                    row.get::<i64, _>("prompt_tokens"),
-                    row.get::<i64, _>("completion_tokens"),
-                    row.get::<i64, _>("cache_read_tokens"),
-                    row.get::<i64, _>("cache_write_tokens"),
-                )
-            })
-            .sum();
-        micro as f64 / 1_000_000.0
+        let mut fallback_day = 0i64;
+        let mut fallback_week = 0i64;
+        for row in rows {
+            let cost = rushdino_common::pricing::estimate_cost_micro_usd(
+                row.get::<&str, _>("provider"),
+                row.get::<&str, _>("model"),
+                row.get::<i64, _>("prompt_tokens"),
+                row.get::<i64, _>("completion_tokens"),
+                row.get::<i64, _>("cache_read_tokens"),
+                row.get::<i64, _>("cache_write_tokens"),
+            );
+            fallback_week += cost;
+            if row.get::<&str, _>("created_at") >= day_start {
+                fallback_day += cost;
+            }
+        }
+        let day_usd = if trace_day_micro > 0 {
+            trace_day_micro as f64 / 1_000_000.0
+        } else {
+            fallback_day as f64 / 1_000_000.0
+        };
+        let week_usd = if trace_week_micro > 0 {
+            trace_week_micro as f64 / 1_000_000.0
+        } else {
+            fallback_week as f64 / 1_000_000.0
+        };
+        (day_usd, week_usd)
     };
 
-    let service_usd: f64 = sqlx::query_scalar(
-        "SELECT COALESCE(SUM(estimated_cost_usd), 0.0) FROM service_usage \
-         WHERE julianday(created_at) >= julianday(?1)",
+    let (service_day_usd, service_week_usd): (f64, f64) = sqlx::query_as(
+        "SELECT \
+           COALESCE(SUM(CASE WHEN created_at >= ?1 THEN estimated_cost_usd ELSE 0.0 END), 0.0), \
+           COALESCE(SUM(estimated_cost_usd), 0.0) \
+         FROM service_usage \
+         WHERE created_at >= ?2",
     )
-    .bind(since)
+    .bind(day_start)
+    .bind(week_start)
     .fetch_one(pool)
     .await?;
 
-    Ok(llm_usd + service_usd)
+    Ok((llm_day_usd + service_day_usd, llm_week_usd + service_week_usd))
 }
 
 #[cfg(test)]

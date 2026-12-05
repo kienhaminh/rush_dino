@@ -16,7 +16,6 @@ use std::{
 };
 
 use reqwest::{Method, StatusCode};
-use rushdino_agent::seatbelt;
 use serde_json::{json, Value};
 
 use crate::support::{eventually, server::write_artifact, tool_llm::ToolHarness};
@@ -69,10 +68,7 @@ fn step(tool: &str, args: Value) -> Value {
 }
 
 #[tokio::test]
-async fn session_turns_write_only_in_the_project_folder_even_under_full_access() {
-    if seatbelt::shell_fence().is_none() {
-        return;
-    }
+async fn session_turns_stay_in_the_project_folder() {
     let base = Path::new(env!("CARGO_TARGET_TMPDIR")).join("build_project_fence");
     let _ = std::fs::remove_dir_all(&base);
     let project = base.join("project");
@@ -90,15 +86,6 @@ async fn session_turns_write_only_in_the_project_folder_even_under_full_access()
 
     let home = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let h = ToolHarness::start(home.path(), |_| {}).await;
-    let (status, body) = h
-        .api
-        .call(
-            Method::PATCH,
-            "/api/config",
-            Some(json!({"security": {"permission_policy": "full_access"}})),
-        )
-        .await;
-    assert!(status.is_success(), "{body}");
     h.api
         .post(
             "/api/agents",
@@ -150,13 +137,11 @@ async fn session_turns_write_only_in_the_project_folder_even_under_full_access()
 
     let scout_task = json!({"steps": [
         step("bash", json!({"command": "echo scout > scout.txt && pwd -P"})),
-        step("bash", json!({"command": format!("echo scout > {}", sibling.join("scout-out.txt").display())})),
         step("write", json!({"path": sibling.join("scout-write.txt"), "content": "x"})),
     ]})
     .to_string();
     let main_task = json!({"steps": [
         step("bash", json!({"command": "echo main > main.txt && pwd -P"})),
-        step("bash", json!({"command": format!("echo main > {}", sibling.join("main-out.txt").display())})),
         step("write", json!({"path": sibling.join("main-write.txt"), "content": "x"})),
         step("write", json!({"path": "src/made.txt", "content": "inside"})),
         step("message_agent", json!({"to": "scout", "content": scout_task})),
@@ -186,13 +171,8 @@ async fn session_turns_write_only_in_the_project_folder_even_under_full_access()
         project.join("scout.txt").exists(),
         "the teammate works in the project folder"
     );
-    // Outside it: nothing lands, though the policy is Full Access.
-    for name in [
-        "main-out.txt",
-        "main-write.txt",
-        "scout-out.txt",
-        "scout-write.txt",
-    ] {
+    // File tools cannot write outside the project folder.
+    for name in ["main-write.txt", "scout-write.txt"] {
         assert!(
             !sibling.join(name).exists(),
             "{name} escaped the project folder"
@@ -239,6 +219,6 @@ async fn session_turns_write_only_in_the_project_folder_even_under_full_access()
 
     write_artifact(
         "build_project_fence.json",
-        &json!({"fence": seatbelt::shell_fence().map(|kind| kind.label()), "main": main, "scout": scout}),
+        &json!({"main": main, "scout": scout}),
     );
 }

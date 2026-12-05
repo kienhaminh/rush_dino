@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use chrono::Utc;
+use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::{Row, SqlitePool};
@@ -13,8 +14,9 @@ use uuid::Uuid;
 use rushdino_common::{AppError, Result};
 
 use crate::{
-    caller::Turn, channel_turn::channel_of_context,
-    runtime_context::current_tool_execution_context, tool_registry::Tool,
+    caller::Turn,
+    channel_turn::channel_of_context,
+    tool_contract::{ToolAvailability, ToolCategory, ToolContext, ToolMetadata, TypedTool},
 };
 
 const MAX_TEXT_CHARS: usize = 20_000;
@@ -56,19 +58,33 @@ impl ChannelSendTool {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct Args {
+pub struct ChannelSendArgs {
+    /// The channel to post into; omit to list your channels.
     #[serde(default)]
-    channel_id: Option<String>,
+    pub channel_id: Option<String>,
+    /// Message text to post (1 to 20000 characters).
     #[serde(default)]
-    text: Option<String>,
+    #[schemars(length(min = 1, max = 20000))]
+    pub text: Option<String>,
 }
 
 #[async_trait]
-impl Tool for ChannelSendTool {
+impl TypedTool for ChannelSendTool {
+    type Args = ChannelSendArgs;
+    type Output = String;
+
     fn name(&self) -> &str {
         "channel_send"
+    }
+
+    fn metadata(&self) -> ToolMetadata {
+        ToolMetadata::builtin(
+            "channel_send",
+            ToolCategory::Messaging,
+            ToolAvailability::BaseBot,
+        )
     }
 
     fn description(&self) -> &str {
@@ -78,34 +94,19 @@ impl Tool for ChannelSendTool {
          there is already posted, so use this only for a separate message."
     }
 
-    fn parameters(&self) -> Value {
-        json!({
-            "type": "object",
-            "additionalProperties": false,
-            "properties": {
-                "channel_id": { "type": "string", "description": "The channel to post into; omit to list your channels." },
-                "text": { "type": "string", "minLength": 1, "maxLength": MAX_TEXT_CHARS }
-            }
-        })
-    }
-
-    async fn execute(&self, args: Value) -> Result<String> {
-        let args: Args =
-            serde_json::from_value(args).map_err(|e| AppError::Validation(e.to_string()))?;
-        let context = current_tool_execution_context()
-            .ok_or_else(|| AppError::Agent("channel_send requires an active bot turn".into()))?;
-        if context.turn == Turn::Background {
+    async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
+        if ctx.turn == Turn::Background {
             return Err(AppError::Validation(
                 "a background session cannot post into channels".into(),
             ));
         }
-        let bot_id = context.actor_id.trim().to_owned();
+        let bot_id = ctx.actor_id.trim().to_owned();
         if bot_id.is_empty() || bot_id.contains(':') {
             return Err(AppError::Validation(
                 "channel_send requires a bot caller".into(),
             ));
         }
-        let from_channel = channel_of_context(&context);
+        let from_channel = channel_of_context(ctx);
         let Some(channel_id) = args
             .channel_id
             .as_deref()

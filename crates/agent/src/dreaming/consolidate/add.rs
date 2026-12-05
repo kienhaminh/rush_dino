@@ -1,11 +1,19 @@
+use std::collections::HashSet;
+
 use chrono::Utc;
+use rushdino_common::Result;
 use serde_json::json;
+use sqlx::SqlitePool;
 use uuid::Uuid;
 
-use crate::dreaming::{
-    checks::{self, Relation},
-    comprehend::{Candidate, Comprehended},
-    records::{self, DerivedRecord},
+use crate::{
+    dreaming::{
+        checks::{self, Relation},
+        comprehend::{Candidate, Comprehended},
+        idle_gate,
+        records::{self, DerivedRecord},
+    },
+    observations::Observation,
 };
 
 use super::{
@@ -41,11 +49,28 @@ impl Consolidator<'_> {
         } else {
             None
         };
-        if kind == "guidance" && !checks::guidance_target_supported(target.as_deref()) {
-            return Err(Stop::Drop(format!(
-                "Guidance target {} is not supported for delivery in this scope",
-                target.as_deref().unwrap_or("<missing>")
-            )));
+        if kind == "guidance" {
+            if self.calibration_tripped {
+                return Err(Stop::Drop(
+                    "calibration circuit breaker active; Guidance admission paused".to_owned(),
+                ));
+            }
+            if !checks::guidance_target_supported(target.as_deref()) {
+                return Err(Stop::Drop(format!(
+                    "Guidance target {} is not supported for delivery in this scope",
+                    target.as_deref().unwrap_or("<missing>")
+                )));
+            }
+            if let Some(bot_id) = checks::guidance_agent_id(target.as_deref()) {
+                let exists: i64 = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM bots WHERE id = ?1)")
+                    .bind(bot_id)
+                    .fetch_one(&**self.pool)
+                    .await
+                    .map_err(rushdino_common::AppError::from)?;
+                if exists == 0 {
+                    return Err(Stop::Drop(format!("Guidance names unknown bot {bot_id}")));
+                }
+            }
         }
         let near_miss = near_miss_of(proposed, labels)?;
         let ids: Vec<String> = evidence
@@ -93,13 +118,26 @@ impl Consolidator<'_> {
         self.unblocked(&claim, &ids).await?;
         let issue = (kind == "guidance").then(|| issue_of(proposed, &claim));
         if let Some(issue) = &issue {
-            self.one_new_per_issue(issue, plan).await?;
-            if let Some(retired) = records::retired_of_issue(self.pool, self.scope, issue).await? {
+            self.one_new_per_issue(issue, target.as_deref(), plan).await?;
+            let target_scope = target
+                .as_deref()
+                .unwrap_or(crate::agent_manager::MAIN_BOT_ID);
+            let edit_diff = format!("add: {text}");
+            if crate::dreaming::sim::recent_failed_diff(self.pool, issue, target_scope, &edit_diff)
+                .await?
+            {
+                return Err(Stop::Drop(format!(
+                    "SIM recorded this exact failed diff for \"{issue}\""
+                )));
+            }
+            if let Some(retired) = records::retired_of_issue(self.pool, issue).await? {
                 if !self.misread_now(&retired.id).await? {
                     return self.return_retired(retired, issue, ids, plan).await;
                 }
             }
         }
+        let memory_scope =
+            infer_memory_scope(self.pool, &kind, target.as_deref(), &evidence).await?;
         let written_from = if kind == "guidance" {
             held_in(&evidence)
         } else {
@@ -111,6 +149,7 @@ impl Consolidator<'_> {
         let (status, text, detail, cases) = if kind == "guidance" {
             let candidate = Candidate {
                 excluded_ids: std::slice::from_ref(&id),
+                target: target.as_deref(),
                 text: text.clone(),
                 qualifiers: &qualifiers,
                 evidence: &ids,
@@ -131,11 +170,11 @@ impl Consolidator<'_> {
         let now = Utc::now().to_rfc3339();
         let record = DerivedRecord {
             id,
-            scope: self.scope.as_str().to_owned(),
             kind,
             subject: claim.subject.trim().to_owned(),
             attribute: claim.attribute.trim().to_owned(),
             claim_scope: claim.scope.clone(),
+            memory_scope,
             polarity: claim.polarity.clone(),
             conditions: claim.conditions.trim().to_owned(),
             issue,
@@ -205,6 +244,7 @@ impl Consolidator<'_> {
         let near_miss = near_miss.or(stored);
         let candidate = Candidate {
             excluded_ids: std::slice::from_ref(&record.id),
+            target: record.target.as_deref(),
             text: record.text.clone(),
             qualifiers: &record.qualifiers,
             evidence: &record.evidence,
@@ -273,11 +313,13 @@ impl Consolidator<'_> {
             .any(|case| !case.passed))
     }
 
-    /// Refuses a new Guidance item for `issue` while another of that Issue is new in this
-    /// batch, waits for a test, or is active but not yet carried by Main's newest
-    /// Epoch: at most one new item per Issue enters each Epoch, so its effect stays
-    /// attributable.
-    async fn one_new_per_issue(&self, issue: &str, plan: &Plan) -> Checked<()> {
+    /// Refuses a new Guidance item for `issue` on `target` while another of that Issue and
+    /// target is new in this batch, waits for a test, or is active but not yet carried by
+    /// the target's prompt: at most one new item per Issue enters each prompt, so its effect
+    /// stays attributable.
+    async fn one_new_per_issue(&self, issue: &str, target: Option<&str>, plan: &Plan) -> Checked<()> {
+        let target_key = target.unwrap_or(crate::agent_manager::MAIN_BOT_ID);
+        let same_target = |other: Option<&str>| other.unwrap_or(crate::agent_manager::MAIN_BOT_ID) == target_key;
         let same = |other: Option<&str>| {
             other.is_some_and(|other| checks::normalize(other) == checks::normalize(issue))
         };
@@ -290,7 +332,7 @@ impl Consolidator<'_> {
         if plan
             .records
             .iter()
-            .any(|record| record.kind == "guidance" && same(record.issue.as_deref()))
+            .any(|record| record.kind == "guidance" && same_target(record.target.as_deref()) && same(record.issue.as_deref()))
         {
             return refused();
         }
@@ -303,9 +345,16 @@ impl Consolidator<'_> {
         }) {
             return refused();
         }
-        let carried = records::global_guidance_section(self.pool, "main").await?;
-        for record in records::current(self.pool, self.scope).await? {
-            if record.kind != "guidance" || !same(record.issue.as_deref()) {
+        let carried = if let Some(bot_id) = checks::guidance_agent_id(Some(target_key)) {
+            records::agent_guidance_section(self.pool, bot_id, false).await?
+        } else {
+            records::global_guidance_section(self.pool, target_key).await?
+        };
+        for record in records::current(self.pool).await? {
+            if record.kind != "guidance"
+                || !same_target(record.target.as_deref())
+                || !same(record.issue.as_deref())
+            {
                 continue;
             }
             let shown = format!("- {}", record.text);
@@ -315,4 +364,104 @@ impl Consolidator<'_> {
         }
         Ok(())
     }
+}
+
+/// Infers `derived_records.memory_scope` (`general`, `project:<id>`, or `bot:<id>`) from
+/// target and supporting Observations.
+pub(crate) async fn infer_memory_scope(
+    pool: &SqlitePool,
+    kind: &str,
+    target: Option<&str>,
+    evidence: &[&Observation],
+) -> Result<String> {
+    if kind == "guidance" {
+        if let Some(bot_id) = checks::guidance_agent_id(target) {
+            return Ok(crate::memory_scope::bot_scope(bot_id));
+        }
+    }
+    if evidence.is_empty() {
+        return Ok(crate::memory_scope::GENERAL.to_owned());
+    }
+
+    let has_build_sessions: i64 = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='build_sessions')",
+    )
+    .fetch_one(pool)
+    .await?;
+
+    let mut project_ids = HashSet::new();
+    let mut all_have_project = true;
+    for observation in evidence {
+        let Some(conversation_id) = observation.evidence.conversation_id.as_deref() else {
+            all_have_project = false;
+            break;
+        };
+        let mut found: Option<String> = None;
+        if has_build_sessions != 0 {
+            found = sqlx::query_scalar(
+                "SELECT repo_id FROM build_sessions WHERE conversation_id = ?1 LIMIT 1",
+            )
+            .bind(conversation_id)
+            .fetch_optional(pool)
+            .await?;
+        }
+        if found.as_deref().is_none_or(|s| s.trim().is_empty()) {
+            let mission: Option<String> = sqlx::query_scalar(
+                "SELECT m.build_project_id \
+                 FROM agent_messages a \
+                 JOIN mission_folders m ON m.mission_id = a.mission_id \
+                 WHERE a.root_chat_conversation_id = ?1 \
+                    OR ('inbox-' || a.to_agent || '@' || a.root_chat_conversation_id) = ?1 \
+                    OR ('inbox-' || a.to_agent) = ?1 \
+                 ORDER BY a.created_at DESC LIMIT 1",
+            )
+            .bind(conversation_id)
+            .fetch_optional(pool)
+            .await?
+            .flatten();
+            if mission.as_deref().is_some_and(|s| !s.trim().is_empty()) {
+                found = mission;
+            }
+        }
+        let Some(project_id) = found.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()) else {
+            all_have_project = false;
+            break;
+        };
+        project_ids.insert(project_id);
+    }
+    if all_have_project && project_ids.len() == 1 {
+        if let Some(project_id) = project_ids.into_iter().next() {
+            return Ok(crate::memory_scope::project_scope(&project_id));
+        }
+    }
+
+    let mut bot_ids = HashSet::new();
+    let mut all_same_peer_bot = true;
+    for observation in evidence {
+        let candidate = observation
+            .evidence
+            .agent_id
+            .as_deref()
+            .filter(|id| !id.trim().is_empty() && *id != crate::agent_manager::MAIN_BOT_ID)
+            .or_else(|| {
+                observation
+                    .evidence
+                    .conversation_id
+                    .as_deref()
+                    .and_then(idle_gate::inbox_bot_id)
+                    .filter(|id| *id != crate::agent_manager::MAIN_BOT_ID)
+            });
+        let Some(bot_id) = candidate else {
+            all_same_peer_bot = false;
+            break;
+        };
+        bot_ids.insert(bot_id.to_owned());
+    }
+    if all_same_peer_bot && bot_ids.len() == 1 {
+        if let Some(bot_id) = bot_ids.into_iter().next() {
+            return Ok(crate::memory_scope::bot_scope(&bot_id));
+        }
+    }
+
+    Ok(crate::memory_scope::GENERAL.to_owned())
 }

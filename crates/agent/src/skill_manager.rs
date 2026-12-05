@@ -4,6 +4,7 @@ use std::{
     io::Read,
     path::PathBuf,
     sync::{Arc, RwLock},
+    time::SystemTime,
 };
 
 use serde::{Deserialize, Serialize};
@@ -88,6 +89,12 @@ impl Skill {
     }
 }
 
+struct DiskSkillsCache {
+    dir_mtime: Option<SystemTime>,
+    skill_mtimes: BTreeMap<String, Option<SystemTime>>,
+    skills: Vec<Skill>,
+}
+
 #[derive(Clone)]
 pub struct SkillManager {
     skills_dir: PathBuf,
@@ -95,6 +102,8 @@ pub struct SkillManager {
     disabled: Vec<String>,
     /// Transient skills contributed by currently enabled Spaces: `(space_id, skill)`.
     space_skills: Arc<RwLock<Vec<(String, Skill)>>>,
+    /// Cached on-disk skills, invalidated on `save`/`delete` or mtime change.
+    disk_cache: Arc<RwLock<Option<DiskSkillsCache>>>,
 }
 
 impl SkillManager {
@@ -103,6 +112,7 @@ impl SkillManager {
             skills_dir,
             disabled: Vec::new(),
             space_skills: Arc::new(RwLock::new(Vec::new())),
+            disk_cache: Arc::new(RwLock::new(None)),
         }
     }
 
@@ -351,39 +361,80 @@ impl SkillManager {
         fs::create_dir_all(&dir)?;
         let path = dir.join("SKILL.md");
         fs::write(&path, content)?;
+        *self.disk_cache.write().unwrap_or_else(|e| e.into_inner()) = None;
         Ok(path)
     }
 
+    fn current_dir_mtime(&self) -> Option<SystemTime> {
+        fs::metadata(&self.skills_dir)
+            .and_then(|meta| meta.modified())
+            .ok()
+    }
+
+    fn cached_disk_skills(&self) -> Option<Vec<Skill>> {
+        let dir_mtime = self.current_dir_mtime();
+        let guard = self.disk_cache.read().unwrap_or_else(|e| e.into_inner());
+        let cached = guard.as_ref()?;
+        if cached.dir_mtime != dir_mtime {
+            return None;
+        }
+        for (dir_name, cached_mtime) in &cached.skill_mtimes {
+            let current = fs::metadata(self.skills_dir.join(dir_name).join("SKILL.md"))
+                .and_then(|meta| meta.modified())
+                .ok();
+            if current != *cached_mtime {
+                return None;
+            }
+        }
+        Some(cached.skills.clone())
+    }
+
     pub fn list(&self) -> Result<Vec<Skill>> {
-        let mut skills = Vec::new();
-        let mut seen = HashSet::new();
-        match fs::read_dir(&self.skills_dir) {
-            Ok(entries) => {
-                for entry in entries {
-                    let entry = entry?;
-                    if !entry.path().is_dir() {
-                        continue;
-                    }
-                    let skill_path = entry.path().join("SKILL.md");
-                    let Ok(content) = fs::read_to_string(&skill_path) else {
-                        continue;
-                    };
-                    let dir_name = entry.file_name().to_string_lossy().into_owned();
-                    match skill_format::parse_installed(&dir_name, &content) {
-                        Ok(document) => {
-                            let skill = Skill::from_document(document);
-                            seen.insert(skill.name.clone());
-                            skills.push(skill);
+        let disk_skills = if let Some(cached) = self.cached_disk_skills() {
+            cached
+        } else {
+            let dir_mtime = self.current_dir_mtime();
+            let mut skills = Vec::new();
+            let mut skill_mtimes = BTreeMap::new();
+            match fs::read_dir(&self.skills_dir) {
+                Ok(entries) => {
+                    for entry in entries {
+                        let entry = entry?;
+                        if !entry.path().is_dir() {
+                            continue;
                         }
-                        Err(error) => {
-                            tracing::warn!(path = %skill_path.display(), "skill not loaded: {error}")
+                        let skill_path = entry.path().join("SKILL.md");
+                        let mtime = fs::metadata(&skill_path)
+                            .and_then(|meta| meta.modified())
+                            .ok();
+                        let Ok(content) = fs::read_to_string(&skill_path) else {
+                            continue;
+                        };
+                        let dir_name = entry.file_name().to_string_lossy().into_owned();
+                        skill_mtimes.insert(dir_name.clone(), mtime);
+                        match skill_format::parse_installed(&dir_name, &content) {
+                            Ok(document) => {
+                                skills.push(Skill::from_document(document));
+                            }
+                            Err(error) => {
+                                tracing::warn!(path = %skill_path.display(), "skill not loaded: {error}")
+                            }
                         }
                     }
                 }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.into()),
             }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error.into()),
-        }
+            *self.disk_cache.write().unwrap_or_else(|e| e.into_inner()) = Some(DiskSkillsCache {
+                dir_mtime,
+                skill_mtimes,
+                skills: skills.clone(),
+            });
+            skills
+        };
+
+        let mut seen: HashSet<String> = disk_skills.iter().map(|s| s.name.clone()).collect();
+        let mut skills = disk_skills;
         let space_skills = self
             .space_skills
             .read()
@@ -412,6 +463,7 @@ impl SkillManager {
         if dir.exists() {
             fs::remove_dir_all(dir)?;
         }
+        *self.disk_cache.write().unwrap_or_else(|e| e.into_inner()) = None;
         Ok(())
     }
 }

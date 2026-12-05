@@ -1,7 +1,12 @@
-//! Admission control for managed service updates.
+//! Admission control and operator update controls for managed service updates.
 
+use std::path::Path;
 use std::time::Duration;
 
+use rushdino_common::updates::{
+    self, current_version, CheckReceipt, UpdateMode, UpdateStatusSnapshot,
+};
+use rushdino_common::AppError;
 use serde::Serialize;
 
 use crate::state::AppState;
@@ -48,6 +53,36 @@ fn managed_service() -> bool {
     std::env::var("RUSHDINO_MANAGED_SERVICE").is_ok_and(|value| value == "1")
 }
 
+/// Read-only idle check used before expensive update preflight work; acquires no lease.
+pub async fn check_readiness(state: &AppState) -> rushdino_common::Result<UpdateReadiness> {
+    if !managed_service() {
+        return Err(rushdino_common::AppError::Validation(
+            "update maintenance requires the managed service".to_owned(),
+        ));
+    }
+    readiness_snapshot(state).await
+}
+
+async fn readiness_snapshot(state: &AppState) -> rushdino_common::Result<UpdateReadiness> {
+    readiness_snapshot_with(&state.pool(), state.runtime.background_processes()).await
+}
+
+async fn readiness_snapshot_with(
+    pool: &sqlx::SqlitePool,
+    background_processes: &rushdino_agent::background_processes::BackgroundProcesses,
+) -> rushdino_common::Result<UpdateReadiness> {
+    let mut connection = pool.acquire().await?;
+    let mut busy = active_work_connection(&mut connection).await?;
+    if background_processes.has_running() {
+        busy.push("background_process".to_owned());
+    }
+    Ok(UpdateReadiness {
+        ready: busy.is_empty(),
+        busy,
+        lease_seconds: 0,
+    })
+}
+
 /// Closes new work admission and reports whether meaningful work has drained.
 pub async fn prepare_update(state: &AppState) -> rushdino_common::Result<UpdateReadiness> {
     if !managed_service() {
@@ -62,7 +97,10 @@ pub async fn prepare_update(state: &AppState) -> rushdino_common::Result<UpdateR
     // Serialize the idle snapshot with durable admission before closing in-memory starts.
     // Busy work never sees a temporary maintenance refusal for its next tool call.
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let busy = active_work_connection(&mut tx).await?;
+    let mut busy = active_work_connection(&mut tx).await?;
+    if state.runtime.background_processes().has_running() {
+        busy.push("background_process".to_owned());
+    }
     if !busy.is_empty() {
         tx.rollback().await?;
         return Ok(UpdateReadiness {
@@ -83,12 +121,18 @@ pub async fn prepare_update(state: &AppState) -> rushdino_common::Result<UpdateR
     }
 
     let admission = admission.clone();
-    tokio::spawn(async move {
-        tokio::time::sleep(MAINTENANCE_LEASE).await;
-        let _prepare = PREPARE.lock().await;
-        clear_lease(pool.as_ref(), generation).await;
-        admission.release_maintenance(generation).await;
-    });
+    state
+        .workers
+        .spawn_cancellable(move |cancel| async move {
+            tokio::select! {
+                _ = cancel.cancelled() => return,
+                _ = tokio::time::sleep(MAINTENANCE_LEASE) => {}
+            }
+            let _prepare = PREPARE.lock().await;
+            clear_lease(pool.as_ref(), generation).await;
+            admission.release_maintenance(generation).await;
+        })
+        .await;
 
     Ok(UpdateReadiness {
         ready: true,
@@ -126,6 +170,124 @@ async fn clear_lease(pool: &sqlx::SqlitePool, generation: u64) {
     }
 }
 
+fn install_supported() -> bool {
+    if managed_service() {
+        std::env::var("RUSHDINO_UPDATES_INSTALLABLE").is_ok_and(|value| value == "1")
+    } else {
+        std::env::current_exe()
+            .ok()
+            .is_some_and(|exe| updates::install_layout_supported(&exe))
+    }
+}
+
+pub fn update_status_at(
+    home: &Path,
+    install_supported: bool,
+    managed_service: bool,
+) -> rushdino_common::Result<UpdateStatusSnapshot> {
+    updates::read_status_snapshot(home, install_supported, managed_service)
+}
+
+pub fn update_status() -> rushdino_common::Result<UpdateStatusSnapshot> {
+    update_status_at(
+        &rushdino_common::init::default_home_dir(),
+        install_supported(),
+        managed_service(),
+    )
+}
+
+pub fn set_update_mode_at(
+    home: &Path,
+    mode: UpdateMode,
+    install_supported: bool,
+    managed_service: bool,
+) -> rushdino_common::Result<UpdateStatusSnapshot> {
+    let mut settings = updates::read_settings(home)?;
+    settings.mode = Some(mode);
+    updates::write_settings(home, &settings)?;
+    update_status_at(home, install_supported, managed_service)
+}
+
+pub fn set_update_mode(mode: UpdateMode) -> rushdino_common::Result<UpdateStatusSnapshot> {
+    set_update_mode_at(
+        &rushdino_common::init::default_home_dir(),
+        mode,
+        install_supported(),
+        managed_service(),
+    )
+}
+
+pub async fn check_for_updates(
+    state: &AppState,
+) -> rushdino_common::Result<UpdateStatusSnapshot> {
+    let _guard = state
+        .update_check_lock
+        .try_lock()
+        .map_err(|_| AppError::Conflict("an update check is already running".to_owned()))?;
+    let home = rushdino_common::init::default_home_dir();
+    let active = current_version();
+    let result = updates::stage_latest_for(&home, active).await;
+    updates::directory(&home)?;
+    updates::write_json_atomic(
+        &home.join("updates/check.json"),
+        &CheckReceipt {
+            at: chrono::Utc::now().to_rfc3339(),
+            error: result.as_ref().err().map(ToString::to_string),
+        },
+    )?;
+    if let Some(staged) = result? {
+        updates::persist_staged(&home, &staged)?;
+    }
+    update_status()
+}
+
+pub async fn retry_update_at(
+    home: &Path,
+    install_supported: bool,
+    managed_service: bool,
+) -> rushdino_common::Result<UpdateStatusSnapshot> {
+    let updates = updates::directory(home)?;
+    if updates.join("installing.json").exists() {
+        return Err(AppError::Conflict(
+            "an interrupted update needs CLI repair first (`rushdino updates repair`)".into(),
+        ));
+    }
+    request_managed_apply_checks(install_supported, managed_service)?;
+    match std::fs::remove_file(updates.join("failure.json")) {
+        Ok(()) => {}
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => return Err(err.into()),
+    }
+    tokio::fs::write(updates.join("apply-request"), b"requested\n").await?;
+    update_status_at(home, install_supported, managed_service)
+}
+
+pub async fn retry_update() -> rushdino_common::Result<UpdateStatusSnapshot> {
+    retry_update_at(
+        &rushdino_common::init::default_home_dir(),
+        install_supported(),
+        managed_service(),
+    )
+    .await
+}
+
+fn request_managed_apply_checks(
+    install_supported: bool,
+    managed_service: bool,
+) -> rushdino_common::Result<()> {
+    if !managed_service {
+        return Err(rushdino_common::AppError::Validation(
+            "service control requires the managed service".to_owned(),
+        ));
+    }
+    if !install_supported {
+        return Err(rushdino_common::AppError::Validation(
+            "automatic installation is unavailable for this executable layout; install a release in ~/.local/bin or /usr/local/bin".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// Writes a marker that the managed launcher consumes.
 pub async fn request_managed_action(marker: &str) -> rushdino_common::Result<()> {
     if !managed_service() {
@@ -133,9 +295,7 @@ pub async fn request_managed_action(marker: &str) -> rushdino_common::Result<()>
             "service control requires the managed service".to_owned(),
         ));
     }
-    if marker == "apply-request"
-        && !std::env::var("RUSHDINO_UPDATES_INSTALLABLE").is_ok_and(|value| value == "1")
-    {
+    if marker == "apply-request" && !install_supported() {
         return Err(rushdino_common::AppError::Validation("automatic installation is unavailable for this executable layout; install a release in ~/.local/bin or /usr/local/bin".into()));
     }
     let updates = rushdino_common::updates::directory(&rushdino_common::init::default_home_dir())?;

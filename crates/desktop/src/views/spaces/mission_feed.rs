@@ -8,6 +8,7 @@ use gpui::{
     AnyElement, App, AppContext as _, Context, ElementId, Entity, FontWeight,
     InteractiveElement as _, IntoElement, ParentElement as _, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, Styled, Window, div, prelude::FluentBuilder as _, px,
+    relative,
 };
 use gpui_component::{
     Sizable as _, h_flex,
@@ -23,8 +24,8 @@ use crate::models::space_build::{
 };
 use crate::models::{AgentSummary, BotTask, ChatMessage, ChatRole, InputRequest};
 use crate::theme::{
-    BUBBLE_MAX_WIDTH, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RushTheme, TYPE_BODY, TYPE_MICRO,
-    TYPE_SECONDARY, ghost_button, primary_button, secondary_button,
+    BUBBLE_MAX_SHARE, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RushTheme, TYPE_BODY, TYPE_MICRO,
+    TYPE_SECONDARY, ghost_button, secondary_button,
 };
 use crate::views::chat::avatar::render_bot_avatar;
 
@@ -42,7 +43,10 @@ pub(crate) struct FeedState {
 /// A view that shows a feed: it owns the feed state and answers open questions.
 pub(crate) trait FeedHost: Sized + 'static {
     fn feed_state(&mut self) -> &mut FeedState;
-    fn answer(&mut self, request_id: String, values: Option<Value>, command: Option<String>, cx: &mut Context<Self>);
+    fn answer(&mut self, request_id: String, values: Option<Value>, cx: &mut Context<Self>);
+    fn handle_link(&mut self, href: &str, cx: &mut Context<Self>) {
+        crate::views::links::open_message_link(href, cx);
+    }
 }
 
 /// What one frame of the feed shows.
@@ -163,7 +167,7 @@ pub(crate) fn question_card<V: FeedHost>(
     view: &mut V,
     prefix: &str,
     request: &InputRequest,
-    primary: bool,
+    _primary: bool,
     rush: RushTheme,
     window: &mut Window,
     cx: &mut Context<V>,
@@ -184,42 +188,16 @@ pub(crate) fn question_card<V: FeedHost>(
         let id = id.clone();
         ghost_button(key("skip"))
             .label(spec.cancel_label.clone().unwrap_or_else(|| "Skip".to_owned()))
-            .on_click(cx.listener(move |this, _, _, cx| this.answer(id.clone(), None, None, cx)))
+            .on_click(cx.listener(move |this, _, _, cx| this.answer(id.clone(), None, cx)))
     };
     match question_shape(request) {
-        QuestionShape::Approval { command } => {
-            let allow = question_values(request, "allow");
-            let deny = question_values(request, "deny");
-            let (id_a, id_d, cmd_a, cmd_d) = (id.clone(), id.clone(), command.clone(), command.clone());
-            let allow_button = if primary { primary_button(key("allow")) } else { secondary_button(key("allow")) };
-            card.child(
-                div()
-                    .p_2()
-                    .rounded(RADIUS_MD)
-                    .bg(rush.sunken)
-                    .font_family(crate::fonts::MONO_FONT_FAMILY)
-                    .text_size(TYPE_MICRO)
-                    .child(command),
-            )
-            .child(
-                h_flex()
-                    .gap_2()
-                    .child(allow_button.label("Allow").on_click(cx.listener(move |this, _, _, cx| {
-                        this.answer(id_a.clone(), Some(allow.clone()), Some(cmd_a.clone()), cx)
-                    })))
-                    .child(ghost_button(key("deny")).label("Deny").on_click(cx.listener(move |this, _, _, cx| {
-                        this.answer(id_d.clone(), Some(deny.clone()), Some(cmd_d.clone()), cx)
-                    }))),
-            )
-            .into_any_element()
-        }
         QuestionShape::Choice { options, .. } => {
             let buttons = options.into_iter().enumerate().map(|(ix, (label, value))| {
                 let values = question_values(request, &value);
                 let id = id.clone();
                 secondary_button(key(&format!("opt-{ix}")))
                     .label(label)
-                    .on_click(cx.listener(move |this, _, _, cx| this.answer(id.clone(), Some(values.clone()), None, cx)))
+                    .on_click(cx.listener(move |this, _, _, cx| this.answer(id.clone(), Some(values.clone()), cx)))
                     .into_any_element()
             });
             card.child(h_flex().flex_wrap().gap_2().children(buttons).child(skip)).into_any_element()
@@ -246,7 +224,7 @@ pub(crate) fn question_card<V: FeedHost>(
                                         return;
                                     }
                                     let values = question_values(&req, text.trim());
-                                    this.answer(req.request_id.clone(), Some(values), None, cx);
+                                    this.answer(req.request_id.clone(), Some(values), cx);
                                 })),
                         )
                         .child(skip),
@@ -267,7 +245,7 @@ fn user_bubble(m: &ChatMessage, now: chrono::DateTime<chrono::Local>, rush: Rush
         .gap_1()
         .child(
             div()
-                .max_w(BUBBLE_MAX_WIDTH)
+                .max_w(relative(BUBBLE_MAX_SHARE))
                 .px_3()
                 .py(px(7.0))
                 .rounded(px(16.0))
@@ -306,15 +284,16 @@ fn speaker(
         .into_any_element()
 }
 
-fn dino_message(
+fn dino_message<V: FeedHost>(
     prefix: &str,
     m: &ChatMessage,
     agents: &[AgentSummary],
     now: chrono::DateTime<chrono::Local>,
     rush: RushTheme,
-    cx: &App,
+    cx: &mut Context<V>,
 ) -> AnyElement {
     let time = m.created_at.as_deref().map(|t| clock_time(t, now));
+    let host = cx.entity().downgrade();
     v_flex()
         .gap_1()
         .child(speaker("main", "Dino".to_owned(), None, time, agents, rush, cx))
@@ -323,33 +302,52 @@ fn dino_message(
                 .pl(px(28.0))
                 .text_size(TYPE_BODY)
                 .text_color(rush.text)
-                .child(TextView::markdown(SharedString::from(format!("{prefix}-md-{}", m.id)), m.content.clone()).on_link_click(|href, _, _, cx| crate::views::links::open_message_link(href, cx))),
+                .child(
+                    TextView::markdown(
+                        SharedString::from(format!("{prefix}-md-{}", m.id)),
+                        m.content.clone(),
+                    )
+                    .on_link_click(move |href, _, _, cx| {
+                        let href = href.to_string();
+                        let _ = host.update(cx, |view, cx| view.handle_link(&href, cx));
+                    }),
+                ),
         )
         .into_any_element()
 }
 
-fn result_card(
+fn result_card<V: FeedHost>(
     prefix: &str,
     m: &ChatMessage,
     facts: &[(String, StatusTone)],
     agents: &[AgentSummary],
     now: chrono::DateTime<chrono::Local>,
     rush: RushTheme,
-    cx: &App,
+    cx: &mut Context<V>,
 ) -> AnyElement {
     let time = m.created_at.as_deref().map(|t| clock_time(t, now));
     let tag = div().text_size(TYPE_MICRO).text_color(rush.text_muted).child("Result").into_any_element();
+    let host = cx.entity().downgrade();
     v_flex()
         .p_3()
         .gap_2()
         .rounded(RADIUS_LG)
-        .bg(rush.sunken)
+        .bg(rush.item)
         .child(speaker("main", "Dino".to_owned(), Some(tag), time, agents, rush, cx))
         .child(
             div()
                 .text_size(TYPE_BODY)
                 .text_color(rush.text)
-                .child(TextView::markdown(SharedString::from(format!("{prefix}-result-{}", m.id)), m.content.clone()).on_link_click(|href, _, _, cx| crate::views::links::open_message_link(href, cx))),
+                .child(
+                    TextView::markdown(
+                        SharedString::from(format!("{prefix}-result-{}", m.id)),
+                        m.content.clone(),
+                    )
+                    .on_link_click(move |href, _, _, cx| {
+                        let href = href.to_string();
+                        let _ = host.update(cx, |view, cx| view.handle_link(&href, cx));
+                    }),
+                ),
         )
         .when(!facts.is_empty(), |this| {
             this.child(h_flex().flex_wrap().gap_1p5().children(facts.iter().map(|(label, tone)| {
@@ -472,7 +470,7 @@ fn work_items(
     });
     v_flex()
         .rounded(RADIUS_LG)
-        .bg(rush.sunken)
+        .bg(rush.item)
         .py_1()
         .child(
             h_flex()

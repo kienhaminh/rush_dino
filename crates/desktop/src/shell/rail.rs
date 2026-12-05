@@ -1,21 +1,30 @@
 use gpui::{
-    AnyElement, App, Entity, Hsla, InteractiveElement, IntoElement, ParentElement, SharedString,
-    Styled, Window, canvas, div, prelude::FluentBuilder as _, px,
+    Anchor, AnyElement, App, Bounds, Entity, Hsla, InteractiveElement, IntoElement, ParentElement,
+    PathBuilder, Pixels, SharedString, Styled, Window, canvas, div, point, prelude::FluentBuilder as _, px,
+    relative,
 };
 use gpui_component::{
     Icon, Placement,
     button::{Button, ButtonCustomVariant, ButtonVariants},
     h_flex,
+    hover_card::HoverCard,
     plot::shape::{Arc, ArcData},
     v_flex,
 };
 use gpui_kit_assets::IconName as KitIcon;
+use std::cell::Cell;
 use std::f32::consts::TAU;
+use std::rc::Rc;
 
 use crate::brand_logos::render_provider_logo;
-use crate::models::{ConversationRun, SubscriptionMetrics};
+use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
+use crate::models::{ConversationRun, QuotaWindow, SpaceView, SubscriptionMetrics};
 use crate::state::{AppState, NavSection, ServerStatus, SettingsSectionKind};
-use crate::theme::{ActiveRushTheme, RADIUS_MD, RADIUS_PILL};
+use crate::theme::{ActiveRushTheme, RADIUS_MD, RADIUS_PILL, RushTheme, TYPE_MICRO, TYPE_SECONDARY};
+use crate::views::settings::usage::{
+    QuotaTone, format_remaining_whole, format_reset_timestamp, group_quota_windows,
+    quota_bar_tone,
+};
 
 /// Outer rail width.
 pub const RAIL_WIDTH: gpui::Pixels = px(48.0);
@@ -26,7 +35,7 @@ const RAIL_ITEM_RADIUS: gpui::Pixels = RADIUS_MD;
 /// Renders the left `chrome` navigation rail:
 /// Home (`House`), Board (`Columns3`), Spaces (`Boxes`), divider + enabled Space shortcuts, and
 /// bottom-pinned per-provider quota rings + Settings (`SlidersHorizontal`) with status dot.
-pub fn render_rail(app_state: &Entity<AppState>, window: &mut Window, cx: &App) -> AnyElement {
+pub fn render_rail(app_state: &Entity<AppState>, _window: &mut Window, cx: &App) -> AnyElement {
     let rush = *cx.rush_theme();
     let state = app_state.read(cx);
     let active_section = state.active_section;
@@ -65,25 +74,7 @@ pub fn render_rail(app_state: &Entity<AppState>, window: &mut Window, cx: &App) 
         .iter()
         .filter(|space| space.installed && space.enabled)
         .map(|space| {
-            let icon_hint = space.screens.first().map(|s| s.icon.as_str()).unwrap_or("");
-            let icon = if icon_hint == "code" || space.id == "build" || space.id == "coding" {
-                KitIcon::CodeXml
-            } else if icon_hint == "file" || space.id == "office" {
-                KitIcon::BriefcaseBusiness
-            } else if icon_hint == "search" || space.id == "research" {
-                KitIcon::ZoomIn
-            } else if icon_hint == "palette" || space.id == "design" {
-                KitIcon::Palette
-            } else if space.id == "music" {
-                KitIcon::Music
-            } else {
-                KitIcon::Boxes
-            };
-            let label = space
-                .screens
-                .first()
-                .map(|s| s.label.clone())
-                .unwrap_or_else(|| capitalize(&space.id));
+            let (label, icon) = space_name_and_icon(&space.id, &state.spaces);
             (space.id.clone(), label, icon)
         })
         .collect();
@@ -97,15 +88,15 @@ pub fn render_rail(app_state: &Entity<AppState>, window: &mut Window, cx: &App) 
 
     let state_for_settings = app_state.clone();
 
-    v_flex()
-        .id("nav-rail")
+    window_drag(v_flex().id("nav-rail"))
         .w(RAIL_WIDTH)
         .h_full()
         .flex_shrink_0()
         .items_center()
         .justify_between()
-        // The first item starts below the traffic lights.
-        .pt(crate::shell::rail_top_padding(window.is_fullscreen()))
+        // The top header-height band sits under the traffic lights and drags the window; the
+        // first button starts just below it.
+        .pt(WINDOW_HEADER_HEIGHT + px(8.0))
         .pb(px(10.0))
         .child(
             v_flex()
@@ -119,7 +110,7 @@ pub fn render_rail(app_state: &Entity<AppState>, window: &mut Window, cx: &App) 
                     KitIcon::House,
                     crate::assets::HOUSE_FILL,
                     "Home".into(),
-                    matches!(active_section, NavSection::Chat | NavSection::Team),
+                    active_section == NavSection::Chat,
                     chat_dot,
                     cx,
                 ))
@@ -264,6 +255,33 @@ fn rail_nav_item(
         .into_any_element()
 }
 
+/// A Space's name and icon as the rail shows them: its first screen's label and icon hint,
+/// else the capitalised id and an icon picked by id.
+pub(crate) fn space_name_and_icon(space_id: &str, spaces: &[SpaceView]) -> (String, KitIcon) {
+    let screen = spaces
+        .iter()
+        .find(|space| space.id == space_id)
+        .and_then(|space| space.screens.first());
+    let icon_hint = screen.map(|s| s.icon.as_str()).unwrap_or("");
+    let icon = if icon_hint == "code" || space_id == "build" || space_id == "coding" {
+        KitIcon::CodeXml
+    } else if icon_hint == "file" || space_id == "office" {
+        KitIcon::BriefcaseBusiness
+    } else if icon_hint == "search" || space_id == "research" {
+        KitIcon::ZoomIn
+    } else if icon_hint == "palette" || space_id == "design" {
+        KitIcon::Palette
+    } else if space_id == "music" {
+        KitIcon::Music
+    } else {
+        KitIcon::Boxes
+    };
+    let label = screen
+        .map(|s| s.label.clone())
+        .unwrap_or_else(|| capitalize(space_id));
+    (label, icon)
+}
+
 fn rail_button_variant(selected: bool, cx: &App) -> ButtonCustomVariant {
     let rush = *cx.rush_theme();
     if selected {
@@ -351,18 +369,6 @@ fn render_subscription_ring(
         (remaining as f32, color, rush.text_muted, glyph)
     };
 
-    let tooltip: SharedString = if using_credits {
-        format!("{}: Using credits · Weekly 0% remaining", sub.profile_name).into()
-    } else if let Some((five, weekly)) = sub.split_quota() {
-        format!(
-            "{}: Session {:.0}% · Weekly {:.0}% remaining",
-            sub.profile_name, five, weekly
-        )
-        .into()
-    } else {
-        format!("{}: {:.0}% remaining", sub.profile_name, remaining).into()
-    };
-
     let variant = ButtonCustomVariant::new(cx)
         .color(if using_credits {
             rush.attention_surface
@@ -385,45 +391,276 @@ fn render_subscription_ring(
             .into_any_element()
     });
 
+    let card_sub = sub.clone();
+    // The ring's centre, recorded as the rail lays out and read when the card paints, so the
+    // card's pointer still meets the ring after the card is pushed up to fit the window.
+    let ring_center_y: Rc<Cell<Option<Pixels>>> = Rc::new(Cell::new(None));
+    let record_center = ring_center_y.clone();
+    let button = Button::new(btn_id)
+        .custom(variant)
+        .w(px(32.0))
+        .h(px(32.0))
+        .p_0()
+        .rounded(RADIUS_PILL)
+        .on_click(move |_, _, cx| {
+            state.update(cx, |s, cx| {
+                s.navigate_settings(SettingsSectionKind::Providers, cx);
+            });
+        })
+        .child(
+            div()
+                .relative()
+                .size(px(28.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                // Track in `hair2`, not the mock's opaque `selection`: over macOS vibrancy an
+                // opaque light grey vanishes into the tinted `chrome`.
+                .child(
+                    canvas(
+                        move |bounds, _, _| record_center.set(Some(bounds.center().y)),
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .size_full(),
+                )
+                .child(quota_ring(ring_value, ring_color, rush.hair2))
+                .child(center_mark),
+        );
+
     h_flex()
         .w_full()
         .items_center()
         .justify_center()
         .child(
-            Button::new(btn_id)
-                .custom(variant)
-                .w(px(32.0))
-                .h(px(32.0))
-                .p_0()
-                .rounded(RADIUS_PILL)
-                .tooltip(tooltip)
-                .tooltip_placement(Placement::Right)
-                .on_click(move |_, _, cx| {
-                    state.update(cx, |s, cx| {
-                        s.navigate_settings(SettingsSectionKind::Providers, cx);
-                    });
+            HoverCard::new(SharedString::from(format!("rail-quota-card-{}", sub.profile_id)))
+                .anchor(Anchor::LeftCenter)
+                .appearance(false)
+                // The hover layer clips its content by default, which cuts the card's shadow.
+                .map(|mut this| {
+                    let style = this.style();
+                    style.overflow.x = Some(gpui::Overflow::Visible);
+                    style.overflow.y = Some(gpui::Overflow::Visible);
+                    this
                 })
-                .child(
-                    div()
-                        .relative()
-                        .size(px(28.0))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(quota_ring(ring_value, ring_color, rush.selection))
-                        .child(
-                            div()
-                                .absolute()
-                                .inset_0()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(center_mark),
-                        ),
-                ),
+                .trigger(button)
+                .content(move |_, _, cx| quota_card(&card_sub, ring_center_y.clone(), cx)),
         )
         .into_any_element()
 }
+
+/// The quota hover card sizes to its content between these widths (mock `.rqc`).
+const QUOTA_CARD_MIN_WIDTH: f32 = 208.0;
+const QUOTA_CARD_MAX_WIDTH: f32 = 280.0;
+/// How far the pointer reaches out of the card's left edge toward the ring.
+const QUOTA_ARROW_DEPTH: f32 = 6.0;
+const QUOTA_ARROW_HEIGHT: f32 = 14.0;
+
+/// Quota hover card beside a rail ring: a left-pointing arrow at the ring, the provider mark
+/// and plan name, then the quota windows (grouped by model family when the provider splits
+/// them), each with its remaining share, a bar and when it resets.
+fn quota_card(
+    sub: &SubscriptionMetrics,
+    ring_center_y: Rc<Cell<Option<Pixels>>>,
+    cx: &App,
+) -> AnyElement {
+    let rush = *cx.rush_theme();
+    let using_credits = sub.is_using_credits();
+
+    let header = h_flex()
+        .w_full()
+        .min_w_0()
+        .items_center()
+        .gap_2()
+        .children(render_provider_logo(&sub.provider, 16.0, cx))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(TYPE_SECONDARY)
+                .line_height(px(18.0))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(rush.text)
+                .child(sub.profile_name.clone()),
+        );
+
+    let mut card = v_flex()
+        .min_w(px(QUOTA_CARD_MIN_WIDTH))
+        .max_w(px(QUOTA_CARD_MAX_WIDTH))
+        .gap_3()
+        .p_3()
+        .rounded(RADIUS_MD)
+        .bg(rush.raised)
+        .shadow(quota_card_shadow(&rush))
+        .child(header)
+        .when(using_credits, |this| {
+            this.child(
+                div()
+                    .mt(px(-6.0))
+                    .text_size(TYPE_MICRO)
+                    .line_height(px(16.0))
+                    .text_color(rush.attention)
+                    .child("Using credits"),
+            )
+        });
+
+    for (ix, group) in group_quota_windows(&sub.windows).into_iter().enumerate() {
+        let mut section = v_flex()
+            .w_full()
+            .gap(px(10.0))
+            .when(ix > 0, |this| this.pt_3().border_t_1().border_color(rush.hair))
+            .when_some(group.name, |this, name| {
+                this.child(
+                    div()
+                        .text_size(TYPE_MICRO)
+                        .line_height(px(16.0))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(rush.text_subtle)
+                        .child(name.to_owned()),
+                )
+            });
+        for (label, window) in group.windows {
+            section = section.child(quota_window_row(label, window, using_credits, rush));
+        }
+        card = card.child(section);
+    }
+    if sub.windows.is_empty() {
+        card = card.child(
+            div()
+                .text_size(TYPE_MICRO)
+                .line_height(px(16.0))
+                .text_color(rush.text_subtle)
+                .child("Quota unavailable"),
+        );
+    }
+
+    h_flex()
+        .items_center()
+        .pl(px(QUOTA_ARROW_DEPTH + 4.0))
+        .child(
+            div().relative().child(card).child(
+                // Painted over the card so it covers the card's ring where they join.
+                quota_card_arrow(rush.raised, rush.float_ring(), ring_center_y)
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(px(-QUOTA_ARROW_DEPTH)),
+            ),
+        )
+        .into_any_element()
+}
+
+/// One quota window: its name and remaining share on one line, the bar, then the reset time.
+fn quota_window_row(
+    label: String,
+    window: &QuotaWindow,
+    using_credits: bool,
+    rush: RushTheme,
+) -> AnyElement {
+    let remaining = window.remaining_percent();
+    let tone = quota_bar_tone(window, using_credits);
+    let value = remaining.map_or_else(
+        || "Unavailable".to_owned(),
+        |r| format!("{} left", format_remaining_whole(r)),
+    );
+    let ratio = remaining.map_or(0.0, |r| (r as f32 / 100.0).clamp(0.0, 1.0));
+    v_flex()
+        .w_full()
+        .gap(px(6.0))
+        .child(
+            h_flex()
+                .w_full()
+                .items_center()
+                .justify_between()
+                .gap_4()
+                .text_size(TYPE_MICRO)
+                .line_height(px(16.0))
+                .child(div().text_color(rush.text).child(label))
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(match tone {
+                            QuotaTone::Attention => rush.attention,
+                            QuotaTone::Danger => rush.danger,
+                            QuotaTone::Normal => rush.text_muted,
+                        })
+                        .child(value),
+                ),
+        )
+        .child(
+            div()
+                .w_full()
+                .h(px(4.0))
+                .rounded(RADIUS_PILL)
+                .bg(rush.selection)
+                .overflow_hidden()
+                .child(div().h_full().w(relative(ratio)).rounded(RADIUS_PILL).bg(tone.color(&rush))),
+        )
+        .when_some(format_reset_timestamp(window.resets_at.as_deref()), |this, reset| {
+            this.child(
+                div()
+                    .text_size(TYPE_MICRO)
+                    .line_height(px(16.0))
+                    .text_color(rush.text_subtle)
+                    .child(reset),
+            )
+        })
+        .into_any_element()
+}
+
+/// Compact float shadow for the quota card (the mock rail's `--float`): a hair ring, a close
+/// soft shadow and a short drop pulled in at the sides, so the haze stays near the card.
+#[allow(clippy::disallowed_methods)] // Floating quota card elevation exception (`float_ring` + short drop).
+fn quota_card_shadow(rush: &RushTheme) -> Vec<gpui::BoxShadow> {
+    let (near, drop) = if rush.is_dark { (0.3, 0.45) } else { (0.04, 0.12) };
+    vec![
+        gpui::BoxShadow::new(px(0.0), px(0.0), rush.float_ring()).spread_radius(px(1.0)),
+        gpui::BoxShadow::new(px(0.0), px(2.0), gpui::black().opacity(near)).blur_radius(px(6.0)),
+        gpui::BoxShadow::new(px(0.0), px(12.0), gpui::black().opacity(drop))
+            .blur_radius(px(32.0))
+            .spread_radius(px(-8.0)),
+    ]
+}
+
+/// Pointer from the card's left edge to the ring, in the card's fill with the card's 1px float
+/// ring on its two outer edges, so card and pointer read as one shape. It spans the card's
+/// height and aims at the ring's centre (or the card's middle before the ring is laid out),
+/// kept clear of the rounded corners. Its base reaches into the card to hide the card's ring.
+fn quota_card_arrow(
+    fill: Hsla,
+    ring: Hsla,
+    ring_center_y: Rc<Cell<Option<Pixels>>>,
+) -> gpui::Canvas<Bounds<Pixels>> {
+    canvas(
+        |bounds, _, _| bounds,
+        move |_, bounds, window, _| {
+            let o = bounds.origin;
+            let (d, h) = (QUOTA_ARROW_DEPTH, QUOTA_ARROW_HEIGHT);
+            let half = px(h / 2.0);
+            let inset = RADIUS_MD + half;
+            let (top, bottom) = (bounds.top() + inset, bounds.bottom() - inset);
+            let target = ring_center_y.get().unwrap_or_else(|| bounds.center().y);
+            let mid = if top <= bottom { target.clamp(top, bottom) } else { bounds.center().y };
+            let triangle = |tip: f32, base: f32, grow: f32, color: Hsla, window: &mut Window| {
+                let mut path = PathBuilder::fill();
+                path.move_to(point(o.x + px(base), mid - half - px(grow)));
+                path.line_to(point(o.x + px(tip), mid));
+                path.line_to(point(o.x + px(base), mid + half + px(grow)));
+                path.close();
+                if let Ok(built) = path.build() {
+                    window.paint_path(built, color);
+                }
+            };
+            // Ring first, one pixel larger, then the fill inside it.
+            triangle(-1.0, d, 1.0, ring, window);
+            triangle(0.0, d + 1.5, 0.0, fill, window);
+        },
+    )
+    .w(px(QUOTA_ARROW_DEPTH + 1.5))
+}
+
 
 /// Quota ring stroke; thinner than `ProgressCircle`'s fixed 15% so the brand mark has room.
 const QUOTA_RING_STROKE: f32 = 2.0;

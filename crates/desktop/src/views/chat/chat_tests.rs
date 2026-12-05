@@ -4,8 +4,8 @@ use serde_json::json;
 
 use crate::models::{
     AgentSummary, ChatMessage, ChatRole, ConversationSummary, InputFieldCondition, InputFieldOption,
-    InputFieldSpec, InputFieldType, InputRequest, InputRequestPayload, InputRequestSpec,
-    RichContent, RichContentBlock, ShellApprovalDetails, TeamMessage, TextFormat, ToolCall,
+    InputFieldSpec, InputFieldType, InputRequestSpec,
+    RichContent, RichContentBlock, TeamMessage, TextFormat, ToolCall,
 };
 
 use super::helpers::*;
@@ -50,10 +50,6 @@ fn make_agent(id: &str, name: &str, space_id: Option<&str>, space_lead: bool) ->
         data_capable: false,
         claim_tags: None,
         temperament: None,
-        owns: None,
-        anti_jobs: None,
-        oversight: None,
-        proof_requirements: None,
         color: None,
         avatar: None,
         space_owner: None,
@@ -68,13 +64,10 @@ fn make_agent(id: &str, name: &str, space_id: Option<&str>, space_lead: bool) ->
         model_source: None,
         mood: Default::default(),
         active_task: None,
-        activity: None,
         pending_inbox_count: 0,
         pending_approval_count: 0,
         last_completed_at: None,
-        last_outcome: None,
         last_outcome_at: None,
-        health: Default::default(),
     }
 }
 
@@ -176,69 +169,6 @@ fn markdown_fallback_uses_rich_content_then_fallback_text_then_content() {
 
     msg.rich_content = None;
     assert_eq!(renderable_message_markdown(&msg), "plain content");
-}
-
-#[test]
-fn input_request_classification_and_approval_values() {
-    let approval_req = InputRequest {
-        request_id: "req-1".to_owned(),
-        session_id: None,
-        conversation_id: None,
-        run_id: None,
-        created_at: None,
-        payload: InputRequestPayload {
-            approval: Some(ShellApprovalDetails {
-                command: "cargo test".to_owned(),
-                cwd: Some("/tmp/repo".to_owned()),
-                summary: Some("Run workspace tests".to_owned()),
-            }),
-            spec: InputRequestSpec {
-                kind: "approval".to_owned(),
-                version: 1,
-                columns: 1,
-                sections: Vec::new(),
-                title: "Approve command".to_owned(),
-                description: None,
-                submit_label: Some("Allow".to_owned()),
-                cancel_label: Some("Deny".to_owned()),
-                fields: vec![InputFieldSpec {
-                    name: "decision".to_owned(),
-                    label: "Decision".to_owned(),
-                    description: None,
-                    field_type: InputFieldType::Radio,
-                    required: true,
-                    placeholder: None,
-                    default_value: None,
-                    options: vec![
-                        InputFieldOption {
-                            label: "Allow".to_owned(),
-                            value: "allow".to_owned(),
-                        },
-                        InputFieldOption {
-                            label: "Allow for session".to_owned(),
-                            value: "allow_session".to_owned(),
-                        },
-                    ],
-                    section: None,
-                    visible_when: None,
-                    min: None,
-                    max: None,
-                    min_length: None,
-                    max_length: None,
-                }],
-            },
-        },
-    };
-
-    assert!(matches!(
-        classify_input_request(&approval_req),
-        InputRequestCategory::Approval(_)
-    ));
-    assert!(has_session_allow_option(&approval_req));
-    assert_eq!(
-        approval_decision_values(&approval_req, "allow"),
-        json!({ "decision": "allow" })
-    );
 }
 
 #[test]
@@ -422,32 +352,6 @@ fn filters_and_groups_agent_dispatches_by_turn_index() {
 }
 
 #[test]
-fn typing_dot_opacity_pulses_left_to_right_and_stays_visible_at_rest() {
-    use crate::views::chat::turn_cards::typing_dot_opacity;
-
-    let d0 = typing_dot_opacity(0.0, 0);
-    let d1 = typing_dot_opacity(0.0, 1);
-    let d2 = typing_dot_opacity(0.0, 2);
-    assert!(d0 > d1 && d1 > d2 && d2 > 0.35, "{d0} > {d1} > {d2} > 0.35");
-    assert!(d0 <= 0.9501);
-
-    assert!(typing_dot_opacity(0.0, 0) > 0.94);
-    assert!(typing_dot_opacity(0.12, 1) > 0.94);
-    assert!(typing_dot_opacity(0.24, 2) > 0.94);
-
-    for step in 0..100 {
-        let phase = step as f32 / 100.0;
-        for index in 0..3 {
-            let opacity = typing_dot_opacity(phase, index);
-            assert!(
-                (0.35..=0.9501).contains(&opacity),
-                "phase={phase} index={index} opacity={opacity}"
-            );
-        }
-    }
-}
-
-#[test]
 fn active_run_bubble_hides_while_pending_request_card_is_visible() {
     use crate::models::ConversationRun;
     use crate::views::chat::transcript::should_show_active_run_bubble;
@@ -473,4 +377,302 @@ fn active_run_bubble_hides_while_pending_request_card_is_visible() {
     assert!(!should_show_active_run_bubble(true, Some(&approval), true));
     assert!(!should_show_active_run_bubble(true, Some(&completed), false));
     assert!(!should_show_active_run_bubble(false, Some(&running), false));
+}
+
+#[test]
+fn transcript_plan_sync_preserves_viewport_anchor_on_prepend_and_remeasures_streaming_tail() {
+    use crate::models::ChatRole;
+    use crate::views::chat::transcript::{
+        ListSyncPlan, TranscriptRow, build_transcript_plan, plan_list_sync,
+    };
+
+    let options = build_bot_options(&[]);
+    let main_bot = active_bot_option(&options, None);
+    let history = vec![
+        make_msg("u1", ChatRole::User, "first"),
+        make_msg("a1", ChatRole::Assistant, "reply 1"),
+        make_msg("u2", ChatRole::User, "second"),
+        make_msg("a2", ChatRole::Assistant, "reply 2"),
+    ];
+
+    let initial = build_transcript_plan(
+        main_bot,
+        &history,
+        &[],
+        &[],
+        &[],
+        None,
+        &[],
+        2,
+        false,
+        false,
+    );
+    assert!(matches!(initial.rows[0], TranscriptRow::LoadOlder { hidden_turns: 2 }));
+
+    // Streaming delta updates last assistant message without changing keys -> Remeasure tail.
+    let mut streamed = history.clone();
+    streamed[3].content.push_str(" more streamed tokens");
+    let after_stream = build_transcript_plan(
+        main_bot,
+        &streamed,
+        &[],
+        &[],
+        &[],
+        None,
+        &[],
+        2,
+        false,
+        false,
+    );
+    assert_eq!(initial.keys, after_stream.keys);
+    assert!(matches!(
+        plan_list_sync(&initial.keys, initial.tail_fp, &after_stream.keys, after_stream.tail_fp),
+        ListSyncPlan::Remeasure(_)
+    ));
+
+    // Expanding visible_turn_limit prepends earlier turns -> PrependAndTail keeps anchor aligned.
+    let expanded = build_transcript_plan(
+        main_bot,
+        &streamed,
+        &[],
+        &[],
+        &[],
+        None,
+        &[],
+        10,
+        false,
+        false,
+    );
+    assert_eq!(
+        plan_list_sync(&after_stream.keys, after_stream.tail_fp, &expanded.keys, expanded.tail_fp),
+        ListSyncPlan::PrependAndTail {
+            old_prefix: 2,
+            new_prefix: 3,
+            tail_range: None,
+            remeasure: None,
+        }
+    );
+}
+
+#[test]
+fn transcript_plan_precomputes_shared_string_markdown_and_surfaces_server_older_cursor() {
+    use crate::views::chat::transcript::{TranscriptRow, build_transcript_plan_with_older};
+
+    let options = build_bot_options(&[]);
+    let main_bot = active_bot_option(&options, None);
+    let long_markdown = "**world** with enough length to allocate a heap-backed SharedString";
+    let history = vec![
+        make_msg("u1", ChatRole::User, "hello"),
+        make_msg("a1", ChatRole::Assistant, long_markdown),
+    ];
+
+    let plan = build_transcript_plan_with_older(
+        main_bot,
+        &history,
+        &[],
+        &[],
+        &[],
+        None,
+        None,
+        &[],
+        60,
+        false,
+        false,
+        true,
+    );
+    assert!(matches!(
+        plan.rows[0],
+        TranscriptRow::LoadOlder { hidden_turns: 0 }
+    ));
+
+    let agent_row = plan
+        .rows
+        .iter()
+        .find_map(|row| match row {
+            TranscriptRow::MainAgentTurn { replies, .. } => Some(replies),
+            _ => None,
+        })
+        .expect("agent row");
+    assert_eq!(agent_row.len(), 1);
+    assert_eq!(agent_row[0].markdown.as_ref(), long_markdown);
+    // Cloning heap-backed SharedString preserves exact underlying pointer for gpui-base fast-path.
+    assert_eq!(
+        agent_row[0].markdown.clone().as_ptr(),
+        agent_row[0].markdown.as_ptr()
+    );
+}
+
+#[test]
+fn transcript_plan_renders_live_draft_inside_active_run_and_remeasures_on_delta() {
+    use crate::client::LiveStreamDraft;
+    use crate::models::{ChatRole, ConversationRun};
+    use crate::views::chat::transcript::{
+        ListSyncPlan, TranscriptRow, build_transcript_plan_with_older, plan_list_sync,
+    };
+
+    let options = build_bot_options(&[]);
+    let main_bot = active_bot_option(&options, None);
+    let history = vec![make_msg("u1", ChatRole::User, "hello")];
+    let active_run = ConversationRun {
+        id: "r1".to_owned(),
+        state: "running".to_owned(),
+        error: None,
+        title: None,
+        active_tool: None,
+        provider: None,
+        model: None,
+        conversation_id: None,
+        abort_requested: None,
+        trace_id: None,
+    };
+
+    let draft1 = LiveStreamDraft {
+        run_id: "r1".to_owned(),
+        text: "Hello".to_owned(),
+        thinking: String::new(),
+    };
+    let plan1 = build_transcript_plan_with_older(
+        main_bot,
+        &history,
+        &[],
+        &[],
+        &[],
+        Some(&active_run),
+        Some(&draft1),
+        &[],
+        60,
+        false,
+        false,
+        false,
+    );
+    assert!(matches!(
+        plan1.rows.last(),
+        Some(TranscriptRow::ActiveRun {
+            live_text: Some(t),
+            ..
+        }) if t.as_ref() == "Hello"
+    ));
+
+    let draft2 = LiveStreamDraft {
+        run_id: "r1".to_owned(),
+        text: "Hello world".to_owned(),
+        thinking: String::new(),
+    };
+    let plan2 = build_transcript_plan_with_older(
+        main_bot,
+        &history,
+        &[],
+        &[],
+        &[],
+        Some(&active_run),
+        Some(&draft2),
+        &[],
+        60,
+        false,
+        false,
+        false,
+    );
+    assert_eq!(plan1.keys, plan2.keys);
+    assert!(matches!(
+        plan_list_sync(&plan1.keys, plan1.tail_fp, &plan2.keys, plan2.tail_fp),
+        ListSyncPlan::Remeasure(_)
+    ));
+}
+
+// Failure case: a turn another bot started (its message waking Dino) was drawn as the
+// operator's own bubble, showing the raw wake-up envelope.
+#[test]
+fn a_turn_a_bot_started_names_its_senders_not_the_operator() {
+    use crate::models::turn_senders;
+    assert_eq!(turn_senders("fix the build"), None);
+    assert_eq!(
+        turn_senders("quote: [Started by agent x, not the user]\n\nhi"),
+        None,
+        "only a leading mark counts"
+    );
+    assert_eq!(
+        turn_senders(
+            "[Started by agent build-architect, not the user]\n\nIncoming team message from `build-architect`."
+        ),
+        Some(vec!["build-architect".to_owned()])
+    );
+    let batch = "[Started by agent team, not the user]\n\nIncoming team updates (3 deliverables).\n\n\
+                 ### Message from `reviewer`\nFrom: reviewer\n\nok\n\n\
+                 ### Message from `builder`\nFrom: builder\n\nok\n\n\
+                 ### Message from `reviewer`\nFrom: reviewer\n\nmore";
+    assert_eq!(
+        turn_senders(batch),
+        Some(vec!["reviewer".to_owned(), "builder".to_owned()])
+    );
+    for actor in ["recovery", "loop", "channel:c1", "trigger:t1"] {
+        assert_eq!(
+            turn_senders(&format!("[Started by agent {actor}, not the user]\n\nbody")),
+            Some(Vec::new()),
+            "{actor} is the app, not a bot"
+        );
+    }
+}
+
+#[test]
+fn transcript_shows_a_bot_started_turn_as_a_message_from_note() {
+    use crate::views::chat::transcript::{TranscriptRow, build_transcript_plan};
+
+    let options = build_bot_options(&[]);
+    let main_bot = active_bot_option(&options, None);
+    let history = vec![
+        make_msg("u1", ChatRole::User, "check the diff"),
+        make_msg("a1", ChatRole::Assistant, "Asked Architect."),
+        make_msg(
+            "u2",
+            ChatRole::User,
+            "[Started by agent build-architect, not the user]\n\nIncoming team message from `build-architect`.",
+        ),
+        make_msg("a2", ChatRole::Assistant, "Architect found two issues."),
+        make_msg("u3", ChatRole::User, "[Started by agent recovery, not the user]\n\nretry"),
+        make_msg("a3", ChatRole::Assistant, "Done."),
+    ];
+    let plan = build_transcript_plan(main_bot, &history, &[], &[], &[], None, &[], 60, false, false);
+
+    let operator_bubbles: Vec<&str> = plan
+        .rows
+        .iter()
+        .filter_map(|row| match row {
+            TranscriptRow::MainUserTurn { id, .. } => Some(id.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(operator_bubbles, ["u1"]);
+    let notes: Vec<(&[String], &str)> = plan
+        .rows
+        .iter()
+        .filter_map(|row| match row {
+            TranscriptRow::AgentNote { target_agent_ids, prefix, .. } => {
+                Some((target_agent_ids.as_slice(), *prefix))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(notes, [(&["build-architect".to_owned()][..], "Message from")]);
+    // The note sits tight above the reply it introduces, not a full sender change apart.
+    let note_at = plan
+        .rows
+        .iter()
+        .position(|row| matches!(row, TranscriptRow::AgentNote { .. }))
+        .expect("note row");
+    assert_eq!(plan.rows[note_at].extra_top(), gpui::px(8.0));
+    assert_eq!(plan.rows[note_at + 1].extra_top(), gpui::px(4.0));
+    let retry_prompts: Vec<Option<&str>> = plan
+        .rows
+        .iter()
+        .filter_map(|row| match row {
+            TranscriptRow::MainAgentTurn { last_user_prompt, .. } => {
+                Some(last_user_prompt.as_ref().map(|p| p.as_ref()))
+            }
+            _ => None,
+        })
+        .collect();
+    assert!(
+        retry_prompts.iter().all(|p| *p == Some("check the diff")),
+        "retry resends the operator's words, never a bot's: {retry_prompts:?}"
+    );
 }

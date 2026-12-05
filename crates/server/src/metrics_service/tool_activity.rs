@@ -1,10 +1,12 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use rushdino_common::Result;
 use serde::Serialize;
-use sqlx::{Row, SqlitePool};
+use sqlx::{Row, SqliteConnection};
 
-#[derive(Debug, Default, Serialize)]
+use super::{BucketUnit, Window};
+
+#[derive(Debug, Default, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolActivityMetrics {
     pub timeline: Vec<ToolActivityBucket>,
@@ -15,7 +17,7 @@ pub struct ToolActivityMetrics {
     pub until: String,
 }
 
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Default, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolActivityBucket {
     pub bucket: String,
@@ -25,7 +27,7 @@ pub struct ToolActivityBucket {
     pub running: i64,
 }
 
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Default, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolActivityHour {
     pub date: String,
@@ -36,34 +38,63 @@ pub struct ToolActivityHour {
     pub running: i64,
 }
 
-pub async fn collect(
-    pool: &SqlitePool,
-    since: &str,
-    format: &str,
-    modifier: &str,
-    bucket_keys: &[String],
-    until: &str,
+pub(crate) async fn collect(
+    conn: &mut SqliteConnection,
+    window: &Window,
     tool_name: Option<&str>,
 ) -> Result<ToolActivityMetrics> {
     let rows = sqlx::query(
-        "SELECT strftime('%Y-%m-%d', created_at, ?1) AS date, \
+        "SELECT tool_name, \
+                strftime('%Y-%m-%d', created_at, ?1) AS date, \
                 CAST(strftime('%H', created_at, ?1) AS INTEGER) AS hour, \
                 status, COUNT(*) AS calls \
          FROM tool_invocations \
-         WHERE julianday(created_at) >= julianday(?2) \
-           AND julianday(created_at) <= julianday(?3) \
-           AND (?4 IS NULL OR tool_name = ?4) \
-         GROUP BY date, hour, status \
-         ORDER BY date, hour, status",
+         WHERE created_at >= ?2 AND created_at < ?3 \
+         GROUP BY tool_name, date, hour, status \
+         ORDER BY tool_name, date, hour, status",
     )
-    .bind(modifier)
-    .bind(since)
-    .bind(until)
-    .bind(tool_name)
-    .fetch_all(pool)
+    .bind(&window.modifier)
+    .bind(&window.since)
+    .bind(&window.until_exclusive)
+    .fetch_all(&mut *conn)
     .await?;
 
-    let mut timeline: BTreeMap<String, ToolActivityBucket> = bucket_keys
+    // Probe MIN(created_at) in O(1) via idx_tool_invocations_created, then bound the
+    // unixepoch(..., 'subsec') scan to the earliest 48h window so mixed non-UTC offsets
+    // still sort chronologically without scanning all-time history.
+    let first_recorded_at = match sqlx::query_scalar::<_, Option<String>>(
+        "SELECT MIN(created_at) FROM tool_invocations",
+    )
+    .fetch_one(&mut *conn)
+    .await?
+    {
+        Some(min_created) => {
+            if let Ok(parsed) = chrono::DateTime::parse_from_rfc3339(&min_created) {
+                let upper_bound = (parsed.with_timezone(&chrono::Utc) + chrono::Duration::hours(48))
+                    .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+                sqlx::query_scalar::<_, String>(
+                    "SELECT created_at FROM tool_invocations \
+                     WHERE created_at <= ?1 AND unixepoch(created_at, 'subsec') IS NOT NULL \
+                     ORDER BY unixepoch(created_at, 'subsec'), id LIMIT 1",
+                )
+                .bind(&upper_bound)
+                .fetch_optional(&mut *conn)
+                .await?
+            } else {
+                sqlx::query_scalar::<_, String>(
+                    "SELECT created_at FROM tool_invocations \
+                     WHERE unixepoch(created_at, 'subsec') IS NOT NULL \
+                     ORDER BY unixepoch(created_at, 'subsec'), id LIMIT 1",
+                )
+                .fetch_optional(&mut *conn)
+                .await?
+            }
+        }
+        None => None,
+    };
+
+    let mut timeline: BTreeMap<String, ToolActivityBucket> = window
+        .keys
         .iter()
         .map(|key| {
             (
@@ -76,7 +107,13 @@ pub async fn collect(
         })
         .collect();
     let mut hours: BTreeMap<(String, i64), ToolActivityHour> = BTreeMap::new();
+    let mut tools = BTreeSet::new();
     for row in rows {
+        let name: String = row.get("tool_name");
+        tools.insert(name.clone());
+        if tool_name.is_some_and(|filter| filter != name) {
+            continue;
+        }
         let date: String = row.get("date");
         let hour: i64 = row.get("hour");
         let status: String = row.get("status");
@@ -88,10 +125,9 @@ pub async fn collect(
                 hour,
                 ..Default::default()
             });
-        let bucket_key = if format == "%Y-%m-%dT%H:00" {
-            format!("{date}T{hour:02}:00")
-        } else {
-            date
+        let bucket_key = match window.unit {
+            BucketUnit::Hour => format!("{date}T{hour:02}:00"),
+            BucketUnit::Day => date,
         };
         let bucket = timeline.get_mut(&bucket_key);
         match status.as_str() {
@@ -123,30 +159,12 @@ pub async fn collect(
         }
     }
 
-    let tools = sqlx::query_scalar::<_, String>(
-        "SELECT DISTINCT tool_name FROM tool_invocations \
-         WHERE julianday(created_at) >= julianday(?1) \
-           AND julianday(created_at) <= julianday(?2) \
-         ORDER BY tool_name",
-    )
-    .bind(since)
-    .bind(until)
-    .fetch_all(pool)
-    .await?;
-    let first_recorded_at = sqlx::query_scalar::<_, String>(
-        "SELECT created_at FROM tool_invocations \
-         WHERE julianday(created_at) IS NOT NULL \
-         ORDER BY julianday(created_at), id LIMIT 1",
-    )
-    .fetch_optional(pool)
-    .await?;
-
     Ok(ToolActivityMetrics {
         timeline: timeline.into_values().collect(),
         hours: hours.into_values().collect(),
         first_recorded_at,
-        tools,
+        tools: tools.into_iter().collect(),
         source: "tool_invocations",
-        until: until.to_owned(),
+        until: window.until.clone(),
     })
 }

@@ -229,12 +229,12 @@ async fn legacy_question_episodes_survive_upgrade_without_guessing_from_excerpts
         }
         assert_eq!(kept, evidence, "existing evidence stays intact");
     }
-    let checkpoints: Vec<(String, i64, i64, i64, String)> = sqlx::query_as(
-        "SELECT scope,message_rowid,tool_rowid,observation_sequence,updated_at FROM dream_checkpoints ORDER BY scope",
+    let checkpoints: Vec<(i64, i64, i64, i64, String)> = sqlx::query_as(
+        "SELECT singleton,message_rowid,tool_rowid,observation_sequence,updated_at FROM dream_checkpoints",
     ).fetch_all(&pool).await.unwrap();
     assert_eq!(
         checkpoints,
-        vec![("global".into(), 0, 0, 0, "before".into()),]
+        vec![(1, 0, 0, 0, "before".into()),]
     );
     for mutation in [
         "UPDATE observations SET content='changed'",
@@ -428,11 +428,7 @@ async fn guidance_waits_for_a_second_episode_then_passes_its_comprehension_test(
     );
     assert_eq!(shown[1]["episode"], NEAR_MISS);
     let record = proposal["recordId"].as_str().expect("record");
-    let kept = env
-        .api()
-        .get(&format!("/api/dreams/records/{record}/cases"))
-        .await;
-    let kept = kept["cases"].as_array().expect("cases");
+    let kept = env.record_cases(record).await;
     assert_eq!(kept.len(), 2, "{kept:#?}");
     for (case, applies) in kept.iter().zip([true, false]) {
         assert_eq!(case["applies"], applies, "{case}");
@@ -458,17 +454,12 @@ async fn guidance_waits_for_a_second_episode_then_passes_its_comprehension_test(
         .unwrap_or_else(|| panic!("the clarified rephrase: {rephrases:#?}"));
     assert_eq!(clarified["text"], RULE, "{clarified}");
     assert_eq!(clarified["detail"]["rephrased"], 1, "{clarified}");
-    let kept_now = env
-        .api()
-        .get(&format!("/api/dreams/records/{record}/cases"))
-        .await;
+    let kept_now = env.record_cases(record).await;
     assert!(
-        kept_now["cases"]
-            .as_array()
-            .expect("cases")
+        kept_now
             .iter()
             .any(|case| case["changeId"] == clarified["id"]),
-        "{kept_now}"
+        "{kept_now:?}"
     );
     for (text, reason) in [
         ("When writing summaries, use English.", "near-miss"),
@@ -739,14 +730,8 @@ async fn merged_and_split_guidance_require_comprehension_for_every_output() {
         .find(|c| c["status"] == "applied")
         .expect("tested merge");
     assert_eq!(calls(&env, from, "comprehend").len(), 2);
-    let cases = env
-        .api()
-        .get(&format!(
-            "/api/dreams/records/{}/cases",
-            merge["recordId"].as_str().unwrap()
-        ))
-        .await;
-    assert_eq!(cases["cases"].as_array().unwrap().len(), 2);
+    let cases = env.record_cases(merge["recordId"].as_str().unwrap()).await;
+    assert_eq!(cases.len(), 2);
 
     env.say("Actually, split the guidance.", "Sure.").await;
     let from = sent(&env);
@@ -758,14 +743,8 @@ async fn merged_and_split_guidance_require_comprehension_for_every_output() {
         .expect("tested split");
     assert_eq!(calls(&env, from, "comprehend").len(), 4);
     for part in split["detail"]["parts"].as_array().unwrap() {
-        let cases = env
-            .api()
-            .get(&format!(
-                "/api/dreams/records/{}/cases",
-                part.as_str().unwrap()
-            ))
-            .await;
-        assert_eq!(cases["cases"].as_array().unwrap().len(), 2, "{cases}");
+        let cases = env.record_cases(part.as_str().unwrap()).await;
+        assert_eq!(cases.len(), 2, "{cases:?}");
     }
     write_artifact("dreaming_comprehension_edits.json", &journal);
 }

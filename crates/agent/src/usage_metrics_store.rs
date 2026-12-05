@@ -23,11 +23,23 @@ pub struct UsageMetricSnapshot {
 
 pub struct UsageMetricsStore {
     pool: Arc<SqlitePool>,
+    commit_notifier: Option<Arc<crate::conversation_updates::ConversationCommitNotifier>>,
 }
 
 impl UsageMetricsStore {
     pub fn new(pool: Arc<SqlitePool>) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            commit_notifier: None,
+        }
+    }
+
+    pub fn with_commit_notifier(
+        mut self,
+        notifier: Arc<crate::conversation_updates::ConversationCommitNotifier>,
+    ) -> Self {
+        self.commit_notifier = Some(notifier);
+        self
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -69,6 +81,9 @@ impl UsageMetricsStore {
         .execute(&mut *connection)
         .await?;
         execute.finish();
+        if let Some(notifier) = &self.commit_notifier {
+            notifier.notify_conversation(conversation_id);
+        }
         Ok(())
     }
 

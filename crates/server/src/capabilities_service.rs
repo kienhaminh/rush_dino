@@ -6,7 +6,7 @@ use rushdino_common::{
 use serde::Serialize;
 
 use crate::{
-    local_cli::{LocalCliCapability, LocalCliProbe},
+    local_cli::{LocalCliCache, LocalCliCapability, LocalCliProbe},
     provider_runtime::provider_kind_label,
 };
 
@@ -74,15 +74,46 @@ pub fn build_capabilities_response(
     let config = AppConfig::load_from_path(config_path)?;
     let credentials = CredentialsConfig::load_from_path(credentials_path)?;
     let probe = LocalCliProbe::from_config(&config.local_clis);
+    Ok(build_capabilities_from_parts(
+        &config,
+        &credentials,
+        probe.detect_all(),
+        effective_profile_id,
+        effective_provider_kind,
+    ))
+}
 
+pub fn build_capabilities_response_cached(
+    config: &AppConfig,
+    credentials: &CredentialsConfig,
+    local_clis: &LocalCliCache,
+    effective_profile_id: Option<&str>,
+    effective_provider_kind: Option<&Provider>,
+) -> SystemCapabilitiesResponse {
+    let detected = local_clis.detect_all(&config.local_clis);
+    build_capabilities_from_parts(
+        config,
+        credentials,
+        detected,
+        effective_profile_id,
+        effective_provider_kind,
+    )
+}
+
+fn build_capabilities_from_parts(
+    config: &AppConfig,
+    credentials: &CredentialsConfig,
+    detected_clis: Vec<LocalCliCapability>,
+    effective_profile_id: Option<&str>,
+    effective_provider_kind: Option<&Provider>,
+) -> SystemCapabilitiesResponse {
     let providers = config
         .profiles
         .iter()
-        .map(|profile| summarize_provider(&credentials, profile, effective_profile_id))
+        .map(|profile| summarize_provider(credentials, profile, effective_profile_id))
         .collect();
 
-    let local_clis = probe
-        .detect_all()
+    let local_clis = detected_clis
         .into_iter()
         .map(|cli| LocalCliSummary {
             cli,
@@ -92,7 +123,7 @@ pub fn build_capabilities_response(
         })
         .collect();
 
-    Ok(SystemCapabilitiesResponse {
+    SystemCapabilitiesResponse {
         generated_at: Utc::now().to_rfc3339(),
         active_provider: effective_provider_kind
             .map(|kind| provider_kind_label(kind).to_owned()),
@@ -115,7 +146,7 @@ pub fn build_capabilities_response(
         },
         providers,
         local_clis,
-    })
+    }
 }
 
 fn summarize_provider(
@@ -182,6 +213,13 @@ fn summarize_provider(
                     "Authenticated via operator-configured API key in RushDino's provider transport.",
                 )
             }
+            AuthMethod::Cli => (
+                "local_cli",
+                "headless_cli_transport",
+                true,
+                true,
+                "Auto-detected local CLI executing in official headless mode.",
+            ),
         };
 
     ProviderCapabilitySummary {

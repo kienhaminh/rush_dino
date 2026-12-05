@@ -1,21 +1,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct ItemHealth {
-    pub consecutive_failures: u32,
-    pub failing_run_ids: Vec<String>,
-    pub paused_reason: Option<String>,
-    pub paused_at: Option<String>,
-}
-
-impl ItemHealth {
-    pub fn is_paused(&self) -> bool {
-        self.paused_reason.is_some()
-    }
-}
-
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentMood {
@@ -26,23 +11,6 @@ pub enum AgentMood {
     Collaborating,
     WaitingApproval,
     Blocked,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AgentActivity {
-    Reading,
-    Writing,
-    Running,
-    Talking,
-    Thinking,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AgentOutcome {
-    Success,
-    Failed,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -77,14 +45,6 @@ pub struct AgentSummary {
     #[serde(default)]
     pub temperament: Option<String>,
     #[serde(default)]
-    pub owns: Option<String>,
-    #[serde(default)]
-    pub anti_jobs: Option<String>,
-    #[serde(default)]
-    pub oversight: Option<String>,
-    #[serde(default)]
-    pub proof_requirements: Option<String>,
-    #[serde(default)]
     pub color: Option<String>,
     #[serde(default)]
     pub avatar: Option<Value>,
@@ -113,19 +73,13 @@ pub struct AgentSummary {
     #[serde(default)]
     pub active_task: Option<String>,
     #[serde(default)]
-    pub activity: Option<AgentActivity>,
-    #[serde(default)]
     pub pending_inbox_count: usize,
     #[serde(default)]
     pub pending_approval_count: usize,
     #[serde(default)]
     pub last_completed_at: Option<String>,
     #[serde(default)]
-    pub last_outcome: Option<AgentOutcome>,
-    #[serde(default)]
     pub last_outcome_at: Option<String>,
-    #[serde(flatten, default)]
-    pub health: ItemHealth,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -163,71 +117,8 @@ pub struct PersistAgentRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub owns: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub anti_jobs: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub oversight: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub proof_requirements: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub space_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub space_lead: Option<bool>,
     pub create: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AgentFile {
-    pub name: String,
-    pub path: String,
-    pub size: String,
-    pub updated_at: String,
-    pub missing: bool,
-    pub content: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AgentTool {
-    pub id: String,
-    pub label: String,
-    pub description: String,
-    pub enabled: bool,
-    pub source: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AgentToolSection {
-    pub id: String,
-    pub label: String,
-    pub tools: Vec<AgentTool>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AgentSkill {
-    pub name: String,
-    pub description: String,
-    pub group: String,
-    pub source: String,
-    pub enabled: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AgentRuntime {
-    pub files: Vec<AgentFile>,
-    pub tools_profile: String,
-    pub tool_sections: Vec<AgentToolSection>,
-    pub skills: Vec<AgentSkill>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DeleteAgentResponse {
-    pub deleted: bool,
-    pub id: String,
 }

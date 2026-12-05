@@ -5,7 +5,7 @@ description: "How RushDino is installed, kept running and updated."
 
 `rushdino` is one CLI: it initializes a runtime home, starts and stops the server (locally or on a remote Linux host or persistent-volume container such as Railway) and repairs an install, and it embeds the server. The runtime home is `~/.rushdino` by default (`RUSHDINO_HOME` overrides it); secrets live in `credentials.toml`, never in `config.toml`.
 
-<Info>**Status:** Built on macOS and Linux. On Windows, updates are manual and the shell fence is unavailable. An update does not wait for Background processes; see Automatic release updates in [tech debt](../tech-debt.md). Release tags publish CLI/server binaries, a multi-arch server container image, and standalone Desktop packages with SHA-256 checksums. Live Railway Landlock validation remains open; see Docs ahead of code in [tech debt](../tech-debt.md#docs-ahead-of-code).</Info>
+<Info>**Status:** Built on macOS and Linux. On Windows, updates are manual. Release tags publish CLI/server binaries, a multi-arch server container image, and standalone Desktop packages with SHA-256 checksums.</Info>
 
 ## Rules
 
@@ -19,16 +19,18 @@ Why: one signed API listener avoids a second HTTP listener with separate session
 ### Automatic updates
 
 - **Only a managed install updates itself.** The installed service runs a launcher that owns the backend and can replace it. Foreground, development, app-bundle and package-manager binaries never self-install.
-- **Modes.** A managed install defaults to automatic stable updates; the operator can choose download-only or off. Pinned and beta versions are manual. Update control is operator-only.
-- **Trust is the release host plus SHA-256.** A download is checked against the published checksum and staged before the installation is touched, by the automatic updater and by `rushdino upgrade` and `downgrade` alike. There is no independent publisher signature.
-- **Update state is the operator's.** The runtime home's `updates/` folder (settings, markers, staged binaries, receipts and database backups) is closed to agents: their file tools and fenced shells can neither read nor write it. The launcher installs only a binary staged at its own path for that version, never a file a record points to elsewhere.
+- **Modes and update surface.** A managed install defaults to automatic stable updates; the operator can choose download-only or off via the CLI or Desktop Settings (`Updates`), and run manual checks or retries over operator-authenticated `/api/version/{status,mode,check,retry}` endpoints. Pinned, beta, and downgraded versions record a persistent hold (`heldVersion`) that pauses automatic upgrades until cleared with `rushdino updates unhold` or a manual stable upgrade.
+- **Signed manifest and draft-first release verification.** Release builds publish a consolidated `SHA256SUMS` manifest (signed with Ed25519 into `SHA256SUMS.sig` when `RELEASE_SIGNING_KEY` is configured) into a draft release, verify Windows asset integrity and startup against the draft before promotion, and only then publish the release and Docker image. When pinned verifying keys are configured (or a manifest signature is present), downloads require a valid signature against a trusted key and reject legacy fallback.
+- **Update state is the operator's.** The runtime home's `updates/` folder (settings, markers, staged binaries, receipts, crash-budget history, and database backups) is private (`0700` directory, `0600` files) and closed to agents: their file tools and runtime shell checks block reading or writing it. The launcher installs only a binary staged at its own path for that version, never a file a record points to elsewhere.
 - **Manual installs stay manual.** `rushdino upgrade --beta`, `--version` and `downgrade` refuse while the managed service runs; they never replace a Homebrew or app-bundle executable. A downgrade does not migrate the database back.
-- **An update waits for idle.** It does not proceed while an agent run or a dream is active, and new work cannot be admitted through another adapter while it checks. It never cancels an agent run or a dream. Background processes do not hold an update back: replacing the backend stops them, a gap listed in [tech-debt.md](../tech-debt.md). Forced termination cancels an update rather than authorizing installation.
-- **The database and binaries roll back together until activation, and never after.** A candidate is validated before it serves; a failure restores both. Once the new version is active, automatic database rollback is forbidden because admitted work may already have external effects.
+- **Background staging and preflight decoupled from watchdog probes.** Periodic checks, asset downloads, passive readiness checks (`GET /api/version/readiness`), and disposable migration probes (`RUSHDINO_HOME` scoped to the service home) run asynchronously off the watchdog select loop so health probes continue unblocked and shutdown aborts preflight cleanly within two seconds. Before swapping binaries and restarting, the launcher checks child generation and takes an exclusive maintenance lease (`POST /api/version/prepare`); forced termination cancels an update rather than authorizing installation.
+- **Conditional release checks.** GitHub release polls persist HTTP `ETag` and `Last-Modified` validators in `updates/releases-cache.json` and reuse cached metadata on `304 Not Modified`.
+- **Automatic repair for interrupted validation.** `rushdino updates repair` acquires the updater manager lock, verifies that an interrupted `installing.json` journal stopped during the `validating` phase, restores the backup binary and database, clears the update maintenance lease, records the interrupted validation, and clears the journal; installs interrupted after activation stay manual. Desktop retry requests refuse with `409 Conflict` when repair is needed rather than automating rollback over HTTP.
+- **The database and binaries roll back together until activation, and never after.** A candidate is validated before it serves using a configurable startup health timeout (`activationTimeoutSecs` in `updates/settings.json`, defaulting to 90 seconds and clamped to 30–300 seconds); a validation failure restores both. Once the new version is active, automatic database rollback is forbidden because admitted work may already have external effects.
 - **No guessing.** A failed version is not retried continuously, and an interrupted install pauses the service for repair. Asking to apply while a failure is recorded is refused with the failure, not queued.
 - **A failure before installation starts restores service.** When the old backend has stopped but the install journal was never written, the launcher starts the old backend again.
 - **Only what can still be used is kept.** Superseded staged binaries and the preflight database copy are removed; the previous binary and the rollback database stay until the next update.
-- **An unresponsive backend is replaced, within a budget.** When the budget is exhausted the launcher stays paused for the operator. Health recovery never replays a request or a tool.
+- **An unresponsive or crashing backend is replaced within a persisted budget.** Both consecutive health-probe failures and non-zero child exits consume a sliding-window restart budget persisted in `updates/crash-budget.json`. When the budget is exhausted (including on launcher restart inside the window), the launcher stays paused for explicit operator intervention rather than respawning in a loop. Health recovery never replays a request or a tool.
 
 Why: a background download must not stop an agent turn, and rolling back an executable alone does not undo a database migration. The service must survive its backend's termination on both supported operating systems.
 
@@ -38,7 +40,7 @@ Why: a background download must not stop an agent turn, and rolling back an exec
 - **The runtime home and credential files are protected for the current user,** before any secret is written.
 - **Service control is a per-user Scheduled Task** started at login, not a machine service.
 - **Updates are manual.**
-- **What is unavailable fails explicitly.** Provider backends that need the macOS sandbox, whole-disk scanning and cache cleanup refuse to run; nothing launches without its confinement.
+- **What is unavailable fails explicitly.** External sidecars that require macOS Seatbelt confinement (such as the external `codex` sidecar), whole-disk scanning, and cache cleanup refuse to run; nothing launches without its confinement.
 - **WSL2 remains an alternative,** with Linux owning its binaries, data and limits.
 
 Why: native installation can ship before a Windows process-confinement backend exists, provided every missing guard refuses instead of running open. Cross-compilation alone does not establish runtime support, so Windows CI checks the startup lifecycle.
@@ -46,6 +48,7 @@ Why: native installation can ship before a Windows process-confinement backend e
 ### SQLite pool
 
 - **The pool owns the invariant.** A connection returned with a transaction still open is rolled back or closed, never handed to a later caller. Committed writes and ordinary rollbacks are unaffected.
+- **Atomic run admission and delivery.** Admitting a user-submitted run checks/inserts the idempotency receipt, inserts the assistant run row, queues the turn onto the conversation lane, and preserves update-maintenance gate rollback within a single SQLite write transaction (`start_run_with_receipt`). SSE conversation updates wake immediately on committed changes via an in-process commit broadcast with a 1,500 ms safety fallback rather than frequent watermark polling.
 
 Why: a write cancelled between `BEGIN` and its guard leaves an open transaction with nothing to roll it back, and a later update on that connection would look successful while staying invisible to every other connection. Shielding each store against cancellation was rejected in favour of one rule in the pool.
 
@@ -62,7 +65,7 @@ Why: an isolated end-to-end server needs higher limits to run in parallel, but a
 - **Verification never rewrites or uploads.** Routine checks read generated inputs, and local builds stay local.
 - **Destructive or shared effects need a separate, explicit scope:** cleanup, shared-hook installation, additional platform scans and replacing an app bundle. A clean or merged Git state does not establish that a task owns something.
 - **Automatic cleanup keeps what can be reused.** It removes only aged build output that nothing can reuse, and keeps anything recent or of unknown ownership. Failed commands keep their evidence.
-- **These guards are not a sandbox** or proof of human approval. Procedures live in [docs/engineering/development.md](../engineering/development.md).
+- **These guards are not a sandbox** or proof of human approval.
 
 Why: agent guidance alone does not prevent a script's side effects, so defaults refuse or preview ambiguous work while explicit maintenance commands stay available. Deleting all build output after each test, or a cache budget by age alone, would trade disk for rebuild churn.
 
@@ -72,7 +75,7 @@ Why: agent guidance alone does not prevent a script's side effects, so defaults 
 - **Tailscale is the only remote transport.** The remote API listener is published on HTTPS port 443 solely through Tailscale Serve on the operator's tailnet; `tailscale-funnel-request` is refused on the API listener, with no public internet port or domain required.
 - **Desktop-only pairing.** Pairing is initiated and completed exclusively inside the desktop app using a challenge-bound handshake and a short-lived, non-secret verification code approved on the server (`rushdino pair approve <code>`), so no API secret or secret link is ever printed to terminal logs, clipboard, or a browser; the issued credential is written directly to the client's OS keychain.
 - **One desktop app for local and remote.** The desktop app supports saved server profiles (remote Tailscale servers and an optional managed local server) without requiring a bundled local server binary for remote-only use.
-- **Container confinement is explicit.** Where a container runtime blocks Landlock ABI 3, the server reports the fence as unavailable and applies the documented unfenced safety rules unless the operator turns Sandbox off; in-process file tools retain protected-path blocks on runtime state and credentials.
+- **Runtime guardrails apply uniformly in containers.** Container deployments enforce the same runtime guardrails (protected runtime state and credentials, mission-folder pinning, retrieved-data hygiene, and operator-only HTTP over Tailscale) without requiring an OS shell fence.
 - **Optional off-host SQLite backup.** Single-operator container deployments keep SQLite on the persistent volume and may replicate backups to S3-compatible object storage (such as a Railway Bucket) instead of requiring a separate database engine.
 
 Why: keeping one SQLite store and private Tailscale transport lets a user move the server off their laptop onto a VPS or Railway without public exposure, a separate database migration, or split desktop distributions.
@@ -85,11 +88,14 @@ Why: keeping one SQLite store and private Tailscale transport lets a user move t
 | `crates/cli/src/commands` | The CLI commands |
 | `crates/cli/src/service` | The managed service on macOS, Linux and Windows |
 | `crates/cli/src/updater/` | The managed launcher's updater |
-| `crates/common/src/updates.rs` | Downloading and staging a release |
-| `crates/server/src/update_maintenance.rs` | Admission control while an update checks for idle |
+| `crates/common/src/updates.rs` | Release version checks, channel policy, and downloading and staging a release |
+| `crates/server/src/update_maintenance.rs` | Admission control while an update checks for idle (runs, dreams, and background processes) |
 | `crates/server/src/startup.rs` | Server startup |
+| `crates/server/src/runtime_state.rs` | Atomic `RuntimeSnapshot` for live providers, tools, Spaces, and prompts |
+| `crates/server/src/config_store.rs` | Serialized runtime config and credentials persistence |
+| `crates/server/src/workers.rs` | `WorkerSupervisor` managing background workers and timers |
 | `crates/common/src/db.rs` | Opening and migrating the database |
 | `crates/common/migrations` | The schema |
 | `scripts` | Development and build scripts |
 
-The schema rules are in [Schema](../schema.md); the development procedures are in [Development](../engineering/development.md).
+Migrations live in `crates/common/migrations/` and dev scripts in `scripts/`.

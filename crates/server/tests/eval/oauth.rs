@@ -21,6 +21,7 @@ pub fn shard_secrets(source: Option<&ProfileSecrets>, auth: &AuthMethod) -> Prof
             token_expires_at: source.token_expires_at,
             ..ProfileSecrets::default()
         },
+        AuthMethod::Cli => ProfileSecrets::default(),
     }
 }
 

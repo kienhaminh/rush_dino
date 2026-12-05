@@ -1,15 +1,15 @@
-//! Explicit activation of the background workers, separate from core readiness.
-use std::sync::atomic::Ordering;
+//! Explicit activation and unified shutdown of server background workers.
+use std::sync::{atomic::Ordering, Arc};
 
-use rushdino_common::{AppError, Result};
+use rushdino_common::Result;
 
 use crate::AppState;
 
 impl AppState {
-    /// Activate the engine background work and the dream scheduler once across all clones of this app.
+    /// Activate the engine background work and all periodic/outbox workers once per app.
     /// Core app construction does not call it; the serving entry point does.
     pub async fn start_background_workers(&self) -> Result<()> {
-        self.background_workers
+        self.workers_started
             .get_or_try_init(|| async {
                 let pool = self.pool();
                 rushdino_agent::dreaming::runs::mark_boot(chrono::Utc::now());
@@ -17,23 +17,99 @@ impl AppState {
                     tracing::warn!(%error, "interrupted dreams not marked");
                 }
 
-                // Serialize activation with provider replacement. There are no suspension
-                // points after activation starts, so cancellation cannot half-publish it.
-                let _refresh = self.runtime.refresh_lock.lock().await;
-                self.runtime
-                    .engine_background_enabled
-                    .store(true, Ordering::Release);
-                if let Some(engine) = self.engine_opt() {
-                    engine.start_background_work();
+                // Serialize activation with provider replacement. Release refresh_lock as soon as
+                // engine background work starts so worker spawning never blocks config refreshes.
+                {
+                    let _refresh = self.runtime.refresh_lock.lock().await;
+                    self.runtime
+                        .engine_background_enabled
+                        .store(true, Ordering::Release);
+                    if let Some(engine) = self.engine_opt() {
+                        engine.start_background_work();
+                    }
                 }
                 if let Err(error) = self.telegram.start_all_workers(self).await {
                     tracing::warn!(%error, "failed to start Telegram pollers");
                 }
-                crate::channels::spawn_outbox_worker(self.clone());
-                crate::dream_schedule::spawn_dream_scheduler(self.clone());
-                Ok::<(), AppError>(())
+
+                let runtime_weak = Arc::downgrade(&self.runtime);
+                let platforms_weak = Arc::downgrade(&self.channel_platforms);
+                self.workers
+                    .spawn_cancellable(move |cancel| {
+                        crate::channels::run_outbox_worker(runtime_weak, platforms_weak, cancel)
+                    })
+                    .await;
+
+                let booted = chrono::Utc::now();
+                self.workers
+                    .spawn_periodic(
+                        Arc::downgrade(&self.runtime),
+                        crate::dream_schedule::TICK,
+                        true,
+                        move |runtime| async move {
+                            crate::dream_schedule::run_due_dream_once(&runtime, booted).await;
+                        },
+                    )
+                    .await;
+
+                self.workers
+                    .spawn_periodic(
+                        Arc::downgrade(&self.runtime),
+                        std::time::Duration::from_secs(60),
+                        true,
+                        |runtime| async move {
+                            crate::idle_compaction::run_once(&runtime).await;
+                        },
+                    )
+                    .await;
+
+                self.workers
+                    .spawn_periodic(
+                        Arc::downgrade(&self.runtime),
+                        crate::provider_runtime::subscriptions::REFRESH_EVERY,
+                        false,
+                        |runtime| async move {
+                            if let Err(error) =
+                                crate::provider_runtime::subscriptions::collect_for_runtime(
+                                    &runtime,
+                                )
+                                .await
+                            {
+                                tracing::warn!(%error, "subscription quota refresh failed");
+                            }
+                        },
+                    )
+                    .await;
+
+                self.workers
+                    .spawn_periodic(
+                        Arc::downgrade(&self.runtime),
+                        std::time::Duration::from_secs(24 * 60 * 60),
+                        false,
+                        |runtime| async move {
+                            crate::trace_retention::run_once(&runtime).await;
+                        },
+                    )
+                    .await;
+
+                self.catalogs()
+                    .schedule_sync(&self.workers, &self.runtime, &self.mcp_manager)
+                    .await;
+
+                Ok::<_, rushdino_common::AppError>(())
             })
             .await?;
         Ok(())
+    }
+
+    pub async fn shutdown(&self) {
+        self.workers.shutdown().await;
+        self.oauth_callback.shutdown().await;
+        if let Some(engine) = self.engine_opt() {
+            engine.stop_background_work().await;
+        }
+        self.telegram.shutdown().await;
+        self.mcp_manager.shutdown().await;
+        self.runtime.background_processes().shutdown().await;
     }
 }

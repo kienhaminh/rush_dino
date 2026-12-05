@@ -100,7 +100,7 @@ fn config(mock: &str) -> AppConfig {
 
 fn credentials(secret: &str) -> CredentialsConfig {
     let mut credentials = CredentialsConfig {
-        brave_api_key: Some(secret.to_owned()),
+        tinyfish_api_key: Some(secret.to_owned()),
         ..Default::default()
     };
     credentials.profiles.insert(

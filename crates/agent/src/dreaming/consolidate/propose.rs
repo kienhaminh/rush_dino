@@ -5,6 +5,7 @@ use rushdino_common::{
     AppError, Result,
 };
 use rushdino_providers::types::{ChatRequest, ThinkingLevel};
+use sqlx::Row;
 use uuid::Uuid;
 
 use crate::{
@@ -32,7 +33,7 @@ const PROPOSE_MAX_TOKENS: u32 = 3_000;
 const PROPOSE_INSTRUCTIONS: &str = "You maintain the assistant's derived Memory and Guidance \
 from Observations. Propose only these operations, as JSON {\"operations\":[...]}: \
 add {kind: memory|guidance, subject, attribute, scope: global|target:<name>, \
-polarity: positive|negative, conditions, target (Guidance only: main), issue (Guidance only: the recurring problem it addresses, \
+polarity: positive|negative, conditions, target (Guidance only: main or agent:<bot_id> from the peer bots list), issue (Guidance only: the recurring problem it addresses, \
 in a few words), text, qualifiers: [conditions, negations, scopes, dates and \
 entities the text must keep], evidence: [o labels], near_miss (Guidance only: the q label of a recent request where its \
 condition does not hold)}; merge {records: [r labels], text, \
@@ -114,6 +115,39 @@ impl Consolidator<'_> {
             lines.push(format!("[{label}] {}", one_line(&request)));
             labels.requests.insert(label, request);
         }
+        let peers = sqlx::query(
+            "SELECT id, display_name FROM bots WHERE id <> ?1 ORDER BY id",
+        )
+        .bind(crate::agent_manager::MAIN_BOT_ID)
+        .fetch_all(&**self.pool)
+        .await?;
+        if !peers.is_empty() {
+            lines.push("Peer bots:".to_owned());
+            for row in peers {
+                let id: String = row.try_get("id")?;
+                let display_name: String = row.try_get("display_name")?;
+                lines.push(format!("- agent:{id} ({})", one_line(&display_name)));
+            }
+        }
+        let sim_lessons = crate::dreaming::sim::recent_for_prompt(self.pool, 10).await?;
+        if !sim_lessons.is_empty() {
+            lines.push("Prior improvement lessons (SIM):".to_owned());
+            for lesson in sim_lessons {
+                let observed = lesson
+                    .observed_effect
+                    .as_deref()
+                    .map(one_line)
+                    .unwrap_or_else(|| "-".to_owned());
+                lines.push(format!(
+                    "- [{}] {} | {} | {} (observed: {})",
+                    lesson.status,
+                    lesson.target_scope,
+                    one_line(&lesson.issue_key),
+                    one_line(&lesson.edit_diff),
+                    observed
+                ));
+            }
+        }
         let request = ChatRequest {
             messages: vec![
                 Message::new(
@@ -134,6 +168,7 @@ impl Consolidator<'_> {
             thinking_level: Some(ThinkingLevel::Off),
             prompt_cache_key: None,
             system_layers: None,
+            mcp_bridge: None,
         };
         let response = traced::chat(self.provider, request, Purpose::Dreaming, None).await?;
         let tokens = tokens_of(&response, &lines);

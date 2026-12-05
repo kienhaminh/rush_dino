@@ -1,26 +1,49 @@
-//! The Skills tab: installed skills, yours then built-in, read-only, with an inspector.
+//! The Skills tab: pending Skill/SOP proposals (when any) plus installed skills, yours then
+//! built-in, with an inspector for details and Apply / Dismiss actions on proposals.
 
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled, div, prelude::FluentBuilder as _, px,
+    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, Styled, div,
+    px,
 };
-use gpui_component::{h_flex, scroll::ScrollableElement as _, v_flex};
+use gpui_component::{Disableable as _, Sizable as _, h_flex, scroll::ScrollableElement as _, v_flex};
 
 use crate::fonts::MONO_FONT_FAMILY;
-use crate::models::brain::{BrainLoad, SkillRecord, group_skills, plural};
-use crate::shell::{PAGE_HEADER_HEIGHT, window_drag};
-use crate::theme::{ActiveRushTheme as _, RADIUS_MD, RushTheme, TYPE_BODY, TYPE_MICRO};
+use crate::models::brain::{
+    BrainData, BrainLoad, SkillProposal, SkillRecord, UndoState, format_day, group_skills,
+    pending_skill_proposals, plural, proposal_status_label,
+};
+use crate::theme::{
+    ActiveRushTheme as _, RADIUS_MD, RushTheme, TYPE_MICRO, primary_button,
+    secondary_button,
+};
 
 use super::parts::{self, LIST_PAD_X};
-use super::{BrainView, Selected};
+use super::{BrainContext, BrainView, Selected};
 
 pub(super) fn render(
     view: &mut BrainView,
+    data: &BrainData,
+    context: &BrainContext,
     floating: bool,
     rush: RushTheme,
     cx: &mut Context<BrainView>,
 ) -> AnyElement {
-    let data = view.app_state.read(cx).brain.clone();
+    let main_name = context.main_name.as_str();
+    let with_header = |body: AnyElement| {
+        v_flex()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .child(view.header_row(
+                "brain-skills-drag",
+                Vec::new(),
+                Vec::new(),
+                view.collapsed_title(&context.names),
+                rush,
+            ))
+            .child(div().flex_1().min_h_0().child(body))
+            .into_any_element()
+    };
     let skills = match &data.skills {
         BrainLoad::Ready(skills) => skills,
         BrainLoad::Failed(detail) => {
@@ -35,17 +58,28 @@ pub(super) fn render(
         }
         _ => return with_header(parts::loading("Loading skills…", rush)),
     };
+
+    let pending: Vec<&SkillProposal> = data
+        .skill_proposals
+        .ready()
+        .map(|items| pending_skill_proposals(items, &view.query))
+        .unwrap_or_default();
     let (yours, built_in) = group_skills(skills, &view.query);
-    let selected = match &view.selected {
+
+    let selected_skill = match &view.selected {
         Some(Selected::Skill(name)) => Some(name.clone()),
         _ => None,
     };
+    let selected_proposal = match &view.selected {
+        Some(Selected::SkillProposal(id)) => Some(id.clone()),
+        _ => None,
+    };
 
-    let list = if yours.is_empty() && built_in.is_empty() {
+    let list = if pending.is_empty() && yours.is_empty() && built_in.is_empty() {
         if skills.is_empty() {
             parts::notice(
                 "No skills installed",
-                "Skills Main installs show here.",
+                format!("Skills {main_name} installs show here."),
                 None,
                 rush,
             )
@@ -53,23 +87,32 @@ pub(super) fn render(
             parts::notice("Nothing matches", "Try another search.", None, rush)
         }
     } else {
-        let groups = [("Yours", yours), ("Built-in", built_in)]
-            .into_iter()
-            .filter(|(_, items)| !items.is_empty())
-            .map(|(label, items)| {
-                v_flex()
-                    .w_full()
-                    .gap_px()
-                    .child(div().px(px(10.0)).pb_1().child(parts::heading(
-                        label,
-                        Some(items.len()),
-                        rush,
-                    )))
-                    .children(items.into_iter().map(|skill| {
-                        let is_selected = selected.as_deref() == Some(skill.name.as_str());
-                        skill_row(skill, is_selected, rush, cx)
-                    }))
-            });
+        let mut sections: Vec<AnyElement> = Vec::new();
+        if !pending.is_empty() {
+            let count = pending.len();
+            let rows: Vec<AnyElement> = pending
+                .iter()
+                .map(|proposal| {
+                    let is_selected = selected_proposal.as_deref() == Some(proposal.id.as_str());
+                    proposal_row(proposal, is_selected, rush, cx)
+                })
+                .collect();
+            sections.push(parts::group("Proposals", Some(count), rows, rush));
+        }
+        for (label, items) in [("Yours", yours), ("Built-in", built_in)] {
+            if items.is_empty() {
+                continue;
+            }
+            let count = items.len();
+            let rows: Vec<AnyElement> = items
+                .into_iter()
+                .map(|skill| {
+                    let is_selected = selected_skill.as_deref() == Some(skill.name.as_str());
+                    skill_row(skill, main_name, is_selected, rush, cx)
+                })
+                .collect();
+            sections.push(parts::group(label, Some(count), rows, rush));
+        }
         div()
             .id("brain-skills-scroll")
             .size_full()
@@ -77,19 +120,26 @@ pub(super) fn render(
             .child(
                 v_flex()
                     .w_full()
-                    .gap(px(18.0))
-                    .px(px(LIST_PAD_X - 10.0))
+                    .gap_4()
+                    .px(px(LIST_PAD_X))
                     .pt_1()
                     .pb_5()
-                    .children(groups),
+                    .children(sections),
             )
             .into_any_element()
     };
 
     let main = with_header(list);
-    let inspector = selected
-        .and_then(|name| skills.iter().find(|s| s.name == name))
-        .map(|skill| render_inspector(skill, floating, rush, cx));
+    let inspector = if let Some(id) = selected_proposal {
+        data.skill_proposals
+            .ready()
+            .and_then(|list| list.iter().find(|p| p.id == id))
+            .map(|proposal| render_proposal_inspector(view, data, proposal, floating, rush, cx))
+    } else {
+        selected_skill
+            .and_then(|name| skills.iter().find(|s| s.name == name))
+            .map(|skill| render_inspector(skill, main_name, floating, rush, cx))
+    };
     if floating {
         div()
             .relative()
@@ -106,22 +156,34 @@ pub(super) fn render(
     }
 }
 
-fn with_header(body: AnyElement) -> AnyElement {
-    v_flex()
-        .flex_1()
-        .min_w_0()
-        .size_full()
-        .child(
-            window_drag(div().id("brain-skills-header"))
-                .h(PAGE_HEADER_HEIGHT)
-                .flex_shrink_0(),
-        )
-        .child(div().flex_1().min_h_0().child(body))
-        .into_any_element()
+fn proposal_row(
+    proposal: &SkillProposal,
+    selected: bool,
+    rush: RushTheme,
+    cx: &mut Context<BrainView>,
+) -> AnyElement {
+    parts::list_row(
+        format!("brain-proposal-{}", proposal.id),
+        Selected::SkillProposal(proposal.id.clone()),
+        selected,
+        rush,
+        cx,
+    )
+    .child(parts::row_title(proposal.skill.clone(), rush))
+    .child(parts::row_meta(
+        format!(
+            "{} · {}",
+            proposal_status_label(&proposal.status),
+            proposal.rationale.trim()
+        ),
+        rush.accent_text,
+    ))
+    .into_any_element()
 }
 
 fn skill_row(
     skill: &SkillRecord,
+    main_name: &str,
     selected: bool,
     rush: RushTheme,
     cx: &mut Context<BrainView>,
@@ -131,60 +193,146 @@ fn skill_row(
     if !skill.description.is_empty() {
         meta.push(skill.description.clone());
     }
-    meta.push(used_by(skill));
-    v_flex()
-        .id(SharedString::from(format!("brain-skill-{}", skill.name)))
-        .w_full()
-        .gap(px(2.0))
-        .px(px(10.0))
-        .py(px(9.0))
-        .rounded(px(8.0))
-        .cursor_pointer()
-        .when(selected, |this| this.bg(rush.selection))
-        .when(!selected, |this| this.hover(|s| s.bg(rush.fill)))
-        .active(|s| s.bg(rush.selection))
-        .on_click(cx.listener(move |this, _, window, cx| {
-            let next = Selected::Skill(name.clone());
-            let toggled = (this.selected.as_ref() != Some(&next)).then_some(next);
-            this.select(toggled, window, cx);
-        }))
-        .child(
-            div()
-                .truncate()
-                .text_size(TYPE_BODY)
-                .line_height(px(20.0))
-                .text_color(rush.text)
-                .child(skill.name.clone()),
-        )
-        .child(
-            div()
-                .truncate()
-                .text_size(TYPE_MICRO)
-                .line_height(px(16.0))
-                .text_color(rush.text_subtle)
-                .child(meta.join(" · ")),
-        )
-        .into_any_element()
+    meta.push(used_by(skill, main_name));
+    parts::list_row(
+        format!("brain-skill-{}", skill.name),
+        Selected::Skill(name),
+        selected,
+        rush,
+        cx,
+    )
+    .child(parts::row_title(skill.name.clone(), rush))
+    .child(parts::row_meta(meta.join(" · "), rush.text_subtle))
+    .into_any_element()
 }
 
-fn used_by(skill: &SkillRecord) -> String {
+fn used_by(skill: &SkillRecord, main_name: &str) -> String {
     match skill.used_by.as_slice() {
-        [] => "Main only".to_owned(),
-        [one] => format!("Main and {}", one.name),
-        many => format!("Main and {}", plural(many.len(), "bot", "bots")),
+        [] => format!("{main_name} only"),
+        [one] => format!("{main_name} and {}", one.name),
+        many => format!("{main_name} and {}", plural(many.len(), "bot", "bots")),
     }
+}
+
+fn render_proposal_inspector(
+    view: &BrainView,
+    data: &BrainData,
+    proposal: &SkillProposal,
+    floating: bool,
+    rush: RushTheme,
+    cx: &mut Context<BrainView>,
+) -> AnyElement {
+    let now = chrono::Local::now();
+    let action_state = data.proposal_action.get(&proposal.id);
+    let busy = matches!(action_state, Some(UndoState::Pending));
+    let can_act = matches!(proposal.status.as_str(), "proposed" | "acknowledged");
+
+    let rows = vec![
+        parts::kv_row(
+            "Status",
+            proposal_status_label(&proposal.status).to_owned(),
+            rush,
+        ),
+        parts::kv_row(
+            "Evidence",
+            plural(proposal.evidence.len(), "observation", "observations"),
+            rush,
+        ),
+        parts::kv_row("Created", format_day(&proposal.created_at, &now), rush),
+    ];
+
+    let mut body = vec![parts::quote(proposal.skill.clone(), rush)];
+    if !proposal.rationale.trim().is_empty() {
+        body.push(parts::body_text(proposal.rationale.trim().to_owned(), rush));
+    }
+    body.push(parts::section("Proposal", rows, rush));
+    if !proposal.diff.trim().is_empty() {
+        body.push(parts::section(
+            "Proposed diff",
+            vec![
+                div()
+                    .w_full()
+                    .p_3()
+                    .rounded(RADIUS_MD)
+                    .bg(rush.sunken)
+                    .font_family(MONO_FONT_FAMILY)
+                    .text_size(TYPE_MICRO)
+                    .line_height(px(18.0))
+                    .text_color(rush.text)
+                    .child(proposal.diff.trim().to_owned())
+                    .into_any_element(),
+            ],
+            rush,
+        ));
+    }
+    if let Some(UndoState::Failed(err)) = action_state {
+        body.push(
+            div()
+                .text_size(TYPE_MICRO)
+                .line_height(px(16.0))
+                .text_color(rush.danger)
+                .child(err.clone())
+                .into_any_element(),
+        );
+    }
+    if can_act {
+        let app_for_apply = view.app_state.clone();
+        let apply_id = proposal.id.clone();
+        let app_for_dismiss = view.app_state.clone();
+        let dismiss_id = proposal.id.clone();
+        body.push(
+            h_flex()
+                .w_full()
+                .gap_2()
+                .pt_1()
+                .child(
+                    primary_button("brain-proposal-apply")
+                        .small()
+                        .label(if busy { "Applying…" } else { "Apply update" })
+                        .disabled(busy)
+                        .on_click(move |_, _, cx| {
+                            let id = apply_id.clone();
+                            app_for_apply.update(cx, |s, cx| s.apply_brain_skill_proposal(id, cx));
+                        }),
+                )
+                .child(
+                    secondary_button("brain-proposal-dismiss")
+                        .small()
+                        .label("Dismiss")
+                        .disabled(busy)
+                        .on_click(move |_, _, cx| {
+                            let id = dismiss_id.clone();
+                            app_for_dismiss
+                                .update(cx, |s, cx| s.dismiss_brain_skill_proposal(id, cx));
+                        }),
+                )
+                .into_any_element(),
+        );
+    }
+
+    let shadow = cx.rush_theme().shadow_float();
+    parts::inspector(
+        "brain-skill-proposal-inspector",
+        "Skill proposal".to_owned(),
+        body,
+        floating,
+        cx.listener(|this, _, window, cx| this.select(None, window, cx)),
+        rush,
+        shadow,
+    )
 }
 
 fn render_inspector(
     skill: &SkillRecord,
+    main_name: &str,
     floating: bool,
     rush: RushTheme,
     cx: &mut Context<BrainView>,
 ) -> AnyElement {
     let bots = if skill.used_by.is_empty() {
-        "Main only".to_owned()
+        format!("{main_name} only")
     } else {
-        std::iter::once("Main")
+        std::iter::once(main_name)
             .chain(skill.used_by.iter().map(|u| u.name.as_str()))
             .collect::<Vec<_>>()
             .join(", ")

@@ -41,7 +41,7 @@ async fn admit(
         ));
     }
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let row = sqlx::query("SELECT r.conversation_id,r.trace_id,r.state,r.abort_requested,r.steering_closed FROM runtime_runs r JOIN conversations c ON c.id=r.conversation_id WHERE r.id=? AND r.kind='assistant' AND r.parent_run_id IS NULL AND r.source IS NULL AND r.review_reference_json IS NOT NULL AND c.owner_id='local' AND c.kind='user' AND c.parent_id IS NULL AND c.archived_at IS NULL AND (c.source='session' OR (c.source='desktop' AND c.id='desktop'))")
+    let row = sqlx::query("SELECT r.conversation_id,r.trace_id,r.state,r.abort_requested,r.steering_closed FROM runtime_runs r JOIN conversations c ON c.id=r.conversation_id WHERE r.id=? AND r.kind='assistant' AND r.parent_run_id IS NULL AND r.source IS NULL AND c.owner_id='local' AND c.kind='user' AND c.parent_id IS NULL AND c.archived_at IS NULL AND (c.source='session' OR (c.source='desktop' AND c.id='desktop'))")
             .bind(run_id).fetch_optional(&mut *tx).await?
             .ok_or_else(|| conflict("Only an owned writable operator Main run accepts steering"))?;
     let prior: Option<String> = sqlx::query_scalar("SELECT m.content FROM run_steering s JOIN messages m ON m.id=s.message_id WHERE s.run_id=? AND s.request_id=?")
@@ -93,10 +93,17 @@ pub(crate) async fn boundary(
     seen: &HashSet<&str>,
     close: bool,
 ) -> Result<Vec<Message>> {
-    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    // Only acquire a writer lock (`BEGIN IMMEDIATE`) when we may need to close steering;
+    // read-only steering checks run inside a snapshot read transaction without blocking writers.
+    let mut tx = if close {
+        pool.begin_with("BEGIN IMMEDIATE").await?
+    } else {
+        pool.begin().await?
+    };
     let alive: bool = sqlx::query_scalar("SELECT abort_requested=0 AND state NOT IN ('completed','failed','aborted') FROM runtime_runs WHERE id=?")
         .bind(run).fetch_optional(&mut *tx).await?.unwrap_or(false);
     if !alive {
+        let _ = tx.rollback().await;
         return Err(AppError::Agent("run aborted or closed".into()));
     }
     let rows = sqlx::query("SELECT m.id,m.role,m.content,m.tool_calls,m.rich_content,m.rich_content_encoding,m.thinking,m.created_at FROM run_steering s JOIN messages m ON m.id=s.message_id WHERE s.run_id=? ORDER BY s.sequence")

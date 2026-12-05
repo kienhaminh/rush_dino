@@ -1,6 +1,6 @@
 //! The tools a general background session may call, fixed by the kind of UI
-//! action that started it. Each kind reads RushDino through the `rushdino` CLI in `bash`
-//! (ADR 0013, 0045).
+//! action that started it (ADR 0013, 0045): read-only `bash` and `read` with no
+//! in-process RushDino backend tools or HTTP credentials.
 use rushdino_common::{AppError, Result};
 
 use crate::tool_registry::SessionToolContext;

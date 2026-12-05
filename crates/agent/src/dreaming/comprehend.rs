@@ -10,16 +10,19 @@ use rushdino_common::{
 };
 use rushdino_providers::types::{ChatRequest, ThinkingLevel};
 use serde_json::{json, Value};
+use sqlx::Row;
 use uuid::Uuid;
 
 use super::{
     checks,
     consolidate::{kept_qualifiers, Checked, Consolidator, Plan, Stop},
     gather::{tokens_of, user_speaker},
-    records, runs,
+    idle_gate, records, runs, sim,
 };
 use crate::{
+    agent_task_memory::AgentTaskMemory,
     observations::ObservationStore,
+    system_prompt::{build_system_prompt, SystemPromptParams},
     tracing::{traced, Purpose},
 };
 
@@ -32,6 +35,7 @@ the agent applies each exactly when its condition holds.";
 pub(super) struct Candidate<'c> {
     /// Records replaced by this item, left out of the other active items shown.
     pub excluded_ids: &'c [String],
+    pub target: Option<&'c str>,
     pub text: String,
     pub qualifiers: &'c [String],
     /// The item's Observations, oldest first; the newest is held out.
@@ -67,10 +71,14 @@ impl Consolidator<'_> {
         let Some(episode) = self.episode(newest).await? else {
             return Ok(Comprehended::Waiting);
         };
-        let others: Vec<String> = records::active_guidance(self.pool, self.scope)
+        let target_key = idle_gate::target_bot_id(candidate.target);
+        let others: Vec<String> = records::active_guidance(self.pool)
             .await?
             .into_iter()
-            .filter(|item| !candidate.excluded_ids.contains(&item.id))
+            .filter(|item| {
+                !candidate.excluded_ids.contains(&item.id)
+                    && idle_gate::target_bot_id(item.target.as_deref()) == target_key
+            })
             .map(|item| item.text)
             .collect();
         let mut text = candidate.text.clone();
@@ -78,7 +86,9 @@ impl Consolidator<'_> {
             let mut cases = Vec::new();
             let mut misread = None;
             for (shown, expected) in [(episode.clone(), true), (near_miss.clone(), false)] {
-                let applies = self.predict(&others, &text, &shown, plan).await?;
+                let applies = self
+                    .predict(&others, candidate.target, &text, &shown, plan)
+                    .await?;
                 cases.push(json!({"episode": shown, "expected": expected, "applies": applies}));
                 if applies != Some(expected) {
                     misread = Some((shown, expected));
@@ -109,11 +119,16 @@ impl Consolidator<'_> {
     /// with whether they passed. An item that fails one is retired, with undo, unless such a
     /// retire was undone.
     pub(super) async fn rerun_regressions(&self) -> Result<()> {
-        let items = records::active_guidance(self.pool, self.scope).await?;
-        let pending = records::pending_edits(self.pool, self.scope).await?;
+        let items = records::active_guidance(self.pool).await?;
+        let pending = records::pending_edits(self.pool).await?;
+        let stale_sim = sim::stale_record_ids(self.pool).await?;
         for item in &items {
             let cases = records::cases(self.pool, &item.id).await?;
-            let Some(newest) = cases.last().filter(|newest| newest.model != self.model) else {
+            let is_sim_stale = stale_sim.contains(&item.id);
+            let Some(newest) = cases
+                .last()
+                .filter(|newest| newest.model != self.model || is_sim_stale)
+            else {
                 continue;
             };
             let mut suite: Vec<(String, bool)> = Vec::new();
@@ -122,15 +137,36 @@ impl Consolidator<'_> {
                     suite.push((case.episode.clone(), case.applies));
                 }
             }
+            let item_target = idle_gate::target_bot_id(item.target.as_deref());
+            let effective_model = if is_sim_stale {
+                let configured: Option<Option<String>> =
+                    sqlx::query_scalar("SELECT model FROM bots WHERE id = ?1")
+                        .bind(item_target)
+                        .fetch_optional(&**self.pool)
+                        .await?;
+                configured
+                    .flatten()
+                    .map(|m| m.trim().to_owned())
+                    .filter(|m| !m.is_empty())
+                    .unwrap_or_else(|| self.model.to_owned())
+            } else {
+                self.model.to_owned()
+            };
             let others: Vec<String> = items
                 .iter()
-                .filter(|other| other.id != item.id)
+                .filter(|other| {
+                    other.id != item.id
+                        && idle_gate::target_bot_id(other.target.as_deref()) == item_target
+                })
                 .map(|other| other.text.clone())
                 .collect();
             let mut plan = Plan::default();
             let mut results = Vec::new();
             for (episode, applies) in suite {
-                let predicted = match self.predict(&others, &item.text, &episode, &mut plan).await {
+                let predicted = match self
+                    .predict(&others, item.target.as_deref(), &item.text, &episode, &mut plan)
+                    .await
+                {
                     Ok(predicted) => predicted,
                     Err(Stop::Fail(error)) => return Err(error),
                     Err(_) => None,
@@ -146,7 +182,6 @@ impl Consolidator<'_> {
                 .is_some_and(|key| pending.contains(&key))
                 || records::turned_down_edit(
                     self.pool,
-                    self.scope,
                     "retire",
                     std::slice::from_ref(&item.id),
                 )
@@ -160,7 +195,7 @@ impl Consolidator<'_> {
                     &newest.change_id,
                     episode,
                     *applies,
-                    self.model,
+                    &effective_model,
                     *passed,
                 )
                 .await?;
@@ -170,11 +205,28 @@ impl Consolidator<'_> {
                 change.record_id = Some(item.id.clone());
                 change.base_version = Some(item.version);
                 change.reason = Some(format!(
-                    "its wording failed the regression suite under {}: \"{first}\"",
-                    self.model
+                    "its wording failed the regression suite under {effective_model}: \"{first}\""
                 ));
-                change.detail = json!({"regression": {"model": self.model, "failed": failed}});
+                change.detail = json!({"regression": {"model": effective_model, "failed": failed}});
                 records::insert_applied(&mut tx, &change).await?;
+            }
+            if is_sim_stale {
+                let summary = if failed.is_empty() {
+                    format!("passed regression re-verification under {effective_model}")
+                } else {
+                    format!(
+                        "failed {} case(s) under {effective_model}",
+                        failed.len()
+                    )
+                };
+                sim::resolve_stale_for_record_in(
+                    &mut tx,
+                    &item.id,
+                    &effective_model,
+                    failed.is_empty(),
+                    &summary,
+                )
+                .await?;
             }
             runs::count_operations(
                 &mut tx,
@@ -223,15 +275,45 @@ impl Consolidator<'_> {
         Ok(request.map(|content| user_speaker(&content).own.trim().to_owned()))
     }
 
-    /// Whether the runtime model, reading Main's prompt with `text` among its Guidance, would
-    /// apply the item to `request`; `None` when it gives no answer.
+    async fn base_prompt_for_target(&self, target: Option<&str>) -> Result<String> {
+        let Some(bot_id) = checks::guidance_agent_id(target) else {
+            return Ok(self.base_prompt.to_owned());
+        };
+        let Some(row) = sqlx::query(
+            "SELECT system_prompt, rules, temperament FROM bots WHERE id = ?1",
+        )
+        .bind(bot_id)
+        .fetch_optional(&**self.pool)
+        .await?
+        else {
+            return Ok(self.base_prompt.to_owned());
+        };
+        let agent_prompt: String = row.try_get("system_prompt")?;
+        let agent_rules: Option<String> = row.try_get("rules")?;
+        let agent_temperament: Option<String> = row.try_get("temperament")?;
+        let self_notes = AgentTaskMemory::new(self.pool.clone())
+            .load_bot_memory(bot_id)
+            .await;
+        Ok(build_system_prompt(SystemPromptParams {
+            agent_prompt,
+            agent_temperament,
+            agent_rules,
+            self_notes,
+            ..Default::default()
+        }))
+    }
+
+    /// Whether the runtime model, reading the target bot's prompt with `text` among its
+    /// Guidance, would apply the item to `request`; `None` when it gives no answer.
     async fn predict(
         &self,
         others: &[String],
+        target: Option<&str>,
         text: &str,
         request: &str,
         plan: &mut Plan,
     ) -> Checked<Option<bool>> {
+        let base_prompt = self.base_prompt_for_target(target).await?;
         let guidance = records::guidance_section(
             others
                 .iter()
@@ -239,9 +321,9 @@ impl Consolidator<'_> {
                 .chain(std::iter::once(text)),
         );
         let system = if guidance.trim().is_empty() {
-            self.base_prompt.to_owned()
+            base_prompt
         } else {
-            format!("{}\n\n{guidance}", self.base_prompt)
+            format!("{base_prompt}\n\n{guidance}")
         };
         let asked = format!(
             "[dreaming:comprehend]\nOne item of your learned guidance reads: \"{text}\"\n\
@@ -310,6 +392,7 @@ impl Consolidator<'_> {
             thinking_level: Some(ThinkingLevel::Off),
             prompt_cache_key: None,
             system_layers: None,
+            mcp_bridge: None,
         };
         let response = traced::chat(self.provider, request, Purpose::Dreaming, None).await?;
         plan.tokens += tokens_of(&response, &prompt);

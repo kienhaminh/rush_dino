@@ -4,7 +4,7 @@ use sqlx::{Row, Sqlite, SqlitePool, Transaction};
 
 use rushdino_common::{AppError, Result};
 
-use crate::dreaming::{checks, DreamScope};
+use crate::dreaming::checks;
 
 use super::{
     map_change,
@@ -87,25 +87,34 @@ async fn undo_in(tx: &mut Transaction<'_, Sqlite>, id: &str, reason: &str) -> Re
         .bind(reason)
         .execute(&mut **tx)
         .await?;
+    crate::dreaming::sim::update_status_by_change_in(tx, id, "rejected", Some(reason)).await?;
     Ok(())
 }
 
-/// The id of the newest applied change that admitted record `?1`'s current wording.
-pub(crate) const ADMISSION: &str = "SELECT id FROM dream_changes \
-     WHERE (record_id=?1 OR EXISTS (SELECT 1 FROM json_each(json_extract(detail_json,'$.parts')) \
-       WHERE value=?1)) \
-     AND operation IN ('add','merge','split','rephrase','return') \
-     AND status IN ('applied','approved') AND undone_at IS NULL \
-     ORDER BY decided_at DESC, rowid DESC LIMIT 1";
+/// SQL subquery selecting the id of the newest applied change that admitted `record_expr`'s current wording.
+pub(crate) fn admission_subquery(record_expr: &str) -> String {
+    format!(
+        "SELECT id FROM dream_changes \
+         WHERE (record_id={record_expr} OR EXISTS (SELECT 1 FROM json_each(json_extract(detail_json,'$.parts')) \
+           WHERE value={record_expr})) \
+         AND operation IN ('add','merge','split','rephrase','return') \
+         AND status IN ('applied','approved') AND undone_at IS NULL \
+         ORDER BY decided_at DESC, rowid DESC LIMIT 1"
+    )
+}
 
-/// The id of the newest applied change that admitted record `?1`, undone or not: what a
-/// reverted item was measured under.
-pub(crate) const LAST_ADMISSION: &str = "SELECT id FROM dream_changes \
-     WHERE (record_id=?1 OR EXISTS (SELECT 1 FROM json_each(json_extract(detail_json,'$.parts')) \
-       WHERE value=?1)) \
-     AND operation IN ('add','merge','split','rephrase','return') \
-     AND status IN ('applied','approved') \
-     ORDER BY decided_at DESC, rowid DESC LIMIT 1";
+/// SQL subquery selecting the id of the newest applied change that admitted `record_expr`, undone or not:
+/// what a reverted item was measured under.
+pub(crate) fn last_admission_subquery(record_expr: &str) -> String {
+    format!(
+        "SELECT id FROM dream_changes \
+         WHERE (record_id={record_expr} OR EXISTS (SELECT 1 FROM json_each(json_extract(detail_json,'$.parts')) \
+           WHERE value={record_expr})) \
+         AND operation IN ('add','merge','split','rephrase','return') \
+         AND status IN ('applied','approved') \
+         ORDER BY decided_at DESC, rowid DESC LIMIT 1"
+    )
+}
 
 /// The newest applied change that admitted `record_id`'s current wording (its `add`, `merge`,
 /// `split`, `rephrase` or `return`, not undone), with when it was decided.
@@ -113,8 +122,9 @@ pub(crate) async fn admission(
     pool: &SqlitePool,
     record_id: &str,
 ) -> Result<Option<(String, chrono::DateTime<Utc>)>> {
+    let subquery = admission_subquery("?1");
     let row: Option<(String, Option<String>)> = sqlx::query_as(&format!(
-        "SELECT id, decided_at FROM dream_changes WHERE id IS ({ADMISSION})"
+        "SELECT id, decided_at FROM dream_changes WHERE id IS ({subquery})"
     ))
     .bind(record_id)
     .fetch_optional(pool)
@@ -153,6 +163,13 @@ pub(crate) async fn revert(
     .bind(effect.to_string())
     .execute(&mut *tx)
     .await?;
+    crate::dreaming::sim::update_status_by_change_in(
+        &mut tx,
+        &change,
+        "reverted",
+        Some(&effect.to_string()),
+    )
+    .await?;
     tx.commit().await?;
     Ok(Some(change))
 }
@@ -175,11 +192,15 @@ fn record_from_json(value: &Value) -> Result<DerivedRecord> {
     }
     Ok(DerivedRecord {
         id: field("id"),
-        scope: field("scope"),
         kind: field("kind"),
         subject: field("subject"),
         attribute: field("attribute"),
         claim_scope: field("claimScope"),
+        memory_scope: value["memoryScope"]
+            .as_str()
+            .filter(|scope| !scope.is_empty())
+            .unwrap_or(crate::memory_scope::GENERAL)
+            .to_owned(),
         polarity: field("polarity"),
         conditions: field("conditions"),
         target: value["target"].as_str().map(str::to_owned),
@@ -280,11 +301,10 @@ pub(crate) async fn canonical_attribute(pool: &SqlitePool, attribute: &str) -> R
 }
 
 /// The newest undo, rejection or expiry of a change that wrote the claim key (subject,
-/// attribute, claim scope) in `scope`: its change id and when it was decided. None once a
-/// later change of the key applied or was approved and stands.
+/// attribute, claim scope): its change id and when it was decided. None once a later change
+/// of the key applied or was approved and stands.
 pub(crate) async fn rejection_of(
     pool: &SqlitePool,
-    scope: &DreamScope,
     subject: &str,
     attribute: &str,
     claim_scope: &str,
@@ -293,10 +313,9 @@ pub(crate) async fn rejection_of(
         "SELECT c.id, COALESCE(c.undone_at, c.decided_at) AS at, r.subject, r.attribute, \
          r.claim_scope, c.status, c.undone_at \
          FROM dream_changes c JOIN derived_records r ON r.id=c.record_id \
-         WHERE c.scope=?1 AND c.operation IN ('add','merge','split','rephrase') \
+         WHERE c.operation IN ('add','merge','split','rephrase') \
          AND c.status IN ('rejected','applied','approved')",
     )
-    .bind(scope.as_str())
     .fetch_all(pool)
     .await?;
     let key = |subject: &str, attribute: &str, claim_scope: &str| {
@@ -343,20 +362,18 @@ pub(crate) async fn rejection_of(
 /// `pin_retire` and `pin_delete`.
 pub(crate) async fn turned_down_edit(
     pool: &SqlitePool,
-    scope: &DreamScope,
     operation: &str,
     records: &[String],
 ) -> Result<Option<(String, chrono::DateTime<Utc>)>> {
     let family = match operation {
-        "retire" | "delete" => "?2,'retire','delete'",
-        "pin_retire" | "pin_delete" => "?2,'pin_retire','pin_delete'",
-        _ => "?2",
+        "retire" | "delete" => "?1,'retire','delete'",
+        "pin_retire" | "pin_delete" => "?1,'pin_retire','pin_delete'",
+        _ => "?1",
     };
     let changes: Vec<DreamChange> = sqlx::query(&format!(
-        "SELECT {CHANGE_COLUMNS} FROM dream_changes WHERE scope=?1 AND operation IN ({family}) \
+        "SELECT {CHANGE_COLUMNS} FROM dream_changes WHERE operation IN ({family}) \
          AND (status='rejected' OR undone_at IS NOT NULL)"
     ))
-    .bind(scope.as_str())
     .bind(operation)
     .fetch_all(pool)
     .await?

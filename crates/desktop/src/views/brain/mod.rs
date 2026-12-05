@@ -1,13 +1,14 @@
-//! Brain page (docs/features/memory.md, "The desktop Brain screen"): a left column with search,
-//! the Memory, Knowledge and Skills tabs and the Scope filter; the tab's list; and an inspector.
+//! Brain page (docs/features/memory.md, "The desktop Brain screen"): a collapsible left column
+//! with the Memory, Knowledge, Skills and Learning tabs, the Scope filter and a search that
+//! shows when wanted; the tab's list under a header row; and an inspector.
 //! Rules live in `crate::models::brain`; data lives on `AppState::brain` (see `load`).
 
+mod learning;
 mod load;
 mod memory;
 mod parts;
 mod skills;
 
-use crate::shell::{PAGE_HEADER_HEIGHT, clear_lights_beside_rail, stops_window_drag, window_drag};
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, FocusHandle, Focusable as _, FontWeight,
     InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render,
@@ -19,18 +20,33 @@ use gpui_component::{
     input::{Input, InputEvent, InputState},
     v_flex,
 };
+use gpui_kit_assets::IconName as KitIcon;
 
 use crate::fonts::MONO_FONT_FAMILY;
-use crate::models::brain::{BrainTab, MemoryFilter, memory_entries, scope_counts, tab_count};
+use crate::models::AgentSummary;
+use crate::models::brain::{
+    BrainData, BrainTab, EscapeStep, LearningSection, MemoryFilter, ScopeNames, escape_step,
+    memory_entries, scope_counts, tab_count,
+};
+use crate::shell::page_sidebar::{
+    collapsible_page, header_icon_button, notch_width, sidebar_header_with, sidebar_toggle,
+};
+use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
 use crate::state::{AppState, NavSection};
-use crate::theme::{ActiveRushTheme as _, RADIUS_SM, RushTheme, TYPE_MICRO, TYPE_SECONDARY};
+use crate::theme::{
+    ActiveRushTheme as _, PAGE_SIDEBAR_WIDTH, RADIUS_SM, RushTheme, TYPE_BODY, TYPE_MICRO,
+    TYPE_SECONDARY,
+};
 
-/// Left column width (mock `.br-top`).
-const SIDE_WIDTH: f32 = 224.0;
 /// Inspector width (mock `.br-ins`).
 pub(super) const INSPECTOR_WIDTH: f32 = 324.0;
 /// Below this window width the inspector floats over the list instead of taking a column.
 const INSPECTOR_DOCK_MIN: f32 = 1100.0;
+/// From the notch's edge to the header's first word while the sidebar is hidden, as on the
+/// Board (mock `.clp-t`).
+const NOTCH_TITLE_GAP: f32 = 28.0;
+/// The search field's width in the header row while the sidebar is hidden.
+const HEADER_SEARCH_WIDTH: f32 = 220.0;
 
 /// What the inspector shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,19 +55,45 @@ pub(super) enum Selected {
     Entry(String),
     /// A skill, by name.
     Skill(String),
+    /// A pending skill proposal, by id.
+    SkillProposal(String),
+    /// A SIM improvement ledger entry, by id.
+    SimEntry(String),
+    /// A Learning Agenda item, by id.
+    Agenda(String),
+    /// A quarantined Research Brief, by id.
+    Brief(String),
+}
+
+/// What a tab renders from beyond `BrainData`: names for scopes and the bots.
+pub(super) struct BrainContext {
+    pub names: ScopeNames,
+    pub agents: Vec<AgentSummary>,
+    /// Every bot, Main first: who a General item reaches.
+    pub bots: Vec<String>,
+    pub main_name: String,
 }
 
 pub struct BrainView {
     app_state: Entity<AppState>,
     search: Entity<InputState>,
+    agenda_scope: Entity<InputState>,
+    agenda_query: Entity<InputState>,
+    agenda_summary: Entity<InputState>,
     focus_handle: FocusHandle,
     tab: BrainTab,
+    learning_section: LearningSection,
+    agenda_form_open: bool,
     filter: MemoryFilter,
     /// The search text, shared by the tabs and cleared when the tab changes.
     query: String,
+    /// Search was asked for (its button or `/`); with no query it hides once it loses focus.
+    search_open: bool,
     selected: Option<Selected>,
     /// Memory shows the changelog instead of the list.
     history: bool,
+    /// Whether the sidebar is hidden (⌘\) at this render; the header row starts past the notch.
+    collapsed: bool,
     /// Whether Brain was the open page at the last state change; opening it reloads.
     was_open: bool,
     /// Take focus at the next render, so `/` and Esc reach the page once it opens.
@@ -62,11 +104,23 @@ pub struct BrainView {
 impl BrainView {
     pub fn new(app_state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search memories"));
-        let search_sub = cx.subscribe(&search, |this, input, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::Change) {
+        let agenda_scope =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Scope (e.g. skill:deploy-sop or main)"));
+        let agenda_query =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Focused web search query"));
+        let agenda_summary =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Short gap description"));
+        let search_sub = cx.subscribe(&search, |this, input, event: &InputEvent, cx| match event {
+            InputEvent::Change => {
                 this.query = input.read(cx).value().to_string();
                 cx.notify();
             }
+            // An empty search hides once it loses focus; one with a query stays.
+            InputEvent::Blur if this.query.is_empty() => {
+                this.search_open = false;
+                cx.notify();
+            }
+            _ => {}
         });
         let state_sub = cx.observe_in(&app_state, window, |this, state, _, cx| {
             let open = state.read(cx).active_section == NavSection::Brain;
@@ -74,23 +128,37 @@ impl BrainView {
                 this.needs_focus = true;
             }
             this.sync_load(open, cx);
-            cx.notify();
+            if open {
+                cx.notify();
+            }
         });
+        let (open, collapsed) = {
+            let state = app_state.read(cx);
+            (
+                state.active_section == NavSection::Brain,
+                state.page_sidebars.is_collapsed(NavSection::Brain),
+            )
+        };
         let mut view = Self {
             app_state,
             search,
+            agenda_scope,
+            agenda_query,
+            agenda_summary,
             focus_handle: cx.focus_handle(),
             tab: BrainTab::Memory,
+            learning_section: LearningSection::default(),
+            agenda_form_open: false,
             filter: MemoryFilter::default(),
             query: String::new(),
+            search_open: false,
             selected: None,
             history: false,
+            collapsed,
             was_open: false,
-            needs_focus: false,
+            needs_focus: open,
             _subscriptions: vec![search_sub, state_sub],
         };
-        let open = view.app_state.read(cx).active_section == NavSection::Brain;
-        view.needs_focus = open;
         view.sync_load(open, cx);
         view
     }
@@ -115,17 +183,29 @@ impl BrainView {
         self.tab = tab;
         self.selected = None;
         self.history = false;
-        let placeholder = match tab {
-            BrainTab::Memory => "Search memories",
-            BrainTab::Knowledge => "Search knowledge",
-            BrainTab::Skills => "Search skills",
-        };
+        self.agenda_form_open = false;
+        self.search_open = false;
         self.search.update(cx, |s, cx| {
             s.set_value("", window, cx);
-            s.set_placeholder(placeholder, window, cx);
+            s.set_placeholder(search_label(tab), window, cx);
         });
         self.query.clear();
         cx.notify();
+    }
+
+    /// Shows the search field and moves focus into it; Knowledge has nothing to search.
+    fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tab == BrainTab::Knowledge {
+            return;
+        }
+        self.search_open = true;
+        self.search.update(cx, |s, cx| s.focus(window, cx));
+        cx.notify();
+    }
+
+    /// The search field is on screen: asked for, or holding a query.
+    fn search_shown(&self) -> bool {
+        self.tab != BrainTab::Knowledge && (self.search_open || !self.query.is_empty())
     }
 
     pub(super) fn select(
@@ -143,7 +223,11 @@ impl BrainView {
     }
 
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let typing = self.search.focus_handle(cx).is_focused(window);
+        let searching = self.search.focus_handle(cx).is_focused(window);
+        let typing = searching
+            || self.agenda_scope.focus_handle(cx).is_focused(window)
+            || self.agenda_query.focus_handle(cx).is_focused(window)
+            || self.agenda_summary.focus_handle(cx).is_focused(window);
         let modifiers = event.keystroke.modifiers;
         match event.keystroke.key.as_str() {
             // Tab and Shift-Tab walk the page's controls and rows; ↓/↑ do the same outside search.
@@ -164,29 +248,135 @@ impl BrainView {
                 cx.stop_propagation();
             }
             "/" if !typing && self.tab != BrainTab::Knowledge && !modifiers.modified() => {
-                self.search.update(cx, |s, cx| s.focus(window, cx));
+                self.open_search(window, cx);
                 cx.stop_propagation();
             }
             "escape" => {
-                if self.selected.is_some() {
-                    self.select(None, window, cx);
-                } else if typing {
-                    window.focus(&self.focus_handle, cx);
-                } else if self.history {
-                    self.history = false;
-                    cx.notify();
-                } else {
-                    return;
+                let step = escape_step(
+                    self.selected.is_some(),
+                    self.search_shown(),
+                    &self.query,
+                    self.history,
+                );
+                match step {
+                    Some(EscapeStep::CloseInspector) => self.select(None, window, cx),
+                    Some(EscapeStep::ClearSearch) => {
+                        // Setting the value sends no Change, so the query is cleared here too.
+                        self.search.update(cx, |s, cx| s.set_value("", window, cx));
+                        self.query.clear();
+                        // A search left with its query hides once it is empty.
+                        if !searching {
+                            self.search_open = false;
+                        }
+                    }
+                    Some(EscapeStep::HideSearch) => {
+                        self.search_open = false;
+                        window.focus(&self.focus_handle, cx);
+                    }
+                    Some(EscapeStep::LeaveHistory) => self.history = false,
+                    None => return,
                 }
+                cx.notify();
                 cx.stop_propagation();
             }
             _ => {}
         }
     }
 
-    fn render_side(&self, rush: RushTheme, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let data = self.app_state.read(cx).brain.clone();
-        let data = &data;
+    /// The search field (mock `.br-search`): a filled `item` field, 30px, no ring.
+    fn search_field(&self, rush: RushTheme) -> AnyElement {
+        h_flex()
+            .h(px(30.0))
+            .px_1()
+            .items_center()
+            .rounded(RADIUS_SM)
+            .bg(rush.item)
+            .child(
+                Input::new(&self.search)
+                    .small()
+                    .appearance(false)
+                    .cleanable(true)
+                    .prefix(Icon::new(IconName::Search).small().text_color(rush.icon))
+                    .suffix(
+                        div()
+                            .font_family(MONO_FONT_FAMILY)
+                            .text_size(TYPE_MICRO)
+                            .text_color(rush.text_subtle)
+                            .child("/"),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// The Search button of the sidebar's top band and of the notch.
+    fn search_button(&self, id: &'static str, cx: &mut Context<Self>) -> AnyElement {
+        header_icon_button(id, KitIcon::Search, search_label(self.tab))
+            .on_click(cx.listener(|this, _, window, cx| this.open_search(window, cx)))
+            .into_any_element()
+    }
+
+    /// The tab's header row (46px, drags the window): `leading` then `trailing` at its end.
+    /// While the sidebar is hidden it starts past the notch with the tab's name and, when open,
+    /// the search field, since the sidebar that holds them is gone.
+    pub(super) fn header_row(
+        &self,
+        id: &'static str,
+        leading: Vec<AnyElement>,
+        trailing: Vec<AnyElement>,
+        title: String,
+        rush: RushTheme,
+    ) -> AnyElement {
+        let mut lead: Vec<AnyElement> = Vec::new();
+        let inset = if self.collapsed {
+            lead.push(
+                div()
+                    .flex_shrink_0()
+                    .text_size(TYPE_BODY)
+                    .line_height(px(20.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rush.text)
+                    .child(title)
+                    .into_any_element(),
+            );
+            if self.search_shown() {
+                lead.push(
+                    div()
+                        .w(px(HEADER_SEARCH_WIDTH))
+                        .flex_shrink_0()
+                        .child(self.search_field(rush))
+                        .into_any_element(),
+                );
+            }
+            notch_width(self.notch_buttons()) + px(NOTCH_TITLE_GAP)
+        } else {
+            px(parts::LIST_PAD_X)
+        };
+        lead.extend(leading);
+        h_flex()
+            .h(WINDOW_HEADER_HEIGHT)
+            .flex_shrink_0()
+            .pl(inset)
+            .pr(px(parts::LIST_PAD_X))
+            .gap_3()
+            .items_center()
+            .children(lead)
+            .child(window_drag(div().id(id)).flex_1().h_full())
+            .children(trailing)
+            .into_any_element()
+    }
+
+    /// The notch keeps Show sidebar, and Search where the tab has something to search.
+    fn notch_buttons(&self) -> usize {
+        if self.tab == BrainTab::Knowledge { 1 } else { 2 }
+    }
+
+    fn render_side(
+        &self,
+        data: &BrainData,
+        names: &ScopeNames,
+        rush: RushTheme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let tabs: Vec<AnyElement> = BrainTab::ALL
             .into_iter()
             .map(|tab| {
@@ -211,61 +401,26 @@ impl BrainView {
                 let records = data.records.ready()?;
                 let pins = data.pins.ready().map_or(&[][..], Vec::as_slice);
                 let entries = memory_entries(records, pins, &[]);
-                Some(scope_counts(&entries, self.filter.status))
+                Some(scope_counts(&entries, self.filter.status, names))
             })
             .flatten();
 
+        let header_buttons = if self.tab == BrainTab::Knowledge {
+            Vec::new()
+        } else {
+            vec![self.search_button("brain-side-search", cx)]
+        };
+
         v_flex()
             .id("brain-side")
-            .w(px(SIDE_WIDTH))
+            .w(px(PAGE_SIDEBAR_WIDTH))
             .h_full()
             .flex_shrink_0()
-            .border_r_1()
-            .border_color(rush.hair)
-            // Header row beside the traffic lights: the search field. Knowledge has nothing to
-            // search yet: it keeps the row, so the tabs stay put.
-            .child(
-                window_drag(h_flex().id("brain-side-header"))
-                    .h(PAGE_HEADER_HEIGHT)
-                    .mb_1()
-                    .flex_shrink_0()
-                    .pl(clear_lights_beside_rail(px(10.0), window))
-                    .pr(px(10.0))
-                    .items_center()
-                    .when(self.tab != BrainTab::Knowledge, |this| {
-                        this.child(
-                            div().flex_1().min_w_0().child(
-                                // Mock `.br-search`: a filled `item` field, 30px, no ring. A press in
-                                // it edits text rather than dragging the window.
-                                stops_window_drag(h_flex())
-                                    .h(px(30.0))
-                                    .px_1()
-                                    .items_center()
-                                    .rounded(RADIUS_SM)
-                                    .bg(rush.item)
-                                    .child(
-                                        Input::new(&self.search)
-                                            .small()
-                                            .appearance(false)
-                                            .cleanable(true)
-                                            .prefix(
-                                                Icon::new(IconName::Search)
-                                                    .small()
-                                                    .text_color(rush.icon),
-                                            )
-                                            .suffix(
-                                                div()
-                                                    .font_family(MONO_FONT_FAMILY)
-                                                    .text_size(TYPE_MICRO)
-                                                    .text_color(rush.text_subtle)
-                                                    .child("/"),
-                                            ),
-                                    ),
-                            ),
-                        )
-                    }),
-            )
-            .child(v_flex().px(px(10.0)).gap_px().children(tabs))
+            .child(sidebar_header_with("brain-side-header", header_buttons))
+            .when(self.search_shown(), |this| {
+                this.child(div().px(px(10.0)).pb_3().child(self.search_field(rush)))
+            })
+            .child(v_flex().px(px(10.0)).children(tabs))
             .when_some(scopes, |this, scopes| {
                 let rows = scopes.into_iter().enumerate().map(|(index, scope)| {
                     let selected = self.filter.scope == scope.key;
@@ -287,8 +442,7 @@ impl BrainView {
                     v_flex()
                         .mx(px(10.0))
                         .mt_3()
-                        .pt(px(10.0))
-                        .gap_px()
+                        .pt_3()
                         .border_t_1()
                         .border_color(rush.hair)
                         .child(
@@ -305,9 +459,28 @@ impl BrainView {
             })
             .into_any_element()
     }
+
+    /// What the header names while the sidebar is hidden: the tab, and on Memory its scope.
+    fn collapsed_title(&self, names: &ScopeNames) -> String {
+        match (self.tab, &self.filter.scope) {
+            (BrainTab::Memory, _) if self.history => "History".to_owned(),
+            (BrainTab::Memory, Some(scope)) => format!("Memory · {}", names.label(scope)),
+            (tab, _) => tab.label().to_owned(),
+        }
+    }
 }
 
-/// A left-column row: a tab or scope, text only; the chosen one is `text` at weight 500.
+fn search_label(tab: BrainTab) -> &'static str {
+    match tab {
+        BrainTab::Memory => "Search memories",
+        BrainTab::Knowledge => "Search knowledge",
+        BrainTab::Skills => "Search skills",
+        BrainTab::Learning => "Search learning",
+    }
+}
+
+/// A left-column row: a tab or scope, text only; the chosen one is `text` at weight 500, the
+/// others quieter in `textSubtle`.
 fn side_row(
     id: (&'static str, usize),
     label: gpui::SharedString,
@@ -317,14 +490,14 @@ fn side_row(
 ) -> gpui::Stateful<gpui::Div> {
     h_flex()
         .id(id)
-        .h(px(30.0))
-        .px(px(7.0))
+        .h(px(32.0))
+        .px_2()
         .gap_2()
         .items_center()
         .rounded(RADIUS_SM)
         .cursor_pointer()
         .text_size(TYPE_SECONDARY)
-        .text_color(if selected { rush.text } else { rush.text_muted })
+        .text_color(if selected { rush.text } else { rush.text_subtle })
         .when(selected, |this| this.font_weight(FontWeight::MEDIUM))
         .hover(|s| s.bg(rush.fill).text_color(rush.text))
         .active(|s| s.bg(rush.selection))
@@ -332,7 +505,7 @@ fn side_row(
         .when_some(count, |this, count| {
             this.child(
                 div()
-                    .font_family(MONO_FONT_FAMILY)
+                    .flex_shrink_0()
                     .font_weight(FontWeight::NORMAL)
                     .text_size(TYPE_MICRO)
                     .text_color(rush.text_subtle)
@@ -348,33 +521,89 @@ impl Render for BrainView {
             window.focus(&self.focus_handle, cx);
         }
         let floating = f32::from(window.viewport_size().width) < INSPECTOR_DOCK_MIN;
-        let side = self.render_side(rush, window, cx);
+        let (data, context, collapsed) = {
+            let s = self.app_state.read(cx);
+            let mut agents = s.agents.clone();
+            // Main leads every stack.
+            agents.sort_by_key(|a| a.id != "main");
+            let main_name = agents
+                .iter()
+                .find(|a| a.id == "main")
+                .map(|a| a.name.clone())
+                .filter(|n| !n.trim().is_empty())
+                .unwrap_or_else(|| "Dino".to_owned());
+            let projects = s
+                .space_pages
+                .build
+                .repos
+                .iter()
+                .chain(s.brain.projects.ready().into_iter().flatten())
+                .map(|r| (r.id.clone(), r.name.clone()));
+            let names = ScopeNames::new(
+                projects,
+                agents.iter().map(|a| (a.id.clone(), a.name.clone())),
+            );
+            let context = BrainContext {
+                names,
+                bots: agents.iter().map(|a| a.id.clone()).collect(),
+                agents,
+                main_name,
+            };
+            (
+                s.brain.clone(),
+                context,
+                s.page_sidebars.is_collapsed(NavSection::Brain),
+            )
+        };
+        // A tab or scope row that hides with the sidebar hands focus back to the page.
+        if collapsed != self.collapsed {
+            self.collapsed = collapsed;
+            if collapsed && !self.search.focus_handle(cx).is_focused(window) {
+                window.focus(&self.focus_handle, cx);
+            }
+        }
+
         let content = match self.tab {
-            BrainTab::Memory => memory::render(self, floating, rush, window, cx),
-            BrainTab::Knowledge => parts::knowledge_empty(rush),
-            BrainTab::Skills => skills::render(self, floating, rush, cx),
+            BrainTab::Memory => memory::render(self, &data, &context, floating, rush, cx),
+            BrainTab::Knowledge => v_flex()
+                .size_full()
+                .child(self.header_row(
+                    "brain-knowledge-drag",
+                    Vec::new(),
+                    Vec::new(),
+                    self.collapsed_title(&context.names),
+                    rush,
+                ))
+                .child(div().flex_1().min_h_0().child(parts::knowledge_empty(rush)))
+                .into_any_element(),
+            BrainTab::Skills => skills::render(self, &data, &context, floating, rush, cx),
+            BrainTab::Learning => learning::render(self, &data, &context, floating, rush, window, cx),
         };
         // A selection that no longer exists (undone, reloaded away) closes the inspector.
         if self.selected.is_some() && !self.selection_exists(cx) {
             self.selected = None;
         }
 
-        h_flex()
+        let mut notch = vec![sidebar_toggle("brain-show-sidebar", true).into_any_element()];
+        if self.tab != BrainTab::Knowledge {
+            notch.push(self.search_button("brain-notch-search", cx));
+        }
+        let sidebar = (!collapsed).then(|| self.render_side(&data, &context.names, rush, cx));
+
+        div()
             .id("brain")
             .key_context("Brain")
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key))
             .size_full()
-            .child(side)
-            .child(
-                div()
-                    .relative()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .bg(rush.canvas)
-                    .child(content),
-            )
+            .child(collapsible_page(
+                "brain-notch",
+                collapsed,
+                move || sidebar.unwrap_or_else(|| div().into_any_element()),
+                notch,
+                content,
+                rush,
+            ))
     }
 }
 
@@ -394,6 +623,22 @@ impl BrainView {
                 .skills
                 .ready()
                 .is_none_or(|skills| skills.iter().any(|s| &s.name == name)),
+            Some(Selected::SkillProposal(id)) => data
+                .skill_proposals
+                .ready()
+                .is_none_or(|list| list.iter().any(|p| &p.id == id)),
+            Some(Selected::SimEntry(id)) => data
+                .sim
+                .ready()
+                .is_none_or(|list| list.iter().any(|e| &e.id == id)),
+            Some(Selected::Agenda(id)) => data
+                .agenda
+                .ready()
+                .is_none_or(|list| list.iter().any(|a| &a.id == id)),
+            Some(Selected::Brief(id)) => data
+                .briefs
+                .ready()
+                .is_none_or(|list| list.iter().any(|b| &b.id == id)),
         }
     }
 }

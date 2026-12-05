@@ -5,20 +5,55 @@ use rushdino_common::{
     AppConfig, AppError, CredentialsConfig, Result,
 };
 
-use super::{config::provider_config_from_profile, ResolvedRuntimeProvider};
+use super::{
+    config::{provider_config_from_profile_with_cache, TokenSourceCache},
+    ResolvedRuntimeProvider,
+};
 
 use rushdino_providers::catalog::DEFAULT_ANTHROPIC_MODEL;
 pub(crate) use rushdino_providers::catalog::DEFAULT_MAIN_MODEL;
 
+#[derive(Default, Clone, Copy)]
+pub(crate) struct ProviderResolveDeps<'a> {
+    pub catalogs: Option<&'a crate::gateway_catalog::GatewayCatalogs>,
+    pub cli_providers: Option<&'a crate::cli_providers::CliProvidersCache>,
+    pub token_sources: Option<&'a TokenSourceCache>,
+}
+
+#[cfg(test)]
 pub(crate) async fn resolve_default_provider(
     config: &AppConfig,
     credentials: &mut CredentialsConfig,
     credentials_path: &Path,
 ) -> Result<ResolvedRuntimeProvider> {
+    resolve_default_provider_with_deps(
+        config,
+        credentials,
+        credentials_path,
+        ProviderResolveDeps::default(),
+    )
+    .await
+}
+
+pub(crate) async fn resolve_default_provider_with_deps(
+    config: &AppConfig,
+    credentials: &CredentialsConfig,
+    credentials_path: &Path,
+    deps: ProviderResolveDeps<'_>,
+) -> Result<ResolvedRuntimeProvider> {
     let saved_profile = config
         .chat_model_choice
         .as_ref()
         .map(|choice| choice.profile_id.as_str());
+    if let Some(cli_id) = saved_profile.filter(|id| rushdino_common::config::is_cli_profile_id(id)) {
+        return crate::cli_providers::resolve_cli_provider(
+            config,
+            deps.cli_providers,
+            cli_id,
+            None,
+        )
+        .await;
+    }
     if let Some(saved) = config.profiles.iter().find(|profile| {
         Some(profile.id.as_str()) == saved_profile && profile.provider_kind == Provider::OpenAI
     }) {
@@ -28,10 +63,11 @@ pub(crate) async fn resolve_default_provider(
             return Ok(ResolvedRuntimeProvider {
                 profile_id: saved.id.clone(),
                 provider_kind: Provider::OpenAI,
-                provider_config: provider_config_from_profile(
+                provider_config: provider_config_from_profile_with_cache(
                     config,
                     credentials,
                     credentials_path,
+                    deps.token_sources,
                     saved,
                     DEFAULT_MAIN_MODEL,
                 )
@@ -62,10 +98,11 @@ pub(crate) async fn resolve_default_provider(
         {
             continue;
         }
-        match provider_config_from_profile(
+        match provider_config_from_profile_with_cache(
             config,
             credentials,
             credentials_path,
+            deps.token_sources,
             profile,
             DEFAULT_MAIN_MODEL,
         )
@@ -87,6 +124,7 @@ pub(crate) async fn resolve_default_provider(
         config,
         credentials,
         credentials_path,
+        deps.token_sources,
         Provider::OpenAI,
         Some(DEFAULT_MAIN_MODEL),
         None,
@@ -95,11 +133,18 @@ pub(crate) async fn resolve_default_provider(
     {
         return Ok(resolved);
     }
+    if let Some(resolved) =
+        crate::cli_providers::resolve_first_ready_cli(config, deps.cli_providers).await
+    {
+        return Ok(resolved);
+    }
     Err(AppError::Provider(
-        "Connect an OpenAI provider to use the default model".to_owned(),
+        "Connect an OpenAI provider or sign in to a local CLI to use the default model"
+            .to_owned(),
     ))
 }
 
+#[cfg(test)]
 pub async fn resolve_selected_provider(
     config: &AppConfig,
     credentials: &mut CredentialsConfig,
@@ -107,8 +152,44 @@ pub async fn resolve_selected_provider(
     profile_id: &str,
     model: Option<&str>,
 ) -> Result<ResolvedRuntimeProvider> {
+    resolve_selected_provider_with_deps(
+        config,
+        credentials,
+        credentials_path,
+        ProviderResolveDeps::default(),
+        profile_id,
+        model,
+    )
+    .await
+}
+
+pub(crate) async fn resolve_selected_provider_with_deps(
+    config: &AppConfig,
+    credentials: &CredentialsConfig,
+    credentials_path: &Path,
+    deps: ProviderResolveDeps<'_>,
+    profile_id: &str,
+    model: Option<&str>,
+) -> Result<ResolvedRuntimeProvider> {
+    if rushdino_common::config::is_cli_profile_id(profile_id) {
+        return crate::cli_providers::resolve_cli_provider(
+            config,
+            deps.cli_providers,
+            profile_id,
+            model,
+        )
+        .await;
+    }
     let Some(model) = model.map(str::trim).filter(|model| !model.is_empty()) else {
-        return resolve_profile_provider(config, credentials, credentials_path, profile_id).await;
+        return resolve_profile(
+            config,
+            credentials,
+            credentials_path,
+            deps.token_sources,
+            profile_id,
+            None,
+        )
+        .await;
     };
     let (profile, mut catalog) =
         crate::provider_profiles::load_profile_catalog(config, profile_id)?;
@@ -116,61 +197,28 @@ pub async fn resolve_selected_provider(
         catalog.iter().any(|entry| entry.id == model)
     };
     if !listed(&catalog) {
-        catalog = match profile.provider_kind {
-            Provider::OpenRouter => {
-                crate::openrouter_catalog::OpenRouterCatalog::new(config.data_dir.clone())
-                    .models(&profile, false)
-                    .await?
-                    .models
+        let fallback_catalogs;
+        let catalogs = match deps.catalogs {
+            Some(catalogs) => catalogs,
+            None => {
+                fallback_catalogs = crate::gateway_catalog::GatewayCatalogs::new(config);
+                &fallback_catalogs
             }
-            Provider::Vercel => {
-                crate::vercel_catalog::VercelCatalog::new(config.data_dir.clone())
-                    .models(&profile, false)
-                    .await?
-                    .models
-            }
-            Provider::OpenCode => {
-                crate::opencode_catalog::OpenCodeCatalog::new(
-                    config.data_dir.clone(),
-                    config.opencode_metadata_url.clone(),
-                )
-                .models(&profile, false)
-                .await?
-                .models
-            }
-            _ => catalog,
         };
+        if let Some(fetched) = catalogs.models(&profile, false).await? {
+            catalog = fetched.models;
+        }
     }
     if !listed(&catalog) && !profile.is_test_mock() {
         return Err(AppError::Validation(format!(
             "Model '{model}' is unavailable for this provider"
         )));
     }
-    resolve_profile_model(config, credentials, credentials_path, profile_id, model).await
-}
-
-/// The provider `profile_id` names, running the model Main chat picked for it.
-async fn resolve_profile_provider(
-    config: &AppConfig,
-    credentials: &mut CredentialsConfig,
-    credentials_path: &Path,
-    profile_id: &str,
-) -> Result<ResolvedRuntimeProvider> {
-    resolve_profile(config, credentials, credentials_path, profile_id, None).await
-}
-
-/// The provider `profile_id` names, running `model`; the caller has checked the catalog.
-async fn resolve_profile_model(
-    config: &AppConfig,
-    credentials: &mut CredentialsConfig,
-    credentials_path: &Path,
-    profile_id: &str,
-    model: &str,
-) -> Result<ResolvedRuntimeProvider> {
     resolve_profile(
         config,
         credentials,
         credentials_path,
+        deps.token_sources,
         profile_id,
         Some(model),
     )
@@ -179,34 +227,26 @@ async fn resolve_profile_model(
 
 async fn resolve_profile(
     config: &AppConfig,
-    credentials: &mut CredentialsConfig,
+    credentials: &CredentialsConfig,
     credentials_path: &Path,
+    token_sources: Option<&TokenSourceCache>,
     profile_id: &str,
     model: Option<&str>,
 ) -> Result<ResolvedRuntimeProvider> {
-    if let Some(kind) = crate::provider_profiles::legacy_profile_kind(profile_id) {
-        // The requested model, else a saved legacy choice's, runs on whichever account it falls to.
-        let saved_model = model.or(config.chat_model_for(profile_id));
-        if let Some(resolved) = first_signed_in(
-            config,
-            credentials,
-            credentials_path,
-            kind,
-            model,
-            saved_model,
-        )
-        .await
-        {
-            return Ok(resolved);
-        }
-    }
     let profile = require_profile(config, profile_id)?;
     let model = match model {
         Some(model) => model,
         None => profile_model(config, profile)?,
     };
-    let provider_config =
-        provider_config_from_profile(config, credentials, credentials_path, profile, model).await?;
+    let provider_config = provider_config_from_profile_with_cache(
+        config,
+        credentials,
+        credentials_path,
+        token_sources,
+        profile,
+        model,
+    )
+    .await?;
 
     Ok(ResolvedRuntimeProvider {
         profile_id: profile.id.clone(),
@@ -255,12 +295,13 @@ fn is_official_openai_endpoint(base_url: Option<&str>) -> bool {
 }
 
 /// The first signed-in `kind` account with a Main chat model (its own, else `saved_model`),
-/// running `model` or that one: what a legacy `openai` or `anthropic` id, and the default model
-/// when no profile qualifies, fall to. API-key profiles are never used.
+/// running `model` or that one: what the default model when no profile qualifies falls to. API-key
+/// profiles are never used.
 async fn first_signed_in(
     config: &AppConfig,
-    credentials: &mut CredentialsConfig,
+    credentials: &CredentialsConfig,
     credentials_path: &Path,
+    token_sources: Option<&TokenSourceCache>,
     kind: Provider,
     model: Option<&str>,
     saved_model: Option<&str>,
@@ -273,8 +314,15 @@ async fn first_signed_in(
             continue;
         };
         let model = model.unwrap_or(chosen);
-        match provider_config_from_profile(config, credentials, credentials_path, profile, model)
-            .await
+        match provider_config_from_profile_with_cache(
+            config,
+            credentials,
+            credentials_path,
+            token_sources,
+            profile,
+            model,
+        )
+        .await
         {
             Ok(provider_config) => {
                 return Some(ResolvedRuntimeProvider {

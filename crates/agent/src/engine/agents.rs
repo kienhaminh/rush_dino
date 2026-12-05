@@ -81,7 +81,7 @@ impl super::AgentEngine {
 
     pub async fn persist_teammate(
         &self,
-        input: crate::team_ops::PersistTeammateInput,
+        mut input: crate::team_ops::PersistTeammateInput,
     ) -> Result<AgentTemplate> {
         let slug = crate::team_ops::normalize_agent_name(&input.name);
         let is_main = slug == crate::agent_manager::MAIN_BOT_ID;
@@ -90,17 +90,10 @@ impl super::AgentEngine {
         } else {
             self.agent_manager.get(&slug)
         };
-        let tools = input
-            .tools
-            .as_deref()
-            .filter(|tools| !tools.trim().is_empty())
-            .or_else(|| {
-                input
-                    .data_capable
-                    .then_some(crate::team_ops::DEFAULT_DATA_TOOLS)
-            })
-            .or_else(|| existing.as_ref().and_then(|agent| agent.tools.as_deref()))
-            .or_else(|| (!is_main).then_some(crate::team_ops::DEFAULT_TEAM_TOOLS));
+        let tools = crate::team_ops::resolve_configured_tools(
+            input.tools.as_deref(),
+            existing.as_ref().and_then(|agent| agent.tools.as_deref()),
+        );
         let skills = input
             .skills
             .as_deref()
@@ -108,19 +101,23 @@ impl super::AgentEngine {
         crate::team_ops::validate_capabilities(
             &self.tool_registry,
             &self.skill_manager,
-            tools,
+            tools.as_deref(),
             skills,
         )?;
+        let unset = |v: &Option<String>| v.as_deref().is_none_or(|s| s.trim().is_empty());
+        if existing.is_none() && !is_main && unset(&input.model) && unset(&input.model_tier) {
+            input.model = Some(crate::model_choice::default_bot_model(&self.provider).to_owned());
+        }
         crate::team_ops::persist_teammate_async(&self.agent_manager, input).await
     }
 
     pub async fn assign_work_to_agent(
         &self,
         input: crate::team_ops::AssignWorkInput,
+        context: Option<&crate::runtime_context::ToolExecutionContext>,
     ) -> Result<crate::team_ops::AssignmentRecord> {
-        let context = crate::runtime_context::current_tool_execution_context();
         let (profile_id, model) = if let Some(context) = context {
-            let run_id = context.run_id.ok_or_else(|| {
+            let run_id = context.run_id.as_deref().ok_or_else(|| {
                 rushdino_common::AppError::Validation(
                     "assignment requires the caller's active run profile".into(),
                 )
@@ -150,6 +147,7 @@ impl super::AgentEngine {
             input,
             &profile_id,
             &model,
+            context,
         )
         .await
     }
@@ -240,5 +238,66 @@ impl super::AgentEngine {
 
     pub async fn tick_agent_loops(&self) -> Result<usize> {
         self.inbox_dispatcher.tick_agent_loops().await
+    }
+
+    pub async fn list_event_triggers(
+        &self,
+        target_bot_id: Option<&str>,
+    ) -> Result<Vec<crate::EventTrigger>> {
+        crate::EventTriggerStore::new(self.pool.clone())
+            .list(target_bot_id)
+            .await
+    }
+
+    pub async fn create_event_trigger(
+        &self,
+        input: crate::CreateEventTriggerInput,
+    ) -> Result<crate::EventTrigger> {
+        crate::EventTriggerStore::new(self.pool.clone())
+            .create(input, &self.agent_manager)
+            .await
+    }
+
+    pub async fn update_event_trigger(
+        &self,
+        id: &str,
+        input: crate::UpdateEventTriggerInput,
+    ) -> Result<crate::EventTrigger> {
+        crate::EventTriggerStore::new(self.pool.clone())
+            .update(id, input, &self.agent_manager)
+            .await
+    }
+
+    pub async fn delete_event_trigger(&self, id: &str) -> Result<()> {
+        crate::EventTriggerStore::new(self.pool.clone())
+            .delete(id)
+            .await
+    }
+
+    pub async fn fire_event_trigger(
+        &self,
+        id: &str,
+        input: crate::FireEventTriggerInput,
+    ) -> Result<crate::FireEventTriggerOutcome> {
+        crate::EventTriggerStore::new(self.pool.clone())
+            .fire(
+                id,
+                input,
+                &self.agent_manager,
+                &self.message_store,
+                &self.safety,
+                chrono::Utc::now(),
+            )
+            .await
+    }
+
+    pub async fn list_event_trigger_deliveries(
+        &self,
+        trigger_id: &str,
+        limit: i64,
+    ) -> Result<Vec<crate::EventTriggerDelivery>> {
+        crate::EventTriggerStore::new(self.pool.clone())
+            .list_deliveries(trigger_id, limit)
+            .await
     }
 }

@@ -37,3 +37,24 @@ fn extract_authorization_code_checks_the_redirect_state() {
         }
     }
 }
+
+#[test]
+fn token_url_uses_default_unless_override_env_is_set() {
+    let var = format!("RUSHDINO_TEST_TOKEN_URL_{}", std::process::id());
+    std::env::remove_var(&var);
+    assert_eq!(
+        super::token_url(&var, "https://example.com/default"),
+        "https://example.com/default"
+    );
+    std::env::set_var(&var, "   ");
+    assert_eq!(
+        super::token_url(&var, "https://example.com/default"),
+        "https://example.com/default"
+    );
+    std::env::set_var(&var, "http://127.0.0.1:9999/token");
+    assert_eq!(
+        super::token_url(&var, "https://example.com/default"),
+        "http://127.0.0.1:9999/token"
+    );
+    std::env::remove_var(&var);
+}

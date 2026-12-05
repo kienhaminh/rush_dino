@@ -12,16 +12,28 @@ pub struct AvailableModel {
     /// `None` when the catalog does not say; empty when the model takes no effort.
     #[serde(default)]
     pub reasoning_efforts: Option<Vec<String>>,
+    /// Set when the catalog knows the model costs nothing per token.
+    #[serde(default)]
+    pub is_free: Option<bool>,
 }
 
 impl AvailableModel {
+    pub fn is_free(&self) -> bool {
+        self.is_free == Some(true)
+    }
+
+    /// Display name; a free model drops the "(FREE)" suffix because its Free tag says it.
     pub fn label(&self) -> String {
-        model_display_name(&self.id, self.name.as_deref())
+        let label = model_display_name(&self.id, self.name.as_deref());
+        match label.strip_suffix(" (FREE)") {
+            Some(base) if self.is_free() => base.to_owned(),
+            _ => label,
+        }
     }
 }
 
 /// Partial bot update sent as `POST /api/agents` with `create: false`; empty strings clear
-/// a field (`model: ""` returns the bot to Auto, `effort: ""` to Default).
+/// a field (`effort: ""` returns the bot to the Medium default). There is no Auto model.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentSetupPatch {
@@ -36,8 +48,7 @@ pub struct AgentSetupPatch {
 }
 
 impl AgentSetupPatch {
-    pub fn model(agent_id: &str, choice: Option<(&str, &str)>) -> Self {
-        let (profile_id, model) = choice.unwrap_or(("", ""));
+    pub fn model(agent_id: &str, profile_id: &str, model: &str) -> Self {
         Self {
             name: agent_id.to_owned(),
             create: false,
@@ -47,10 +58,25 @@ impl AgentSetupPatch {
         }
     }
 
-    /// Also returns effort to Default (the new model does not offer the saved one).
+    /// Also returns effort to the Medium default (the new model does not offer the saved one).
     pub fn clearing_effort(mut self) -> Self {
         self.effort = Some(String::new());
         self
+    }
+
+    /// Shows the patch on the local bot at once, so the Setup controls do not wait on the
+    /// save; the agents refresh after it brings back the server's view.
+    pub fn apply_to(&self, agent: &mut crate::models::AgentSummary) {
+        let set = |value: &String| Some(value.clone()).filter(|v| !v.is_empty());
+        if let Some(profile_id) = &self.profile_id {
+            agent.profile_id = set(profile_id);
+        }
+        if let Some(model) = &self.model {
+            agent.model = set(model);
+        }
+        if let Some(effort) = &self.effort {
+            agent.effort = set(effort);
+        }
     }
 
     pub fn effort(agent_id: &str, effort: &str) -> Self {
@@ -59,7 +85,7 @@ impl AgentSetupPatch {
             create: false,
             profile_id: None,
             model: None,
-            effort: Some(if effort == DEFAULT_EFFORT { String::new() } else { effort.to_owned() }),
+            effort: Some(effort.to_owned()),
         }
     }
 }
@@ -129,8 +155,15 @@ pub fn model_display_name(id: &str, name: Option<&str>) -> String {
     }
 }
 
-pub const DEFAULT_EFFORT: &str = "default";
-const FALLBACK_EFFORTS: [&str; 6] = ["off", "low", "medium", "high", "xhigh", "max"];
+/// What a bot with no saved effort runs at (the harness default), so the picker shows it.
+pub const DEFAULT_EFFORT: &str = "medium";
+/// A bot's saved effort, or `None` when it is unset or not a level (a legacy `default`).
+pub fn saved_effort(raw: Option<&str>) -> Option<&str> {
+    raw.filter(|e| effort_label(e) != "Default")
+}
+
+/// The only efforts the picker offers, in order.
+const PICKER_EFFORTS: [&str; 3] = ["low", "medium", "high"];
 
 pub fn effort_label(effort: &str) -> &'static str {
     match effort {
@@ -146,9 +179,9 @@ pub fn effort_label(effort: &str) -> &'static str {
     }
 }
 
-/// Effort choices for the bot's model: `Default`, then `Off` plus the catalog's efforts (or
-/// a fallback list when the catalog is silent). A model without efforts offers only
-/// `Default` (`unsupported`). A saved effort outside the list stays selectable.
+/// Effort choices for the bot's model: Low, Medium and High, limited to those its catalog
+/// lists (all three when the catalog is silent). A model offering none of them has no choice
+/// (`unsupported`). A saved effort outside the list stays shown so the current state is visible.
 pub fn effort_options(
     models: Option<&[AvailableModel]>,
     model_id: Option<&str>,
@@ -158,20 +191,15 @@ pub fn effort_options(
         .zip(model_id)
         .and_then(|(models, id)| models.iter().find(|m| m.id == id))
         .and_then(|m| m.reasoning_efforts.as_ref());
-    let unsupported = catalog.is_some_and(|e| e.is_empty());
-    let mut options = vec![DEFAULT_EFFORT.to_owned()];
-    if !unsupported {
-        match catalog {
-            Some(efforts) => {
-                options.push("off".to_owned());
-                options.extend(efforts.iter().cloned());
-            }
-            None => options.extend(FALLBACK_EFFORTS.iter().map(|e| (*e).to_owned())),
-        }
-    }
-    if let Some(current) = current.filter(|c| !c.is_empty())
+    let mut options: Vec<String> = PICKER_EFFORTS
+        .iter()
+        .filter(|e| catalog.is_none_or(|listed| listed.iter().any(|l| l == *e)))
+        .map(|e| (*e).to_owned())
+        .collect();
+    let unsupported = options.is_empty();
+    if !unsupported
+        && let Some(current) = saved_effort(current)
         && !options.iter().any(|o| o == current)
-        && effort_label(current) != "Default"
     {
         options.push(current.to_owned());
     }
@@ -187,7 +215,36 @@ mod tests {
             id: id.to_owned(),
             name: None,
             reasoning_efforts: efforts.map(|e| e.iter().map(|s| (*s).to_owned()).collect()),
+            is_free: None,
         }
+    }
+
+    #[test]
+    fn a_free_catalog_model_is_tagged_once() {
+        let parse = |v: serde_json::Value| serde_json::from_value::<AvailableModel>(v).unwrap();
+        let free = parse(serde_json::json!({ "id": "big-pickle", "name": "Big Pickle", "is_free": true }));
+        assert!(free.is_free());
+        assert_eq!(free.label(), "Big Pickle");
+        // The Free tag replaces the "(FREE)" the display name derives from a `:free` id.
+        let routed = parse(serde_json::json!({ "id": "deepseek-chat:free", "is_free": true }));
+        assert_eq!(routed.label(), "DeepSeek Chat");
+        assert!(!parse(serde_json::json!({ "id": "gpt", "is_free": false })).is_free());
+        assert!(!parse(serde_json::json!({ "id": "gpt" })).is_free());
+    }
+
+    #[test]
+    fn effort_patch_keeps_the_local_model() {
+        let mut agent: crate::models::AgentSummary = serde_json::from_value(serde_json::json!({
+            "id": "main", "name": "Dino", "profileId": "codex", "model": "gpt", "effort": "low"
+        }))
+        .unwrap();
+        AgentSetupPatch::effort("main", "high").apply_to(&mut agent);
+        assert_eq!(
+            (agent.profile_id.as_deref(), agent.model.as_deref(), agent.effort.as_deref()),
+            (Some("codex"), Some("gpt"), Some("high"))
+        );
+        AgentSetupPatch::model("main", "codex", "gpt").clearing_effort().apply_to(&mut agent);
+        assert_eq!(agent.effort, None);
     }
 
     #[test]
@@ -200,16 +257,32 @@ mod tests {
     }
 
     #[test]
-    fn effort_options_follow_the_model_catalog() {
-        let models = [model("gpt", Some(&["low", "high"])), model("plain", Some(&[])), model("quiet", None)];
+    fn effort_options_are_low_medium_high_within_the_model_catalog() {
+        let models = [
+            model("gpt", Some(&["minimal", "low", "high", "xhigh"])),
+            model("plain", Some(&[])),
+            model("adaptive", Some(&["adaptive"])),
+            model("quiet", None),
+        ];
         assert_eq!(
             effort_options(Some(&models), Some("gpt"), None),
-            (vec!["default".into(), "off".into(), "low".into(), "high".into()], false)
+            (vec!["low".into(), "high".into()], false)
         );
-        assert_eq!(effort_options(Some(&models), Some("plain"), None), (vec!["default".into()], true));
-        let (fallback, unsupported) = effort_options(Some(&models), Some("quiet"), None);
-        assert_eq!(fallback.len(), 1 + FALLBACK_EFFORTS.len());
-        assert!(!unsupported);
+        assert_eq!(effort_options(Some(&models), Some("plain"), None), (vec![], true));
+        assert_eq!(effort_options(Some(&models), Some("adaptive"), None), (vec![], true));
+        assert_eq!(
+            effort_options(Some(&models), Some("quiet"), None),
+            (vec!["low".into(), "medium".into(), "high".into()], false)
+        );
+    }
+
+    #[test]
+    fn unsaved_effort_shows_as_medium() {
+        assert_eq!(DEFAULT_EFFORT, "medium");
+        assert_eq!(effort_label(DEFAULT_EFFORT), "Medium");
+        assert_eq!(saved_effort(Some("default")), None);
+        assert_eq!(saved_effort(Some("")), None);
+        assert_eq!(saved_effort(Some("high")), Some("high"));
     }
 
     #[test]
@@ -220,10 +293,12 @@ mod tests {
     }
 
     #[test]
-    fn setup_patches_clear_with_empty_strings() {
-        let auto = serde_json::to_value(AgentSetupPatch::model("main", None)).unwrap();
-        assert_eq!(auto, serde_json::json!({"name": "main", "create": false, "profileId": "", "model": ""}));
+    fn setup_patches_pin_a_model_and_clear_effort_with_empty_strings() {
+        let pinned = serde_json::to_value(AgentSetupPatch::model("main", "claude", "claude-opus-5-5")).unwrap();
+        assert_eq!(pinned, serde_json::json!({"name": "main", "create": false, "profileId": "claude", "model": "claude-opus-5-5"}));
         let effort = serde_json::to_value(AgentSetupPatch::effort("builder", DEFAULT_EFFORT)).unwrap();
-        assert_eq!(effort, serde_json::json!({"name": "builder", "create": false, "effort": ""}));
+        assert_eq!(effort, serde_json::json!({"name": "builder", "create": false, "effort": "medium"}));
+        let cleared = serde_json::to_value(AgentSetupPatch::model("main", "c", "m").clearing_effort()).unwrap();
+        assert_eq!(cleared["effort"], "");
     }
 }

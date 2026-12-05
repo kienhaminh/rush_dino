@@ -44,13 +44,15 @@ async fn list(client: &reqwest::Client, base: &str, id: &str) -> Value {
 
 async fn sync(client: &reqwest::Client, base: &str, id: &str) -> Value {
     client
-        .get(format!("{base}/api/providers/{id}/verify"))
+        .get(format!("{base}/api/providers/{id}/models?refresh=true"))
         .send()
         .await
         .unwrap()
         .error_for_status()
-        .unwrap();
-    list(client, base, id).await
+        .unwrap()
+        .json()
+        .await
+        .unwrap()
 }
 
 #[tokio::test]
@@ -92,17 +94,7 @@ async fn model_list_hides_old_gpt_versions_from_gateway_catalogs() {
     let client = reqwest::Client::new();
     let profile: Value = client.post(format!("{base}/api/profiles")).json(&json!({"name":"Gateway","provider_kind":"openrouter","auth_method":"apikey","base_url":format!("{upstream}/api/v1"),"api_key":"fixture-key"})).send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
     let id = profile["id"].as_str().unwrap();
-    let verification: Value = client
-        .get(format!("{base}/api/providers/{id}/verify"))
-        .send()
-        .await
-        .unwrap()
-        .error_for_status()
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    let listed = list(&client, &base, id).await;
+    let listed = sync(&client, &base, id).await;
     let actual: Vec<_> = listed
         .as_array()
         .unwrap()
@@ -112,7 +104,6 @@ async fn model_list_hides_old_gpt_versions_from_gateway_catalogs() {
     let mut expected = ids[5..].to_vec();
     expected.sort_unstable();
     assert_eq!(actual, expected);
-    assert_eq!(verification["modelCount"], actual.len());
     let cache = std::fs::read_dir(home.path().join("model-catalogs"))
         .unwrap()
         .next()

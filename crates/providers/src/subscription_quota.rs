@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::{sync::OnceLock, time::Duration};
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use reqwest::{redirect::Policy, Client, StatusCode};
@@ -8,6 +8,7 @@ use serde_json::Value;
 use rushdino_common::{AppError, Result};
 
 use crate::{
+    anthropic::CLAUDE_CLI_USER_AGENT,
     openai::codex_responses::extract_account_id,
     types::{AnthropicAuth, OpenAIAuth, ProviderConfig},
 };
@@ -50,25 +51,35 @@ pub struct QuotaWindow {
     pub resets_at: Option<String>,
 }
 
+fn quota_client() -> Result<Client> {
+    static CLIENT: OnceLock<std::result::Result<Client, ()>> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            Client::builder()
+                .redirect(Policy::none())
+                .timeout(REQUEST_TIMEOUT)
+                .build()
+                .map_err(|_| ())
+        })
+        .clone()
+        .map_err(|()| provider_error("subscription quota client could not be created"))
+}
+
 pub async fn fetch(config: &ProviderConfig) -> Result<SubscriptionQuotaSnapshot> {
-    let client = Client::builder()
-        .redirect(Policy::none())
-        .timeout(REQUEST_TIMEOUT)
-        .build()
-        .map_err(|_| provider_error("subscription quota client could not be created"))?;
+    let client = quota_client()?;
 
     match config {
         ProviderConfig::OpenAI {
-            auth: OpenAIAuth::Codex { access_token },
+            auth: auth @ (OpenAIAuth::Codex { .. } | OpenAIAuth::CodexProfile { .. }),
             base_url,
             ..
         } => {
-            let access_token = access_token.trim();
-            let account_id = extract_account_id(access_token)
+            let access_token = auth.oauth_token().await?;
+            let account_id = extract_account_id(&access_token)
                 .map_err(|_| provider_error("subscription quota account context is unavailable"))?;
             let response = client
                 .get(openai_usage_url(base_url.as_deref()))
-                .bearer_auth(access_token)
+                .bearer_auth(access_token.trim())
                 .header("chatgpt-account-id", account_id)
                 .header("cache-control", "no-store")
                 .send()
@@ -87,7 +98,7 @@ pub async fn fetch(config: &ProviderConfig) -> Result<SubscriptionQuotaSnapshot>
                 .get(anthropic_usage_url(base_url.as_deref()))
                 .bearer_auth(access_token)
                 .header("anthropic-beta", "oauth-2025-04-20")
-                .header("user-agent", "claude-cli/1.0.0")
+                .header("user-agent", CLAUDE_CLI_USER_AGENT)
                 .header("x-app", "cli")
                 .header("cache-control", "no-store")
                 .send()
@@ -538,5 +549,11 @@ mod tests {
                 unit: Some("usd".to_owned()),
             })
         );
+    }
+
+    #[test]
+    fn quota_client_initializes_and_matches_anthropic_user_agent() {
+        assert!(quota_client().is_ok());
+        assert_eq!(CLAUDE_CLI_USER_AGENT, "claude-cli/2.1.322");
     }
 }

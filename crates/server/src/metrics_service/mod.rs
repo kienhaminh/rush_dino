@@ -4,21 +4,28 @@ pub mod cache;
 pub mod compare;
 pub mod prompt_cache;
 pub mod services;
-pub mod subscriptions;
 pub mod tool_activity;
 pub mod tool_optimization;
 pub mod tool_quality;
 
-use std::collections::BTreeMap;
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::RwLock,
+    time::{Duration as StdDuration, Instant, SystemTime},
+};
 
 use chrono::{DateTime, Duration, FixedOffset, NaiveTime, SecondsFormat, TimeZone, Timelike, Utc};
 use rushdino_common::{AppError, Result};
 use serde::{Deserialize, Serialize};
-use sqlx::{Row, SqlitePool};
+use sqlx::{Row, SqliteConnection};
 
-use crate::state::AppState;
+use crate::{
+    provider_runtime::subscriptions::{self, SubscriptionMetrics},
+    state::AppState,
+};
 
 const TOP_TOOLS: usize = 10;
+pub(crate) const JUDGE_LOW_THRESHOLD: f64 = 0.4;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -28,7 +35,7 @@ pub struct MetricsQuery {
     pub tool_name: Option<String>,
 }
 
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Default, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MetricsTotals {
     pub conversations: i64,
@@ -50,7 +57,7 @@ pub struct MetricsTotals {
     pub log_errors: i64,
 }
 
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Default, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MetricsBucket {
     pub bucket: String,
@@ -69,7 +76,7 @@ pub struct MetricsBucket {
     latency: Averages,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelMetrics {
     pub provider: String,
@@ -81,7 +88,7 @@ pub struct ModelMetrics {
     pub cost_usd: f64,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolMetrics {
     pub name: String,
@@ -90,13 +97,13 @@ pub struct ToolMetrics {
     pub avg_duration_ms: Option<f64>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct LabelCount {
     pub label: String,
     pub count: i64,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MetricsResponse {
     pub range: String,
@@ -110,7 +117,7 @@ pub struct MetricsResponse {
     pub tool_optimization: tool_optimization::ToolOptimizationMetrics,
     pub tool_quality: tool_quality::ToolQualityMetrics,
     pub services: Vec<services::ServiceMetrics>,
-    pub subscriptions: Vec<subscriptions::SubscriptionMetrics>,
+    pub subscriptions: Vec<SubscriptionMetrics>,
     pub run_states: Vec<LabelCount>,
     pub run_kinds: Vec<LabelCount>,
     pub log_levels: Vec<LabelCount>,
@@ -146,59 +153,168 @@ fn average(sum: i64, count: i64) -> Option<f64> {
     (count > 0).then(|| sum as f64 / count as f64)
 }
 
-struct Window {
-    since: String,
-    format: &'static str,
-    modifier: String,
-    keys: Vec<String>,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BucketUnit {
+    Hour,
+    Day,
+}
+
+impl BucketUnit {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Hour => "hour",
+            Self::Day => "day",
+        }
+    }
+
+    pub(crate) fn sql_format(self) -> &'static str {
+        match self {
+            Self::Hour => "%Y-%m-%dT%H:00",
+            Self::Day => "%Y-%m-%d",
+        }
+    }
+}
+
+pub(crate) struct Window {
+    pub(crate) unit: BucketUnit,
+    pub(crate) since: String,
+    pub(crate) until: String,
+    pub(crate) until_exclusive: String,
+    pub(crate) modifier: String,
+    pub(crate) keys: Vec<String>,
 }
 
 impl Window {
-    fn new(range: &str, offset_minutes: i32, now: DateTime<Utc>) -> Result<(Self, &'static str)> {
+    pub(crate) fn new(range: &str, offset_minutes: i32, now: DateTime<Utc>) -> Result<Self> {
         let offset = FixedOffset::east_opt(offset_minutes * 60)
             .ok_or_else(|| AppError::Validation("invalid tzOffsetMinutes".into()))?;
         let local = now.with_timezone(&offset);
-        let (unit, format, step, count) = match range {
-            "24h" => ("hour", "%Y-%m-%dT%H:00", Duration::hours(1), 24),
-            "7d" => ("day", "%Y-%m-%d", Duration::days(1), 7),
-            "30d" => ("day", "%Y-%m-%d", Duration::days(1), 30),
+        let (unit, step, count) = match range {
+            "24h" => (BucketUnit::Hour, Duration::hours(1), 24),
+            "7d" => (BucketUnit::Day, Duration::days(1), 7),
+            "30d" => (BucketUnit::Day, Duration::days(1), 30),
             other => {
                 return Err(AppError::Validation(format!(
                     "range must be 24h, 7d or 30d, got {other}"
                 )));
             }
         };
-        let current = if unit == "hour" {
-            local
+        let current = match unit {
+            BucketUnit::Hour => local
                 .with_minute(0)
                 .and_then(|t| t.with_second(0))
-                .and_then(|t| t.with_nanosecond(0))
-        } else {
-            offset
+                .and_then(|t| t.with_nanosecond(0)),
+            BucketUnit::Day => offset
                 .from_local_datetime(&local.date_naive().and_time(NaiveTime::MIN))
-                .single()
+                .single(),
         }
         .ok_or_else(|| AppError::Validation("cannot floor time window".into()))?;
         let first = current - step * (count - 1);
+        let format = unit.sql_format();
         let keys = (0..count)
             .map(|i| (first + step * i).format(format).to_string())
             .collect();
-        Ok((
-            Self {
-                since: first
-                    .with_timezone(&Utc)
-                    .to_rfc3339_opts(SecondsFormat::Secs, false),
-                format,
-                modifier: format!("{offset_minutes} minutes"),
-                keys,
-            },
+        Ok(Self {
             unit,
-        ))
+            since: first
+                .with_timezone(&Utc)
+                .to_rfc3339_opts(SecondsFormat::Secs, false),
+            until: now.to_rfc3339_opts(SecondsFormat::Millis, true),
+            // +1s in `+00:00` sorts strictly above all same-second UTC variants (`+00:00`, `.fffZ`, `Z`).
+            until_exclusive: (now + Duration::seconds(1))
+                .to_rfc3339_opts(SecondsFormat::Secs, false),
+            modifier: format!("{offset_minutes} minutes"),
+            keys,
+        })
     }
 }
 
 pub(crate) fn window_start(range: &str, offset_minutes: i32, now: DateTime<Utc>) -> Result<String> {
-    Window::new(range, offset_minutes, now).map(|(window, _)| window.since)
+    Window::new(range, offset_minutes, now).map(|window| window.since)
+}
+
+const METRICS_CACHE_TTL: StdDuration = StdDuration::from_secs(5);
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct MetricsCacheKey {
+    range: String,
+    tz_offset_minutes: i32,
+    tool_name: Option<String>,
+}
+
+type DbWatermark = (i64, i64, i64, i64, i64);
+
+struct CachedMetricsEntry {
+    cached_at: Instant,
+    metrics_epoch: u64,
+    credentials_stamp: Option<(SystemTime, u64)>,
+    db_watermark: DbWatermark,
+    response: MetricsResponse,
+}
+
+async fn read_db_watermark(pool: &sqlx::SqlitePool) -> Result<DbWatermark> {
+    let row: DbWatermark = sqlx::query_as(
+        "SELECT \
+           COALESCE((SELECT head FROM conversation_change_meta WHERE id = 1), 0), \
+           COALESCE((SELECT MAX(rowid) FROM tool_invocations), 0), \
+           COALESCE((SELECT MAX(rowid) FROM runtime_logs), 0), \
+           COALESCE((SELECT MAX(rowid) FROM service_usage), 0), \
+           COALESCE((SELECT MAX(rowid) FROM trace_spans), 0)",
+    )
+    .fetch_one(pool)
+    .await?;
+    Ok(row)
+}
+
+/// 5s TTL in-memory cache for `GET /api/metrics` keyed by `(range, tz_offset, tool_name)`,
+/// invalidated immediately when quotas refresh, `credentials.toml` changes, or DB watermarks advance.
+#[derive(Default)]
+pub struct MetricsCache {
+    entries: RwLock<HashMap<MetricsCacheKey, CachedMetricsEntry>>,
+}
+
+impl MetricsCache {
+    fn get(
+        &self,
+        key: &MetricsCacheKey,
+        metrics_epoch: u64,
+        credentials_stamp: Option<(SystemTime, u64)>,
+        db_watermark: DbWatermark,
+    ) -> Option<MetricsResponse> {
+        let guard = self.entries.read().unwrap_or_else(|e| e.into_inner());
+        let entry = guard.get(key)?;
+        if entry.cached_at.elapsed() < METRICS_CACHE_TTL
+            && entry.metrics_epoch == metrics_epoch
+            && entry.credentials_stamp == credentials_stamp
+            && entry.db_watermark == db_watermark
+        {
+            Some(entry.response.clone())
+        } else {
+            None
+        }
+    }
+
+    fn insert(
+        &self,
+        key: MetricsCacheKey,
+        metrics_epoch: u64,
+        credentials_stamp: Option<(SystemTime, u64)>,
+        db_watermark: DbWatermark,
+        response: MetricsResponse,
+    ) {
+        let mut guard = self.entries.write().unwrap_or_else(|e| e.into_inner());
+        guard.retain(|_, entry| entry.cached_at.elapsed() < METRICS_CACHE_TTL);
+        guard.insert(
+            key,
+            CachedMetricsEntry {
+                cached_at: Instant::now(),
+                metrics_epoch,
+                credentials_stamp,
+                db_watermark,
+                response,
+            },
+        );
+    }
 }
 
 pub(crate) async fn collect_metrics(
@@ -210,11 +326,27 @@ pub(crate) async fn collect_metrics(
         .tz_offset_minutes
         .unwrap_or(0)
         .clamp(-14 * 60, 14 * 60);
-    let now = Utc::now();
-    let until = now.to_rfc3339_opts(SecondsFormat::Millis, true);
-    let (window, unit) = Window::new(&range, offset, now)?;
+    let cache_key = MetricsCacheKey {
+        range: range.clone(),
+        tz_offset_minutes: offset,
+        tool_name: query.tool_name.clone(),
+    };
     let pool = state.pool();
     let pool = pool.as_ref();
+    let metrics_epoch = state.runtime.metrics_epoch();
+    let credentials_stamp = state.config_store().credentials_stamp();
+    let db_watermark = read_db_watermark(pool).await?;
+    if let Some(cached) = state.metrics_cache.get(
+        &cache_key,
+        metrics_epoch,
+        credentials_stamp,
+        db_watermark,
+    ) {
+        return Ok(cached);
+    }
+    let now = Utc::now();
+    let window = Window::new(&range, offset, now)?;
+    let unit = window.unit;
 
     let mut buckets: BTreeMap<String, MetricsBucket> = window
         .keys
@@ -231,51 +363,45 @@ pub(crate) async fn collect_metrics(
         .collect();
     let mut totals = MetricsTotals::default();
 
-    let models = collect_usage(pool, &window, &mut buckets, &mut totals).await?;
-    let services = services::collect(
+    let usage_rows = rushdino_agent::tracing::usage::buckets(
         pool,
         &window.since,
-        window.format,
+        window.unit.sql_format(),
         &window.modifier,
-        &mut buckets,
-        &mut totals,
     )
     .await?;
-    collect_runs(pool, &window, &mut buckets, &mut totals).await?;
-    collect_tool_timeline(pool, &window, &mut buckets, &mut totals).await?;
 
-    totals.conversations = count(pool, "conversations", "created_at", &window).await?;
-    totals.messages = count(pool, "messages", "created_at", &window).await?;
+    // Run all server metrics queries inside one read transaction so they share a single
+    // SQLite snapshot and occupy at most one connection from the pool.
+    let mut tx = pool.begin().await?;
+    let conn: &mut SqliteConnection = &mut tx;
+    let service_rows = services::fetch(conn, &window).await?;
+    let run_rows = fetch_runs(conn, &window).await?;
+    let tool_timeline_rows = fetch_tool_timeline(conn, &window).await?;
+    let conversations = count(conn, "conversations", "created_at", &window).await?;
+    let messages = count(conn, "messages", "created_at", &window).await?;
+    let (run_states, run_kinds) = group_run_states_and_kinds(conn, &window).await?;
+    let log_levels = group(conn, "runtime_logs", "level", "created_at", &window).await?;
+    let tools = top_tools(conn, &window).await?;
+    let tool_activity = tool_activity::collect(conn, &window, query.tool_name.as_deref()).await?;
+    let tool_optimization = tool_optimization::collect(conn, &window).await?;
+    let cache = cache::collect(conn, &window.since).await?;
+    let tool_quality = tool_quality::collect(conn, &window).await?;
+    tx.commit().await?;
 
-    let run_states = group(pool, "runtime_runs", "state", "created_at", &window).await?;
-    let run_kinds = group(pool, "runtime_runs", "kind", "created_at", &window).await?;
-    let log_levels = group(pool, "runtime_logs", "level", "created_at", &window).await?;
+    let subscriptions = subscriptions::read_cached(&state.runtime).await?;
+
+    let models = fold_usage(usage_rows, &mut buckets, &mut totals);
+    let services = services::apply(service_rows, &mut buckets, &mut totals);
+    fold_runs(run_rows, &mut buckets, &mut totals);
+    fold_tool_timeline(tool_timeline_rows, &mut buckets, &mut totals);
+    totals.conversations = conversations;
+    totals.messages = messages;
     totals.log_errors = log_levels
         .iter()
         .filter(|item| item.label.eq_ignore_ascii_case("error"))
         .map(|item| item.count)
         .sum();
-
-    let tools = top_tools(pool, &window).await?;
-    let tool_activity = tool_activity::collect(
-        pool,
-        &window.since,
-        window.format,
-        &window.modifier,
-        &window.keys,
-        &until,
-        query.tool_name.as_deref(),
-    )
-    .await?;
-    let tool_optimization = tool_optimization::collect(
-        pool,
-        &window.since,
-        &until,
-        window.format,
-        &window.modifier,
-    )
-    .await?;
-    let cache = cache::collect(pool, &window.since).await?;
 
     let timeline = buckets
         .into_values()
@@ -286,9 +412,9 @@ pub(crate) async fn collect_metrics(
         })
         .collect();
 
-    Ok(MetricsResponse {
+    let response = MetricsResponse {
         range,
-        bucket_unit: unit.to_owned(),
+        bucket_unit: unit.as_str().to_owned(),
         since: window.since.clone(),
         totals,
         timeline,
@@ -296,29 +422,29 @@ pub(crate) async fn collect_metrics(
         tools,
         tool_activity,
         tool_optimization,
-        tool_quality: tool_quality::collect(pool, &window.since).await?,
+        tool_quality,
         services,
-        subscriptions: subscriptions::collect(state).await?,
+        subscriptions,
         run_states,
         run_kinds,
         log_levels,
         cache,
-    })
+    };
+    state.metrics_cache.insert(
+        cache_key,
+        metrics_epoch,
+        credentials_stamp,
+        db_watermark,
+        response.clone(),
+    );
+    Ok(response)
 }
 
-async fn collect_usage(
-    pool: &SqlitePool,
-    window: &Window,
+fn fold_usage(
+    rows: Vec<rushdino_agent::tracing::usage::UsageBucket>,
     buckets: &mut BTreeMap<String, MetricsBucket>,
     totals: &mut MetricsTotals,
-) -> Result<Vec<ModelMetrics>> {
-    let rows = rushdino_agent::tracing::usage::buckets(
-        pool,
-        &window.since,
-        window.format,
-        &window.modifier,
-    )
-    .await?;
+) -> Vec<ModelMetrics> {
 
     let mut models: BTreeMap<(String, String), ModelMetrics> = BTreeMap::new();
     let mut overall = Averages::default();
@@ -377,86 +503,116 @@ async fn collect_usage(
 
     let mut models: Vec<_> = models.into_values().collect();
     models.sort_by_key(|a| std::cmp::Reverse(a.total_tokens));
-    Ok(models)
+    models
 }
 
-async fn collect_runs(
-    pool: &SqlitePool,
-    window: &Window,
-    buckets: &mut BTreeMap<String, MetricsBucket>,
-    totals: &mut MetricsTotals,
-) -> Result<()> {
+struct RunBucketRow {
+    bucket: String,
+    runs: i64,
+    failed: i64,
+}
+
+async fn fetch_runs(conn: &mut SqliteConnection, window: &Window) -> Result<Vec<RunBucketRow>> {
     let rows = sqlx::query(
         "SELECT strftime(?1, created_at, ?2) AS bucket, COUNT(*) AS runs, \
                 SUM(state = 'failed') AS failed \
          FROM runtime_runs \
-         WHERE julianday(created_at) >= julianday(?3) \
+         WHERE created_at >= ?3 AND created_at < ?4 \
          GROUP BY bucket",
     )
-    .bind(window.format)
+    .bind(window.unit.sql_format())
     .bind(&window.modifier)
     .bind(&window.since)
-    .fetch_all(pool)
+    .bind(&window.until_exclusive)
+    .fetch_all(&mut *conn)
     .await?;
-    for row in rows {
-        let key: String = row.get("bucket");
-        let runs: i64 = row.get("runs");
-        let failed: i64 = row.get("failed");
-        totals.runs += runs;
-        totals.failed_runs += failed;
-        if let Some(bucket) = buckets.get_mut(&key) {
-            bucket.runs += runs;
-            bucket.failed_runs += failed;
-        }
-    }
-    Ok(())
+    Ok(rows
+        .into_iter()
+        .map(|row| RunBucketRow {
+            bucket: row.get("bucket"),
+            runs: row.get("runs"),
+            failed: row.get("failed"),
+        })
+        .collect())
 }
 
-async fn collect_tool_timeline(
-    pool: &SqlitePool,
-    window: &Window,
+fn fold_runs(
+    rows: Vec<RunBucketRow>,
     buckets: &mut BTreeMap<String, MetricsBucket>,
     totals: &mut MetricsTotals,
-) -> Result<()> {
+) {
+    for row in rows {
+        totals.runs += row.runs;
+        totals.failed_runs += row.failed;
+        if let Some(bucket) = buckets.get_mut(&row.bucket) {
+            bucket.runs += row.runs;
+            bucket.failed_runs += row.failed;
+        }
+    }
+}
+
+struct ToolBucketRow {
+    bucket: String,
+    calls: i64,
+    errors: i64,
+}
+
+async fn fetch_tool_timeline(
+    conn: &mut SqliteConnection,
+    window: &Window,
+) -> Result<Vec<ToolBucketRow>> {
     let rows = sqlx::query(
         "SELECT strftime(?1, created_at, ?2) AS bucket, COUNT(*) AS calls, \
                 SUM(is_error = 1 OR success = 0) AS errors \
          FROM tool_metrics_effective \
-         WHERE julianday(created_at) >= julianday(?3) \
+         WHERE created_at >= ?3 AND created_at < ?4 \
          GROUP BY bucket",
     )
-    .bind(window.format)
+    .bind(window.unit.sql_format())
     .bind(&window.modifier)
     .bind(&window.since)
-    .fetch_all(pool)
+    .bind(&window.until_exclusive)
+    .fetch_all(&mut *conn)
     .await?;
-    for row in rows {
-        let key: String = row.get("bucket");
-        let calls: i64 = row.get("calls");
-        let errors: i64 = row.get("errors");
-        totals.tool_calls += calls;
-        totals.tool_errors += errors;
-        if let Some(bucket) = buckets.get_mut(&key) {
-            bucket.tool_calls += calls;
-            bucket.tool_errors += errors;
-        }
-    }
-    Ok(())
+    Ok(rows
+        .into_iter()
+        .map(|row| ToolBucketRow {
+            bucket: row.get("bucket"),
+            calls: row.get("calls"),
+            errors: row.get("errors"),
+        })
+        .collect())
 }
 
-async fn top_tools(pool: &SqlitePool, window: &Window) -> Result<Vec<ToolMetrics>> {
+fn fold_tool_timeline(
+    rows: Vec<ToolBucketRow>,
+    buckets: &mut BTreeMap<String, MetricsBucket>,
+    totals: &mut MetricsTotals,
+) {
+    for row in rows {
+        totals.tool_calls += row.calls;
+        totals.tool_errors += row.errors;
+        if let Some(bucket) = buckets.get_mut(&row.bucket) {
+            bucket.tool_calls += row.calls;
+            bucket.tool_errors += row.errors;
+        }
+    }
+}
+
+async fn top_tools(conn: &mut SqliteConnection, window: &Window) -> Result<Vec<ToolMetrics>> {
     let rows = sqlx::query(
         "SELECT tool_name, COUNT(*) AS calls, SUM(is_error = 1 OR success = 0) AS errors, \
                 AVG(duration_ms) AS avg_duration \
          FROM tool_metrics_effective \
-         WHERE julianday(created_at) >= julianday(?1) \
+         WHERE created_at >= ?1 AND created_at < ?2 \
          GROUP BY tool_name \
          ORDER BY calls DESC, tool_name \
-         LIMIT ?2",
+         LIMIT ?3",
     )
     .bind(&window.since)
+    .bind(&window.until_exclusive)
     .bind(TOP_TOOLS as i64)
-    .fetch_all(pool)
+    .fetch_all(&mut *conn)
     .await?;
     Ok(rows
         .into_iter()
@@ -469,29 +625,69 @@ async fn top_tools(pool: &SqlitePool, window: &Window) -> Result<Vec<ToolMetrics
         .collect())
 }
 
-async fn count(pool: &SqlitePool, table: &str, column: &str, window: &Window) -> Result<i64> {
-    let sql = format!("SELECT COUNT(*) FROM {table} WHERE julianday({column}) >= julianday(?1)");
+async fn count(
+    conn: &mut SqliteConnection,
+    table: &'static str,
+    column: &'static str,
+    window: &Window,
+) -> Result<i64> {
+    let sql = format!("SELECT COUNT(*) FROM {table} WHERE {column} >= ?1 AND {column} < ?2");
     Ok(sqlx::query_scalar(&sql)
         .bind(&window.since)
-        .fetch_one(pool)
+        .bind(&window.until_exclusive)
+        .fetch_one(&mut *conn)
         .await?)
 }
 
+async fn group_run_states_and_kinds(
+    conn: &mut SqliteConnection,
+    window: &Window,
+) -> Result<(Vec<LabelCount>, Vec<LabelCount>)> {
+    let rows = sqlx::query(
+        "SELECT state, kind, COUNT(*) AS count FROM runtime_runs \
+         WHERE created_at >= ?1 AND created_at < ?2 \
+         GROUP BY state, kind",
+    )
+    .bind(&window.since)
+    .bind(&window.until_exclusive)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut state_counts: HashMap<String, i64> = HashMap::new();
+    let mut kind_counts: HashMap<String, i64> = HashMap::new();
+    for row in rows {
+        let state: String = row.get("state");
+        let kind: String = row.get("kind");
+        let count: i64 = row.get("count");
+        *state_counts.entry(state).or_default() += count;
+        *kind_counts.entry(kind).or_default() += count;
+    }
+    let to_sorted = |map: HashMap<String, i64>| {
+        let mut items: Vec<LabelCount> = map
+            .into_iter()
+            .map(|(label, count)| LabelCount { label, count })
+            .collect();
+        items.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.label.cmp(&b.label)));
+        items
+    };
+    Ok((to_sorted(state_counts), to_sorted(kind_counts)))
+}
+
 async fn group(
-    pool: &SqlitePool,
-    table: &str,
-    label: &str,
-    column: &str,
+    conn: &mut SqliteConnection,
+    table: &'static str,
+    label: &'static str,
+    column: &'static str,
     window: &Window,
 ) -> Result<Vec<LabelCount>> {
     let sql = format!(
         "SELECT {label} AS label, COUNT(*) AS count FROM {table} \
-         WHERE julianday({column}) >= julianday(?1) \
+         WHERE {column} >= ?1 AND {column} < ?2 \
          GROUP BY {label} ORDER BY count DESC, label"
     );
     let rows = sqlx::query(&sql)
         .bind(&window.since)
-        .fetch_all(pool)
+        .bind(&window.until_exclusive)
+        .fetch_all(&mut *conn)
         .await?;
     Ok(rows
         .into_iter()

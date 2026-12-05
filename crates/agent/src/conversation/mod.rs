@@ -30,6 +30,7 @@ pub struct ConversationRecord {
 
 pub struct ConversationManager {
     pub(super) pool: Arc<SqlitePool>,
+    pub(super) commit_notifier: Option<Arc<crate::ConversationCommitNotifier>>,
 }
 
 impl ConversationManager {
@@ -38,7 +39,24 @@ impl ConversationManager {
     }
 
     pub fn new(pool: Arc<SqlitePool>) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            commit_notifier: None,
+        }
+    }
+
+    pub fn with_commit_notifier(
+        mut self,
+        notifier: Arc<crate::ConversationCommitNotifier>,
+    ) -> Self {
+        self.commit_notifier = Some(notifier);
+        self
+    }
+
+    pub(crate) fn notify_commit(&self, conversation_id: &str) {
+        if let Some(notifier) = &self.commit_notifier {
+            notifier.notify_conversation(conversation_id);
+        }
     }
 }
 

@@ -35,9 +35,9 @@ Why: bots produce documents (plans, reports, release notes) that outlive the con
 
 ### A page beside a Space conversation
 
-- **Inside a Space**, a link to an Office page in a message (Build's session feed, the Office Dino panel) opens the page without leaving the screen. In Build the page opens as a [tab](spaces.md#workspace-tabs) in the session panel beside the thread, one tab per page (not on the desktop yet); in Office the page opens in the editor.
+- **Inside a Space**, a link to an Office page in a message (Build's session feed, the Office Dino panel) opens the page without leaving the screen. In Build the page opens as a [tab](spaces.md#workspace-tabs) in the session panel beside the thread, one tab per page; in Office the page opens in the editor.
 - **The page panel edits the page** with the same editor and saving rules as the Office screen, in one column: the title, properties and blocks, with **Open in Office** and **Close** (in Build, the tab's close button). A page in Trash, a missing page or Office switched off shows why instead.
-- **Elsewhere** (chat, Build's session feed while its page tab is not on the desktop yet), a page link `/spaces/office/<id>` opens the page in Office. Web links open in the system browser; other links do nothing.
+- **Elsewhere** (Home chat), a page link `/spaces/office/<id>` opens the page in Office. Web links open in the system browser; other links do nothing.
 
 Why: a report is read where it was announced, next to the work it reports on, without losing the session.
 

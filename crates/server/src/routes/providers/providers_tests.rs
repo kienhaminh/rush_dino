@@ -6,11 +6,13 @@ use rushdino_common::{
 };
 
 use crate::{
-    provider_profiles::{consume_pending_oauth_session, profile_supports_oauth_connect},
-    state::PendingOAuthStore,
+    pending_oauth::PendingOAuthStore,
+    provider_profiles::subscription_oauth::{
+        consume_pending_oauth_session, profile_supports_oauth_connect,
+    },
 };
 
-use super::{validate_create_profile_request, CreateProfileRequest};
+use super::profiles::CreateProfileRequest;
 
 fn profile(provider_kind: Provider, auth_method: AuthMethod) -> ProviderProfile {
     ProviderProfile {
@@ -63,13 +65,14 @@ fn create_profile_requires_an_api_key_only_for_api_key_auth() {
             false,
         ),
     ] {
-        let result = validate_create_profile_request(&CreateProfileRequest {
+        let result = CreateProfileRequest {
             name: case.to_owned(),
             provider_kind,
             auth_method,
             base_url,
             api_key: None,
-        });
+        }
+        .validate();
         match result {
             Ok(()) => assert!(valid, "{case}: accepted"),
             Err(err) => {
@@ -80,12 +83,11 @@ fn create_profile_requires_an_api_key_only_for_api_key_auth() {
     }
 }
 
-#[tokio::test]
-async fn oauth_complete_rejects_unknown_pending_session() {
+#[test]
+fn oauth_complete_rejects_unknown_pending_session() {
     let store = PendingOAuthStore::new();
     let error =
         consume_pending_oauth_session(&store, "missing", Duration::from_secs(300), Instant::now())
-            .await
             .expect_err("missing session should fail");
 
     assert!(error.to_string().contains("expired"));

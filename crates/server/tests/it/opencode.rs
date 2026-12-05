@@ -323,17 +323,9 @@ async fn live_catalog_lists_routes_and_marks_free_models() {
     .await
     .unwrap();
     let id = zen["id"].as_str().unwrap();
-    let verify_url = format!("{base}/api/providers/{id}/verify");
-    let models_url = format!("{base}/api/providers/{id}/models");
+    let refresh_url = format!("{base}/api/providers/{id}/models?refresh=true");
 
-    client
-        .get(&verify_url)
-        .send()
-        .await
-        .unwrap()
-        .error_for_status()
-        .unwrap();
-    let (source, live) = listed(&client, &models_url).await;
+    let (source, live) = listed(&client, &refresh_url).await;
     assert_eq!(source, "opencode_api");
     let ids: Vec<&str> = live.iter().map(|m| m["id"].as_str().unwrap()).collect();
     assert_eq!(ids, ["glm-5.3", "brand-new-free"]);
@@ -353,14 +345,7 @@ async fn live_catalog_lists_routes_and_marks_free_models() {
     assert_eq!(reply["content"], "messages:brand-new-free");
 
     state.lock().unwrap().live = axum::http::StatusCode::SERVICE_UNAVAILABLE;
-    client
-        .get(&verify_url)
-        .send()
-        .await
-        .unwrap()
-        .error_for_status()
-        .unwrap();
-    let (source, kept) = listed(&client, &models_url).await;
+    let (source, kept) = listed(&client, &refresh_url).await;
     assert_eq!(source, "cached_catalog");
     assert_eq!(kept, live);
 
@@ -377,14 +362,7 @@ async fn live_catalog_lists_routes_and_marks_free_models() {
         state.live = axum::http::StatusCode::OK;
         state.metadata = axum::http::StatusCode::SERVICE_UNAVAILABLE;
     }
-    client
-        .get(&verify_url)
-        .send()
-        .await
-        .unwrap()
-        .error_for_status()
-        .unwrap();
-    let (_, without_metadata) = listed(&client, &models_url).await;
+    let (_, without_metadata) = listed(&client, &refresh_url).await;
     let ids: Vec<&str> = without_metadata
         .iter()
         .map(|m| m["id"].as_str().unwrap())
