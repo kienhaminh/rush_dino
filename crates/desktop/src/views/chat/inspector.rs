@@ -157,7 +157,7 @@ pub fn render_inspector(
                             .w_full()
                             .items_center()
                             .gap_2()
-                            .pt_4()
+                            .pt_6()
                             .pb_1()
                             .child(render_bot_avatar(agent.as_ref(), &active_bot_id, 84.0, cx))
                             .child(
