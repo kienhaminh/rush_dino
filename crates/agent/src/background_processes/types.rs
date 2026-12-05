@@ -92,6 +92,13 @@ pub struct ProcessView {
     pub cursor: u64,
 }
 
+/// A process that ended, with its last output lines, as sent to [`super::BackgroundProcesses::subscribe_ended`].
+#[derive(Debug, Clone)]
+pub struct ProcessEnded {
+    pub process: ProcessView,
+    pub tail: Vec<String>,
+}
+
 /// A command admitted to run in the background.
 pub struct Launch {
     pub command: String,
@@ -261,6 +268,8 @@ pub(super) struct Entry {
     /// Bumped on every output line and state change.
     pub changed: watch::Sender<u64>,
     pub stop: mpsc::Sender<&'static str>,
+    /// Set once a read of this process (get, logs, wait) has shown its owner that it ended.
+    pub end_seen: std::sync::atomic::AtomicBool,
 }
 
 impl Entry {
@@ -280,6 +289,14 @@ impl Entry {
 
     pub(super) fn running(&self) -> bool {
         self.status().state == State::Running
+    }
+
+    /// Notes that a read just showed the process's state: once it has ended, its owner knows.
+    pub(super) fn note_read(&self) {
+        if !self.running() {
+            self.end_seen
+                .store(true, std::sync::atomic::Ordering::Release);
+        }
     }
 
     pub(super) fn view(&self) -> ProcessView {

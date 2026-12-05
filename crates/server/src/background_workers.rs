@@ -40,6 +40,11 @@ impl AppState {
                     })
                     .await;
 
+                let runtime_weak = Arc::downgrade(&self.runtime);
+                self.workers
+                    .spawn_cancellable(move |cancel| run_process_wake_worker(runtime_weak, cancel))
+                    .await;
+
                 let booted = chrono::Utc::now();
                 self.workers
                     .spawn_periodic(
@@ -111,5 +116,56 @@ impl AppState {
         self.telegram.shutdown().await;
         self.mcp_manager.shutdown().await;
         self.runtime.background_processes().shutdown().await;
+    }
+}
+
+/// Wakes Dino for each background process of its that ends while nobody is watching it
+/// (`rushdino_agent::process_wake`), through whichever engine is current at the time.
+async fn run_process_wake_worker(
+    runtime: std::sync::Weak<crate::runtime_state::RuntimeState>,
+    cancel: tokio_util::sync::CancellationToken,
+) {
+    let Some(rt) = runtime.upgrade() else {
+        return;
+    };
+    let mut ended = rt.background_processes().subscribe_ended();
+    drop(rt);
+    loop {
+        let event = tokio::select! {
+            () = cancel.cancelled() => break,
+            event = ended.recv() => event,
+        };
+        let event = match event {
+            Ok(event) => event,
+            Err(tokio::sync::broadcast::error::RecvError::Lagged(missed)) => {
+                tracing::warn!(missed, "process-ended events dropped");
+                continue;
+            }
+            Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+        };
+        if !rushdino_agent::process_wake::should_wake(&event.process) {
+            continue;
+        }
+        let runtime = runtime.clone();
+        let cancel = cancel.clone();
+        tokio::spawn(async move {
+            let Some(rt) = runtime.upgrade() else {
+                return;
+            };
+            let Ok(engine) = rt.engine() else {
+                return;
+            };
+            let processes = rt.background_processes().clone();
+            drop(rt);
+            let id = event.process.id.clone();
+            tokio::select! {
+                () = cancel.cancelled() => {}
+                woke = engine.wake_for_ended_process(&processes, event) => {
+                    if let Err(error) = woke {
+                        tracing::warn!(process = %id, %error, "could not wake Dino for an ended process");
+                    }
+                }
+            }
+        });
     }
 }

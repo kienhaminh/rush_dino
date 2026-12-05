@@ -34,8 +34,8 @@ use crate::{
 
 pub use helpers::{backgrounding_hint, command_from_words};
 pub use types::{
-    reason, Launch, LogPage, LogQuery, Owner, ProcessView, State, WaitOutcome, WaitQuery,
-    WaitResult,
+    reason, Launch, LogPage, LogQuery, Owner, ProcessEnded, ProcessView, State, WaitOutcome,
+    WaitQuery, WaitResult,
 };
 use types::{Entry, ProcessLog, ProcessTrace, Record, Status};
 
@@ -61,6 +61,8 @@ const WAIT_TAIL: usize = 20;
 pub(super) const RECORDS: &str = "running.json";
 /// Set in every background process's environment to its ID.
 pub const MARKER_ENV: &str = "RUSHDINO_BACKGROUND_PROCESS";
+/// Ended-process events buffered for slow subscribers.
+const ENDED_CAPACITY: usize = 64;
 
 /// The server's background processes, in memory: they die with the server, which stops them at
 /// shutdown and stops a crashed server's leftovers when it starts again.
@@ -69,6 +71,7 @@ pub struct BackgroundProcesses {
     entries: Mutex<Vec<Arc<Entry>>>,
     start_lock: Mutex<()>,
     records_lock: Mutex<()>,
+    ended: tokio::sync::broadcast::Sender<ProcessEnded>,
 }
 
 impl BackgroundProcesses {
@@ -81,6 +84,23 @@ impl BackgroundProcesses {
             entries: Mutex::new(Vec::new()),
             start_lock: Mutex::new(()),
             records_lock: Mutex::new(()),
+            ended: tokio::sync::broadcast::channel(ENDED_CAPACITY).0,
+        })
+    }
+
+    /// Every process that ends from now on, once each, with its last output lines.
+    pub fn subscribe_ended(&self) -> tokio::sync::broadcast::Receiver<ProcessEnded> {
+        self.ended.subscribe()
+    }
+
+    pub(super) fn announce_ended(&self, ended: ProcessEnded) {
+        let _ = self.ended.send(ended);
+    }
+
+    /// Whether a read (get, logs, wait) has already shown process `id`'s end to its owner.
+    pub fn end_seen(&self, id: &str) -> bool {
+        self.entries().iter().any(|entry| {
+            entry.id == id && entry.end_seen.load(std::sync::atomic::Ordering::Acquire)
         })
     }
 
@@ -239,6 +259,7 @@ impl BackgroundProcesses {
             }),
             changed,
             stop,
+            end_seen: std::sync::atomic::AtomicBool::new(false),
         });
         let readers = [
             child
@@ -289,7 +310,10 @@ impl BackgroundProcesses {
     }
 
     pub fn get(&self, caller: Option<&Caller>, key: &str) -> Result<ProcessView> {
-        Ok(self.find(caller, key)?.view())
+        let entry = self.find(caller, key)?;
+        let view = entry.view();
+        entry.note_read();
+        Ok(view)
     }
 
     /// The process `key` names (its ID, or its name, a running one first) that `caller` sees.
@@ -353,10 +377,9 @@ impl BackgroundProcesses {
             grep: grep.as_ref(),
             stream: query.stream,
         });
-        Ok(LogPage {
-            process: entry.view(),
-            page,
-        })
+        let process = entry.view();
+        entry.note_read();
+        Ok(LogPage { process, page })
     }
 
     /// Waits until an output line matches `for_output`, or, without it, until the process ends;
@@ -412,10 +435,12 @@ impl BackgroundProcesses {
                     .lines
             }
         };
+        let process = entry.view();
+        entry.note_read();
         Ok(WaitOutcome {
             outcome: outcome.0,
             line: outcome.1,
-            process: entry.view(),
+            process,
             tail,
         })
     }

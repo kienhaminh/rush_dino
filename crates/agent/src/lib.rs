@@ -21,6 +21,7 @@ pub mod conversation_updates;
 pub mod dreaming;
 pub mod engine;
 pub mod event_triggers;
+pub mod process_wake;
 pub use engine::background_processes as engine_background_processes;
 pub use engine::bootstrap as engine_bootstrap;
 pub use engine::deps as engine_deps;

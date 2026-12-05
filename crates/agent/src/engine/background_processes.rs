@@ -11,7 +11,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    background_processes::{BackgroundProcesses, Launch, ProcessView},
+    background_processes::{BackgroundProcesses, Launch, ProcessEnded, ProcessView},
     caller::Caller,
     safety::Safety,
     system_broker::{SharedShellExecutor, ShellExecRequest},
@@ -133,5 +133,16 @@ impl AgentEngine {
         request: StartProcess,
     ) -> Result<ProcessView> {
         self.process_launcher.start(caller, request).await
+    }
+}
+
+impl AgentEngine {
+    /// Wakes Dino for a background process of its that ended unseen (`crate::process_wake`).
+    pub async fn wake_for_ended_process(
+        &self,
+        processes: &BackgroundProcesses,
+        ended: ProcessEnded,
+    ) -> Result<bool> {
+        crate::process_wake::deliver(processes, &self.pool, &self.message_store, ended).await
     }
 }

@@ -156,6 +156,20 @@ pub(super) async fn supervise(
     entry.changed.send_modify(|version| *version += 1);
     if let Some(registry) = registry.upgrade() {
         registry.write_records();
+        let tail = entry
+            .output()
+            .select(&crate::background_process_output::Selection {
+                tail: Some(WAIT_TAIL),
+                ..Default::default()
+            })
+            .lines
+            .into_iter()
+            .map(|l| l.text)
+            .collect();
+        registry.announce_ended(super::ProcessEnded {
+            process: entry.view(),
+            tail,
+        });
     }
 }
 
