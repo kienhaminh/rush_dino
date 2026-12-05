@@ -218,6 +218,25 @@ impl InboxDispatcher {
                     .await;
                 }
             }
+            if let Err(err) = &processed {
+                if super::is_operator_cancelled(err) {
+                    // Stopped on purpose: not the teammate's failure, nothing for Main to redo.
+                    self.fail_message(&message.id, super::OPERATOR_CANCELLED)
+                        .await?;
+                    let _ = crate::bot_tasks::BotTaskStore::new(
+                        self.turn.conversation.pool().clone(),
+                    )
+                    .sync_from_message(&message.id, crate::bot_tasks::BotTaskStatus::Blocked)
+                    .await;
+                    tracing::info!(
+                        agent = %agent_id,
+                        queue_key,
+                        message_id = %message.id,
+                        "inbox message cancelled by an abort"
+                    );
+                    continue;
+                }
+            }
             self.safety
                 .record_agent_outcome(&agent_id, &message.id, &processed)
                 .await;

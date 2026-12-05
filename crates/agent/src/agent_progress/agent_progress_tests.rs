@@ -58,6 +58,7 @@ fn derives_all_six_working_moods_with_clear_precedence() {
             content: "queued work".to_owned(),
             state: AgentMessageState::Pending,
             kind: "request".to_owned(),
+            is_reply: false,
         }],
         &[],
         &empty_paused,
@@ -91,6 +92,7 @@ fn derives_all_six_working_moods_with_clear_precedence() {
             content: "Draft summary from these notes".to_owned(),
             state: AgentMessageState::Pending,
             kind: "handoff".to_owned(),
+            is_reply: false,
         }],
         &[],
         &empty_paused,
@@ -171,6 +173,41 @@ fn main_bot_tracks_desktop_runs_and_pending_approvals() {
 }
 
 #[test]
+fn own_reply_waiting_for_a_busy_recipient_does_not_keep_sender_collaborating() {
+    let empty_paused = HashSet::new();
+    let deliverable = ActiveMessageSignal {
+        from_agent: "scout".to_owned(),
+        to_agent: "main".to_owned(),
+        content: "Here is the finished summary".to_owned(),
+        state: AgentMessageState::Pending,
+        kind: "response".to_owned(),
+        is_reply: true,
+    };
+    let scout = derive_agent_live_status(
+        "scout",
+        ItemHealth::default(),
+        &[],
+        std::slice::from_ref(&deliverable),
+        &[],
+        &empty_paused,
+    );
+    assert_eq!(scout.mood, AgentMood::Idle);
+    assert_eq!(scout.active_task, None);
+
+    // A new request the bot sent still counts as collaborating.
+    let request = ActiveMessageSignal { is_reply: false, ..deliverable };
+    let scout = derive_agent_live_status(
+        "scout",
+        ItemHealth::default(),
+        &[],
+        std::slice::from_ref(&request),
+        &[],
+        &empty_paused,
+    );
+    assert_eq!(scout.mood, AgentMood::Collaborating);
+}
+
+#[test]
 fn sender_is_not_stuck_collaborating_when_recipient_is_paused() {
     let paused = HashSet::from(["scribe"]);
     let msg = ActiveMessageSignal {
@@ -179,6 +216,7 @@ fn sender_is_not_stuck_collaborating_when_recipient_is_paused() {
         content: "Waiting on paused peer".to_owned(),
         state: AgentMessageState::Pending,
         kind: "request".to_owned(),
+        is_reply: false,
     };
     let scout = derive_agent_live_status(
         "scout",

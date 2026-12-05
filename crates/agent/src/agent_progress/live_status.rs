@@ -46,7 +46,8 @@ pub async fn derive_agent_statuses(
         },
         async {
             sqlx::query(
-                "SELECT from_agent, to_agent, content, state, kind \
+                "SELECT from_agent, to_agent, content, state, kind, \
+                 reply_to_message_id IS NOT NULL AS is_reply \
                  FROM agent_messages \
                  WHERE state IN ('pending', 'processing') \
                  ORDER BY created_at DESC",
@@ -109,6 +110,7 @@ pub async fn derive_agent_statuses(
             content: row.try_get("content")?,
             state,
             kind: row.try_get("kind")?,
+            is_reply: row.try_get("is_reply")?,
         });
     }
 
@@ -416,7 +418,10 @@ fn is_collaborating_message(
         return matches!(msg.kind.as_str(), "handoff" | "question" | "review_request")
             || !matches!(msg.from_agent.as_str(), "operator" | "main" | "loop");
     }
+    // A bot's own reply is a finished deliverable: it is not working while
+    // the recipient has yet to read it.
     if msg.from_agent == agent_id
+        && !msg.is_reply
         && matches!(
             msg.state,
             AgentMessageState::Pending | AgentMessageState::Processing
