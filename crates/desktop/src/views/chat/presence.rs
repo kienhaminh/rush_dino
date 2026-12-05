@@ -14,7 +14,7 @@ use gpui::{
 };
 use gpui_component::tooltip::Tooltip;
 
-use crate::models::{AgentSummary, ConversationRun};
+use crate::models::{AgentMood, AgentSummary, ConversationRun};
 use crate::theme::{ActiveRushTheme as _, RADIUS_PILL};
 use crate::views::chat::avatar::{BotAvatarExpression, render_bot_avatar_as, resolve_bot_avatar};
 
@@ -56,6 +56,19 @@ impl BotPresence {
                 }
             }
             _ => Self::Idle,
+        }
+    }
+
+    /// Presence of a peer bot from its server-reported mood, approvals it waits on, and
+    /// whether a message to it is being worked on.
+    pub fn of_peer(agent: &AgentSummary, has_message_in_progress: bool) -> Self {
+        match agent.mood {
+            AgentMood::Blocked => Self::Blocked,
+            AgentMood::WaitingApproval => Self::Blocked,
+            _ if agent.pending_approval_count > 0 => Self::Blocked,
+            AgentMood::Focused | AgentMood::Researching | AgentMood::Collaborating => Self::Working,
+            AgentMood::Idle if has_message_in_progress => Self::Working,
+            AgentMood::Idle => Self::Idle,
         }
     }
 
@@ -371,6 +384,22 @@ mod tests {
         );
         assert_eq!(BotPresence::of_run(Some(&run("failed", None)), false), BotPresence::Blocked);
         assert_eq!(BotPresence::of_run(Some(&run("completed", None)), false), BotPresence::Idle);
+    }
+
+    #[test]
+    fn peers_read_their_mood_and_approvals() {
+        let mut agent: AgentSummary =
+            serde_json::from_value(serde_json::json!({"id": "reviewer", "name": "Reviewer"}))
+                .expect("minimal agent");
+        assert_eq!(BotPresence::of_peer(&agent, false), BotPresence::Idle);
+        assert_eq!(BotPresence::of_peer(&agent, true), BotPresence::Working);
+        agent.mood = AgentMood::Researching;
+        assert_eq!(BotPresence::of_peer(&agent, false), BotPresence::Working);
+        agent.pending_approval_count = 1;
+        assert_eq!(BotPresence::of_peer(&agent, false), BotPresence::Blocked);
+        agent.pending_approval_count = 0;
+        agent.mood = AgentMood::WaitingApproval;
+        assert!(BotPresence::of_peer(&agent, false).needs_you());
     }
 
     #[test]

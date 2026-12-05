@@ -113,11 +113,7 @@ pub fn render_sidebar(
     let peer_presence: std::collections::HashMap<String, BotPresence> = peers
         .iter()
         .map(|a| {
-            let raw = if working_peers.contains(&a.id) {
-                BotPresence::Working
-            } else {
-                BotPresence::Idle
-            };
+            let raw = BotPresence::of_peer(a, working_peers.contains(&a.id));
             (a.id.clone(), settle(&a.id, raw))
         })
         .collect();
