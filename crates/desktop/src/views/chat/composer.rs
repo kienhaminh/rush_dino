@@ -4,7 +4,7 @@ use gpui::{
 };
 use gpui_component::{
     Disableable as _, Icon, IconName,
-    button::{Button, ButtonVariants as _},
+    button::{Button, ButtonCustomVariant, ButtonVariants as _},
     h_flex,
     input::Textarea,
     v_flex,
@@ -17,6 +17,7 @@ use crate::theme::{
     ActiveRushTheme as _, COLUMN_MAX_WIDTH, RADIUS_LG, RADIUS_PILL, RADIUS_SM, TYPE_BODY,
     TYPE_SECONDARY, destructive_button, ghost_button, icon_button,
 };
+use crate::views::chat::avatar::bot_accent;
 use crate::views::chat::view::ChatView;
 
 /// Composer icon buttons: DESIGN default control height.
@@ -33,7 +34,13 @@ pub fn render_composer(
     let rush = *cx.rush_theme();
     let app_state = view.app_state().read(cx);
     let server_ready = app_state.server_status.is_ready();
-    let is_main = app_state.active_bot_id.as_deref().unwrap_or("main") == "main";
+    let active_bot_id = app_state.active_bot_id.as_deref().unwrap_or("main");
+    let is_main = active_bot_id == "main";
+    // The send button wears the color of the bot it sends to.
+    let accent = bot_accent(
+        app_state.agents.iter().find(|a| a.id == active_bot_id),
+        active_bot_id,
+    );
     let is_active_run = is_main
         && app_state
             .conversation_state
@@ -227,7 +234,13 @@ pub fn render_composer(
                         .child(
                             div().pb_1().child(
                                 Button::new("chat-send")
-                                    .primary()
+                                    .custom(
+                                        ButtonCustomVariant::new(cx)
+                                            .color(accent.fill)
+                                            .foreground(accent.on_fill)
+                                            .hover(accent.fill.opacity(0.88))
+                                            .active(accent.fill.opacity(0.76)),
+                                    )
                                     .w(px(COMPOSER_BUTTON))
                                     .h(px(COMPOSER_BUTTON))
                                     .p_0()

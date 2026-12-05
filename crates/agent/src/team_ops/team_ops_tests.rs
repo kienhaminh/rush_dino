@@ -184,6 +184,38 @@ fn persist_teammate_preserves_description_and_clears_optional_fields() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// Ways a new bot's color can go wrong: two bots share a color while others are free; an
+// update recolors an existing bot; a chosen avatar is overridden; a bot without an avatar
+// changes shape or face when it gets one.
+#[test]
+fn new_bots_take_a_color_no_other_bot_shows_and_keep_it() {
+    let dir = temp_dir();
+    let manager = AgentManager::new(dir.clone());
+
+    let mut colors = vec![crate::agent_manager::shown_avatar_color("main", None).to_owned()];
+    for ix in 0..11 {
+        let bot = persist_teammate(&manager, persist_input(&format!("bot-{ix}"), "Helps")).unwrap();
+        let avatar = bot.avatar.expect("a new bot gets an avatar");
+        assert!(!colors.contains(&avatar.color), "{} reused {}", bot.name, avatar.color);
+        assert_eq!(crate::agent_manager::validate_avatar(&avatar).unwrap(), avatar);
+        colors.push(avatar.color);
+    }
+
+    let before = manager.get("bot-0").unwrap().avatar;
+    let updated = persist_teammate(&manager, persist_input("bot-0", "Still helps")).unwrap();
+    assert_eq!(updated.avatar, before, "an update keeps the color");
+
+    let mut chosen = persist_input("chosen", "Picked its own");
+    chosen.avatar = Some(BotAvatarSpec {
+        shape: "cloud".to_owned(),
+        expression: "shy".to_owned(),
+        color: "blue".to_owned(),
+    });
+    assert_eq!(persist_teammate(&manager, chosen).unwrap().avatar.unwrap().color, "blue");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn newly_created_bots_default_to_gpt_6_2_sol_unless_tier_or_model_given() {
     let dir = temp_dir();

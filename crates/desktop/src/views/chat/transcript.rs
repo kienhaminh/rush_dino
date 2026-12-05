@@ -20,6 +20,7 @@ use crate::theme::{
     ActiveRushTheme as _, COLUMN_MAX_WIDTH, RADIUS_PILL, RushTheme,
     TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, ghost_button,
 };
+use crate::views::chat::avatar::bot_accent;
 use crate::views::chat::presence::{
     BotPresence, render_presence_avatar, repaint_after, settle_presence,
 };
@@ -1248,6 +1249,7 @@ fn render_transcript_header(
     cx: &mut Context<ChatView>,
 ) -> AnyElement {
     let inspector_open = view.inspector_open();
+    let accent = bot_accent(agent, bot_id);
     let tooltip = if inspector_open {
         format!("Hide {bot_name} details")
     } else {
@@ -1279,10 +1281,11 @@ fn render_transcript_header(
                 // control shadow, so text scrolling under it shows through softly.
                 .bg(rush.surface.opacity(0.86))
                 .border_1()
-                .border_color(rush.hair)
+                // The ring carries the bot's color, like its avatar and the send button.
+                .border_color(accent.fill.opacity(0.6))
                 .shadow(rush.shadow_control())
                 .cursor_pointer()
-                .hover(|s| s.bg(rush.surface))
+                .hover(move |s| s.bg(rush.surface).border_color(accent.fill))
                 .active(|s| s.bg(rush.selection))
                 .tooltip(move |window, cx| {
                     gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)

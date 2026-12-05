@@ -43,6 +43,50 @@ pub const BOT_AVATAR_COLORS: [&str; 12] = [
     "cream",
 ];
 
+/// Resting faces a bot gets by default (the desktop's `BotAvatarExpression::CALM`, same order).
+const CALM_EXPRESSIONS: [&str; 6] = ["neutral", "attentive", "happy", "curious", "proud", "shy"];
+
+/// FNV-1a over UTF-16 units: the same seed the desktop uses to draw a bot without an avatar.
+fn avatar_seed(id: &str) -> u32 {
+    let mut h: u32 = 2_166_136_261;
+    for unit in if id.is_empty() { "bot" } else { id }.encode_utf16() {
+        h ^= u32::from(unit);
+        h = h.wrapping_mul(16_777_619);
+    }
+    h
+}
+
+/// The color a bot shows: its avatar's, else the one its id hashes to (Main is always blue).
+pub fn shown_avatar_color(id: &str, avatar: Option<&BotAvatarSpec>) -> &'static str {
+    if id == "main" {
+        return "blue";
+    }
+    if let Some(color) = avatar.and_then(|a| {
+        let wanted = a.color.trim().to_ascii_lowercase();
+        BOT_AVATAR_COLORS.iter().find(|c| **c == wanted)
+    }) {
+        return color;
+    }
+    BOT_AVATAR_COLORS[((avatar_seed(id) >> 8) as usize) % BOT_AVATAR_COLORS.len()]
+}
+
+/// A new bot's avatar: the shape and face its id hashes to, and the first palette color no
+/// other bot shows, starting from its hashed one, so the roster stays easy to tell apart.
+/// When all colors are taken it keeps the hashed one.
+pub fn default_avatar_for_new_bot(id: &str, taken: &[&str]) -> BotAvatarSpec {
+    let seed = avatar_seed(id);
+    let start = ((seed >> 8) as usize) % BOT_AVATAR_COLORS.len();
+    let color = (0..BOT_AVATAR_COLORS.len())
+        .map(|step| BOT_AVATAR_COLORS[(start + step) % BOT_AVATAR_COLORS.len()])
+        .find(|c| !taken.contains(c))
+        .unwrap_or(BOT_AVATAR_COLORS[start]);
+    BotAvatarSpec {
+        shape: BOT_AVATAR_SHAPES[(seed as usize) % BOT_AVATAR_SHAPES.len()].to_owned(),
+        expression: CALM_EXPRESSIONS[((seed >> 4) as usize) % CALM_EXPRESSIONS.len()].to_owned(),
+        color: color.to_owned(),
+    }
+}
+
 /// Procedural face configuration stored per bot in `bots.avatar_json`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -170,4 +214,30 @@ pub struct AgentTemplate {
     /// True when this bot is the designated Lead for its Space.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub space_lead: bool,
+}
+
+#[cfg(test)]
+mod avatar_default_tests {
+    use super::*;
+
+    #[test]
+    fn the_seed_matches_the_desktop_hash() {
+        // Pinned in crates/desktop `avatar.rs` too: both sides must draw the same default face.
+        assert_eq!(avatar_seed("architect"), 172_442_964);
+    }
+
+    #[test]
+    fn a_free_hashed_color_is_kept_so_the_bot_looks_as_it_did() {
+        let spec = default_avatar_for_new_bot("architect", &[]);
+        assert_eq!(spec.color, shown_avatar_color("architect", None));
+        assert!(validate_avatar(&spec).is_ok());
+    }
+
+    #[test]
+    fn a_taken_color_moves_to_the_next_free_one_and_a_full_palette_keeps_the_hash() {
+        let hashed = shown_avatar_color("architect", None);
+        let spec = default_avatar_for_new_bot("architect", &[hashed]);
+        assert_ne!(spec.color, hashed);
+        assert_eq!(default_avatar_for_new_bot("architect", &BOT_AVATAR_COLORS).color, hashed);
+    }
 }
