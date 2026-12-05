@@ -80,8 +80,13 @@ pub fn render_inspector(
         .enumerate()
         .map(|(index, item)| {
             let status = task_status_label(&item.status);
-            let meta = if is_main_id(&active_bot_id) && item.assigned_agent.is_none() {
-                format!("{status} · Unassigned")
+            // Dino sees the whole team's list, so each row also names who it is for.
+            let meta = if is_main_id(&active_bot_id) {
+                let who = match item.assigned_agent.as_deref() {
+                    Some(id) => agent_display_name(&app_state.agents, id),
+                    None => "Unassigned".to_owned(),
+                };
+                format!("{status} · {who}")
             } else {
                 status.to_owned()
             };
@@ -626,6 +631,18 @@ fn work_mark(mark: WorkMark, rush: RushTheme) -> AnyElement {
 
 fn is_main_id(id: &str) -> bool {
     id == "main"
+}
+
+/// Bot display name for a task assignee (`main` is Dino).
+fn agent_display_name(agents: &[crate::models::AgentSummary], id: &str) -> String {
+    if is_main_id(id) {
+        return "Dino".to_owned();
+    }
+    agents
+        .iter()
+        .find(|a| a.id == id)
+        .map(|a| a.name.clone())
+        .unwrap_or_else(|| "Another bot".to_owned())
 }
 
 /// Readable Space name from its slug id (`build-squad` -> `Build squad`).

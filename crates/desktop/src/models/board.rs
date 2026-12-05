@@ -81,17 +81,14 @@ pub struct WorkItem {
 }
 
 /// A bot's Work: the to-do items on its plate, not what it has done. Only open tasks
-/// (in progress, blocked, review, to do) assigned to the bot; Dino also picks up tasks no one
-/// is assigned to. Ordered by how live the task is, then priority, then board order.
+/// (in progress, blocked, review, to do); a peer bot lists those assigned to it, Dino lists
+/// the whole team's. Ordered by how live the task is, then priority, then board order.
 pub fn work_items(tasks: &[BotTask], agent_id: &str) -> Vec<WorkItem> {
     let is_main = agent_id == "main";
     let mut open: Vec<&BotTask> = tasks
         .iter()
         .filter(|t| t.status != "done")
-        .filter(|t| match t.assigned_agent.as_deref() {
-            Some(id) => id == agent_id,
-            None => is_main,
-        })
+        .filter(|t| is_main || t.assigned_agent.as_deref() == Some(agent_id))
         .collect();
     open.sort_by_key(|t| (status_rank(&t.status), priority_rank(&t.priority), t.position));
     open.into_iter()
@@ -597,9 +594,12 @@ mod tests {
         ];
         let items = work_items(&tasks, "main");
         let ids: Vec<_> = items.iter().map(|i| i.id.as_str()).collect();
-        assert_eq!(ids, ["run", "stuck", "check", "todo"], "no done work, no other bot's work");
+        assert_eq!(ids, ["run", "theirs", "stuck", "check", "todo"], "the team's open work, none done");
         let marks: Vec<_> = items.iter().map(|i| i.mark).collect();
-        assert_eq!(marks, [WorkMark::Running, WorkMark::Waiting, WorkMark::Waiting, WorkMark::Todo]);
+        assert_eq!(
+            marks,
+            [WorkMark::Running, WorkMark::Running, WorkMark::Waiting, WorkMark::Waiting, WorkMark::Todo]
+        );
     }
 
     #[test]
