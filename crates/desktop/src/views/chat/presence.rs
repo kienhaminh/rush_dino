@@ -20,8 +20,8 @@ use gpui_component::tooltip::Tooltip;
 use crate::models::{AgentMood, AgentSummary, ConversationRun};
 use crate::theme::{ActiveRushTheme as _, RADIUS_PILL, TYPE_SECONDARY};
 use crate::views::chat::avatar::{
-    AvatarPose, BotAvatarExpression, POSE_PAD, bot_accent, rasterize_posed_avatar,
-    render_bot_avatar_as, resolve_shown_avatar,
+    AvatarPose, BotAvatarExpression, POSE_PAD, avatar_canvas_px, bot_accent,
+    rasterize_posed_avatar, render_bot_avatar_as, resolve_shown_avatar,
 };
 
 /// How long a finished bot keeps its "done" face before settling back to idle.
@@ -275,42 +275,87 @@ impl Motion {
         }
     }
 
-    /// The pose and vertical offset (px, negative = up) at `phase` in `0.0..1.0`.
+    /// The pose and vertical offset (px, negative = up) at `phase` in `0.0..1.0`. Poses move
+    /// in fine steps with eased starts and stops, so the motion reads as continuous; the offset
+    /// is not quantized at all.
     pub fn frame(self, phase: f32, rest: AvatarPose) -> (AvatarPose, f32) {
+        use std::f32::consts::{PI, TAU};
         let straight = AvatarPose::default();
-        let blink_at = |from: f32| (from..from + 0.025).contains(&phase);
+        let blink_at = |from: f32| (from..from + 0.03).contains(&phase);
+        // A slow breath: the body rises a little and settles, twice a cycle.
+        let breath = |cycles: f32| -0.8 * (0.5 - 0.5 * (phase * cycles * TAU).cos());
         match self {
             Self::Rest => (rest, 0.0),
             Self::Dots => (straight, 0.0),
             Self::Glance => {
-                const LOOKS: [(i8, i8); 6] = [(0, 0), (-3, -1), (-3, -1), (3, -2), (3, -2), (0, 1)];
-                let (eye_dx, eye_dy) = LOOKS[((phase * 6.0) as usize).min(5)];
-                (AvatarPose { eye_dx, eye_dy, blink: blink_at(0.9), ..straight }, 0.0)
+                // Look left, hold, sweep right, hold, come back to the operator.
+                const KEYS: [(f32, i16, i16); 7] = [
+                    (0.0, 0, 0),
+                    (0.12, -30, -10),
+                    (0.38, -30, -10),
+                    (0.52, 30, -20),
+                    (0.78, 30, -20),
+                    (0.92, 0, 5),
+                    (1.0, 0, 0),
+                ];
+                let at = KEYS
+                    .windows(2)
+                    .find(|w| phase < w[1].0)
+                    .unwrap_or(&KEYS[5..7]);
+                let (t0, x0, y0) = at[0];
+                let (t1, x1, y1) = at[1];
+                let t = smoothstep(((phase - t0) / (t1 - t0)).clamp(0.0, 1.0));
+                let lerp =
+                    |a: i16, b: i16| quantize(f32::from(a) + (f32::from(b) - f32::from(a)) * t, 5);
+                let pose = AvatarPose {
+                    eye_dx_tenths: lerp(x0, x1),
+                    eye_dy_tenths: lerp(y0, y1),
+                    blink: blink_at(0.94),
+                    ..straight
+                };
+                (pose, breath(1.0))
             }
             Self::Sway => {
-                let wave = (phase * 4.0 * std::f32::consts::TAU).sin();
-                let tilt_deg = ((wave * 2.0).round() as i16) * 2;
-                (AvatarPose { tilt_deg, blink: blink_at(0.62), ..straight }, 0.0)
+                let wave = (phase * 2.0 * TAU).sin();
+                let pose = AvatarPose {
+                    tilt_tenths: quantize(wave * 40.0, 5),
+                    blink: blink_at(0.62),
+                    ..straight
+                };
+                (pose, breath(4.0))
             }
-            Self::Still => (AvatarPose { blink: blink_at(0.5), ..straight }, 0.0),
+            Self::Still => (
+                AvatarPose {
+                    blink: blink_at(0.5),
+                    ..straight
+                },
+                breath(1.0),
+            ),
             Self::Celebrate => {
-                const SPIN: f32 = 0.6;
+                const SPIN: f32 = 0.55;
                 if phase < SPIN {
-                    let turn = ((phase / SPIN * 12.0) as i16).min(11) * 30;
-                    (AvatarPose { tilt_deg: turn, ..straight }, 0.0)
+                    let turn = quantize(smoothstep(phase / SPIN) * 3600.0, 100) % 3600;
+                    (
+                        AvatarPose {
+                            tilt_tenths: turn,
+                            ..straight
+                        },
+                        0.0,
+                    )
                 } else {
-                    let hop = ((phase - SPIN) / (1.0 - SPIN) * std::f32::consts::PI).sin();
-                    (straight, -4.0 * hop)
+                    let hop = ((phase - SPIN) / (1.0 - SPIN) * PI).sin();
+                    (straight, -5.0 * hop)
                 }
             }
         }
     }
 
-    /// Every pose [`Motion::frame`] can return, so the frames are drawn once, up front.
+    /// Every pose [`Motion::frame`] can return.
+    #[cfg(test)]
     fn poses(self, rest: AvatarPose) -> Vec<AvatarPose> {
         let mut poses: Vec<AvatarPose> = Vec::new();
-        for step in 0..=400 {
-            let pose = self.frame(step as f32 / 400.0, rest).0;
+        for step in 0..=2000 {
+            let pose = self.frame(step as f32 / 2000.0, rest).0;
             if !poses.contains(&pose) {
                 poses.push(pose);
             }
@@ -319,14 +364,24 @@ impl Motion {
     }
 }
 
+/// Eases `t` in `0.0..=1.0` in and out.
+fn smoothstep(t: f32) -> f32 {
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Rounds `value` to a multiple of `step`, so frames repeat and stay cached.
+fn quantize(value: f32, step: i16) -> i16 {
+    ((value / f32::from(step)).round() as i16) * step
+}
+
 /// The resting pose: leaning to one side (which side follows the bot's id), eyes looking off
 /// the way it leans.
 pub fn rest_pose(bot_id: &str) -> AvatarPose {
     let right = crate::views::chat::avatar::hash_seed(bot_id) & 1 == 1;
     AvatarPose {
-        tilt_deg: if right { 7 } else { -7 },
-        eye_dx: if right { 2 } else { -2 },
-        eye_dy: 0,
+        tilt_tenths: if right { 70 } else { -70 },
+        eye_dx_tenths: if right { 20 } else { -20 },
+        eye_dy_tenths: 0,
         blink: false,
     }
 }
@@ -374,19 +429,18 @@ pub fn render_presence_avatar(
     }
     let lit = size_px > 20.0;
     let renderer = cx.svg_renderer();
-    let frames: Vec<(AvatarPose, Arc<RenderImage>)> = motion
-        .poses(rest)
-        .into_iter()
-        .filter_map(|pose| {
-            rasterize_posed_avatar(&resolved, lit, rush.is_dark, pose, &renderer).map(|i| (pose, i))
-        })
-        .collect();
-    if frames.is_empty() {
+    let is_dark = rush.is_dark;
+    // Frames are drawn on first use at the shown size and cached, so a motion pays for each
+    // fine step once.
+    let draw = move |pose: AvatarPose| {
+        rasterize_posed_avatar(&resolved, lit, is_dark, pose, size_px, &renderer)
+    };
+    let Some(first) = draw(motion.frame(0.0, rest).0) else {
         return render_bot_avatar_as(agent, id_hint, size_px, presence.expression(), cx);
-    }
+    };
     // The posed canvas carries POSE_PAD around the 64-unit face; draw it that much larger
     // and pull it back so the face itself keeps `size_px`.
-    let canvas = size_px * (64.0 + 2.0 * POSE_PAD) / 64.0;
+    let canvas = avatar_canvas_px(size_px, POSE_PAD);
     let inset = (canvas - size_px) / 2.0;
     let pose_img = move |image: Arc<RenderImage>| {
         img(ImageSource::Render(image))
@@ -399,9 +453,7 @@ pub fn render_presence_avatar(
     let mut body = div().relative().size(px(size_px)).flex_shrink_0();
     if let (Motion::Rest, Some(group)) = (motion, hover_group) {
         // Turn to the operator on hover: the straight-on frame fades in over the resting one.
-        if let Some(facing) =
-            rasterize_posed_avatar(&resolved, lit, rush.is_dark, AvatarPose::default(), &renderer)
-        {
+        if let Some(facing) = draw(AvatarPose::default()) {
             let group_out = group.clone();
             body = body
                 .child(
@@ -409,7 +461,7 @@ pub fn render_presence_avatar(
                         .absolute()
                         .size_full()
                         .group_hover(group_out, |s| s.opacity(0.0))
-                        .child(pose_img(frames[0].1.clone())),
+                        .child(pose_img(first.clone())),
                 )
                 .child(
                     div()
@@ -420,10 +472,10 @@ pub fn render_presence_avatar(
                         .child(pose_img(facing)),
                 );
         } else {
-            body = body.child(pose_img(frames[0].1.clone()));
+            body = body.child(pose_img(first.clone()));
         }
     } else if motion == Motion::Rest {
-        body = body.child(pose_img(frames[0].1.clone()));
+        body = body.child(pose_img(first.clone()));
     }
 
     let badge = move || {
@@ -477,10 +529,7 @@ pub fn render_presence_avatar(
                         .into_any_element()
                 } else {
                     let (pose, offset) = motion.frame(phase, rest);
-                    let image = frames
-                        .iter()
-                        .find(|(p, _)| *p == pose)
-                        .map_or_else(|| frames[0].1.clone(), |(_, i)| i.clone());
+                    let image = draw(pose).unwrap_or_else(|| first.clone());
                     pose_img(image).top(px(offset - inset)).into_any_element()
                 };
                 this.child(face).children(badge())
@@ -509,7 +558,7 @@ pub fn render_presence_row(
         SharedString::from(format!("{element_id}-avatar")),
         agent,
         id_hint,
-        28.0,
+        36.0,
         presence,
         active_tool,
         None,
@@ -561,7 +610,7 @@ pub fn render_presence_row(
         .child(
             gpui_component::h_flex()
                 .id(element_id)
-                .h(px(36.0))
+                .h(px(44.0))
                 .items_center()
                 .gap_2()
                 .cursor_default()
@@ -714,12 +763,12 @@ mod tests {
     #[test]
     fn a_resting_bot_leans_and_looks_off_while_busy_ones_face_the_operator() {
         let rest = rest_pose("architect");
-        assert_ne!(rest.tilt_deg, 0);
-        assert_eq!(rest.tilt_deg.signum(), i16::from(rest.eye_dx.signum()));
+        assert_ne!(rest.tilt_tenths, 0);
+        assert_eq!(rest.tilt_tenths.signum(), rest.eye_dx_tenths.signum());
         assert_eq!(Motion::Rest.frame(0.3, rest).0, rest);
         for motion in [Motion::Glance, Motion::Still] {
             for step in 0..20 {
-                assert_eq!(motion.frame(step as f32 / 20.0, rest).0.tilt_deg, 0, "{motion:?}");
+                assert_eq!(motion.frame(step as f32 / 20.0, rest).0.tilt_tenths, 0, "{motion:?}");
             }
         }
     }
@@ -727,31 +776,45 @@ mod tests {
     #[test]
     fn working_sways_gently_and_blinks_once_a_cycle() {
         let poses = Motion::Sway.poses(AvatarPose::default());
-        assert!(poses.iter().all(|p| p.tilt_deg.abs() <= 4));
-        assert!(poses.iter().any(|p| p.tilt_deg != 0));
+        assert!(poses.iter().all(|p| p.tilt_tenths.abs() <= 40));
+        assert!(
+            poses.iter().any(|p| p.tilt_tenths == 40) && poses.iter().any(|p| p.tilt_tenths == -40)
+        );
         let blinks = (0..400)
             .filter(|i| Motion::Sway.frame(*i as f32 / 400.0, AvatarPose::default()).0.blink)
             .count();
-        assert!((1..=12).contains(&blinks), "{blinks}");
+        assert!((1..=14).contains(&blinks), "{blinks}");
     }
 
     #[test]
     fn done_spins_a_full_turn_then_hops_and_lands_still() {
         let rest = AvatarPose::default();
-        let turns: Vec<i16> = Motion::Celebrate.poses(rest).iter().map(|p| p.tilt_deg).collect();
-        assert!(turns.contains(&0) && turns.contains(&330));
-        assert!(Motion::Celebrate.frame(0.8, rest).1 < -3.0, "mid-hop is up");
+        let turns: Vec<i16> = Motion::Celebrate.poses(rest).iter().map(|p| p.tilt_tenths).collect();
+        assert!(turns.contains(&0) && turns.contains(&3500));
+        assert!(Motion::Celebrate.frame(0.78, rest).1 < -4.0, "mid-hop is up");
         let (end, offset) = Motion::Celebrate.frame(0.999, rest);
         assert_eq!(end, AvatarPose::default());
         assert!(offset.abs() < 0.1);
     }
 
     #[test]
-    fn poses_are_few_so_frames_are_drawn_once_and_cached() {
+    fn motion_steps_finely_and_eases_so_it_reads_smooth() {
         let rest = rest_pose("reviewer");
+        // Between two neighbouring 60 fps frames no pose jumps more than a small step.
+        for motion in [Motion::Glance, Motion::Sway, Motion::Celebrate] {
+            let frames = (motion.cycle().unwrap().0.as_secs_f32() * 60.0) as usize;
+            for i in 1..frames {
+                let a = motion.frame((i - 1) as f32 / frames as f32, rest).0;
+                let b = motion.frame(i as f32 / frames as f32, rest).0;
+                let turn = (b.tilt_tenths - a.tilt_tenths).rem_euclid(3600).min((a.tilt_tenths - b.tilt_tenths).rem_euclid(3600));
+                assert!(turn <= 200, "{motion:?} frame {i}: tilt {} -> {}", a.tilt_tenths, b.tilt_tenths);
+                assert!((b.eye_dx_tenths - a.eye_dx_tenths).abs() <= 10, "{motion:?} frame {i}");
+            }
+        }
+        // Each motion still repeats a bounded set of frames, so they stay cached.
         for motion in [Motion::Rest, Motion::Glance, Motion::Sway, Motion::Still, Motion::Celebrate] {
             let n = motion.poses(rest).len();
-            assert!((1..=14).contains(&n), "{motion:?}: {n}");
+            assert!((1..=80).contains(&n), "{motion:?}: {n}");
         }
     }
 

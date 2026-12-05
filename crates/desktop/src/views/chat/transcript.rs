@@ -1280,7 +1280,7 @@ fn render_transcript_header(
                         "chat-header-avatar",
                         agent,
                         bot_id,
-                        32.0,
+                        36.0,
                         presence,
                         active_run.and_then(|r| r.active_tool.as_deref()).filter(|_| bot_id == "main"),
                         None,
