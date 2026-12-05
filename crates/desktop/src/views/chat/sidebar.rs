@@ -194,43 +194,52 @@ pub fn render_sidebar(
         })
         .child({
             let main_selected = active_bot_id == "main";
-            // Hero Dino block (mock `.main`): fixed above the scrolling bot list.
-            v_flex()
-                .id("home-hero-dino")
+            // Main bot tile: a compact square centered above the scrolling bot
+            // list; only the tile is clickable/highlighted, and the name alone
+            // marks it (no "Main" caption).
+            h_flex()
                 .flex_shrink_0()
-                .mx_2()
+                .w_full()
                 .mb_3()
-                .items_center()
                 .justify_center()
-                .gap_1()
-                .px_2()
-                .py_1()
-                .rounded(RADIUS_LG)
-                .cursor_pointer()
-                .when(main_selected, |this| this.bg(rush.selection))
-                .when(!main_selected, |this| this.hover(|s| s.bg(rush.fill)))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.select_bot("main".to_owned(), cx);
-                }))
-                .group("home-hero-dino")
-                .child(render_presence_avatar(
-                    "roster-avatar-main",
-                    main_agent,
-                    "main",
-                    72.0,
-                    main_presence,
-                    main_tool.as_deref(),
-                    Some("home-hero-dino".into()),
-                    cx,
-                ))
-                // Main bot is marked with a trailing "*" instead of a "Main" caption.
                 .child(
-                    div()
-                        .text_size(TYPE_BODY)
-                        .line_height(px(20.0))
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(rush.text)
-                        .child(format!("{main_name}*")),
+                    v_flex()
+                        .id("home-hero-dino")
+                        .w(px(96.0))
+                        .items_center()
+                        .justify_center()
+                        .gap_1()
+                        .px_1()
+                        .py_2()
+                        .rounded(RADIUS_LG)
+                        .cursor_pointer()
+                        .when(main_selected, |this| this.bg(rush.selection))
+                        .when(!main_selected, |this| this.hover(|s| s.bg(rush.fill)))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.select_bot("main".to_owned(), cx);
+                        }))
+                        .group("home-hero-dino")
+                        .child(render_presence_avatar(
+                            "roster-avatar-main",
+                            main_agent,
+                            "main",
+                            56.0,
+                            main_presence,
+                            main_tool.as_deref(),
+                            Some("home-hero-dino".into()),
+                            cx,
+                        ))
+                        .child(
+                            div()
+                                .w_full()
+                                .text_center()
+                                .truncate()
+                                .text_size(TYPE_MICRO)
+                                .line_height(px(16.0))
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(rush.text)
+                                .child(main_name),
+                        ),
                 )
         })
         .child(
