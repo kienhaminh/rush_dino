@@ -556,6 +556,24 @@ fn resolve_shown_avatar(agent: Option<&AgentSummary>, id_hint: &str) -> Resolved
     resolve_bot_avatar(id, agent.and_then(|a| a.avatar.as_ref()))
 }
 
+/// A bot's color carried outside its avatar (send button, name pill), so the operator sees
+/// at a glance who they are talking to. `on_fill` is the palette's own eye color, chosen to
+/// read on that fill.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BotAccent {
+    pub fill: Hsla,
+    pub on_fill: Hsla,
+}
+
+pub fn bot_accent(agent: Option<&AgentSummary>, id_hint: &str) -> BotAccent {
+    let color = resolve_shown_avatar(agent, id_hint).color;
+    let eye = u32::from_str_radix(color.eye.trim_start_matches('#'), 16).unwrap_or(0x17191d);
+    BotAccent {
+        fill: crate::theme::hex(color.rgb_u32),
+        on_fill: crate::theme::hex(eye),
+    }
+}
+
 /// Renders one avatar of an overlapping stack. It takes `size_px` in layout; a band of
 /// `surface` [`STACK_GAP_SHARE`] of its size wide hugs its silhouette and spills past that
 /// box, cutting a bot-shaped gap into the avatar before it. Later siblings paint on top, so
@@ -590,7 +608,21 @@ pub fn render_bot_avatar(
     size_px: f32,
     cx: &App,
 ) -> AnyElement {
-    let resolved = resolve_shown_avatar(agent, id_hint);
+    render_bot_avatar_as(agent, id_hint, size_px, None, cx)
+}
+
+/// [`render_bot_avatar`] wearing `expression` instead of the bot's own resting face, when given.
+pub fn render_bot_avatar_as(
+    agent: Option<&AgentSummary>,
+    id_hint: &str,
+    size_px: f32,
+    expression: Option<BotAvatarExpression>,
+    cx: &App,
+) -> AnyElement {
+    let mut resolved = resolve_shown_avatar(agent, id_hint);
+    if let Some(expression) = expression {
+        resolved.expression = expression;
+    }
     let lit = size_px > 20.0;
     let is_dark = cx.rush_theme().is_dark;
 
@@ -639,6 +671,21 @@ mod tests {
         assert_eq!(resolved.shape, BotAvatarShape::Circle);
         assert_eq!(resolved.expression, BotAvatarExpression::Happy);
         assert_eq!(resolved.color.id, "blue");
+    }
+
+    #[test]
+    fn every_palette_accent_parses_its_own_contrast_color() {
+        for color in BOT_AVATAR_COLORS {
+            assert!(u32::from_str_radix(color.eye.trim_start_matches('#'), 16).is_ok(), "{}", color.id);
+        }
+        let main = bot_accent(None, "main");
+        assert_eq!(main.fill, crate::theme::hex(0x4a9df0));
+    }
+
+    #[test]
+    fn the_seed_matches_the_server_default_avatar_hash() {
+        // Pinned in crates/agent `template.rs` too: new bots get their stored avatar from it.
+        assert_eq!(hash_seed("architect"), 172_442_964);
     }
 
     #[test]

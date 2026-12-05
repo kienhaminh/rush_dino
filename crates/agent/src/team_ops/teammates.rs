@@ -2,7 +2,10 @@ use rushdino_common::{error::RefusalKind, AppError, Result};
 use uuid::Uuid;
 
 use crate::{
-    agent_manager::{validate_avatar, AgentManager, AgentTemplate, MAIN_BOT_ID},
+    agent_manager::{
+        default_avatar_for_new_bot, shown_avatar_color, validate_avatar, AgentManager,
+        AgentTemplate, MAIN_BOT_ID,
+    },
     caller::Caller,
     runtime_context::ToolExecutionContext,
     skill_manager::SkillManager,
@@ -319,6 +322,16 @@ fn build_teammate_template(
     };
     let avatar = match input.avatar.as_ref() {
         Some(spec) => Some(validate_avatar(spec)?),
+        None if existing.is_none() && !is_main => {
+            let others = manager.list();
+            let mut taken: Vec<&str> = others
+                .iter()
+                .filter(|t| t.name != name)
+                .map(|t| shown_avatar_color(&t.name, t.avatar.as_ref()))
+                .collect();
+            taken.push(shown_avatar_color("main", None));
+            Some(default_avatar_for_new_bot(&name, &taken))
+        }
         None => existing.as_ref().and_then(|t| t.avatar.clone()),
     };
 
