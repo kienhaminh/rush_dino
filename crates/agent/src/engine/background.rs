@@ -123,7 +123,7 @@ pub async fn list_background_actions_in(
            r.policy_decision, r.approval_state, r.sandbox_state, r.effective_scope, r.reason, r.error, \
            r.selected_skills_json, \
            r.abort_requested, r.trace_id, r.parent_session_id, r.parent_run_id, r.created_at, \
-           r.started_at, r.completed_at, r.updated_at, r.summary, \
+           r.started_at, r.completed_at, r.updated_at, r.summary, r.plan_json, \
            CASE WHEN r.parent_session_id = ?2 THEN 'Desktop Chat' ELSE pc.title END AS parent_title \
          FROM runtime_runs r \
          LEFT JOIN conversations c ON c.id = r.session_id \

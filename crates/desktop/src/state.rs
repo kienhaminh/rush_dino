@@ -1466,6 +1466,7 @@ mod tests {
             conversation_id: None,
             abort_requested: None,
             trace_id: None,
+            plan: Vec::new(),
         }
     }
 
@@ -1604,6 +1605,7 @@ mod tests {
             model_source: None,
             mood: Default::default(),
             active_task: None,
+            current_step: None,
             pending_inbox_count: 0,
             pending_approval_count: 0,
             last_completed_at: None,

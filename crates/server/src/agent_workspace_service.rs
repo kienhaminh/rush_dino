@@ -81,6 +81,9 @@ pub struct AgentListItem {
     pub active_task: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub activity: Option<rushdino_agent::AgentActivity>,
+    /// Title of the plan step the bot's running turn is on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub current_step: Option<String>,
     pub pending_inbox_count: usize,
     pub pending_approval_count: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -169,6 +172,7 @@ pub(crate) fn agent_to_list_item(
         mood: rushdino_agent::AgentMood::Idle,
         active_task: None,
         activity: None,
+        current_step: None,
         pending_inbox_count: 0,
         pending_approval_count: 0,
         last_completed_at: None,
@@ -237,6 +241,7 @@ pub(crate) async fn hydrate_agent_items(
                 mood: status.mood,
                 active_task: status.active_task,
                 activity: status.activity,
+                current_step: status.current_step,
                 pending_inbox_count: status.pending_inbox_count,
                 pending_approval_count: status.pending_approval_count,
                 last_completed_at: status.last_completed_at,

@@ -78,6 +78,9 @@ pub struct AgentSummary {
     pub mood: AgentMood,
     #[serde(default)]
     pub active_task: Option<String>,
+    /// Title of the plan step the bot's running turn is on.
+    #[serde(default)]
+    pub current_step: Option<String>,
     #[serde(default)]
     pub pending_inbox_count: usize,
     #[serde(default)]

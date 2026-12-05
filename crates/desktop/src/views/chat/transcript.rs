@@ -135,7 +135,6 @@ pub(crate) enum TranscriptRow {
     ActiveRun {
         run: ConversationRun,
         live_text: Option<SharedString>,
-        live_thinking: Option<SharedString>,
         live_len: usize,
         trace_id: Option<String>,
         extra_top: Pixels,
@@ -540,10 +539,7 @@ pub(crate) fn build_transcript_plan_with_older(
             live_text: matching_draft
                 .filter(|d| !d.text.is_empty())
                 .map(|d| SharedString::from(d.text.clone())),
-            live_thinking: matching_draft
-                .filter(|d| !d.thinking.is_empty())
-                .map(|d| SharedString::from(d.thinking.clone())),
-            live_len: matching_draft.map_or(0, |d| d.text.len() + d.thinking.len()),
+            live_len: matching_draft.map_or(0, |d| d.text.len()),
             trace_id: run.trace_id.clone().filter(|_| developer_mode),
             extra_top: SENDER_CHANGE_EXTRA,
         });
@@ -565,11 +561,10 @@ pub(crate) fn build_transcript_plan_with_older(
                 conversation_id: None,
                 abort_requested: None,
                 trace_id: None,
+                plan: Vec::new(),
             },
             live_text: (!draft.text.is_empty()).then(|| SharedString::from(draft.text.clone())),
-            live_thinking: (!draft.thinking.is_empty())
-                .then(|| SharedString::from(draft.thinking.clone())),
-            live_len: draft.text.len() + draft.thinking.len(),
+            live_len: draft.text.len(),
             trace_id: None,
             extra_top: SENDER_CHANGE_EXTRA,
         });
@@ -653,6 +648,7 @@ fn hash_row_tail(row: &TranscriptRow, hasher: &mut DefaultHasher) {
             run.id.hash(hasher);
             run.state.hash(hasher);
             run.active_tool.hash(hasher);
+            run.current_step().hash(hasher);
             run.title.hash(hasher);
             live_len.hash(hasher);
             trace_id.is_some().hash(hasher);
@@ -785,7 +781,6 @@ fn render_transcript_row(
         TranscriptRow::ActiveRun {
             run,
             live_text,
-            live_thinking,
             trace_id,
             ..
         } => {
@@ -793,7 +788,6 @@ fn render_transcript_row(
             let bubble = render_live_stream_bubble(
                 run,
                 live_text.as_ref(),
-                live_thinking.as_ref(),
                 agent,
                 "main",
                 md_style,

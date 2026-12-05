@@ -325,9 +325,30 @@ pub struct ConversationRun {
     /// The run's trace, written span by span while it works.
     #[serde(default, rename = "traceId", alias = "trace_id")]
     pub trace_id: Option<String>,
+    /// The bot's own step plan for this run. Only the current step's title is shown.
+    #[serde(default)]
+    pub plan: Vec<RunPlanStep>,
+}
+
+/// One step of a run's plan, as the bot wrote it with `update_plan`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunPlanStep {
+    pub title: String,
+    /// `pending`, `in_progress` or `done`.
+    #[serde(default)]
+    pub status: String,
 }
 
 impl ConversationRun {
+    /// Title of the step the bot is on: the one in progress, else the first not yet done.
+    pub fn current_step(&self) -> Option<&str> {
+        let open = |status: &str| self.plan.iter().find(|step| step.status == status);
+        open("in_progress")
+            .or_else(|| open("pending"))
+            .map(|step| step.title.trim())
+            .filter(|title| !title.is_empty())
+    }
+
     pub fn is_terminal(&self) -> bool {
         matches!(self.state.as_str(), "completed" | "failed" | "aborted")
     }
