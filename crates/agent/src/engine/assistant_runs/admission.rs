@@ -359,6 +359,8 @@ impl AgentEngine {
                     message.channel_card.as_deref(),
                     &message.content,
                 )
+            } else if crate::process_wake::is_process_sender(&message.from_agent) {
+                crate::process_wake::turn_input(&message.content)
             } else if message.from_agent == "loop" {
                 format!("Scheduled routine for Dino.\n\n{}", message.content)
             } else {

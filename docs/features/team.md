@@ -51,7 +51,8 @@ Why: live working moods let the operator tell at a glance whether a bot is resea
 ### Sleep, wake, and event triggers
 
 - **Asleep by default, awake on trigger.** A bot with no active run and no pending inbox work stays asleep (`idle`) with zero background turns or polling; its definition and multi-turn history stay durable in SQLite until a trigger wakes it.
-- **Event triggers.** Alongside operator messages, peer `message_agent` deliveries, external channels, and opt-in recurring loops, operator-configured event triggers normalize external or local events into bounded inbox dispatches with explicit trust framing (`external` vs `operator`), event filtering, deduplication keys, per-trigger cooldowns, spend-budget gating, and isolated conversation lanes—waking only the addressed bot when an event is actionable. Operators can create, edit, test-fire, and audit trigger deliveries from **Event triggers** in the bot inspector's **Setup** section on Home. External trigger lanes are excluded from Dreaming's operator feedback extraction so untrusted payloads never become Guidance.
+- **Event triggers.** Alongside operator messages, peer `message_agent` deliveries, external channels, and opt-in recurring loops, operator-configured event triggers normalize external or local events into bounded inbox dispatches with explicit trust framing (`external` vs `operator`), event filtering, deduplication keys, per-trigger cooldowns, spend-budget gating, and isolated conversation lanes—waking only the addressed bot when an event is actionable. Triggers are API-only (`/api/event-triggers`): the app has no screen for them, because waking bots must not need manual setup. External trigger lanes are excluded from Dreaming's operator feedback extraction so untrusted payloads never become Guidance.
+- **Background processes wake Dino by themselves.** When a background process Dino started ends on its own (exit, or a signal from outside) after the turn that started it, and no read (get, logs, wait) has shown Dino the end, the system queues one `process_ended` inbox wake from `system:process` into the chat the process came from, carrying the exit status and last output lines framed as data. Stops someone chose, timeouts, resets, shutdowns, operator processes, and teammates' processes (which stop with the teammate's turn) wake no one.
 - **Silent upgrades while sleeping.** Background maintenance—Dreaming, idle context compaction, and idle-gated Guidance or approved skill commits—updates a sleeping bot's durable Brain state without waking the bot or appending synthetic messages to its chat. On its next real trigger, the bot wakes directly into its refreshed prompt.
 
 Why: event-driven wake avoids polling waste and reaction latency, while silent sleep-time upgrades let bots improve continuously without interrupting ongoing conversations or burning extra wake-up turns.
@@ -96,6 +97,7 @@ Why: forwarded reports read as several voices and bury the answer. Work that wen
 | `crates/agent/src/agent_message_store/` | Durable mission and message store |
 | `crates/agent/src/team_inbox.rs` | Peer messaging rules and loop bounds |
 | `crates/agent/src/inbox_dispatcher/` | Dispatch of queued inbox work, loop heartbeat, and Main wake-up |
+| `crates/agent/src/process_wake.rs` | Waking Dino when its background process ends unseen |
 | `crates/agent/src/sessions.rs` | Listing sessions and what a caller may see |
 | `crates/server/src/agent_workspace_service.rs` | Bot workspace, offline manager, skill, and view mapping service |
 | `crates/server/src/attention_service.rs` | Operator attention inbox aggregation service |
@@ -103,4 +105,4 @@ Why: forwarded reports read as several voices and bury the answer. Work that wen
 | `crates/server/src/routes/system.rs` | System summary, capabilities, MCP status, and attention inbox routes |
 | `crates/server/src/routes/agent_loops.rs` | Recurring bot loop CRUD and run routes |
 | `crates/server/src/routes/runs.rs` | Run, session, and UI background run admission/listing routes |
-| `crates/desktop/src/views/chat/bot_form.rs`, `crates/desktop/src/views/chat/inspector.rs`, `crates/desktop/src/views/chat/avatar.rs`, `crates/desktop/src/views/routines`, `crates/desktop/src/views/triggers` | Bot editor, avatars and moods, recurring loops, and event triggers on Home |
+| `crates/desktop/src/views/chat/bot_form.rs`, `crates/desktop/src/views/chat/inspector.rs`, `crates/desktop/src/views/chat/avatar.rs`, `crates/desktop/src/views/routines` | Bot editor, avatars and moods, and recurring loops on Home |
