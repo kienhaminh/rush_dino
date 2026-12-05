@@ -48,7 +48,8 @@ use crate::fonts::MONO_FONT_FAMILY;
 use crate::state::AppState;
 use crate::theme::{
     ActiveRushTheme, RADIUS_MD, RushTheme, TYPE_MICRO, TYPE_SECONDARY, destructive_button,
-    ghost_button, primary_button, secondary_button, segmented_control,
+    dialog_entrance, dialog_surface, field_area, field_control, ghost_button, primary_button,
+    secondary_button, segmented_control,
 };
 
 use self::model::{
@@ -109,14 +110,12 @@ pub fn open_routines_dialog(
 ) {
     let title: SharedString = format!("{name} routines").into();
     let dialog = cx.new(|cx| RoutinesDialog::new(app_state, agent_id, open_create, window, cx));
-    window.open_dialog(cx, move |d, _, _| {
+    window.open_dialog(cx, move |d, _, cx| {
         d.title(title.clone())
             .w(px(DIALOG_WIDTH))
             .child(dialog.clone())
-            // Snapshot runs do not advance time, so the entrance would never finish.
-            .when(cfg!(feature = "visual-snapshot"), |d| {
-                d.entrance(gpui_component::dialog::DialogEntrance::None)
-            })
+            .entrance(dialog_entrance())
+            .map(|d| dialog_surface(d, cx.rush_theme()))
     });
 }
 
@@ -523,13 +522,13 @@ impl RoutinesDialog {
         let schedule: AnyElement = match self.draft.cadence {
             Cadence::Interval => field(
                 "Interval (seconds)".to_owned(),
-                Input::new(&self.interval_input).small(),
+                field_control(Input::new(&self.interval_input)),
                 rush,
             )
             .into_any_element(),
             Cadence::Cron => field(
                 format!("Cron expression ({})", self.draft.timezone.as_str()),
-                Input::new(&self.cron_input).small(),
+                field_control(Input::new(&self.cron_input)),
                 rush,
             )
             .into_any_element(),
@@ -570,7 +569,7 @@ impl RoutinesDialog {
                     .w_full()
                     .gap_3()
                     .items_end()
-                    .child(field("Routine name", Input::new(&self.name_input).small(), rush).flex_1())
+                    .child(field("Routine name", field_control(Input::new(&self.name_input)), rush).flex_1())
                     .child(field("Model tier", h_flex().child(tier_menu), rush).flex_shrink_0().w(px(150.0))),
             )
             .child(
@@ -583,7 +582,7 @@ impl RoutinesDialog {
                     .child(field("Timezone", timezone, rush).flex_shrink_0().w(px(150.0))),
             )
             .child(schedule)
-            .child(field("Prompt", Textarea::new(&self.prompt_input), rush))
+            .child(field("Prompt", field_area(Textarea::new(&self.prompt_input)), rush))
             .child(quiet)
             .when_some(self.form_error.as_deref(), |this, err| this.child(error_line(err, rush)))
             .child(

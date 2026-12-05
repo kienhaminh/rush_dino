@@ -43,7 +43,8 @@ use crate::fonts::MONO_FONT_FAMILY;
 use crate::state::AppState;
 use crate::theme::{
     ActiveRushTheme, RADIUS_MD, RADIUS_PILL, RushTheme, TYPE_MICRO, TYPE_SECONDARY,
-    destructive_button, ghost_button, primary_button, secondary_button,
+    destructive_button, dialog_entrance, dialog_surface, field_control_sm, ghost_button,
+    primary_button, secondary_button,
 };
 
 use self::model::{
@@ -120,10 +121,8 @@ pub fn open_telegram_dialog(
             .on_close(move |_, window, cx| {
                 on_close.update(cx, |d, cx| d.wipe_token(window, cx));
             })
-            // Snapshot runs do not advance time, so the entrance would never finish.
-            .when(cfg!(feature = "visual-snapshot"), |d| {
-                d.entrance(gpui_component::dialog::DialogEntrance::None)
-            })
+            .entrance(dialog_entrance())
+            .map(|d| dialog_surface(d, cx.rush_theme()))
     });
 }
 
@@ -553,7 +552,7 @@ impl Render for TelegramDialog {
                 h_flex()
                     .w_full()
                     .gap_2()
-                    .child(div().flex_1().min_w_0().child(Input::new(&self.token_input).small()))
+                    .child(div().flex_1().min_w_0().child(field_control_sm(Input::new(&self.token_input))))
                     .child(
                         secondary_button("telegram-show-token")
                             .small()

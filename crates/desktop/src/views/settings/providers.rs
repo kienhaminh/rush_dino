@@ -2,12 +2,12 @@ use gpui::{
     AnyElement, ClipboardItem, Context, IntoElement, ParentElement, Styled, div,
     prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Disableable, IconName, Sizable as _, h_flex, input::Input, v_flex};
+use gpui_component::{Disableable, IconName, h_flex, input::Input, v_flex};
 use serde_json::Value;
 
 use crate::brand_logos::render_provider_logo;
 use crate::models::CliProviderStatus;
-use crate::theme::{RushTheme, TYPE_MICRO, ghost_button};
+use crate::theme::{RushTheme, TYPE_MICRO, field_control, ghost_button};
 
 use super::components::{
     DotTone, destructive_button, inline_feedback, neutral_chip, page_header, settings_group,
@@ -331,7 +331,7 @@ fn render_credentials_group(
         let mut trailing = vec![
             div()
                 .w(px(208.0))
-                .child(Input::new(input_state).small().mask_toggle())
+                .child(field_control(Input::new(input_state)).mask_toggle())
                 .into_any_element(),
             save_btn.into_any_element(),
         ];

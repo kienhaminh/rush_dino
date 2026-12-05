@@ -16,8 +16,8 @@ use super::{NAV_WIDTH, ProjectForm, ResearchSpaceView};
 use crate::models::space_research::{ResearchView, experiment_tree};
 use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
 use crate::theme::{
-    RADIUS_LG, RADIUS_MD, RADIUS_PILL, RushTheme, TYPE_MICRO, TYPE_SECONDARY, icon_button,
-    secondary_button,
+    RADIUS_LG, RADIUS_MD, RADIUS_PILL, RushTheme, TYPE_MICRO, TYPE_SECONDARY, field_control,
+    icon_button, secondary_button,
 };
 
 /// The status dot colour of an experiment.
@@ -261,9 +261,9 @@ impl ResearchSpaceView {
             .rounded(RADIUS_LG)
             .bg(rush.item)
             .child(label("Folder", rush))
-            .child(Input::new(&form.path).small())
+            .child(field_control(Input::new(&form.path)))
             .child(label("Name (optional)", rush))
-            .child(Input::new(&form.name).small())
+            .child(field_control(Input::new(&form.name)))
             .when_some(form.error.clone(), |this, err| {
                 this.child(div().text_size(TYPE_SECONDARY).text_color(rush.danger).child(err))
             })

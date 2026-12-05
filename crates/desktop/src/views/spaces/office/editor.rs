@@ -21,7 +21,9 @@ use crate::models::space_office::{
     Focus, Page, PagePatch, PageProperties, SAVE_DELAY_MS, STATUSES, parse_ship_date, parse_tags,
     status_label,
 };
-use crate::theme::{RADIUS_PILL, RushTheme, TYPE_MICRO, TYPE_SECONDARY, ghost_button};
+use crate::theme::{
+    RADIUS_PILL, RushTheme, TYPE_MICRO, TYPE_SECONDARY, field_control, ghost_button,
+};
 
 pub(crate) struct PageEditorState {
     pub editing: Option<String>,
@@ -298,7 +300,7 @@ pub(crate) fn render_properties<V: PageEditorHost>(
 
     let tags = props.tags.clone().unwrap_or_default();
     let tags_value = match &host.editor().tags_input {
-        Some(input) => div().w_full().child(Input::new(input).small()).into_any_element(),
+        Some(input) => div().w_full().child(field_control(Input::new(input))).into_any_element(),
         None => {
             let joined = tags.join(", ");
             h_flex()

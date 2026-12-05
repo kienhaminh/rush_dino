@@ -6,13 +6,19 @@ use gpui::{
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled, div,
     prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Disableable as _, Icon, Sizable as _, h_flex, input::Input, scroll::ScrollableElement as _, v_flex};
+use gpui_component::{
+    Disableable as _, Icon, Sizable as _, h_flex, input::Input, scroll::ScrollableElement as _,
+    v_flex,
+};
 use gpui_kit_assets::IconName as KitIcon;
 
 use super::{DesignSpaceView, Menu};
 use crate::models::space_design::{Layer, LayerKind};
 use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
-use crate::theme::{RADIUS_CONTROL_SM, RADIUS_MD, RushTheme, TYPE_MICRO, TYPE_SECONDARY, ghost_button, icon_button, secondary_button};
+use crate::theme::{
+    RADIUS_CONTROL_SM, RushTheme, TYPE_MICRO, TYPE_SECONDARY, field_control, floating_surface,
+    ghost_button, icon_button, secondary_button,
+};
 
 fn layer_icon(kind: LayerKind) -> KitIcon {
     match kind {
@@ -96,16 +102,11 @@ impl DesignSpaceView {
                     }))
                     .child(div().truncate().child(f.name.clone()))
             });
-            v_flex()
+            floating_surface(v_flex(), &rush)
                 .occlude()
                 .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_menu_outside(cx)))
                 .w(px(224.0))
                 .p_1()
-                .rounded(RADIUS_MD)
-                .border_1()
-                .border_color(rush.hair)
-                .bg(rush.raised)
-                .shadow(rush.shadow_float())
                 .children(items)
                 .child(div().my_1().h(px(1.0)).bg(rush.hair))
                 .child(
@@ -238,8 +239,8 @@ impl DesignSpaceView {
         v_flex()
             .w_full()
             .gap_2()
-            .child(Input::new(&self.register_path).small())
-            .child(Input::new(&self.register_name).small())
+            .child(field_control(Input::new(&self.register_path)))
+            .child(field_control(Input::new(&self.register_name)))
             .child(
                 h_flex()
                     .justify_end()

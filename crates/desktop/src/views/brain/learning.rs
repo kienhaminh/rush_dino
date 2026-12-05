@@ -19,7 +19,7 @@ use crate::models::brain::{
     sim_status_label,
 };
 use crate::theme::{
-    ActiveRushTheme as _, RADIUS_MD, RushTheme, TYPE_MICRO, TYPE_SECONDARY,
+    ActiveRushTheme as _, RADIUS_MD, RushTheme, TYPE_MICRO, TYPE_SECONDARY, field_control,
     ghost_button, primary_button, secondary_button, segmented_control,
 };
 
@@ -423,9 +423,9 @@ fn render_agenda(
                     .text_color(rush.text)
                     .child("Queue a gap for offline web research"),
             )
-            .child(Input::new(&view.agenda_scope).small())
-            .child(Input::new(&view.agenda_query).small())
-            .child(Input::new(&view.agenda_summary).small())
+            .child(field_control(Input::new(&view.agenda_scope)))
+            .child(field_control(Input::new(&view.agenda_query)))
+            .child(field_control(Input::new(&view.agenda_summary)))
             .when_some(err, |this, msg| {
                 this.child(
                     div()

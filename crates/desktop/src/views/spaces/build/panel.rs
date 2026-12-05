@@ -30,7 +30,7 @@ use crate::models::space_pages::Load;
 use crate::shell::WINDOW_HEADER_HEIGHT;
 use crate::theme::{
     RADIUS_LG, RADIUS_MD, RADIUS_PILL, RADIUS_SM, RushTheme, TYPE_MICRO, TYPE_SECONDARY,
-    destructive_button, ghost_button, icon_button, secondary_button,
+    destructive_button, field_control, ghost_button, icon_button, secondary_button,
 };
 
 impl BuildSpaceView {
@@ -482,7 +482,7 @@ impl BuildSpaceView {
                     .child(
                         h_flex()
                             .gap_2()
-                            .child(div().flex_1().child(Input::new(&self.project_name).small()))
+                            .child(div().flex_1().child(field_control(Input::new(&self.project_name))))
                             .child(
                                 secondary_button("build-project-save")
                                     .small()
