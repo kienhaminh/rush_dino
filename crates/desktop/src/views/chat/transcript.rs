@@ -29,6 +29,7 @@ use crate::views::chat::helpers::{
     group_agent_notes_by_turn_index, group_messages_into_turns, is_human_or_main, paginate_turns,
 };
 use crate::views::chat::input_requests::render_pending_input_request;
+use crate::views::chat::motion::{EnterMotion, animate_enter};
 use crate::views::chat::turn_cards::{
     render_agent_message_note, render_agent_turn, render_direct_bot_reply,
     render_direct_operator_message, render_failed_run_notice, render_live_stream_bubble,
@@ -827,6 +828,18 @@ fn render_transcript_row(
         px(0.0)
     };
 
+    let key = view.transcript_row_keys.get(ix).map(String::as_str);
+    let inner = match (key, EnterMotion::for_row(row)) {
+        (Some(key), Some(motion))
+            if view
+                .transcript_entering
+                .is_entering(key, std::time::Instant::now()) =>
+        {
+            animate_enter(inner, key, motion)
+        }
+        _ => inner,
+    };
+
     v_flex()
         .w_full()
         .items_center()
@@ -1027,10 +1040,17 @@ pub fn render_transcript_area(
 
         if view.transcript_sync_key != sync_key {
             view.transcript_sync_key = sync_key;
+            // A conversation switch shows history as it is: nothing enters.
+            view.transcript_entering.clear();
             view.transcript_list.reset(plan.rows.len());
             view.transcript_list.set_follow_mode(FollowMode::Tail);
             view.transcript_list.scroll_to_end();
         } else {
+            view.transcript_entering.note_sync(
+                &view.transcript_row_keys,
+                &plan.keys,
+                std::time::Instant::now(),
+            );
             match plan_list_sync(
                 &view.transcript_row_keys,
                 view.transcript_tail_fp,
