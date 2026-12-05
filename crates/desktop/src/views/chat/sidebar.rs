@@ -223,20 +223,14 @@ pub fn render_sidebar(
                     Some("home-hero-dino".into()),
                     cx,
                 ))
+                // Main bot is marked with a trailing "*" instead of a "Main" caption.
                 .child(
                     div()
                         .text_size(TYPE_BODY)
                         .line_height(px(20.0))
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(rush.text)
-                        .child(main_name),
-                )
-                .child(
-                    div()
-                        .text_size(TYPE_MICRO)
-                        .line_height(px(16.0))
-                        .text_color(rush.text_subtle)
-                        .child("Main"),
+                        .child(format!("{main_name}*")),
                 )
         })
         .child(
