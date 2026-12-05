@@ -158,10 +158,25 @@ pub async fn derive_agent_statuses(
         }
     }
 
-    let paused_agents: HashSet<&str> = health_map
+    // Recipients that cannot take a queued message now: auto-paused bots, and bots waiting on
+    // the operator's answer. A sender is not collaborating while its message waits on one.
+    let mut unavailable_agents: HashSet<&str> = health_map
         .iter()
         .filter_map(|(id, health)| health.paused().then_some(id.as_str()))
         .collect();
+    for agent_id in agent_ids {
+        let status = derive_agent_live_status(
+            agent_id,
+            health_map.get(agent_id).cloned().unwrap_or_default(),
+            &runs,
+            &messages,
+            pending_input_requests,
+            &HashSet::new(),
+        );
+        if status.mood == AgentMood::WaitingApproval {
+            unavailable_agents.insert(agent_id.as_str());
+        }
+    }
     let mut statuses = HashMap::with_capacity(agent_ids.len());
     for agent_id in agent_ids {
         let health = health_map.get(agent_id).cloned().unwrap_or_default();
@@ -171,7 +186,7 @@ pub async fn derive_agent_statuses(
             &runs,
             &messages,
             pending_input_requests,
-            &paused_agents,
+            &unavailable_agents,
         );
         status.last_completed_at = last_completed_map.remove(agent_id);
         if let Some((outcome, at)) = latest_outcome(outcomes.remove(agent_id).unwrap_or_default()) {
@@ -246,9 +261,14 @@ fn derive_mood(
         })
         .collect();
     let run_ids: HashSet<&str> = agent_runs.iter().map(|run| run.id.as_str()).collect();
+    let other_run_ids: HashSet<&str> = runs
+        .iter()
+        .map(|run| run.id.as_str())
+        .filter(|id| !run_ids.contains(id))
+        .collect();
     let matching_inputs: Vec<&InputRequest> = pending_input_requests
         .iter()
-        .filter(|req| input_request_matches_agent(req, agent_id, &run_ids))
+        .filter(|req| input_request_matches_agent(req, agent_id, &run_ids, &other_run_ids))
         .collect();
     let pending_approval_count = matching_inputs.len();
 
@@ -470,6 +490,7 @@ fn input_request_matches_agent(
     req: &InputRequest,
     agent_id: &str,
     agent_run_ids: &HashSet<&str>,
+    other_run_ids: &HashSet<&str>,
 ) -> bool {
     let humanized = humanize_agent_name(agent_id);
     if matches_agent_key(&req.conversation_id, agent_id)
@@ -489,7 +510,13 @@ fn input_request_matches_agent(
             && !req.payload.spec.title.starts_with(&format!("{humanized} "));
         let on_desktop = req.conversation_id == rushdino_common::models::DESKTOP_CONVERSATION_ID
             || req.session_id == rushdino_common::models::DESKTOP_CONVERSATION_ID;
-        return on_desktop && !is_peer_title;
+        // A teammate's question asked from its inbox run lands on the desktop chat too, but it
+        // is that teammate waiting, not Main.
+        let from_other_run = req
+            .run_id
+            .as_deref()
+            .is_some_and(|run_id| other_run_ids.contains(run_id));
+        return on_desktop && !is_peer_title && !from_other_run;
     }
     false
 }

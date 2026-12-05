@@ -303,3 +303,42 @@ fn the_latest_finished_work_gives_the_outcome() {
         Some((AgentOutcome::Failed, "2026-11-29T10:05:00Z".to_owned()))
     );
 }
+
+#[test]
+fn a_teammates_question_on_the_desktop_chat_is_the_teammate_waiting_not_main() {
+    let empty_paused = HashSet::new();
+    let beta_run = ActiveRunSignal {
+        id: "beta-run".to_owned(),
+        session_id: Some("inbox-beta@desktop".to_owned()),
+        conversation_id: Some("inbox-beta@desktop".to_owned()),
+        source: Some("agent:beta".to_owned()),
+        ..run_signal(RunState::Running, Some("request_user_input"))
+    };
+    let question = InputRequest {
+        run_id: Some("beta-run".to_owned()),
+        ..input_req("desktop", "Ship the release?")
+    };
+    let runs = [beta_run];
+    let requests = [question];
+    let main = derive_agent_live_status("main", ItemHealth::default(), &runs, &[], &requests, &empty_paused);
+    assert_eq!(main.pending_approval_count, 0);
+    assert_ne!(main.mood, AgentMood::WaitingApproval);
+    let beta = derive_agent_live_status("beta", ItemHealth::default(), &runs, &[], &requests, &empty_paused);
+    assert_eq!(beta.mood, AgentMood::WaitingApproval);
+    assert_eq!(beta.pending_approval_count, 1);
+
+    // Main's own question on the desktop chat is still Main's.
+    let main_question = InputRequest {
+        run_id: None,
+        ..input_req("desktop", "Which branch?")
+    };
+    let main = derive_agent_live_status(
+        "main",
+        ItemHealth::default(),
+        &[],
+        &[],
+        std::slice::from_ref(&main_question),
+        &empty_paused,
+    );
+    assert_eq!(main.mood, AgentMood::WaitingApproval);
+}

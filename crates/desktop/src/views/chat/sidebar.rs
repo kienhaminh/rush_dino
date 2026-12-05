@@ -19,7 +19,7 @@ use crate::theme::{
     icon_button, primary_button, secondary_button, section_label,
 };
 use crate::views::chat::presence::{
-    BotPresence, render_presence_avatar, repaint_after, settle_presence,
+    BotPresence, main_has_pending_question, render_presence_avatar, repaint_after, settle_presence,
 };
 use crate::views::chat::helpers::filter_conversations;
 use crate::views::chat::view::ChatView;
@@ -82,7 +82,9 @@ pub fn render_sidebar(
     // Presence per bot: Main from its live run, peers from messages they are working on.
     let main_raw = {
         let state = app_state.conversation_state.as_ref();
-        if state.is_some_and(|s| !s.pending_input_requests.is_empty()) {
+        if state.is_some_and(main_has_pending_question)
+            || main_agent.is_some_and(|a| a.pending_approval_count > 0)
+        {
             BotPresence::Waiting
         } else {
             BotPresence::of_run(

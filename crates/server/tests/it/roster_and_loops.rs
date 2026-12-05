@@ -161,10 +161,11 @@ async fn live_roster_and_progress_derive_all_six_working_moods() {
     .await
     .unwrap();
 
-    // 3. collaborating: scribe sent a pending peer review_request to archivist (or active message).
+    // 3. collaborating: scribe sent a pending peer review_request to archivist, who can take it
+    // (a recipient waiting on the operator, like warden below, would not keep scribe busy).
     sqlx::query(
         "INSERT INTO agent_messages (id, from_agent, to_agent, content, read, state, kind, created_at, queue_key) \
-         VALUES ('collab-msg', 'scribe', 'warden', 'Review release notes draft', 0, 'pending', 'review_request', '2026-11-25T01:00:00Z', 'warden')",
+         VALUES ('collab-msg', 'scribe', 'archivist', 'Review release notes draft', 0, 'pending', 'review_request', '2026-11-25T01:00:00Z', 'archivist')",
     )
     .execute(pool.as_ref())
     .await
@@ -243,7 +244,7 @@ async fn live_roster_and_progress_derive_all_six_working_moods() {
     let list_items = list_body["items"].as_array().unwrap();
 
     for (agent_id, expected_mood, expected_pending, expected_task) in [
-        ("archivist", "idle", 0, None),
+        ("archivist", "idle", 1, None),
         ("forge", "focused", 2, Some("Writing integration tests")),
         ("scout", "researching", 0, Some("Searching primary docs")),
         (
@@ -255,7 +256,7 @@ async fn live_roster_and_progress_derive_all_six_working_moods() {
         (
             "warden",
             "waiting_approval",
-            1,
+            0,
             Some("Warden asks for clarification"),
         ),
         ("pocket-rex", "blocked", 0, Some("auto_paused_failures")),
