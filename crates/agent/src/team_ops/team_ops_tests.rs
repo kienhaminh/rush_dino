@@ -385,3 +385,37 @@ fn teammates_default_to_unrestricted_tools_and_empty_string_clears_custom_list()
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn loading_bots_saved_without_avatars_stores_distinct_ones_and_survives_reload() {
+    let dir = temp_dir();
+    let pool = std::sync::Arc::new(
+        rushdino_common::test_db::file_pool(&dir.join("data.db"))
+            .await
+            .unwrap(),
+    );
+    let manager = AgentManager::with_pool(pool.clone(), dir.join("agents"));
+    // Bots from before stored avatars: saved with none.
+    for id in ["alice", "bob", "carol"] {
+        let mut template = persist_teammate(&manager, persist_input(id, "Helps")).unwrap();
+        template.avatar = None;
+        manager.save_bot(&template).await.unwrap();
+    }
+
+    let reloaded = AgentManager::with_pool(pool.clone(), dir.join("agents"));
+    reloaded.hydrate().await.unwrap();
+    let mut colors = vec!["blue".to_owned()];
+    for id in ["alice", "bob", "carol"] {
+        let avatar = reloaded.get(id).unwrap().avatar.expect("stored on load");
+        assert!(!colors.contains(&avatar.color), "{id} reused {}", avatar.color);
+        colors.push(avatar.color);
+    }
+
+    let again = AgentManager::with_pool(pool.clone(), dir.join("agents"));
+    again.hydrate().await.unwrap();
+    for id in ["alice", "bob", "carol"] {
+        assert_eq!(again.get(id).unwrap().avatar, reloaded.get(id).unwrap().avatar);
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

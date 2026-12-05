@@ -31,7 +31,6 @@ const VISIBLE_NOTE_BOTS: usize = 3;
 
 pub fn render_direct_operator_message(
     content: SharedString,
-    status_footer: Option<SharedString>,
     add_top_gap: bool,
     rush: RushTheme,
 ) -> AnyElement {
@@ -52,14 +51,6 @@ pub fn render_direct_operator_message(
                 .line_height(relative(1.5))
                 .child(content),
         )
-        .when_some(status_footer, |this, footer| {
-            this.child(
-                div()
-                    .text_size(TYPE_MICRO)
-                    .text_color(rush.text_subtle)
-                    .child(footer),
-            )
-        })
         .into_any_element()
 }
 
