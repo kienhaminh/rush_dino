@@ -69,7 +69,8 @@ pub fn render_inspector(
         })
     });
 
-    let work = work_items(&app_state.bot_tasks, &active_bot_id);
+    let below = crate::models::bots_below(&app_state.agents, &active_bot_id);
+    let work = work_items(&app_state.bot_tasks, &active_bot_id, &below);
     let work_total = work.len();
     let work_visible = view.work_visible();
     let has_more_work = work_total > work_visible;
@@ -80,8 +81,11 @@ pub fn render_inspector(
         .enumerate()
         .map(|(index, item)| {
             let status = task_status_label(&item.status);
-            // Dino sees the whole team's list, so each row also names who it is for.
-            let meta = if is_main_id(&active_bot_id) {
+            // Dino sees the whole team's list and a manager its reports' tasks, so a row from
+            // another bot's board also names who it is for.
+            let meta = if is_main_id(&active_bot_id)
+                || item.assigned_agent.as_deref() != Some(active_bot_id.as_str())
+            {
                 let who = match item.assigned_agent.as_deref() {
                     Some(id) => agent_display_name(&app_state.agents, id),
                     None => "Unassigned".to_owned(),

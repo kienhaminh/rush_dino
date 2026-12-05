@@ -1097,3 +1097,79 @@ async fn inbox_retry_deduplicates_user_message_and_uses_provider_label() {
 
     let _ = fs::remove_dir_all(&temp_dir);
 }
+
+#[tokio::test]
+async fn finished_board_task_hands_the_bot_its_next_task() {
+    let pool = make_pool().await;
+    let temp_dir = std::env::temp_dir().join(format!("inbox-autopull-{}", uuid::Uuid::new_v4()));
+    fs::create_dir_all(&temp_dir).unwrap();
+    seed_agent(&pool, &temp_dir, "writer", true).await;
+
+    let tasks = crate::bot_tasks::BotTaskStore::new(pool.clone());
+    let new_task = |title: &str| crate::bot_tasks::CreateBotTaskInput {
+        title: title.to_owned(),
+        assigned_agent: Some("writer".to_owned()),
+        ..Default::default()
+    };
+    let first = tasks.create(new_task("Draft intro")).await.unwrap();
+    let second = tasks.create(new_task("Draft outro")).await.unwrap();
+
+    let store = Arc::new(AgentMessageStore::new(pool.clone()));
+    let handed = store
+        .send(
+            "main",
+            "writer",
+            &crate::team_board::task_brief(&first),
+            AgentMessageState::Pending,
+            None,
+        )
+        .await
+        .unwrap();
+    tasks.mark_dispatched(&first.id, "writer", &handed.id).await.unwrap();
+    // The bot marks its task done during its turn (`team_tasks complete`).
+    tasks
+        .update(
+            &first.id,
+            crate::bot_tasks::UpdateBotTaskInput {
+                status: Some("done".to_owned()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+    let registry = Arc::new(ToolRegistry::new());
+    let session_ctx = Arc::new(SessionToolContext::new(vec![]));
+    let dispatcher = InboxDispatcher::new(
+        turn_ctx(
+            &pool,
+            &temp_dir,
+            spawn_sse_provider("intro drafted").await,
+            Arc::downgrade(&registry),
+            Arc::downgrade(&session_ctx),
+        )
+        .await,
+        store.clone(),
+        Arc::new(AgentTaskMemory::new(pool.clone())),
+        temp_dir.clone(),
+        Arc::new(tokio::sync::Notify::new()),
+        crate::safety::test_safety().await,
+    );
+    dispatcher.poll_once().await.unwrap();
+
+    // The pulled task was handed over and picked up in the same poll (the mock provider then
+    // fails that second turn, so its status is not checked here).
+    let next = tasks.get(&second.id).await.unwrap().unwrap();
+    assert_ne!(next.status, crate::bot_tasks::BotTaskStatus::Backlog);
+    let pulled_id = next.last_message_id.clone().expect("next task handed over");
+    let pulled = store.get(&pulled_id).await.unwrap().unwrap();
+    assert_eq!(pulled.to_agent, "writer");
+    assert_eq!(pulled.from_agent, "main", "the bot's manager hands the next task over");
+    assert!(pulled.content.contains(&second.id));
+    assert_eq!(
+        tasks.get(&first.id).await.unwrap().unwrap().status,
+        crate::bot_tasks::BotTaskStatus::Done
+    );
+
+    let _ = fs::remove_dir_all(&temp_dir);
+}

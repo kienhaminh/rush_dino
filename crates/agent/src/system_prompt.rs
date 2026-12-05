@@ -118,7 +118,7 @@ fn build_tooling_section(tools: &[ToolDefinition]) -> Vec<String> {
     lines
 }
 
-const TEAM_TASKS_GUIDE: &str = "Manage shared Kanban tasks and inspect peer bots via `team_tasks` (`list`, `get`, `create`, `update`, `delete`, `dispatch`, `list_agents`, `get_agent`; Main in operator chat may also use `create_agent` and `update_agent`), and collaborate directly with peers via `message_agent`.";
+const TEAM_TASKS_GUIDE: &str = "Each bot has its own task board; a bot manages the boards of the bots that report to it (Main manages all). Use `team_tasks`: `my_board` for your board and your reports' boards, `claim` to start a task, `complete` to mark your task done (or review/blocked with a reason) when you finish, after which your next backlog task is handed to you; `add_note` to leave a note on a report's task without interrupting it; `split` to break a task into subtasks for your reports; `team_now` to see what every bot is doing; `request_work` to ask for work on another branch (it goes to that bot's manager); also `list`, `get`, `create`, `update`, `delete`, `dispatch`, `pause_autopull`, `list_agents`, `get_agent` (Main in operator chat may also use `create_agent`, `update_agent` and `set_reports_to`). Before starting work that may touch another bot's area, check `team_now` and agree with that bot via `message_agent` so you do not overlap.";
 
 const BACKGROUND_PROCESSES: &str = "Run long-lived servers or watchers with `background_process` (`start`, `list`, `status`, `logs`, `wait`, `stop`), never `&` or `nohup`, and stop them when done.";
 

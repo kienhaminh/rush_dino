@@ -81,14 +81,24 @@ pub struct WorkItem {
 }
 
 /// A bot's Work: the to-do items on its plate, not what it has done. Only open tasks
-/// (in progress, blocked, review, to do); a peer bot lists those assigned to it, Dino lists
-/// the whole team's. Ordered by how live the task is, then priority, then board order.
-pub fn work_items(tasks: &[BotTask], agent_id: &str) -> Vec<WorkItem> {
+/// (in progress, blocked, review, to do); a peer bot lists those assigned to it and to the bots
+/// below it (`below`, from the reporting lines), Dino lists the whole team's. Ordered by how live the task is, then priority, then board order.
+pub fn work_items(
+    tasks: &[BotTask],
+    agent_id: &str,
+    below: &std::collections::HashSet<String>,
+) -> Vec<WorkItem> {
     let is_main = agent_id == "main";
     let mut open: Vec<&BotTask> = tasks
         .iter()
         .filter(|t| t.status != "done")
-        .filter(|t| is_main || t.assigned_agent.as_deref() == Some(agent_id))
+        .filter(|t| {
+            is_main
+                || t
+                    .assigned_agent
+                    .as_deref()
+                    .is_some_and(|bot| bot == agent_id || below.contains(bot))
+        })
         .collect();
     open.sort_by_key(|t| (status_rank(&t.status), priority_rank(&t.priority), t.position));
     open.into_iter()
@@ -592,7 +602,7 @@ mod tests {
             task("stuck", "blocked", None, None),
             task("theirs", "in_progress", Some("builder"), None),
         ];
-        let items = work_items(&tasks, "main");
+        let items = work_items(&tasks, "main", &Default::default());
         let ids: Vec<_> = items.iter().map(|i| i.id.as_str()).collect();
         assert_eq!(ids, ["run", "theirs", "stuck", "check", "todo"], "the team's open work, none done");
         let marks: Vec<_> = items.iter().map(|i| i.mark).collect();
@@ -615,8 +625,21 @@ mod tests {
             task("nobody", "in_progress", None, None),
             task("finished", "done", Some("builder"), Some("2026-11-03T00:00:00Z")),
         ];
-        let ids: Vec<_> = work_items(&tasks, "builder").into_iter().map(|i| i.id).collect();
+        let ids: Vec<_> = work_items(&tasks, "builder", &Default::default()).into_iter().map(|i| i.id).collect();
         assert_eq!(ids, ["urgent", "low"]);
+    }
+
+    #[test]
+    fn manager_lists_its_reports_tasks_too() {
+        let tasks = vec![
+            task("mine", "in_progress", Some("pm"), None),
+            task("dev's", "in_progress", Some("dev"), None),
+            task("writer's", "in_progress", Some("writer"), None),
+        ];
+        let below = std::collections::HashSet::from(["dev".to_owned()]);
+        let items = work_items(&tasks, "pm", &below);
+        let ids: Vec<&str> = items.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(ids, vec!["mine", "dev's"]);
     }
 
     #[test]
@@ -652,6 +675,34 @@ mod tests {
 
     fn agent(id: &str, name: &str) -> AgentSummary {
         serde_json::from_value(serde_json::json!({ "id": id, "name": name })).unwrap()
+    }
+
+    #[test]
+    fn roster_lists_reports_under_their_manager() {
+        let mut agents = vec![
+            agent("main", "Dino"),
+            agent("pm", "Pam"),
+            agent("dev", "Ada"),
+            agent("qa", "Quinn"),
+            agent("writer", "Bea"),
+            agent("intern", "Ike"),
+        ];
+        agents[2].reports_to = Some("pm".to_owned());
+        agents[3].reports_to = Some("pm".to_owned());
+        agents[5].reports_to = Some("dev".to_owned());
+        let peers: Vec<&AgentSummary> = agents.iter().filter(|a| a.id != "main").collect();
+        let order: Vec<(&str, usize)> = crate::models::team_order(&agents, &peers)
+            .into_iter()
+            .map(|(a, d)| (a.id.as_str(), d))
+            .collect();
+        assert_eq!(
+            order,
+            vec![("writer", 1), ("pm", 1), ("dev", 2), ("intern", 3), ("qa", 2)]
+        );
+        let below = crate::models::bots_below(&agents, "pm");
+        assert_eq!(below.len(), 3);
+        assert!(below.contains("intern") && !below.contains("pm"));
+        assert_eq!(crate::models::bots_below(&agents, "main").len(), 5);
     }
 
     #[test]

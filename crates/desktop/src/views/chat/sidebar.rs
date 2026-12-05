@@ -68,16 +68,21 @@ pub fn render_sidebar(
                 || a.description.to_ascii_lowercase().contains(&query_lower)
         })
         .collect();
-    if !peers.windows(2).all(|w| {
-        (w[0].name.to_ascii_lowercase(), &w[0].id) <= (w[1].name.to_ascii_lowercase(), &w[1].id)
-    }) {
+    // With no search, bots show in team order: each manager followed by the bots that report
+    // to it, indented one step per level. A search lists matches flat, by name.
+    let depth_of: std::collections::HashMap<String, usize> = if query_lower.is_empty() {
+        let ordered = crate::models::team_order(&app_state.agents, &peers);
+        peers = ordered.iter().map(|(a, _)| *a).collect();
+        ordered.into_iter().map(|(a, d)| (a.id.clone(), d)).collect()
+    } else {
         peers.sort_by(|a, b| {
             a.name
                 .to_ascii_lowercase()
                 .cmp(&b.name.to_ascii_lowercase())
                 .then_with(|| a.id.cmp(&b.id))
         });
-    }
+        Default::default()
+    };
 
     // Presence per bot: Main from its live run, peers from messages they are working on.
     let main_raw = {
@@ -274,6 +279,7 @@ pub fn render_sidebar(
                             "Peer bot".to_owned()
                         };
 
+                        let indent = depth_of.get(&id).copied().unwrap_or(1).saturating_sub(1);
                         let presence =
                             peer_presence.get(&id).copied().unwrap_or(BotPresence::Idle);
                         let row_group = SharedString::from(format!("peer-bot-row-{id}"));
@@ -285,6 +291,7 @@ pub fn render_sidebar(
                             .items_center()
                             .gap(px(10.0))
                             .p_2()
+                            .when(indent > 0, |this| this.pl(px(8.0 + 18.0 * indent as f32)))
                             .rounded(RADIUS_MD)
                             .cursor_pointer()
                             .bg(if selected {

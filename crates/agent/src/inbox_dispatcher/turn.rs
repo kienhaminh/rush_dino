@@ -293,6 +293,24 @@ impl InboxDispatcher {
                 reply_hint
             )
         };
+        // The bot's board (current task, notes its manager left since its last turn, what is
+        // next, what the team is doing) is read here, at the start of the turn, so board edits
+        // never reach into a turn that is already running.
+        let user_content = match crate::team_board::board_context(
+            self.turn.conversation.pool().clone(),
+            &self.store,
+            agent_name,
+            &message.id,
+        )
+        .await
+        {
+            Ok(Some(board)) => format!("{user_content}\n\n{board}"),
+            Ok(None) => user_content,
+            Err(error) => {
+                tracing::warn!(agent = agent_name, %error, "could not read the bot's board");
+                user_content
+            }
+        };
         let user_msg = Message::new(user_msg_id, Role::User, user_content.clone());
         self.turn
             .conversation
@@ -513,9 +531,7 @@ impl InboxDispatcher {
         if quiet_routine {
             return Ok(());
         }
-        let _ = crate::bot_tasks::BotTaskStore::new(self.turn.conversation.pool().clone())
-            .sync_from_message(&message.id, crate::bot_tasks::BotTaskStatus::Done)
-            .await;
+        self.settle_board_task(agent_name, &message).await;
         let sender_is_enabled_teammate = message.from_agent != crate::agent_manager::MAIN_BOT_ID
             && self
                 .turn
@@ -571,6 +587,27 @@ impl InboxDispatcher {
         Ok(())
     }
 
+    /// Settles the board task a finished turn carried (the bot marks it itself; an unmarked
+    /// task goes to review) and hands the bot its next backlog task when it marked it done.
+    async fn settle_board_task(&self, agent_name: &str, message: &AgentMessage) {
+        match crate::team_board::settle_and_pull(
+            self.turn.conversation.pool().clone(),
+            &self.store,
+            agent_name,
+            message,
+        )
+        .await
+        {
+            Ok(crate::team_board::AfterTurn::Pulled { next, .. }) => {
+                tracing::info!(agent = agent_name, task = %next.id, "bot pulled its next board task");
+            }
+            Ok(_) => {}
+            Err(error) => {
+                tracing::warn!(agent = agent_name, message_id = %message.id, %error, "could not settle board task");
+            }
+        }
+    }
+
     #[cfg_attr(not(test), allow(dead_code))]
     pub(super) async fn process_main_message(&self, message: AgentMessage) -> Result<()> {
         self.process_main_messages(vec![message]).await
@@ -587,7 +624,6 @@ impl InboxDispatcher {
         };
         let reply = engine.wake_main_from_inbox_batch(&messages).await?;
         let pool = self.turn.conversation.pool();
-        let task_store = crate::bot_tasks::BotTaskStore::new(pool.clone());
         for message in &messages {
             // Main's answer to an outside chat goes back to it, like a teammate's (channels.md).
             if crate::channel_turn::channel_of_sender(&message.from_agent).is_some() {
@@ -636,8 +672,7 @@ impl InboxDispatcher {
                     .await;
             }
             self.store.mark_processed(&message.id).await?;
-            let _ = task_store
-                .sync_from_message(&message.id, crate::bot_tasks::BotTaskStatus::Done)
+            self.settle_board_task(crate::agent_manager::MAIN_BOT_ID, message)
                 .await;
         }
         Ok(())

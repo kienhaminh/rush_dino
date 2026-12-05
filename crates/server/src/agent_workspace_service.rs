@@ -53,6 +53,12 @@ pub struct AgentListItem {
     pub space_id: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub space_lead: bool,
+    /// The bot this one reports to (`main` for the top level); absent for Main itself.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reports_to: Option<String>,
+    /// Whether this bot's own auto-pull of its next board task is paused.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub autopull_paused: bool,
     /// The capability tier chosen for this agent: fast, balanced or deep.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model_tier: Option<String>,
@@ -152,6 +158,8 @@ pub(crate) fn agent_to_list_item(
         space_owner: agent.space_owner,
         space_id: agent.space_id,
         space_lead: agent.space_lead,
+        reports_to: None,
+        autopull_paused: false,
         model_tier: agent.model_tier,
         profile_id: agent.profile_id,
         model: agent.model,
@@ -197,10 +205,21 @@ pub(crate) async fn hydrate_agent_items(
             .await?
         }
     };
+    let org = rushdino_agent::team_hierarchy::HierarchyStore::new(state.pool())
+        .org()
+        .await?;
+    let paused: HashSet<String> =
+        sqlx::query_scalar("SELECT id FROM bots WHERE autopull_paused <> 0")
+            .fetch_all(state.pool().as_ref())
+            .await?
+            .into_iter()
+            .collect();
     Ok(agents
         .into_iter()
         .map(|agent| {
             let workspace = agent_workspace(&agents_dir, &agent.name);
+            let reports_to = org.manager_of(&agent.name).map(str::to_owned);
+            let autopull_paused = paused.contains(&agent.name);
             let status = statuses.remove(&agent.name).unwrap_or_default();
             let (resolved_model, model_source) = match (&agent.profile_id, &agent.model) {
                 (Some(pid), Some(m)) if !pid.trim().is_empty() && !m.trim().is_empty() => {
@@ -226,6 +245,8 @@ pub(crate) async fn hydrate_agent_items(
                 health: status.health,
                 resolved_model,
                 model_source,
+                reports_to,
+                autopull_paused,
                 ..agent_to_list_item(agent, workspace)
             }
         })
@@ -499,19 +520,10 @@ pub(crate) async fn dispatch_board_task(
         .or_else(|| task.assigned_agent.clone())
         .ok_or_else(|| AppError::Validation("choose an assigned bot before dispatching".into()))?;
 
-    let mut prompt = format!("[Board task: {}]", task.title);
-    if !task.description.trim().is_empty() {
-        prompt.push_str("\n\n");
-        prompt.push_str(task.description.trim());
-    }
-    if let Some(proof) = task
-        .expected_proof
-        .as_deref()
-        .filter(|s| !s.trim().is_empty())
-    {
-        prompt.push_str("\n\nExpected proof: ");
-        prompt.push_str(proof);
-    }
+    let prompt = rushdino_agent::team_board::task_brief(&task);
+    rushdino_agent::team_hierarchy::HierarchyStore::new(state.pool())
+        .reset_autopull_streak(&target_agent)
+        .await?;
 
     let message_id = if let Some(engine) = state.engine_opt() {
         let record = engine
@@ -550,9 +562,17 @@ pub(crate) async fn dispatch_board_task(
     let updated = store
         .mark_dispatched(&task.id, &target_agent, &message_id)
         .await?;
+    let overlaps = rushdino_agent::team_board::flag_overlaps(
+        state.pool(),
+        &AgentMessageStore::new(state.pool()),
+        &updated,
+    )
+    .await
+    .unwrap_or_default();
     Ok(json!({
         "task": updated,
         "messageId": message_id,
+        "possibleOverlaps": overlaps,
     }))
 }
 

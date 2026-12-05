@@ -101,6 +101,12 @@ pub struct BotTask {
     pub updated_at: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub completed_at: Option<String>,
+    /// The task this one was split from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<String>,
+    /// Work areas (modules, folders, topics) used to spot overlapping work between bots.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub areas: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, schemars::JsonSchema)]
@@ -116,6 +122,11 @@ pub struct CreateBotTaskInput {
     #[serde(default)]
     pub labels: Vec<String>,
     pub created_by: Option<String>,
+    /// The task this one was split from.
+    pub parent_id: Option<String>,
+    /// Work areas such as `desktop/chat` or a folder path.
+    #[serde(default)]
+    pub areas: Vec<String>,
     /// The channel whose turn creates the task; set from the turn's context, never from a request
     /// (docs/features/channels.md#review).
     #[serde(skip)]
@@ -134,6 +145,7 @@ pub struct UpdateBotTaskInput {
     pub position: Option<i64>,
     pub expected_proof: Option<String>,
     pub labels: Option<Vec<String>>,
+    pub areas: Option<Vec<String>>,
 }
 
 #[derive(Clone)]
@@ -155,7 +167,7 @@ impl BotTaskStore {
         let mut qb = QueryBuilder::<Sqlite>::new(
             "SELECT id, title, description, status, priority, assigned_agent, position, \
              last_message_id, expected_proof, labels_json, created_by, created_at, updated_at, \
-             completed_at FROM bot_tasks WHERE 1=1",
+             completed_at, parent_id, areas_json FROM bot_tasks WHERE 1=1",
         );
 
         if let Some(status) = status {
@@ -187,7 +199,7 @@ impl BotTaskStore {
         let row = sqlx::query(
             "SELECT id, title, description, status, priority, assigned_agent, position, \
              last_message_id, expected_proof, labels_json, created_by, created_at, updated_at, \
-             completed_at FROM bot_tasks WHERE id = ?1",
+             completed_at, parent_id, areas_json FROM bot_tasks WHERE id = ?1",
         )
         .bind(id)
         .fetch_optional(self.pool.as_ref())
@@ -211,6 +223,10 @@ impl BotTaskStore {
         let labels = normalize_labels(&input.labels);
         let labels_json =
             serde_json::to_string(&labels).map_err(|e| AppError::Agent(e.to_string()))?;
+        let areas = normalize_areas(&input.areas);
+        let areas_json =
+            serde_json::to_string(&areas).map_err(|e| AppError::Agent(e.to_string()))?;
+        let parent_id = normalize_optional_text(input.parent_id.as_deref());
         let created_by = input
             .created_by
             .as_deref()
@@ -235,9 +251,9 @@ impl BotTaskStore {
             "INSERT INTO bot_tasks ( \
              id, title, description, status, priority, assigned_agent, position, \
              last_message_id, expected_proof, labels_json, created_by, created_at, updated_at, completed_at, \
-             origin_channel_id \
+             origin_channel_id, parent_id, areas_json \
              ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, ?8, ?9, ?10, ?11, ?11, ?12, \
-             (SELECT id FROM channels WHERE id = ?13))",
+             (SELECT id FROM channels WHERE id = ?13), (SELECT id FROM bot_tasks WHERE id = ?14), ?15)",
         )
         .bind(&id)
         .bind(&title)
@@ -252,6 +268,8 @@ impl BotTaskStore {
         .bind(&now)
         .bind(&completed_at)
         .bind(input.origin_channel_id.as_deref())
+        .bind(parent_id.as_deref())
+        .bind(&areas_json)
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
@@ -271,6 +289,8 @@ impl BotTaskStore {
             created_at: now.clone(),
             updated_at: now,
             completed_at,
+            parent_id,
+            areas,
         })
     }
 
@@ -279,7 +299,7 @@ impl BotTaskStore {
         let row = sqlx::query(
             "SELECT id, title, description, status, priority, assigned_agent, position, \
              last_message_id, expected_proof, labels_json, created_by, created_at, updated_at, \
-             completed_at FROM bot_tasks WHERE id = ?1",
+             completed_at, parent_id, areas_json FROM bot_tasks WHERE id = ?1",
         )
         .bind(id)
         .fetch_optional(&mut *tx)
@@ -315,6 +335,12 @@ impl BotTaskStore {
             Some(list) => normalize_labels(&list),
             None => existing.labels,
         };
+        let areas = match input.areas {
+            Some(list) => normalize_areas(&list),
+            None => existing.areas,
+        };
+        let areas_json =
+            serde_json::to_string(&areas).map_err(|e| AppError::Agent(e.to_string()))?;
         let position = match input.position {
             Some(pos) => pos.max(0),
             None if next_status != existing.status => sqlx::query_scalar(
@@ -339,7 +365,7 @@ impl BotTaskStore {
             "UPDATE bot_tasks \
              SET title = ?2, description = ?3, status = ?4, priority = ?5, assigned_agent = ?6, \
                  position = ?7, expected_proof = ?8, labels_json = ?9, updated_at = ?10, \
-                 completed_at = ?11 \
+                 completed_at = ?11, areas_json = ?12 \
              WHERE id = ?1",
         )
         .bind(id)
@@ -353,6 +379,7 @@ impl BotTaskStore {
         .bind(&labels_json)
         .bind(&now)
         .bind(&completed_at)
+        .bind(&areas_json)
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
@@ -372,6 +399,8 @@ impl BotTaskStore {
             created_at: existing.created_at,
             updated_at: now,
             completed_at,
+            parent_id: existing.parent_id,
+            areas,
         })
     }
 
@@ -452,6 +481,277 @@ impl BotTaskStore {
     }
 }
 
+/// A note left on a task, usually by a manager, read by the assignee at its next turn.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BotTaskNote {
+    pub id: String,
+    pub task_id: String,
+    pub author: String,
+    pub body: String,
+    pub created_at: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seen_at: Option<String>,
+}
+
+/// How the task behind a finished inbox turn ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TurnTaskOutcome {
+    /// The bot marked it done itself.
+    Done(BotTask),
+    /// The bot marked it review or blocked itself.
+    Stopped(BotTask),
+    /// The bot left it in progress; it was moved to review for its manager to check.
+    Unmarked(BotTask),
+}
+
+const MAX_NOTE_CHARS: usize = 2000;
+const TASK_COLUMNS: &str = "id, title, description, status, priority, assigned_agent, position, \
+     last_message_id, expected_proof, labels_json, created_by, created_at, updated_at, \
+     completed_at, parent_id, areas_json";
+
+impl BotTaskStore {
+    /// The task a dispatched inbox message carries, if any.
+    pub async fn by_message(&self, message_id: &str) -> Result<Option<BotTask>> {
+        let row = sqlx::query(&format!(
+            "SELECT {TASK_COLUMNS} FROM bot_tasks WHERE last_message_id = ?1 \
+             ORDER BY updated_at DESC LIMIT 1"
+        ))
+        .bind(message_id)
+        .fetch_optional(self.pool.as_ref())
+        .await?;
+        row.map(row_to_task).transpose()
+    }
+
+    /// Tasks on the boards of `agents` that are not done, plus done ones finished after `done_since`.
+    pub async fn board_for(&self, agents: &[String], done_since: Option<&str>) -> Result<Vec<BotTask>> {
+        if agents.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut qb = QueryBuilder::<Sqlite>::new(format!(
+            "SELECT {TASK_COLUMNS} FROM bot_tasks WHERE assigned_agent IN ("
+        ));
+        let mut sep = qb.separated(", ");
+        for agent in agents {
+            sep.push_bind(agent.clone());
+        }
+        qb.push(") AND (status <> 'done'");
+        if let Some(since) = done_since {
+            qb.push(" OR completed_at >= ").push_bind(since.to_owned());
+        }
+        qb.push(") ORDER BY assigned_agent, ")
+            .push(PRIORITY_ORDER)
+            .push(", position ASC");
+        let rows = qb.build().fetch_all(self.pool.as_ref()).await?;
+        rows.into_iter().map(row_to_task).collect()
+    }
+
+    /// Every task someone is holding right now (in progress, review, or blocked).
+    pub async fn active(&self) -> Result<Vec<BotTask>> {
+        let rows = sqlx::query(&format!(
+            "SELECT {TASK_COLUMNS} FROM bot_tasks \
+             WHERE status IN ('in_progress', 'review', 'blocked') AND assigned_agent IS NOT NULL \
+             ORDER BY assigned_agent, updated_at DESC"
+        ))
+        .fetch_all(self.pool.as_ref())
+        .await?;
+        rows.into_iter().map(row_to_task).collect()
+    }
+
+    /// The next backlog task on `agent`'s own board: most urgent first, then board order.
+    pub async fn next_backlog_for(&self, agent: &str) -> Result<Option<BotTask>> {
+        let row = sqlx::query(&format!(
+            "SELECT {TASK_COLUMNS} FROM bot_tasks \
+             WHERE assigned_agent = ?1 AND status = 'backlog' \
+             ORDER BY {PRIORITY_ORDER}, position ASC, created_at ASC LIMIT 1"
+        ))
+        .bind(normalize_agent_name(agent))
+        .fetch_optional(self.pool.as_ref())
+        .await?;
+        row.map(row_to_task).transpose()
+    }
+
+    /// How many tasks `agent` is working on right now.
+    pub async fn in_progress_count(&self, agent: &str) -> Result<i64> {
+        Ok(sqlx::query_scalar(
+            "SELECT COUNT(*) FROM bot_tasks WHERE assigned_agent = ?1 AND status = 'in_progress'",
+        )
+        .bind(normalize_agent_name(agent))
+        .fetch_one(self.pool.as_ref())
+        .await?)
+    }
+
+    /// Settles the task behind a finished inbox turn. The bot is expected to have marked it
+    /// itself; a task still in progress goes to review so its manager checks it.
+    pub async fn finish_turn(&self, message_id: &str) -> Result<Option<TurnTaskOutcome>> {
+        let Some(task) = self.by_message(message_id).await? else {
+            return Ok(None);
+        };
+        Ok(Some(match task.status {
+            BotTaskStatus::Done => TurnTaskOutcome::Done(task),
+            BotTaskStatus::InProgress => {
+                let moved = self
+                    .update(
+                        &task.id,
+                        UpdateBotTaskInput {
+                            status: Some("review".to_owned()),
+                            ..UpdateBotTaskInput::default()
+                        },
+                    )
+                    .await?;
+                self.add_note(
+                    &task.id,
+                    "system",
+                    "The bot finished its turn without marking this task, so it moved to review.",
+                )
+                .await?;
+                TurnTaskOutcome::Unmarked(moved)
+            }
+            _ => TurnTaskOutcome::Stopped(task),
+        }))
+    }
+
+    pub async fn add_note(&self, task_id: &str, author: &str, body: &str) -> Result<BotTaskNote> {
+        let body = body.trim();
+        if body.is_empty() {
+            return Err(AppError::Validation("note is required".to_owned()));
+        }
+        if body.chars().count() > MAX_NOTE_CHARS {
+            return Err(AppError::Validation(format!(
+                "note must be at most {MAX_NOTE_CHARS} characters"
+            )));
+        }
+        let note = BotTaskNote {
+            id: Uuid::new_v4().to_string(),
+            task_id: task_id.to_owned(),
+            author: author.to_owned(),
+            body: body.to_owned(),
+            created_at: now_rfc3339(),
+            seen_at: None,
+        };
+        let res = sqlx::query(
+            "INSERT INTO bot_task_notes (id, task_id, author, body, created_at) \
+             SELECT ?1, id, ?3, ?4, ?5 FROM bot_tasks WHERE id = ?2",
+        )
+        .bind(&note.id)
+        .bind(task_id)
+        .bind(&note.author)
+        .bind(&note.body)
+        .bind(&note.created_at)
+        .execute(self.pool.as_ref())
+        .await?;
+        if res.rows_affected() == 0 {
+            return Err(AppError::NotFound(format!("unknown task: {task_id}")));
+        }
+        Ok(note)
+    }
+
+    pub async fn notes(&self, task_id: &str) -> Result<Vec<BotTaskNote>> {
+        let rows = sqlx::query(
+            "SELECT id, task_id, author, body, created_at, seen_at FROM bot_task_notes \
+             WHERE task_id = ?1 ORDER BY created_at ASC",
+        )
+        .bind(task_id)
+        .fetch_all(self.pool.as_ref())
+        .await?;
+        Ok(rows.into_iter().map(row_to_note).collect())
+    }
+
+    /// Notes others left on `agent`'s open tasks since it last looked; marks them seen.
+    pub async fn take_unseen_notes(&self, agent: &str) -> Result<Vec<(BotTaskNote, String)>> {
+        let agent = normalize_agent_name(agent);
+        let rows = sqlx::query(
+            "SELECT n.id, n.task_id, n.author, n.body, n.created_at, n.seen_at, t.title \
+             FROM bot_task_notes n JOIN bot_tasks t ON t.id = n.task_id \
+             WHERE t.assigned_agent = ?1 AND n.seen_at IS NULL AND n.author <> ?1 \
+             ORDER BY n.created_at ASC LIMIT 20",
+        )
+        .bind(&agent)
+        .fetch_all(self.pool.as_ref())
+        .await?;
+        let out: Vec<(BotTaskNote, String)> = rows
+            .into_iter()
+            .map(|row| {
+                let title: String = row.get("title");
+                (row_to_note(row), title)
+            })
+            .collect();
+        if !out.is_empty() {
+            let now = now_rfc3339();
+            let mut qb = QueryBuilder::<Sqlite>::new("UPDATE bot_task_notes SET seen_at = ");
+            qb.push_bind(now).push(" WHERE id IN (");
+            let mut sep = qb.separated(", ");
+            for (note, _) in &out {
+                sep.push_bind(note.id.clone());
+            }
+            qb.push(")");
+            qb.build().execute(self.pool.as_ref()).await?;
+        }
+        Ok(out)
+    }
+
+    /// Active tasks held by other bots that look like the same work as `task`: a shared work
+    /// area (one area containing the other), or most of the title's words in common.
+    pub async fn overlaps_for(&self, task: &BotTask) -> Result<Vec<BotTask>> {
+        let mine = task.assigned_agent.as_deref();
+        Ok(self
+            .active()
+            .await?
+            .into_iter()
+            .filter(|other| other.id != task.id && other.assigned_agent.as_deref() != mine)
+            .filter(|other| tasks_overlap(task, other))
+            .collect())
+    }
+}
+
+/// Orders `urgent` first and `low` last.
+const PRIORITY_ORDER: &str = "CASE priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 \
+     WHEN 'medium' THEN 2 ELSE 3 END";
+
+/// True when two tasks look like the same piece of work.
+pub fn tasks_overlap(a: &BotTask, b: &BotTask) -> bool {
+    let area_hit = a.areas.iter().any(|x| {
+        b.areas
+            .iter()
+            .any(|y| x == y || area_contains(x, y) || area_contains(y, x))
+    });
+    area_hit || title_similarity(&a.title, &b.title) >= 0.6
+}
+
+fn area_contains(outer: &str, inner: &str) -> bool {
+    inner.len() > outer.len()
+        && inner.starts_with(outer)
+        && matches!(inner.as_bytes()[outer.len()], b'/' | b':' | b'.')
+}
+
+fn title_words(title: &str) -> std::collections::HashSet<String> {
+    title
+        .split(|c: char| !c.is_alphanumeric())
+        .map(str::to_lowercase)
+        .filter(|w| w.chars().count() >= 4)
+        .collect()
+}
+
+fn title_similarity(a: &str, b: &str) -> f32 {
+    let (a, b) = (title_words(a), title_words(b));
+    if a.len() < 2 || b.len() < 2 {
+        return 0.0;
+    }
+    let common = a.intersection(&b).count() as f32;
+    common / a.len().min(b.len()) as f32
+}
+
+fn row_to_note(row: SqliteRow) -> BotTaskNote {
+    BotTaskNote {
+        id: row.get("id"),
+        task_id: row.get("task_id"),
+        author: row.get("author"),
+        body: row.get("body"),
+        created_at: row.get("created_at"),
+        seen_at: row.get("seen_at"),
+    }
+}
+
 fn now_rfc3339() -> String {
     Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)
 }
@@ -490,6 +790,20 @@ fn normalize_labels(raw: &[String]) -> Vec<String> {
     out
 }
 
+fn normalize_areas(raw: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for item in raw {
+        let area = item.trim().trim_matches('/').to_ascii_lowercase();
+        if !area.is_empty() && area.chars().count() <= 120 && !out.contains(&area) {
+            out.push(area);
+        }
+        if out.len() >= 8 {
+            break;
+        }
+    }
+    out
+}
+
 fn row_to_task(row: SqliteRow) -> Result<BotTask> {
     let status = BotTaskStatus::parse(row.get::<&str, _>("status"))?;
     let priority = BotTaskPriority::parse(row.get::<&str, _>("priority"))?;
@@ -510,6 +824,8 @@ fn row_to_task(row: SqliteRow) -> Result<BotTask> {
         created_at: row.get("created_at"),
         updated_at: row.get("updated_at"),
         completed_at: row.get("completed_at"),
+        parent_id: row.get("parent_id"),
+        areas: serde_json::from_str(&row.get::<String, _>("areas_json")).unwrap_or_default(),
     })
 }
 

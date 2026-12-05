@@ -233,6 +233,9 @@ api_routes! {
     "/api/agents/:id/runtime" {
         GET routes::agents::get_agent_runtime => "Agent runtime state",
     }
+    "/api/agents/:id/team" {
+        PUT routes::agents::set_agent_team [body crate::routes::agents::SetAgentTeamRequest] => "Set whom a bot reports to and whether it pulls its next task by itself",
+    }
     "/api/tasks" {
         GET routes::bot_tasks::list_tasks => "List Kanban board bot tasks",
         POST routes::bot_tasks::create_task [body rushdino_agent::CreateBotTaskInput] => "Create a Kanban board bot task",
@@ -241,6 +244,10 @@ api_routes! {
         GET routes::bot_tasks::get_task => "Get one Kanban board bot task",
         PATCH routes::bot_tasks::update_task [body rushdino_agent::UpdateBotTaskInput] => "Update a Kanban board bot task",
         DELETE routes::bot_tasks::delete_task => "Delete a Kanban board bot task",
+    }
+    "/api/tasks/:id/notes" {
+        GET routes::bot_tasks::list_notes => "List notes left on a board task",
+        POST routes::bot_tasks::add_note [body crate::routes::bot_tasks::AddNoteRequest] => "Leave a note on a board task without interrupting its bot",
     }
     "/api/tasks/:id/dispatch" {
         POST routes::bot_tasks::dispatch_task [body crate::routes::bot_tasks::DispatchTaskRequest] => "Dispatch a Kanban board task to a bot inbox",

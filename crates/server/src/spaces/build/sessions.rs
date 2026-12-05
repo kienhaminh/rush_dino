@@ -221,6 +221,8 @@ async fn load_tasks_for_session(pool: &sqlx::SqlitePool, session_id: &str) -> Re
                 created_at: row.try_get("created_at")?,
                 updated_at: row.try_get("updated_at")?,
                 completed_at: row.try_get("completed_at")?,
+                parent_id: None,
+                areas: Vec::new(),
             })
         })
         .collect()

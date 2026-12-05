@@ -103,14 +103,14 @@ impl ToolContributor for BuiltinToolContributor {
                 self.home_dir.clone(),
                 self.file_states.clone(),
             )),
-            Arc::new(FileWriteTool::new(
-                self.home_dir.clone(),
-                self.file_states.clone(),
-            )),
-            Arc::new(FileEditTool::new(
-                self.home_dir.clone(),
-                self.file_states.clone(),
-            )),
+            Arc::new(
+                FileWriteTool::new(self.home_dir.clone(), self.file_states.clone())
+                    .with_pool(self.pool.clone()),
+            ),
+            Arc::new(
+                FileEditTool::new(self.home_dir.clone(), self.file_states.clone())
+                    .with_pool(self.pool.clone()),
+            ),
             Arc::new(GlobSearchTool::new(self.home_dir.clone())),
             Arc::new(GrepSearchTool::new(self.home_dir.clone())),
             Arc::new(ShellExecTool::new(
