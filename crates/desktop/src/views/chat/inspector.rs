@@ -157,8 +157,9 @@ pub fn render_inspector(
                             .w_full()
                             .items_center()
                             .gap_2()
+                            .pt_4()
                             .pb_1()
-                            .child(render_bot_avatar(agent.as_ref(), &active_bot_id, 56.0, cx))
+                            .child(render_bot_avatar(agent.as_ref(), &active_bot_id, 84.0, cx))
                             .child(
                                 div()
                                     .text_size(TYPE_HEADLINE)
