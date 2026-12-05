@@ -36,7 +36,9 @@ async fn mock_completions(Json(body): Json<Value>) -> Response {
         if last["role"] == "tool" {
             return text("mail delivered with facts");
         }
-        if last_user.contains("ask the scout") {
+        // The scout's reply quotes this task in its "Recent Task Log", so match the
+        // operator's own message only, or every reply would re-delegate.
+        if last_user.ends_with("ask the scout for facts") {
             return tool_call(
                 "message_agent",
                 json!({"to": "scout", "content": "Find three facts"}),

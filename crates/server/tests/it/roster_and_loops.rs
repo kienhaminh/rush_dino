@@ -555,8 +555,9 @@ async fn disconnected_provider_allows_read_routes() {
         .iter()
         .any(|item| item["id"] == "scout"));
 
+    // The starter catalog is gone; `catalog` now reads as a bot id that does not exist.
     let (cat_status, _) = send_json(&app, Method::GET, "/api/agents/catalog", None).await;
-    assert_eq!(cat_status, StatusCode::METHOD_NOT_ALLOWED);
+    assert_eq!(cat_status, StatusCode::NOT_FOUND);
     let (install_status, _) =
         send_json(&app, Method::POST, "/api/agents/catalog/scout/install", None).await;
     assert_eq!(install_status, StatusCode::NOT_FOUND);

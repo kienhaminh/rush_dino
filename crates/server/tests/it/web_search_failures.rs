@@ -5,9 +5,9 @@
 //!   with a `Next:` line: 429 is `rate_limited`, 401 `auth_failed`, 502
 //!   `unavailable`, and a missing key `not_configured`.
 //! - After `rate_limited` or `auth_failed`, or once its one call per turn is
-//!   used, `web_search` is no longer offered to the model for the rest of the
-//!   turn, and a call made anyway is refused without reaching TinyFish; the next
-//!   turn may call it again.
+//!   used, a further `web_search` call is refused without reaching TinyFish for
+//!   the rest of the turn; the next turn may call it again. The offered tool list
+//!   stays the same through the turn, so the provider's prompt cache holds.
 //! - A batch that is rate-limited stops sending queries, and keeps the results
 //!   it already has.
 //! - The turn still completes, and each tool span carries its `errorKind`.
@@ -16,7 +16,7 @@
 //! - the endpoint stays hard-coded to TinyFish, so the configured one is never called;
 //! - every failure reads the same, so the model cannot tell a rate limit from an outage;
 //! - the model keeps calling a rate-limited or unauthorised service within the turn;
-//! - a tool that is refused for the rest of the turn is still offered to the model;
+//! - the offered tool list changes mid-turn and breaks the provider's prompt cache;
 //! - a shut-out leaks into the next turn;
 //! - a rate-limited batch keeps sending queries, or drops the results it had;
 //! - a failed search ends the turn instead of returning to the model.
@@ -173,15 +173,24 @@ async fn web_search_calls_the_configured_endpoint() {
     let results = h
         .steps(
             "desktop",
-            vec![vec![discover()], vec![search("vn-index today")]],
+            vec![
+                vec![discover()],
+                vec![search("vn-index today")],
+                vec![search("vn-index again")],
+            ],
         )
         .await;
     let result = content(&results[1]).to_owned();
     let offered = offered_from(&h, 0);
     assert!(offers_search(&offered[1]), "{offered:?}");
     assert!(
-        !offers_search(&offered[2]),
-        "one call per turn, so it is withdrawn after the call: {offered:?}"
+        offered.windows(2).all(|pair| pair[0] == pair[1]),
+        "the offered tools stay the same through the turn: {offered:?}"
+    );
+    let refused = content(&results[2]);
+    assert!(
+        refused.contains("web_search has been called 1 time(s) this turn (max 1)"),
+        "one call per turn, so the second is refused: {refused}"
     );
     let parsed: Value = serde_json::from_str(&result).unwrap_or_default();
     assert_eq!(
@@ -215,8 +224,8 @@ async fn a_rate_limited_search_shuts_web_search_out_for_the_turn() {
     let offered = offered_from(&h, 0);
     assert!(offers_search(&offered[1]), "{offered:?}");
     assert!(
-        offered[2..].iter().all(|tools| !offers_search(tools)),
-        "withdrawn once rate-limited: {offered:?}"
+        offered.windows(2).all(|pair| pair[0] == pair[1]),
+        "the offered tools stay the same through the turn: {offered:?}"
     );
     assert_eq!(results.len(), 3, "{results:?}");
     let limited = content(&results[1]);
