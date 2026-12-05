@@ -1,5 +1,5 @@
 //! Board page: a read-only five-column view of the bots' tasks beside a collapsible sidebar of
-//! views (all tasks, one per bot, one per Space), with a search filter and a live task drawer.
+//! views (all tasks, any checked bots, one per Space), with a search filter and a live task drawer.
 //! The rules live in `crate::models::board`; this module only renders them.
 
 use gpui::{
@@ -196,7 +196,7 @@ impl BoardView {
                 };
                 self.view_row(
                     1 + index,
-                    BoardScope::Bot(id.clone()),
+                    BoardScope::bot(id.clone()),
                     leading,
                     board_agent_name(id, &agents),
                     count(*n),
@@ -259,7 +259,8 @@ impl BoardView {
     }
 
     /// A sidebar view row (mock `.vr`): icon or avatar, name, count; the chosen one on
-    /// `selection`. Tab reaches it and Enter or Space chooses it.
+    /// `selection`. Tab reaches it and Enter or Space chooses it. A bot row checks or unchecks
+    /// its bot, so several bots can show at once, and a checked bot row shows a check.
     #[allow(clippy::too_many_arguments)]
     fn view_row(
         &self,
@@ -271,7 +272,15 @@ impl BoardView {
         rush: RushTheme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let selected = self.filter.scope == scope;
+        let bot_row = match &scope {
+            BoardScope::Bots(ids) if ids.len() == 1 => Some(ids[0].clone()),
+            _ => None,
+        };
+        let selected = match &bot_row {
+            Some(id) => self.filter.scope.has_bot(id),
+            None => self.filter.scope == scope,
+        };
+        let checked = selected && bot_row.is_some();
         h_flex()
             .id(("board-view", index))
             .h(px(32.0))
@@ -295,7 +304,10 @@ impl BoardView {
             })
             .active(|s| s.bg(rush.selection))
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.filter.scope = scope.clone();
+                this.filter.scope = match &bot_row {
+                    Some(id) => this.filter.scope.toggle_bot(id),
+                    None => scope.clone(),
+                };
                 cx.notify();
             }))
             .child(leading)
@@ -307,6 +319,14 @@ impl BoardView {
                         .text_size(TYPE_MICRO)
                         .text_color(rush.text_subtle)
                         .child(n.to_string()),
+                )
+            })
+            .when(checked, |this| {
+                this.child(
+                    Icon::new(IconName::Check)
+                        .size(px(14.0))
+                        .flex_shrink_0()
+                        .text_color(rush.text),
                 )
             })
             .into_any_element()
@@ -725,7 +745,8 @@ impl Render for BoardView {
         let title = if collapsed {
             match &self.filter.scope {
                 BoardScope::All => "All tasks".to_owned(),
-                BoardScope::Bot(id) => board_agent_name(id, &agents),
+                BoardScope::Bots(ids) if ids.len() == 1 => board_agent_name(&ids[0], &agents),
+                BoardScope::Bots(ids) => format!("{} bots", ids.len()),
                 BoardScope::Space(id) => space_name_and_icon(id, &spaces).0,
             }
         } else {
