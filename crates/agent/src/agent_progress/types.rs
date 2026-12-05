@@ -72,6 +72,9 @@ pub struct AgentLiveStatus {
     pub active_task: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub activity: Option<AgentActivity>,
+    /// Title of the plan step the bot's running turn is on (`update_plan`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub current_step: Option<String>,
     pub pending_inbox_count: usize,
     pub pending_approval_count: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -92,6 +95,8 @@ pub(crate) struct ActiveRunSignal {
     pub source: Option<String>,
     pub title: String,
     pub active_tool: Option<String>,
+    /// Title of the plan step in progress, from the run's `plan_json`.
+    pub current_step: Option<String>,
 }
 
 #[derive(Debug, Clone)]

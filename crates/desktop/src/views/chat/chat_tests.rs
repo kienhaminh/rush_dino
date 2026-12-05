@@ -66,6 +66,7 @@ fn make_agent(id: &str, name: &str, space_id: Option<&str>, space_lead: bool) ->
         model_source: None,
         mood: Default::default(),
         active_task: None,
+        current_step: None,
         pending_inbox_count: 0,
         pending_approval_count: 0,
         last_completed_at: None,
@@ -369,6 +370,7 @@ fn active_run_bubble_hides_while_pending_request_card_is_visible() {
         conversation_id: None,
         abort_requested: None,
         trace_id: None,
+        plan: Vec::new(),
     };
 
     let running = run("running");
@@ -526,6 +528,7 @@ fn transcript_plan_renders_live_draft_inside_active_run_and_remeasures_on_delta(
         conversation_id: None,
         abort_requested: None,
         trace_id: None,
+        plan: Vec::new(),
     };
 
     let draft1 = LiveStreamDraft {

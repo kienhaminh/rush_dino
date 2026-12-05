@@ -101,7 +101,7 @@ impl RunStore {
               policy_decision, approval_state, sandbox_state, effective_scope, reason, error,
               selected_skills_json,
               abort_requested, trace_id, parent_session_id, parent_run_id, created_at, started_at, completed_at, updated_at,
-              summary
+              summary, plan_json
             FROM runtime_runs
             WHERE id = ?1
             "#,
@@ -124,7 +124,7 @@ impl RunStore {
               policy_decision, approval_state, sandbox_state, effective_scope, reason, error,
               selected_skills_json,
               abort_requested, trace_id, parent_session_id, parent_run_id, created_at, started_at, completed_at, updated_at,
-              summary
+              summary, plan_json
             FROM runtime_runs
             WHERE (?1 IS NULL OR kind = ?1)
               AND (?2 IS NULL OR state = ?2)
@@ -368,6 +368,23 @@ impl RunStore {
         Ok(true)
     }
 
+    /// Replaces the step plan of a run that is still going. Returns `false` when the run is
+    /// missing or already finished, so a late call cannot rewrite a closed run.
+    pub async fn set_plan(&self, run_id: &str, plan: &[crate::runtime::RunPlanStep]) -> Result<bool> {
+        let raw = serde_json::to_string(plan)
+            .map_err(|error| rushdino_common::AppError::Agent(format!("plan is invalid: {error}")))?;
+        let updated = sqlx::query(
+            "UPDATE runtime_runs SET plan_json = ?1, updated_at = ?2 \
+             WHERE id = ?3 AND state NOT IN ('completed','failed','aborted')",
+        )
+        .bind(raw)
+        .bind(Utc::now().to_rfc3339())
+        .bind(run_id)
+        .execute(self.pool.as_ref())
+        .await?;
+        Ok(updated.rows_affected() > 0)
+    }
+
     /// Stores the short title that describes what a finished run did.
     pub async fn set_summary(&self, run_id: &str, summary: &str) -> Result<()> {
         sqlx::query("UPDATE runtime_runs SET summary = ?1 WHERE id = ?2")
@@ -422,5 +439,11 @@ pub(crate) fn map_run_row(row: sqlx::sqlite::SqliteRow) -> Result<RunSnapshot> {
         parent_title: row.try_get("parent_title").ok().flatten(),
         summary: row.try_get("summary").ok().flatten(),
         selected_skills,
+        plan: row
+            .try_get::<Option<String>, _>("plan_json")
+            .ok()
+            .flatten()
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default(),
     })
 }

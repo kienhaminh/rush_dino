@@ -35,6 +35,7 @@ fn run_signal(state: RunState, active_tool: Option<&str>) -> ActiveRunSignal {
         source: None,
         title: "Inspecting release notes".to_owned(),
         active_tool: active_tool.map(str::to_owned),
+        current_step: None,
     }
 }
 

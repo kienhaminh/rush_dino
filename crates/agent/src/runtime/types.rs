@@ -135,6 +135,33 @@ pub struct RunSnapshot {
     pub summary: Option<String>,
     #[serde(default)]
     pub selected_skills: Vec<SelectedSkillProvenance>,
+    /// The bot's own step plan for this run (`update_plan`), oldest step first.
+    #[serde(default)]
+    pub plan: Vec<RunPlanStep>,
+}
+
+/// One step of a run's plan: a short title and how far along it is.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RunPlanStep {
+    pub title: String,
+    pub status: RunPlanStepStatus,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RunPlanStepStatus {
+    Pending,
+    InProgress,
+    Done,
+}
+
+/// Title of the step a plan is on: the one in progress, else the first not yet done.
+pub fn current_plan_step(plan: &[RunPlanStep]) -> Option<&str> {
+    plan.iter()
+        .find(|step| step.status == RunPlanStepStatus::InProgress)
+        .or_else(|| plan.iter().find(|step| step.status == RunPlanStepStatus::Pending))
+        .map(|step| step.title.as_str())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

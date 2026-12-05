@@ -35,7 +35,7 @@ pub async fn derive_agent_statuses(
         auto_pause.health_map(ItemKind::Agent),
         async {
             sqlx::query(
-                "SELECT id, state, session_id, conversation_id, source, title, active_tool \
+                "SELECT id, state, session_id, conversation_id, source, title, active_tool, plan_json \
                  FROM runtime_runs \
                  WHERE state NOT IN ('completed', 'failed', 'aborted') \
                  ORDER BY updated_at DESC",
@@ -93,6 +93,12 @@ pub async fn derive_agent_statuses(
             source: row.try_get("source")?,
             title: row.try_get("title")?,
             active_tool: row.try_get("active_tool")?,
+            current_step: row
+                .try_get::<Option<String>, _>("plan_json")
+                .ok()
+                .flatten()
+                .and_then(|raw| serde_json::from_str::<Vec<crate::runtime::RunPlanStep>>(&raw).ok())
+                .and_then(|plan| crate::runtime::current_plan_step(&plan).map(str::to_owned)),
         });
     }
 
@@ -221,7 +227,7 @@ pub(crate) fn derive_agent_live_status(
         pending_input_requests,
         paused_agents,
     );
-    status.activity = runs
+    let running = runs
         .iter()
         .find(|run| {
             run.state == RunState::Running
@@ -231,8 +237,9 @@ pub(crate) fn derive_agent_live_status(
                     run.source.as_deref(),
                     agent_id,
                 )
-        })
-        .map(|run| AgentActivity::from_tool(run.active_tool.as_deref()));
+        });
+    status.activity = running.map(|run| AgentActivity::from_tool(run.active_tool.as_deref()));
+    status.current_step = running.and_then(|run| run.current_step.clone());
     status
 }
 

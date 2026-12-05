@@ -313,7 +313,7 @@ pub fn trace_button(key: &str, trace_id: String, cx: &mut Context<ChatView>) -> 
 }
 
 /// A run still going (or waiting on the operator), told by the bot's avatar: its face and
-/// motion show the state, a hover names the current step.
+/// motion show the state, the status line names the plan step it is on, a hover names the tool.
 pub fn render_active_run_bubble(
     run: &ConversationRun,
     has_live_text: bool,
@@ -327,86 +327,58 @@ pub fn render_active_run_bubble(
         agent,
         bot_id,
         presence,
+        run.current_step(),
         run.active_tool.as_deref(),
         cx,
     )
 }
 
-/// A peer bot working on a message sent to it; no run detail is known, only that it works.
+/// A peer bot working on a message sent to it: only the step it is on is known, if it planned.
 pub fn render_working_bubble(agent: Option<&AgentSummary>, bot_id: &str, cx: &App) -> AnyElement {
     render_presence_row(
         SharedString::from(format!("peer-presence-{bot_id}")),
         agent,
         bot_id,
         BotPresence::Working,
+        agent.and_then(|a| a.current_step.as_deref()),
         None,
         cx,
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+/// A live run in the transcript: one presence row that keeps its place and height for the
+/// whole run, with the reply below it while the bot writes. The model's raw reasoning is not
+/// shown; the status line carries the plan step instead.
 pub(crate) fn render_live_stream_bubble(
     run: &ConversationRun,
     live_text: Option<&SharedString>,
-    live_thinking: Option<&SharedString>,
     agent: Option<&AgentSummary>,
     bot_id: &str,
     md_style: TextViewStyle,
     rush: RushTheme,
     cx: &App,
 ) -> AnyElement {
-    let has_text = live_text.is_some_and(|t| !t.is_empty());
-    let has_thinking = live_thinking.is_some_and(|t| !t.is_empty());
-    if matches!(
+    let waiting = matches!(
         run.state.as_str(),
         "awaiting_approval" | "awaiting_input"
-    ) || (!has_text && !has_thinking)
-    {
-        return render_active_run_bubble(run, has_text, agent, bot_id, cx);
-    }
-
-    if let Some(markdown) = live_text.filter(|t| !t.is_empty()) {
-        return v_flex()
-            .w_full()
-            .items_start()
-            .pt_1()
-            .child(render_assistant_markdown_bubble(
+    );
+    let live_text = live_text.filter(|t| !t.is_empty() && !waiting);
+    let row = render_active_run_bubble(run, live_text.is_some(), agent, bot_id, cx);
+    let Some(markdown) = live_text else {
+        return row;
+    };
+    v_flex()
+        .w_full()
+        .items_start()
+        .child(row)
+        .child(
+            div().w_full().pt_1().child(render_assistant_markdown_bubble(
                 SharedString::from(format!("live-md-{}", run.id)),
                 SharedString::from(format!("live-copy-{}", run.id)),
                 markdown.clone(),
                 rush,
                 md_style,
-            ))
-            .into_any_element();
-    }
-
-    let thinking = live_thinking.cloned().unwrap_or_default();
-    v_flex()
-        .w_full()
-        .items_start()
-        .pt_1()
-        .child(
-            v_flex()
-                .max_w(relative(BUBBLE_MAX_SHARE))
-                .gap_1()
-                .px_4()
-                .py_3()
-                .rounded(RADIUS_LG)
-                .bg(rush.item)
-                .child(
-                    div()
-                        .text_size(TYPE_MICRO)
-                        .line_height(px(16.0))
-                        .text_color(rush.text_subtle)
-                        .child("Thinking"),
-                )
-                .child(
-                    div()
-                        .text_size(TYPE_SECONDARY)
-                        .line_height(relative(1.45))
-                        .text_color(rush.text_muted)
-                        .child(thinking),
-                ),
+            )),
         )
         .into_any_element()
 }

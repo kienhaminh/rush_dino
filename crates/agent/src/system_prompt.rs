@@ -86,6 +86,9 @@ fn build_tooling_section(tools: &[ToolDefinition]) -> Vec<String> {
     }) {
         lines.push(format!("- {}: {}", tool.name, tool.description));
     }
+    if tools.iter().any(|tool| tool.name == "update_plan") {
+        lines.push(UPDATE_PLAN_GUIDE.to_owned());
+    }
     if tools.iter().any(|tool| tool.name == "team_tasks") {
         lines.push(TEAM_TASKS_GUIDE.to_owned());
     }
@@ -119,6 +122,8 @@ fn build_tooling_section(tools: &[ToolDefinition]) -> Vec<String> {
 }
 
 const TEAM_TASKS_GUIDE: &str = "Each bot has its own task board; a bot manages the boards of the bots that report to it (Main manages all). Use `team_tasks`: `my_board` for your board and your reports' boards, `claim` to start a task, `complete` to mark your task done (or review/blocked with a reason) when you finish, after which your next backlog task is handed to you; `add_note` to leave a note on a report's task without interrupting it; `split` to break a task into subtasks for your reports; `team_now` to see what every bot is doing; `request_work` to ask for work on another branch (it goes to that bot's manager); also `list`, `get`, `create`, `update`, `delete`, `dispatch`, `pause_autopull`, `list_agents`, `get_agent` (Main in operator chat may also use `create_agent`, `update_agent` and `set_reports_to`). Before starting work that may touch another bot's area, check `team_now` and agree with that bot via `message_agent` so you do not overlap.";
+
+const UPDATE_PLAN_GUIDE: &str = "When a request takes more than one action, first work out what it needs and call `update_plan` with 2 to 6 short action titles in the user's language (such as `Read the chat code`), the first one `in_progress`. As you work, call it again with the whole plan: mark a step `done` when it is finished and the next one `in_progress` before you start it, and add, drop or rename steps when the work changes. The user sees only the title of the step in progress as your status, so keep titles short and concrete. Skip the plan for a quick answer or a single step.";
 
 const BACKGROUND_PROCESSES: &str = "Run long-lived servers or watchers with `background_process` (`start`, `list`, `status`, `logs`, `wait`, `stop`), never `&` or `nohup`, and stop them when done.";
 
