@@ -1,14 +1,20 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::{
     AnyElement, App, BoxShadow, Div, ElementId, Global, Hsla, InteractiveElement, IntoElement,
     ParentElement, Pixels, SharedString, StatefulInteractiveElement, Styled, Window,
     WindowAppearance, div, prelude::FluentBuilder as _, px, rgb,
 };
+use gpui_base::{Easing, Spring};
 use gpui_component::{
-    Sizable, Theme as ComponentTheme, ThemeColor, ThemeMode,
+    Colorize as _, MotionTokens, Sizable, Theme as ComponentTheme, ThemeColor, ThemeMode,
     button::{Button, ButtonVariants},
-    h_flex, v_flex,
+    dialog::DialogEntrance,
+    h_flex,
+    input::{Input, Textarea},
+    select::{Select, SelectDelegate, SelectItem},
+    v_flex,
 };
 use serde::{Deserialize, Serialize};
 
@@ -46,6 +52,15 @@ pub const PAGE_SIDEBAR_WIDTH: f32 = 288.0;
 /// Left corners of the `canvas` work area where it meets `chrome` (rail or page sidebar).
 pub const RADIUS_WORK: Pixels = px(12.0);
 pub const RADIUS_PILL: Pixels = px(999.0);
+
+/// Control heights `sm / default` (`CONTROL_HEIGHT_SM` / `CONTROL_HEIGHT`).
+pub const CONTROL_HEIGHT_SM: Pixels = px(24.0);
+pub const CONTROL_HEIGHT: Pixels = px(28.0);
+
+/// Ease-out transition ladder: hover, press, switch, tick · panels · sheets.
+pub const MOTION_FAST: Duration = Duration::from_millis(150);
+pub const MOTION_PANEL: Duration = Duration::from_millis(200);
+pub const MOTION_SHEET: Duration = Duration::from_millis(300);
 
 /// Type scale in points/pixels (`DESIGN.md` §4).
 pub const TYPE_HEADING: Pixels = px(24.0);
@@ -374,6 +389,16 @@ impl RushTheme {
         }
     }
 
+    /// Resting face of a field or select: `gpui_component`'s input background for this palette
+    /// (`canvas` in light, a `hairStrong` tint in dark).
+    pub fn field_face(&self) -> Hsla {
+        if self.is_dark {
+            self.hair2.mix_oklab(gpui::transparent_black(), 0.3)
+        } else {
+            self.canvas
+        }
+    }
+
     /// Fill of the window frame (header row, rail, page sidebars): `chrome`, or its tint when
     /// macOS vibrancy is on. Only the shell root paints it, once.
     pub fn chrome_frame(&self) -> Hsla {
@@ -639,7 +664,33 @@ pub fn apply_appearance(
         theme.radius_lg = RADIUS_LG;
         theme.window_radius = px(16.0);
         theme.shadow = false;
+        theme.motion = motion_tokens();
     });
+}
+
+/// `gpui_component` motion on the design ease-out ladder and critically damped (bounce-free)
+/// springs. Durations the crate hard-codes are listed in `docs/tech-debt.md`.
+pub fn motion_tokens() -> MotionTokens {
+    let mut motion = MotionTokens::default();
+    motion.duration_fast = MOTION_FAST;
+    motion.duration_normal = MOTION_PANEL;
+    motion.duration_slow = MOTION_SHEET;
+    motion.easing_exit = Easing::EaseOut;
+    // Checkbox ticks, accordions and sliders.
+    motion.spring_control = Spring::new(MOTION_FAST);
+    // Switch thumbs and tab indicators travel in pixels; the default spring here overshoots.
+    motion.spring_move = Spring::new(MOTION_FAST).with_epsilon(0.1);
+    motion
+}
+
+/// How dialogs enter: a 200ms ease-out fade and short settle (`MOTION_PANEL`); none in
+/// screenshot builds, so captures never catch a dialog mid-entrance.
+pub fn dialog_entrance() -> DialogEntrance {
+    if cfg!(feature = "visual-snapshot") {
+        DialogEntrance::None
+    } else {
+        DialogEntrance::FadeSlide
+    }
 }
 
 fn build_highlight_theme(
@@ -743,15 +794,92 @@ pub fn sync_system_appearance(window: Option<&mut Window>, cx: &mut App) {
 // a `crate::ui` module once one exists.
 // ---------------------------------------------------------------------------
 
-/// Height of list and palette rows (DESIGN.md §3).
+/// Height of list and palette rows.
 pub const LIST_ROW_HEIGHT: Pixels = px(40.0);
 
-/// Sizes a labelled button to DESIGN.md `sm`: 24px tall, 12px text, 5px corners.
+/// Single-line field or select (`Input`, `Select`): default 28px height, `md` corners, 13px text.
+pub fn field_control<T: Styled + Sizable>(control: T) -> T {
+    field_area(control.small()).h(CONTROL_HEIGHT)
+}
+
+/// Single-line field or select in the `sm` tier (24px, 5px corners, 12px text), for rows of
+/// `sm` buttons.
+pub fn field_control_sm<T: Styled + Sizable>(control: T) -> T {
+    control
+        .xsmall()
+        .h(CONTROL_HEIGHT_SM)
+        .px_2()
+        .rounded(RADIUS_CONTROL_SM)
+        .text_size(TYPE_MICRO)
+}
+
+/// A field or select whose disabled flag the field helpers can set (each has its own inherent
+/// `disabled`, not the shared `Disableable` trait).
+pub trait FieldControl: Styled {
+    fn set_disabled(self, disabled: bool) -> Self;
+}
+
+impl FieldControl for Input {
+    fn set_disabled(self, disabled: bool) -> Self {
+        self.disabled(disabled)
+    }
+}
+
+impl FieldControl for Textarea {
+    fn set_disabled(self, disabled: bool) -> Self {
+        self.disabled(disabled)
+    }
+}
+
+impl<D> FieldControl for Select<D>
+where
+    D: SelectDelegate + 'static,
+    <D::Item as SelectItem>::Value: PartialEq + Clone,
+{
+    fn set_disabled(self, disabled: bool) -> Self {
+        self.disabled(disabled)
+    }
+}
+
+/// Disables a field or select the `DESIGN_RULES.md` way: it keeps its resting face and fades
+/// whole to `DISABLED_OPACITY` (the crate would otherwise swap in its own faded colours).
+pub fn field_disabled<T: FieldControl>(control: T, disabled: bool, rush: &RushTheme) -> T {
+    let control = control.set_disabled(disabled);
+    if disabled {
+        control
+            .bg(rush.field_face())
+            .text_color(rush.text)
+            .border_color(rush.hair2)
+            .opacity(DISABLED_OPACITY)
+    } else {
+        control
+    }
+}
+
+/// Dialog surface: `surfaceRaised` (the crate paints `canvas`). Use with [`dialog_entrance`].
+pub fn dialog_surface<T: Styled>(dialog: T, rush: &RushTheme) -> T {
+    dialog.bg(rush.raised)
+}
+
+/// Multi-line field (`Textarea`): `md` corners and 13px text; it keeps its own height.
+pub fn field_area<T: Styled>(control: T) -> T {
+    control.rounded(RADIUS_MD).text_size(TYPE_SECONDARY)
+}
+
+/// Floating layer (popover, menu): `lg` corners on `surfaceRaised` with `shadowFloat`.
+pub fn floating_surface<T: Styled>(surface: T, rush: &RushTheme) -> T {
+    surface
+        .rounded(RADIUS_LG)
+        .bg(rush.raised)
+        .shadow(rush.shadow_float())
+}
+
+/// Sizes a labelled button to `sm`: 24px tall, 12px text, 5px corners.
 /// (`gpui_component`'s `Small` draws 14px text, so this starts from `XSmall` and sets the height.)
 fn sm_button(button: Button) -> Button {
     button
         .xsmall()
-        .h(px(24.0))
+        .h(CONTROL_HEIGHT_SM)
         .px_2p5()
         .rounded(RADIUS_CONTROL_SM)
 }
@@ -971,7 +1099,7 @@ impl<T: Copy + PartialEq + 'static> gpui::RenderOnce for SegmentedControl<T> {
             .rounded(RADIUS_TRACK)
             .bg(rush.fill)
             .when(fill, |this| this.w_full())
-            .when(disabled, |this| this.opacity(0.5))
+            .when(disabled, |this| this.opacity(DISABLED_OPACITY))
             .when(!disabled, |this| {
                 let on_select = self.on_select.clone();
                 let values = values.clone();

@@ -16,6 +16,8 @@ path = "src/main.rs"
 gpui = { package = "gpui-pre", version = "=0.3.14" }
 gpui-platform = { package = "gpui-pre-platform", version = "=0.3.14", features = ["font-kit", "wayland", "x11"] }
 gpui-component = { version = "0.11.0", features = ["syntect"] }
+# Same version gpui-component pins; named directly only for its motion types (`Spring`, `Easing`).
+gpui-base = "0.11.0"
 gpui-kit-assets = "0.11.0"
 tokio = { version = "1", features = ["full"] }
 tokio-tungstenite = { version = "0.23", features = ["rustls-tls-native-roots"] }

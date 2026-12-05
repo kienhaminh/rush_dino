@@ -15,8 +15,8 @@ use crate::models::{AgentSummary, ConversationSummary};
 use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
 use crate::theme::{
     ActiveRushTheme as _, RADIUS_CONTROL_SM, RADIUS_LG, RADIUS_MD, RADIUS_SM, RADIUS_TRACK,
-    RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, icon_button, primary_button,
-    secondary_button, section_label,
+    RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, field_area, field_control,
+    icon_button, primary_button, secondary_button, section_label,
 };
 use crate::views::chat::presence::{
     BotPresence, render_presence_avatar, repaint_after, settle_presence,
@@ -174,8 +174,7 @@ pub fn render_sidebar(
         .when(view.search_open(), |this| {
             this.child(
                 div().px_3().pb_2().child(
-                    Input::new(view.search_input())
-                        .small()
+                    field_control(Input::new(view.search_input()))
                         .cleanable(true)
                         .prefix(Icon::new(IconName::Search).small().text_color(rush.icon)),
                 ),
@@ -468,18 +467,18 @@ pub fn render_bot_editor_overlay(
                                 .child(div().flex_1().min_w_0().child(err)),
                         )
                     })
-                    .child(field_row("Name", Input::new(&editor.name_input).small(), rush))
+                    .child(field_row("Name", field_control(Input::new(&editor.name_input)), rush))
                     .child(field_row(
                         "Display name",
-                        Input::new(&editor.display_name_input).small(),
+                        field_control(Input::new(&editor.display_name_input)),
                         rush,
                     ))
                     .child(field_row(
                         "Description",
-                        Input::new(&editor.description_input).small(),
+                        field_control(Input::new(&editor.description_input)),
                         rush,
                     ))
-                    .child(field_row("Model", Input::new(&editor.model_input).small(), rush))
+                    .child(field_row("Model", field_control(Input::new(&editor.model_input)), rush))
                     .child(
                         h_flex()
                             .w_full()
@@ -539,7 +538,7 @@ pub fn render_bot_editor_overlay(
                     )
                     .child(field_row(
                         "System prompt",
-                        Textarea::new(&editor.system_prompt_input),
+                        field_area(Textarea::new(&editor.system_prompt_input)),
                         rush,
                     )),
                     )

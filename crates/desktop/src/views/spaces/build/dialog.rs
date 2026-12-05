@@ -18,8 +18,8 @@ use super::load::create_repo_body;
 use crate::fonts::MONO_FONT_FAMILY;
 use crate::models::space_build::{FolderBrowseResult, FolderEntry, filter_folders};
 use crate::theme::{
-    RADIUS_LG, RADIUS_SM, RushTheme, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, ghost_button,
-    icon_button, secondary_button, segmented_control,
+    RADIUS_LG, RADIUS_SM, RushTheme, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, field_control,
+    ghost_button, icon_button, secondary_button, segmented_control,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -193,9 +193,9 @@ impl BuildSpaceView {
             SourceKind::Github => v_flex()
                 .gap_2()
                 .child(label("Repository", rush))
-                .child(Input::new(&d.url).small())
+                .child(field_control(Input::new(&d.url)))
                 .child(label("Clone into", rush))
-                .child(Input::new(&d.clone_into).small())
+                .child(field_control(Input::new(&d.clone_into)))
                 .child(
                     div()
                         .text_size(TYPE_MICRO)
@@ -250,7 +250,7 @@ impl BuildSpaceView {
                                 .pb_4()
                                 .gap_3()
                                 .child(label("Name", rush))
-                                .child(Input::new(&d.name).small())
+                                .child(field_control(Input::new(&d.name)))
                                 .child(switch)
                                 .child(source),
                         ),
@@ -341,7 +341,7 @@ impl BuildSpaceView {
         v_flex()
             .gap_2()
             .child(label("Selected folder", rush))
-            .child(Input::new(&d.path).small())
+            .child(field_control(Input::new(&d.path)))
             .child(
                 v_flex()
                     .gap_2()
@@ -388,7 +388,7 @@ impl BuildSpaceView {
                                     })),
                             ),
                     )
-                    .child(Input::new(&d.filter).small())
+                    .child(field_control(Input::new(&d.filter)))
                     .when_some(error, |this, err| this.child(div().text_size(TYPE_SECONDARY).text_color(rush.danger).child(err)))
                     .when(browse.as_ref().is_some_and(|b| !b.can_select_current), |this| {
                         this.child(

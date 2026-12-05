@@ -48,7 +48,8 @@ use crate::fonts::MONO_FONT_FAMILY;
 use crate::state::AppState;
 use crate::theme::{
     ActiveRushTheme, RADIUS_MD, RushTheme, TYPE_MICRO, TYPE_SECONDARY, destructive_button,
-    ghost_button, primary_button, secondary_button, segmented_control,
+    dialog_entrance, dialog_surface, field_area, field_control, ghost_button, primary_button,
+    secondary_button, segmented_control,
 };
 use crate::views::routines::model::{Items, SERVER_NOT_CONNECTED, format_stamp, list_after_read};
 
@@ -105,13 +106,12 @@ pub fn open_triggers_dialog(
 ) {
     let title: SharedString = format!("{name} event triggers").into();
     let dialog = cx.new(|cx| TriggersDialog::new(app_state, agent_id, window, cx));
-    window.open_dialog(cx, move |d, _, _| {
+    window.open_dialog(cx, move |d, _, cx| {
         d.title(title.clone())
             .w(px(DIALOG_WIDTH))
             .child(dialog.clone())
-            .when(cfg!(feature = "visual-snapshot"), |d| {
-                d.entrance(gpui_component::dialog::DialogEntrance::None)
-            })
+            .entrance(dialog_entrance())
+            .map(|d| dialog_surface(d, cx.rush_theme()))
     });
 }
 
@@ -521,9 +521,9 @@ impl TriggersDialog {
                     .w_full()
                     .gap_3()
                     .items_end()
-                    .child(field("Trigger name", Input::new(&self.name_input).small(), rush).flex_1())
+                    .child(field("Trigger name", field_control(Input::new(&self.name_input)), rush).flex_1())
                     .child(
-                        field("Source", Input::new(&self.source_input).small(), rush)
+                        field("Source", field_control(Input::new(&self.source_input)), rush)
                             .flex_shrink_0()
                             .w(px(180.0)),
                     ),
@@ -534,10 +534,10 @@ impl TriggersDialog {
                     .gap_3()
                     .items_end()
                     .child(
-                        field("Event filter", Input::new(&self.filter_input).small(), rush).flex_1(),
+                        field("Event filter", field_control(Input::new(&self.filter_input)), rush).flex_1(),
                     )
                     .child(
-                        field("Cooldown (seconds)", Input::new(&self.cooldown_input).small(), rush)
+                        field("Cooldown (seconds)", field_control(Input::new(&self.cooldown_input)), rush)
                             .flex_shrink_0()
                             .w(px(150.0)),
                     ),
@@ -560,7 +560,7 @@ impl TriggersDialog {
                         rush.text_subtle,
                     )),
             )
-            .child(field("Prompt template", Textarea::new(&self.prompt_input), rush))
+            .child(field("Prompt template", field_area(Textarea::new(&self.prompt_input)), rush))
             .child(enabled)
             .when_some(self.form_error.as_deref(), |this, err| this.child(error_line(err, rush)))
             .child(

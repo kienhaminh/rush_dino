@@ -56,9 +56,10 @@ use crate::models::AgentSummary;
 use crate::shell::{WINDOW_HEADER_HEIGHT, clear_lights_beside_rail, window_drag};
 use crate::state::{AppState, NavSection};
 use crate::theme::{
-    ActiveRushTheme as _, PAGE_SIDEBAR_WIDTH, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RADIUS_SM, RADIUS_WORK,
-    RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, destructive_button, ghost_button,
-    primary_button, secondary_button, section_label,
+    ActiveRushTheme as _, PAGE_SIDEBAR_WIDTH, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RADIUS_SM,
+    RADIUS_WORK, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, destructive_button,
+    dialog_entrance, dialog_surface, field_area, ghost_button, primary_button, secondary_button,
+    section_label,
 };
 use crate::views::board::status_dot;
 use crate::views::chat::avatar::render_bot_avatar;
@@ -593,7 +594,7 @@ fn confirm(
     cx: &mut App,
 ) {
     let body: SharedString = body.into();
-    window.open_dialog(cx, move |d, _, _| {
+    window.open_dialog(cx, move |d, _, cx| {
         let view = view.clone();
         let on_ok = on_ok.clone();
         d.title(title)
@@ -624,9 +625,8 @@ fn confirm(
                             }),
                     ),
             )
-            .when(cfg!(feature = "visual-snapshot"), |d| {
-                d.entrance(gpui_component::dialog::DialogEntrance::None)
-            })
+            .entrance(dialog_entrance())
+            .map(|d| dialog_surface(d, cx.rush_theme()))
     });
 }
 
@@ -1381,7 +1381,7 @@ impl ChannelsView {
         let notes = v_flex()
             .w_full()
             .gap_2()
-            .child(Textarea::new(&self.notes_input))
+            .child(field_area(Textarea::new(&self.notes_input)))
             .child(
                 h_flex()
                     .w_full()
