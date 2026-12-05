@@ -194,6 +194,22 @@ async fn reconcile_interrupted_processing_fails_processing_only_and_syncs_depend
     let after_pending = store.get(&pending.id).await.unwrap().unwrap();
     assert_eq!(after_pending.state, super::AgentMessageState::Pending);
 
+    // The interrupted task is not replayed; Main is asked to finish it instead.
+    let blockers: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT from_agent, state, content FROM agent_messages \
+         WHERE to_agent = 'main' AND kind = 'blocker'",
+    )
+    .fetch_all(pool.as_ref())
+    .await
+    .unwrap();
+    assert_eq!(blockers.len(), 1, "{blockers:?}");
+    let (from, state, content) = &blockers[0];
+    assert_eq!(from, "ankylo");
+    assert_eq!(state, "pending");
+    assert!(content.contains("interrupted by a server restart"), "{content}");
+    assert!(content.contains("`ankylo`"), "{content}");
+    assert!(content.contains("stuck build"), "{content}");
+
     let updated_task = tasks.get(&task.id).await.unwrap().unwrap();
     assert_eq!(updated_task.status, crate::bot_tasks::BotTaskStatus::Blocked);
 
@@ -353,4 +369,39 @@ async fn main_queues_route_by_origin_and_coalesce_ready_deliverables() {
         .await
         .unwrap();
     assert_eq!(filtered.len(), 2);
+}
+
+#[tokio::test]
+async fn one_interrupted_chain_asks_main_to_recover_it_once() {
+    let pool = std::sync::Arc::new(sqlx::SqlitePool::connect(":memory:").await.unwrap());
+    rushdino_common::db::run_migrations(&pool).await.unwrap();
+    let store = super::AgentMessageStore::new(pool.clone());
+    for (from, to, content, hop) in [("main", "alpha", "plan it", 0), ("alpha", "beta", "build it", 1)] {
+        store
+            .send_structured(super::SendMessageOptions {
+                from: from.to_owned(),
+                to: to.to_owned(),
+                content: content.to_owned(),
+                state: super::AgentMessageState::Processing,
+                mission_id: Some("mission-1".to_owned()),
+                root_chat_conversation_id: Some("desktop".to_owned()),
+                hop_count: Some(hop),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+    }
+
+    let count = store.reconcile_interrupted_processing("restarted").await.unwrap();
+    assert_eq!(count, 2);
+    let blockers: Vec<(String, String)> = sqlx::query_as(
+        "SELECT from_agent, content FROM agent_messages WHERE to_agent = 'main' AND kind = 'blocker'",
+    )
+    .fetch_all(pool.as_ref())
+    .await
+    .unwrap();
+    assert_eq!(blockers.len(), 1, "{blockers:?}");
+    let (from, content) = &blockers[0];
+    assert_eq!(from, "alpha");
+    assert!(content.contains("plan it") && content.contains("build it"), "{content}");
 }

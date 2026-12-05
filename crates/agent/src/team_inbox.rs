@@ -24,6 +24,11 @@ const LOOP_WINDOW_MINUTES: i64 = 10;
 /// Maximum inter-agent hops within one mission before forcing escalation to Main.
 pub const MAX_MISSION_HOPS: u8 = 12;
 
+/// Serializes the loop and mission checks with the insert they guard. A bot can call
+/// `message_agent` several times in one response and those calls run in parallel; without this
+/// each would count the streak before any of the others was stored, and all would pass.
+static SEND_GUARD: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 pub const VALID_MESSAGE_KINDS: &[&str] = &[
     "request",
     "handoff",
@@ -161,17 +166,27 @@ impl TeamInbox {
             .mission_id
             .clone()
             .or_else(|| context.run_id.clone());
+        let _send_guard = SEND_GUARD.lock().await;
+        let mission_message_limit = i64::from(MAX_MISSION_HOPS) * 3;
         let mission_exceeded = if next_hop >= MAX_MISSION_HOPS {
-            true
+            Some(format!(
+                "Held to stop a runaway mission: exceeded maximum {MAX_MISSION_HOPS} inter-agent hops."
+            ))
         } else if let Some(ref mission) = mission_id {
-            self.store.mission_hop_count(mission).await? >= i64::from(MAX_MISSION_HOPS) * 3
+            (self.store.mission_hop_count(mission).await? >= mission_message_limit).then(|| {
+                format!(
+                    "Held to stop a runaway mission: it reached {mission_message_limit} team messages."
+                )
+            })
         } else {
-            false
+            None
         };
-        if mission_exceeded && to != "main" {
-            let reason = format!(
-                "Held to stop a runaway mission: exceeded maximum {MAX_MISSION_HOPS} inter-agent hops. Report current findings or blockers to `main`."
-            );
+        if let Some(reason) = mission_exceeded.filter(|_| to != "main") {
+            let reason = if from == "main" {
+                format!("{reason} Tell the operator what you have instead.")
+            } else {
+                format!("{reason} Report current findings or blockers to `main`.")
+            };
             let held = self
                 .store
                 .send_structured(
@@ -197,9 +212,11 @@ impl TeamInbox {
             });
         }
 
+        // Main is exempt only in a turn the operator started: when a teammate's message woke it,
+        // Main trading new messages with that teammate is a loop like any other pair's.
         let looping = initial_state == AgentMessageState::Pending
             && from != to
-            && from != "main"
+            && (from != "main" || context.turn != Turn::Main)
             && to != "main"
             && {
                 let since = (chrono::Utc::now() - chrono::Duration::minutes(LOOP_WINDOW_MINUTES))
@@ -231,12 +248,20 @@ impl TeamInbox {
             return Ok(SendAgentMessageResult {
                 message: held,
                 status: "held",
-                blocked_reason: Some(format!(
-                    "Not delivered: you and {to} have traded {LOOP_LIMIT} messages with no one \
-                     else involved. Your answer to an inbox message goes back to its sender \
-                     automatically. Message {to} again only with a deliverable or a question \
-                     that blocks you."
-                )),
+                blocked_reason: Some(if from == "main" {
+                    format!(
+                        "Not delivered: you and {to} have traded {LOOP_LIMIT} messages with no \
+                         one else involved. Stop messaging {to} and tell the operator what you \
+                         have."
+                    )
+                } else {
+                    format!(
+                        "Not delivered: you and {to} have traded {LOOP_LIMIT} messages with no \
+                         one else involved. Your answer to an inbox message goes back to its \
+                         sender automatically. Message {to} again only with a deliverable or a \
+                         question that blocks you."
+                    )
+                }),
             });
         }
 

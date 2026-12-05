@@ -188,3 +188,106 @@ async fn the_sender_is_the_running_agent_and_reads_only_its_own_inbox() {
 
     assert!(inbox.run(&context("ghost"), json!({"action":"check"})).await.is_err());
 }
+
+async fn team(
+    names: &[&str],
+) -> (
+    tempfile::TempDir,
+    Arc<sqlx::SqlitePool>,
+    Arc<AgentMessageStore>,
+    TeamInbox,
+) {
+    let home = tempfile::tempdir().unwrap();
+    ensure_rushdino_dir_at(home.path()).unwrap();
+    let pool = Arc::new(db::init_pool(&home.path().join("data.db")).await.unwrap());
+    db::run_migrations(&pool).await.unwrap();
+    let manager = Arc::new(AgentManager::with_pool(pool.clone(), home.path().join("agents")));
+    for name in names {
+        manager
+            .save_bot(&rushdino_agent::AgentTemplate {
+                name: (*name).to_owned(),
+                display_name: None,
+                description: "test agent".to_owned(),
+                system_prompt: format!("You are {name}."),
+                rules: None,
+                icon: None,
+                tools: Some("bash, read".to_owned()),
+                skills: None,
+                color: None,
+                avatar: None,
+                profile_id: None,
+                model: None,
+                model_tier: None,
+                effort: None,
+                inbox_enabled: true,
+                claim_tags: None,
+                temperament: None,
+                space_owner: None,
+                space_id: None,
+                space_lead: false,
+            })
+            .await
+            .unwrap();
+    }
+    let store = Arc::new(AgentMessageStore::new(pool.clone()));
+    let inbox = TeamInbox::new(store.clone(), manager);
+    (home, pool, store, inbox)
+}
+
+#[tokio::test]
+async fn main_woken_by_a_teammate_is_held_in_a_loop_but_not_in_the_operators_turn() {
+    let (_home, _pool, _store, inbox) = team(&["echo"]).await;
+    let send = |from: &'static str, to: &'static str, turn| {
+        let inbox = &inbox;
+        async move {
+            let ctx = ToolExecutionContext {
+                turn,
+                ..context(from)
+            };
+            inbox
+                .run(&ctx, json!({"action":"send","to":to,"content":"Next round"}))
+                .await
+                .unwrap()
+        }
+    };
+    use rushdino_agent::caller::Turn;
+    // The operator's own turn starts it; Main then answers each new message from echo with a
+    // new one of its own, each time in a turn echo's message woke.
+    assert!(send("main", "echo", Turn::Main).await.contains("queued"));
+    assert!(send("echo", "main", Turn::Agent).await.contains("queued"));
+    assert!(send("main", "echo", Turn::Agent).await.contains("queued"));
+    assert!(send("echo", "main", Turn::Agent).await.contains("queued"));
+    let held = send("main", "echo", Turn::Agent).await;
+    assert!(held.contains("Not delivered"), "{held}");
+    assert!(held.contains("tell the operator"), "{held}");
+    // The operator asking Main directly is never held.
+    assert!(send("main", "echo", Turn::Main).await.contains("queued"));
+}
+
+#[tokio::test]
+async fn parallel_sends_in_one_response_cannot_pass_the_streak_together() {
+    let (_home, pool, _store, inbox) = team(&["gamma", "delta"]).await;
+    let inbox = Arc::new(inbox);
+    let sends = (0..8).map(|i| {
+        let inbox = inbox.clone();
+        tokio::spawn(async move {
+            inbox
+                .run(
+                    &context("gamma"),
+                    json!({"action":"send","to":"delta","content":format!("burst {i}")}),
+                )
+                .await
+                .unwrap()
+        })
+    });
+    for send in sends.collect::<Vec<_>>() {
+        send.await.unwrap();
+    }
+    let delivered: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM agent_messages WHERE from_agent='gamma' AND state='pending'",
+    )
+    .fetch_one(pool.as_ref())
+    .await
+    .unwrap();
+    assert_eq!(delivered, 4, "only the streak limit gets through");
+}

@@ -58,6 +58,7 @@ fn derives_all_six_working_moods_with_clear_precedence() {
             content: "queued work".to_owned(),
             state: AgentMessageState::Pending,
             kind: "request".to_owned(),
+            is_reply: false,
         }],
         &[],
         &empty_paused,
@@ -91,6 +92,7 @@ fn derives_all_six_working_moods_with_clear_precedence() {
             content: "Draft summary from these notes".to_owned(),
             state: AgentMessageState::Pending,
             kind: "handoff".to_owned(),
+            is_reply: false,
         }],
         &[],
         &empty_paused,
@@ -171,6 +173,41 @@ fn main_bot_tracks_desktop_runs_and_pending_approvals() {
 }
 
 #[test]
+fn own_reply_waiting_for_a_busy_recipient_does_not_keep_sender_collaborating() {
+    let empty_paused = HashSet::new();
+    let deliverable = ActiveMessageSignal {
+        from_agent: "scout".to_owned(),
+        to_agent: "main".to_owned(),
+        content: "Here is the finished summary".to_owned(),
+        state: AgentMessageState::Pending,
+        kind: "response".to_owned(),
+        is_reply: true,
+    };
+    let scout = derive_agent_live_status(
+        "scout",
+        ItemHealth::default(),
+        &[],
+        std::slice::from_ref(&deliverable),
+        &[],
+        &empty_paused,
+    );
+    assert_eq!(scout.mood, AgentMood::Idle);
+    assert_eq!(scout.active_task, None);
+
+    // A new request the bot sent still counts as collaborating.
+    let request = ActiveMessageSignal { is_reply: false, ..deliverable };
+    let scout = derive_agent_live_status(
+        "scout",
+        ItemHealth::default(),
+        &[],
+        std::slice::from_ref(&request),
+        &[],
+        &empty_paused,
+    );
+    assert_eq!(scout.mood, AgentMood::Collaborating);
+}
+
+#[test]
 fn sender_is_not_stuck_collaborating_when_recipient_is_paused() {
     let paused = HashSet::from(["scribe"]);
     let msg = ActiveMessageSignal {
@@ -179,6 +216,7 @@ fn sender_is_not_stuck_collaborating_when_recipient_is_paused() {
         content: "Waiting on paused peer".to_owned(),
         state: AgentMessageState::Pending,
         kind: "request".to_owned(),
+        is_reply: false,
     };
     let scout = derive_agent_live_status(
         "scout",
@@ -264,4 +302,43 @@ fn the_latest_finished_work_gives_the_outcome() {
         picked,
         Some((AgentOutcome::Failed, "2026-11-29T10:05:00Z".to_owned()))
     );
+}
+
+#[test]
+fn a_teammates_question_on_the_desktop_chat_is_the_teammate_waiting_not_main() {
+    let empty_paused = HashSet::new();
+    let beta_run = ActiveRunSignal {
+        id: "beta-run".to_owned(),
+        session_id: Some("inbox-beta@desktop".to_owned()),
+        conversation_id: Some("inbox-beta@desktop".to_owned()),
+        source: Some("agent:beta".to_owned()),
+        ..run_signal(RunState::Running, Some("request_user_input"))
+    };
+    let question = InputRequest {
+        run_id: Some("beta-run".to_owned()),
+        ..input_req("desktop", "Ship the release?")
+    };
+    let runs = [beta_run];
+    let requests = [question];
+    let main = derive_agent_live_status("main", ItemHealth::default(), &runs, &[], &requests, &empty_paused);
+    assert_eq!(main.pending_approval_count, 0);
+    assert_ne!(main.mood, AgentMood::WaitingApproval);
+    let beta = derive_agent_live_status("beta", ItemHealth::default(), &runs, &[], &requests, &empty_paused);
+    assert_eq!(beta.mood, AgentMood::WaitingApproval);
+    assert_eq!(beta.pending_approval_count, 1);
+
+    // Main's own question on the desktop chat is still Main's.
+    let main_question = InputRequest {
+        run_id: None,
+        ..input_req("desktop", "Which branch?")
+    };
+    let main = derive_agent_live_status(
+        "main",
+        ItemHealth::default(),
+        &[],
+        &[],
+        std::slice::from_ref(&main_question),
+        &empty_paused,
+    );
+    assert_eq!(main.mood, AgentMood::WaitingApproval);
 }
