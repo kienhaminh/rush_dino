@@ -20,7 +20,9 @@ use crate::theme::{
     ActiveRushTheme as _, COLUMN_MAX_WIDTH, RADIUS_PILL, RushTheme,
     TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, ghost_button,
 };
-use crate::views::chat::avatar::render_bot_avatar;
+use crate::views::chat::presence::{
+    BotPresence, render_presence_avatar, repaint_after, settle_presence,
+};
 use crate::views::chat::helpers::{
     BotOption, TranscriptTurn, active_bot_option, build_bot_options, format_day_label_with_today,
     group_agent_notes_by_turn_index, group_messages_into_turns, is_human_or_main, paginate_turns,
@@ -796,7 +798,11 @@ fn render_transcript_row(
             rush,
             md_style,
         ),
-        TranscriptRow::PeerWorking { .. } => render_working_bubble(rush),
+        TranscriptRow::PeerWorking { .. } => {
+            let bot_id = view.app_state().read(cx).active_bot_id.clone().unwrap_or_default();
+            let agent = agents.iter().find(|a| a.id == bot_id);
+            render_working_bubble(agent, &bot_id, cx)
+        }
         TranscriptRow::ActiveRun {
             run,
             live_text,
@@ -804,12 +810,16 @@ fn render_transcript_row(
             trace_id,
             ..
         } => {
+            let agent = agents.iter().find(|a| a.id == "main");
             let bubble = render_live_stream_bubble(
                 run,
                 live_text.as_ref(),
                 live_thinking.as_ref(),
+                agent,
+                "main",
                 md_style,
                 rush,
+                cx,
             );
             match trace_id {
                 Some(trace) => v_flex()
@@ -1280,7 +1290,16 @@ fn render_transcript_header(
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.toggle_inspector(cx);
                 }))
-                .child(render_bot_avatar(agent, bot_id, 32.0, cx))
+                .child({
+                    let raw = if bot_id == "main" {
+                        BotPresence::of_run(active_run.filter(|r| r.is_active() || r.is_failed()), false)
+                    } else {
+                        BotPresence::Idle
+                    };
+                    let (presence, wake) = settle_presence(&format!("header:{bot_id}"), raw);
+                    repaint_after(wake, cx);
+                    render_presence_avatar("chat-header-avatar", agent, bot_id, 32.0, presence, None, cx)
+                })
                 .child(
                     div()
                         .text_size(TYPE_HEADLINE)

@@ -590,7 +590,21 @@ pub fn render_bot_avatar(
     size_px: f32,
     cx: &App,
 ) -> AnyElement {
-    let resolved = resolve_shown_avatar(agent, id_hint);
+    render_bot_avatar_as(agent, id_hint, size_px, None, cx)
+}
+
+/// [`render_bot_avatar`] wearing `expression` instead of the bot's own resting face, when given.
+pub fn render_bot_avatar_as(
+    agent: Option<&AgentSummary>,
+    id_hint: &str,
+    size_px: f32,
+    expression: Option<BotAvatarExpression>,
+    cx: &App,
+) -> AnyElement {
+    let mut resolved = resolve_shown_avatar(agent, id_hint);
+    if let Some(expression) = expression {
+        resolved.expression = expression;
+    }
     let lit = size_px > 20.0;
     let is_dark = cx.rush_theme().is_dark;
 

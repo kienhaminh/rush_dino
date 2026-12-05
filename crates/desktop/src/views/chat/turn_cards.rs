@@ -1,7 +1,6 @@
-use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, Context, HighlightStyle, InteractiveElement as _,
+    AnyElement, App, Context, HighlightStyle, InteractiveElement as _,
     IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _,
     StyleRefinement, Styled as _, div, prelude::FluentBuilder as _, px, relative, rems,
 };
@@ -16,7 +15,7 @@ use gpui_component::{
 };
 
 use crate::fonts::{MONO_FONT_FAMILY, mono_font};
-use crate::models::ConversationRun;
+use crate::models::{AgentSummary, ConversationRun};
 use crate::theme::{
     BUBBLE_MAX_SHARE, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RushTheme, TYPE_BODY, TYPE_MICRO,
     TYPE_SECONDARY, ghost_button, icon_button,
@@ -24,6 +23,7 @@ use crate::theme::{
 use crate::views::chat::avatar::{
     STACK_OVERLAP_SHARE, render_bot_avatar, render_stacked_bot_avatar,
 };
+use crate::views::chat::presence::{BotPresence, render_presence_row};
 use crate::views::chat::transcript::RenderedReply;
 use crate::views::chat::view::ChatView;
 
@@ -321,54 +321,57 @@ pub fn trace_button(key: &str, trace_id: String, cx: &mut Context<ChatView>) -> 
     trace_button_id(SharedString::from(format!("trace-{key}")), trace_id, cx)
 }
 
-const TYPING_DOT_BASE_OPACITY: f32 = 0.35;
-const TYPING_DOT_PEAK_BOOST: f32 = 0.60;
-const TYPING_DOT_ACTIVE_WINDOW: f32 = 0.60;
-const TYPING_DOT_STAGGER: f32 = 0.12;
-const TYPING_DOT_PHASE_OFFSET: f32 = 0.30;
-
-/// Opacity (`0.35..=0.95`) for dot `index` (`0..3`) at normalized cycle `phase` (`0.0..1.0`).
-/// Offset so `phase == 0.0` (reduce motion / static frames) shows a gentle left-to-right fade,
-/// and the wave travels left-to-right as `phase` advances.
-pub fn typing_dot_opacity(phase: f32, index: usize) -> f32 {
-    let local = (phase + TYPING_DOT_PHASE_OFFSET - index as f32 * TYPING_DOT_STAGGER).rem_euclid(1.0);
-    if local < TYPING_DOT_ACTIVE_WINDOW {
-        let pulse = (local / TYPING_DOT_ACTIVE_WINDOW * std::f32::consts::PI).sin();
-        TYPING_DOT_BASE_OPACITY + TYPING_DOT_PEAK_BOOST * pulse
-    } else {
-        TYPING_DOT_BASE_OPACITY
-    }
+/// A run still going (or waiting on the operator), told by the bot's avatar: its face and
+/// motion show the state, a hover names the current step.
+pub fn render_active_run_bubble(
+    run: &ConversationRun,
+    has_live_text: bool,
+    agent: Option<&AgentSummary>,
+    bot_id: &str,
+    cx: &App,
+) -> AnyElement {
+    let presence = BotPresence::of_run(Some(run), has_live_text);
+    render_presence_row(
+        SharedString::from(format!("run-presence-{}", run.id)),
+        agent,
+        bot_id,
+        presence,
+        run.active_tool.as_deref(),
+        cx,
+    )
 }
 
-pub fn render_working_bubble(rush: RushTheme) -> AnyElement {
-    render_typing_dots_bubble(rush)
+/// A peer bot working on a message sent to it; no run detail is known, only that it works.
+pub fn render_working_bubble(agent: Option<&AgentSummary>, bot_id: &str, cx: &App) -> AnyElement {
+    render_presence_row(
+        SharedString::from(format!("peer-presence-{bot_id}")),
+        agent,
+        bot_id,
+        BotPresence::Working,
+        None,
+        cx,
+    )
 }
 
-pub fn render_active_run_bubble(run: &ConversationRun, rush: RushTheme) -> AnyElement {
-    match run.state.as_str() {
-        "awaiting_approval" => render_waiting_bubble("Waiting for input", rush),
-        "awaiting_input" => render_waiting_bubble("Waiting for your response", rush),
-        _ => render_typing_dots_bubble(rush),
-    }
-}
-
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn render_live_stream_bubble(
     run: &ConversationRun,
     live_text: Option<&SharedString>,
     live_thinking: Option<&SharedString>,
+    agent: Option<&AgentSummary>,
+    bot_id: &str,
     md_style: TextViewStyle,
     rush: RushTheme,
+    cx: &App,
 ) -> AnyElement {
+    let has_text = live_text.is_some_and(|t| !t.is_empty());
+    let has_thinking = live_thinking.is_some_and(|t| !t.is_empty());
     if matches!(
         run.state.as_str(),
         "awaiting_approval" | "awaiting_input"
-    ) {
-        return render_active_run_bubble(run, rush);
-    }
-    let has_text = live_text.is_some_and(|t| !t.is_empty());
-    let has_thinking = live_thinking.is_some_and(|t| !t.is_empty());
-    if !has_text && !has_thinking {
-        return render_active_run_bubble(run, rush);
+    ) || (!has_text && !has_thinking)
+    {
+        return render_active_run_bubble(run, has_text, agent, bot_id, cx);
     }
 
     if let Some(markdown) = live_text.filter(|t| !t.is_empty()) {
@@ -412,58 +415,6 @@ pub(crate) fn render_live_stream_bubble(
                         .line_height(relative(1.45))
                         .text_color(rush.text_muted)
                         .child(thinking),
-                ),
-        )
-        .into_any_element()
-}
-
-fn render_typing_dots_bubble(rush: RushTheme) -> AnyElement {
-    v_flex()
-        .w_full()
-        .items_start()
-        .child(
-            h_flex()
-                .h(px(36.0))
-                .items_center()
-                .gap(px(5.0))
-                .px(px(14.0))
-                .rounded(RADIUS_LG)
-                .bg(rush.item)
-                .with_animation(
-                    "chat-typing-dots",
-                    Animation::new(Duration::from_millis(1500)).repeat(),
-                    move |this, phase| {
-                        this.children((0..3).map(|ix| {
-                            div()
-                                .size(px(7.0))
-                                .rounded(RADIUS_PILL)
-                                .bg(rush.text_muted.opacity(typing_dot_opacity(phase, ix)))
-                        }))
-                    },
-                ),
-        )
-        .into_any_element()
-}
-
-fn render_waiting_bubble(label: &str, rush: RushTheme) -> AnyElement {
-    v_flex()
-        .w_full()
-        .items_start()
-        .child(
-            h_flex()
-                .items_center()
-                .gap_2()
-                .px_4()
-                .py_2()
-                .rounded(RADIUS_LG)
-                .bg(rush.item)
-                .child(div().size(px(6.0)).rounded(RADIUS_PILL).bg(rush.attention_fill))
-                .child(
-                    div()
-                        .text_size(TYPE_SECONDARY)
-                        .line_height(px(18.0))
-                        .text_color(rush.attention)
-                        .child(label.to_owned()),
                 ),
         )
         .into_any_element()
