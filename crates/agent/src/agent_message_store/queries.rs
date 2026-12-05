@@ -2,7 +2,10 @@ use sqlx::Row;
 
 use rushdino_common::Result;
 
-use super::{AgentMessage, AgentMessageState, AgentMessageStore, SELECT_COLUMNS};
+use super::{
+    AgentMessage, AgentMessageState, AgentMessageStore, SendMessageOptions, SELECT_COLUMNS,
+};
+use crate::{agent_manager::MAIN_BOT_ID, team_inbox::MAX_MISSION_HOPS};
 
 impl AgentMessageStore {
     pub async fn get(&self, message_id: &str) -> Result<Option<AgentMessage>> {
@@ -282,14 +285,98 @@ impl AgentMessageStore {
         Ok(())
     }
 
+    /// Fails inbox messages a server restart cut off (never replayed), and asks Main to finish
+    /// each interrupted teammate task so the operator still gets a final result.
     pub async fn reconcile_interrupted_processing(&self, reason: &str) -> Result<usize> {
         let rows = sqlx::query(
             "SELECT id, loop_id FROM agent_messages WHERE state = 'processing'",
         )
         .fetch_all(self.pool.as_ref())
         .await?;
-        self.fail_rows_and_sync(rows, reason, "state = 'processing'")
-            .await
+        let ids: Vec<String> = rows
+            .iter()
+            .map(|row| row.try_get("id"))
+            .collect::<std::result::Result<_, _>>()?;
+        let failed = self
+            .fail_rows_and_sync(rows, reason, "state = 'processing'")
+            .await?;
+        let mut interrupted = Vec::with_capacity(ids.len());
+        for id in ids {
+            if let Ok(Some(message)) = self.get(&id).await {
+                interrupted.push(message);
+            }
+        }
+        self.queue_interrupted_blockers(interrupted).await;
+        Ok(failed)
+    }
+
+    /// Tells Main about teammate tasks a restart, reload or shutdown cut off: one blocker per
+    /// mission, so one interrupted chain is recovered once. Logs instead of failing.
+    pub(crate) async fn queue_interrupted_blockers(&self, messages: Vec<AgentMessage>) {
+        let mut by_mission: Vec<(Option<String>, Vec<AgentMessage>)> = Vec::new();
+        for message in messages {
+            if message.state != AgentMessageState::Failed || message.to_agent == MAIN_BOT_ID {
+                continue;
+            }
+            match message
+                .mission_id
+                .as_ref()
+                .and_then(|m| by_mission.iter_mut().find(|(id, _)| id.as_ref() == Some(m)))
+            {
+                Some((_, group)) => group.push(message),
+                None => by_mission.push((message.mission_id.clone(), vec![message])),
+            }
+        }
+        for (_, mut group) in by_mission {
+            // The task closest to the chat that started the work carries the route back to it.
+            group.sort_by_key(|m| m.hop_count);
+            let tasks: Vec<(&str, &str)> = group
+                .iter()
+                .map(|m| (m.to_agent.as_str(), m.content.as_str()))
+                .collect();
+            let body = crate::run_recovery::build_teammate_interrupted_message(&tasks);
+            let anchor = &group[0];
+            if let Err(error) = self
+                .queue_blocker_to_main(&anchor.to_agent, anchor, body)
+                .await
+            {
+                tracing::warn!(message_id = %anchor.id, %error, "failed to tell main about interrupted teammate work");
+            }
+        }
+    }
+
+    /// Queues a `blocker` from teammate `agent_id` to Main about `message`, on the chat the work
+    /// came from, so Main can recover or reassign it. Returns whether one was queued: not for
+    /// Main's own messages, past the mission hop bound, or for peer work no chat started.
+    pub(crate) async fn queue_blocker_to_main(
+        &self,
+        agent_id: &str,
+        message: &AgentMessage,
+        body: String,
+    ) -> Result<bool> {
+        if agent_id == MAIN_BOT_ID
+            || message.hop_count >= MAX_MISSION_HOPS
+            || (message.from_agent != MAIN_BOT_ID && message.root_chat_conversation_id.is_none())
+        {
+            return Ok(false);
+        }
+        self.send_structured(SendMessageOptions {
+            from: agent_id.to_owned(),
+            to: MAIN_BOT_ID.to_owned(),
+            content: body,
+            state: AgentMessageState::Pending,
+            kind: Some("blocker".to_owned()),
+            root_chat_conversation_id: message
+                .root_chat_conversation_id
+                .clone()
+                .or_else(|| Some(rushdino_common::models::DESKTOP_CONVERSATION_ID.to_owned())),
+            root_run_id: message.root_run_id.clone(),
+            mission_id: message.mission_id.clone(),
+            hop_count: Some(message.hop_count.saturating_add(1)),
+            ..Default::default()
+        })
+        .await?;
+        Ok(true)
     }
 
     pub async fn fail_undelivered_for_agent(&self, agent_name: &str, reason: &str) -> Result<usize> {

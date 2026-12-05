@@ -438,10 +438,11 @@ fn is_collaborating_message(
         return matches!(msg.kind.as_str(), "handoff" | "question" | "review_request")
             || !matches!(msg.from_agent.as_str(), "operator" | "main" | "loop");
     }
-    // A bot's own reply is a finished deliverable: it is not working while
-    // the recipient has yet to read it.
+    // A bot's own reply is a finished deliverable, and a blocker says it stopped: it is not
+    // working while the recipient has yet to read either.
     if msg.from_agent == agent_id
         && !msg.is_reply
+        && msg.kind != "blocker"
         && matches!(
             msg.state,
             AgentMessageState::Pending | AgentMessageState::Processing

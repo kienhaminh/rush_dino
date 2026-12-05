@@ -234,6 +234,30 @@ pub fn build_teammate_blocker_message(
     )
 }
 
+/// Blocker body for teammate tasks of one mission cut off by a server restart, reload or
+/// shutdown, as `(teammate, task)` pairs. The tasks are not replayed (their tool steps may already
+/// have happened), so Main decides how to finish them.
+pub fn build_teammate_interrupted_message(tasks: &[(&str, &str)]) -> String {
+    let names = tasks
+        .iter()
+        .map(|(agent, _)| format!("`{agent}`"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let list = tasks
+        .iter()
+        .map(|(agent, task)| format!("- `{agent}`: {}", truncate_chars(task.trim(), 400)))
+        .collect::<Vec<_>>()
+        .join("\n");
+    format!(
+        "Teammate work was interrupted by a server restart before it finished ({names}). \
+         It was not re-run automatically: steps already taken (files, commands, messages) may \
+         have happened.\n\
+         Interrupted tasks:\n{list}\n\n\
+         Decide how to finish the work: check what was already done, then resume, reassign or \
+         simplify it, and give the operator the final result (or say what help is needed)."
+    )
+}
+
 #[cfg(test)]
 #[path = "run_recovery_tests.rs"]
 mod tests;
