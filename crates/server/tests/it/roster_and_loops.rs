@@ -467,7 +467,10 @@ async fn disconnected_provider_allows_read_routes() {
     init::ensure_rushdino_dir_at(&home).expect("create rushdino home");
     let config_path = home.join("config.toml");
     let credentials_path = home.join("credentials.toml");
-    let config = AppConfig::load_from_path(&config_path).expect("load config");
+    let mut config = AppConfig::load_from_path(&config_path).expect("load config");
+    // A Codex or Claude CLI installed on the machine would connect a provider on its own.
+    config.local_clis.discover_system_paths = false;
+    config.save_to_path(&config_path).expect("save config");
     let credentials = CredentialsConfig::default();
     let pool = Arc::new(
         db::init_pool(&home.join("data.db"))

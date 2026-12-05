@@ -32,6 +32,9 @@ async fn openai_api_keys_do_not_make_main_ready() {
         }],
         ..AppConfig::default()
     };
+    let mut config = config;
+    // A Codex or Claude CLI installed on the machine would make Main ready on its own.
+    config.local_clis.discover_system_paths = false;
     config
         .save_to_path(&home.path().join("config.toml"))
         .unwrap();

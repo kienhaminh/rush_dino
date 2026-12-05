@@ -614,7 +614,12 @@ async fn a_teammate_answers_a_channel_on_its_own_lane() {
         .push(group_update(1, 20, customer.clone(), "first message"));
     let (_, channels) = support::eventually(
         || api.call(Method::GET, "/api/channels", None),
-        |(_, body)| body.as_array().is_some_and(|list| !list.is_empty()),
+        // The channel row is written just before its seat, so wait for the seat too.
+        |(_, body)| {
+            body.as_array()
+                .and_then(|list| list.first())
+                .is_some_and(|channel| channel["seats"].as_array().is_some_and(|s| !s.is_empty()))
+        },
     )
     .await;
     let channel_id = channels[0]["id"].as_str().unwrap().to_owned();
