@@ -118,7 +118,6 @@ pub(crate) enum TranscriptRow {
     PeerOperatorMessage {
         content: SharedString,
         content_len: usize,
-        status_footer: Option<SharedString>,
         extra_top: Pixels,
     },
     PeerBotReply {
@@ -490,27 +489,11 @@ pub(crate) fn build_transcript_plan_with_older(
                 });
                 prev_side = Some("handoff");
             } else if is_operator_side {
-                let status_footer = if item.state == "pending" || item.state == "processing" {
-                    let via = if item.from_agent == "main" {
-                        "Via Dino · "
-                    } else {
-                        ""
-                    };
-                    let status = if item.state == "pending" {
-                        "Queued"
-                    } else {
-                        "Working"
-                    };
-                    Some(SharedString::from(format!("{via}{status}")))
-                } else {
-                    None
-                };
                 let sender_change = !show_day && prev_side.is_some_and(|side| side != "operator");
                 keys.push(format!("peer-op:{}", item.id));
                 rows.push(TranscriptRow::PeerOperatorMessage {
                     content: SharedString::from(item.content.clone()),
                     content_len: item.content.len(),
-                    status_footer,
                     extra_top: if sender_change {
                         SENDER_CHANGE_EXTRA
                     } else {
@@ -676,13 +659,8 @@ fn hash_row_tail(row: &TranscriptRow, hasher: &mut DefaultHasher) {
         TranscriptRow::FailedRun { error, .. } => {
             error.hash(hasher);
         }
-        TranscriptRow::PeerOperatorMessage {
-            content_len,
-            status_footer,
-            ..
-        } => {
+        TranscriptRow::PeerOperatorMessage { content_len, .. } => {
             content_len.hash(hasher);
-            status_footer.as_ref().map(|s| s.as_ref()).hash(hasher);
         }
         TranscriptRow::PeerBotReply {
             id, content_len, ..
@@ -739,10 +717,10 @@ fn render_transcript_row(
                 .w_full()
                 .items_end()
                 .gap_1()
-                .child(render_direct_operator_message(content.clone(), None, false, rush))
+                .child(render_direct_operator_message(content.clone(), false, rush))
                 .child(trace_button_id(el_id.clone(), trace.clone(), cx))
                 .into_any_element(),
-            None => render_direct_operator_message(content.clone(), None, false, rush),
+            None => render_direct_operator_message(content.clone(), false, rush),
         },
         TranscriptRow::MainAgentTurn {
             replies,
@@ -784,9 +762,8 @@ fn render_transcript_row(
         ),
         TranscriptRow::PeerOperatorMessage {
             content,
-            status_footer,
             ..
-        } => render_direct_operator_message(content.clone(), status_footer.clone(), false, rush),
+        } => render_direct_operator_message(content.clone(), false, rush),
         TranscriptRow::PeerBotReply {
             element_id,
             copy_prefix,
