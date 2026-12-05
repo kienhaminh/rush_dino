@@ -3,7 +3,7 @@
 
 use gpui::{
     AnyElement, Context, ElementId, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled, div,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Disableable as _, Icon, Sizable as _, h_flex, input::Input, scroll::ScrollableElement as _, v_flex};
@@ -63,7 +63,7 @@ impl DesignSpaceView {
         }
     }
 
-    pub(crate) fn render_panel(&mut self, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_panel(&mut self, rush: RushTheme, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let (file, files, pages, shown_folder, frames, sel_frame, sel_layer, registering, register_error) = {
             let page = &self.app_state.read(cx).space_pages.design;
             let detail = page.detail.ready().cloned().unwrap_or_default();
@@ -123,7 +123,7 @@ impl DesignSpaceView {
         let header = window_drag(div().id("design-file-header"))
             .h(WINDOW_HEADER_HEIGHT)
             .flex_shrink_0()
-            .pl(crate::shell::LIGHTS_INSET)
+            .pl(crate::shell::clear_lights_beside_rail(px(14.0), window))
             .pr(px(10.0))
             .flex()
             .items_center()
@@ -134,8 +134,7 @@ impl DesignSpaceView {
                     .flex_1()
                     .min_w_0()
                     .child(
-                        v_flex()
-                            .id("design-file-menu")
+                        crate::shell::stops_window_drag(v_flex().id("design-file-menu"))
                             .cursor_pointer()
                             .min_w_0()
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(Menu::Files, cx)))

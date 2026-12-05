@@ -29,7 +29,7 @@ use crate::models::brain::{
     memory_entries, scope_counts, tab_count,
 };
 use crate::shell::page_sidebar::{
-    collapsible_page, header_icon_button, notch_width, sidebar_header_with, sidebar_toggle,
+    collapsible_page, header_icon_button, notch_width_for, sidebar_header_with, sidebar_toggle,
 };
 use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
 use crate::state::{AppState, NavSection};
@@ -325,6 +325,7 @@ impl BrainView {
         trailing: Vec<AnyElement>,
         title: String,
         rush: RushTheme,
+        window: &Window,
     ) -> AnyElement {
         let mut lead: Vec<AnyElement> = Vec::new();
         let inset = if self.collapsed {
@@ -347,7 +348,7 @@ impl BrainView {
                         .into_any_element(),
                 );
             }
-            notch_width(self.notch_buttons()) + px(NOTCH_TITLE_GAP)
+            notch_width_for(self.notch_buttons(), window.is_fullscreen()) + px(NOTCH_TITLE_GAP)
         } else {
             px(parts::LIST_PAD_X)
         };
@@ -375,6 +376,7 @@ impl BrainView {
         data: &BrainData,
         names: &ScopeNames,
         rush: RushTheme,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let tabs: Vec<AnyElement> = BrainTab::ALL
@@ -416,7 +418,7 @@ impl BrainView {
             .w(px(PAGE_SIDEBAR_WIDTH))
             .h_full()
             .flex_shrink_0()
-            .child(sidebar_header_with("brain-side-header", header_buttons))
+            .child(sidebar_header_with("brain-side-header", header_buttons, window))
             .when(self.search_shown(), |this| {
                 this.child(div().px(px(10.0)).pb_3().child(self.search_field(rush)))
             })
@@ -564,7 +566,7 @@ impl Render for BrainView {
         }
 
         let content = match self.tab {
-            BrainTab::Memory => memory::render(self, &data, &context, floating, rush, cx),
+            BrainTab::Memory => memory::render(self, &data, &context, floating, rush, window, cx),
             BrainTab::Knowledge => v_flex()
                 .size_full()
                 .child(self.header_row(
@@ -573,10 +575,11 @@ impl Render for BrainView {
                     Vec::new(),
                     self.collapsed_title(&context.names),
                     rush,
+                    window,
                 ))
                 .child(div().flex_1().min_h_0().child(parts::knowledge_empty(rush)))
                 .into_any_element(),
-            BrainTab::Skills => skills::render(self, &data, &context, floating, rush, cx),
+            BrainTab::Skills => skills::render(self, &data, &context, floating, rush, window, cx),
             BrainTab::Learning => learning::render(self, &data, &context, floating, rush, window, cx),
         };
         // A selection that no longer exists (undone, reloaded away) closes the inspector.
@@ -588,7 +591,7 @@ impl Render for BrainView {
         if self.tab != BrainTab::Knowledge {
             notch.push(self.search_button("brain-notch-search", cx));
         }
-        let sidebar = (!collapsed).then(|| self.render_side(&data, &context.names, rush, cx));
+        let sidebar = (!collapsed).then(|| self.render_side(&data, &context.names, rush, window, cx));
 
         div()
             .id("brain")
@@ -603,6 +606,7 @@ impl Render for BrainView {
                 notch,
                 content,
                 rush,
+                window,
             ))
     }
 }

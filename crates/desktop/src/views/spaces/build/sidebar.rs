@@ -3,7 +3,7 @@
 
 use gpui::{
     Anchor, AnyElement, Context, ElementId, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled, div,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
@@ -37,7 +37,7 @@ pub(crate) fn status_dot(tone: StatusTone, rush: &RushTheme) -> Option<AnyElemen
 }
 
 impl BuildSpaceView {
-    pub(crate) fn render_sidebar(&mut self, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_sidebar(&mut self, rush: RushTheme, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let state = self.app_state.read(cx);
         let page = &state.space_pages.build;
         let (need_you, running) = sidebar_counts(&page.sessions);
@@ -62,7 +62,7 @@ impl BuildSpaceView {
         let header = window_drag(div().id("build-side-header"))
             .h(WINDOW_HEADER_HEIGHT)
             .flex_shrink_0()
-            .pl(crate::shell::LIGHTS_INSET)
+            .pl(crate::shell::clear_lights_beside_rail(px(16.0), window))
             .pr(px(8.0))
             .flex()
             .items_center()

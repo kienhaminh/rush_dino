@@ -556,7 +556,7 @@ impl Render for BuildSpaceView {
         let has_session = self.app_state.read(cx).space_pages.build.open_session_id().is_some();
         let show_panel = has_session && self.panel_open;
 
-        let sidebar = self.render_sidebar(rush, cx);
+        let sidebar = self.render_sidebar(rush, window, cx);
         let center = self.render_center(rush, floating, window, cx);
         let panel = show_panel.then(|| self.render_panel(rush, floating, window, cx));
         let dialog = self.dialog.is_some().then(|| self.render_dialog(rush, window, cx));

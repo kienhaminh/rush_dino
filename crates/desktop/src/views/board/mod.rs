@@ -25,7 +25,7 @@ use crate::models::{
     task_status_label,
 };
 use crate::shell::page_sidebar::{
-    collapsible_page, header_icon_button, notch_width, sidebar_header, sidebar_toggle,
+    collapsible_page, header_icon_button, notch_width_for, sidebar_header, sidebar_toggle,
 };
 use crate::shell::rail::space_name_and_icon;
 use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
@@ -163,11 +163,14 @@ impl BoardView {
         &self,
         views: &BoardSidebar,
         show_counts: bool,
-        agents: &[AgentSummary],
-        spaces: &[SpaceView],
         rush: RushTheme,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let (agents, spaces) = {
+            let state = self.app_state.read(cx);
+            (state.agents.clone(), state.spaces.clone())
+        };
         let count = |n: usize| show_counts.then_some(n);
         let all = self.view_row(
             0,
@@ -189,13 +192,13 @@ impl BoardView {
                 let leading = if id == "operator" {
                     div().size(px(18.0)).into_any_element()
                 } else {
-                    avatar(id, agents, 18.0, cx)
+                    avatar(id, &agents, 18.0, cx)
                 };
                 self.view_row(
                     1 + index,
                     BoardScope::Bot(id.clone()),
                     leading,
-                    board_agent_name(id, agents),
+                    board_agent_name(id, &agents),
                     count(*n),
                     rush,
                     cx,
@@ -207,7 +210,7 @@ impl BoardView {
             .iter()
             .enumerate()
             .map(|(index, (id, n))| {
-                let (name, icon) = space_name_and_icon(id, spaces);
+                let (name, icon) = space_name_and_icon(id, &spaces);
                 self.view_row(
                     1 + views.bots.len() + index,
                     BoardScope::Space(id.clone()),
@@ -227,7 +230,7 @@ impl BoardView {
             .w(px(PAGE_SIDEBAR_WIDTH))
             .h_full()
             .flex_shrink_0()
-            .child(sidebar_header("board-sidebar-header"))
+            .child(sidebar_header("board-sidebar-header", window))
             .child(
                 div()
                     .id("board-views")
@@ -774,7 +777,7 @@ impl Render for BoardView {
         };
 
         let header_inset = if collapsed {
-            notch_width(NOTCH_BUTTONS) + px(NOTCH_TITLE_GAP)
+            notch_width_for(NOTCH_BUTTONS, window.is_fullscreen()) + px(NOTCH_TITLE_GAP)
         } else {
             px(PAGE_PAD_X)
         };
@@ -831,7 +834,7 @@ impl Render for BoardView {
         // Counts wait for the first load and hide on an error: a missing count is not zero.
         let show_counts = load == BoardLoad::Ready;
         let sidebar = (!collapsed)
-            .then(|| self.render_sidebar(&views, show_counts, &agents, &spaces, rush, cx));
+            .then(|| self.render_sidebar(&views, show_counts, rush, window, cx));
 
         div()
             .id("board")
@@ -845,6 +848,7 @@ impl Render for BoardView {
                 notch,
                 content,
                 rush,
+                window,
             ))
     }
 }

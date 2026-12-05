@@ -338,20 +338,23 @@ impl Render for ServerConnectView {
                     app_for_esc.update(cx, |s, cx| s.close_server_connect(cx));
                 }
             }))
+            // The page's blank top drags the window (the first-run screen has no rail); it
+            // scrolls away with the page.
+            .child(crate::shell::window_drag(div().id("server-connect-top")).w_full().h(px(32.0)))
             .child(
                 v_flex()
                     .w_full()
                     .max_w(px(540.0))
                     .mx_auto()
                     .px_6()
-                    .py_8()
+                    .pb_8()
                     .gap_6()
                     .child(
                         v_flex()
                             .w_full()
                             .gap_1p5()
                             .child(
-                                h_flex()
+                                crate::shell::window_drag(h_flex().id("server-connect-title"))
                                     .w_full()
                                     .items_center()
                                     .justify_between()

@@ -1034,7 +1034,7 @@ impl Render for SettingsView {
                 crate::shell::window_drag(h_flex().id("settings-subnav-header"))
                     .h(crate::shell::WINDOW_HEADER_HEIGHT)
                     .flex_shrink_0()
-                    .pl(crate::shell::LIGHTS_INSET)
+                    .pl(crate::shell::clear_lights_beside_rail(px(16.0), window))
                     .pr_4()
                     .items_center()
                     .text_size(TYPE_BODY)
@@ -1071,7 +1071,15 @@ impl Render for SettingsView {
                     .w_full()
                     .max_w(px(688.0))
                     .mx_auto()
-                    .p_6()
+                    .px_6()
+                    .pb_6()
+                    // The page's blank top drags the window; it scrolls away with the page.
+                    .child(
+                        crate::shell::window_drag(div().id("settings-page-top"))
+                            .w_full()
+                            .h(px(24.0))
+                            .flex_shrink_0(),
+                    )
                     .child(page_content)
                     .when(self.loading_data && self.config.is_none(), |this| {
                         this.child(

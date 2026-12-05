@@ -660,7 +660,7 @@ impl Render for MetricsPanel {
             .disabled(!ready || self.load.loading)
             .on_click(cx.listener(|this, _, _, cx| this.reload(cx)));
 
-        let header = h_flex()
+        let header = crate::shell::window_drag(h_flex().id("metrics-header"))
             .w_full()
             .justify_between()
             .items_start()

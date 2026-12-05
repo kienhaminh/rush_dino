@@ -53,7 +53,7 @@ use serde_json::Value;
 
 use crate::client::ApiError;
 use crate::models::AgentSummary;
-use crate::shell::{LIGHTS_INSET, WINDOW_HEADER_HEIGHT, window_drag};
+use crate::shell::{WINDOW_HEADER_HEIGHT, clear_lights_beside_rail, window_drag};
 use crate::state::{AppState, NavSection};
 use crate::theme::{
     ActiveRushTheme as _, PAGE_SIDEBAR_WIDTH, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RADIUS_SM, RADIUS_WORK,
@@ -839,6 +839,7 @@ impl ChannelsView {
         selected: Option<&str>,
         focused: bool,
         rush: &RushTheme,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let count = match &self.channels {
@@ -938,7 +939,7 @@ impl ChannelsView {
             .w_full()
             .h(WINDOW_HEADER_HEIGHT)
             .flex_shrink_0()
-            .pl(LIGHTS_INSET)
+            .pl(clear_lights_beside_rail(px(16.0), window))
             .pr_4()
             .gap_2()
             .items_center()
@@ -1666,6 +1667,7 @@ impl Render for ChannelsView {
             selected.as_ref().map(|c| c.id.as_str()),
             self.list_focus.is_focused(window),
             &rush,
+            window,
             cx,
         );
         let stacked = f32::from(window.viewport_size().width) < PANEL_DOCK_MIN;

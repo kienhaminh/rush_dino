@@ -509,7 +509,7 @@ impl SpacesView {
     /// Page heading block at the top of the content column: title and lead line on the left,
     /// the ghost "Install from package" action bottom-aligned on the right.
     fn render_header(&self, rush: &RushTheme, cx: &mut Context<Self>) -> AnyElement {
-        h_flex()
+        crate::shell::window_drag(h_flex().id("spaces-catalog-header"))
             .w_full()
             .items_end()
             .gap_3()
@@ -951,6 +951,9 @@ impl Render for SpacesView {
     }
 }
 
+/// The Spaces catalog's centred column width.
+const CATALOG_MAX_WIDTH: gpui::Pixels = px(960.0);
+
 impl SpacesView {
     /// The open Space's desktop page, made on first use.
     fn space_page(&mut self, space_id: &str, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -1008,15 +1011,27 @@ impl SpacesView {
             "No Spaces installed yet. Install one below, or from a package."
         };
 
+        // The centred column's left edge in the window.
+        let page_width = window.viewport_size().width - crate::shell::rail::RAIL_WIDTH;
+        let column_left =
+            crate::shell::rail::RAIL_WIDTH + ((page_width - CATALOG_MAX_WIDTH).max(px(0.0)) / 2.0);
         v_flex().relative().size_full().child(
             div().flex_1().min_h_0().overflow_y_scrollbar().child(
                 div()
                     .w_full()
-                    .max_w(px(960.0))
+                    .max_w(CATALOG_MAX_WIDTH)
                     .mx_auto()
                     .px_8()
-                    .pt_6()
+                    // Only at narrow widths, where the column starts at the rail, would the
+                    // title sit against the traffic lights.
+                    .pl(crate::shell::clear_lights(px(32.0), column_left, window))
                     .pb_6()
+                    // The catalog's blank top drags the window; it scrolls away with the page.
+                    .child(
+                        crate::shell::window_drag(div().id("spaces-catalog-top"))
+                            .w_full()
+                            .h(px(24.0)),
+                    )
                     .child(
                         v_flex()
                             .gap_6()

@@ -142,16 +142,21 @@ pub fn render_inspector(
                     .id("chat-inspector-scroll")
                     .size_full()
                     .px_4()
-                    .pt_3()
                     .pb_4()
                     .gap_4()
                     .overflow_y_scrollbar()
+                    // The panel's blank top drags the window; it scrolls away with the panel.
+                    .child(
+                        crate::shell::window_drag(div().id("chat-inspector-top"))
+                            .w_full()
+                            .h(px(20.0))
+                            .flex_shrink_0(),
+                    )
                     .child(
                         v_flex()
                             .w_full()
                             .items_center()
                             .gap_2()
-                            .pt_6()
                             .pb_1()
                             .child(render_bot_avatar(agent.as_ref(), &active_bot_id, 56.0, cx))
                             .child(

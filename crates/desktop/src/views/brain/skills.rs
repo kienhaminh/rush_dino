@@ -2,8 +2,8 @@
 //! built-in, with an inspector for details and Apply / Dismiss actions on proposals.
 
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, Styled, div,
-    px,
+    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, Styled, Window,
+    div, px,
 };
 use gpui_component::{Disableable as _, Sizable as _, h_flex, scroll::ScrollableElement as _, v_flex};
 
@@ -26,6 +26,7 @@ pub(super) fn render(
     context: &BrainContext,
     floating: bool,
     rush: RushTheme,
+    window: &Window,
     cx: &mut Context<BrainView>,
 ) -> AnyElement {
     let main_name = context.main_name.as_str();
@@ -40,6 +41,7 @@ pub(super) fn render(
                 Vec::new(),
                 view.collapsed_title(&context.names),
                 rush,
+                window,
             ))
             .child(div().flex_1().min_h_0().child(body))
             .into_any_element()

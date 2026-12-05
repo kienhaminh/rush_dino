@@ -30,7 +30,7 @@ impl DotTone {
 }
 
 pub fn page_header(title: impl Into<SharedString>, rush: &RushTheme) -> Div {
-    div()
+    crate::shell::window_drag(div())
         .text_size(TYPE_TITLE)
         .line_height(px(26.0))
         .font_weight(gpui::FontWeight::MEDIUM)

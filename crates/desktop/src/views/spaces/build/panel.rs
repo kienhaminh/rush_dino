@@ -59,8 +59,7 @@ impl BuildSpaceView {
                 PanelTab::Processes => running.map(|n| n.to_string()),
                 _ => None,
             };
-            h_flex()
-                .id(ElementId::Name(format!("build-tab-{}", tab.label()).into()))
+            crate::shell::stops_window_drag(h_flex().id(ElementId::Name(format!("build-tab-{}", tab.label()).into())))
                 .h(px(28.0))
                 .px_2p5()
                 .gap_1p5()
@@ -96,8 +95,7 @@ impl BuildSpaceView {
             let open_id = office.page_id.clone();
             let mid_id = office.page_id.clone();
             let close_id = office.page_id.clone();
-            h_flex()
-                .id(ElementId::Name(format!("build-tab-office-{}", office.page_id).into()))
+            crate::shell::stops_window_drag(h_flex().id(ElementId::Name(format!("build-tab-office-{}", office.page_id).into())))
                 .h(px(28.0))
                 .max_w(px(140.0))
                 .pl_2p5()
@@ -142,7 +140,8 @@ impl BuildSpaceView {
                 .into_any_element()
         });
 
-        let strip = h_flex()
+        // The tab row is a page header row: its blank part drags the window.
+        let strip = crate::shell::window_drag(h_flex().id("build-panel-strip"))
             .h(WINDOW_HEADER_HEIGHT)
             .flex_shrink_0()
             .px_2()

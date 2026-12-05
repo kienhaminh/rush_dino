@@ -37,7 +37,7 @@ pub(super) fn render(
 ) -> AnyElement {
     let now = chrono::Local::now();
 
-    let header = render_header(view, context, rush, cx);
+    let header = render_header(view, context, rush, window, cx);
     let body = match view.learning_section {
         LearningSection::Health => render_health(view, data, &now, rush, cx),
         LearningSection::Agenda => render_agenda(view, data, &now, rush, cx),
@@ -89,6 +89,7 @@ fn render_header(
     view: &BrainView,
     context: &BrainContext,
     rush: RushTheme,
+    window: &Window,
     cx: &mut Context<BrainView>,
 ) -> AnyElement {
     let brain = cx.entity();
@@ -133,6 +134,7 @@ fn render_header(
         trailing,
         view.collapsed_title(&context.names),
         rush,
+        window,
     )
 }
 

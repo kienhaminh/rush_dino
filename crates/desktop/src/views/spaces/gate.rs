@@ -48,9 +48,12 @@ pub(crate) fn render_gate<V: GateHost>(
     let error = state.error.clone();
     let key = |what: &str| SharedString::from(format!("{space_id}-gate-{what}"));
     v_flex()
+        .relative()
         .size_full()
         .bg(rush.canvas)
         .rounded_tl(crate::theme::RADIUS_WORK).rounded_bl(crate::theme::RADIUS_WORK)
+        // The page's blank top drags the window; the message sits centred, clear of it.
+        .child(crate::shell::blank_top_drag("space-gate-top"))
         .child(
             v_flex()
                 .flex_1()

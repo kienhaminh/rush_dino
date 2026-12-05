@@ -2,7 +2,7 @@
 
 use gpui::{
     AnyElement, Context, ElementId, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled, div,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Disableable as _, Icon, IconName, Sizable as _, h_flex, input::Input, scroll::ScrollableElement as _, v_flex};
@@ -14,7 +14,7 @@ use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
 use crate::theme::{RADIUS_MD, RushTheme, TYPE_MICRO, TYPE_SECONDARY, icon_button};
 
 impl OfficeSpaceView {
-    pub(crate) fn render_tree(&mut self, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_tree(&mut self, rush: RushTheme, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let page = &self.app_state.read(cx).space_pages.office;
         let pages = page.pages.clone();
         let view = page.view;
@@ -88,7 +88,7 @@ impl OfficeSpaceView {
         let header = window_drag(div().id("office-tree-header"))
             .h(WINDOW_HEADER_HEIGHT)
             .flex_shrink_0()
-            .pl(crate::shell::LIGHTS_INSET)
+            .pl(crate::shell::clear_lights_beside_rail(px(14.0), window))
             .pr(px(8.0))
             .flex()
             .items_center()
