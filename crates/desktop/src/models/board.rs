@@ -317,15 +317,47 @@ pub fn board_assignee(task: &BotTask) -> Option<&str> {
     task.assigned_agent.as_deref().filter(|id| !id.is_empty())
 }
 
-/// The sidebar view the Board shows: every task, one bot's, or one Space's.
+/// The sidebar view the Board shows: every task, the checked bots', or one Space's.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum BoardScope {
     #[default]
     All,
-    /// Tasks assigned to this bot id.
-    Bot(String),
+    /// Tasks assigned to any of these bot ids: never empty, sorted, no repeats.
+    Bots(Vec<String>),
     /// Tasks filed under this Space id.
     Space(String),
+}
+
+impl BoardScope {
+    /// The view for one bot.
+    pub fn bot(id: impl Into<String>) -> Self {
+        BoardScope::Bots(vec![id.into()])
+    }
+
+    /// Whether this bot's row is checked.
+    pub fn has_bot(&self, id: &str) -> bool {
+        matches!(self, BoardScope::Bots(ids) if ids.iter().any(|b| b == id))
+    }
+
+    /// Clicking a bot row checks or unchecks that bot, keeping the other checked bots. From
+    /// All or a Space it starts a new bot view; unchecking the last bot goes back to All.
+    pub fn toggle_bot(&self, id: &str) -> Self {
+        let mut ids = match self {
+            BoardScope::Bots(ids) => ids.clone(),
+            _ => Vec::new(),
+        };
+        if let Some(at) = ids.iter().position(|b| b == id) {
+            ids.remove(at);
+        } else {
+            ids.push(id.to_owned());
+            ids.sort();
+        }
+        if ids.is_empty() {
+            BoardScope::All
+        } else {
+            BoardScope::Bots(ids)
+        }
+    }
 }
 
 /// What the Board shows: the chosen sidebar view, narrowed by the search text.
@@ -345,7 +377,7 @@ impl BoardFilter {
     pub fn matches(&self, task: &BotTask) -> bool {
         let in_view = match &self.scope {
             BoardScope::All => true,
-            BoardScope::Bot(id) => board_assignee(task) == Some(id.as_str()),
+            BoardScope::Bots(ids) => board_assignee(task).is_some_and(|a| ids.iter().any(|b| b == a)),
             BoardScope::Space(id) => board_task_space(task) == Some(id.as_str()),
         };
         if !in_view {
@@ -422,10 +454,8 @@ pub fn board_sidebar(
         .filter(|id| !bot_ids.iter().any(|b| b == id))
         .map(str::to_owned)
         .collect();
-    if let BoardScope::Bot(id) = selected
-        && !bot_ids.contains(id)
-    {
-        others.push(id.clone());
+    if let BoardScope::Bots(ids) = selected {
+        others.extend(ids.iter().filter(|id| !bot_ids.contains(id)).cloned());
     }
     others.sort();
     others.dedup();
@@ -447,7 +477,7 @@ pub fn board_sidebar(
         bots: bot_ids
             .into_iter()
             .map(|id| {
-                let n = count(&BoardScope::Bot(id.clone()));
+                let n = count(&BoardScope::bot(id.clone()));
                 (id, n)
             })
             .collect(),
@@ -786,14 +816,16 @@ mod tests {
         assert!(!filter.is_active());
         assert!(filter.matches(&task));
 
-        filter.scope = BoardScope::Bot("builder".to_owned());
+        filter.scope = BoardScope::bot("builder");
         assert!(filter.is_active());
         assert!(filter.matches(&task));
-        filter.scope = BoardScope::Bot("reviewer".to_owned());
+        filter.scope = BoardScope::bot("reviewer");
         assert!(!filter.matches(&task));
+        filter.scope = BoardScope::bot("reviewer").toggle_bot("builder");
+        assert!(filter.matches(&task), "any checked bot's task shows");
         // An empty assignee is nobody's.
         task.assigned_agent = Some(String::new());
-        filter.scope = BoardScope::Bot(String::new());
+        filter.scope = BoardScope::bot(String::new());
         assert!(!filter.matches(&task));
 
         filter.scope = BoardScope::Space("build".to_owned());
@@ -849,6 +881,24 @@ mod tests {
         assert_eq!(rows(&sidebar.spaces), ["build 2", "research 1"]);
     }
 
+    #[test]
+    fn bot_rows_check_and_uncheck_several_bots() {
+        let scope = BoardScope::All.toggle_bot("reviewer").toggle_bot("builder");
+        assert_eq!(
+            scope,
+            BoardScope::Bots(vec!["builder".to_owned(), "reviewer".to_owned()])
+        );
+        assert!(scope.has_bot("builder") && scope.has_bot("reviewer"));
+        let scope = scope.toggle_bot("builder");
+        assert_eq!(scope, BoardScope::bot("reviewer"));
+        assert_eq!(scope.toggle_bot("reviewer"), BoardScope::All, "none checked is All");
+        // A Space view gives way to the clicked bot.
+        assert_eq!(
+            BoardScope::Space("build".to_owned()).toggle_bot("builder"),
+            BoardScope::bot("builder")
+        );
+    }
+
     // Failure case: the chosen view's row vanishes once its last task moves away, leaving an
     // empty board with nothing chosen in the sidebar.
     #[test]
@@ -856,7 +906,7 @@ mod tests {
         let tasks = vec![labelled("1", "backlog", None, &["build:s1"])];
         let sidebar = board_sidebar(&tasks, &[], &BoardScope::Space("office".to_owned()));
         assert!(sidebar.spaces.contains(&("office".to_owned(), 0)));
-        let sidebar = board_sidebar(&tasks, &[], &BoardScope::Bot("gone".to_owned()));
+        let sidebar = board_sidebar(&tasks, &[], &BoardScope::bot("gone"));
         assert!(sidebar.bots.contains(&("gone".to_owned(), 0)));
     }
 
@@ -1061,7 +1111,7 @@ mod tests {
             "No matching tasks"
         );
         let filter = BoardFilter {
-            scope: BoardScope::Bot("builder".to_owned()),
+            scope: BoardScope::bot("builder"),
             ..Default::default()
         };
         assert_eq!(
