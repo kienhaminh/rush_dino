@@ -65,7 +65,7 @@ impl BotPresence {
             "queued" => Self::Thinking,
             "running" => {
                 let has_tool = run.active_tool.as_deref().is_some_and(|t| !t.trim().is_empty());
-                if has_tool || has_live_text {
+                if has_tool || has_live_text || run.current_step().is_some() {
                     Self::Working
                 } else {
                     Self::Thinking
@@ -112,15 +112,15 @@ impl BotPresence {
         }
     }
 
-    /// The short status set beside the avatar in the chat: the step, without the bot's name.
-    pub fn status_line(self, active_tool: Option<&str>) -> String {
+    /// The short status set beside the avatar in the chat: the title of the plan step the bot
+    /// is on, without the bot's name. Tool names stay in the hover so the line does not flicker
+    /// with every tool call.
+    pub fn status_line(self, step: Option<&str>) -> String {
+        let step = step.map(str::trim).filter(|s| !s.is_empty());
         match self {
             Self::Idle => String::new(),
-            Self::Thinking => "Thinking".to_owned(),
-            Self::Working => match active_tool.map(str::trim).filter(|t| !t.is_empty()) {
-                Some(tool) => format!("Using {}", humanize_tool(tool)),
-                None => "Writing".to_owned(),
-            },
+            Self::Thinking => step.unwrap_or("Thinking").to_owned(),
+            Self::Working => step.unwrap_or("Working").to_owned(),
             Self::Waiting => "Waiting for your answer".to_owned(),
             Self::Blocked => "Needs you to continue".to_owned(),
             Self::Done => "Done".to_owned(),
@@ -164,6 +164,8 @@ pub struct PresenceMemory {
 #[derive(Debug, Clone, Copy)]
 struct Seen {
     busy: bool,
+    /// The bot already showed Working in this busy stretch.
+    worked: bool,
     done_until: Option<Instant>,
 }
 
@@ -178,17 +180,28 @@ impl PresenceMemory {
     ) -> (BotPresence, Option<Duration>) {
         let entry = self.seen.entry(bot_id.to_owned()).or_insert(Seen {
             busy: false,
+            worked: false,
             done_until: None,
         });
         if raw != BotPresence::Idle {
+            // Once a run has started working it stays Working through the short gaps between
+            // tool calls, instead of flipping back to Thinking each time.
+            let worked = raw.is_busy() && entry.busy && entry.worked || raw == BotPresence::Working;
+            let shown = if raw == BotPresence::Thinking && worked {
+                BotPresence::Working
+            } else {
+                raw
+            };
             *entry = Seen {
                 busy: raw.is_busy(),
+                worked,
                 done_until: None,
             };
-            return (raw, None);
+            return (shown, None);
         }
         if entry.busy {
             entry.busy = false;
+            entry.worked = false;
             entry.done_until = Some(now + DONE_HOLD);
         }
         match entry.done_until {
@@ -550,21 +563,25 @@ pub fn render_presence_avatar(
 }
 
 /// The transcript's "bot is on it" row: the bot's avatar in motion and a short status line
-/// naming the step. While the bot works, a band of light runs across the words instead of a
-/// spinner; when it needs the operator, the line is set in the attention color.
+/// naming the plan step it is on. While the bot works, a band of light runs across the words
+/// instead of a spinner; when it needs the operator, the line is set in the attention color.
+/// The row keeps one height for the whole run, and the band keeps its pace when the words
+/// change.
 pub fn render_presence_row(
     element_id: impl Into<SharedString>,
     agent: Option<&AgentSummary>,
     id_hint: &str,
     presence: BotPresence,
+    step: Option<&str>,
     active_tool: Option<&str>,
     cx: &App,
 ) -> AnyElement {
     let rush = *cx.rush_theme();
     let element_id: SharedString = element_id.into();
     let bot_name = agent.map_or("Bot", |a| a.name.as_str()).to_owned();
+    let (presence, _) = settle_presence(&element_id, presence);
     let hover_line = SharedString::from(presence.describe(&bot_name, active_tool));
-    let status = SharedString::from(presence.status_line(active_tool));
+    let status = SharedString::from(presence.status_line(step));
     let avatar = render_presence_avatar(
         SharedString::from(format!("{element_id}-avatar")),
         agent,
@@ -593,7 +610,7 @@ pub fn render_presence_row(
             .line_height(px(18.0))
             .text_color(base)
             .with_animation(
-                SharedString::from(format!("{element_id}-shimmer-{status}")),
+                SharedString::from(format!("{element_id}-shimmer")),
                 Animation::new(Duration::from_millis(1800)).repeat(),
                 move |this, phase| {
                     let len = text.chars().count();
@@ -648,6 +665,7 @@ mod tests {
             conversation_id: None,
             abort_requested: None,
             trace_id: None,
+            plan: Vec::new(),
         }
     }
 
@@ -878,8 +896,42 @@ mod tests {
     #[test]
     fn the_status_line_names_the_step_without_the_bot() {
         assert_eq!(BotPresence::Thinking.status_line(None), "Thinking");
-        assert_eq!(BotPresence::Working.status_line(Some("web_search")), "Using web search");
-        assert_eq!(BotPresence::Working.status_line(None), "Writing");
+        assert_eq!(BotPresence::Thinking.status_line(Some("  ")), "Thinking");
+        assert_eq!(BotPresence::Working.status_line(Some(" Đọc code chat ")), "Đọc code chat");
+        assert_eq!(BotPresence::Working.status_line(None), "Working");
+        assert_eq!(
+            BotPresence::Waiting.status_line(Some("Đọc code chat")),
+            "Waiting for your answer"
+        );
         assert_eq!(BotPresence::Idle.status_line(None), "");
+    }
+
+    #[test]
+    fn a_run_with_a_plan_works_on_its_current_step() {
+        let mut planned = run("running", None);
+        planned.plan = vec![
+            crate::models::RunPlanStep { title: "Read the code".into(), status: "done".into() },
+            crate::models::RunPlanStep { title: "Fix the bug".into(), status: "in_progress".into() },
+            crate::models::RunPlanStep { title: "Run tests".into(), status: "pending".into() },
+        ];
+        assert_eq!(planned.current_step(), Some("Fix the bug"));
+        assert_eq!(BotPresence::of_run(Some(&planned), false), BotPresence::Working);
+        planned.plan[1].status = "done".into();
+        assert_eq!(planned.current_step(), Some("Run tests"), "falls back to the next open step");
+        planned.plan[2].status = "done".into();
+        assert_eq!(planned.current_step(), None);
+    }
+
+    #[test]
+    fn a_working_run_does_not_flip_back_to_thinking_between_tools() {
+        let mut memory = PresenceMemory::default();
+        let t0 = Instant::now();
+        assert_eq!(memory.settle("a", BotPresence::Thinking, t0).0, BotPresence::Thinking);
+        assert_eq!(memory.settle("a", BotPresence::Working, t0).0, BotPresence::Working);
+        assert_eq!(memory.settle("a", BotPresence::Thinking, t0).0, BotPresence::Working);
+        assert_eq!(memory.settle("a", BotPresence::Working, t0).0, BotPresence::Working);
+        // A question to the operator ends the stretch; the next turn thinks again first.
+        assert_eq!(memory.settle("a", BotPresence::Waiting, t0).0, BotPresence::Waiting);
+        assert_eq!(memory.settle("a", BotPresence::Thinking, t0).0, BotPresence::Thinking);
     }
 }

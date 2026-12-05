@@ -2265,6 +2265,7 @@ fn run(state: &str, error: Option<&str>, active_tool: Option<&str>) -> Conversat
         conversation_id: Some("desktop".to_owned()),
         abort_requested: None,
         trace_id: None,
+        plan: Vec::new(),
     }
 }
 
@@ -2695,6 +2696,7 @@ fn fixture_agent(
         model_source: resolved_model.map(|_| "default".to_owned()),
         mood: AgentMood::Idle,
         active_task: None,
+        current_step: None,
         pending_inbox_count: 0,
         pending_approval_count: 0,
         last_completed_at: None,

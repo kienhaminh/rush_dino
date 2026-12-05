@@ -5,7 +5,7 @@ mod types;
 pub use service::{AbortRunOutcome, AgentRuntime, AssistantRunParams, NewRunRecord, RunCounts};
 pub use types::{
     RunDetail, RunEventRecord, RunKind, RunListFilter, RunOriginMetadata, RunPolicySnapshot,
-    RunSnapshot, RunState, SelectedSkillProvenance,
+    current_plan_step, RunPlanStep, RunPlanStepStatus, RunSnapshot, RunState, SelectedSkillProvenance,
 };
 
 /// A stopped run or aborted ancestor must not start or publish another step.
