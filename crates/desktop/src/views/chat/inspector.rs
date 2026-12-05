@@ -12,7 +12,7 @@ use gpui_component::{
 use gpui_kit_assets::IconName as KitIcon;
 
 use crate::models::{
-    AgentSummary, ConversationRun, WorkMark, WorkTarget, task_status_label, telegram_summary,
+    AgentSummary, ConversationRun, WorkMark, task_status_label, telegram_summary,
     work_items,
 };
 use crate::theme::{
@@ -70,12 +70,7 @@ pub fn render_inspector(
     });
 
     let below = crate::models::bots_below(&app_state.agents, &active_bot_id);
-    let work = work_items(
-        &app_state.bot_tasks,
-        &app_state.attention_items,
-        &active_bot_id,
-        &below,
-    );
+    let work = work_items(&app_state.bot_tasks, &active_bot_id, &below);
     let work_total = work.len();
     let work_visible = view.work_visible();
     let has_more_work = work_total > work_visible;
@@ -85,27 +80,21 @@ pub fn render_inspector(
         .take(work_visible)
         .enumerate()
         .map(|(index, item)| {
-            let meta = match &item.target {
-                WorkTarget::Attention => "Waiting on you".to_owned(),
-                WorkTarget::Task {
-                    assigned_agent,
-                    status,
-                } => {
-                    // A row from another bot's board (Dino's view, or a manager's) says whose it is.
-                    if is_main_id(&active_bot_id)
-                        || assigned_agent.as_deref() != Some(active_bot_id.as_str())
-                    {
-                        match assigned_agent.as_deref() {
-                            Some(id) => agent_display_name(&app_state.agents, id),
-                            None => "Unassigned".to_owned(),
-                        }
-                    } else {
-                        task_status_label(status).to_owned()
-                    }
-                }
+            let status = task_status_label(&item.status);
+            // Dino sees the whole team's list and a manager its reports' tasks, so a row from
+            // another bot's board also names who it is for.
+            let meta = if is_main_id(&active_bot_id)
+                || item.assigned_agent.as_deref() != Some(active_bot_id.as_str())
+            {
+                let who = match item.assigned_agent.as_deref() {
+                    Some(id) => agent_display_name(&app_state.agents, id),
+                    None => "Unassigned".to_owned(),
+                };
+                format!("{status} · {who}")
+            } else {
+                status.to_owned()
             };
-            // A task opens its Board drawer; an attention item is no task, so just the Board.
-            let task_id = matches!(item.target, WorkTarget::Task { .. }).then(|| item.id.clone());
+            let task_id = Some(item.id.clone());
             let last = index == last_work_row && !has_more_work;
             work_row(index, last, item.mark, item.title, meta, rush)
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -121,7 +110,7 @@ pub fn render_inspector(
     } else if let Some(err) = app_state.work_error.clone() {
         Some(err)
     } else if app_state.work_loaded {
-        Some("No work to show.".to_owned())
+        Some("Nothing on the to-do list.".to_owned())
     } else {
         Some("Loading work…".to_owned())
     };
@@ -623,7 +612,7 @@ fn work_row(
         )
 }
 
-/// Running: spinner; waiting: `attentionFill` dot; done: `successFill` check (mock `.st`).
+/// In progress: spinner; blocked or in review: `attentionFill` dot; to do: an empty ring.
 fn work_mark(mark: WorkMark, rush: RushTheme) -> AnyElement {
     match mark {
         WorkMark::Running => Spinner::new()
@@ -635,14 +624,11 @@ fn work_mark(mark: WorkMark, rush: RushTheme) -> AnyElement {
             .rounded(RADIUS_PILL)
             .bg(rush.attention_fill)
             .into_any_element(),
-        WorkMark::Done => div()
-            .size(px(14.0))
+        WorkMark::Todo => div()
+            .size(px(10.0))
             .rounded(RADIUS_PILL)
-            .bg(rush.success_fill)
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(Icon::new(IconName::Check).size(px(10.0)).text_color(rush.on_accent))
+            .border_1()
+            .border_color(rush.border_strong)
             .into_any_element(),
     }
 }
@@ -651,7 +637,7 @@ fn is_main_id(id: &str) -> bool {
     id == "main"
 }
 
-/// Bot display name for a task assignee (`main` is Dino; unknown ids read as "Unassigned").
+/// Bot display name for a task assignee (`main` is Dino).
 fn agent_display_name(agents: &[crate::models::AgentSummary], id: &str) -> String {
     if is_main_id(id) {
         return "Dino".to_owned();

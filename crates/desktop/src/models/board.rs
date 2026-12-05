@@ -63,21 +63,12 @@ pub struct BotTelegramStatus {
 /// Leading mark of a Work row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorkMark {
+    /// In progress.
     Running,
+    /// Blocked or waiting for review.
     Waiting,
-    Done,
-}
-
-/// What a Work row opens.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum WorkTarget {
-    /// An attention item (approval, blocker, …) waiting on the operator.
-    Attention,
-    /// A board task.
-    Task {
-        status: String,
-        assigned_agent: Option<String>,
-    },
+    /// Still to do.
+    Todo,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,75 +76,65 @@ pub struct WorkItem {
     pub id: String,
     pub title: String,
     pub mark: WorkMark,
-    pub target: WorkTarget,
+    pub status: String,
+    pub assigned_agent: Option<String>,
 }
 
-/// Work rows for a bot, matching the web `workItems`: Dino first lists the attention items,
-/// then every bot's active tasks; a peer bot lists its own tasks and those of the bots below it
-/// (`below`, from the reporting lines). To do (`backlog`) is
-/// left out, active tasks keep board order, and done tasks follow, most recently completed
-/// first.
+/// A bot's Work: the to-do items on its plate, not what it has done. Only open tasks
+/// (in progress, blocked, review, to do); a peer bot lists those assigned to it and to the bots
+/// below it (`below`, from the reporting lines), Dino lists the whole team's. Ordered by how live the task is, then priority, then board order.
 pub fn work_items(
     tasks: &[BotTask],
-    attention: &[AttentionItem],
     agent_id: &str,
     below: &std::collections::HashSet<String>,
 ) -> Vec<WorkItem> {
     let is_main = agent_id == "main";
-    let mut items: Vec<WorkItem> = if is_main {
-        attention
-            .iter()
-            .map(|a| WorkItem {
-                id: a.id.clone(),
-                title: a.title.clone(),
-                mark: WorkMark::Waiting,
-                target: WorkTarget::Attention,
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
-    let mut done: Vec<&BotTask> = Vec::new();
-    for task in tasks {
-        let in_scope = task
-            .assigned_agent
-            .as_deref()
-            .is_some_and(|bot| bot == agent_id || below.contains(bot));
-        if !is_main && !in_scope {
-            continue;
-        }
-        match task.status.as_str() {
-            "backlog" => {}
-            "done" => done.push(task),
-            status => items.push(task_item(
-                task,
-                if status == "blocked" {
-                    WorkMark::Waiting
-                } else {
-                    WorkMark::Running
-                },
-            )),
-        }
-    }
-    // RFC 3339 UTC timestamps sort lexically.
-    done.sort_by(|a, b| completed_at(b).cmp(completed_at(a)));
-    items.extend(done.into_iter().map(|t| task_item(t, WorkMark::Done)));
-    items
+    let mut open: Vec<&BotTask> = tasks
+        .iter()
+        .filter(|t| t.status != "done")
+        .filter(|t| {
+            is_main
+                || t
+                    .assigned_agent
+                    .as_deref()
+                    .is_some_and(|bot| bot == agent_id || below.contains(bot))
+        })
+        .collect();
+    open.sort_by_key(|t| (status_rank(&t.status), priority_rank(&t.priority), t.position));
+    open.into_iter()
+        .map(|t| WorkItem {
+            id: t.id.clone(),
+            title: t.title.clone(),
+            mark: match t.status.as_str() {
+                "in_progress" => WorkMark::Running,
+                "blocked" | "review" => WorkMark::Waiting,
+                _ => WorkMark::Todo,
+            },
+            status: t.status.clone(),
+            assigned_agent: t.assigned_agent.clone(),
+        })
+        .collect()
 }
 
 fn completed_at(task: &BotTask) -> &str {
     task.completed_at.as_deref().unwrap_or(&task.updated_at)
 }
 
-fn task_item(task: &BotTask, mark: WorkMark) -> WorkItem {
-    WorkItem {
-        id: task.id.clone(),
-        title: task.title.clone(),
-        mark,
-        target: WorkTarget::Task {
-            status: task.status.clone(),
-            assigned_agent: task.assigned_agent.clone(),
-        },
+fn status_rank(status: &str) -> u8 {
+    match status {
+        "in_progress" => 0,
+        "blocked" => 1,
+        "review" => 2,
+        _ => 3,
+    }
+}
+
+fn priority_rank(priority: &str) -> u8 {
+    match priority {
+        "urgent" => 0,
+        "high" => 1,
+        "medium" => 2,
+        _ => 3,
     }
 }
 
@@ -612,54 +593,40 @@ mod tests {
     }
 
     #[test]
-    fn dino_lists_attention_then_active_then_recent_done_without_backlog() {
+    fn work_is_the_bots_open_to_do_list_most_live_first() {
         let tasks = vec![
-            task("old", "done", Some("builder"), Some("2026-11-02T00:00:00Z")),
-            task("q", "backlog", Some("builder"), None),
-            task("run", "in_progress", Some("builder"), None),
-            task(
-                "new",
-                "done",
-                Some("reviewer"),
-                Some("2026-11-03T00:00:00Z"),
-            ),
+            task("old", "done", Some("main"), Some("2026-11-02T00:00:00Z")),
+            task("todo", "backlog", Some("main"), None),
+            task("run", "in_progress", Some("main"), None),
+            task("check", "review", Some("main"), None),
             task("stuck", "blocked", None, None),
+            task("theirs", "in_progress", Some("builder"), None),
         ];
-        let attention = vec![AttentionItem {
-            id: "a1".to_owned(),
-            title: "Approve shell".to_owned(),
-        }];
-        let items = work_items(&tasks, &attention, "main", &Default::default());
+        let items = work_items(&tasks, "main", &Default::default());
         let ids: Vec<_> = items.iter().map(|i| i.id.as_str()).collect();
-        assert_eq!(ids, ["a1", "run", "stuck", "new", "old"]);
+        assert_eq!(ids, ["run", "theirs", "stuck", "check", "todo"], "the team's open work, none done");
         let marks: Vec<_> = items.iter().map(|i| i.mark).collect();
         assert_eq!(
             marks,
-            [
-                WorkMark::Waiting,
-                WorkMark::Running,
-                WorkMark::Waiting,
-                WorkMark::Done,
-                WorkMark::Done
-            ]
+            [WorkMark::Running, WorkMark::Running, WorkMark::Waiting, WorkMark::Waiting, WorkMark::Todo]
         );
-        assert_eq!(items[0].target, WorkTarget::Attention);
     }
 
     #[test]
-    fn peer_bot_lists_only_its_own_tasks_and_no_attention() {
+    fn peer_bot_lists_only_its_own_open_tasks_and_urgent_comes_first() {
+        let mut low = task("low", "backlog", Some("builder"), None);
+        low.priority = "low".to_owned();
+        let mut urgent = task("urgent", "backlog", Some("builder"), None);
+        urgent.priority = "urgent".to_owned();
         let tasks = vec![
-            task("mine", "review", Some("builder"), None),
+            low,
+            urgent,
             task("theirs", "in_progress", Some("reviewer"), None),
             task("nobody", "in_progress", None, None),
+            task("finished", "done", Some("builder"), Some("2026-11-03T00:00:00Z")),
         ];
-        let attention = vec![AttentionItem {
-            id: "a1".to_owned(),
-            title: "Approve".to_owned(),
-        }];
-        let items = work_items(&tasks, &attention, "builder", &Default::default());
-        assert_eq!(items.len(), 1);
-        assert_eq!(items[0].id, "mine");
+        let ids: Vec<_> = work_items(&tasks, "builder", &Default::default()).into_iter().map(|i| i.id).collect();
+        assert_eq!(ids, ["urgent", "low"]);
     }
 
     #[test]
@@ -670,7 +637,7 @@ mod tests {
             task("writer's", "in_progress", Some("writer"), None),
         ];
         let below = std::collections::HashSet::from(["dev".to_owned()]);
-        let items = work_items(&tasks, &[], "pm", &below);
+        let items = work_items(&tasks, "pm", &below);
         let ids: Vec<&str> = items.iter().map(|i| i.id.as_str()).collect();
         assert_eq!(ids, vec!["mine", "dev's"]);
     }
