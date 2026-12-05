@@ -53,12 +53,13 @@ use serde_json::Value;
 
 use crate::client::ApiError;
 use crate::models::AgentSummary;
-use crate::shell::{LIGHTS_INSET, WINDOW_HEADER_HEIGHT, window_drag};
+use crate::shell::{WINDOW_HEADER_HEIGHT, clear_lights_beside_rail, window_drag};
 use crate::state::{AppState, NavSection};
 use crate::theme::{
-    ActiveRushTheme as _, PAGE_SIDEBAR_WIDTH, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RADIUS_SM, RADIUS_WORK,
-    RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, destructive_button, ghost_button,
-    primary_button, secondary_button, section_label,
+    ActiveRushTheme as _, PAGE_SIDEBAR_WIDTH, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RADIUS_SM,
+    RADIUS_WORK, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, destructive_button,
+    dialog_entrance, dialog_surface, field_area, ghost_button, primary_button, secondary_button,
+    section_label,
 };
 use crate::views::board::status_dot;
 use crate::views::chat::avatar::render_bot_avatar;
@@ -593,7 +594,7 @@ fn confirm(
     cx: &mut App,
 ) {
     let body: SharedString = body.into();
-    window.open_dialog(cx, move |d, _, _| {
+    window.open_dialog(cx, move |d, _, cx| {
         let view = view.clone();
         let on_ok = on_ok.clone();
         d.title(title)
@@ -624,9 +625,8 @@ fn confirm(
                             }),
                     ),
             )
-            .when(cfg!(feature = "visual-snapshot"), |d| {
-                d.entrance(gpui_component::dialog::DialogEntrance::None)
-            })
+            .entrance(dialog_entrance())
+            .map(|d| dialog_surface(d, cx.rush_theme()))
     });
 }
 
@@ -839,6 +839,7 @@ impl ChannelsView {
         selected: Option<&str>,
         focused: bool,
         rush: &RushTheme,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let count = match &self.channels {
@@ -938,7 +939,7 @@ impl ChannelsView {
             .w_full()
             .h(WINDOW_HEADER_HEIGHT)
             .flex_shrink_0()
-            .pl(LIGHTS_INSET)
+            .pl(clear_lights_beside_rail(px(16.0), window))
             .pr_4()
             .gap_2()
             .items_center()
@@ -1380,7 +1381,7 @@ impl ChannelsView {
         let notes = v_flex()
             .w_full()
             .gap_2()
-            .child(Textarea::new(&self.notes_input))
+            .child(field_area(Textarea::new(&self.notes_input)))
             .child(
                 h_flex()
                     .w_full()
@@ -1666,6 +1667,7 @@ impl Render for ChannelsView {
             selected.as_ref().map(|c| c.id.as_str()),
             self.list_focus.is_focused(window),
             &rush,
+            window,
             cx,
         );
         let stacked = f32::from(window.viewport_size().width) < PANEL_DOCK_MIN;

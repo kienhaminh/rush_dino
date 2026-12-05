@@ -1,9 +1,11 @@
-use gpui::Hsla;
+use gpui::{Hsla, Pixels, Styled, px};
 
 use super::{
-    BUBBLE_MAX_SHARE, RADIUS_CONTROL_SM, RADIUS_LG, RADIUS_MD, RADIUS_PILL,
-    RADIUS_SM, RADIUS_TRACK, RADIUS_XS, RushTheme, TYPE_BODY, TYPE_EYEBROW, TYPE_HEADING,
-    TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE,
+    BUBBLE_MAX_SHARE, DISABLED_OPACITY, FieldControl, MOTION_FAST, RADIUS_CONTROL_SM, RADIUS_LG,
+    RADIUS_MD, RADIUS_PILL, RADIUS_SM, RADIUS_TRACK, RADIUS_XS, RushTheme, TYPE_BODY,
+    TYPE_EYEBROW, TYPE_HEADING, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE,
+    dialog_surface, field_area, field_control, field_control_sm, field_disabled, floating_surface,
+    motion_tokens,
 };
 
 fn hsla_to_srgb(color: Hsla) -> (f64, f64, f64) {
@@ -105,4 +107,159 @@ fn radius_and_typography_scales_are_strictly_ordered() {
     }
 
     assert!((BUBBLE_MAX_SHARE - 0.8).abs() < f32::EPSILON, "bubbles cap at 80% of the column");
+}
+
+#[derive(Default)]
+struct ProbeField {
+    style: gpui::StyleRefinement,
+    size: Option<gpui_component::Size>,
+    disabled: bool,
+}
+
+impl FieldControl for ProbeField {
+    fn set_disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+}
+
+impl Styled for ProbeField {
+    fn style(&mut self) -> &mut gpui::StyleRefinement {
+        &mut self.style
+    }
+}
+
+impl gpui_component::Sizable for ProbeField {
+    fn with_size(mut self, size: impl Into<gpui_component::Size>) -> Self {
+        self.size = Some(size.into());
+        self
+    }
+}
+
+fn px_of(length: Option<gpui::AbsoluteLength>) -> Option<Pixels> {
+    match length {
+        Some(gpui::AbsoluteLength::Pixels(px)) => Some(px),
+        _ => None,
+    }
+}
+
+fn height_of(style: &gpui::StyleRefinement) -> Option<Pixels> {
+    match style.size.height {
+        Some(gpui::Length::Definite(gpui::DefiniteLength::Absolute(
+            gpui::AbsoluteLength::Pixels(px),
+        ))) => Some(px),
+        _ => None,
+    }
+}
+
+#[test]
+fn field_is_default_height_with_md_corners_and_control_text() {
+    let mut field = field_control(ProbeField::default());
+    assert_eq!(field.size, Some(gpui_component::Size::Small));
+    let style = field.style();
+    assert_eq!(height_of(style), Some(px(28.0)));
+    assert_eq!(px_of(style.corner_radii.top_left), Some(RADIUS_MD));
+    assert_eq!(px_of(style.corner_radii.bottom_right), Some(RADIUS_MD));
+    assert_eq!(px_of(style.text.font_size), Some(TYPE_SECONDARY));
+}
+
+#[test]
+fn sm_field_matches_sm_buttons_beside_it() {
+    let mut field = field_control_sm(ProbeField::default());
+    assert_eq!(field.size, Some(gpui_component::Size::XSmall));
+    let style = field.style();
+    assert_eq!(height_of(style), Some(px(24.0)));
+    assert_eq!(px_of(style.corner_radii.top_left), Some(RADIUS_CONTROL_SM));
+    assert_eq!(px_of(style.text.font_size), Some(TYPE_MICRO));
+}
+
+#[test]
+fn disabled_field_keeps_its_resting_face_and_fades_whole() {
+    for rush in [RushTheme::light(), RushTheme::dark()] {
+        let mut field = field_disabled(ProbeField::default(), true, &rush);
+        assert!(field.disabled);
+        let style = field.style();
+        assert_eq!(style.opacity, Some(DISABLED_OPACITY));
+        assert_eq!(
+            style.background.as_ref().and_then(|fill| fill.color()),
+            Some(rush.field_face().into())
+        );
+        assert_eq!(style.text.color, Some(rush.text));
+        assert_eq!(style.border_color, Some(rush.hair2));
+
+        let mut field = field_disabled(ProbeField::default(), false, &rush);
+        assert!(!field.disabled);
+        let style = field.style();
+        assert_eq!(style.opacity, None);
+        assert!(style.background.is_none());
+    }
+}
+
+#[test]
+fn dialog_surface_is_raised() {
+    for rush in [RushTheme::light(), RushTheme::dark()] {
+        let mut surface = dialog_surface(gpui::div(), &rush);
+        assert_eq!(
+            surface
+                .style()
+                .background
+                .as_ref()
+                .and_then(|fill| fill.color()),
+            Some(rush.raised.into())
+        );
+    }
+}
+
+#[test]
+fn multiline_field_keeps_its_height() {
+    let mut area = field_area(ProbeField::default());
+    let style = area.style();
+    assert_eq!(height_of(style), None);
+    assert_eq!(px_of(style.corner_radii.top_left), Some(RADIUS_MD));
+    assert_eq!(px_of(style.text.font_size), Some(TYPE_SECONDARY));
+}
+
+#[test]
+fn floating_surface_is_lg_raised_with_shadow_float() {
+    for rush in [RushTheme::light(), RushTheme::dark()] {
+        let mut surface = floating_surface(gpui::div(), &rush);
+        let style = surface.style();
+        assert_eq!(px_of(style.corner_radii.top_left), Some(RADIUS_LG));
+        assert_eq!(style.box_shadow, Some(rush.shadow_float()));
+        assert_eq!(
+            style.background.as_ref().and_then(|fill| fill.color()),
+            Some(rush.raised.into())
+        );
+    }
+}
+
+#[test]
+fn motion_follows_the_design_ladder() {
+    let motion = motion_tokens();
+    assert_eq!(motion.duration_fast, std::time::Duration::from_millis(150));
+    assert_eq!(motion.duration_normal, std::time::Duration::from_millis(200));
+    assert_eq!(motion.duration_slow, std::time::Duration::from_millis(300));
+    // Every curve eases out: past halfway at the midpoint, never past the end.
+    for easing in [
+        &motion.easing_enter,
+        &motion.easing_exit,
+        &motion.easing_move,
+    ] {
+        assert!(easing.sample(0.5) > 0.5);
+        for step in 0..=20 {
+            assert!(easing.sample(step as f32 / 20.0) <= 1.0 + f32::EPSILON);
+        }
+    }
+    // Springs: the whole value equals a bounce-free `Spring::new` at the fast step (no
+    // `with_damping` below 1.0); `Spring` exposes no fields, so compare complete values.
+    let whole = |spring: gpui_base::Spring| format!("{spring:?}");
+    assert_eq!(
+        whole(motion.spring_control),
+        whole(gpui_base::Spring::new(MOTION_FAST))
+    );
+    assert_eq!(
+        whole(motion.spring_move),
+        whole(gpui_base::Spring::new(MOTION_FAST).with_epsilon(0.1))
+    );
+    assert_eq!(motion.spring_move.epsilon(), 0.1);
 }

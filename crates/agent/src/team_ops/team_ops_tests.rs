@@ -184,6 +184,38 @@ fn persist_teammate_preserves_description_and_clears_optional_fields() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// Ways a new bot's color can go wrong: two bots share a color while others are free; an
+// update recolors an existing bot; a chosen avatar is overridden; a bot without an avatar
+// changes shape or face when it gets one.
+#[test]
+fn new_bots_take_a_color_no_other_bot_shows_and_keep_it() {
+    let dir = temp_dir();
+    let manager = AgentManager::new(dir.clone());
+
+    let mut colors = vec![crate::agent_manager::shown_avatar_color("main", None).to_owned()];
+    for ix in 0..11 {
+        let bot = persist_teammate(&manager, persist_input(&format!("bot-{ix}"), "Helps")).unwrap();
+        let avatar = bot.avatar.expect("a new bot gets an avatar");
+        assert!(!colors.contains(&avatar.color), "{} reused {}", bot.name, avatar.color);
+        assert_eq!(crate::agent_manager::validate_avatar(&avatar).unwrap(), avatar);
+        colors.push(avatar.color);
+    }
+
+    let before = manager.get("bot-0").unwrap().avatar;
+    let updated = persist_teammate(&manager, persist_input("bot-0", "Still helps")).unwrap();
+    assert_eq!(updated.avatar, before, "an update keeps the color");
+
+    let mut chosen = persist_input("chosen", "Picked its own");
+    chosen.avatar = Some(BotAvatarSpec {
+        shape: "cloud".to_owned(),
+        expression: "shy".to_owned(),
+        color: "blue".to_owned(),
+    });
+    assert_eq!(persist_teammate(&manager, chosen).unwrap().avatar.unwrap().color, "blue");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn newly_created_bots_default_to_gpt_6_2_sol_unless_tier_or_model_given() {
     let dir = temp_dir();
@@ -350,6 +382,40 @@ fn teammates_default_to_unrestricted_tools_and_empty_string_clears_custom_list()
     .unwrap();
     assert_eq!(disabled.tools.as_deref(), Some("__no_tools__"));
     assert!(!teammate_is_data_capable(&disabled));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn loading_bots_saved_without_avatars_stores_distinct_ones_and_survives_reload() {
+    let dir = temp_dir();
+    let pool = std::sync::Arc::new(
+        rushdino_common::test_db::file_pool(&dir.join("data.db"))
+            .await
+            .unwrap(),
+    );
+    let manager = AgentManager::with_pool(pool.clone(), dir.join("agents"));
+    // Bots from before stored avatars: saved with none.
+    for id in ["alice", "bob", "carol"] {
+        let mut template = persist_teammate(&manager, persist_input(id, "Helps")).unwrap();
+        template.avatar = None;
+        manager.save_bot(&template).await.unwrap();
+    }
+
+    let reloaded = AgentManager::with_pool(pool.clone(), dir.join("agents"));
+    reloaded.hydrate().await.unwrap();
+    let mut colors = vec!["blue".to_owned()];
+    for id in ["alice", "bob", "carol"] {
+        let avatar = reloaded.get(id).unwrap().avatar.expect("stored on load");
+        assert!(!colors.contains(&avatar.color), "{id} reused {}", avatar.color);
+        colors.push(avatar.color);
+    }
+
+    let again = AgentManager::with_pool(pool.clone(), dir.join("agents"));
+    again.hydrate().await.unwrap();
+    for id in ["alice", "bob", "carol"] {
+        assert_eq!(again.get(id).unwrap().avatar, reloaded.get(id).unwrap().avatar);
+    }
 
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -11,7 +11,10 @@ use gpui_kit_assets::IconName as KitIcon;
 
 use super::{DesignSpaceView, Menu};
 use crate::models::space_design::{LayerProps, ZOOM_LEVELS};
-use crate::theme::{RADIUS_CONTROL_SM, RADIUS_MD, RADIUS_XS, RushTheme, TYPE_MICRO, ghost_button, icon_button, secondary_button};
+use crate::theme::{
+    RADIUS_CONTROL_SM, RADIUS_XS, RushTheme, TYPE_MICRO, floating_surface, ghost_button,
+    icon_button, secondary_button,
+};
 use crate::views::chat::avatar::render_bot_avatar;
 use crate::views::spaces::mission_feed::find_agent;
 
@@ -42,16 +45,11 @@ impl DesignSpaceView {
         let percent = |z: f64| format!("{}%", (z * 100.0).round());
 
         let menu = (self.menu == Some(Menu::Zoom)).then(|| {
-            v_flex()
+            floating_surface(v_flex(), &rush)
                 .occlude()
                 .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_menu_outside(cx)))
                 .w(px(96.0))
                 .p_1()
-                .rounded(RADIUS_MD)
-                .border_1()
-                .border_color(rush.hair)
-                .bg(rush.raised)
-                .shadow(rush.shadow_float())
                 .children(ZOOM_LEVELS.iter().map(|&level| {
                     div()
                         .id(SharedString::from(format!("design-zoom-{}", (level * 100.0).round())))
@@ -76,7 +74,7 @@ impl DesignSpaceView {
                 }))
         });
 
-        let people = h_flex()
+        let people = crate::shell::window_drag(h_flex().id("design-people-row"))
             .h(px(52.0))
             .flex_shrink_0()
             .px_3()

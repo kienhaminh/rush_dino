@@ -16,8 +16,8 @@ use super::{NAV_WIDTH, ProjectForm, ResearchSpaceView};
 use crate::models::space_research::{ResearchView, experiment_tree};
 use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
 use crate::theme::{
-    RADIUS_LG, RADIUS_MD, RADIUS_PILL, RushTheme, TYPE_MICRO, TYPE_SECONDARY, icon_button,
-    secondary_button,
+    RADIUS_LG, RADIUS_MD, RADIUS_PILL, RushTheme, TYPE_MICRO, TYPE_SECONDARY, field_control,
+    icon_button, secondary_button,
 };
 
 /// The status dot colour of an experiment.
@@ -74,7 +74,7 @@ impl ResearchSpaceView {
         });
     }
 
-    pub(crate) fn render_nav(&mut self, rush: RushTheme, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_nav(&mut self, rush: RushTheme, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let page = &self.app_state.read(cx).space_pages.research;
         let loaded = page.loaded;
         let error = page.error.clone();
@@ -90,7 +90,7 @@ impl ResearchSpaceView {
         let header = window_drag(div().id("research-nav-header"))
             .h(WINDOW_HEADER_HEIGHT)
             .flex_shrink_0()
-            .pl(crate::shell::LIGHTS_INSET)
+            .pl(crate::shell::clear_lights_beside_rail(px(16.0), window))
             .pr(px(8.0))
             .flex()
             .items_center()
@@ -261,9 +261,9 @@ impl ResearchSpaceView {
             .rounded(RADIUS_LG)
             .bg(rush.item)
             .child(label("Folder", rush))
-            .child(Input::new(&form.path).small())
+            .child(field_control(Input::new(&form.path)))
             .child(label("Name (optional)", rush))
-            .child(Input::new(&form.name).small())
+            .child(field_control(Input::new(&form.name)))
             .when_some(form.error.clone(), |this, err| {
                 this.child(div().text_size(TYPE_SECONDARY).text_color(rush.danger).child(err))
             })

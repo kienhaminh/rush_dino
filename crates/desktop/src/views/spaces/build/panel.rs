@@ -30,7 +30,7 @@ use crate::models::space_pages::Load;
 use crate::shell::WINDOW_HEADER_HEIGHT;
 use crate::theme::{
     RADIUS_LG, RADIUS_MD, RADIUS_PILL, RADIUS_SM, RushTheme, TYPE_MICRO, TYPE_SECONDARY,
-    destructive_button, ghost_button, icon_button, secondary_button,
+    destructive_button, field_control, ghost_button, icon_button, secondary_button,
 };
 
 impl BuildSpaceView {
@@ -59,8 +59,7 @@ impl BuildSpaceView {
                 PanelTab::Processes => running.map(|n| n.to_string()),
                 _ => None,
             };
-            h_flex()
-                .id(ElementId::Name(format!("build-tab-{}", tab.label()).into()))
+            crate::shell::stops_window_drag(h_flex().id(ElementId::Name(format!("build-tab-{}", tab.label()).into())))
                 .h(px(28.0))
                 .px_2p5()
                 .gap_1p5()
@@ -96,8 +95,7 @@ impl BuildSpaceView {
             let open_id = office.page_id.clone();
             let mid_id = office.page_id.clone();
             let close_id = office.page_id.clone();
-            h_flex()
-                .id(ElementId::Name(format!("build-tab-office-{}", office.page_id).into()))
+            crate::shell::stops_window_drag(h_flex().id(ElementId::Name(format!("build-tab-office-{}", office.page_id).into())))
                 .h(px(28.0))
                 .max_w(px(140.0))
                 .pl_2p5()
@@ -142,7 +140,8 @@ impl BuildSpaceView {
                 .into_any_element()
         });
 
-        let strip = h_flex()
+        // The tab row is a page header row: its blank part drags the window.
+        let strip = crate::shell::window_drag(h_flex().id("build-panel-strip"))
             .h(WINDOW_HEADER_HEIGHT)
             .flex_shrink_0()
             .px_2()
@@ -482,7 +481,7 @@ impl BuildSpaceView {
                     .child(
                         h_flex()
                             .gap_2()
-                            .child(div().flex_1().child(Input::new(&self.project_name).small()))
+                            .child(div().flex_1().child(field_control(Input::new(&self.project_name))))
                             .child(
                                 secondary_button("build-project-save")
                                     .small()

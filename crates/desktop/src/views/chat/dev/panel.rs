@@ -29,7 +29,7 @@ use crate::models::ConversationMetrics;
 use crate::state::{AppState, NavSection};
 use crate::theme::{
     ActiveRushTheme as _, RADIUS_PILL, RADIUS_SM, RushTheme, TYPE_MICRO, TYPE_SECONDARY,
-    ghost_button, secondary_button, segmented,
+    dialog_entrance, dialog_surface, ghost_button, secondary_button, segmented,
 };
 use crate::views::metrics::model::Slot;
 
@@ -664,7 +664,7 @@ fn open_context(
         Some(m) => format!("Latest recorded request · {m}").into(),
         None => "Latest recorded request".into(),
     };
-    window.open_dialog(cx, move |d, window, _| {
+    window.open_dialog(cx, move |d, window, cx| {
         let h = (f32::from(window.viewport_size().height) - 200.0).clamp(300.0, 640.0);
         d.title(
             v_flex()
@@ -673,7 +673,8 @@ fn open_context(
         )
         .w(px(760.0))
         .child(div().h(px(h)).child(view.clone()))
-        .when(cfg!(feature = "visual-snapshot"), |d| d.entrance(gpui_component::dialog::DialogEntrance::None))
+        .entrance(dialog_entrance())
+        .map(|d| dialog_surface(d, cx.rush_theme()))
     });
 }
 

@@ -6,7 +6,10 @@ use rushdino_common::{error::RefusalKind, AppError, Result};
 
 use super::{
     non_empty_opt,
-    template::{default_main_template, AgentTemplate, BotAvatarSpec, MAIN_BOT_ID},
+    template::{
+        default_main_template, spread_peer_avatar_colors, AgentTemplate, BotAvatarSpec,
+        MAIN_BOT_ID,
+    },
     AgentManager,
 };
 
@@ -62,6 +65,23 @@ impl AgentManager {
                 space_lead: is_space_lead,
             };
             loaded.insert(name, template);
+        }
+
+        let current: Vec<(String, Option<BotAvatarSpec>)> = loaded
+            .values()
+            .map(|t| (t.name.clone(), t.avatar.clone()))
+            .collect();
+        for (id, avatar) in spread_peer_avatar_colors(&current) {
+            let json = serde_json::to_string(&avatar)
+                .map_err(|e| AppError::Agent(format!("avatar json for {id}: {e}")))?;
+            sqlx::query("UPDATE bots SET avatar_json = ? WHERE id = ?")
+                .bind(&json)
+                .bind(&id)
+                .execute(pool.as_ref())
+                .await?;
+            if let Some(template) = loaded.get_mut(&id) {
+                template.avatar = Some(avatar);
+            }
         }
 
         *self.bots.write().expect("bots lock poisoned") = loaded;

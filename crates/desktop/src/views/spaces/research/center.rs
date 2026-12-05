@@ -8,7 +8,7 @@ use gpui::{
     div, prelude::FluentBuilder as _, px, relative,
 };
 use gpui_component::{
-    Disableable as _, Icon, IconName, Sizable as _, button::ButtonVariants as _, h_flex,
+    Disableable as _, Icon, IconName, button::ButtonVariants as _, h_flex,
     input::{Input, InputState, Textarea, TextareaState},
     scroll::ScrollableElement as _,
     v_flex,
@@ -27,7 +27,7 @@ use crate::models::space_research::{
 use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
 use crate::theme::{
     RADIUS_LG, RADIUS_PILL, RushTheme, TYPE_BODY, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY,
-    ghost_button, icon_button, secondary_button,
+    field_area, field_control, ghost_button, icon_button, secondary_button,
 };
 use crate::views::spaces::mission_feed::{FeedData, THREAD_MAX_WIDTH, render_feed};
 
@@ -225,9 +225,9 @@ impl ResearchSpaceView {
                     .child(div().text_size(TYPE_HEADLINE).font_weight(FontWeight::MEDIUM).text_color(rush.text).child("New experiment"))
                     .child(div().text_size(TYPE_SECONDARY).text_color(rush.text_muted).child(from)),
             )
-            .child(field("Title", Input::new(&form.title).small().into_any_element(), rush))
-            .child(field("Hypothesis (optional)", Textarea::new(&form.hypothesis).small().into_any_element(), rush))
-            .child(field("Command (optional)", Input::new(&form.command).small().into_any_element(), rush))
+            .child(field("Title", field_control(Input::new(&form.title)).into_any_element(), rush))
+            .child(field("Hypothesis (optional)", field_area(Textarea::new(&form.hypothesis)).into_any_element(), rush))
+            .child(field("Command (optional)", field_control(Input::new(&form.command)).into_any_element(), rush))
             .when_some(page.action_error.clone(), |this, err| {
                 this.child(div().text_size(TYPE_SECONDARY).text_color(rush.danger).child(err))
             })

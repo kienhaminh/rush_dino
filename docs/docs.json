@@ -1,0 +1,70 @@
+{
+  "$schema": "https://mintlify.com/docs.json",
+  "theme": "mint",
+  "name": "RushDino",
+  "colors": {
+    "primary": "#126FD4",
+    "light": "#4D9BFF",
+    "dark": "#0B6DD3"
+  },
+  "logo": {
+    "light": "/logo/light.svg",
+    "dark": "/logo/dark.svg",
+    "href": "/"
+  },
+  "favicon": "/logo/favicon.svg",
+  "fonts": {
+    "family": "Inter",
+    "weight": 500
+  },
+  "background": {
+    "color": {
+      "light": "#FCFCFC",
+      "dark": "#121212"
+    }
+  },
+  "navigation": {
+    "groups": [
+      {
+        "group": "Overview",
+        "pages": [
+          "index"
+        ]
+      },
+      {
+        "group": "Features",
+        "pages": [
+          "features/chat",
+          "features/team",
+          "features/channels",
+          "features/safety",
+          "features/tools-and-commands",
+          "features/context",
+          "features/memory",
+          "features/models",
+          "features/desktop-app",
+          "features/operations"
+        ]
+      },
+      {
+        "group": "Spaces",
+        "pages": [
+          "features/spaces",
+          "features/research",
+          "features/office",
+          "features/space-design",
+          "features/music"
+        ]
+      },
+      {
+        "group": "System",
+        "pages": [
+          "architecture",
+          "glossary",
+          "tech-debt",
+          "windows"
+        ]
+      }
+    ]
+  }
+}

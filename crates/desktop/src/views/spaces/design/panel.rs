@@ -3,16 +3,22 @@
 
 use gpui::{
     AnyElement, Context, ElementId, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled, div,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled, Window, div,
     prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Disableable as _, Icon, Sizable as _, h_flex, input::Input, scroll::ScrollableElement as _, v_flex};
+use gpui_component::{
+    Disableable as _, Icon, Sizable as _, h_flex, input::Input, scroll::ScrollableElement as _,
+    v_flex,
+};
 use gpui_kit_assets::IconName as KitIcon;
 
 use super::{DesignSpaceView, Menu};
 use crate::models::space_design::{Layer, LayerKind};
 use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
-use crate::theme::{RADIUS_CONTROL_SM, RADIUS_MD, RushTheme, TYPE_MICRO, TYPE_SECONDARY, ghost_button, icon_button, secondary_button};
+use crate::theme::{
+    RADIUS_CONTROL_SM, RushTheme, TYPE_MICRO, TYPE_SECONDARY, field_control, floating_surface,
+    ghost_button, icon_button, secondary_button,
+};
 
 fn layer_icon(kind: LayerKind) -> KitIcon {
     match kind {
@@ -63,7 +69,7 @@ impl DesignSpaceView {
         }
     }
 
-    pub(crate) fn render_panel(&mut self, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_panel(&mut self, rush: RushTheme, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let (file, files, pages, shown_folder, frames, sel_frame, sel_layer, registering, register_error) = {
             let page = &self.app_state.read(cx).space_pages.design;
             let detail = page.detail.ready().cloned().unwrap_or_default();
@@ -96,16 +102,11 @@ impl DesignSpaceView {
                     }))
                     .child(div().truncate().child(f.name.clone()))
             });
-            v_flex()
+            floating_surface(v_flex(), &rush)
                 .occlude()
                 .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_menu_outside(cx)))
                 .w(px(224.0))
                 .p_1()
-                .rounded(RADIUS_MD)
-                .border_1()
-                .border_color(rush.hair)
-                .bg(rush.raised)
-                .shadow(rush.shadow_float())
                 .children(items)
                 .child(div().my_1().h(px(1.0)).bg(rush.hair))
                 .child(
@@ -123,7 +124,7 @@ impl DesignSpaceView {
         let header = window_drag(div().id("design-file-header"))
             .h(WINDOW_HEADER_HEIGHT)
             .flex_shrink_0()
-            .pl(crate::shell::LIGHTS_INSET)
+            .pl(crate::shell::clear_lights_beside_rail(px(14.0), window))
             .pr(px(10.0))
             .flex()
             .items_center()
@@ -134,8 +135,7 @@ impl DesignSpaceView {
                     .flex_1()
                     .min_w_0()
                     .child(
-                        v_flex()
-                            .id("design-file-menu")
+                        crate::shell::stops_window_drag(v_flex().id("design-file-menu"))
                             .cursor_pointer()
                             .min_w_0()
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(Menu::Files, cx)))
@@ -238,8 +238,8 @@ impl DesignSpaceView {
         v_flex()
             .w_full()
             .gap_2()
-            .child(Input::new(&self.register_path).small())
-            .child(Input::new(&self.register_name).small())
+            .child(field_control(Input::new(&self.register_path)))
+            .child(field_control(Input::new(&self.register_name)))
             .child(
                 h_flex()
                     .justify_end()

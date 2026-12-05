@@ -17,7 +17,7 @@ use std::f32::consts::TAU;
 use std::rc::Rc;
 
 use crate::brand_logos::render_provider_logo;
-use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
+use crate::shell::{rail_top_padding, window_drag};
 use crate::models::{ConversationRun, QuotaWindow, SpaceView, SubscriptionMetrics};
 use crate::state::{AppState, NavSection, ServerStatus, SettingsSectionKind};
 use crate::theme::{ActiveRushTheme, RADIUS_MD, RADIUS_PILL, RushTheme, TYPE_MICRO, TYPE_SECONDARY};
@@ -35,7 +35,7 @@ const RAIL_ITEM_RADIUS: gpui::Pixels = RADIUS_MD;
 /// Renders the left `chrome` navigation rail:
 /// Home (`House`), Board (`Columns3`), Spaces (`Boxes`), divider + enabled Space shortcuts, and
 /// bottom-pinned per-provider quota rings + Settings (`SlidersHorizontal`) with status dot.
-pub fn render_rail(app_state: &Entity<AppState>, _window: &mut Window, cx: &App) -> AnyElement {
+pub fn render_rail(app_state: &Entity<AppState>, window: &mut Window, cx: &App) -> AnyElement {
     let rush = *cx.rush_theme();
     let state = app_state.read(cx);
     let active_section = state.active_section;
@@ -95,8 +95,8 @@ pub fn render_rail(app_state: &Entity<AppState>, _window: &mut Window, cx: &App)
         .items_center()
         .justify_between()
         // The top header-height band sits under the traffic lights and drags the window; the
-        // first button starts just below it.
-        .pt(WINDOW_HEADER_HEIGHT + px(8.0))
+        // first button starts below the lights (reclaiming that room in full screen).
+        .pt(rail_top_padding(window.is_fullscreen()))
         .pb(px(10.0))
         .child(
             v_flex()

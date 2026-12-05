@@ -13,7 +13,7 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Disableable as _, Icon, IconName, Sizable as _, h_flex,
+    Disableable as _, Icon, IconName, h_flex,
     input::{Input, InputState, Textarea, TextareaState},
     scroll::ScrollableElement as _,
     select::{Select, SelectEvent, SelectItem, SelectState},
@@ -27,8 +27,8 @@ use crate::models::{BundledSpaceSpec, SpaceView};
 use crate::state::{AppState, NavSection};
 use crate::theme::{
     ActiveRushTheme, RADIUS_LG, RADIUS_MD, RushTheme, TYPE_BODY, TYPE_HEADLINE, TYPE_MICRO,
-    TYPE_SECONDARY, TYPE_TITLE, destructive_button, ghost_button, icon_button, primary_button,
-    secondary_button, section_label,
+    TYPE_SECONDARY, TYPE_TITLE, destructive_button, field_area, field_control, field_control_sm,
+    ghost_button, icon_button, primary_button, secondary_button, section_label,
 };
 use helpers::{
     available_space_catalog, display_space_name, format_query_result, format_space_bots_summary,
@@ -509,7 +509,7 @@ impl SpacesView {
     /// Page heading block at the top of the content column: title and lead line on the left,
     /// the ghost "Install from package" action bottom-aligned on the right.
     fn render_header(&self, rush: &RushTheme, cx: &mut Context<Self>) -> AnyElement {
-        h_flex()
+        crate::shell::window_drag(h_flex().id("spaces-catalog-header"))
             .w_full()
             .items_end()
             .gap_3()
@@ -574,7 +574,7 @@ impl SpacesView {
                     .w_full()
                     .gap_2()
                     .items_center()
-                    .child(div().flex_1().min_w_0().child(Input::new(&self.install_source_input).small()))
+                    .child(div().flex_1().min_w_0().child(field_control_sm(Input::new(&self.install_source_input))))
                     .child(
                         primary_button("spaces-install-submit")
                             .label(if installing { "Installing…" } else { "Install" })
@@ -871,8 +871,7 @@ impl SpacesView {
                         .gap_1()
                         .child(section_label("Preset query", &rush))
                         .child(
-                            Select::new(&self.query_preset_select)
-                                .small()
+                            field_control(Select::new(&self.query_preset_select))
                                 .placeholder("Choose a preset…"),
                         ),
                 )
@@ -887,7 +886,7 @@ impl SpacesView {
                             .flex_1()
                             .min_w_0()
                             .font(mono_font(FontWeight::NORMAL))
-                            .child(Input::new(&self.query_name_input).small()),
+                            .child(field_control_sm(Input::new(&self.query_name_input))),
                     )
                     .child(
                         run_query_button
@@ -909,7 +908,7 @@ impl SpacesView {
                 div()
                     .w_full()
                     .font(mono_font(FontWeight::NORMAL))
-                    .child(Textarea::new(&self.query_params_input)),
+                    .child(field_area(Textarea::new(&self.query_params_input))),
             )
             .when_some(self.query_error.clone(), |el, err| {
                 el.child(render_inline_feedback(&err, true, &rush))
@@ -950,6 +949,9 @@ impl Render for SpacesView {
         self.render_catalog(window, cx).into_any_element()
     }
 }
+
+/// The Spaces catalog's centred column width.
+const CATALOG_MAX_WIDTH: gpui::Pixels = px(960.0);
 
 impl SpacesView {
     /// The open Space's desktop page, made on first use.
@@ -1008,15 +1010,27 @@ impl SpacesView {
             "No Spaces installed yet. Install one below, or from a package."
         };
 
+        // The centred column's left edge in the window.
+        let page_width = window.viewport_size().width - crate::shell::rail::RAIL_WIDTH;
+        let column_left =
+            crate::shell::rail::RAIL_WIDTH + ((page_width - CATALOG_MAX_WIDTH).max(px(0.0)) / 2.0);
         v_flex().relative().size_full().child(
             div().flex_1().min_h_0().overflow_y_scrollbar().child(
                 div()
                     .w_full()
-                    .max_w(px(960.0))
+                    .max_w(CATALOG_MAX_WIDTH)
                     .mx_auto()
                     .px_8()
-                    .pt_6()
+                    // Only at narrow widths, where the column starts at the rail, would the
+                    // title sit against the traffic lights.
+                    .pl(crate::shell::clear_lights(px(32.0), column_left, window))
                     .pb_6()
+                    // The catalog's blank top drags the window; it scrolls away with the page.
+                    .child(
+                        crate::shell::window_drag(div().id("spaces-catalog-top"))
+                            .w_full()
+                            .h(px(24.0)),
+                    )
                     .child(
                         v_flex()
                             .gap_6()

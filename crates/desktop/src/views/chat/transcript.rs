@@ -20,7 +20,10 @@ use crate::theme::{
     ActiveRushTheme as _, COLUMN_MAX_WIDTH, RADIUS_PILL, RushTheme,
     TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, ghost_button,
 };
-use crate::views::chat::avatar::render_bot_avatar;
+use crate::views::chat::avatar::bot_accent;
+use crate::views::chat::presence::{
+    BotPresence, render_presence_avatar, repaint_after, settle_presence,
+};
 use crate::views::chat::helpers::{
     BotOption, TranscriptTurn, active_bot_option, build_bot_options, format_day_label_with_today,
     group_agent_notes_by_turn_index, group_messages_into_turns, is_human_or_main, paginate_turns,
@@ -116,7 +119,6 @@ pub(crate) enum TranscriptRow {
     PeerOperatorMessage {
         content: SharedString,
         content_len: usize,
-        status_footer: Option<SharedString>,
         extra_top: Pixels,
     },
     PeerBotReply {
@@ -488,27 +490,11 @@ pub(crate) fn build_transcript_plan_with_older(
                 });
                 prev_side = Some("handoff");
             } else if is_operator_side {
-                let status_footer = if item.state == "pending" || item.state == "processing" {
-                    let via = if item.from_agent == "main" {
-                        "Via Dino · "
-                    } else {
-                        ""
-                    };
-                    let status = if item.state == "pending" {
-                        "Queued"
-                    } else {
-                        "Working"
-                    };
-                    Some(SharedString::from(format!("{via}{status}")))
-                } else {
-                    None
-                };
                 let sender_change = !show_day && prev_side.is_some_and(|side| side != "operator");
                 keys.push(format!("peer-op:{}", item.id));
                 rows.push(TranscriptRow::PeerOperatorMessage {
                     content: SharedString::from(item.content.clone()),
                     content_len: item.content.len(),
-                    status_footer,
                     extra_top: if sender_change {
                         SENDER_CHANGE_EXTRA
                     } else {
@@ -674,13 +660,8 @@ fn hash_row_tail(row: &TranscriptRow, hasher: &mut DefaultHasher) {
         TranscriptRow::FailedRun { error, .. } => {
             error.hash(hasher);
         }
-        TranscriptRow::PeerOperatorMessage {
-            content_len,
-            status_footer,
-            ..
-        } => {
+        TranscriptRow::PeerOperatorMessage { content_len, .. } => {
             content_len.hash(hasher);
-            status_footer.as_ref().map(|s| s.as_ref()).hash(hasher);
         }
         TranscriptRow::PeerBotReply {
             id, content_len, ..
@@ -737,10 +718,10 @@ fn render_transcript_row(
                 .w_full()
                 .items_end()
                 .gap_1()
-                .child(render_direct_operator_message(content.clone(), None, false, rush))
+                .child(render_direct_operator_message(content.clone(), false, rush))
                 .child(trace_button_id(el_id.clone(), trace.clone(), cx))
                 .into_any_element(),
-            None => render_direct_operator_message(content.clone(), None, false, rush),
+            None => render_direct_operator_message(content.clone(), false, rush),
         },
         TranscriptRow::MainAgentTurn {
             replies,
@@ -782,9 +763,8 @@ fn render_transcript_row(
         ),
         TranscriptRow::PeerOperatorMessage {
             content,
-            status_footer,
             ..
-        } => render_direct_operator_message(content.clone(), status_footer.clone(), false, rush),
+        } => render_direct_operator_message(content.clone(), false, rush),
         TranscriptRow::PeerBotReply {
             element_id,
             copy_prefix,
@@ -797,7 +777,11 @@ fn render_transcript_row(
             rush,
             md_style,
         ),
-        TranscriptRow::PeerWorking { .. } => render_working_bubble(rush),
+        TranscriptRow::PeerWorking { .. } => {
+            let bot_id = view.app_state().read(cx).active_bot_id.clone().unwrap_or_default();
+            let agent = agents.iter().find(|a| a.id == bot_id);
+            render_working_bubble(agent, &bot_id, cx)
+        }
         TranscriptRow::ActiveRun {
             run,
             live_text,
@@ -805,12 +789,16 @@ fn render_transcript_row(
             trace_id,
             ..
         } => {
+            let agent = agents.iter().find(|a| a.id == "main");
             let bubble = render_live_stream_bubble(
                 run,
                 live_text.as_ref(),
                 live_thinking.as_ref(),
+                agent,
+                "main",
                 md_style,
                 rush,
+                cx,
             );
             match trace_id {
                 Some(trace) => v_flex()
@@ -1258,6 +1246,7 @@ fn render_transcript_header(
     cx: &mut Context<ChatView>,
 ) -> AnyElement {
     let inspector_open = view.inspector_open();
+    let accent = bot_accent(agent, bot_id);
     let tooltip = if inspector_open {
         format!("Hide {bot_name} details")
     } else {
@@ -1275,10 +1264,8 @@ fn render_transcript_header(
         .items_center()
         .justify_center()
         .child(
-            h_flex()
-                .id("chat-header-bot")
+            crate::shell::stops_window_drag(h_flex().id("chat-header-bot"))
                 .group("chat-header-bot")
-                .on_mouse_down(gpui::MouseButton::Left, |_, window, _| window.prevent_default())
                 .h(px(44.0))
                 .items_center()
                 .gap(px(10.0))
@@ -1289,10 +1276,11 @@ fn render_transcript_header(
                 // control shadow, so text scrolling under it shows through softly.
                 .bg(rush.surface.opacity(0.86))
                 .border_1()
-                .border_color(rush.hair)
+                // The ring carries the bot's color, like its avatar and the send button.
+                .border_color(accent.fill.opacity(0.6))
                 .shadow(rush.shadow_control())
                 .cursor_pointer()
-                .hover(|s| s.bg(rush.surface))
+                .hover(move |s| s.bg(rush.surface).border_color(accent.fill))
                 .active(|s| s.bg(rush.selection))
                 .tooltip(move |window, cx| {
                     gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
@@ -1300,7 +1288,25 @@ fn render_transcript_header(
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.toggle_inspector(cx);
                 }))
-                .child(render_bot_avatar(agent, bot_id, 32.0, cx))
+                .child({
+                    let raw = if bot_id == "main" {
+                        BotPresence::of_run(active_run.filter(|r| r.is_active() || r.is_failed()), false)
+                    } else {
+                        BotPresence::Idle
+                    };
+                    let (presence, wake) = settle_presence(&format!("header:{bot_id}"), raw);
+                    repaint_after(wake, cx);
+                    render_presence_avatar(
+                        "chat-header-avatar",
+                        agent,
+                        bot_id,
+                        36.0,
+                        presence,
+                        active_run.and_then(|r| r.active_tool.as_deref()).filter(|_| bot_id == "main"),
+                        None,
+                        cx,
+                    )
+                })
                 .child(
                     div()
                         .text_size(TYPE_HEADLINE)

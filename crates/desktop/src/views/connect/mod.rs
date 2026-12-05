@@ -19,8 +19,8 @@ use crate::client::profiles::{ServerKind, ServerProfile, normalize_server_url};
 use crate::fonts::MONO_FONT_FAMILY;
 use crate::state::{AppState, ServerStatus};
 use crate::theme::{
-    ActiveRushTheme, RADIUS_PILL, RushTheme, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, ghost_button,
-    grouped_list, primary_button, secondary_button, section_label,
+    ActiveRushTheme, RADIUS_PILL, RushTheme, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, field_control,
+    ghost_button, grouped_list, primary_button, secondary_button, section_label,
 };
 
 const PAIR_POLL_INTERVAL: Duration = Duration::from_secs(2);
@@ -338,20 +338,23 @@ impl Render for ServerConnectView {
                     app_for_esc.update(cx, |s, cx| s.close_server_connect(cx));
                 }
             }))
+            // The page's blank top drags the window (the first-run screen has no rail); it
+            // scrolls away with the page.
+            .child(crate::shell::window_drag(div().id("server-connect-top")).w_full().h(px(32.0)))
             .child(
                 v_flex()
                     .w_full()
                     .max_w(px(540.0))
                     .mx_auto()
                     .px_6()
-                    .py_8()
+                    .pb_8()
                     .gap_6()
                     .child(
                         v_flex()
                             .w_full()
                             .gap_1p5()
                             .child(
-                                h_flex()
+                                crate::shell::window_drag(h_flex().id("server-connect-title"))
                                     .w_full()
                                     .items_center()
                                     .justify_between()
@@ -457,8 +460,8 @@ fn render_form_panel(
         .w_full()
         .p_4()
         .gap_3()
-        .child(field_row("Server address", Input::new(&view.url_input).small(), rush))
-        .child(field_row("Device name", Input::new(&view.device_name_input).small(), rush))
+        .child(field_row("Server address", field_control(Input::new(&view.url_input)), rush))
+        .child(field_row("Device name", field_control(Input::new(&view.device_name_input)), rush))
         .when_some(error, |this, msg| {
             this.child(
                 h_flex()

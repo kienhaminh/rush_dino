@@ -31,6 +31,65 @@ pub const TRAFFIC_LIGHTS_REACH: gpui::Pixels = px(78.0);
 /// keeps so its first item clears the traffic lights (mock `.side .lh{padding-left:44px}`).
 pub const LIGHTS_INSET: gpui::Pixels = px(44.0);
 
+/// Where top-left content starts, from the window's left edge, so it clears the lights.
+pub const TRAFFIC_LIGHTS_CLEARANCE: gpui::Pixels = px(92.0);
+
+/// The extra left room an element whose left edge sits at `left` in the window needs so
+/// its top row clears the traffic lights; none in full screen, where the lights are gone.
+pub fn lights_inset(left: gpui::Pixels, fullscreen: bool) -> gpui::Pixels {
+    if fullscreen {
+        px(0.0)
+    } else {
+        (TRAFFIC_LIGHTS_CLEARANCE - left).max(px(0.0))
+    }
+}
+
+/// The rail's top padding: its first item starts below the lights.
+pub fn rail_top_padding(fullscreen: bool) -> gpui::Pixels {
+    if fullscreen {
+        px(8.0)
+    } else {
+        WINDOW_HEADER_HEIGHT + px(8.0)
+    }
+}
+
+/// Left padding for a top-left row whose left edge sits at `left` in the window: `pad`, or
+/// more so its content clears the traffic lights (no more in full screen).
+pub fn lights_padding(pad: gpui::Pixels, left: gpui::Pixels, fullscreen: bool) -> gpui::Pixels {
+    pad.max(lights_inset(left, fullscreen))
+}
+
+/// [`lights_padding`] for a row in `window` (a sidebar's first header row, a title row).
+pub fn clear_lights(pad: gpui::Pixels, left: gpui::Pixels, window: &gpui::Window) -> gpui::Pixels {
+    lights_padding(pad, left, window.is_fullscreen())
+}
+
+/// [`clear_lights`] for a row whose left edge is the rail's right edge (a page sidebar's
+/// header row, a page title row).
+pub fn clear_lights_beside_rail(pad: gpui::Pixels, window: &gpui::Window) -> gpui::Pixels {
+    clear_lights(pad, rail::RAIL_WIDTH, window)
+}
+
+/// Marks a press on the element as taken, so the `window_drag` row it sits in does not drag
+/// (or zoom) the window. Every plain `on_click` element inside a drag row wears it; `Button`
+/// already takes its press. Page content outside drag rows needs nothing: only `window_drag`
+/// zones drag, and none sits under page content.
+pub fn stops_window_drag<E: InteractiveElement>(element: E) -> E {
+    element.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+}
+
+/// A blank band over the top of a page with no header row (a gate, an empty or loading
+/// screen) that drags the window; the page's message sits centred, clear of it. The parent
+/// must be `relative`.
+pub fn blank_top_drag(id: &'static str) -> impl IntoElement {
+    window_drag(gpui::div().id(id))
+        .absolute()
+        .top_0()
+        .left_0()
+        .w_full()
+        .h(WINDOW_HEADER_HEIGHT)
+}
+
 /// Set by snapshot captures: the shell paints where the traffic lights sit, since snapshot
 /// windows have none, so a page header running under them shows in review.
 pub struct TrafficLightsGuide;
@@ -48,10 +107,13 @@ pub struct ScreenPoint {
 /// each move with the button still down puts the window where the pointer carried it, a
 /// release or a move after the button rose lets go, and a double click zooms instead.
 /// AppKit's own app-started drag (`performWindowDragWithEvent`) does nothing for this
-/// window, so the shell moves it itself.
+/// window, so the shell moves it itself. Drag areas can stack (a page header over a parent
+/// band); the first one a press reaches handles it, the rest leave it.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub struct WindowDrag {
     grab: Option<Grab>,
+    /// A drag area handled the current press; cleared when the button rises.
+    pressed: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -79,6 +141,10 @@ impl WindowDrag {
         pointer: ScreenPoint,
         origin: ScreenPoint,
     ) -> WindowDragAction {
+        if self.pressed {
+            return WindowDragAction::None;
+        }
+        self.pressed = true;
         self.grab = None;
         if taken {
             return WindowDragAction::None;
@@ -96,7 +162,7 @@ impl WindowDrag {
     /// that keeps the grabbed spot under the pointer, if the window is grabbed.
     pub fn moved(&mut self, left_down: bool, pointer: ScreenPoint) -> Option<ScreenPoint> {
         if !left_down {
-            self.grab = None;
+            self.release();
         }
         let grab = self.grab?;
         Some(ScreenPoint {
@@ -107,6 +173,7 @@ impl WindowDrag {
 
     pub fn release(&mut self) {
         self.grab = None;
+        self.pressed = false;
     }
 }
 
@@ -282,12 +349,14 @@ mod tests {
             drag.press(2, false, at(0.0, 0.0), origin),
             WindowDragAction::Zoom
         );
+        drag.release();
         assert_eq!(drag.moved(true, at(5.0, 5.0)), None);
 
         assert_eq!(
             drag.press(1, true, at(0.0, 0.0), origin),
             WindowDragAction::None
         );
+        drag.release();
         assert_eq!(
             drag.moved(true, at(5.0, 5.0)),
             None,
@@ -310,6 +379,100 @@ mod tests {
             TRAFFIC_LIGHTS_ORIGIN.y * 2.0 + light,
             WINDOW_HEADER_HEIGHT,
             "centred in the row"
+        );
+    }
+
+    // Failure cases: content right of the rail or at the window edge starts under the
+    // lights; content that already clears them gets pushed further; full screen (no
+    // lights) keeps an inset.
+    #[test]
+    fn top_left_content_is_inset_just_enough_to_clear_the_traffic_lights() {
+        assert!(TRAFFIC_LIGHTS_CLEARANCE >= TRAFFIC_LIGHTS_REACH + px(8.0));
+        assert_eq!(
+            lights_inset(rail::RAIL_WIDTH, false),
+            px(44.0),
+            "beside the rail"
+        );
+        assert_eq!(lights_inset(px(0.0), false), px(92.0), "no rail");
+        assert_eq!(lights_inset(px(300.0), false), px(0.0), "already clear");
+        assert_eq!(lights_inset(rail::RAIL_WIDTH, true), px(0.0), "full screen");
+        assert_eq!(
+            rail::RAIL_WIDTH + lights_inset(rail::RAIL_WIDTH, false),
+            TRAFFIC_LIGHTS_CLEARANCE
+        );
+    }
+
+    // Failure case: the rail's first item sits under the lights, or keeps the lights' room
+    // in full screen where they are gone.
+    #[test]
+    fn the_rail_starts_below_the_traffic_lights() {
+        let lights_bottom = TRAFFIC_LIGHTS_ORIGIN.y + px(14.0);
+        assert!(rail_top_padding(false) >= lights_bottom + px(16.0));
+        assert!(rail_top_padding(true) < lights_bottom);
+        // The top drag band ends above the rail's first item, so it never covers it.
+        assert!(WINDOW_HEADER_HEIGHT <= rail_top_padding(false));
+    }
+
+    // Failure cases: a row beside the rail keeps its own smaller padding under the lights;
+    // a centred column that already clears them gets pushed; full screen keeps an inset.
+    #[test]
+    fn a_rows_left_padding_grows_only_as_far_as_the_lights_need() {
+        let rail = rail::RAIL_WIDTH;
+        assert_eq!(
+            lights_padding(px(16.0), rail, false),
+            px(44.0),
+            "sidebar row"
+        );
+        assert_eq!(
+            lights_padding(px(64.0), rail, false),
+            px(64.0),
+            "already padded past them"
+        );
+        assert_eq!(
+            lights_padding(px(16.0), rail, true),
+            px(16.0),
+            "full screen"
+        );
+        // Spaces catalog: a 960px column centred in a 1240px window starts at 164.
+        assert_eq!(
+            lights_padding(px(32.0), px(164.0), false),
+            px(32.0),
+            "stays put"
+        );
+        // At 960px the column fills the page and starts at the rail.
+        assert_eq!(lights_padding(px(32.0), rail, false), px(44.0));
+    }
+
+    // Failure cases: two drag areas under one press both act on it, so a double click
+    // zooms twice and cancels out; the press after a release is ignored.
+    #[test]
+    fn one_press_is_handled_by_one_drag_area() {
+        let mut drag = WindowDrag::default();
+        let origin = at(300.0, 200.0);
+        assert_eq!(
+            drag.press(2, false, at(0.0, 0.0), origin),
+            WindowDragAction::Zoom
+        );
+        assert_eq!(
+            drag.press(2, false, at(0.0, 0.0), origin),
+            WindowDragAction::None,
+            "the strip under the header leaves it"
+        );
+        drag.release();
+        drag.press(1, false, at(0.0, 0.0), origin);
+        drag.press(1, false, at(0.0, 0.0), origin);
+        assert_eq!(
+            drag.moved(true, at(5.0, 5.0)),
+            Some(at(305.0, 205.0)),
+            "still grabbed"
+        );
+        drag.release();
+        drag.press(1, true, at(0.0, 0.0), origin);
+        drag.moved(false, at(0.0, 0.0));
+        assert_eq!(
+            drag.press(2, false, at(0.0, 0.0), origin),
+            WindowDragAction::Zoom,
+            "a move with the button up ends the press"
         );
     }
 }

@@ -19,7 +19,9 @@ use crate::models::space_office::{
     backspace_empty, board_groups, choose_kind, group_column, insert_after, remove_block,
     slash_matches, split_block,
 };
-use crate::theme::{RADIUS_MD, RADIUS_SM, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY};
+use crate::theme::{
+    RADIUS_MD, RADIUS_SM, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, floating_surface,
+};
 
 fn placeholder(kind: &str) -> &'static str {
     match kind {
@@ -435,15 +437,10 @@ fn render_text_block<V: PageEditorHost>(
                     )
             });
             Some(
-                v_flex()
+                floating_surface(v_flex(), &rush)
                     .occlude()
                     .w(px(260.0))
-                    .border_1()
-                    .border_color(rush.hair)
                     .p_1p5()
-                    .rounded(RADIUS_MD)
-                    .bg(rush.raised)
-                    .shadow(rush.shadow_float())
                     .child(
                         div()
                             .px_2()

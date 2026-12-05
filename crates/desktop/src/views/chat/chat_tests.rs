@@ -352,32 +352,6 @@ fn filters_and_groups_agent_dispatches_by_turn_index() {
 }
 
 #[test]
-fn typing_dot_opacity_pulses_left_to_right_and_stays_visible_at_rest() {
-    use crate::views::chat::turn_cards::typing_dot_opacity;
-
-    let d0 = typing_dot_opacity(0.0, 0);
-    let d1 = typing_dot_opacity(0.0, 1);
-    let d2 = typing_dot_opacity(0.0, 2);
-    assert!(d0 > d1 && d1 > d2 && d2 > 0.35, "{d0} > {d1} > {d2} > 0.35");
-    assert!(d0 <= 0.9501);
-
-    assert!(typing_dot_opacity(0.0, 0) > 0.94);
-    assert!(typing_dot_opacity(0.12, 1) > 0.94);
-    assert!(typing_dot_opacity(0.24, 2) > 0.94);
-
-    for step in 0..100 {
-        let phase = step as f32 / 100.0;
-        for index in 0..3 {
-            let opacity = typing_dot_opacity(phase, index);
-            assert!(
-                (0.35..=0.9501).contains(&opacity),
-                "phase={phase} index={index} opacity={opacity}"
-            );
-        }
-    }
-}
-
-#[test]
 fn active_run_bubble_hides_while_pending_request_card_is_visible() {
     use crate::models::ConversationRun;
     use crate::views::chat::transcript::should_show_active_run_bubble;

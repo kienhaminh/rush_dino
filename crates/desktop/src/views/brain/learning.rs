@@ -19,7 +19,7 @@ use crate::models::brain::{
     sim_status_label,
 };
 use crate::theme::{
-    ActiveRushTheme as _, RADIUS_MD, RushTheme, TYPE_MICRO, TYPE_SECONDARY,
+    ActiveRushTheme as _, RADIUS_MD, RushTheme, TYPE_MICRO, TYPE_SECONDARY, field_control,
     ghost_button, primary_button, secondary_button, segmented_control,
 };
 
@@ -37,7 +37,7 @@ pub(super) fn render(
 ) -> AnyElement {
     let now = chrono::Local::now();
 
-    let header = render_header(view, context, rush, cx);
+    let header = render_header(view, context, rush, window, cx);
     let body = match view.learning_section {
         LearningSection::Health => render_health(view, data, &now, rush, cx),
         LearningSection::Agenda => render_agenda(view, data, &now, rush, cx),
@@ -89,6 +89,7 @@ fn render_header(
     view: &BrainView,
     context: &BrainContext,
     rush: RushTheme,
+    window: &Window,
     cx: &mut Context<BrainView>,
 ) -> AnyElement {
     let brain = cx.entity();
@@ -133,6 +134,7 @@ fn render_header(
         trailing,
         view.collapsed_title(&context.names),
         rush,
+        window,
     )
 }
 
@@ -423,9 +425,9 @@ fn render_agenda(
                     .text_color(rush.text)
                     .child("Queue a gap for offline web research"),
             )
-            .child(Input::new(&view.agenda_scope).small())
-            .child(Input::new(&view.agenda_query).small())
-            .child(Input::new(&view.agenda_summary).small())
+            .child(field_control(Input::new(&view.agenda_scope)))
+            .child(field_control(Input::new(&view.agenda_query)))
+            .child(field_control(Input::new(&view.agenda_summary)))
             .when_some(err, |this, msg| {
                 this.child(
                     div()

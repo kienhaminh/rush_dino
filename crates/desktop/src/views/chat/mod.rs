@@ -8,6 +8,7 @@ mod input_requests;
 mod inspector;
 mod model_picker;
 mod motion;
+mod presence;
 mod sidebar;
 mod transcript;
 mod turn_cards;

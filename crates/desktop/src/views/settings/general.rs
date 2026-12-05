@@ -11,7 +11,8 @@ use crate::fonts::MONO_FONT_FAMILY;
 use crate::models::{ProviderKind, UpdateMode};
 use crate::state::ServerStatus;
 use crate::theme::{
-    AppearancePreference, RADIUS_PILL, RushTheme, TYPE_MICRO, TYPE_SECONDARY, kv_row,
+    AppearancePreference, RADIUS_PILL, RushTheme, TYPE_MICRO, TYPE_SECONDARY, field_control,
+    kv_row,
 };
 
 use super::SettingsView;
@@ -486,7 +487,7 @@ fn render_default_model_group(
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(Input::new(&view.default_model_input).small()),
+                            .child(field_control(Input::new(&view.default_model_input))),
                     )
                     .child(save_btn),
             )

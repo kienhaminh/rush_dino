@@ -36,13 +36,14 @@ pub(super) fn render(
     context: &BrainContext,
     floating: bool,
     rush: RushTheme,
+    window: &Window,
     cx: &mut Context<BrainView>,
 ) -> AnyElement {
     let now = chrono::Local::now();
     let mut filter = view.filter.clone();
     filter.query = view.query.clone();
 
-    let header = render_header(view, data, context, rush, cx);
+    let header = render_header(view, data, context, rush, window, cx);
     let body = if view.history {
         render_history(view, data, &filter, &now, rush, cx)
     } else {
@@ -84,6 +85,7 @@ fn render_header(
     data: &BrainData,
     context: &BrainContext,
     rush: RushTheme,
+    window: &Window,
     cx: &mut Context<BrainView>,
 ) -> AnyElement {
     let filter = view.filter.clone();
@@ -223,6 +225,7 @@ fn render_header(
         vec![history_button.into_any_element()],
         view.collapsed_title(&context.names),
         rush,
+        window,
     )
 }
 

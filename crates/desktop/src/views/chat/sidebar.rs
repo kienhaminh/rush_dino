@@ -15,10 +15,12 @@ use crate::models::{AgentSummary, ConversationSummary};
 use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
 use crate::theme::{
     ActiveRushTheme as _, RADIUS_CONTROL_SM, RADIUS_LG, RADIUS_MD, RADIUS_SM, RADIUS_TRACK,
-    RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, icon_button, primary_button,
-    secondary_button, section_label,
+    RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, field_area, field_control,
+    icon_button, primary_button, secondary_button, section_label,
 };
-use crate::views::chat::avatar::render_bot_avatar;
+use crate::views::chat::presence::{
+    BotPresence, render_presence_avatar, repaint_after, settle_presence,
+};
 use crate::views::chat::helpers::filter_conversations;
 use crate::views::chat::view::ChatView;
 use crate::views::spaces::helpers::display_space_name;
@@ -77,6 +79,51 @@ pub fn render_sidebar(
         });
     }
 
+    // Presence per bot: Main from its live run, peers from messages they are working on.
+    let main_raw = {
+        let state = app_state.conversation_state.as_ref();
+        if state.is_some_and(|s| !s.pending_input_requests.is_empty()) {
+            BotPresence::Waiting
+        } else {
+            BotPresence::of_run(
+                state
+                    .and_then(|s| s.active_run.as_ref())
+                    .filter(|r| r.is_active() || r.is_failed()),
+                app_state.live_draft.as_ref().is_some_and(|d| !d.text.is_empty()),
+            )
+        }
+    };
+    let main_tool: Option<String> = app_state
+        .conversation_state
+        .as_ref()
+        .and_then(|s| s.active_run.as_ref())
+        .and_then(|r| r.active_tool.clone());
+    let working_peers: std::collections::HashSet<String> = app_state
+        .team_activity
+        .iter()
+        .chain(app_state.direct_bot_messages.iter())
+        .filter(|m| matches!(m.state.as_str(), "pending" | "processing"))
+        .map(|m| m.to_agent.clone())
+        .collect();
+    let mut wake: Option<std::time::Duration> = None;
+    let mut settle = |bot_id: &str, raw: BotPresence| {
+        let (shown, w) = settle_presence(&format!("roster:{bot_id}"), raw);
+        wake = match (wake, w) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        shown
+    };
+    let main_presence = settle("main", main_raw);
+    let peer_presence: std::collections::HashMap<String, BotPresence> = peers
+        .iter()
+        .map(|a| {
+            let raw = BotPresence::of_peer(a, working_peers.contains(&a.id));
+            (a.id.clone(), settle(&a.id, raw))
+        })
+        .collect();
+    drop(settle);
+
     let conversations: Vec<ConversationSummary> = if view.search_open() && !query_lower.is_empty()
     {
         filter_conversations(&app_state.conversations, &search_query)
@@ -88,7 +135,7 @@ pub fn render_sidebar(
     };
 
     // Mock `.side`: a page sidebar on the chrome ground, flush with the rail and no divider.
-    v_flex()
+    let sidebar = v_flex()
         .w(px(SIDEBAR_WIDTH))
         .h_full()
         .flex_shrink_0()
@@ -132,8 +179,7 @@ pub fn render_sidebar(
         .when(view.search_open(), |this| {
             this.child(
                 div().px_3().pb_2().child(
-                    Input::new(view.search_input())
-                        .small()
+                    field_control(Input::new(view.search_input()))
                         .cleanable(true)
                         .prefix(Icon::new(IconName::Search).small().text_color(rush.icon)),
                 ),
@@ -159,7 +205,17 @@ pub fn render_sidebar(
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.select_bot("main".to_owned(), cx);
                 }))
-                .child(render_bot_avatar(main_agent, "main", 56.0, cx))
+                .group("home-hero-dino")
+                .child(render_presence_avatar(
+                    "roster-avatar-main",
+                    main_agent,
+                    "main",
+                    72.0,
+                    main_presence,
+                    main_tool.as_deref(),
+                    Some("home-hero-dino".into()),
+                    cx,
+                ))
                 .child(
                     div()
                         .text_size(TYPE_BODY)
@@ -216,8 +272,13 @@ pub fn render_sidebar(
                             "Peer bot".to_owned()
                         };
 
+                        let presence =
+                            peer_presence.get(&id).copied().unwrap_or(BotPresence::Idle);
+                        let row_group = SharedString::from(format!("peer-bot-row-{id}"));
+                        let avatar_id = SharedString::from(format!("roster-avatar-{id}"));
                         h_flex()
                             .id(SharedString::from(format!("peer-bot-row-{id}")))
+                            .group(row_group.clone())
                             .w_full()
                             .items_center()
                             .gap(px(10.0))
@@ -233,7 +294,16 @@ pub fn render_sidebar(
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.select_bot(id.clone(), cx);
                             }))
-                            .child(render_bot_avatar(Some(agent), &agent.id, 36.0, cx))
+                            .child(render_presence_avatar(
+                                avatar_id,
+                                Some(agent),
+                                &agent.id,
+                                44.0,
+                                presence,
+                                None,
+                                Some(row_group),
+                                cx,
+                            ))
                             .child(
                                 v_flex()
                                     .flex_1()
@@ -302,7 +372,9 @@ pub fn render_sidebar(
                     }),
             ),
         )
-        .into_any_element()
+        .into_any_element();
+    repaint_after(wake, cx);
+    sidebar
 }
 
 pub fn render_bot_editor_overlay(
@@ -402,18 +474,18 @@ pub fn render_bot_editor_overlay(
                                 .child(div().flex_1().min_w_0().child(err)),
                         )
                     })
-                    .child(field_row("Name", Input::new(&editor.name_input).small(), rush))
+                    .child(field_row("Name", field_control(Input::new(&editor.name_input)), rush))
                     .child(field_row(
                         "Display name",
-                        Input::new(&editor.display_name_input).small(),
+                        field_control(Input::new(&editor.display_name_input)),
                         rush,
                     ))
                     .child(field_row(
                         "Description",
-                        Input::new(&editor.description_input).small(),
+                        field_control(Input::new(&editor.description_input)),
                         rush,
                     ))
-                    .child(field_row("Model", Input::new(&editor.model_input).small(), rush))
+                    .child(field_row("Model", field_control(Input::new(&editor.model_input)), rush))
                     .child(
                         h_flex()
                             .w_full()
@@ -473,7 +545,7 @@ pub fn render_bot_editor_overlay(
                     )
                     .child(field_row(
                         "System prompt",
-                        Textarea::new(&editor.system_prompt_input),
+                        field_area(Textarea::new(&editor.system_prompt_input)),
                         rush,
                     )),
                     )

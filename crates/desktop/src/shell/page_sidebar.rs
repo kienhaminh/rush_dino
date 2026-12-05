@@ -12,7 +12,9 @@ use gpui_component::{Icon, h_flex, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 
 use crate::app_menu::ToggleSidebar;
-use crate::shell::{LIGHTS_INSET, WINDOW_HEADER_HEIGHT, window_drag};
+use crate::shell::{
+    WINDOW_HEADER_HEIGHT, clear_lights_beside_rail, lights_padding, rail, window_drag,
+};
 use crate::state::NavSection;
 use crate::theme::{RADIUS_SM, RADIUS_WORK, RushTheme, icon_button};
 
@@ -56,8 +58,16 @@ impl PageSidebars {
 
 /// Width of the collapsed notch holding `buttons` notch buttons after the traffic lights.
 pub fn notch_width(buttons: usize) -> Pixels {
+    notch_width_for(buttons, false)
+}
+
+/// [`notch_width`] for the current window mode (no traffic-light clearance in full screen).
+pub fn notch_width_for(buttons: usize, fullscreen: bool) -> Pixels {
     let count = buttons.max(1) as f32;
-    LIGHTS_INSET + NOTCH_BUTTON * count + NOTCH_GAP * (count - 1.0) + NOTCH_TRAIL
+    lights_padding(px(12.0), rail::RAIL_WIDTH, fullscreen)
+        + NOTCH_BUTTON * count
+        + NOTCH_GAP * (count - 1.0)
+        + NOTCH_TRAIL
 }
 
 /// A 28px header icon button (sidebar header band and notch), like Home's sidebar actions.
@@ -86,17 +96,21 @@ pub fn sidebar_toggle(id: &'static str, collapsed: bool) -> gpui_component::butt
 
 /// The top band of a page sidebar: drags the window and holds the sidebar button just past the
 /// traffic lights, where the notch keeps it when the sidebar is hidden.
-pub fn sidebar_header(id: &'static str) -> AnyElement {
-    sidebar_header_with(id, Vec::new())
+pub fn sidebar_header(id: &'static str, window: &Window) -> AnyElement {
+    sidebar_header_with(id, Vec::new(), window)
 }
 
 /// [`sidebar_header`] with header buttons (such as the page's search) at its right end.
-pub fn sidebar_header_with(id: &'static str, trailing: Vec<AnyElement>) -> AnyElement {
+pub fn sidebar_header_with(
+    id: &'static str,
+    trailing: Vec<AnyElement>,
+    window: &Window,
+) -> AnyElement {
     window_drag(h_flex().id(id))
         .w_full()
         .h(WINDOW_HEADER_HEIGHT)
         .flex_shrink_0()
-        .pl(LIGHTS_INSET)
+        .pl(clear_lights_beside_rail(px(12.0), window))
         .pr_2()
         .gap(NOTCH_GAP)
         .items_center()
@@ -109,7 +123,7 @@ pub fn sidebar_header_with(id: &'static str, trailing: Vec<AnyElement>) -> AnyEl
 /// A page with a collapsible sidebar. Shown, the sidebar sits on the `chrome` frame beside a
 /// `canvas` work area with rounded left corners. Hidden, the work area takes the width and
 /// keeps the notch at its top left with `notch_buttons` (the sidebar button first); the page's
-/// header row should then start after [`notch_width`].
+/// header row should then start after [`notch_width_for`].
 pub fn collapsible_page(
     id: &'static str,
     collapsed: bool,
@@ -117,6 +131,7 @@ pub fn collapsible_page(
     notch_buttons: Vec<AnyElement>,
     content: AnyElement,
     rush: RushTheme,
+    window: &Window,
 ) -> AnyElement {
     if !collapsed {
         return h_flex()
@@ -136,7 +151,8 @@ pub fn collapsible_page(
             .into_any_element();
     }
 
-    let width = notch_width(notch_buttons.len());
+    let fullscreen = window.is_fullscreen();
+    let width = notch_width_for(notch_buttons.len(), fullscreen);
     div()
         .relative()
         .size_full()
@@ -149,7 +165,7 @@ pub fn collapsible_page(
                 .left_0()
                 .w(width)
                 .h(WINDOW_HEADER_HEIGHT)
-                .pl(LIGHTS_INSET)
+                .pl(clear_lights_beside_rail(px(12.0), window))
                 .gap(NOTCH_GAP)
                 .items_center()
                 .children(notch_buttons),
@@ -226,6 +242,7 @@ mod tests {
     #[test]
     fn the_notch_fits_its_buttons_past_the_lights() {
         assert_eq!(notch_width(2), px(44.0 + 28.0 + 4.0 + 28.0 + 12.0));
-        assert!(notch_width(1) >= LIGHTS_INSET + NOTCH_BUTTON);
+        assert_eq!(notch_width_for(2, true), px(12.0 + 28.0 + 4.0 + 28.0 + 12.0));
+        assert!(notch_width(1) >= crate::shell::LIGHTS_INSET + NOTCH_BUTTON);
     }
 }
