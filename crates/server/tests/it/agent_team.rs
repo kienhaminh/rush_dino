@@ -1022,7 +1022,7 @@ async fn runtime_view_reports_full_deduped_tools_and_migration_unrestricts_legac
         .unwrap();
     }
     let migration_sql = include_str!(
-        "../../../common/migrations/20261201120000_unrestrict_default_bot_tools.sql"
+        "../../../common/migrations_legacy_2026_11/20261201120000_unrestrict_default_bot_tools.sql"
     );
     sqlx::query(migration_sql)
         .execute(pool.as_ref())

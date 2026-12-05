@@ -16,14 +16,23 @@ mod cleanup;
 /// The schema: one baseline and the migrations that follow it.
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
 
-/// The incremental history the baseline replaced, frozen. It runs only to bring a database
-/// created before the baseline up to it, keeping its data; nothing is added here.
+/// The incremental history the first baseline replaced, frozen. It runs only to bring a database
+/// created before that baseline up to it, keeping its data; nothing is added here.
 static LEGACY: sqlx::migrate::Migrator = sqlx::migrate!("./migrations_legacy");
 
-/// `migrations/20261129000000_initial.sql`: the schema the whole legacy history produces.
-const BASELINE_VERSION: i64 = 20261129000000;
+/// The first baseline and the migrations that followed it, frozen when the current baseline
+/// replaced them. It runs only to bring a database on that history up to the current baseline,
+/// keeping its data; nothing is added here.
+static LEGACY_2026_11: sqlx::migrate::Migrator = sqlx::migrate!("./migrations_legacy_2026_11");
 
-/// `migrations/20261129060000_bot_seat_notes_self_source.sql`, once recorded under the baseline version.
+/// `migrations_legacy_2026_11/20261129000000_initial.sql`: the schema `LEGACY` produces.
+const FIRST_BASELINE_VERSION: i64 = 20261129000000;
+
+/// `migrations/20261205090000_initial.sql`: the schema `LEGACY_2026_11` produces.
+const BASELINE_VERSION: i64 = 20261205090000;
+
+/// `migrations_legacy_2026_11/20261129060000_bot_seat_notes_self_source.sql`, once recorded under
+/// the first baseline's version.
 const SEAT_NOTES_SELF_SOURCE_VERSION: i64 = 20261129060000;
 
 /// Opens a SQLite connection pool with the application's connection settings.
@@ -69,34 +78,55 @@ pub async fn run_migrations(pool: &SqlitePool) -> Result<()> {
     Ok(())
 }
 
-/// A database still on the legacy history finishes that history, which yields exactly the
-/// baseline schema with its data kept, and then records the baseline in its place.
+/// A database still on a frozen history finishes it, which yields exactly the baseline that
+/// replaced it with its data kept, and then records that baseline in its place: `LEGACY` ends on
+/// the first baseline, and `LEGACY_2026_11` ends on the current one.
 async fn upgrade_legacy_history(pool: &SqlitePool) -> Result<()> {
     if !migrations_tracked(pool).await? {
         return Ok(());
     }
     forget_seat_notes_at_baseline_version(pool).await?;
-    let on_legacy: bool =
-        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM _sqlx_migrations WHERE version < ?)")
-            .bind(BASELINE_VERSION)
-            .fetch_one(pool)
-            .await?;
-    if !on_legacy {
-        return Ok(());
+    if recorded_before(pool, FIRST_BASELINE_VERSION).await? {
+        let compatible = historical_migrator(pool).await?;
+        let legacy = compatible.as_ref().unwrap_or(&LEGACY);
+        carry_telegram_across_its_removal(pool, legacy).await?;
+        legacy.run(pool).await?;
+        restore_carried_telegram(pool).await?;
+        record_baseline(pool, &LEGACY_2026_11, FIRST_BASELINE_VERSION).await?;
+        tracing::info!("database upgraded from the legacy migration history to the first baseline");
     }
-    let compatible = historical_migrator(pool).await?;
-    let legacy = compatible.as_ref().unwrap_or(&LEGACY);
-    carry_telegram_across_its_removal(pool, legacy).await?;
-    legacy.run(pool).await?;
-    restore_carried_telegram(pool).await?;
+    if recorded_before(pool, BASELINE_VERSION).await? {
+        LEGACY_2026_11.run(pool).await?;
+        record_baseline(pool, &MIGRATOR, BASELINE_VERSION).await?;
+        tracing::info!(
+            "database upgraded from the first baseline's history to the schema baseline"
+        );
+    }
+    Ok(())
+}
 
-    let baseline = MIGRATOR
+async fn recorded_before(pool: &SqlitePool, version: i64) -> Result<bool> {
+    Ok(
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM _sqlx_migrations WHERE version < ?)")
+            .bind(version)
+            .fetch_one(pool)
+            .await?,
+    )
+}
+
+/// Replaces every recorded version older than `version` with the baseline `version` names.
+async fn record_baseline(
+    pool: &SqlitePool,
+    migrator: &sqlx::migrate::Migrator,
+    version: i64,
+) -> Result<()> {
+    let baseline = migrator
         .iter()
-        .find(|migration| migration.version == BASELINE_VERSION)
+        .find(|migration| migration.version == version)
         .expect("the baseline migration is embedded");
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     sqlx::query("DELETE FROM _sqlx_migrations WHERE version < ?")
-        .bind(BASELINE_VERSION)
+        .bind(version)
         .execute(&mut *tx)
         .await?;
     sqlx::query(
@@ -109,23 +139,22 @@ async fn upgrade_legacy_history(pool: &SqlitePool) -> Result<()> {
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
-    tracing::info!("database upgraded from the legacy migration history to the schema baseline");
     Ok(())
 }
 
-/// Development builds briefly shipped `bot_seat_notes_self_source` under the baseline's own
-/// version; it now follows the baseline as `20261129060000`. A database that recorded it under
-/// the baseline version forgets that row, so the legacy upgrade can record the baseline, and the
-/// migration runs again under its new version (it only rebuilds `bot_seat_notes` with its rows).
+/// Development builds briefly shipped `bot_seat_notes_self_source` under the first baseline's own
+/// version; it follows that baseline as `20261129060000`. A database that recorded it under the
+/// first baseline's version forgets that row, so the legacy upgrade can record that baseline, and
+/// the migration runs again under its own version (it only rebuilds `bot_seat_notes` with its rows).
 async fn forget_seat_notes_at_baseline_version(pool: &SqlitePool) -> Result<()> {
-    let Some(seat_notes) = MIGRATOR
+    let Some(seat_notes) = LEGACY_2026_11
         .iter()
         .find(|migration| migration.version == SEAT_NOTES_SELF_SOURCE_VERSION)
     else {
         return Ok(());
     };
     sqlx::query("DELETE FROM _sqlx_migrations WHERE version = ? AND checksum = ?")
-        .bind(BASELINE_VERSION)
+        .bind(FIRST_BASELINE_VERSION)
         .bind(seat_notes.checksum.as_ref())
         .execute(pool)
         .await?;
