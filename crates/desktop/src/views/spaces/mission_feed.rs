@@ -8,6 +8,7 @@ use gpui::{
     AnyElement, App, AppContext as _, Context, ElementId, Entity, FontWeight,
     InteractiveElement as _, IntoElement, ParentElement as _, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, Styled, Window, div, prelude::FluentBuilder as _, px,
+    relative,
 };
 use gpui_component::{
     Sizable as _, h_flex,
@@ -23,7 +24,7 @@ use crate::models::space_build::{
 };
 use crate::models::{AgentSummary, BotTask, ChatMessage, ChatRole, InputRequest};
 use crate::theme::{
-    BUBBLE_MAX_WIDTH, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RushTheme, TYPE_BODY, TYPE_MICRO,
+    BUBBLE_MAX_SHARE, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RushTheme, TYPE_BODY, TYPE_MICRO,
     TYPE_SECONDARY, ghost_button, secondary_button,
 };
 use crate::views::chat::avatar::render_bot_avatar;
@@ -244,7 +245,7 @@ fn user_bubble(m: &ChatMessage, now: chrono::DateTime<chrono::Local>, rush: Rush
         .gap_1()
         .child(
             div()
-                .max_w(BUBBLE_MAX_WIDTH)
+                .max_w(relative(BUBBLE_MAX_SHARE))
                 .px_3()
                 .py(px(7.0))
                 .rounded(px(16.0))

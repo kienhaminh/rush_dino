@@ -127,6 +127,7 @@ fn scenes() -> Vec<Scene> {
         scene("home", setup_home, true),
         scene("home_empty", setup_home_empty, false),
         scene("home_tools", setup_home_tools, false),
+        scene("home_team_replies", setup_home_team_replies, false),
         scene("home_running", setup_home_running, false),
         scene("home_failed", setup_home_failed, false),
         scene("home_question", setup_home_question, false),
@@ -766,6 +767,61 @@ fn setup_home_tools(state: &mut AppState) {
         "2026-11-29T18:00:11Z",
         "delivered",
     ));
+}
+
+/// Bots' replies that woke Dino read as "Message from …" notes, never as the operator's words.
+fn setup_home_team_replies(state: &mut AppState) {
+    state.messages = Arc::new(vec![
+        message(
+            "r1",
+            ChatRole::User,
+            "Ask Architect, Reviewer and Builder to cross-check the lint refactor. Review only.",
+            "2026-12-04T22:40:00Z",
+        ),
+        message(
+            "r2",
+            ChatRole::Assistant,
+            "Asked Architect, Reviewer and Builder to cross-check architecture, diff risk and lint/test.",
+            "2026-12-04T22:40:05Z",
+        ),
+        message(
+            "r3",
+            ChatRole::User,
+            "[Started by agent architect, not the user]\n\nIncoming team message from `architect`.\nFrom: architect\nKind: deliverable\n\nMessage:\nThe dependency rule only reads top-level keys.",
+            "2026-12-04T22:52:00Z",
+        ),
+        message(
+            "r4",
+            ChatRole::Assistant,
+            "Architect found one high issue: the dependency rule only reads top-level `[dependencies]` keys, so renamed or target-specific dependencies slip through.",
+            "2026-12-04T22:52:20Z",
+        ),
+        message(
+            "r5",
+            ChatRole::User,
+            "[Started by agent team, not the user]\n\nIncoming team updates (2 deliverables).\n\n### Message from `reviewer`\nFrom: reviewer\n\nTwo risks.\n\n### Message from `builder`\nFrom: builder\n\nLint and tests pass.",
+            "2026-12-04T22:58:00Z",
+        ),
+        message(
+            "r6",
+            ChatRole::Assistant,
+            "Reviewer flagged two risks in route checks; Builder ran lint and tests, all green.",
+            "2026-12-04T22:58:30Z",
+        ),
+    ]);
+    state.team_activity = ["architect", "reviewer", "builder"]
+        .into_iter()
+        .map(|to| {
+            team_message(
+                &format!("d-{to}"),
+                "main",
+                to,
+                "Cross-check the lint refactor. Review only.",
+                "2026-12-04T22:40:04Z",
+                "delivered",
+            )
+        })
+        .collect();
 }
 
 fn short_transcript(state: &mut AppState) {

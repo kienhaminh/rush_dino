@@ -11,16 +11,19 @@ use gpui_component::{
     h_flex,
     highlighter::HighlightTheme,
     text::{TextView, TextViewStyle},
+    tooltip::Tooltip,
     v_flex,
 };
 
 use crate::fonts::{MONO_FONT_FAMILY, mono_font};
 use crate::models::ConversationRun;
 use crate::theme::{
-    BUBBLE_MAX_WIDTH, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RushTheme, TYPE_BODY, TYPE_MICRO,
+    BUBBLE_MAX_SHARE, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RushTheme, TYPE_BODY, TYPE_MICRO,
     TYPE_SECONDARY, ghost_button, icon_button,
 };
-use crate::views::chat::avatar::render_bot_avatar;
+use crate::views::chat::avatar::{
+    STACK_OVERLAP_SHARE, render_bot_avatar, render_stacked_bot_avatar,
+};
 use crate::views::chat::transcript::RenderedReply;
 use crate::views::chat::view::ChatView;
 
@@ -39,7 +42,7 @@ pub fn render_direct_operator_message(
         .when(add_top_gap, |this| this.pt_1p5())
         .child(
             div()
-                .max_w(BUBBLE_MAX_WIDTH)
+                .max_w(relative(BUBBLE_MAX_SHARE))
                 .px_4()
                 .py_2()
                 .rounded(RADIUS_LG)
@@ -68,7 +71,7 @@ fn render_assistant_markdown_bubble(
     md_style: TextViewStyle,
 ) -> AnyElement {
     div()
-        .max_w(BUBBLE_MAX_WIDTH)
+        .max_w(relative(BUBBLE_MAX_SHARE))
         .px_4()
         .py_3()
         .rounded(RADIUS_LG)
@@ -211,38 +214,39 @@ pub fn render_agent_message_note(
     let hidden = target_agent_ids.len().saturating_sub(shown.len());
     let compact = target_agent_ids.len() >= VISIBLE_NOTE_BOTS;
 
+    // Reads as one sentence: word gaps stay near a space's width, pills included.
     let mut row = h_flex()
         .flex_wrap()
         .items_center()
         .justify_center()
-        .gap_1()
+        .gap(px(2.0))
         .text_size(TYPE_MICRO)
         .line_height(px(16.0))
         .text_color(rush.text_subtle)
         .child(prefix.to_owned());
 
+    // Three or more bots stack with no disc behind them: each overlaps the one before and
+    // cuts a gap shaped like itself into it. Their names show on hover.
     if compact {
+        const STACK_AVATAR: f32 = 18.0;
         let mut stack = h_flex().items_center();
         for (ix, id) in shown.iter().enumerate() {
-            let (agent, _, _) = note_bot_identity(id, agents);
-            let avatar_el = render_bot_avatar(agent, id, 18.0, cx);
+            let (agent, name, role) = note_bot_identity(id, agents);
+            let label = SharedString::from(match role {
+                Some(r) => format!("{name} · {r}"),
+                None => name,
+            });
+            let avatar_el = render_stacked_bot_avatar(agent, id, STACK_AVATAR, rush.canvas, cx);
             let target_id = id.clone();
             stack = stack.child(
                 div()
                     .id(SharedString::from(format!(
                         "agent-note-{note_id}-compact-{ix}-{id}"
                     )))
-                    .when(ix > 0, |this| this.ml(px(-4.0)))
-                    .size(px(22.0))
-                    .rounded(RADIUS_PILL)
-                    .bg(rush.canvas)
-                    .border_1()
-                    .border_color(rush.canvas)
+                    .when(ix > 0, |this| this.ml(px(-STACK_AVATAR * STACK_OVERLAP_SHARE)))
                     .flex()
-                    .items_center()
-                    .justify_center()
                     .cursor_pointer()
-                    .hover(|s| s.bg(rush.fill))
+                    .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.select_bot(target_id.clone(), cx);
                     }))
@@ -269,10 +273,10 @@ pub fn render_agent_message_note(
                     )))
                     .h(px(22.0))
                     .items_center()
-                    .gap_1p5()
+                    .gap_1()
                     .rounded(RADIUS_PILL)
-                    .pl(px(3.0))
-                    .pr(px(6.0))
+                    .pl(px(2.0))
+                    .pr(px(4.0))
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(rush.text_muted)
                     .cursor_pointer()
@@ -292,7 +296,6 @@ pub fn render_agent_message_note(
 
     h_flex()
         .w_full()
-        .py_1()
         .justify_center()
         .child(row)
         .into_any_element()
@@ -390,7 +393,7 @@ pub(crate) fn render_live_stream_bubble(
         .pt_1()
         .child(
             v_flex()
-                .max_w(BUBBLE_MAX_WIDTH)
+                .max_w(relative(BUBBLE_MAX_SHARE))
                 .gap_1()
                 .px_4()
                 .py_3()
@@ -469,7 +472,7 @@ fn render_waiting_bubble(label: &str, rush: RushTheme) -> AnyElement {
 pub fn render_failed_run_notice(error: Option<&str>, rush: RushTheme) -> AnyElement {
     // Inline borderless alert (DESIGN.md §4): status colour paired with an icon and label.
     h_flex()
-        .max_w(BUBBLE_MAX_WIDTH)
+        .max_w(relative(BUBBLE_MAX_SHARE))
         .items_start()
         .gap_2()
         .py_1()

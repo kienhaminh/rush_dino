@@ -58,8 +58,8 @@ pub const TYPE_EYEBROW: Pixels = px(11.0);
 
 /// Readable column width for chat transcript and composer (`docs/design.md` §5.1).
 pub const COLUMN_MAX_WIDTH: Pixels = px(768.0);
-/// Maximum width of a chat bubble (`80%` of `COLUMN_MAX_WIDTH`).
-pub const BUBBLE_MAX_WIDTH: Pixels = px(768.0 * 0.8);
+/// Maximum width of a chat bubble: `80%` of the column it sits in, however narrow.
+pub const BUBBLE_MAX_SHARE: f32 = 0.8;
 
 /// 8-color chart palette (`DESIGN.md` §2.1).
 #[derive(Debug, Clone, Copy, PartialEq)]

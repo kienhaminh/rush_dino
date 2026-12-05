@@ -604,3 +604,101 @@ fn transcript_plan_renders_live_draft_inside_active_run_and_remeasures_on_delta(
         ListSyncPlan::Remeasure(_)
     ));
 }
+
+// Failure case: a turn another bot started (its message waking Dino) was drawn as the
+// operator's own bubble, showing the raw wake-up envelope.
+#[test]
+fn a_turn_a_bot_started_names_its_senders_not_the_operator() {
+    use crate::models::turn_senders;
+    assert_eq!(turn_senders("fix the build"), None);
+    assert_eq!(
+        turn_senders("quote: [Started by agent x, not the user]\n\nhi"),
+        None,
+        "only a leading mark counts"
+    );
+    assert_eq!(
+        turn_senders(
+            "[Started by agent build-architect, not the user]\n\nIncoming team message from `build-architect`."
+        ),
+        Some(vec!["build-architect".to_owned()])
+    );
+    let batch = "[Started by agent team, not the user]\n\nIncoming team updates (3 deliverables).\n\n\
+                 ### Message from `reviewer`\nFrom: reviewer\n\nok\n\n\
+                 ### Message from `builder`\nFrom: builder\n\nok\n\n\
+                 ### Message from `reviewer`\nFrom: reviewer\n\nmore";
+    assert_eq!(
+        turn_senders(batch),
+        Some(vec!["reviewer".to_owned(), "builder".to_owned()])
+    );
+    for actor in ["recovery", "loop", "channel:c1", "trigger:t1"] {
+        assert_eq!(
+            turn_senders(&format!("[Started by agent {actor}, not the user]\n\nbody")),
+            Some(Vec::new()),
+            "{actor} is the app, not a bot"
+        );
+    }
+}
+
+#[test]
+fn transcript_shows_a_bot_started_turn_as_a_message_from_note() {
+    use crate::views::chat::transcript::{TranscriptRow, build_transcript_plan};
+
+    let options = build_bot_options(&[]);
+    let main_bot = active_bot_option(&options, None);
+    let history = vec![
+        make_msg("u1", ChatRole::User, "check the diff"),
+        make_msg("a1", ChatRole::Assistant, "Asked Architect."),
+        make_msg(
+            "u2",
+            ChatRole::User,
+            "[Started by agent build-architect, not the user]\n\nIncoming team message from `build-architect`.",
+        ),
+        make_msg("a2", ChatRole::Assistant, "Architect found two issues."),
+        make_msg("u3", ChatRole::User, "[Started by agent recovery, not the user]\n\nretry"),
+        make_msg("a3", ChatRole::Assistant, "Done."),
+    ];
+    let plan = build_transcript_plan(main_bot, &history, &[], &[], &[], None, &[], 60, false, false);
+
+    let operator_bubbles: Vec<&str> = plan
+        .rows
+        .iter()
+        .filter_map(|row| match row {
+            TranscriptRow::MainUserTurn { id, .. } => Some(id.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(operator_bubbles, ["u1"]);
+    let notes: Vec<(&[String], &str)> = plan
+        .rows
+        .iter()
+        .filter_map(|row| match row {
+            TranscriptRow::AgentNote { target_agent_ids, prefix, .. } => {
+                Some((target_agent_ids.as_slice(), *prefix))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(notes, [(&["build-architect".to_owned()][..], "Message from")]);
+    // The note sits tight above the reply it introduces, not a full sender change apart.
+    let note_at = plan
+        .rows
+        .iter()
+        .position(|row| matches!(row, TranscriptRow::AgentNote { .. }))
+        .expect("note row");
+    assert_eq!(plan.rows[note_at].extra_top(), gpui::px(8.0));
+    assert_eq!(plan.rows[note_at + 1].extra_top(), gpui::px(4.0));
+    let retry_prompts: Vec<Option<&str>> = plan
+        .rows
+        .iter()
+        .filter_map(|row| match row {
+            TranscriptRow::MainAgentTurn { last_user_prompt, .. } => {
+                Some(last_user_prompt.as_ref().map(|p| p.as_ref()))
+            }
+            _ => None,
+        })
+        .collect();
+    assert!(
+        retry_prompts.iter().all(|p| *p == Some("check the diff")),
+        "retry resends the operator's words, never a bot's: {retry_prompts:?}"
+    );
+}
