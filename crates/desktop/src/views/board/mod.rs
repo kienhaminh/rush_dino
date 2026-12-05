@@ -37,8 +37,9 @@ use crate::theme::{
 };
 use crate::views::chat::avatar::render_bot_avatar;
 
-/// Fixed column width (mock `.cols`); the board scrolls sideways when the columns overflow.
-const COLUMN_WIDTH: f32 = 248.0;
+/// Narrowest a column gets (mock `.cols`). Columns grow evenly to fill the page, and the board
+/// scrolls sideways only when the window is narrower than five columns at this width.
+const COLUMN_MIN_WIDTH: f32 = 248.0;
 const COLUMN_GAP: f32 = 12.0;
 const PAGE_PAD_X: f32 = 20.0;
 const SEARCH_WIDTH: f32 = 220.0;
@@ -321,7 +322,7 @@ impl BoardView {
     ) -> AnyElement {
         let columns = board_columns(tasks, &self.filter);
         let now = chrono::Local::now();
-        let width = COLUMN_WIDTH * 5.0 + COLUMN_GAP * 4.0 + PAGE_PAD_X * 2.0;
+        let min_width = COLUMN_MIN_WIDTH * 5.0 + COLUMN_GAP * 4.0 + PAGE_PAD_X * 2.0;
 
         let column_els = BOARD_COLUMNS
             .iter()
@@ -351,8 +352,8 @@ impl BoardView {
                         .collect()
                 };
                 v_flex()
-                    .w(px(COLUMN_WIDTH))
-                    .flex_shrink_0()
+                    .flex_1()
+                    .min_w(px(COLUMN_MIN_WIDTH))
                     .h_full()
                     .min_h_0()
                     .p_2()
@@ -420,7 +421,8 @@ impl BoardView {
             .child(
                 h_flex()
                     .h_full()
-                    .w(px(width))
+                    .w_full()
+                    .min_w(px(min_width))
                     .items_start()
                     .gap(px(COLUMN_GAP))
                     .px(px(PAGE_PAD_X))
