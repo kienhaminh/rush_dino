@@ -1,7 +1,7 @@
 use serde_json::json;
 
 use super::model::{
-    TelegramConnection, bot_link, connect_body, pair_command, paired_line, pair_label,
+    TelegramConnection, bot_link, pair_command, paired_line, pair_label,
     submit_label, validate_token,
 };
 
@@ -12,7 +12,7 @@ fn status(value: serde_json::Value) -> TelegramConnection {
 #[test]
 fn parses_the_server_status_in_camel_case() {
     let s = status(json!({
-        "agentId": "main",
+        "botId": "main",
         "connected": false,
         "state": "pairing",
         "botUsername": "dino_bot",
@@ -38,7 +38,6 @@ fn token_is_trimmed_and_required() {
         validate_token("   "),
         Err("Enter a Telegram bot token from @BotFather.")
     );
-    assert_eq!(connect_body("123:ABC"), json!({ "botToken": "123:ABC" }));
 }
 
 #[test]
@@ -95,7 +94,6 @@ fn routes_keep_the_token_in_the_body_and_escape_the_bot_id() {
     use crate::client::ApiClient;
     assert_eq!(ApiClient::telegram_path("main", ""), "/api/agents/main/telegram");
     assert_eq!(ApiClient::telegram_path("a/b", "/pair"), "/api/agents/a%2Fb/telegram/pair");
-    assert_eq!(super::model::connect_body("123:ABC"), serde_json::json!({ "botToken": "123:ABC" }));
 }
 
 #[test]

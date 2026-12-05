@@ -3,6 +3,8 @@ use std::os::unix::fs::symlink;
 use tempfile::tempdir;
 
 use super::*;
+use crate::tool_contract::Tool;
+use serde_json::json;
 
 #[test]
 fn rejects_relative_traversal_outside_workspace() {

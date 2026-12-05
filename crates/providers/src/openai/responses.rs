@@ -9,8 +9,8 @@ use rushdino_common::Result;
 use crate::types::{ChatChunk, ChatRequest, ChatResponse};
 
 use super::responses_shared::{
-    convert_responses_messages, convert_responses_tools, process_responses_stream,
-    ConvertResponsesMessagesOptions,
+    convert_responses_messages, convert_responses_tools, extract_system_prompt,
+    process_responses_stream, ConvertResponsesMessagesOptions,
 };
 
 fn openai_tool_call_providers() -> HashSet<String> {
@@ -85,17 +85,7 @@ impl ResponsesProvider {
         let model_id = request.model.clone().unwrap_or_else(|| self.model.clone());
         let api_key = self.api_key.clone().unwrap_or_default();
 
-        let system_prompt: Option<String> = request
-            .system_layers
-            .as_ref()
-            .map(|layers| layers.join("\n\n"))
-            .or_else(|| {
-                request
-                    .messages
-                    .iter()
-                    .find(|m| m.role == rushdino_common::models::Role::System)
-                    .map(|m| m.content.clone())
-            });
+        let system_prompt = extract_system_prompt(&request);
 
         let conversation: Vec<rushdino_common::models::Message> = request
             .messages

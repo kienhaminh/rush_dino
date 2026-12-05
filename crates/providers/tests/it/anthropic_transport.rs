@@ -13,18 +13,14 @@ use serde_json::Value;
 async fn claude_oauth_supports_current_models_on_chat_and_streaming() {
     for oauth in [true, false] {
         for streaming in [false, true] {
-            let response = if streaming || oauth {
-                concat!(
-                    "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
-                    "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"hello\"}}\n\n",
-                    "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"read-1\",\"name\":\"Read\"}}\n\n",
-                    "data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"path\\\":\\\"config.json\\\"}\"}}\n\n",
-                    "data: {\"type\":\"content_block_stop\",\"index\":1}\n\n",
-                    "data: {\"type\":\"message_stop\"}\n\n",
-                )
-            } else {
-                r#"{"content":[{"type":"text","text":"hello"}],"stop_reason":"end_turn"}"#
-            };
+            let response = concat!(
+                "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+                "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"hello\"}}\n\n",
+                "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"read-1\",\"name\":\"Read\"}}\n\n",
+                "data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"path\\\":\\\"config.json\\\"}\"}}\n\n",
+                "data: {\"type\":\"content_block_stop\",\"index\":1}\n\n",
+                "data: {\"type\":\"message_stop\"}\n\n",
+            );
             let (base, task, received) =
                 super::openrouter_transport::spawn_sse_server(response).await;
             let auth = if oauth {
@@ -58,6 +54,7 @@ async fn claude_oauth_supports_current_models_on_chat_and_streaming() {
                     "Keep all safety rules.".into(),
                     "Keep AGENTS instructions.".into(),
                 ]),
+                mcp_bridge: None,
             };
             let text = if streaming {
                 let mut stream = provider.stream_chat(request).await.unwrap();
@@ -76,11 +73,9 @@ async fn claude_oauth_supports_current_models_on_chat_and_streaming() {
                 text
             } else {
                 let reply = provider.chat(request).await.unwrap();
-                if oauth {
-                    assert_eq!(reply.tool_calls.len(), 1);
-                    assert_eq!(reply.tool_calls[0].name, "read");
-                    assert_eq!(reply.tool_calls[0].id, "read-1");
-                }
+                assert_eq!(reply.tool_calls.len(), 1);
+                assert_eq!(reply.tool_calls[0].name, if oauth { "read" } else { "Read" });
+                assert_eq!(reply.tool_calls[0].id, "read-1");
                 reply.content
             };
             assert_eq!(text, "hello");
@@ -122,7 +117,7 @@ async fn claude_oauth_supports_current_models_on_chat_and_streaming() {
             }
             let body: Value = serde_json::from_str(body).unwrap();
             assert_eq!(body["model"], "claude-fable-5-2");
-            assert_eq!(body["stream"], streaming || oauth);
+            assert_eq!(body["stream"], true);
             assert_eq!(body["thinking"]["type"], "adaptive");
             assert_eq!(body["output_config"]["effort"], "low");
             assert_eq!(
@@ -136,15 +131,20 @@ async fn claude_oauth_supports_current_models_on_chat_and_streaming() {
                     "Keep all safety rules.\n\nKeep AGENTS instructions."
                 );
                 assert_eq!(body["thinking"]["display"], "summarized");
+                assert!(body["system"][0].get("cache_control").is_none());
                 for block in [
-                    &body["system"][0],
                     &body["system"][1],
                     &body["tools"][0],
                     &body["messages"][0]["content"][0],
                 ] {
                     assert_eq!(block["cache_control"]["type"], "ephemeral");
                 }
+                assert_eq!(body["system"][1]["cache_control"]["ttl"], "1h");
+                assert_eq!(body["tools"][0]["cache_control"]["ttl"], "1h");
                 assert_eq!(body["tools"][0]["eager_input_streaming"], true);
+            } else {
+                assert_eq!(body["tools"][0]["cache_control"]["type"], "ephemeral");
+                assert_eq!(body["tools"][0]["cache_control"]["ttl"], "1h");
             }
         }
     }
@@ -210,6 +210,7 @@ async fn tool_round_preserves_native_blocks_and_result_ids() {
                 thinking_level: Some(ThinkingLevel::Low),
                 prompt_cache_key: None,
                 system_layers: None,
+                mcp_bridge: None,
             })
             .await
             .unwrap();

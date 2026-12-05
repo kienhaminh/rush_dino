@@ -8,9 +8,7 @@ use gpui::{
     div, prelude::FluentBuilder as _, px, relative,
 };
 use gpui_component::{
-    Disableable as _, Icon, IconName,
-    button::ButtonVariants as _,
-    h_flex,
+    Disableable as _, Icon, IconName, Sizable as _, button::ButtonVariants as _, h_flex,
     input::{Input, InputState, Textarea, TextareaState},
     scroll::ScrollableElement as _,
     v_flex,
@@ -29,7 +27,7 @@ use crate::models::space_research::{
 use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
 use crate::theme::{
     RADIUS_LG, RADIUS_PILL, RushTheme, TYPE_BODY, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY,
-    field_area, field_control, ghost_button, icon_button, secondary_button,
+    ghost_button, icon_button, secondary_button,
 };
 use crate::views::spaces::mission_feed::{FeedData, THREAD_MAX_WIDTH, render_feed};
 
@@ -86,8 +84,8 @@ impl ResearchSpaceView {
         }
         let shown = self.inspector_shown(window);
         let title = match page.project() {
-            Some(p) => format!("Research · {}", p.name),
-            None => "Research".to_owned(),
+            Some(p) => p.name.clone(),
+            None => String::new(),
         };
         let header = window_drag(div().id("research-header"))
             .h(WINDOW_HEADER_HEIGHT)
@@ -220,28 +218,16 @@ impl ResearchSpaceView {
             .gap_3()
             .p_4()
             .rounded(RADIUS_LG)
-            .bg(rush.sunken)
+            .bg(rush.item)
             .child(
                 v_flex()
                     .gap_0p5()
                     .child(div().text_size(TYPE_HEADLINE).font_weight(FontWeight::MEDIUM).text_color(rush.text).child("New experiment"))
                     .child(div().text_size(TYPE_SECONDARY).text_color(rush.text_muted).child(from)),
             )
-            .child(field(
-                "Title",
-                field_control(Input::new(&form.title)).into_any_element(),
-                rush,
-            ))
-            .child(field(
-                "Hypothesis (optional)",
-                field_area(Textarea::new(&form.hypothesis)).into_any_element(),
-                rush,
-            ))
-            .child(field(
-                "Command (optional)",
-                field_control(Input::new(&form.command)).into_any_element(),
-                rush,
-            ))
+            .child(field("Title", Input::new(&form.title).small().into_any_element(), rush))
+            .child(field("Hypothesis (optional)", Textarea::new(&form.hypothesis).small().into_any_element(), rush))
+            .child(field("Command (optional)", Input::new(&form.command).small().into_any_element(), rush))
             .when_some(page.action_error.clone(), |this, err| {
                 this.child(div().text_size(TYPE_SECONDARY).text_color(rush.danger).child(err))
             })
@@ -284,23 +270,14 @@ impl ResearchSpaceView {
                     .gap_2()
                     .when_some(error, |this, err| this.child(div().px_1().text_size(TYPE_SECONDARY).text_color(rush.danger).child(err)))
                     .child(
-                        h_flex()
-                            .px_1()
-                            .gap_1p5()
-                            .text_size(TYPE_MICRO)
-                            .text_color(rush.text_subtle)
-                            .child(Icon::new(KitIcon::Users).size(px(13.0)).text_color(rush.icon))
-                            .child("Dino reads your message and brings in the research team."),
-                    )
-                    .child(
                         v_flex()
                             .gap_2()
                             .px_3()
                             .pt_3()
                             .pb(px(10.0))
-                            .rounded(px(20.0))
+                            .rounded(RADIUS_LG)
                             .border_1()
-                            .border_color(rush.hair)
+                            .border_color(rush.hair2)
                             .bg(rush.surface)
                             .child(div().text_size(TYPE_BODY).text_color(rush.text).child(Textarea::new(&self.composer).appearance(false).bordered(false)))
                             .child(
@@ -399,7 +376,7 @@ pub(crate) fn comparison_card(
         .px_3()
         .py(px(10.0))
         .rounded(RADIUS_LG)
-        .bg(rush.sunken)
+        .bg(rush.item)
         .child(div().text_size(TYPE_MICRO).text_color(rush.text_subtle).child(caption))
         .children(rows.iter().map(|(e, value)| {
             let is_selected = selected == Some(e.id.as_str());
@@ -519,7 +496,7 @@ fn literature_view(detail: &ResearchProjectDetail, rush: RushTheme) -> AnyElemen
     col.child(
         v_flex()
             .rounded(RADIUS_LG)
-            .bg(rush.sunken)
+            .bg(rush.item)
             .py_1()
             .children(detail.papers.iter().map(|p| super::inspector::paper_row(p, "lit", rush))),
     )

@@ -1,12 +1,16 @@
 //! Main model admission shared by chat transports, with explicit request overrides kept local.
 use rushdino_agent::engine::AssistantRunOverrides;
+#[cfg(test)]
 use rushdino_common::CredentialsConfig;
 use rushdino_providers::{types::ThinkingLevel, ProviderService};
 
+#[cfg(test)]
+use crate::gateway_catalog::GatewayCatalogs;
 use crate::{
-    provider_runtime::{provider_kind_label, resolve_selected_provider},
+    provider_runtime::{
+        provider_kind_label, resolve_selected_provider_with_deps, ProviderResolveDeps,
+    },
     runtime_state::RuntimeState,
-    state::AppState,
 };
 
 pub(crate) async fn resolve_main_run_overrides(
@@ -23,15 +27,6 @@ pub(crate) async fn resolve_main_run_overrides(
         thinking_level: thinking_mode,
         ..AssistantRunOverrides::default()
     })
-}
-
-pub(crate) async fn resolve_run_overrides(
-    state: &AppState,
-    profile_id: Option<String>,
-    model: Option<String>,
-    thinking_mode: Option<ThinkingLevel>,
-) -> rushdino_common::Result<AssistantRunOverrides> {
-    resolve_runtime_run_overrides(state.runtime.as_ref(), profile_id, model, thinking_mode).await
 }
 
 pub(crate) async fn resolve_runtime_run_overrides(
@@ -68,16 +63,25 @@ pub(crate) async fn resolve_runtime_run_overrides(
         None => runtime.background_choices().resolve().await?.profile_id,
     };
     let model = requested_model.or_else(|| config.chat_model_for(&profile_id).map(str::to_owned));
-    resolve_profile_override(
+    let credentials = runtime.config_store().load_credentials_with_env_cached()?;
+    let resolved = resolve_selected_provider_with_deps(
         config.as_ref(),
+        credentials.as_ref(),
         runtime.credentials_path(),
+        ProviderResolveDeps {
+            catalogs: Some(runtime.catalogs()),
+            cli_providers: Some(runtime.cli_providers()),
+            token_sources: Some(runtime.token_sources()),
+        },
         &profile_id,
         model.as_deref(),
-        effective_thinking,
     )
-    .await
+    .await?;
+    runtime.update_redactor_from_env_credentials(&credentials);
+    build_run_overrides(resolved, effective_thinking)
 }
 
+#[cfg(test)]
 pub(crate) async fn resolve_profile_override(
     config: &rushdino_common::AppConfig,
     credentials_path: &std::path::Path,
@@ -85,15 +89,51 @@ pub(crate) async fn resolve_profile_override(
     model: Option<&str>,
     thinking_mode: Option<ThinkingLevel>,
 ) -> rushdino_common::Result<AssistantRunOverrides> {
-    let mut credentials = CredentialsConfig::load_from_path(credentials_path)?;
-    let resolved = resolve_selected_provider(
+    resolve_profile_override_with_catalogs(
         config,
-        &mut credentials,
         credentials_path,
+        None,
+        None,
+        profile_id,
+        model,
+        thinking_mode,
+    )
+    .await
+}
+
+#[cfg(test)]
+pub(crate) async fn resolve_profile_override_with_catalogs(
+    config: &rushdino_common::AppConfig,
+    credentials_path: &std::path::Path,
+    catalogs: Option<&GatewayCatalogs>,
+    redactor: Option<&rushdino_security::SecretRedactor>,
+    profile_id: &str,
+    model: Option<&str>,
+    thinking_mode: Option<ThinkingLevel>,
+) -> rushdino_common::Result<AssistantRunOverrides> {
+    let credentials = CredentialsConfig::load_from_path(credentials_path)?.with_env_fallbacks();
+    let resolved = resolve_selected_provider_with_deps(
+        config,
+        &credentials,
+        credentials_path,
+        ProviderResolveDeps {
+            catalogs,
+            ..ProviderResolveDeps::default()
+        },
         profile_id,
         model,
     )
     .await?;
+    if let Some(redactor) = redactor {
+        crate::runtime_state::update_redactor_secrets(redactor, &credentials);
+    }
+    build_run_overrides(resolved, thinking_mode)
+}
+
+fn build_run_overrides(
+    resolved: crate::provider_runtime::ResolvedRuntimeProvider,
+    thinking_mode: Option<ThinkingLevel>,
+) -> rushdino_common::Result<AssistantRunOverrides> {
     let provider = ProviderService::from_config(&resolved.provider_config)?;
     let model = provider.model().to_owned();
     if let Some(level) = &thinking_mode {
@@ -119,10 +159,7 @@ pub(crate) async fn resolve_profile_override(
         profile_id: Some(resolved.profile_id),
         thinking_level: thinking_mode,
         selected_skills: Vec::new(),
-        permission_policy: Default::default(),
-        permission_task: None,
         mission_id: None,
-        oversight: None,
         recovery_attempt: 0,
     })
 }

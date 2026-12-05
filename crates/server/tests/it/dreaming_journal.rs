@@ -756,14 +756,11 @@ async fn the_dreamer_applies_merges_splits_rephrases_and_retirements_in_order() 
     let rephrased = by_text(&records, "When replying, never use American spellings.");
     assert_eq!(rephrased["version"], 2, "{rephrased}");
     let id = rephrased["id"].as_str().expect("id");
-    let cases = env
-        .api()
-        .get(&format!("/api/dreams/records/{id}/cases"))
-        .await;
+    let cases = env.record_cases(id).await;
     assert_eq!(
-        cases["cases"].as_array().map(Vec::len),
-        Some(4),
-        "the add's and the rephrase's cases: {cases}"
+        cases.len(),
+        4,
+        "the add's and the rephrase's cases: {cases:?}"
     );
     assert_eq!(
         rephrased["evidence"].as_array().unwrap().len(),

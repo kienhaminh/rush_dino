@@ -96,3 +96,16 @@ fn a_full_cache_refuses_new_requests_without_forgetting_live_replays() {
         Err(AuthError::ReplayedNonce)
     ));
 }
+
+#[test]
+fn empty_body_uses_precomputed_sha256_digest() {
+    let cache = NonceCache::new();
+    let now = 1_700_000_000;
+    let empty_digest = hex::encode(Sha256::digest(b""));
+    assert_eq!(EMPTY_SHA256_HEX, empty_digest);
+    let msg = canonical_message(now, "empty-nonce", "GET", "/api/health", b"");
+    assert!(msg.ends_with(&empty_digest));
+    let sig = compute_hmac(secret(), &msg);
+    let header = format!("HMAC-SHA256 {now}.empty-nonce.{sig}");
+    assert!(verify_request(&header, now, "GET", "/api/health", b"", secret(), &cache).is_ok());
+}

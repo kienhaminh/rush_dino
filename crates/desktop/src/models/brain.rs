@@ -15,6 +15,7 @@ use serde::Deserialize;
 pub struct DerivedRecord {
     pub id: String,
     pub scope: String,
+    pub memory_scope: String,
     /// `memory` or `guidance`.
     pub kind: String,
     pub subject: String,
@@ -136,6 +137,149 @@ pub struct SkillsResponse {
     pub items: Vec<SkillRecord>,
 }
 
+/// A Dreamer skill or SOP delta proposal (`GET /api/dreams/skill-proposals`).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SkillProposal {
+    pub id: String,
+    pub dream_id: String,
+    pub skill: String,
+    pub base_hash: String,
+    pub candidate: String,
+    pub diff: String,
+    pub rationale: String,
+    pub evidence: Vec<String>,
+    pub status: String,
+    pub created_at: String,
+    pub decided_at: Option<String>,
+    pub applied_at: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SkillProposalView {
+    pub proposal: SkillProposal,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SkillProposalsResponse {
+    pub proposals: Vec<SkillProposalView>,
+}
+
+/// One Self-Improvement Memory (SIM) ledger row (`GET /api/dreams/sim`).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SimEntry {
+    pub id: String,
+    pub dream_id: Option<String>,
+    pub change_id: Option<String>,
+    pub proposal_id: Option<String>,
+    pub record_id: Option<String>,
+    pub issue_key: String,
+    pub target_scope: String,
+    pub target_model: String,
+    pub edit_diff: String,
+    pub rationale: String,
+    pub predicted_effect: String,
+    pub observed_effect: Option<String>,
+    pub status: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct SimResponse {
+    pub entries: Vec<SimEntry>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CalibrationSummary {
+    pub labeled: i64,
+    pub opportunity_agreement: Option<f64>,
+    pub compliance_agreement: Option<f64>,
+}
+
+/// Operator health digest and calibration status (`GET /api/dreams/health`).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DreamHealthDigest {
+    pub calibration: CalibrationSummary,
+    pub calibration_circuit_breaker_tripped: bool,
+    pub guidance_active: i64,
+    pub guidance_staged: i64,
+    pub guidance_reverted: i64,
+    pub guidance_retired: i64,
+    pub operator_undos: i64,
+    pub sim_stale_model: i64,
+    pub sim_rejected: i64,
+    pub tool_errors_7d: i64,
+    pub corrections_7d: i64,
+    pub pending_skill_proposals: i64,
+    pub queued_learning_agenda: i64,
+    pub flagged_research_briefs: i64,
+}
+
+/// A recurring gap queued for offline research (`GET /api/dreams/learning-agenda`).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct LearningAgendaItem {
+    pub id: String,
+    pub gap_key: String,
+    pub target_scope: String,
+    pub query: String,
+    pub summary: String,
+    pub evidence: Vec<String>,
+    pub occurrence_count: i64,
+    pub priority: i64,
+    pub status: String,
+    pub brief_id: Option<String>,
+    pub last_error: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct AgendaResponse {
+    pub items: Vec<LearningAgendaItem>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ResearchSource {
+    pub title: String,
+    pub url: String,
+    pub snippet: String,
+}
+
+/// A quarantined `third_party` web research brief (`GET /api/dreams/research-briefs`).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ResearchBrief {
+    pub id: String,
+    pub agenda_id: String,
+    pub dream_id: String,
+    pub provenance: String,
+    pub target_scope: String,
+    pub query: String,
+    pub summary: String,
+    pub sources: Vec<ResearchSource>,
+    pub lint_status: String,
+    pub lint_findings: Vec<String>,
+    pub proposal_id: Option<String>,
+    pub freshness_at: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct ResearchBriefsResponse {
+    pub briefs: Vec<ResearchBrief>,
+}
+
 // ---- Loaded state
 
 /// One source's load state. A reload keeps `Ready` data on screen until the answer arrives.
@@ -189,7 +333,18 @@ pub struct BrainData {
     pub pins: BrainLoad<Vec<PinnedInstruction>>,
     pub changes: BrainLoad<Vec<BrainChange>>,
     pub skills: BrainLoad<Vec<SkillRecord>>,
+    pub skill_proposals: BrainLoad<Vec<SkillProposal>>,
+    pub health: BrainLoad<DreamHealthDigest>,
+    pub sim: BrainLoad<Vec<SimEntry>>,
+    pub agenda: BrainLoad<Vec<LearningAgendaItem>>,
+    pub briefs: BrainLoad<Vec<ResearchBrief>>,
+    /// Build projects, read only to name project scopes; the route is missing while the Build
+    /// Space is not installed, and then scopes keep their ids.
+    pub projects: BrainLoad<Vec<super::space_build::BuildRepo>>,
     pub undo: HashMap<String, UndoState>,
+    pub proposal_action: HashMap<String, UndoState>,
+    pub agenda_action: HashMap<String, UndoState>,
+    pub agenda_enqueue: Option<UndoState>,
     /// Bumped by each load; an answer from an older load is dropped.
     generation: u64,
 }
@@ -206,6 +361,12 @@ impl BrainData {
         self.pins.mark_loading();
         self.changes.mark_loading();
         self.skills.mark_loading();
+        self.skill_proposals.mark_loading();
+        self.health.mark_loading();
+        self.sim.mark_loading();
+        self.agenda.mark_loading();
+        self.briefs.mark_loading();
+        self.projects.mark_loading();
         self.generation
     }
 
@@ -226,18 +387,28 @@ pub enum BrainTab {
     Memory,
     Knowledge,
     Skills,
+    Learning,
 }
 
 impl BrainTab {
-    pub const ALL: [Self; 3] = [Self::Memory, Self::Knowledge, Self::Skills];
+    pub const ALL: [Self; 4] = [Self::Memory, Self::Knowledge, Self::Skills, Self::Learning];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Memory => "Memory",
             Self::Knowledge => "Knowledge",
             Self::Skills => "Skills",
+            Self::Learning => "Learning",
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum LearningSection {
+    #[default]
+    Health,
+    Agenda,
+    Research,
 }
 
 /// The tab's count, once its data is loaded. Knowledge has no source yet.
@@ -255,6 +426,24 @@ pub fn tab_count(data: &BrainData, tab: BrainTab) -> Option<usize> {
         }
         BrainTab::Knowledge => None,
         BrainTab::Skills => data.skills.ready().map(Vec::len),
+        BrainTab::Learning => {
+            let proposals = data.skill_proposals.ready();
+            let agenda = data.agenda.ready();
+            if proposals.is_none() && agenda.is_none() {
+                return None;
+            }
+            let pending = proposals.map_or(0, |items| {
+                items
+                    .iter()
+                    .filter(|p| matches!(p.status.as_str(), "proposed" | "acknowledged"))
+                    .count()
+            });
+            let queued = agenda.map_or(0, |items| {
+                items.iter().filter(|a| a.status == "queued").count()
+            });
+            let total = pending + queued;
+            (total > 0).then_some(total)
+        }
     }
 }
 
@@ -381,15 +570,25 @@ pub struct MemoryEntry {
     pub uses: Option<i64>,
     /// Observations a record rests on.
     pub evidence: usize,
+    /// Waiting silently in `staged` until the target bot sleeps past cooldown.
+    pub staged: bool,
     search: String,
 }
 
 /// What a record's status means on Brain; dropped, rejected and proposed records are not shown.
 pub fn record_state(status: &str) -> Option<StatusFilter> {
     match status {
-        "active" | "waiting" => Some(StatusFilter::InUse),
+        "active" | "waiting" | "staged" => Some(StatusFilter::InUse),
         "retired" | "superseded" => Some(StatusFilter::Retired),
         _ => None,
+    }
+}
+
+pub fn record_scope_key(record: &DerivedRecord) -> &str {
+    if !record.memory_scope.trim().is_empty() {
+        record.memory_scope.as_str()
+    } else {
+        record.scope.as_str()
     }
 }
 
@@ -401,10 +600,83 @@ fn scope_key(scope: &str) -> String {
 }
 
 /// "General", or a project's or bot's id.
-pub fn scope_label(key: &str) -> String {
+fn scope_label(key: &str) -> String {
     match key {
         "" | "global" | "general" => "General".to_owned(),
         other => other.split_once(':').map_or(other, |(_, id)| id).to_owned(),
+    }
+}
+
+/// The names the desktop knows for project and bot scopes: Build projects by id, bots by id.
+/// A scope it cannot name keeps its id.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ScopeNames {
+    projects: HashMap<String, String>,
+    bots: HashMap<String, String>,
+}
+
+impl ScopeNames {
+    pub fn new(
+        projects: impl IntoIterator<Item = (String, String)>,
+        bots: impl IntoIterator<Item = (String, String)>,
+    ) -> Self {
+        let named = |(id, name): (String, String)| {
+            let name = name.trim().to_owned();
+            (!name.is_empty()).then_some((id, name))
+        };
+        Self {
+            projects: projects.into_iter().filter_map(named).collect(),
+            bots: bots.into_iter().filter_map(named).collect(),
+        }
+    }
+
+    /// "General", a project's or bot's name, else its id.
+    pub fn label(&self, key: &str) -> String {
+        let named = match key.split_once(':') {
+            Some(("project", id)) => self.projects.get(id),
+            Some(("bot", id)) => self.bots.get(id),
+            _ => None,
+        };
+        named.cloned().unwrap_or_else(|| scope_label(key))
+    }
+
+    /// A bot's name, else its id.
+    pub fn bot(&self, id: &str) -> String {
+        self.bots.get(id).cloned().unwrap_or_else(|| id.to_owned())
+    }
+}
+
+/// The bots an item reaches through its scope, and how to say it. A project's members are not
+/// known to the desktop, so a project names its work instead of listing bots.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Audience {
+    pub bots: Vec<String>,
+    pub label: String,
+}
+
+pub fn scope_audience(key: &str, names: &ScopeNames, bots: &[String]) -> Audience {
+    match key.split_once(':') {
+        Some(("project", _)) => Audience {
+            bots: Vec::new(),
+            label: format!("Work in {}", names.label(key)),
+        },
+        Some(("bot", id)) => Audience {
+            bots: vec![id.to_owned()],
+            label: format!("{} only", names.bot(id)),
+        },
+        _ => Audience {
+            bots: bots.to_vec(),
+            label: "Whole team".to_owned(),
+        },
+    }
+}
+
+/// The bot a Guidance target names: `main` or `agent:<id>`; other targets name no bot.
+pub fn target_bot(target: &str) -> Option<String> {
+    match target.split_once(':') {
+        None if target == "main" => Some("main".to_owned()),
+        Some(("agent", id)) if !id.is_empty() => Some(id.to_owned()),
+        _ => None,
     }
 }
 
@@ -431,7 +703,7 @@ pub fn memory_entries(
         Some(MemoryEntry {
             id: record.id.clone(),
             kind,
-            scope: scope_key(&record.scope),
+            scope: scope_key(record_scope_key(record)),
             text: record.text.clone(),
             status,
             actor: learned_by(&record.id, changes),
@@ -439,6 +711,7 @@ pub fn memory_entries(
             updated_at: record.updated_at.clone(),
             uses: record.effect.as_ref().map(|e| e.opportunities),
             evidence: record.evidence.len(),
+            staged: record.status == "staged",
             search: search.join("\n").to_lowercase(),
         })
     });
@@ -457,6 +730,7 @@ pub fn memory_entries(
         updated_at: pin.updated_at.clone(),
         uses: None,
         evidence: 0,
+        staged: false,
         search: [pin.text.as_str(), &pin.subject, &pin.attribute]
             .join("\n")
             .to_lowercase(),
@@ -509,19 +783,28 @@ pub struct ScopeCount {
     pub count: usize,
 }
 
-fn scope_order(key: &str) -> (bool, String) {
-    (key != "general", scope_label(key).to_lowercase())
+/// General first, then by the name on screen; the key breaks ties between equal names.
+fn scope_order(key: &str, names: &ScopeNames) -> (bool, String, String) {
+    (
+        key != "general",
+        names.label(key).to_lowercase(),
+        key.to_owned(),
+    )
 }
 
 /// All, General, then each other scope by name, counting entries with `status`.
-pub fn scope_counts(entries: &[MemoryEntry], status: StatusFilter) -> Vec<ScopeCount> {
-    let mut counts: BTreeMap<(bool, String), (String, usize)> = BTreeMap::new();
-    counts.insert(scope_order("general"), ("general".to_owned(), 0));
+pub fn scope_counts(
+    entries: &[MemoryEntry],
+    status: StatusFilter,
+    names: &ScopeNames,
+) -> Vec<ScopeCount> {
+    let mut counts: BTreeMap<(bool, String, String), (String, usize)> = BTreeMap::new();
+    counts.insert(scope_order("general", names), ("general".to_owned(), 0));
     let mut all = 0;
     for entry in entries.iter().filter(|e| e.status == status) {
         all += 1;
         counts
-            .entry(scope_order(&entry.scope))
+            .entry(scope_order(&entry.scope, names))
             .or_insert_with(|| (entry.scope.clone(), 0))
             .1 += 1;
     }
@@ -531,7 +814,7 @@ pub fn scope_counts(entries: &[MemoryEntry], status: StatusFilter) -> Vec<ScopeC
         count: all,
     })
     .chain(counts.into_values().map(|(key, count)| ScopeCount {
-        label: scope_label(&key),
+        label: names.label(&key),
         key: Some(key),
         count,
     }))
@@ -539,18 +822,124 @@ pub fn scope_counts(entries: &[MemoryEntry], status: StatusFilter) -> Vec<ScopeC
 }
 
 /// Groups already-filtered entries by scope, General first, keeping their order.
-pub fn group_by_scope(entries: Vec<&MemoryEntry>) -> Vec<(String, Vec<&MemoryEntry>)> {
-    let mut groups: BTreeMap<(bool, String), Vec<&MemoryEntry>> = BTreeMap::new();
+pub fn group_by_scope<'a>(
+    entries: Vec<&'a MemoryEntry>,
+    names: &ScopeNames,
+) -> Vec<(String, Vec<&'a MemoryEntry>)> {
+    let mut groups: BTreeMap<(bool, String, String), Vec<&MemoryEntry>> = BTreeMap::new();
     for entry in entries {
         groups
-            .entry(scope_order(&entry.scope))
+            .entry(scope_order(&entry.scope, names))
             .or_default()
             .push(entry);
     }
     groups
         .into_values()
-        .map(|items| (scope_label(&items[0].scope), items))
+        .map(|items| (names.label(&items[0].scope), items))
         .collect()
+}
+
+/// Where a row's item came from: a pin is the user's words; a record rests on Observations.
+pub fn entry_source(entry: &MemoryEntry) -> String {
+    let observations = plural(entry.evidence, "observation", "observations");
+    match entry.kind {
+        EntryKind::Pinned => "Pinned · your words".to_owned(),
+        EntryKind::Guidance => format!("Guidance · {observations}"),
+        EntryKind::Memory => observations,
+    }
+}
+
+/// A Guidance item's measured uses ("31×"); nothing else is measured yet.
+pub fn uses_label(entry: &MemoryEntry) -> Option<String> {
+    entry.uses.map(|uses| format!("{}×", uses.max(0)))
+}
+
+// ---- Inline code
+
+/// A run of an item's text: plain, or code the bots wrote between backticks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextSpan {
+    pub text: String,
+    pub code: bool,
+}
+
+impl TextSpan {
+    pub fn text(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            code: false,
+        }
+    }
+
+    pub fn code(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            code: true,
+        }
+    }
+}
+
+/// Splits `text` at matched backticks; an unmatched or empty pair stays as written.
+pub fn inline_code(text: &str) -> Vec<TextSpan> {
+    let mut spans: Vec<TextSpan> = Vec::new();
+    let push_text = |spans: &mut Vec<TextSpan>, part: &str| {
+        if part.is_empty() {
+            return;
+        }
+        match spans.last_mut() {
+            Some(last) if !last.code => last.text.push_str(part),
+            _ => spans.push(TextSpan::text(part)),
+        }
+    };
+    let mut rest = text;
+    while let Some(open) = rest.find('`') {
+        let after = &rest[open + 1..];
+        match after.find('`') {
+            Some(close) if close > 0 => {
+                push_text(&mut spans, &rest[..open]);
+                spans.push(TextSpan::code(&after[..close]));
+                rest = &after[close + 1..];
+            }
+            _ => {
+                push_text(&mut spans, &rest[..=open]);
+                rest = after;
+            }
+        }
+    }
+    push_text(&mut spans, rest);
+    spans
+}
+
+/// The text without its backticks, for one-line rows.
+pub fn plain_text(text: &str) -> String {
+    inline_code(text).into_iter().map(|span| span.text).collect()
+}
+
+/// The text as wrap units: words split at whitespace outside code, with a code span and the
+/// punctuation touching it kept together.
+pub fn quote_words(text: &str) -> Vec<Vec<TextSpan>> {
+    let mut words: Vec<Vec<TextSpan>> = Vec::new();
+    let mut current: Vec<TextSpan> = Vec::new();
+    for span in inline_code(text) {
+        if span.code {
+            current.push(span);
+            continue;
+        }
+        let mut parts = span.text.split(char::is_whitespace).peekable();
+        while let Some(part) = parts.next() {
+            if !part.is_empty() {
+                current.push(TextSpan::text(part));
+            }
+            // Whitespace follows every part but the last: the word ends there.
+            if parts.peek().is_some() && !current.is_empty() {
+                words.push(std::mem::take(&mut current));
+            }
+        }
+    }
+    if !current.is_empty() {
+        words.push(current);
+    }
+    words
 }
 
 // ---- Changelog
@@ -569,7 +958,7 @@ pub fn entry_history<'a>(id: &str, changes: &'a [BrainChange]) -> Vec<&'a BrainC
 }
 
 /// Who added a record: its first `added` change, else its first change, else the Dreamer.
-pub fn learned_by(id: &str, changes: &[BrainChange]) -> String {
+fn learned_by(id: &str, changes: &[BrainChange]) -> String {
     let history = entry_history(id, changes);
     history
         .iter()
@@ -607,12 +996,19 @@ pub fn filter_changes<'a>(
         .collect()
 }
 
-/// "Edited 10:10" when the entry's latest change was today.
+/// An entry's change today: "Edited" at "10:10".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecentChange {
+    pub action: &'static str,
+    pub time: String,
+}
+
+/// The entry's latest change, when it was today.
 pub fn recent_change<Tz: TimeZone>(
     id: &str,
     changes: &[BrainChange],
     now: &DateTime<Tz>,
-) -> Option<String>
+) -> Option<RecentChange>
 where
     Tz::Offset: std::fmt::Display,
 {
@@ -620,8 +1016,70 @@ where
     let at = DateTime::parse_from_rfc3339(&last.at)
         .ok()?
         .with_timezone(&now.timezone());
-    (at.date_naive() == now.date_naive())
-        .then(|| format!("{} {}", action_label(&last.action), at.format("%H:%M")))
+    let action = match last.action.as_str() {
+        "added" => "Added",
+        "edited" => "Edited",
+        "retired" => "Retired",
+        "deleted" => "Deleted",
+        _ => "Changed",
+    };
+    (at.date_naive() == now.date_naive()).then(|| RecentChange {
+        action,
+        time: at.format("%H:%M").to_string(),
+    })
+}
+
+/// What a change did, after its actor's name: "Dreamer merged older memories into it".
+pub fn change_phrase(change: &BrainChange) -> String {
+    match change.operation.as_str() {
+        "add" => "added it",
+        "split" => "split it from a broader memory",
+        "merge" => "merged older memories into it",
+        "rephrase" | "pin_rephrase" => "reworded it",
+        "retire" | "pin_retire" => "retired it",
+        "return" => "brought it back",
+        "reclassify" => "moved it between short- and long-term",
+        "delete" | "pin_delete" => "deleted it",
+        "pin_add" if change.actor == "main" => "pinned your words",
+        "pin_add" => "pinned it",
+        _ => return format!("{} it", action_label(&change.action).to_lowercase()),
+    }
+    .to_owned()
+}
+
+/// The text a rewording replaced; a merge's inputs are not one text, so it has none.
+pub fn change_was(change: &BrainChange) -> Option<&str> {
+    matches!(change.operation.as_str(), "rephrase" | "pin_rephrase")
+        .then_some(change.previous_text.as_deref())
+        .flatten()
+        .filter(|text| !text.trim().is_empty())
+}
+
+/// What Esc does next on the Brain page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EscapeStep {
+    CloseInspector,
+    ClearSearch,
+    HideSearch,
+    LeaveHistory,
+}
+
+/// Esc closes the inspector, then clears search, then hides it, then leaves History.
+pub fn escape_step(
+    inspector_open: bool,
+    search_shown: bool,
+    query: &str,
+    history: bool,
+) -> Option<EscapeStep> {
+    if inspector_open {
+        Some(EscapeStep::CloseInspector)
+    } else if !query.is_empty() {
+        Some(EscapeStep::ClearSearch)
+    } else if search_shown {
+        Some(EscapeStep::HideSearch)
+    } else {
+        history.then_some(EscapeStep::LeaveHistory)
+    }
 }
 
 pub fn can_undo(change: &BrainChange, state: Option<&UndoState>) -> bool {
@@ -657,17 +1115,6 @@ pub fn undo_error(status: Option<u16>, message: &str) -> String {
 
 // ---- Labels
 
-/// What a pin is about, in words: "Branch naming", or "Main · Tone" when it is not about you.
-pub fn pin_topic(subject: &str, attribute: &str) -> String {
-    let topic = sentence_case(&attribute.replace(['_', '-'], " "));
-    match (subject, topic.is_empty()) {
-        ("user" | "", true) => "You".to_owned(),
-        ("user" | "", false) => topic,
-        (other, true) => actor_label(other),
-        (other, false) => format!("{} · {topic}", actor_label(other)),
-    }
-}
-
 fn sentence_case(text: &str) -> String {
     let text = text.trim();
     let mut chars = text.chars();
@@ -701,24 +1148,6 @@ pub fn change_kind_label(kind: &str) -> &str {
         "memory" => "Memory",
         "guidance" => "Guidance",
         "pin" => "Pinned",
-        other => other,
-    }
-}
-
-pub fn tier_label(tier: &str) -> &str {
-    match tier {
-        "long_term" => "Long-term",
-        "short_term" => "Short-term",
-        other => other,
-    }
-}
-
-pub fn verdict_label(verdict: &str) -> &str {
-    match verdict {
-        "insufficient_data" => "Too little data",
-        "harmful" => "Harmful",
-        "low_compliance" => "Rarely followed",
-        "measured" => "Measured",
         other => other,
     }
 }
@@ -778,6 +1207,98 @@ pub fn group_skills<'a>(
         .collect();
     shown.sort_by(|left, right| left.name.cmp(&right.name));
     shown.into_iter().partition(|s| !s.is_built_in)
+}
+
+/// Pending or acknowledged skill proposals matching `query`, newest first.
+pub fn pending_skill_proposals<'a>(
+    proposals: &'a [SkillProposal],
+    query: &str,
+) -> Vec<&'a SkillProposal> {
+    let mut shown: Vec<&SkillProposal> = proposals
+        .iter()
+        .filter(|p| matches!(p.status.as_str(), "proposed" | "acknowledged"))
+        .filter(|p| {
+            matches_words(
+                query,
+                &format!("{}\n{}", p.skill, p.rationale).to_lowercase(),
+            )
+        })
+        .collect();
+    shown.sort_by(|left, right| right.created_at.cmp(&left.created_at));
+    shown
+}
+
+pub fn sim_status_label(status: &str) -> &'static str {
+    match status {
+        "staged" => "Staged",
+        "applied" => "Applied",
+        "reverted" => "Reverted",
+        "rejected" => "Rejected",
+        "stale_model" => "Stale model",
+        _ => "Unknown",
+    }
+}
+
+pub fn proposal_status_label(status: &str) -> &'static str {
+    match status {
+        "proposed" => "Proposed",
+        "acknowledged" => "Acknowledged",
+        "dismissed" => "Dismissed",
+        "applied" => "Applied",
+        _ => "Unknown",
+    }
+}
+
+pub fn agenda_status_label(status: &str) -> &'static str {
+    match status {
+        "queued" => "Queued",
+        "researched" => "Researched",
+        "dismissed" => "Dismissed",
+        "failed" => "Failed",
+        _ => "Unknown",
+    }
+}
+
+pub fn agreement_label(cal: &CalibrationSummary) -> String {
+    if cal.labeled == 0 {
+        return "Unlabeled".to_owned();
+    }
+    let avg = match (cal.opportunity_agreement, cal.compliance_agreement) {
+        (Some(a), Some(b)) => Some(((a + b) * 50.0).round()),
+        (Some(a), None) | (None, Some(a)) => Some((a * 100.0).round()),
+        (None, None) => None,
+    };
+    match avg {
+        Some(pct) => format!("{pct:.0}% ({})", cal.labeled),
+        None => format!("{} labeled", cal.labeled),
+    }
+}
+
+pub fn proposal_error(status: Option<u16>, message: &str) -> String {
+    let message = message.trim();
+    let generic = message.starts_with("Server returned HTTP");
+    match (status, message.is_empty() || generic) {
+        (Some(409), true) => "The skill changed since this proposal was drafted.".to_owned(),
+        (Some(409), false) => message.to_owned(),
+        (Some(code), true) if generic => {
+            format!("Couldn't complete action. The server returned an error (HTTP {code}).")
+        }
+        (_, true) => "Couldn't complete action. Try again.".to_owned(),
+        (_, false) => message.to_owned(),
+    }
+}
+
+pub fn scope_display(scope: &str) -> String {
+    if scope == "main" {
+        return "Dino".to_owned();
+    }
+    if let Some(bot) = scope.strip_prefix("agent:") {
+        return format!("Bot: {bot}");
+    }
+    if let Some(skill) = scope.strip_prefix("skill:") {
+        return format!("Skill: {skill}");
+    }
+    scope_label(scope)
 }
 
 /// Percent-escapes everything but `A-Z a-z 0-9 - _ . ~` for a URL path segment.

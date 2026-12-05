@@ -17,13 +17,13 @@ const MEASUREMENTS: &str = "WITH measurements AS (
  WHERE conversation_id=?1 AND kind='llm_call' AND status='ok' AND ended_at IS NOT NULL
  AND prompt_tokens IS NOT NULL AND provider IS NOT NULL AND model IS NOT NULL
  AND json_extract(attributes_json,'$.purpose') IN ('chat','tool_loop','wrap_up','agent_turn','inbox','delegation','dreaming','drift')
-), latest AS (SELECT * FROM measurements ORDER BY julianday(measured_at) DESC LIMIT 1)";
+), latest AS (SELECT * FROM measurements ORDER BY unixepoch(measured_at, 'subsec') DESC LIMIT 1)";
 
 pub(crate) async fn measurement(
     connection: &mut SqliteConnection,
     id: &str,
 ) -> Result<Option<ContextMeasurement>> {
-    let row = sqlx::query(&format!("{MEASUREMENTS} SELECT provider,model,(SELECT r.fallback_profile_id FROM runtime_runs r WHERE (r.conversation_id=?1 OR r.session_id=?1) AND r.provider=latest.provider AND r.model=latest.model AND julianday(r.created_at)<=julianday(latest.measured_at) ORDER BY julianday(r.created_at) DESC LIMIT 1) AS profile_id FROM latest"))
+    let row = sqlx::query(&format!("{MEASUREMENTS} SELECT provider,model,(SELECT r.fallback_profile_id FROM runtime_runs r WHERE (r.conversation_id=?1 OR r.session_id=?1) AND r.provider=latest.provider AND r.model=latest.model AND unixepoch(r.created_at,'subsec')<=unixepoch(latest.measured_at,'subsec') ORDER BY unixepoch(r.created_at,'subsec') DESC LIMIT 1) AS profile_id FROM latest"))
         .bind(id)
         .fetch_optional(connection)
         .await?;
@@ -63,15 +63,15 @@ pub(crate) async fn eligible(
     }
     Ok(sqlx::query_scalar(&format!(
         "{MEASUREMENTS}, activity AS ( \
-           SELECT julianday(created_at) AS at FROM messages WHERE conversation_id=?1 \
-           UNION ALL SELECT julianday(updated_at) FROM runtime_runs WHERE conversation_id=?1 OR session_id=?1 \
+           SELECT unixepoch(created_at,'subsec') AS at FROM messages WHERE conversation_id=?1 \
+           UNION ALL SELECT unixepoch(updated_at,'subsec') FROM runtime_runs WHERE conversation_id=?1 OR session_id=?1 \
          ) \
          SELECT EXISTS(SELECT 1 FROM conversations c CROSS JOIN latest u \
          WHERE c.id=?1 AND c.owner_id='local' AND c.archived_at IS NULL AND c.context_model IS NOT NULL \
            AND u.provider=?2 AND u.model=?3 AND u.context_tokens > ?4 * ?6 / 100.0 \
-           AND julianday(u.measured_at)<=julianday(?5) \
-           AND (c.context_compacted_at IS NULL OR julianday(u.measured_at)>julianday(c.context_compacted_at)) \
-           AND (SELECT MAX(at) FROM activity)<=julianday(?5) \
+           AND unixepoch(u.measured_at,'subsec')<=unixepoch(?5,'subsec') \
+           AND (c.context_compacted_at IS NULL OR unixepoch(u.measured_at,'subsec')>unixepoch(c.context_compacted_at,'subsec')) \
+           AND (SELECT MAX(at) FROM activity)<=unixepoch(?5,'subsec') \
            AND NOT EXISTS(SELECT 1 FROM runtime_runs WHERE (conversation_id=?1 OR session_id=?1) AND state NOT IN ('completed','failed','aborted')))",
     ))
     .bind(conversation_id).bind(provider).bind(model).bind(limit as i64)

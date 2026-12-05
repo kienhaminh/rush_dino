@@ -13,7 +13,7 @@ use gpui_component::{
 use super::OfficeSpaceView;
 use crate::models::chat::ChatRole;
 use crate::models::space_office::{office_link_page_id, page_title, strip_page_header};
-use crate::theme::{RADIUS_PILL, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY};
+use crate::theme::{RADIUS_LG, RADIUS_PILL, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY};
 use crate::views::chat::avatar::render_bot_avatar;
 use crate::views::spaces::mission_feed::{find_agent, question_card};
 
@@ -42,9 +42,11 @@ impl OfficeSpaceView {
                     .pt_2()
                     .text_size(TYPE_SECONDARY)
                     .text_color(rush.text_subtle)
-                    .child(format!(
-                        "Ask {main} about “{title}”: a draft, a better wording, what is missing. {main} reads the page and answers here; you make the edits."
-                    ))
+                    .child(if title.is_empty() {
+                        "Ask about this page.".to_owned()
+                    } else {
+                        format!("Ask about “{title}”.")
+                    })
                     .into_any_element(),
             );
         }
@@ -144,7 +146,7 @@ impl OfficeSpaceView {
                         .px_3()
                         .pt_2p5()
                         .pb_2()
-                        .rounded(px(18.0))
+                        .rounded(RADIUS_LG)
                         .border_1()
                         .border_color(rush.hair)
                         .bg(rush.surface)

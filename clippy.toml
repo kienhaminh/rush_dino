@@ -1,0 +1,5 @@
+disallowed-macros = [
+  { path = "sqlx::query", reason = "Use runtime sqlx::query(...) with bound parameters instead of compile-time macros" },
+  { path = "sqlx::query_as", reason = "Use runtime sqlx::query(...) with bound parameters instead of compile-time macros" },
+  { path = "sqlx::query_scalar", reason = "Use runtime sqlx::query_scalar(...) with bound parameters instead of compile-time macros" },
+]

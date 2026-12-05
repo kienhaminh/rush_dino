@@ -15,13 +15,12 @@ path = "src/main.rs"
 [dependencies]
 gpui = { package = "gpui-pre", version = "=0.3.14" }
 gpui-platform = { package = "gpui-pre-platform", version = "=0.3.14", features = ["font-kit", "wayland", "x11"] }
-gpui-component = "0.11.0"
-# Same version gpui-component pins; named directly only for its motion types (`Spring`, `Easing`).
-gpui-base = "0.11.0"
+gpui-component = { version = "0.11.0", features = ["syntect"] }
 gpui-kit-assets = "0.11.0"
 tokio = { version = "1", features = ["full"] }
+tokio-tungstenite = { version = "0.23", features = ["rustls-tls-native-roots"] }
 futures = "0.3"
-reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls", "gzip", "http2"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
@@ -62,7 +61,14 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std"
 objc2 = "0.6.3"
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString", "NSError", "NSData", "NSDictionary", "NSArray", "NSGeometry", "NSURL", "NSURLRequest", "NSObject", "NSValue", "NSRunLoop", "NSDate"] }
 block2 = "0.6.2"
-objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std", "block2", "objc2-app-kit", "objc2-core-foundation", "WKWebView", "WKWebViewConfiguration", "WKWebpagePreferences", "WKSnapshotConfiguration", "WKWebsiteDataStore", "WKNavigationDelegate", "WKNavigationAction", "WKNavigation", "WKContentRuleList", "WKContentRuleListStore", "WKUserContentController", "WKPreferences", "WKFrameInfo"] }
+objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std", "block2", "objc2-app-kit", "objc2-core-foundation", "WKWebView", "WKWebViewConfiguration", "WKWebpagePreferences", "WKSnapshotConfiguration", "WKWebsiteDataStore", "WKNavigationDelegate", "WKNavigationAction", "WKNavigation", "WKContentRuleList", "WKContentRuleListStore", "WKUserContentController", "WKPreferences", "WKFrameInfo", "WKScriptMessage", "WKScriptMessageHandler", "WKUIDelegate", "WKSecurityOrigin"] }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 gpui-apple = { package = "gpui-pre-apple", version = "=0.3.14", features = ["font-kit"] }
+
+# Debug builds still optimize dependencies (GPUI, gpui-component, taffy, text shaping):
+# unoptimized they make layout and paint visibly slow. The app's own crate keeps full debug
+# info for fast incremental rebuilds. Mirrors the root workspace's `[profile.dev.package."*"]`.
+[profile.dev.package."*"]
+opt-level = 2
+debug = false

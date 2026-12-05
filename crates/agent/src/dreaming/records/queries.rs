@@ -5,20 +5,29 @@ use sqlx::{Row, SqlitePool};
 
 use rushdino_common::Result;
 
-use crate::dreaming::{checks, DreamScope};
+use crate::dreaming::checks;
 
 use super::{
     map_change, map_record, DerivedRecord, DreamChange, RegressionCase, CHANGE_COLUMNS,
     RECORD_COLUMNS,
 };
 
-/// The scope's records that are not rejected, dropped or replaced: what a dream builds on.
-pub(crate) async fn current(pool: &SqlitePool, scope: &DreamScope) -> Result<Vec<DerivedRecord>> {
+/// Records that are not rejected, dropped or replaced: what a dream builds on, including
+/// records currently staged in `proposed` while waiting for their target bot to sleep.
+pub(crate) async fn current(pool: &SqlitePool) -> Result<Vec<DerivedRecord>> {
     sqlx::query(&format!(
         "SELECT {RECORD_COLUMNS} FROM derived_records \
-         WHERE scope=?1 AND status IN ('waiting','active') ORDER BY created_at, id"
+         WHERE status IN ('waiting','active') \
+            OR (status = 'proposed' AND EXISTS ( \
+                SELECT 1 FROM dream_changes c \
+                WHERE c.record_id = derived_records.id \
+                  AND c.status = 'proposed' \
+                  AND c.gate = 'auto' \
+                  AND c.gate_reason = ?1 \
+            )) \
+         ORDER BY created_at, id"
     ))
-    .bind(scope.as_str())
+    .bind(crate::dreaming::idle_gate::STAGED_GATE_REASON)
     .fetch_all(pool)
     .await?
     .iter()
@@ -30,18 +39,15 @@ pub(crate) async fn current(pool: &SqlitePool, scope: &DreamScope) -> Result<Vec
 /// was proposed on (none for a logged conflict).
 pub(crate) type EditKey = (String, Vec<(String, Option<i64>)>);
 
-/// The keys of the scope's logged conflicts: what a dream must not
-/// propose again.
-pub(crate) async fn pending_edits(
-    pool: &SqlitePool,
-    scope: &DreamScope,
-) -> Result<HashSet<EditKey>> {
+/// The keys of logged conflicts and idle-staged changes: what a dream must not propose again.
+pub(crate) async fn pending_edits(pool: &SqlitePool) -> Result<HashSet<EditKey>> {
     let changes: Vec<DreamChange> = sqlx::query(&format!(
-        "SELECT {CHANGE_COLUMNS} FROM dream_changes WHERE scope=?1 \
-         AND operation IN ('rephrase','retire','reclassify','merge','split','flag_conflict') \
-         AND status='logged'"
+        "SELECT {CHANGE_COLUMNS} FROM dream_changes \
+         WHERE (operation IN ('rephrase','retire','reclassify','merge','split','flag_conflict') \
+           AND status='logged') \
+          OR (status='proposed' AND gate='auto' AND gate_reason=?1)"
     ))
-    .bind(scope.as_str())
+    .bind(crate::dreaming::idle_gate::STAGED_GATE_REASON)
     .fetch_all(pool)
     .await?
     .iter()
@@ -76,14 +82,12 @@ pub(crate) async fn pending_edits(
 /// now stand must not apply twice. Each change names the batch end it came from.
 pub(crate) async fn unfinished_edits(
     pool: &SqlitePool,
-    scope: &DreamScope,
     after: i64,
 ) -> Result<HashSet<EditKey>> {
     let changes: Vec<DreamChange> = sqlx::query(&format!(
-        "SELECT {CHANGE_COLUMNS} FROM dream_changes WHERE scope=?1 AND status='applied' \
-         AND undone_at IS NULL AND json_extract(detail_json,'$.batchThrough') > ?2"
+        "SELECT {CHANGE_COLUMNS} FROM dream_changes WHERE status='applied' \
+         AND undone_at IS NULL AND json_extract(detail_json,'$.batchThrough') > ?1"
     ))
-    .bind(scope.as_str())
     .bind(after)
     .fetch_all(pool)
     .await?
@@ -123,17 +127,13 @@ pub(crate) fn edit_key(
     Some((operation.to_owned(), records))
 }
 
-/// The scope's active Guidance, by target then age: what Main's next Epoch carries.
-pub(crate) async fn active_guidance(
-    pool: &SqlitePool,
-    scope: &DreamScope,
-) -> Result<Vec<DerivedRecord>> {
+/// Active Guidance, by target then age: what Main's next Epoch carries.
+pub(crate) async fn active_guidance(pool: &SqlitePool) -> Result<Vec<DerivedRecord>> {
     sqlx::query(&format!(
         "SELECT {RECORD_COLUMNS} FROM derived_records \
-         WHERE scope=?1 AND kind='guidance' AND status='active' \
+         WHERE kind='guidance' AND status='active' \
          ORDER BY target, created_at, id"
     ))
-    .bind(scope.as_str())
     .fetch_all(pool)
     .await?
     .iter()
@@ -144,13 +144,15 @@ pub(crate) async fn active_guidance(
 /// Guidance for a shared prompt recipient. Named targets are delivered only where
 /// that recipient is known, never through a shared prompt.
 pub(crate) async fn global_guidance_section(pool: &SqlitePool, target: &str) -> Result<String> {
-    let items = active_guidance(pool, &DreamScope::Global).await?;
-    Ok(guidance_section(
-        items
-            .iter()
-            .filter(|item| item.target.as_deref() == Some(target))
-            .map(|item| item.text.as_str()),
-    ))
+    let texts: Vec<String> = sqlx::query_scalar(
+        "SELECT text FROM derived_records \
+         WHERE kind='guidance' AND status='active' AND target = ?1 \
+         ORDER BY created_at, id",
+    )
+    .bind(target)
+    .fetch_all(pool)
+    .await?;
+    Ok(guidance_section(texts.iter().map(String::as_str)))
 }
 
 /// Freezes named-agent Guidance into only the matching agent's prompt.
@@ -159,49 +161,50 @@ pub(crate) async fn agent_guidance_section(
     agent_name: &str,
     include_team: bool,
 ) -> Result<String> {
-    let items = active_guidance(pool, &DreamScope::Global).await?;
     let target = format!("agent:{agent_name}");
-    Ok(guidance_section(
-        items
-            .iter()
-            .filter(|item| {
-                item.target.as_deref() == Some(target.as_str())
-                    || (include_team && item.target.as_deref() == Some("team"))
-            })
-            .map(|item| item.text.as_str()),
-    ))
+    let texts: Vec<String> = sqlx::query_scalar(
+        "SELECT text FROM derived_records \
+         WHERE kind='guidance' AND status='active' \
+           AND (target = ?1 OR (?2 AND target = 'team')) \
+         ORDER BY target, created_at, id",
+    )
+    .bind(target)
+    .bind(include_team)
+    .fetch_all(pool)
+    .await?;
+    Ok(guidance_section(texts.iter().map(String::as_str)))
 }
 
-/// Whether an active Guidance item of the scope was last tested under a model other than
+/// Whether an active Guidance item was last tested under a model other than
 /// `model`, so its regression suite must rerun.
-pub(crate) async fn stale_regressions(
-    pool: &SqlitePool,
-    scope: &DreamScope,
-    model: &str,
-) -> Result<bool> {
-    for item in active_guidance(pool, scope).await? {
-        if cases(pool, &item.id)
-            .await?
-            .last()
-            .is_some_and(|newest| newest.model != model)
-        {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+pub(crate) async fn stale_regressions(pool: &SqlitePool, model: &str) -> Result<bool> {
+    let stale: i64 = sqlx::query_scalar(
+        "SELECT EXISTS( \
+            SELECT 1 FROM derived_records r \
+            WHERE r.kind='guidance' AND r.status='active' \
+              AND ( \
+                  SELECT c.model FROM dream_regression_cases c \
+                  WHERE c.record_id = r.id \
+                  ORDER BY c.created_at DESC, c.rowid DESC \
+                  LIMIT 1 \
+              ) <> ?1 \
+         )",
+    )
+    .bind(model)
+    .fetch_one(pool)
+    .await?;
+    Ok(stale != 0)
 }
 
-/// The scope's most recently retired Guidance item of `issue`, compared normalized.
+/// The most recently retired Guidance item of `issue`, compared normalized.
 pub(crate) async fn retired_of_issue(
     pool: &SqlitePool,
-    scope: &DreamScope,
     issue: &str,
 ) -> Result<Option<DerivedRecord>> {
     let retired: Vec<DerivedRecord> = sqlx::query(&format!(
         "SELECT {RECORD_COLUMNS} FROM derived_records \
-         WHERE scope=?1 AND kind='guidance' AND status='retired' ORDER BY updated_at DESC, id"
+         WHERE kind='guidance' AND status='retired' ORDER BY updated_at DESC, id"
     ))
-    .bind(scope.as_str())
     .fetch_all(pool)
     .await?
     .iter()
@@ -229,69 +232,78 @@ pub(crate) fn guidance_section<'t>(items: impl IntoIterator<Item = &'t str>) -> 
     )
 }
 
-/// Active Memory records in `scopes` that share a word with `query`: most shared words first,
-/// then newest; at most `limit`.
+/// Active Memory records in `scopes` matching `query` via SQLite FTS5 BM25 ranking (then
+/// newest), at most `limit`.
 pub(crate) async fn search_memory(
     pool: &SqlitePool,
     query: &str,
     limit: usize,
     scopes: &[String],
 ) -> Result<Vec<DerivedRecord>> {
-    let terms: Vec<String> = query
-        .to_lowercase()
-        .split(|ch: char| !ch.is_alphanumeric())
-        .filter(|word| word.chars().count() > 1)
-        .map(str::to_owned)
-        .collect();
-    if terms.is_empty() {
+    if limit == 0 || scopes.is_empty() {
         return Ok(Vec::new());
     }
-    if scopes.is_empty() {
+    let Some(match_expression) = build_fts5_match_expression(query) else {
         return Ok(Vec::new());
-    }
+    };
     let sql = format!(
-        "SELECT {RECORD_COLUMNS} FROM derived_records WHERE kind='memory' AND status='active' \
-         AND memory_scope IN ({}) ORDER BY updated_at DESC, id",
-        crate::memory_scope::placeholders(1, scopes.len())
+        "SELECT {} FROM derived_records_fts f \
+         JOIN derived_records r ON f.rowid = r.rowid \
+         WHERE derived_records_fts MATCH ?1 \
+           AND r.kind = 'memory' \
+           AND r.status = 'active' \
+           AND r.memory_scope IN ({}) \
+         ORDER BY bm25(derived_records_fts) ASC, r.updated_at DESC, r.id ASC \
+         LIMIT ?2",
+        record_columns_with_alias("r"),
+        crate::memory_scope::placeholders(3, scopes.len())
     );
-    let mut select = sqlx::query(&sql);
+    let mut select = sqlx::query(&sql)
+        .bind(&match_expression)
+        .bind(i64::try_from(limit).unwrap_or(i64::MAX));
     for scope in scopes {
         select = select.bind(scope);
     }
-    let records = select
+    select
         .fetch_all(pool)
         .await?
         .iter()
         .map(map_record)
-        .collect::<Result<Vec<_>>>()?;
-    let mut ranked: Vec<(usize, DerivedRecord)> = records
-        .into_iter()
-        .filter_map(|record| {
-            let haystack =
-                format!("{} {} {}", record.text, record.subject, record.attribute).to_lowercase();
-            let shared = terms
-                .iter()
-                .filter(|term| haystack.contains(term.as_str()))
-                .count();
-            (shared > 0).then_some((shared, record))
-        })
-        .collect();
-    // Stable: equal scores keep the newest-first order.
-    ranked.sort_by_key(|(shared, _)| std::cmp::Reverse(*shared));
-    Ok(ranked
-        .into_iter()
-        .take(limit)
-        .map(|(_, record)| record)
-        .collect())
+        .collect()
 }
 
-/// The scope's records, oldest first, without the deleted ones.
-pub async fn list(pool: &SqlitePool, scope: &DreamScope) -> Result<Vec<DerivedRecord>> {
+fn record_columns_with_alias(alias: &str) -> String {
+    RECORD_COLUMNS
+        .split(',')
+        .map(|col| format!("{alias}.{}", col.trim()))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn build_fts5_match_expression(query: &str) -> Option<String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut terms = Vec::new();
+    for term in query
+        .to_lowercase()
+        .split(|ch: char| !ch.is_alphanumeric())
+        .filter(|word| word.chars().count() > 1)
+    {
+        if seen.insert(term.to_owned()) {
+            terms.push(format!("\"{term}\"*"));
+            if terms.len() >= 32 {
+                break;
+            }
+        }
+    }
+    (!terms.is_empty()).then(|| terms.join(" OR "))
+}
+
+/// Records, oldest first, without the deleted ones.
+pub async fn list(pool: &SqlitePool) -> Result<Vec<DerivedRecord>> {
     sqlx::query(&format!(
-        "SELECT {RECORD_COLUMNS} FROM derived_records WHERE scope=?1 AND status<>'deleted' \
+        "SELECT {RECORD_COLUMNS} FROM derived_records WHERE status<>'deleted' \
          ORDER BY created_at, id"
     ))
-    .bind(scope.as_str())
     .fetch_all(pool)
     .await?
     .iter()
@@ -299,20 +311,15 @@ pub async fn list(pool: &SqlitePool, scope: &DreamScope) -> Result<Vec<DerivedRe
     .collect()
 }
 
-/// The scope's journal, newest first.
-pub async fn journal(
-    pool: &SqlitePool,
-    scope: &DreamScope,
-    limit: i64,
-) -> Result<Vec<DreamChange>> {
+/// The journal of dream changes, newest first.
+pub async fn journal(pool: &SqlitePool, limit: i64) -> Result<Vec<DreamChange>> {
     let rows = sqlx::query(&format!(
         "SELECT {CHANGE_COLUMNS}, \
          (SELECT target FROM derived_records WHERE id=dream_changes.record_id) AS record_target, \
          (SELECT claim_scope FROM derived_records WHERE id=dream_changes.record_id AND kind='guidance' \
           AND status IN ('active','waiting')) AS guidance_scope \
-         FROM dream_changes WHERE scope=?1 ORDER BY created_at DESC, rowid DESC LIMIT ?2"
+         FROM dream_changes ORDER BY created_at DESC, rowid DESC LIMIT ?1"
     ))
-    .bind(scope.as_str())
     .bind(limit)
     .fetch_all(pool)
     .await?;

@@ -1,0 +1,110 @@
+use std::path::{Path, PathBuf};
+
+use async_trait::async_trait;
+use rushdino_agent::{shell_runner, ShellExecRequest, ShellExecResult, ShellExecutor, ShellLaunch};
+use rushdino_common::{AppError, Result};
+
+use super::LocalSystemBroker;
+
+#[async_trait]
+impl ShellExecutor for LocalSystemBroker {
+    async fn prepare_shell(&self, request: &ShellExecRequest) -> Result<ShellLaunch> {
+        let workspace = request.workspace.canonicalize().map_err(|err| {
+            AppError::Validation(format!(
+                "invalid shell_exec workspace '{}': {err}",
+                request.workspace.display()
+            ))
+        })?;
+        // A removed Build Session's turn may still be running; its next command stops here.
+        if request.workspace_fenced {
+            rushdino_agent::mission_folders::ensure_live(
+                request
+                    .caller
+                    .as_ref()
+                    .and_then(|caller| caller.mission_id.as_deref()),
+            )?;
+        }
+        // A pinned Build folder is stored canonical; one that now resolves elsewhere was swapped
+        // for a link by a command, and the fence must not follow it.
+        if request.workspace_fenced && workspace != request.workspace {
+            return Err(AppError::Validation(format!(
+                "this session's folder `{}` now leads to `{}`; its work stops here",
+                request.workspace.display(),
+                workspace.display()
+            )));
+        }
+        let cwd = resolve_cwd(
+            request.host_cwd.as_deref(),
+            &workspace,
+            request.workspace_fenced,
+        )?;
+        Ok(ShellLaunch { workspace, cwd })
+    }
+
+    async fn execute_shell(&self, request: ShellExecRequest) -> Result<ShellExecResult> {
+        let launch = self.prepare_shell(&request).await?;
+        self.execute_prepared_shell(request, launch).await
+    }
+
+    async fn execute_prepared_shell(
+        &self,
+        request: ShellExecRequest,
+        launch: ShellLaunch,
+    ) -> Result<ShellExecResult> {
+        let timeout = std::time::Duration::from_secs(request.timeout_secs);
+        let cwd = launch.cwd.clone();
+        let running = shell_runner::run_shell(&request.command, &cwd, timeout);
+        // A removed Build Session's command stops with it, mid-run.
+        let mission = request
+            .workspace_fenced
+            .then(|| request.caller.as_ref()?.mission_id.as_deref())
+            .flatten();
+        let output = rushdino_agent::mission_folders::until_retired(mission, running).await?;
+        if output.status == "timed out" {
+            return Err(AppError::Agent("shell_exec timed out".to_owned()));
+        }
+        Ok(ShellExecResult {
+            exit_status: output.status,
+            stdout: output.stdout,
+            stderr: output.stderr,
+            cwd,
+            source_tag: rushdino_security::guardrail::types::SourceTag::LocalFile,
+        })
+    }
+}
+
+fn resolve_cwd(
+    requested: Option<&Path>,
+    workspace: &Path,
+    workspace_fenced: bool,
+) -> Result<PathBuf> {
+    let candidate = match requested {
+        Some(path) if path.is_absolute() => path.to_path_buf(),
+        Some(path) => workspace.join(path),
+        None => workspace.to_path_buf(),
+    };
+
+    let canonical = candidate.canonicalize().map_err(|err| {
+        AppError::Validation(format!(
+            "invalid shell_exec cwd '{}': {err}",
+            candidate.display()
+        ))
+    })?;
+
+    if !canonical.is_dir() {
+        return Err(AppError::Validation(format!(
+            "shell_exec cwd is not a directory: {}",
+            canonical.display()
+        )));
+    }
+
+    if workspace_fenced && !canonical.starts_with(workspace) {
+        return Err(AppError::Validation(format!(
+            "shell_exec cwd '{}' escapes fenced workspace '{}'",
+            canonical.display(),
+            workspace.display()
+        )));
+    }
+
+    Ok(canonical)
+}

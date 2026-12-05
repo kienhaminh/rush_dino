@@ -39,14 +39,14 @@ pub async fn init_pool(db_path: &Path) -> Result<SqlitePool> {
         .journal_mode(SqliteJournalMode::Wal)
         .synchronous(SqliteSynchronous::Normal)
         .foreign_keys(true)
-        .busy_timeout(Duration::from_secs(5))
-        .pragma("cache_size", "-2000")
-        .pragma("mmap_size", "33554432")
+        .busy_timeout(Duration::from_secs(10))
+        .pragma("cache_size", "-32000")
+        .pragma("mmap_size", "134217728")
         .pragma("temp_store", "memory");
 
     let pool = SqlitePoolOptions::new()
         .min_connections(1)
-        .max_connections(8)
+        .max_connections(12)
         .acquire_timeout(Duration::from_secs(5))
         .after_release(|connection, _| {
             Box::pin(async move {

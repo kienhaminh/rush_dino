@@ -65,7 +65,7 @@ The script builds the native CLI. Add `-Release` for an optimized build.
 Creating symlinks may require Windows Developer Mode or appropriate privileges;
 failures are surfaced instead of silently changing link behavior.
 
-The shell fence and Seatbelt-dependent provider backends are
+Seatbelt-dependent provider backends are
 unavailable on Windows. Whole-disk scanning and cache cleanup are also unavailable.
 Host metrics and the CLI/server have native adapters.
 Scheduled Task lifecycle and running-executable installer replacement still need
@@ -83,5 +83,4 @@ With an existing WSL2 distribution and its normal non-root Linux user:
 
 Keep the checkout in the Linux filesystem. Linux owns that installation's data
 and services. This script does not create distributions, enable Windows features,
-or reboot. WSL retains the Linux limitation: the shell fence
-requires Landlock (Linux 6.2+) there.
+or reboot.

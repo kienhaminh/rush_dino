@@ -6,13 +6,23 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use chrono::{DateTime, SecondsFormat, Utc};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sqlx::Row;
 use uuid::Uuid;
 
 use rushdino_agent::conversation::ConversationManager;
 use rushdino_common::{models::LOCAL_CONVERSATION_OWNER_ID, AppError, Result};
+
+use crate::run_operations::SteeringInput;
+use crate::runtime_state::RuntimeState;
+use crate::spaces::project_source;
+use crate::spaces::shared::{
+    mission_lifecycle::retire_mission,
+    turns::{require_turn_message, submit_or_steer_turn, SpaceTurnInput},
+};
+
+use super::now_iso;
 
 /// Frames directly in the design file's folder form this first page.
 pub const ROOT_PAGE: &str = "Frames";
@@ -29,6 +39,16 @@ pub struct DesignFile {
     pub mission_id: String,
     pub created_at: String,
     pub updated_at: String,
+}
+
+/// Request payload for sending or steering a Design Space turn on a file.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesignMessageRequest {
+    pub message: String,
+    pub page: Option<String>,
+    pub frame: Option<String>,
+    pub steering: Option<SteeringInput>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -57,10 +77,6 @@ pub struct DesignPage {
     pub folder: String,
     pub name: String,
     pub frames: Vec<DesignFrame>,
-}
-
-pub(crate) fn now_iso() -> String {
-    Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true)
 }
 
 fn is_visible_name(name: &str) -> bool {
@@ -164,16 +180,16 @@ pub fn find_frame(folder: &Path, relative: &str) -> Result<(DesignFrame, PathBuf
     Ok((frame, full))
 }
 
-fn map_file(row: &sqlx::sqlite::SqliteRow) -> DesignFile {
-    DesignFile {
-        id: row.get("id"),
-        name: row.get("name"),
-        path: row.get("path"),
-        conversation_id: row.get("conversation_id"),
-        mission_id: row.get("mission_id"),
-        created_at: row.get("created_at"),
-        updated_at: row.get("updated_at"),
-    }
+fn map_file(row: &sqlx::sqlite::SqliteRow) -> Result<DesignFile> {
+    Ok(DesignFile {
+        id: row.try_get("id")?,
+        name: row.try_get("name")?,
+        path: row.try_get("path")?,
+        conversation_id: row.try_get("conversation_id")?,
+        mission_id: row.try_get("mission_id")?,
+        created_at: row.try_get("created_at")?,
+        updated_at: row.try_get("updated_at")?,
+    })
 }
 
 pub(crate) async fn load_file(pool: &sqlx::SqlitePool, id: &str) -> Result<DesignFile> {
@@ -185,7 +201,7 @@ pub(crate) async fn load_file(pool: &sqlx::SqlitePool, id: &str) -> Result<Desig
     .fetch_optional(pool)
     .await?
     .ok_or_else(|| AppError::NotFound(format!("unknown design file: {id}")))?;
-    Ok(map_file(&row))
+    map_file(&row)
 }
 
 pub async fn list_files_rows(pool: &sqlx::SqlitePool) -> Result<Vec<DesignFile>> {
@@ -195,19 +211,26 @@ pub async fn list_files_rows(pool: &sqlx::SqlitePool) -> Result<Vec<DesignFile>>
     )
     .fetch_all(pool)
     .await?;
-    Ok(rows.iter().map(map_file).collect())
+    rows.iter().map(map_file).collect()
 }
 
 pub async fn get_file_detail(pool: &sqlx::SqlitePool, data_dir: &Path, id: &str) -> Result<Value> {
     let file = load_file(pool, id).await?;
-    let (pages, error) = match crate::spaces::build::project_source::validate_folder(
-        &file.path,
-        data_dir,
-        dirs::home_dir().as_deref(),
-    ) {
-        Ok(folder) => (list_pages(&folder), None),
-        Err(err) => (Vec::new(), Some(err.to_string())),
-    };
+    let file_path = file.path.clone();
+    let data_dir = data_dir.to_path_buf();
+    let home_dir = dirs::home_dir();
+    let (pages, error) = tokio::task::spawn_blocking(move || {
+        match crate::spaces::project_source::validate_folder(
+            &file_path,
+            &data_dir,
+            home_dir.as_deref(),
+        ) {
+            Ok(folder) => (list_pages(&folder), None),
+            Err(err) => (Vec::new(), Some(err.to_string())),
+        }
+    })
+    .await
+    .map_err(|err| AppError::Agent(err.to_string()))?;
     Ok(json!({
         "file": file,
         "pages": pages,
@@ -222,59 +245,105 @@ pub async fn get_frame_detail(
     frame_path: &str,
 ) -> Result<Value> {
     let file = load_file(pool, id).await?;
-    let folder = crate::spaces::build::project_source::validate_folder(
-        &file.path,
-        data_dir,
-        dirs::home_dir().as_deref(),
-    )?;
-    let (frame, full) = find_frame(&folder, frame_path.trim())?;
-    if frame.bytes > MAX_FRAME_BYTES {
-        return Err(AppError::Validation(format!(
-            "frame `{}` is over 2 MB and is not drawn",
-            frame.path
-        )));
-    }
-    let content = read_frame_text(&folder, &full, &frame.path)?;
+    let file_path = file.path.clone();
+    let data_dir = data_dir.to_path_buf();
+    let home_dir = dirs::home_dir();
+    let frame_path = frame_path.trim().to_owned();
+    let (frame, content) = tokio::task::spawn_blocking(move || -> Result<(DesignFrame, String)> {
+        let folder = crate::spaces::project_source::validate_folder(
+            &file_path,
+            &data_dir,
+            home_dir.as_deref(),
+        )?;
+        let (frame, full) = find_frame(&folder, &frame_path)?;
+        if frame.bytes > MAX_FRAME_BYTES {
+            return Err(AppError::Validation(format!(
+                "frame `{}` is over 2 MB and is not drawn",
+                frame.path
+            )));
+        }
+        let content = read_frame_text(&folder, &full, &frame.path)?;
+        Ok((frame, content))
+    })
+    .await
+    .map_err(|err| AppError::Agent(err.to_string()))??;
     Ok(json!({ "frame": frame, "content": content }))
 }
 
-#[cfg(unix)]
-fn same_file(opened: &fs::Metadata, path: &Path) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    fs::symlink_metadata(path)
-        .is_ok_and(|meta| meta.dev() == opened.dev() && meta.ino() == opened.ino())
+#[derive(Clone)]
+pub(crate) struct DesignStore {
+    pool: Arc<sqlx::SqlitePool>,
+    data_dir: PathBuf,
 }
 
-#[cfg(not(unix))]
-fn same_file(_opened: &fs::Metadata, _path: &Path) -> bool {
-    true
+impl DesignStore {
+    pub(crate) fn new(pool: Arc<sqlx::SqlitePool>, data_dir: PathBuf) -> Self {
+        Self { pool, data_dir }
+    }
+
+    pub(crate) async fn list_files(&self) -> Result<Vec<DesignFile>> {
+        list_files_rows(self.pool.as_ref()).await
+    }
+
+    pub(crate) async fn register_file(
+        &self,
+        raw_path: &str,
+        raw_name: Option<&str>,
+    ) -> Result<DesignFile> {
+        let folder =
+            project_source::validate_folder(raw_path.trim(), &self.data_dir, dirs::home_dir().as_deref())?;
+        let path = folder.to_string_lossy().into_owned();
+        let given = raw_name.map(str::trim).filter(|name| !name.is_empty());
+        let name = given
+            .or_else(|| folder.file_name().and_then(|name| name.to_str()))
+            .unwrap_or("Design file")
+            .to_owned();
+        register_file_row(&self.pool, &name, given, &path).await
+    }
+
+    pub(crate) async fn update_file(&self, id: &str, raw_name: &str) -> Result<DesignFile> {
+        let name = raw_name.trim();
+        if name.is_empty() {
+            return Err(AppError::Validation("design file name is required".into()));
+        }
+        update_file_row(self.pool.as_ref(), id, name).await
+    }
+
+    pub(crate) async fn delete_file(
+        &self,
+        background_processes: &rushdino_agent::background_processes::BackgroundProcesses,
+        id: &str,
+    ) -> Result<()> {
+        delete_file_row(self.pool.as_ref(), background_processes, id).await
+    }
+
+    pub(crate) async fn get_file(&self, id: &str) -> Result<Value> {
+        get_file_detail(self.pool.as_ref(), &self.data_dir, id).await
+    }
+
+    pub(crate) async fn get_frame(&self, id: &str, frame_path: &str) -> Result<Value> {
+        get_frame_detail(self.pool.as_ref(), &self.data_dir, id, frame_path).await
+    }
+
+    pub(crate) async fn send_message(
+        &self,
+        runtime: &RuntimeState,
+        operator_id: &str,
+        id: &str,
+        payload: DesignMessageRequest,
+    ) -> Result<Value> {
+        send_design_file_message(runtime, operator_id, id, payload).await
+    }
 }
 
-/// Reads at most [`MAX_FRAME_BYTES`] of a regular file as UTF-8, so a frame swapped for a larger
-/// file after it was listed is still refused.
+/// Reads at most [`MAX_FRAME_BYTES`] of a regular file as UTF-8, verified strictly inside `folder`.
 fn read_frame_text(folder: &Path, full: &Path, relative: &str) -> Result<String> {
     use std::io::Read;
     let unreadable = |err: &dyn std::fmt::Display| {
         AppError::Validation(format!("frame `{relative}` is not readable text: {err}"))
     };
-    let mut options = fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        // The last component is never followed; a frame swapped for a symlink fails to open.
-        options.custom_flags(libc::O_NOFOLLOW);
-    }
-    let file = options.open(full).map_err(|err| unreadable(&err))?;
-    let opened = file.metadata().map_err(|err| unreadable(&err))?;
-    if !opened.is_file() {
-        return Err(unreadable(&"not a file"));
-    }
-    // A page folder swapped for a symlink after listing resolves outside the design file.
-    let resolved = fs::canonicalize(full).map_err(|err| unreadable(&err))?;
-    if !resolved.starts_with(folder) || !same_file(&opened, &resolved) {
-        return Err(unreadable(&"it moved outside the design file"));
-    }
+    let canonical_folder = folder.canonicalize().map_err(|err| unreadable(&err))?;
+    let (file, _) = crate::spaces::open_verified_file_inside(&canonical_folder, full, relative, false)?;
     let mut bytes = Vec::new();
     file.take(MAX_FRAME_BYTES + 1)
         .read_to_end(&mut bytes)
@@ -349,9 +418,13 @@ pub(crate) async fn update_file_row(
     load_file(pool, id).await
 }
 
-pub(crate) async fn delete_file_row(pool: &sqlx::SqlitePool, id: &str) -> Result<()> {
+pub(crate) async fn delete_file_row(
+    pool: &sqlx::SqlitePool,
+    background_processes: &rushdino_agent::background_processes::BackgroundProcesses,
+    id: &str,
+) -> Result<()> {
     let file = load_file(pool, id).await?;
-    rushdino_agent::mission_folders::retire(pool, &file.mission_id).await?;
+    retire_mission(pool, background_processes, &file.mission_id).await?;
     sqlx::query("DELETE FROM design_files WHERE id = ?1")
         .bind(id)
         .execute(pool)
@@ -366,6 +439,86 @@ pub(crate) async fn touch_file(pool: &sqlx::SqlitePool, id: &str) -> Result<()> 
         .execute(pool)
         .await?;
     Ok(())
+}
+
+pub(crate) fn design_prompt(
+    file: &DesignFile,
+    folder: &Path,
+    page: Option<&str>,
+    frame: Option<&str>,
+    message: &str,
+) -> String {
+    // Every value stays on the header line and inside its own field.
+    let clean = |value: &str| value.replace(['|', ']', '\n', '\r'], " ");
+    let selection = |value: Option<&str>| {
+        value
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(clean)
+            .unwrap_or_else(|| "(none)".to_owned())
+    };
+    format!(
+        "[Design file: {name} | Folder: {folder} | Page: {page} | Frame: {frame} | Mission: {mission}]\n\n{message}",
+        name = clean(&file.name),
+        folder = clean(&folder.to_string_lossy()),
+        page = selection(page),
+        frame = selection(frame),
+        mission = file.mission_id,
+    )
+}
+
+pub(crate) async fn send_design_file_message(
+    runtime: &RuntimeState,
+    operator_id: &str,
+    id: &str,
+    payload: DesignMessageRequest,
+) -> Result<Value> {
+    let message = require_turn_message(&payload.message)?;
+    let steering = payload.steering;
+    let pool = runtime.pool();
+    let file = load_file(pool.as_ref(), id).await?;
+    let (prompt, fenced_folder) = if steering.is_none() {
+        // Every turn on this mission works in, and writes only to, the design file's folder;
+        // re-checked here so a folder removed or moved since registration never runs unfenced.
+        let folder = project_source::validate_folder(
+            &file.path,
+            &runtime.config().data_dir,
+            dirs::home_dir().as_deref(),
+        )?;
+        let prompt = design_prompt(
+            &file,
+            &folder,
+            payload.page.as_deref(),
+            payload.frame.as_deref(),
+            message,
+        );
+        (prompt, Some(folder))
+    } else {
+        (String::new(), None)
+    };
+    let outcome = submit_or_steer_turn(
+        runtime,
+        operator_id,
+        SpaceTurnInput {
+            conversation_id: file.conversation_id.clone(),
+            message: message.to_owned(),
+            prompt,
+            steering,
+            skill_name: "design-workflow",
+            mission_id: Some(file.mission_id.clone()),
+            fenced_folder,
+            memory_project_id: None,
+        },
+    )
+    .await?;
+    if outcome.steered {
+        return Ok(json!({ "file": file, "run": outcome.run }));
+    }
+    touch_file(pool.as_ref(), id).await?;
+    Ok(json!({
+        "file": load_file(pool.as_ref(), id).await?,
+        "run": outcome.run,
+    }))
 }
 
 #[cfg(test)]

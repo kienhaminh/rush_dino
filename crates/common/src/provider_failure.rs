@@ -22,7 +22,7 @@ pub enum ProviderErrorKind {
 }
 
 impl ProviderErrorKind {
-    pub fn as_str(self) -> &'static str {
+    pub const fn as_str(self) -> &'static str {
         match self {
             Self::Rejected => "rejected",
             Self::RateLimited => "rate_limited",
@@ -35,6 +35,20 @@ impl ProviderErrorKind {
             Self::AccountVerificationRequired => "account_verification_required",
             Self::FreeTierRestricted => "free_tier_restricted",
         }
+    }
+
+    /// True when retrying the same provider call later can succeed.
+    pub const fn is_retryable(self) -> bool {
+        matches!(
+            self,
+            Self::RateLimited
+                | Self::Unavailable
+                | Self::ConnectFailed
+                | Self::StreamError
+                | Self::Timeout
+                | Self::FirstSignalTimeout
+                | Self::StreamStalled
+        )
     }
 }
 

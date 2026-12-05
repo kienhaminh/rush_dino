@@ -167,4 +167,11 @@ impl AgentRuntime {
             waiter.notify_waiters();
         }
     }
+
+    pub(crate) async fn notify_run_snapshot(&self, snapshot: &RunSnapshot) {
+        self.notify_run(&snapshot.id).await;
+        if let Some(conversation_id) = snapshot.conversation_id.as_deref() {
+            self.commit_notifier.notify_conversation(conversation_id);
+        }
+    }
 }

@@ -1,15 +1,26 @@
 use gpui::{
-    AnyElement, App, Entity, IntoElement, ParentElement, Styled, div, prelude::FluentBuilder as _,
-    px,
+    AnyElement, App, Entity, InteractiveElement as _, IntoElement, ParentElement,
+    StatefulInteractiveElement as _, Styled, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Icon, IconName, Sizable, h_flex, spinner::Spinner};
+use gpui_component::{Icon, IconName, Sizable, h_flex, spinner::Spinner, tooltip::Tooltip, v_flex};
 
 use crate::state::{AppState, ServerStatus};
-use crate::theme::{ActiveRushTheme, TYPE_MICRO, TYPE_SECONDARY, icon_button, secondary_button};
+use crate::theme::{
+    ActiveRushTheme, RADIUS_LG, TYPE_MICRO, TYPE_SECONDARY, ghost_button, icon_button,
+    secondary_button,
+};
 
-/// Renders an inline, borderless status line at the top of the work canvas when action or
-/// patience is needed, or `None` when connected and healthy. The status colour always pairs
-/// with an icon and a label; a `hair` divider separates it from the view below.
+use super::rail::RAIL_WIDTH;
+
+/// Width of the floating status card: it fits over the bottom of a page sidebar, so it never
+/// covers the composer or the traffic lights.
+const STATUS_CARD_WIDTH: f32 = 244.0;
+/// Gap between the card and the rail / window bottom.
+const STATUS_CARD_MARGIN: f32 = 12.0;
+
+/// A floating status card at the bottom-left of the work area, beside the rail, when action
+/// or patience is needed; `None` when connected and healthy. The status colour always pairs
+/// with an icon; the raw error stays one hover away.
 pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<AnyElement> {
     let rush = *cx.rush_theme();
     let state = app_state.read(cx);
@@ -37,145 +48,144 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
     };
 
     let can_switch_server = matches!(kind, BannerKind::Error(_) | BannerKind::Stopped);
-    let (fg, label, detail, retry_label, is_api_error) = match kind {
-        BannerKind::Starting => (
-            rush.text_muted,
-            "Connecting to RushDino server…",
-            None,
-            None,
-            false,
-        ),
-        BannerKind::Error(err) => (
-            rush.danger,
-            "Server connection failed",
-            Some(err.to_owned()),
-            Some("Retry"),
-            false,
-        ),
-        BannerKind::Stopped => (
-            rush.attention,
-            "Server stopped",
-            None,
-            Some("Reconnect"),
-            false,
-        ),
-        BannerKind::FeedReconnecting(err) => (
-            rush.attention,
-            "Conversation feed disconnected",
-            Some(err.to_owned()),
-            Some("Retry"),
-            false,
-        ),
-        BannerKind::ApiError(err) => (
-            rush.attention,
-            "Request error",
-            Some(err.to_owned()),
-            Some("Refresh"),
-            true,
-        ),
+    let (tone, label, raw, retry_label, is_api_error) = match kind {
+        BannerKind::Starting => (rush.icon, "Connecting to the server…", None, None, false),
+        BannerKind::Error(err) => (rush.danger, "Can't reach the server", Some(err), Some("Retry"), false),
+        BannerKind::Stopped => (rush.attention, "Server stopped", None, Some("Reconnect"), false),
+        BannerKind::FeedReconnecting(err) => {
+            (rush.attention, "Live updates paused", Some(err), Some("Retry"), false)
+        }
+        BannerKind::ApiError(err) => (rush.attention, "Something didn't load", Some(err), Some("Refresh"), true),
     };
-
     let is_starting = matches!(kind, BannerKind::Starting);
-    let state_for_retry = app_state.clone();
+    let detail = raw.map(status_detail).filter(|d| !d.is_empty());
+    let raw = raw.map(str::to_owned);
 
-    let mut row = h_flex()
+    let title = h_flex()
         .w_full()
         .items_center()
-        .justify_between()
-        .gap_3()
-        .min_h(px(40.0))
-        .px_4()
-        .py_1p5()
-        .bg(rush.canvas)
-        .border_b_1()
-        .border_color(rush.hair)
-        .text_color(fg)
+        .gap_2()
+        .child(if is_starting {
+            Spinner::new().small().color(tone).into_any_element()
+        } else {
+            Icon::new(IconName::TriangleAlert).small().text_color(tone).into_any_element()
+        })
         .child(
-            h_flex()
+            div()
                 .flex_1()
                 .min_w_0()
-                .items_center()
-                .gap_2()
-                .child(if is_starting {
-                    Spinner::new().small().color(fg).into_any_element()
-                } else {
-                    Icon::new(IconName::TriangleAlert)
-                        .small()
-                        .text_color(fg)
-                        .into_any_element()
-                })
-                .child(
-                    div()
-                        .text_size(TYPE_SECONDARY)
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .child(label),
-                )
-                .when_some_detail(detail, rush.text_muted),
-        );
+                .truncate()
+                .text_size(TYPE_SECONDARY)
+                .line_height(px(18.0))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(rush.text)
+                .child(label),
+        )
+        .when(is_api_error, |this| {
+            let state = app_state.clone();
+            this.child(
+                icon_button("status-banner-dismiss")
+                    .icon(IconName::Close)
+                    .tooltip("Dismiss")
+                    .on_click(move |_, _, cx| state.update(cx, |s, cx| s.clear_last_error(cx))),
+            )
+        });
+
+    let mut card = v_flex()
+        .w(px(STATUS_CARD_WIDTH))
+        .gap_1p5()
+        .p_3()
+        .rounded(RADIUS_LG)
+        .bg(rush.raised)
+        .shadow(rush.shadow_float())
+        .child(title)
+        .when_some(detail, |this, detail| {
+            this.child(
+                div()
+                    .id("status-banner-detail")
+                    .pl(px(22.0))
+                    .truncate()
+                    .text_size(TYPE_MICRO)
+                    .line_height(px(16.0))
+                    .text_color(rush.text_muted)
+                    .child(detail)
+                    .when_some(raw, |this, raw| {
+                        this.tooltip(move |window, cx| Tooltip::new(raw.clone()).build(window, cx))
+                    }),
+            )
+        });
 
     if let Some(action_label) = retry_label {
-        let state_for_dismiss = app_state.clone();
+        let state_for_retry = app_state.clone();
         let state_for_switch = app_state.clone();
-        row = row.child(
+        card = card.child(
             h_flex()
-                .items_center()
+                .pl(px(22.0))
+                .pt_1()
                 .gap_1p5()
+                .child(secondary_button("status-banner-retry").label(action_label).on_click(
+                    move |_, _, cx| {
+                        state_for_retry.update(cx, |s, cx| {
+                            if is_api_error {
+                                s.clear_last_error(cx);
+                                s.refresh_all(cx);
+                            } else {
+                                s.retry_connect(cx);
+                            }
+                        });
+                    },
+                ))
                 .when(can_switch_server, |this| {
-                    this.child(
-                        secondary_button("status-banner-switch-server")
-                            .label("Switch server")
-                            .on_click(move |_, _, cx| {
-                                state_for_switch.update(cx, |s, cx| s.open_server_connect(cx));
-                            }),
-                    )
-                })
-                .child(
-                    secondary_button("status-banner-retry")
-                        .label(action_label)
-                        .on_click(move |_, _, cx| {
-                            state_for_retry.update(cx, |s, cx| {
-                                if is_api_error {
-                                    s.clear_last_error(cx);
-                                    s.refresh_all(cx);
-                                } else {
-                                    s.retry_connect(cx);
-                                }
-                            });
-                        }),
-                )
-                .when(is_api_error, |this| {
-                    this.child(
-                        icon_button("status-banner-dismiss")
-                            .icon(IconName::Close)
-                            .tooltip("Dismiss")
-                            .on_click(move |_, _, cx| {
-                                state_for_dismiss.update(cx, |s, cx| s.clear_last_error(cx));
-                            }),
-                    )
+                    this.child(ghost_button("status-banner-switch-server").label("Switch server").on_click(
+                        move |_, _, cx| state_for_switch.update(cx, |s, cx| s.open_server_connect(cx)),
+                    ))
                 }),
         );
     }
 
-    Some(row.into_any_element())
+    Some(
+        div()
+            .absolute()
+            .left(RAIL_WIDTH + px(STATUS_CARD_MARGIN))
+            .bottom(px(STATUS_CARD_MARGIN))
+            .child(card)
+            .into_any_element(),
+    )
 }
 
-trait DetailExt: Sized {
-    fn when_some_detail(self, detail: Option<String>, color: gpui::Hsla) -> Self;
-}
-
-impl DetailExt for gpui::Div {
-    fn when_some_detail(self, detail: Option<String>, color: gpui::Hsla) -> Self {
-        match detail {
-            Some(text) if !text.trim().is_empty() => self.child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(TYPE_MICRO)
-                    .text_color(color)
-                    .child(text),
-            ),
-            _ => self,
+/// One calm line for a status error: an unreachable address becomes "No response from
+/// host:port"; anything else is its first line. The raw text stays in the tooltip.
+pub(crate) fn status_detail(raw: &str) -> String {
+    let raw = raw.trim();
+    if let Some(start) = raw.find("http://").or_else(|| raw.find("https://")) {
+        let rest = &raw[start..];
+        let after_scheme = rest.split_once("://").map_or(rest, |(_, r)| r);
+        let host: String = after_scheme
+            .chars()
+            .take_while(|c| !matches!(c, '/' | ')' | ' ' | '?'))
+            .collect();
+        if !host.is_empty() && raw.to_ascii_lowercase().contains("error sending request") {
+            return format!("No response from {host}");
         }
+    }
+    raw.lines().next().unwrap_or_default().trim().to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::status_detail;
+
+    #[test]
+    fn an_unreachable_server_reads_as_no_response_from_its_address() {
+        assert_eq!(
+            status_detail("error sending request for url (http://127.0.0.1:55203/healthz)"),
+            "No response from 127.0.0.1:55203"
+        );
+    }
+
+    #[test]
+    fn other_errors_keep_their_first_line() {
+        assert_eq!(status_detail("  stream closed\nat line 2 "), "stream closed");
+        assert_eq!(status_detail(""), "");
     }
 }

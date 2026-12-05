@@ -3,9 +3,18 @@ use std::{collections::VecDeque, marker::PhantomData};
 use rushdino_common::{AppError, Result};
 use serde_json::{json, Value};
 use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
+    io::AsyncWriteExt,
     process::{ChildStdin, ChildStdout},
 };
+
+use crate::sidecar_process::BoundedJsonLines;
+
+/// Stage of [`Client::handshake`] that failed, for callers that surface per-stage diagnostics.
+pub(crate) enum HandshakeStage {
+    Initialize,
+    Initialized,
+    Login,
+}
 
 /// What one caller of the app server accepts: its limits, the notifications it keeps while
 /// waiting for a response, and the errors it reports.
@@ -27,7 +36,7 @@ pub(crate) trait Dialect {
 
 pub(crate) struct Client<D: Dialect> {
     stdin: ChildStdin,
-    stdout: Lines,
+    stdout: BoundedJsonLines<ChildStdout>,
     next_id: u64,
     queued: VecDeque<(Value, usize)>,
     queued_bytes: usize,
@@ -38,11 +47,7 @@ impl<D: Dialect> Client<D> {
     pub(crate) fn new(stdin: ChildStdin, stdout: ChildStdout) -> Self {
         Self {
             stdin,
-            stdout: Lines {
-                stdout,
-                pending: Vec::new(),
-                scanned: 0,
-            },
+            stdout: BoundedJsonLines::new(stdout, D::MAX_LINE_BYTES, None),
             next_id: 1,
             queued: VecDeque::new(),
             queued_bytes: 0,
@@ -53,6 +58,38 @@ impl<D: Dialect> Client<D> {
     pub(crate) async fn notify(&mut self, method: &str, params: Value) -> Result<()> {
         self.write(json!({"method": method, "params": params}))
             .await
+    }
+
+    /// Runs the `initialize` -> `initialized` -> `account/login/start` JSON-RPC handshake.
+    pub(crate) async fn handshake(
+        &mut self,
+        client_name: &str,
+        auth: &crate::codex_oauth::CodexOAuthAuth,
+    ) -> std::result::Result<(), (HandshakeStage, AppError)> {
+        self.request(
+            "initialize",
+            json!({
+                "clientInfo": {"name": client_name, "version": env!("CARGO_PKG_VERSION")},
+                "capabilities": {"experimentalApi": true},
+            }),
+        )
+        .await
+        .map_err(|error| (HandshakeStage::Initialize, error))?;
+        self.notify("initialized", json!({}))
+            .await
+            .map_err(|error| (HandshakeStage::Initialized, error))?;
+        self.request(
+            "account/login/start",
+            json!({
+                "type": "chatgptAuthTokens",
+                "accessToken": auth.access_token,
+                "chatgptAccountId": auth.account_id,
+                "chatgptPlanType": auth.plan_type,
+            }),
+        )
+        .await
+        .map_err(|error| (HandshakeStage::Login, error))?;
+        Ok(())
     }
 
     pub(crate) async fn request(&mut self, method: &str, params: Value) -> Result<Value> {
@@ -155,49 +192,6 @@ impl<D: Dialect> Client<D> {
     }
 
     async fn read(&mut self) -> Result<Value> {
-        self.stdout
-            .next(D::MAX_LINE_BYTES)
-            .await
-            .ok_or_else(D::failed)
-    }
-}
-
-struct Lines {
-    stdout: ChildStdout,
-    pending: Vec<u8>,
-    scanned: usize,
-}
-
-impl Lines {
-    async fn next(&mut self, max_line_bytes: usize) -> Option<Value> {
-        let mut chunk = [0; 16 * 1024];
-        loop {
-            if let Some(end) = self.pending[self.scanned..]
-                .iter()
-                .position(|byte| *byte == b'\n')
-                .map(|end| end + self.scanned)
-            {
-                if end > max_line_bytes {
-                    return None;
-                }
-                let mut line: Vec<u8> = self.pending.drain(..=end).collect();
-                self.scanned = 0;
-                line.pop();
-                if line.is_empty() {
-                    return None;
-                }
-                return serde_json::from_slice(&line).ok();
-            }
-            if self.pending.len() > max_line_bytes {
-                return None;
-            }
-            let read = self.stdout.read(&mut chunk).await.ok()?;
-            if read == 0 {
-                return None;
-            }
-            let previous = self.pending.len();
-            self.pending.extend_from_slice(&chunk[..read]);
-            self.scanned = previous;
-        }
+        self.stdout.next_value().await.map_err(|_| D::failed())
     }
 }

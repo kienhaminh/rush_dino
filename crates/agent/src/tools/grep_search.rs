@@ -6,13 +6,47 @@ use std::{
 
 use async_trait::async_trait;
 use regex::Regex;
+use schemars::JsonSchema;
+use serde::Deserialize;
 use serde_json::{json, Value};
 use walkdir::WalkDir;
 
 use rushdino_common::{AppError, Result};
 use rushdino_security::glob::glob_matches;
 
-use crate::{file_edit_ops, tool_registry::Tool, runtime_context::current_tool_execution_context};
+use crate::{
+    file_edit_ops,
+    tool_contract::{ToolAvailability, ToolCategory, ToolContext, ToolMetadata, TypedTool},
+};
+
+#[derive(Default, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum GrepOutputMode {
+    #[default]
+    Files,
+    Content,
+    Count,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct GrepSearchArgs {
+    /// Regex pattern to search for in file contents (e.g., `fn\\s+\\w+`, `TODO|FIXME`)
+    pub pattern: String,
+    /// Directory to search in. Defaults to workspace root.
+    pub path: Option<String>,
+    /// File name filter (e.g., `*.rs`, `*.{ts,tsx}`). Only files matching this pattern are searched.
+    pub glob: Option<String>,
+    /// Output format: `files` (default) returns file paths, `content` returns matching lines with context, `count` returns match counts per file.
+    pub output_mode: Option<GrepOutputMode>,
+    /// Number of lines before and after each match (only for `content` mode, default 0)
+    pub context_lines: Option<u64>,
+    /// Case-insensitive search (default false)
+    pub case_insensitive: Option<bool>,
+    /// Maximum results to return (default 50)
+    #[schemars(range(min = 1))]
+    pub max_results: Option<u64>,
+}
 
 pub struct GrepSearchTool {
     workspace: PathBuf,
@@ -85,13 +119,21 @@ fn search_file(
 }
 
 #[async_trait]
-impl Tool for GrepSearchTool {
+impl TypedTool for GrepSearchTool {
+    type Args = GrepSearchArgs;
+    type Output = Value;
+
     fn name(&self) -> &str {
         "grep"
     }
 
-    fn concurrency_safe(&self) -> bool {
-        true
+    fn metadata(&self) -> ToolMetadata {
+        ToolMetadata::builtin(
+            "grep",
+            ToolCategory::Registered,
+            ToolAvailability::FullWorkspace,
+        )
+        .with_concurrency_safe(true)
     }
 
     fn description(&self) -> &str {
@@ -100,86 +142,28 @@ impl Tool for GrepSearchTool {
          `count` (match counts per file). Skips binary files and common build directories."
     }
 
-    fn parameters(&self) -> Value {
-        json!({
-            "type": "object",
-            "properties": {
-                "pattern": {
-                    "type": "string",
-                    "description": "Regex pattern to search for in file contents (e.g., `fn\\s+\\w+`, `TODO|FIXME`)"
-                },
-                "path": {
-                    "type": "string",
-                    "description": "Directory to search in. Defaults to workspace root."
-                },
-                "glob": {
-                    "type": "string",
-                    "description": "File name filter (e.g., `*.rs`, `*.{ts,tsx}`). Only files matching this pattern are searched."
-                },
-                "outputMode": {
-                    "type": "string",
-                    "enum": ["files", "content", "count"],
-                    "description": "Output format: `files` (default) returns file paths, `content` returns matching lines with context, `count` returns match counts per file."
-                },
-                "contextLines": {
-                    "type": "integer",
-                    "description": "Number of lines before and after each match (only for `content` mode, default 0)",
-                    "minimum": 0
-                },
-                "caseInsensitive": {
-                    "type": "boolean",
-                    "description": "Case-insensitive search (default false)"
-                },
-                "maxResults": {
-                    "type": "integer",
-                    "description": "Maximum results to return (default 50)",
-                    "minimum": 1
-                }
-            },
-            "required": ["pattern"]
-        })
-    }
-
-    async fn execute(&self, args: Value) -> Result<String> {
-        let pattern_str = args
-            .get("pattern")
-            .and_then(Value::as_str)
-            .ok_or_else(|| AppError::Validation("pattern is required".to_owned()))?;
-
-        let case_insensitive = args
-            .get("caseInsensitive")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-
-        let regex_pattern = if case_insensitive {
-            format!("(?i){pattern_str}")
+    async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
+        let regex_pattern = if args.case_insensitive.unwrap_or(false) {
+            format!("(?i){}", args.pattern)
         } else {
-            pattern_str.to_owned()
+            args.pattern.clone()
         };
 
         let regex = Regex::new(&regex_pattern).map_err(|e| {
-            AppError::Validation(format!("invalid regex pattern '{pattern_str}': {e}"))
+            AppError::Validation(format!("invalid regex pattern '{}': {e}", args.pattern))
         })?;
 
-        let output_mode = args
-            .get("outputMode")
-            .and_then(Value::as_str)
-            .unwrap_or("files");
+        let output_mode = args.output_mode.unwrap_or_default();
+        let context_lines = args.context_lines.unwrap_or(0) as usize;
+        let max_results = args.max_results.unwrap_or(50) as usize;
+        let file_glob = args.glob.as_deref();
 
-        let context_lines = args
-            .get("contextLines")
-            .and_then(Value::as_u64)
-            .unwrap_or(0) as usize;
-
-        let max_results = args.get("maxResults").and_then(Value::as_u64).unwrap_or(50) as usize;
-
-        let file_glob = args.get("glob").and_then(Value::as_str);
-
-        let effective_workspace = current_tool_execution_context()
-            .and_then(|ctx| ctx.workspace_override)
+        let effective_workspace = ctx
+            .workspace_override
+            .clone()
             .unwrap_or_else(|| self.workspace.clone());
 
-        let search_root = match args.get("path").and_then(Value::as_str) {
+        let search_root = match args.path.as_deref() {
             Some(p) if Path::new(p).is_absolute() => PathBuf::from(p),
             Some(p) => effective_workspace.join(p),
             None => effective_workspace,
@@ -243,15 +227,15 @@ impl Tool for GrepSearchTool {
                 total_collected += count;
 
                 match output_mode {
-                    "content" => all_matches.extend(file_matches),
-                    "count" => file_counts.push((entry.path().to_path_buf(), count)),
-                    _ => matching_files.push(entry.path().to_path_buf()),
+                    GrepOutputMode::Content => all_matches.extend(file_matches),
+                    GrepOutputMode::Count => file_counts.push((entry.path().to_path_buf(), count)),
+                    GrepOutputMode::Files => matching_files.push(entry.path().to_path_buf()),
                 }
             }
         }
 
-        let output = match output_mode {
-            "content" => {
+        Ok(match output_mode {
+            GrepOutputMode::Content => {
                 let results: Vec<Value> = all_matches
                     .into_iter()
                     .map(|m| {
@@ -270,13 +254,13 @@ impl Tool for GrepSearchTool {
                     })
                     .collect();
                 json!({
-                    "pattern": pattern_str,
+                    "pattern": args.pattern,
                     "mode": "content",
                     "count": results.len(),
                     "results": results,
                 })
             }
-            "count" => {
+            GrepOutputMode::Count => {
                 let results: Vec<Value> = file_counts
                     .into_iter()
                     .map(|(path, count)| {
@@ -287,29 +271,25 @@ impl Tool for GrepSearchTool {
                     })
                     .collect();
                 json!({
-                    "pattern": pattern_str,
+                    "pattern": args.pattern,
                     "mode": "count",
                     "filesMatched": results.len(),
                     "results": results,
                 })
             }
-            _ => {
-                // "files" mode
+            GrepOutputMode::Files => {
                 let results: Vec<String> = matching_files
                     .into_iter()
                     .map(|p| p.to_string_lossy().to_string())
                     .collect();
                 json!({
-                    "pattern": pattern_str,
+                    "pattern": args.pattern,
                     "mode": "files",
                     "count": results.len(),
                     "files": results,
                 })
             }
-        };
-
-        serde_json::to_string_pretty(&output)
-            .map_err(|e| AppError::Agent(format!("json serialization failed: {e}")))
+        })
     }
 }
 

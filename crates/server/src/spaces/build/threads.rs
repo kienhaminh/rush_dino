@@ -277,16 +277,16 @@ fn valid_description(raw: &str) -> Result<String> {
     Ok(description.to_owned())
 }
 
-fn row_to_thread(row: SqliteRow) -> BuildThread {
-    BuildThread {
-        id: row.get("id"),
-        session_id: row.get("session_id"),
-        name: row.get("name"),
-        description: row.get("description"),
-        position: row.get("position"),
-        created_at: row.get("created_at"),
-        updated_at: row.get("updated_at"),
-    }
+fn row_to_thread(row: SqliteRow) -> Result<BuildThread> {
+    Ok(BuildThread {
+        id: row.try_get("id")?,
+        session_id: row.try_get("session_id")?,
+        name: row.try_get("name")?,
+        description: row.try_get("description")?,
+        position: row.try_get("position")?,
+        created_at: row.try_get("created_at")?,
+        updated_at: row.try_get("updated_at")?,
+    })
 }
 
 const SELECT_THREADS: &str =
@@ -299,7 +299,7 @@ pub async fn list_threads(pool: &SqlitePool, session_id: &str) -> Result<Vec<Bui
         .bind(session_id)
         .fetch_all(pool)
         .await?;
-    Ok(rows.into_iter().map(row_to_thread).collect())
+    rows.into_iter().map(row_to_thread).collect()
 }
 
 async fn renumber(
@@ -328,7 +328,9 @@ async fn thread_ids(
         .bind(session_id)
         .fetch_all(&mut **tx)
         .await?;
-    Ok(rows.into_iter().map(|row| row.get("id")).collect())
+    rows.into_iter()
+        .map(|row| row.try_get("id").map_err(Into::into))
+        .collect()
 }
 
 fn unknown_thread(thread_id: &str) -> AppError {
@@ -373,7 +375,7 @@ pub async fn create_thread(
     .fetch_one(&mut *tx)
     .await?;
     tx.commit().await?;
-    Ok(row_to_thread(row))
+    row_to_thread(row)
 }
 
 /// Renames, redescribes or moves one of the session's threads. Dino only.
@@ -422,7 +424,7 @@ pub async fn update_thread(
     .fetch_one(&mut *tx)
     .await?;
     tx.commit().await?;
-    Ok(row_to_thread(row))
+    row_to_thread(row)
 }
 
 /// Removes one of the session's threads; its tasks stay on the board and fall into Other.

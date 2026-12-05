@@ -8,7 +8,6 @@ pub mod fake_cli;
 pub mod mock_provider;
 pub mod responses_mock;
 pub mod server;
-pub mod shell_run;
 pub mod signed;
 pub mod tool_llm;
 
@@ -163,14 +162,9 @@ pub fn bot_template(name: &str, description: &str, system_prompt: &str) -> rushd
         inbox_enabled: true,
         claim_tags: None,
         temperament: None,
-        owns: None,
-        anti_jobs: None,
-        oversight: None,
-        proof_requirements: None,
         space_owner: None,
         space_id: None,
         space_lead: false,
-        sandbox_policy: None,
     }
 }
 
@@ -183,6 +177,9 @@ pub async fn build_test_app_with_spaces(
 ) -> (axum::Router, rushdino_server::AppState) {
     init::ensure_rushdino_dir_at(home).expect("create rushdino home");
     config.data_dir = home.to_path_buf();
+    if config.local_clis.bin_dirs.is_empty() && config.local_clis.home.is_none() {
+        config.local_clis.discover_system_paths = false;
+    }
     let config_path = home.join("config.toml");
     let credentials_path = home.join("credentials.toml");
     config.save_to_path(&config_path).expect("save config");
@@ -231,7 +228,7 @@ pub async fn build_test_app_with_spaces(
         {
             generated_secrets().insert(secret);
         }
-        signed::sign_as_operator(app, state.hmac_auth.secret.clone())
+        signed::sign_as_operator(app, state.hmac_secret_for_tests().to_vec())
     };
     (app, state)
 }

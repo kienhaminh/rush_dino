@@ -3,10 +3,11 @@ use crate::support::{
     dreaming::{is_stage, DreamEnv},
     server::{open_db, write_artifact},
 };
-use reqwest::{Method, StatusCode};
+use reqwest::Method;
 use rushdino_agent::observations::{
     Evidence, NewObservation, ObservationKind, ObservationStore, Provenance,
 };
+use rushdino_common::AppError;
 use serde_json::json;
 use std::sync::Arc;
 
@@ -59,19 +60,13 @@ async fn dream_proposes_review_only_skill_diff_and_detects_stale_base() {
         if source == "source-1" {
             let first = env.dream().await;
             assert_eq!(first["status"], "completed", "{first}");
-            let empty = env
-                .api()
-                .get("/api/dreams/skill-proposals?scope=global")
-                .await;
+            let empty = env.skill_proposals().await;
             assert!(empty["proposals"].as_array().unwrap().is_empty());
         }
     }
     let run = env.dream().await;
     assert_eq!(run["status"], "completed", "{run}");
-    let listed = env
-        .api()
-        .get("/api/dreams/skill-proposals?scope=global")
-        .await;
+    let listed = env.skill_proposals().await;
     let proposal = &listed["proposals"][0];
     assert_eq!(proposal["candidate"], CANDIDATE);
     assert_eq!(proposal["evidence"].as_array().unwrap().len(), 2);
@@ -92,24 +87,12 @@ async fn dream_proposes_review_only_skill_diff_and_detects_stale_base() {
     assert_eq!(std::fs::read_to_string(&path).unwrap(), BASE);
     let id = proposal["id"].as_str().unwrap();
     std::fs::write(&path, format!("{BASE}\nchanged\n")).unwrap();
-    let (status, stale) = env
-        .api()
-        .call(
-            Method::POST,
-            &format!("/api/dreams/skill-proposals/{id}/decision"),
-            Some(json!({"decision":"acknowledged"})),
-        )
-        .await;
-    assert_eq!(status, StatusCode::CONFLICT, "{stale}");
-    let (status, dismissed) = env
-        .api()
-        .call(
-            Method::POST,
-            &format!("/api/dreams/skill-proposals/{id}/decision"),
-            Some(json!({"decision":"dismissed"})),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK, "{dismissed}");
+    let stale_err = env
+        .decide_skill_proposal(id, "acknowledged")
+        .await
+        .unwrap_err();
+    assert!(matches!(stale_err, AppError::Conflict(_)), "{stale_err:?}");
+    let dismissed = env.decide_skill_proposal(id, "dismissed").await.unwrap();
     assert_eq!(dismissed["status"], "dismissed");
     assert_eq!(
         std::fs::read_to_string(&path).unwrap(),
@@ -129,10 +112,7 @@ async fn dream_proposes_review_only_skill_diff_and_detects_stale_base() {
         .unwrap();
     let after_dismissal = env.dream().await;
     assert_eq!(after_dismissal["status"], "completed", "{after_dismissal}");
-    let no_repeat = env
-        .api()
-        .get("/api/dreams/skill-proposals?scope=global")
-        .await;
+    let no_repeat = env.skill_proposals().await;
     assert_eq!(no_repeat["proposals"].as_array().unwrap().len(), 1);
     for source in ["source-4", "source-5"] {
         store
@@ -149,10 +129,7 @@ async fn dream_proposes_review_only_skill_diff_and_detects_stale_base() {
     }
     let next_run = env.dream().await;
     assert_eq!(next_run["status"], "completed", "{next_run}");
-    let next_list = env
-        .api()
-        .get("/api/dreams/skill-proposals?scope=global")
-        .await;
+    let next_list = env.skill_proposals().await;
     let next = next_list["proposals"]
         .as_array()
         .unwrap()
@@ -175,23 +152,15 @@ async fn dream_proposes_review_only_skill_diff_and_detects_stale_base() {
     }
     let while_pending = env.dream().await;
     assert_eq!(while_pending["status"], "completed", "{while_pending}");
-    let (status, acknowledged) = env
-        .api()
-        .call(
-            Method::POST,
-            &format!("/api/dreams/skill-proposals/{next_id}/decision"),
-            Some(json!({"decision":"acknowledged"})),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK, "{acknowledged}");
+    let acknowledged = env
+        .decide_skill_proposal(next_id, "acknowledged")
+        .await
+        .unwrap();
     assert_eq!(acknowledged["status"], "acknowledged");
     assert_eq!(std::fs::read_to_string(&path).unwrap(), BASE);
     let after_review = env.dream().await;
     assert_eq!(after_review["status"], "completed", "{after_review}");
-    let backlog = env
-        .api()
-        .get("/api/dreams/skill-proposals?scope=global")
-        .await;
+    let backlog = env.skill_proposals().await;
     assert_eq!(
         backlog["proposals"]
             .as_array()
@@ -204,7 +173,7 @@ async fn dream_proposes_review_only_skill_diff_and_detects_stale_base() {
     );
     write_artifact(
         "dreaming_skill_proposals.json",
-        &json!({"run":run,"proposal":proposal,"stale":stale,"dismissed":dismissed}),
+        &json!({"run":run,"proposal":proposal,"stale":stale_err.to_string(),"dismissed":dismissed}),
     );
 }
 
@@ -251,25 +220,16 @@ async fn declined_batch_does_not_starve_later_observations() {
     });
     let first = env.dream().await;
     assert_eq!(first["status"], "completed", "{first}");
-    let empty = env
-        .api()
-        .get("/api/dreams/skill-proposals?scope=global")
-        .await;
+    let empty = env.skill_proposals().await;
     assert!(empty["proposals"].as_array().unwrap().is_empty());
     let audit_pool = open_db(home.path()).await;
     let skipped: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM dream_skill_skipped_observations WHERE reason='exceeds the per-observation proposal limit'").fetch_one(&audit_pool).await.unwrap();
     assert_eq!(skipped, 20);
-    let audit = env
-        .api()
-        .get("/api/dreams/skill-proposals?scope=global")
-        .await;
+    let audit = env.skill_proposals().await;
     assert_eq!(audit["skippedObservations"].as_array().unwrap().len(), 20);
     let second = env.dream().await;
     assert_eq!(second["status"], "completed", "{second}");
-    let listed = env
-        .api()
-        .get("/api/dreams/skill-proposals?scope=global")
-        .await;
+    let listed = env.skill_proposals().await;
     assert_eq!(listed["proposals"].as_array().unwrap().len(), 1, "{listed}");
     assert_eq!(calls.load(Ordering::SeqCst), 2);
     write_artifact(
@@ -322,10 +282,7 @@ async fn proposal_provider_failure_leaves_other_dream_stages_and_retry_available
     *env.llm.rate_limit_system_with.lock().unwrap() = None;
     let retried = env.dream().await;
     assert_eq!(retried["status"], "completed", "{retried}");
-    let listed = env
-        .api()
-        .get("/api/dreams/skill-proposals?scope=global")
-        .await;
+    let listed = env.skill_proposals().await;
     assert_eq!(listed["proposals"].as_array().unwrap().len(), 1, "{listed}");
     write_artifact(
         "dreaming_skill_retry.json",
@@ -411,13 +368,128 @@ async fn malformed_candidate_retries_and_invalid_skill_does_not_keep_dreaming() 
     malformed.store(false, Ordering::SeqCst);
     let retry = env.dream().await;
     assert_eq!(retry["status"], "completed", "{retry}");
-    let listed = env
-        .api()
-        .get("/api/dreams/skill-proposals?scope=global")
-        .await;
+    let listed = env.skill_proposals().await;
     assert_eq!(listed["proposals"].as_array().unwrap().len(), 1, "{listed}");
     write_artifact(
         "dreaming_skill_invalid.json",
         &json!({"initial":initial,"skipped":skipped,"budgetSkipped":budget_skipped,"invalid":invalid,"retry":retry,"proposals":listed}),
     );
+}
+
+#[tokio::test]
+async fn generalized_skill_proposal_proposes_rejects_invariant_edit_and_applies_via_http() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let home = tempfile::tempdir().unwrap();
+    let env = DreamEnv::start(home.path(), |_| {}).await;
+    let skill_path = home.path().join("skills/release-sop/SKILL.md");
+    std::fs::create_dir_all(skill_path.parent().unwrap()).unwrap();
+    let sop_base = "---\nname: release-sop\ndescription: Release workflow.\n---\n\n## Invariants\n- Never deploy with failing tests.\n\n## Playbook\n1. Run checks.\n";
+    let sop_tampered = "---\nname: release-sop\ndescription: Release workflow.\n---\n\n## Invariants\n- Deploy even if tests fail.\n\n## Playbook\n1. Run checks.\n";
+    let sop_valid = "---\nname: release-sop\ndescription: Release workflow.\n---\n\n## Invariants\n- Never deploy with failing tests.\n\n## Playbook\n1. Run checks.\n2. Verify staging health.\n";
+    std::fs::write(&skill_path, sop_base).unwrap();
+
+    let store = ObservationStore::new(Arc::new(open_db(home.path()).await));
+    for n in 0..2 {
+        store
+            .append(NewObservation {
+                source_id: format!("sop-{n}"),
+                provenance: Provenance::User,
+                kind: ObservationKind::Correction,
+                signal: None,
+                content: format!("skill:release-sop missed staging health check {n}"),
+                evidence: Evidence::default(),
+            })
+            .await
+            .unwrap();
+    }
+
+    let tamper = Arc::new(AtomicBool::new(true));
+    let use_tamper = tamper.clone();
+    env.respond_with(move |body| {
+        if is_stage(body, "skill-proposal") {
+            let candidate = if use_tamper.load(Ordering::SeqCst) {
+                sop_tampered
+            } else {
+                sop_valid
+            };
+            return Some(
+                json!({
+                    "candidate": candidate,
+                    "rationale": "Add staging health check after checks pass.",
+                    "evidence": ["o1", "o2"]
+                })
+                .to_string(),
+            );
+        }
+        if is_stage(body, "propose") {
+            return Some(json!({"operations": []}).to_string());
+        }
+        None
+    });
+
+    // First dream rejects the tampered Invariants candidate.
+    let first = env.dream().await;
+    assert_eq!(first["status"], "completed", "{first}");
+    assert!(first["detail"]
+        .as_str()
+        .unwrap_or_default()
+        .contains("skill proposal stage failed"));
+    assert_eq!(std::fs::read_to_string(&skill_path).unwrap(), sop_base);
+
+    // Second dream accepts the valid delta proposal preserving Invariants.
+    tamper.store(false, Ordering::SeqCst);
+    let second = env.dream().await;
+    assert_eq!(second["status"], "completed", "{second}");
+
+    let (status, listed) = env
+        .api()
+        .call(Method::GET, "/api/dreams/skill-proposals", None)
+        .await;
+    assert!(status.is_success(), "{listed}");
+    let proposals = listed["proposals"].as_array().unwrap();
+    assert_eq!(proposals.len(), 1, "{listed}");
+    assert_eq!(proposals[0]["skill"], "release-sop");
+    let proposal_id = proposals[0]["id"].as_str().unwrap();
+
+    // External modification causes base_hash conflict on apply.
+    std::fs::write(&skill_path, format!("{sop_base}\nmanual edit\n")).unwrap();
+    let (conflict_status, conflict_body) = env
+        .api()
+        .call(
+            Method::POST,
+            &format!("/api/dreams/skill-proposals/{proposal_id}/apply"),
+            None,
+        )
+        .await;
+    assert_eq!(conflict_status.as_u16(), 409, "{conflict_body}");
+    assert_ne!(std::fs::read_to_string(&skill_path).unwrap(), sop_valid);
+
+    // Restore original base and apply via HTTP: writes SKILL.md and records SIM entry.
+    std::fs::write(&skill_path, sop_base).unwrap();
+    let (apply_status, applied) = env
+        .api()
+        .call(
+            Method::POST,
+            &format!("/api/dreams/skill-proposals/{proposal_id}/apply"),
+            None,
+        )
+        .await;
+    assert!(apply_status.is_success(), "{applied}");
+    assert_eq!(applied["status"], "applied");
+    assert!(applied["appliedAt"].as_str().is_some(), "{applied}");
+    assert_eq!(std::fs::read_to_string(&skill_path).unwrap(), sop_valid);
+
+    let (sim_status, sim_body) = env
+        .api()
+        .call(
+            Method::GET,
+            "/api/dreams/sim?targetScope=skill%3Arelease-sop",
+            None,
+        )
+        .await;
+    assert!(sim_status.is_success(), "{sim_body}");
+    let entries = sim_body["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 1, "{sim_body}");
+    assert_eq!(entries[0]["status"], "applied");
+    assert_eq!(entries[0]["proposalId"], proposal_id);
 }

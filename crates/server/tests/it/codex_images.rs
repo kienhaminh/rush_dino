@@ -270,14 +270,11 @@ async fn cancelled_image_call_stops_its_worker_and_removes_temporary_runtime() {
     let (dir, state) = fixture("hang", false).await;
     let scratches = dir.path().join("codex-scratches");
     std::fs::create_dir(&scratches).unwrap();
-    let scratch_parent = scratches.clone();
+    state.set_codex_image_scratch_in_for_tests(Some(scratches.clone()));
     let call = tokio::spawn(async move {
-        rushdino_server::with_codex_image_scratch_in_for_tests(
-            scratch_parent,
-            generate(
-                &state,
-                json!({"provider": "codex", "prompt": "dinosaur", "name": "cancelled"}),
-            ),
+        generate(
+            &state,
+            json!({"provider": "codex", "prompt": "dinosaur", "name": "cancelled"}),
         )
         .await
     });

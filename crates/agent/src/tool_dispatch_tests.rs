@@ -9,45 +9,37 @@ use rushdino_security::taint::TaintLevel;
 use super::{dispatch_tool_calls, DispatchContext};
 use crate::{
     react_loop_guard::TurnGuard,
+    runtime_context::ToolExecutionContext,
     tool_registry::ToolRegistry,
-    runtime_context::{with_tool_execution_context, ToolExecutionContext},
-    tools::present_message::PresentMessageTool,
 };
 
 #[tokio::test]
-async fn last_present_message_call_wins() {
+async fn last_send_user_call_wins() {
+    let pool = sqlx::SqlitePool::connect(":memory:").await.unwrap();
+    rushdino_common::db::run_migrations(&pool).await.unwrap();
+    sqlx::query("INSERT INTO runtime_runs(id,kind,state,conversation_id,title,provider,model,created_at,updated_at) VALUES('run-1','assistant','running','desktop','test','p','m','now','now')")
+        .execute(&pool)
+        .await
+        .unwrap();
     let registry = ToolRegistry::new();
-    registry.register(PresentMessageTool::new());
+    registry.register(crate::tools::send_message::SendUserTool::new(Arc::new(
+        pool,
+    )));
 
+    let mut ctx = desktop_context();
+    ctx.turn = crate::caller::Turn::Main;
+    ctx.run_id = Some("run-1".to_owned());
     let outcome = dispatch_tool_calls(
         vec![
             ToolCall {
                 id: "call-1".to_owned(),
-                name: "message".to_owned(),
-                arguments: json!({
-                    "fallbackText": "First",
-                    "blocks": [
-                        {
-                            "type": "formatted_text",
-                            "text": "First",
-                            "format": "plain_text"
-                        }
-                    ]
-                }),
+                name: "send_user".to_owned(),
+                arguments: json!({ "text": "First" }),
             },
             ToolCall {
                 id: "call-2".to_owned(),
-                name: "message".to_owned(),
-                arguments: json!({
-                    "fallbackText": "Second",
-                    "blocks": [
-                        {
-                            "type": "formatted_text",
-                            "text": "Second",
-                            "format": "plain_text"
-                        }
-                    ]
-                }),
+                name: "send_user".to_owned(),
+                arguments: json!({ "text": "Second" }),
             },
         ],
         DispatchContext {
@@ -58,13 +50,14 @@ async fn last_present_message_call_wins() {
             trace: None,
             observer: None,
             provider: None,
+            exec_ctx: &ctx,
         },
     )
     .await;
     let messages = outcome.messages;
     let rich_content = outcome
         .presented
-        .expect("present_message should capture the last rich payload");
+        .expect("send_user should capture the last rich payload");
 
     assert_eq!(rich_content.fallback_text, "Second");
     assert_eq!(messages.len(), 2);
@@ -89,32 +82,30 @@ async fn other_tools_do_not_discard_a_sent_message() {
     let mut ctx = desktop_context();
     ctx.turn = crate::caller::Turn::Main;
     ctx.run_id = Some("run-1".to_owned());
-    let outcome = with_tool_execution_context(ctx, async {
-        dispatch_tool_calls(
-            vec![
-                ToolCall {
-                    id: "call-1".to_owned(),
-                    name: "send_user".to_owned(),
-                    arguments: json!({ "text": "Checking files..." }),
-                },
-                ToolCall {
-                    id: "call-2".to_owned(),
-                    name: "patient".to_owned(),
-                    arguments: json!({}),
-                },
-            ],
-            DispatchContext {
-                registry: Arc::new(registry),
-                base_taint: TaintLevel::Clean,
-                events: None,
-                guard: &mut TurnGuard::new(0),
-                trace: None,
-                observer: None,
-                provider: None,
+    let outcome = dispatch_tool_calls(
+        vec![
+            ToolCall {
+                id: "call-1".to_owned(),
+                name: "send_user".to_owned(),
+                arguments: json!({ "text": "Checking files..." }),
             },
-        )
-        .await
-    })
+            ToolCall {
+                id: "call-2".to_owned(),
+                name: "patient".to_owned(),
+                arguments: json!({}),
+            },
+        ],
+        DispatchContext {
+            registry: Arc::new(registry),
+            base_taint: TaintLevel::Clean,
+            events: None,
+            guard: &mut TurnGuard::new(0),
+            trace: None,
+            observer: None,
+            provider: None,
+            exec_ctx: &ctx,
+        },
+    )
     .await;
 
     let rich = outcome
@@ -131,8 +122,6 @@ fn desktop_context() -> ToolExecutionContext {
         run_id: None,
         delegation_depth: 0,
         turn: crate::caller::Turn::Agent,
-        permission_policy: crate::caller::PermissionPolicy::default(),
-        permission_task: None,
         workspace_override: None,
         workspace_fenced: false,
         root_run_id: None,
@@ -161,7 +150,11 @@ impl crate::tool_registry::Tool for Scripted {
     fn timeout(&self) -> Option<std::time::Duration> {
         self.timeout
     }
-    async fn execute(&self, _args: serde_json::Value) -> rushdino_common::Result<String> {
+    async fn execute_with_context(
+        &self,
+        _ctx: &crate::tool_contract::ToolContext,
+        _args: serde_json::Value,
+    ) -> rushdino_common::Result<String> {
         match self.name {
             "boom" => panic!("kaboom"),
             "stuck" => {
@@ -199,6 +192,7 @@ async fn panicking_and_hung_tools_become_tool_errors() {
         .collect();
 
     let started = std::time::Instant::now();
+    let ctx = desktop_context();
     let outcome = dispatch_tool_calls(
         calls,
         DispatchContext {
@@ -209,6 +203,7 @@ async fn panicking_and_hung_tools_become_tool_errors() {
             trace: None,
             observer: None,
             provider: None,
+            exec_ctx: &ctx,
         },
     )
     .await;
@@ -232,4 +227,83 @@ async fn panicking_and_hung_tools_become_tool_errors() {
     assert_eq!(by_id["call-patient"], "fine");
     let errors: Vec<bool> = timing.iter().map(|record| record.is_error).collect();
     assert_eq!(errors, [true, true, false]);
+}
+
+#[tokio::test]
+async fn orchestrator_redacts_secrets_from_tool_output() {
+    struct LeakyTool;
+
+    #[async_trait::async_trait]
+    impl crate::tool_contract::Tool for LeakyTool {
+        fn name(&self) -> &str {
+            "leaky"
+        }
+        fn description(&self) -> &str {
+            "returns secrets"
+        }
+        fn parameters(&self) -> serde_json::Value {
+            json!({ "type": "object", "properties": {} })
+        }
+        async fn execute_with_context(
+        &self,
+        _ctx: &crate::tool_contract::ToolContext,
+        _args: serde_json::Value,
+    ) -> rushdino_common::Result<String> {
+            Ok("token=top-secret-literal and key=sk-ant-api03-abcdefghijklmnopqrstuvwxyz123456".to_owned())
+        }
+    }
+
+    let registry = ToolRegistry::new();
+    registry.register(LeakyTool);
+    let redactor = Arc::new(rushdino_security::SecretRedactor::new(vec![
+        "top-secret-literal".to_owned(),
+    ]));
+    let outcome = crate::tool_orchestrator::execute_invocation(
+        crate::tool_contract::ToolInvocation {
+            call_id: "call-leaky".to_owned(),
+            tool_name: "leaky".to_owned(),
+            arguments: json!({}),
+            context: crate::tool_contract::ToolContext::default(),
+        },
+        Arc::new(registry),
+        TaintLevel::Clean,
+        None,
+        None,
+        Some(redactor),
+    )
+    .await;
+
+    assert!(!outcome.output.contains("top-secret-literal"), "{}", outcome.output);
+    assert!(!outcome.output.contains("sk-ant-api03"), "{}", outcome.output);
+    assert!(outcome.output.contains("[REDACTED:"), "{}", outcome.output);
+}
+
+#[tokio::test]
+async fn multi_action_tools_are_concurrency_safe_only_for_read_actions() {
+    use crate::tool_contract::Tool;
+    let pool = Arc::new(sqlx::SqlitePool::connect(":memory:").await.unwrap());
+    rushdino_common::db::run_migrations(&pool).await.unwrap();
+    let msg_store = Arc::new(crate::agent_message_store::AgentMessageStore::new(pool.clone()));
+    let agents = Arc::new(crate::agent_manager::AgentManager::with_pool(
+        pool.clone(),
+        std::path::PathBuf::from("/tmp"),
+    ));
+
+    let memory = crate::tools::memory::MemoryTool::new(pool.clone(), msg_store.clone(), agents.clone());
+    assert!(memory.concurrency_safe_for_args(&json!({"action": "search_memory"})));
+    assert!(memory.concurrency_safe_for_args(&json!({"action": "read_self"})));
+    assert!(!memory.concurrency_safe_for_args(&json!({"action": "update_self_notes"})));
+
+    let tasks = crate::tools::team_tasks::TeamTasksTool::new(pool.clone(), msg_store, agents.clone());
+    assert!(tasks.concurrency_safe_for_args(&json!({"action": "list"})));
+    assert!(tasks.concurrency_safe_for_args(&json!({"action": "get"})));
+    assert!(tasks.concurrency_safe_for_args(&json!({"action": "list_agents"})));
+    assert!(tasks.concurrency_safe_for_args(&json!({"action": "get_agent"})));
+    assert!(!tasks.concurrency_safe_for_args(&json!({"action": "create"})));
+
+    let routines = crate::tools::routines::RoutinesTool::new(pool, agents);
+    assert!(routines.concurrency_safe_for_args(&json!({"action": "list"})));
+    assert!(routines.concurrency_safe_for_args(&json!({"action": "get"})));
+    assert!(routines.concurrency_safe_for_args(&json!({"action": "list_runs"})));
+    assert!(!routines.concurrency_safe_for_args(&json!({"action": "create"})));
 }

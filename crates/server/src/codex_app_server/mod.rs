@@ -3,6 +3,6 @@ mod client;
 mod config;
 mod process;
 
-pub(crate) use client::{Client, Dialect};
-pub(crate) use config::{features_json, protected_homes, Features};
+pub(crate) use client::{Client, Dialect, HandshakeStage};
+pub(crate) use config::{codex_features, features_json, Features};
 pub(crate) use process::{launch, AppServer, Launch};

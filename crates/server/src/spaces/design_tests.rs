@@ -82,3 +82,20 @@ fn a_frame_swapped_for_a_link_after_listing_is_not_read() {
     std::os::unix::fs::symlink(outside.path(), root.join("Landing")).unwrap();
     assert!(read_frame_text(&root, &full, "Landing/Hero.svg").is_err());
 }
+
+#[cfg(unix)]
+#[test]
+fn a_hard_linked_frame_is_not_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let outside_file = outside.path().join("secret.svg");
+    fs::write(&outside_file, "<svg>secret</svg>").unwrap();
+
+    fs::create_dir(root.join("Landing")).unwrap();
+    let linked = root.join("Landing/Hero.svg");
+    std::fs::hard_link(&outside_file, &linked).unwrap();
+
+    let err = read_frame_text(&root, &linked, "Landing/Hero.svg").unwrap_err();
+    assert!(err.to_string().contains("hard link"), "{err}");
+}

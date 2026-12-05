@@ -7,7 +7,8 @@ use gpui::{
     div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Disableable as _, Icon, IconName, h_flex,
+    Disableable as _,
+    Icon, IconName, Sizable as _, h_flex,
     input::{Editor, EditorState, Input},
     scroll::ScrollableElement as _,
     text::TextView,
@@ -15,20 +16,21 @@ use gpui_component::{
 };
 use gpui_kit_assets::IconName as KitIcon;
 
+use super::super::office::tab::OfficePageTabView;
 use super::{BuildSpaceView, FilesMode, PANEL_WIDTH};
 use super::sidebar::tone_color;
 use crate::fonts::MONO_FONT_FAMILY;
 use crate::models::space_build::{
-    AnsiColor, BuildChangesStatus, BuildFileContent, BuildPullRequestStatus, DiffLineKind,
-    FileKind, PanelTab, StatusTone, disk_size, doc_files, file_kind, git_unavailable_text,
-    language_for, parse_ansi, parse_patch, process_state_label, pull_request_facts,
-    session_bot_count, size_text, tree_rows,
+    ActivePanelTab, AnsiColor, BuildChangesStatus, BuildFileContent, BuildPullRequestStatus,
+    DiffLineKind, FileKind, PanelTab, StatusTone, disk_size, doc_files, file_kind,
+    git_unavailable_text, language_for, parse_ansi, parse_patch, process_state_label,
+    pull_request_facts, session_bot_count, size_text, tree_rows,
 };
 use crate::models::space_pages::Load;
 use crate::shell::WINDOW_HEADER_HEIGHT;
 use crate::theme::{
     RADIUS_LG, RADIUS_MD, RADIUS_PILL, RADIUS_SM, RushTheme, TYPE_MICRO, TYPE_SECONDARY,
-    destructive_button, field_control, ghost_button, icon_button, secondary_button,
+    destructive_button, ghost_button, icon_button, secondary_button,
 };
 
 impl BuildSpaceView {
@@ -51,7 +53,7 @@ impl BuildSpaceView {
             .filter(|n| *n > 0);
 
         let tabs = PanelTab::ALL.into_iter().map(|tab| {
-            let selected = self.tab == tab;
+            let selected = self.tab == ActivePanelTab::Fixed(tab);
             let count = match tab {
                 PanelTab::Changes => changed.filter(|n| *n > 0).map(|n| n.to_string()),
                 PanelTab::Processes => running.map(|n| n.to_string()),
@@ -62,6 +64,7 @@ impl BuildSpaceView {
                 .h(px(28.0))
                 .px_2p5()
                 .gap_1p5()
+                .flex_shrink_0()
                 .rounded(RADIUS_SM)
                 .text_size(TYPE_SECONDARY)
                 .cursor_pointer()
@@ -88,6 +91,57 @@ impl BuildSpaceView {
                 .into_any_element()
         });
 
+        let office_tabs = self.office_tabs.clone().into_iter().map(|office| {
+            let selected = self.tab == ActivePanelTab::OfficePage(office.page_id.clone());
+            let open_id = office.page_id.clone();
+            let mid_id = office.page_id.clone();
+            let close_id = office.page_id.clone();
+            h_flex()
+                .id(ElementId::Name(format!("build-tab-office-{}", office.page_id).into()))
+                .h(px(28.0))
+                .max_w(px(140.0))
+                .pl_2p5()
+                .pr_1p5()
+                .gap_1()
+                .flex_shrink_0()
+                .rounded(RADIUS_SM)
+                .text_size(TYPE_SECONDARY)
+                .cursor_pointer()
+                .when(selected, |this| this.bg(rush.selection).text_color(rush.text))
+                .when(!selected, |this| this.text_color(rush.text_muted).hover(|s| s.bg(rush.fill)))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.set_active_tab(ActivePanelTab::OfficePage(open_id.clone()), cx);
+                }))
+                .on_mouse_down(
+                    gpui::MouseButton::Middle,
+                    cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.close_office_tab(&mid_id, cx);
+                    }),
+                )
+                .child(div().flex_1().min_w_0().truncate().child(office.title))
+                .child(
+                    div()
+                        .id(ElementId::Name(
+                            format!("build-tab-office-close-{}", office.page_id).into(),
+                        ))
+                        .size(px(18.0))
+                        .rounded(RADIUS_SM)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_color(rush.text_subtle)
+                        .hover(|s| s.bg(rush.fill).text_color(rush.text))
+                        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.close_office_tab(&close_id, cx);
+                        }))
+                        .child(Icon::new(IconName::Close).size(px(11.0))),
+                )
+                .into_any_element()
+        });
+
         let strip = h_flex()
             .h(WINDOW_HEADER_HEIGHT)
             .flex_shrink_0()
@@ -95,9 +149,18 @@ impl BuildSpaceView {
             .gap_1()
             .border_b_1()
             .border_color(rush.hair)
-            .children(tabs)
             .child(
-                div().ml_auto().child(
+                h_flex()
+                    .id("build-panel-tabs")
+                    .flex_1()
+                    .min_w_0()
+                    .gap_1()
+                    .overflow_x_scrollbar()
+                    .children(tabs)
+                    .children(office_tabs),
+            )
+            .child(
+                div().flex_shrink_0().child(
                     icon_button("build-hide-panel")
                         .tooltip("Hide session panel (⌃⇧.)")
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -108,11 +171,12 @@ impl BuildSpaceView {
                 ),
             );
 
-        let body = match self.tab {
-            PanelTab::Overview => self.render_overview(rush, window, cx),
-            PanelTab::Changes => self.render_changes(rush, cx),
-            PanelTab::Files => self.render_files(rush, window, cx),
-            PanelTab::Processes => self.render_processes(rush, cx),
+        let body = match self.tab.clone() {
+            ActivePanelTab::Fixed(PanelTab::Overview) => self.render_overview(rush, window, cx),
+            ActivePanelTab::Fixed(PanelTab::Changes) => self.render_changes(rush, cx),
+            ActivePanelTab::Fixed(PanelTab::Files) => self.render_files(rush, window, cx),
+            ActivePanelTab::Fixed(PanelTab::Processes) => self.render_processes(rush, cx),
+            ActivePanelTab::OfficePage(page_id) => self.render_office_tab(&page_id, rush, window, cx),
         };
 
         let panel = v_flex()
@@ -137,6 +201,50 @@ impl BuildSpaceView {
         }
     }
 
+    fn render_office_tab(
+        &mut self,
+        page_id: &str,
+        _rush: RushTheme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let session_id = self.panel_session.clone().unwrap_or_default();
+        let view = if let Some(existing) = self.office_views.get(page_id).cloned() {
+            existing
+        } else {
+            let app_state = self.app_state.clone();
+            let id_for_view = page_id.to_owned();
+            let id_for_title = page_id.to_owned();
+            let id_for_missing = page_id.to_owned();
+            let sid_for_title = session_id.clone();
+            let sid_for_missing = session_id;
+            let build_for_title = cx.weak_entity();
+            let build_for_missing = cx.weak_entity();
+            let created = cx.new(|cx| {
+                OfficePageTabView::new(
+                    app_state,
+                    id_for_view,
+                    move |title, cx| {
+                        let _ = build_for_title.update(cx, |view, cx| {
+                            view.update_office_tab_title(&sid_for_title, &id_for_title, title, cx);
+                        });
+                    },
+                    move |missing_id, cx| {
+                        let _ = build_for_missing.update(cx, |view, cx| {
+                            view.drop_missing_office_tab(&sid_for_missing, &id_for_missing, cx);
+                            let _ = missing_id;
+                        });
+                    },
+                    window,
+                    cx,
+                )
+            });
+            self.office_views.insert(page_id.to_owned(), created.clone());
+            created
+        };
+        div().size_full().child(view).into_any_element()
+    }
+
     fn render_overview(&mut self, rush: RushTheme, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let state = self.app_state.read(cx);
         let page = &state.space_pages.build;
@@ -153,9 +261,6 @@ impl BuildSpaceView {
         let disk = page.disk;
         let force_delete = page.force_delete.clone();
         let busy = page.busy;
-        let has_team = ["build-lead", "build-engineer", "build-reviewer"]
-            .iter()
-            .all(|id| state.agents.iter().any(|a| a.id == *id));
         let started = crate::models::space_build::clock_time(&session.created_at, chrono::Local::now());
         let bots = session_bot_count(&tasks, &posts);
 
@@ -173,7 +278,7 @@ impl BuildSpaceView {
                 .p_3()
                 .gap_1()
                 .rounded(RADIUS_LG)
-                .bg(rush.sunken)
+                .bg(rush.item)
                 .child(div().text_size(TYPE_MICRO).text_color(rush.text_subtle).child("Goal"))
                 .child(div().text_size(TYPE_SECONDARY).font_weight(FontWeight::MEDIUM).text_color(rush.text).child(session.title.clone()))
                 .when(!session.summary.trim().is_empty(), |this| {
@@ -205,6 +310,7 @@ impl BuildSpaceView {
                     "Pull request",
                     url.map(|u| {
                         ghost_button("build-pr-open")
+                            .xsmall()
                             .label("Open on GitHub")
                             .on_click(move |_, _, _| {
                                 let _ = open::that(&u);
@@ -348,6 +454,7 @@ impl BuildSpaceView {
             "Session tasks",
             Some(
                 ghost_button("build-open-board")
+                    .xsmall()
                     .label("Open Board")
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.app_state.update(cx, |s, cx| s.open_board_task(None, cx));
@@ -375,13 +482,10 @@ impl BuildSpaceView {
                     .child(
                         h_flex()
                             .gap_2()
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .child(field_control(Input::new(&self.project_name))),
-                            )
+                            .child(div().flex_1().child(Input::new(&self.project_name).small()))
                             .child(
                                 secondary_button("build-project-save")
+                                    .small()
                                     .label("Rename project")
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         let name = input.read(cx).value().trim().to_owned();
@@ -397,25 +501,6 @@ impl BuildSpaceView {
             ));
         }
 
-        if !has_team {
-            sections.push(section(
-                "Build team",
-                None,
-                h_flex()
-                    .gap_2()
-                    .child(div().flex_1().text_size(TYPE_SECONDARY).text_color(rush.text_muted).child("The starter Build team is missing."))
-                    .child(
-                        secondary_button("build-bootstrap")
-                            .label("Create starter team")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.app_state.update(cx, |s, cx| s.build_bootstrap_team(cx));
-                            })),
-                    )
-                    .into_any_element(),
-                rush,
-            ));
-        }
-
         // Delete.
         let delete = if let Some(reason) = force_delete {
             v_flex()
@@ -424,23 +509,12 @@ impl BuildSpaceView {
                 .child(
                     h_flex()
                         .gap_2()
-                        .child(
-                            destructive_button("build-delete-force")
-                                .label("Delete with unsaved work")
-                                .disabled(busy)
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.app_state
-                                        .update(cx, |s, cx| s.build_delete_session(true, cx))
-                                })),
-                        )
-                        .child(
-                            ghost_button("build-delete-keep")
-                                .label("Keep session")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.app_state
-                                        .update(cx, |s, cx| s.build_cancel_force_delete(cx))
-                                })),
-                        ),
+                        .child(destructive_button("build-delete-force").small().label("Delete with unsaved work").disabled(busy).on_click(
+                            cx.listener(|this, _, _, cx| this.app_state.update(cx, |s, cx| s.build_delete_session(true, cx))),
+                        ))
+                        .child(ghost_button("build-delete-keep").small().label("Keep session").on_click(
+                            cx.listener(|this, _, _, cx| this.app_state.update(cx, |s, cx| s.build_cancel_force_delete(cx))),
+                        )),
                 )
                 .into_any_element()
         } else if self.confirm_delete {
@@ -452,13 +526,13 @@ impl BuildSpaceView {
                 .child(
                     h_flex()
                         .gap_2()
-                        .child(destructive_button("build-delete-confirm").label("Delete session").disabled(busy).on_click(
+                        .child(destructive_button("build-delete-confirm").small().label("Delete session").disabled(busy).on_click(
                             cx.listener(|this, _, _, cx| {
                                 this.confirm_delete = false;
                                 this.app_state.update(cx, |s, cx| s.build_delete_session(false, cx));
                             }),
                         ))
-                        .child(ghost_button("build-delete-cancel").label("Cancel").on_click(cx.listener(|this, _, _, cx| {
+                        .child(ghost_button("build-delete-cancel").small().label("Cancel").on_click(cx.listener(|this, _, _, cx| {
                             this.confirm_delete = false;
                             cx.notify();
                         }))),
@@ -466,6 +540,7 @@ impl BuildSpaceView {
                 .into_any_element()
         } else {
             ghost_button("build-delete")
+                .small()
                 .label("Delete session…")
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.confirm_delete = true;
@@ -552,6 +627,7 @@ impl BuildSpaceView {
             .child(
                 div().ml_auto().child(
                     icon_button("build-files-reload")
+                        .xsmall()
                         .tooltip("Reload files")
                         .on_click(cx.listener(|this, _, _, cx| this.app_state.update(cx, |s, cx| s.build_load_tree(cx))))
                         .child(Icon::new(KitIcon::RotateCw).size(px(13.0))),
@@ -651,6 +727,7 @@ impl BuildSpaceView {
                 let source = self.markdown_source;
                 this.child(
                     ghost_button("build-md-source")
+                        .xsmall()
                         .label(if source { "Rendered" } else { "Source" })
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.markdown_source = !this.markdown_source;
@@ -757,6 +834,7 @@ impl BuildSpaceView {
                         .when(running, |this| {
                             this.child(
                                 ghost_button(SharedString::from(format!("build-proc-stop-{}", p.id)))
+                                    .xsmall()
                                     .label("Stop")
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         cx.stop_propagation();
@@ -829,6 +907,7 @@ impl BuildSpaceView {
     }
 }
 
+#[allow(clippy::disallowed_methods)] // Terminal ANSI 24-bit RGB output color.
 fn ansi_color(color: AnsiColor, rush: &RushTheme) -> Hsla {
     match color {
         AnsiColor::Basic(0) => rush.text_subtle,

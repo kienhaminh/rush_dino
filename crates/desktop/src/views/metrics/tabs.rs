@@ -70,6 +70,16 @@ pub struct TabsState {
 }
 
 impl TabsState {
+    /// Marks every cached tab slot stale while preserving loaded figures until refreshed.
+    pub fn mark_stale(&mut self) {
+        self.tool_activity.stale = true;
+        self.cache.stale = true;
+        self.breakdown.stale = true;
+        self.catalog.stale = true;
+        self.compare.stale = true;
+        self.bottlenecks.stale = true;
+    }
+
     /// `capture_ui` fixture keys: `tab`, `tool`, `toolActivity`, `cache`, `breakdown`,
     /// `groupBy`, `catalog` (`[[models],[agents],[purposes]]`), `a`/`b`, `compare`,
     /// `bottlenecks`, and `tabError` for the shown tab.
@@ -296,12 +306,13 @@ impl MetricsPanel {
                 .gap_2()
                 .p_3()
                 .rounded(RADIUS_XS)
-                .bg(rush.danger.opacity(0.08))
+                .bg(rush.danger_surface)
                 .child(heading(LOAD_ERROR_TITLE, rush))
                 .child(muted(err.clone(), rush))
                 .child(
                     h_flex().child(
                         secondary_button(id)
+                            .small()
                             .label("Try again")
                             .disabled(slot.loading)
                             .on_click(cx.listener(|this, _, _, cx| this.ensure_tab(true, cx))),
@@ -325,6 +336,7 @@ impl MetricsPanel {
         let base = data.tool_activity.clone().unwrap_or_default();
         let options = tool_options(&base.tools, &tool);
         let picker = secondary_button("metrics-tool-picker")
+            .small()
             .label(if tool.is_empty() { "All tools".to_owned() } else { tool.clone() })
             .icon(IconName::ChevronDown)
             .dropdown_menu({
@@ -360,6 +372,7 @@ impl MetricsPanel {
                 .child(muted(err, rush))
                 .child(
                     secondary_button("metrics-tool-retry")
+                        .small()
                         .label("Retry")
                         .on_click(cx.listener(|this, _, _, cx| this.ensure_tab(true, cx))),
                 )
@@ -451,6 +464,7 @@ impl MetricsPanel {
         let min = self.tabs.min_calls.max(1.0);
         let filtered = filter_tools(&opt.tools, group, min);
         let group_menu = secondary_button("metrics-tool-group")
+            .small()
             .label(group.label())
             .icon(IconName::ChevronDown)
             .dropdown_menu({
@@ -469,6 +483,7 @@ impl MetricsPanel {
                 }
             });
         let min_menu = secondary_button("metrics-tool-min")
+            .small()
             .label(MIN_CALLS.iter().find(|(v, _)| *v == min).map_or("Min. 1 call", |(_, l)| *l))
             .icon(IconName::ChevronDown)
             .dropdown_menu({
@@ -518,17 +533,20 @@ impl MetricsPanel {
             div()
                 .id(SharedString::from(format!("metrics-quality-{i}")))
                 .flex()
-                .gap_1()
+                .gap_1p5()
                 .items_center()
                 .px_2()
                 .py_0p5()
                 .rounded(RADIUS_XS)
-                .border_1()
-                .border_color(rush.hair)
+                .bg(rush.item)
                 .cursor_pointer()
-                .when(!on, |this| this.opacity(0.5))
-                .child(div().size(px(8.0)).rounded(px(2.0)).bg(qcolors[i]))
-                .child(muted(*name, rush))
+                .child(div().size(px(8.0)).rounded(px(2.0)).bg(if on { qcolors[i] } else { rush.fill }))
+                .child(
+                    div()
+                        .text_size(TYPE_MICRO)
+                        .text_color(if on { rush.text_muted } else { rush.text_subtle })
+                        .child(*name),
+                )
                 .on_click(cx.listener(move |p, _, _, cx| {
                     p.tabs.quality_hidden[i] = !p.tabs.quality_hidden[i];
                     cx.notify();
@@ -560,9 +578,7 @@ impl MetricsPanel {
             .child(
                 v_flex()
                     .gap_2()
-                    .child(h_flex().gap_2().items_center().child(heading("Quality over time", rush)).child(
-                        div().px_1p5().rounded(RADIUS_XS).bg(rush.fill).child(muted("Estimate", rush)),
-                    ))
+                    .child(heading("Quality over time", rush))
                     .child(muted(QUALITY_NOTE, rush))
                     .child(muted(assessed, rush))
                     .child(toggles)
@@ -664,6 +680,7 @@ impl MetricsPanel {
                 .unwrap_or_else(|| "Select conversation".to_owned());
             let list = r.conversations.clone();
             secondary_button("metrics-cache-conversation")
+                .small()
                 .label(title)
                 .icon(IconName::ChevronDown)
                 .dropdown_menu(move |menu, _, _| {
@@ -837,6 +854,7 @@ impl MetricsPanel {
                 };
                 let entity = entity.clone();
                 let menu = secondary_button(SharedString::from(format!("metrics-cohort-{side}-{}", d.as_str())))
+                    .small()
                     .label(shown)
                     .icon(IconName::ChevronDown)
                     .disabled(empty)
@@ -873,6 +891,7 @@ impl MetricsPanel {
                 .child(muted("Recorded filter values could not be loaded. Retry to choose values.", rush))
                 .child(
                     secondary_button("metrics-catalog-retry")
+                        .small()
                         .label("Retry options")
                         .on_click(cx.listener(|this, _, _, cx| this.ensure_tab(true, cx))),
                 )
@@ -972,6 +991,7 @@ impl MetricsPanel {
                                 let app_state = self.app_state.clone();
                                 this.child(
                                     secondary_button(SharedString::from(format!("metrics-loop-trace-{i}")))
+                                        .small()
                                         .label("Open trace")
                                         .on_click(move |_, window, cx| {
                                             crate::views::chat::dev::open_trace(app_state.clone(), id.clone(), window, cx)

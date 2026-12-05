@@ -3,15 +3,17 @@ use std::collections::BTreeMap;
 
 use rushdino_common::Result;
 use serde::Serialize;
-use sqlx::{Row, SqlitePool};
+use sqlx::{Row, SqliteConnection};
 
-#[derive(Debug, Default, Serialize)]
+use super::{Window, JUDGE_LOW_THRESHOLD};
+
+#[derive(Debug, Default, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolOptimizationMetrics {
     pub tools: Vec<ToolOptimization>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolOptimization {
     pub name: String,
@@ -26,7 +28,7 @@ pub struct ToolOptimization {
     pub quality: Vec<ToolOptimizationQualityBucket>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolOptimizationQualityBucket {
     pub bucket: String,
@@ -50,121 +52,94 @@ struct ToolAggregate {
     quality: Vec<ToolOptimizationQualityBucket>,
 }
 
-pub async fn collect(
-    pool: &SqlitePool,
-    since: &str,
-    until: &str,
-    format: &str,
-    modifier: &str,
+pub(crate) async fn collect(
+    conn: &mut SqliteConnection,
+    window: &Window,
 ) -> Result<ToolOptimizationMetrics> {
-    let rows = sqlx::query(
-        "SELECT tool_name, COUNT(*) AS calls, \
-                SUM(status = 'succeeded') AS succeeded, \
-                SUM(status = 'failed') AS failed, \
-                SUM(status = 'blocked') AS blocked, \
-                SUM(status = 'running') AS running, \
-                SUM(CASE WHEN status IN ('succeeded', 'failed') \
-                              AND duration_ms >= 0 THEN 1 ELSE 0 END) AS timed_calls, \
-                COALESCE(SUM(CASE WHEN status IN ('succeeded', 'failed') \
-                                       AND duration_ms >= 0 THEN duration_ms ELSE 0 END), 0) \
-                    AS total_duration_ms \
+    let bucket_rows = sqlx::query(
+        "SELECT tool_name, strftime(?1, created_at, ?2) AS bucket, \
+                COUNT(*) AS calls, \
+                COALESCE(SUM(status = 'succeeded'), 0) AS succeeded, \
+                COALESCE(SUM(status = 'failed'), 0) AS failed, \
+                COALESCE(SUM(status = 'blocked'), 0) AS blocked, \
+                COALESCE(SUM(status = 'running'), 0) AS running, \
+                COALESCE(SUM(judge_status = 'evaluated'), 0) AS judged, \
+                COALESCE(SUM(judge_status = 'evaluated' AND relevance < ?5), 0) AS irrelevant, \
+                COALESCE(SUM(judge_status = 'evaluated' AND arguments_alignment < ?5), 0) \
+                    AS argument_mismatch, \
+                COALESCE(SUM(judge_status = 'evaluated' AND usefulness < ?5), 0) AS unhelpful \
          FROM tool_invocations \
-         WHERE julianday(created_at) >= julianday(?1) \
-           AND julianday(created_at) <= julianday(?2) \
-         GROUP BY tool_name \
-         ORDER BY tool_name",
+         WHERE created_at >= ?3 AND created_at < ?4 \
+         GROUP BY tool_name, bucket \
+         ORDER BY tool_name, bucket",
     )
-    .bind(since)
-    .bind(until)
-    .fetch_all(pool)
+    .bind(window.unit.sql_format())
+    .bind(&window.modifier)
+    .bind(&window.since)
+    .bind(&window.until_exclusive)
+    .bind(JUDGE_LOW_THRESHOLD)
+    .fetch_all(&mut *conn)
     .await?;
 
-    let mut tools = BTreeMap::new();
-    for row in rows {
-        let name: String = row.get("tool_name");
-        let timed_calls: i64 = row.get("timed_calls");
-        tools.insert(
-            name,
-            ToolAggregate {
-                calls: row.get("calls"),
-                succeeded: row.get("succeeded"),
-                failed: row.get("failed"),
-                blocked: row.get("blocked"),
-                running: row.get("running"),
-                timed_calls,
-                total_duration_ms: row.get("total_duration_ms"),
-                ..Default::default()
-            },
-        );
-    }
-
-    let durations = sqlx::query(
+    let duration_rows = sqlx::query(
         "SELECT tool_name, duration_ms, COUNT(*) AS calls \
          FROM tool_invocations \
-         WHERE julianday(created_at) >= julianday(?1) \
-           AND julianday(created_at) <= julianday(?2) \
+         WHERE created_at >= ?1 AND created_at < ?2 \
            AND status IN ('succeeded', 'failed') \
            AND duration_ms >= 0 \
          GROUP BY tool_name, duration_ms \
          ORDER BY tool_name, duration_ms",
     )
-    .bind(since)
-    .bind(until)
-    .fetch_all(pool)
+    .bind(&window.since)
+    .bind(&window.until_exclusive)
+    .fetch_all(&mut *conn)
     .await?;
 
-    let mut current_tool = None::<String>;
-    let mut cumulative = 0_i64;
-    for row in durations {
+    let mut tools: BTreeMap<String, ToolAggregate> = BTreeMap::new();
+    for row in bucket_rows {
         let name: String = row.get("tool_name");
-        if current_tool.as_deref() != Some(name.as_str()) {
-            current_tool = Some(name.clone());
-            cumulative = 0;
-        }
-        cumulative += row.get::<i64, _>("calls");
-        let duration_ms: i64 = row.get("duration_ms");
-        if let Some(aggregate) = tools.get_mut(&name) {
-            let nearest_rank = aggregate.timed_calls - aggregate.timed_calls / 20;
-            if aggregate.p95_duration_ms.is_none() && cumulative >= nearest_rank {
-                aggregate.p95_duration_ms = Some(duration_ms);
-            }
-        }
+        let calls: i64 = row.get("calls");
+        let aggregate = tools.entry(name).or_default();
+        aggregate.calls += calls;
+        aggregate.succeeded += row.get::<i64, _>("succeeded");
+        aggregate.failed += row.get::<i64, _>("failed");
+        aggregate.blocked += row.get::<i64, _>("blocked");
+        aggregate.running += row.get::<i64, _>("running");
+        aggregate.quality.push(ToolOptimizationQualityBucket {
+            bucket: row.get("bucket"),
+            calls,
+            judged: row.get("judged"),
+            irrelevant: row.get("irrelevant"),
+            argument_mismatch: row.get("argument_mismatch"),
+            unhelpful: row.get("unhelpful"),
+        });
     }
 
-    let quality_rows = sqlx::query(
-        "SELECT tool_name, strftime(?1, created_at, ?2) AS bucket, \
-                COUNT(*) AS calls, \
-                COALESCE(SUM(judge_status = 'evaluated'), 0) AS judged, \
-                COALESCE(SUM(judge_status = 'evaluated' AND relevance < 0.4), 0) \
-                    AS irrelevant, \
-                COALESCE(SUM(judge_status = 'evaluated' AND arguments_alignment < 0.4), 0) \
-                    AS argument_mismatch, \
-                COALESCE(SUM(judge_status = 'evaluated' AND usefulness < 0.4), 0) \
-                    AS unhelpful \
-         FROM tool_invocations \
-         WHERE julianday(created_at) >= julianday(?3) \
-           AND julianday(created_at) <= julianday(?4) \
-         GROUP BY tool_name, bucket \
-         ORDER BY tool_name, bucket",
-    )
-    .bind(format)
-    .bind(modifier)
-    .bind(since)
-    .bind(until)
-    .fetch_all(pool)
-    .await?;
-
-    for row in quality_rows {
+    let mut duration_totals: BTreeMap<String, Vec<(i64, i64)>> = BTreeMap::new();
+    for row in duration_rows {
         let name: String = row.get("tool_name");
+        let duration_ms: i64 = row.get("duration_ms");
+        let calls: i64 = row.get("calls");
+        let aggregate = tools.entry(name.clone()).or_default();
+        aggregate.timed_calls += calls;
+        aggregate.total_duration_ms += duration_ms * calls;
+        duration_totals
+            .entry(name)
+            .or_default()
+            .push((duration_ms, calls));
+    }
+
+    for (name, histogram) in duration_totals {
         if let Some(aggregate) = tools.get_mut(&name) {
-            aggregate.quality.push(ToolOptimizationQualityBucket {
-                bucket: row.get("bucket"),
-                calls: row.get("calls"),
-                judged: row.get("judged"),
-                irrelevant: row.get("irrelevant"),
-                argument_mismatch: row.get("argument_mismatch"),
-                unhelpful: row.get("unhelpful"),
-            });
+            let nearest_rank = aggregate.timed_calls - aggregate.timed_calls / 20;
+            let mut cumulative = 0_i64;
+            for (duration_ms, calls) in histogram {
+                cumulative += calls;
+                if cumulative >= nearest_rank {
+                    aggregate.p95_duration_ms = Some(duration_ms);
+                    break;
+                }
+            }
         }
     }
 

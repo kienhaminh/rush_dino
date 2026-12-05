@@ -1,0 +1,242 @@
+//! Managed agent shell execution, toolchain `PATH` augmentation, temp roots, and
+//! process-group cleanup.
+
+use std::{
+    collections::VecDeque,
+    ffi::OsString,
+    path::{Path, PathBuf},
+    process::Stdio,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use tokio::io::AsyncReadExt;
+use tokio::process::Command;
+
+use rushdino_common::{AppError, Result};
+
+/// Toolchain folders a login shell usually adds to `PATH` but a server started by launchd does not
+/// inherit.
+const SYSTEM_TOOL_DIRS: [&str; 2] = ["/opt/homebrew/bin", "/usr/local/bin"];
+const HOME_TOOL_DIRS: [&str; 5] = [
+    ".local/bin",
+    ".bun/bin",
+    ".cargo/bin",
+    ".volta/bin",
+    ".npm-global/bin",
+];
+
+pub struct Output {
+    pub status: String,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+/// Canonicalized temp directories used alongside workspaces for file-tool checks.
+pub fn temp_roots() -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    for root in [std::env::temp_dir(), "/tmp".into(), "/var/tmp".into()] {
+        if let Ok(root) = root.canonicalize() {
+            roots.push(root);
+        }
+    }
+    #[cfg(target_os = "linux")]
+    if let Ok(shm) = Path::new("/dev/shm").canonicalize() {
+        roots.push(shm);
+    }
+    roots
+}
+
+/// `PATH` for an agent shell: existing `PATH` entries followed by user toolchain folders missing
+/// from launchd's `PATH`. Never injects the `rushdino` CLI binary directory.
+pub(crate) fn shell_path() -> OsString {
+    let mut dirs: Vec<PathBuf> =
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect();
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    for dir in tool_dirs(home.as_deref()) {
+        if dir.is_dir() && !dirs.contains(&dir) {
+            dirs.push(dir);
+        }
+    }
+    std::env::join_paths(&dirs).unwrap_or_else(|_| std::env::var_os("PATH").unwrap_or_default())
+}
+
+pub(super) fn tool_dirs(home: Option<&Path>) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = SYSTEM_TOOL_DIRS.iter().map(PathBuf::from).collect();
+    if let Some(home) = home {
+        dirs.extend(HOME_TOOL_DIRS.iter().map(|dir| home.join(dir)));
+        let mut nodes: Vec<PathBuf> = std::fs::read_dir(home.join(".nvm/versions/node"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| entry.path().join("bin"))
+            .collect();
+        nodes.sort();
+        dirs.extend(nodes.pop());
+    }
+    dirs
+}
+
+/// Runs `sh -c command` in `cwd` with the operator API secret stripped, the managed toolchain
+/// `PATH`, and a dedicated Unix process group killed on timeout or future cancellation.
+pub async fn run_shell(command: &str, cwd: &Path, timeout: Duration) -> Result<Output> {
+    let mut child = Command::new("sh");
+    child
+        .args(["-c", command])
+        .current_dir(cwd)
+        .env_remove(rushdino_common::config::API_SECRET_ENV)
+        .env("PATH", shell_path())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    #[cfg(unix)]
+    child.process_group(0);
+
+    let mut child = child
+        .spawn()
+        .map_err(|error| AppError::Agent(format!("shell_exec failed: {error}")))?;
+    #[cfg(unix)]
+    let process_group = ProcessGroup(child.id());
+    let stdout = drain(child.stdout.take());
+    let stderr = drain(child.stderr.take());
+    let status = tokio::time::timeout(timeout, child.wait()).await;
+    #[cfg(unix)]
+    drop(process_group);
+    let status = match status {
+        Ok(status) => status?.to_string(),
+        Err(_) => {
+            if let Err(error) = child.kill().await {
+                tracing::warn!(%error, "shell kill failed");
+            }
+            "timed out".to_owned()
+        }
+    };
+    Ok(Output {
+        status,
+        stdout: stdout.finish().await,
+        stderr: stderr.finish().await,
+    })
+}
+
+#[cfg(unix)]
+struct ProcessGroup(Option<u32>);
+
+#[cfg(unix)]
+impl Drop for ProcessGroup {
+    fn drop(&mut self) {
+        if let Some(pgid) = self.0.and_then(|id| libc::pid_t::try_from(id).ok()) {
+            // SAFETY: process_group(0) made the spawned command the leader of this group.
+            unsafe {
+                libc::killpg(pgid, libc::SIGKILL);
+            }
+        }
+    }
+}
+
+/// Maximum in-flight bytes retained per stream (`stdout` / `stderr`) before head+tail truncation.
+const MAX_DRAIN_BYTES: usize = 1_048_576;
+const DRAIN_HEAD_BYTES: usize = MAX_DRAIN_BYTES / 2;
+const DRAIN_TAIL_BYTES: usize = MAX_DRAIN_BYTES - DRAIN_HEAD_BYTES;
+
+#[derive(Default)]
+struct BoundedBuffer {
+    head: Vec<u8>,
+    tail: VecDeque<u8>,
+    omitted_bytes: usize,
+}
+
+impl BoundedBuffer {
+    fn push(&mut self, bytes: &[u8]) {
+        if self.omitted_bytes == 0 && self.head.len() + bytes.len() <= MAX_DRAIN_BYTES {
+            self.head.extend_from_slice(bytes);
+            return;
+        }
+        let mut rest = bytes;
+        if self.omitted_bytes == 0 {
+            if self.head.len() < DRAIN_HEAD_BYTES {
+                let take = (DRAIN_HEAD_BYTES - self.head.len()).min(rest.len());
+                self.head.extend_from_slice(&rest[..take]);
+                rest = &rest[take..];
+            }
+            if self.head.len() > DRAIN_HEAD_BYTES {
+                let overflow = self.head.split_off(DRAIN_HEAD_BYTES);
+                self.push_tail(&overflow);
+            }
+        }
+        self.push_tail(rest);
+    }
+
+    fn push_tail(&mut self, bytes: &[u8]) {
+        if bytes.is_empty() {
+            return;
+        }
+        if bytes.len() >= DRAIN_TAIL_BYTES {
+            self.omitted_bytes = self
+                .omitted_bytes
+                .saturating_add(self.tail.len())
+                .saturating_add(bytes.len() - DRAIN_TAIL_BYTES);
+            self.tail.clear();
+            self.tail
+                .extend(&bytes[bytes.len() - DRAIN_TAIL_BYTES..]);
+            return;
+        }
+        let overflow = (self.tail.len() + bytes.len()).saturating_sub(DRAIN_TAIL_BYTES);
+        if overflow > 0 {
+            self.tail.drain(..overflow);
+            self.omitted_bytes = self.omitted_bytes.saturating_add(overflow);
+        }
+        self.tail.extend(bytes);
+    }
+
+    fn into_string(mut self) -> String {
+        if self.omitted_bytes == 0 {
+            return String::from_utf8_lossy(&self.head).into_owned();
+        }
+        let head = String::from_utf8_lossy(&self.head);
+        let tail_slice = self.tail.make_contiguous();
+        let tail = String::from_utf8_lossy(tail_slice);
+        format!("{head}\n[... {} bytes omitted ...]\n{tail}", self.omitted_bytes)
+    }
+}
+
+struct Drain {
+    buffer: Arc<Mutex<BoundedBuffer>>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+fn drain<R: tokio::io::AsyncRead + Unpin + Send + 'static>(reader: Option<R>) -> Drain {
+    let buffer = Arc::new(Mutex::new(BoundedBuffer::default()));
+    let sink = buffer.clone();
+    let task = tokio::spawn(async move {
+        let Some(mut reader) = reader else { return };
+        let mut chunk = [0u8; 8192];
+        while let Ok(read) = reader.read(&mut chunk).await {
+            if read == 0 {
+                break;
+            }
+            sink.lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(&chunk[..read]);
+        }
+    });
+    Drain { buffer, task }
+}
+
+impl Drain {
+    async fn finish(self) -> String {
+        let mut task = self.task;
+        if tokio::time::timeout(Duration::from_secs(2), &mut task)
+            .await
+            .is_err()
+        {
+            task.abort();
+        }
+        let buffer = std::mem::take(&mut *self.buffer.lock().unwrap_or_else(|e| e.into_inner()));
+        buffer.into_string()
+    }
+}
+
+#[cfg(test)]
+#[path = "shell_runner_tests.rs"]
+mod tests;

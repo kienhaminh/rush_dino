@@ -1,5 +1,4 @@
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -51,6 +50,7 @@ impl ProviderProfileSummary {
         match self.provider_kind.as_str() {
             "anthropic" => "Anthropic".to_owned(),
             "openai" => "OpenAI".to_owned(),
+            "antigravity" => "Antigravity".to_owned(),
             "openrouter" => "OpenRouter".to_owned(),
             "opencode" => "OpenCode".to_owned(),
             "vercel" => "Vercel AI Gateway".to_owned(),
@@ -201,54 +201,6 @@ impl SubscriptionMetrics {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MetricsTotals {
-    #[serde(default)]
-    pub conversations: i64,
-    #[serde(default)]
-    pub messages: i64,
-    #[serde(default)]
-    pub llm_calls: i64,
-    #[serde(default)]
-    pub prompt_tokens: i64,
-    #[serde(default)]
-    pub completion_tokens: i64,
-    #[serde(default)]
-    pub cache_read_tokens: i64,
-    #[serde(default)]
-    pub total_tokens: i64,
-    #[serde(default)]
-    pub estimated_cost_usd: f64,
-    #[serde(default)]
-    pub service_cost_usd: f64,
-    #[serde(default)]
-    pub runs: i64,
-    #[serde(default)]
-    pub failed_runs: i64,
-    #[serde(default)]
-    pub tool_calls: i64,
-    #[serde(default)]
-    pub tool_errors: i64,
-    #[serde(default)]
-    pub log_errors: i64,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MetricsResponse {
-    pub range: String,
-    pub bucket_unit: String,
-    pub since: String,
-    pub totals: MetricsTotals,
-    #[serde(default)]
-    pub subscriptions: Vec<SubscriptionMetrics>,
-    #[serde(default)]
-    pub models: Vec<Value>,
-    #[serde(default)]
-    pub tools: Vec<Value>,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalCliSummary {
@@ -272,4 +224,38 @@ pub struct SystemCapabilitiesResponse {
     pub effective_profile_id: Option<String>,
     #[serde(default)]
     pub local_clis: Vec<LocalCliSummary>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CliModelEntry {
+    pub id: String,
+    #[serde(default)]
+    pub label: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CliProviderStatus {
+    pub id: String,
+    pub name: String,
+    pub binary: String,
+    pub installed: bool,
+    #[serde(default)]
+    pub path: Option<String>,
+    #[serde(default)]
+    pub version: Option<String>,
+    pub auth_state: String,
+    #[serde(default)]
+    pub auth_method: Option<String>,
+    #[serde(default)]
+    pub account: Option<String>,
+    #[serde(default)]
+    pub plan: Option<String>,
+    pub login_command: String,
+    #[serde(default)]
+    pub note: Option<String>,
+    #[serde(default)]
+    pub models: Vec<CliModelEntry>,
+    pub observed_at: String,
 }

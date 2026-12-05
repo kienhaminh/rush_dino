@@ -42,21 +42,23 @@ pub async fn load_projects(
     .bind(id)
     .fetch_all(pool)
     .await?;
-    Ok(rows
-        .into_iter()
-        .map(|row| ResearchProject {
-            id: row.get("id"),
-            name: row.get("name"),
-            path: row.get("path"),
-            default_branch: row.get("default_branch"),
-            primary_metric: row.get("primary_metric"),
-            experiment_count: row.get("experiment_count"),
-            live_run_count: row.get("live_run_count"),
-            paper_count: row.get("paper_count"),
-            created_at: row.get("created_at"),
-            updated_at: row.get("updated_at"),
+    rows.into_iter()
+        .map(|row| {
+            Ok(ResearchProject {
+                id: row.try_get("id")?,
+                name: row.try_get("name")?,
+                path: row.try_get("path")?,
+                default_branch: row.try_get("default_branch")?,
+                primary_metric: row.try_get("primary_metric")?,
+                experiment_count: row.try_get("experiment_count")?,
+                live_run_count: row.try_get("live_run_count")?,
+                paper_count: row.try_get("paper_count")?,
+                created_at: row.try_get("created_at")?,
+                updated_at: row.try_get("updated_at")?,
+            })
         })
-        .collect())
+        .collect::<std::result::Result<Vec<_>, sqlx::Error>>()
+        .map_err(Into::into)
 }
 
 pub(crate) async fn load_project(pool: &sqlx::SqlitePool, id: &str) -> Result<ResearchProject> {
@@ -93,7 +95,6 @@ pub async fn get_project_detail(
     }))
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) async fn create_project_row(
     pool: &sqlx::SqlitePool,
     name: &str,
@@ -137,14 +138,23 @@ pub(crate) async fn update_project_row(
     load_project(pool, id).await
 }
 
-pub(crate) async fn delete_project_row(pool: &sqlx::SqlitePool, id: &str) -> Result<()> {
+pub(crate) async fn delete_project_row(
+    pool: &sqlx::SqlitePool,
+    background_processes: &rushdino_agent::background_processes::BackgroundProcesses,
+    id: &str,
+) -> Result<()> {
     let missions: Vec<String> =
         sqlx::query_scalar("SELECT mission_id FROM research_experiments WHERE project_id = ?1")
             .bind(id)
             .fetch_all(pool)
             .await?;
     for mission in missions {
-        rushdino_agent::mission_folders::retire(pool, &mission).await?;
+        crate::spaces::shared::mission_lifecycle::retire_mission(
+            pool,
+            background_processes,
+            &mission,
+        )
+        .await?;
     }
     let res = sqlx::query("DELETE FROM research_projects WHERE id = ?1")
         .bind(id)

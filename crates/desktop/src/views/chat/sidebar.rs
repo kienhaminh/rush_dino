@@ -15,10 +15,12 @@ use crate::models::{AgentSummary, ConversationSummary};
 use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
 use crate::theme::{
     ActiveRushTheme as _, RADIUS_CONTROL_SM, RADIUS_LG, RADIUS_MD, RADIUS_SM, RADIUS_TRACK,
-    RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, field_area, field_control,
-    icon_button, primary_button, secondary_button, section_label,
+    RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, icon_button, primary_button,
+    secondary_button, section_label,
 };
-use crate::views::chat::avatar::render_bot_avatar;
+use crate::views::chat::presence::{
+    BotPresence, render_presence_avatar, repaint_after, settle_presence,
+};
 use crate::views::chat::helpers::filter_conversations;
 use crate::views::chat::view::ChatView;
 use crate::views::spaces::helpers::display_space_name;
@@ -28,8 +30,11 @@ fn conversation_source_label(source: &str) -> String {
     display_space_name(&source.replace(['_', '-'], " "))
 }
 
-/// Left `268px` Bots & Conversations sidebar:
+/// Left page-sidebar-width Bots & Conversations sidebar:
 /// top-right Search + New Bot buttons, hero blue Dino avatar, and flat scrollable peer bots list.
+/// Home sidebar width.
+const SIDEBAR_WIDTH: f32 = crate::theme::PAGE_SIDEBAR_WIDTH;
+
 pub fn render_sidebar(
     view: &ChatView,
     _window: &mut Window,
@@ -47,13 +52,12 @@ pub fn render_sidebar(
     let search_query = view.search_input().read(cx).value().to_string();
     let query_lower = search_query.trim().to_ascii_lowercase();
 
-    let main_agent = app_state.agents.iter().find(|a| a.id == "main").cloned();
+    let main_agent = app_state.agents.iter().find(|a| a.id == "main");
     let main_name = main_agent
-        .as_ref()
         .map(|a| a.name.clone())
         .unwrap_or_else(|| "Dino".to_owned());
 
-    let mut peers: Vec<AgentSummary> = app_state
+    let mut peers: Vec<&AgentSummary> = app_state
         .agents
         .iter()
         .filter(|a| a.id != "main")
@@ -63,14 +67,57 @@ pub fn render_sidebar(
                 || a.id.to_ascii_lowercase().contains(&query_lower)
                 || a.description.to_ascii_lowercase().contains(&query_lower)
         })
-        .cloned()
         .collect();
-    peers.sort_by(|a, b| {
-        a.name
-            .to_ascii_lowercase()
-            .cmp(&b.name.to_ascii_lowercase())
-            .then_with(|| a.id.cmp(&b.id))
-    });
+    if !peers.windows(2).all(|w| {
+        (w[0].name.to_ascii_lowercase(), &w[0].id) <= (w[1].name.to_ascii_lowercase(), &w[1].id)
+    }) {
+        peers.sort_by(|a, b| {
+            a.name
+                .to_ascii_lowercase()
+                .cmp(&b.name.to_ascii_lowercase())
+                .then_with(|| a.id.cmp(&b.id))
+        });
+    }
+
+    // Presence per bot: Main from its live run, peers from messages they are working on.
+    let main_raw = {
+        let state = app_state.conversation_state.as_ref();
+        if state.is_some_and(|s| !s.pending_input_requests.is_empty()) {
+            BotPresence::Waiting
+        } else {
+            BotPresence::of_run(
+                state
+                    .and_then(|s| s.active_run.as_ref())
+                    .filter(|r| r.is_active() || r.is_failed()),
+                app_state.live_draft.as_ref().is_some_and(|d| !d.text.is_empty()),
+            )
+        }
+    };
+    let working_peers: std::collections::HashSet<String> = app_state
+        .team_activity
+        .iter()
+        .chain(app_state.direct_bot_messages.iter())
+        .filter(|m| matches!(m.state.as_str(), "pending" | "processing"))
+        .map(|m| m.to_agent.clone())
+        .collect();
+    let mut wake: Option<std::time::Duration> = None;
+    let mut settle = |bot_id: &str, raw: BotPresence| {
+        let (shown, w) = settle_presence(&format!("roster:{bot_id}"), raw);
+        wake = match (wake, w) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        shown
+    };
+    let main_presence = settle("main", main_raw);
+    let peer_presence: std::collections::HashMap<String, BotPresence> = peers
+        .iter()
+        .map(|a| {
+            let raw = BotPresence::of_peer(a, working_peers.contains(&a.id));
+            (a.id.clone(), settle(&a.id, raw))
+        })
+        .collect();
+    drop(settle);
 
     let conversations: Vec<ConversationSummary> = if view.search_open() && !query_lower.is_empty()
     {
@@ -82,12 +129,11 @@ pub fn render_sidebar(
         Vec::new()
     };
 
-    v_flex()
-        .w(px(288.0))
+    // Mock `.side`: a page sidebar on the chrome ground, flush with the rail and no divider.
+    let sidebar = v_flex()
+        .w(px(SIDEBAR_WIDTH))
         .h_full()
         .flex_shrink_0()
-        .border_r_1()
-        .border_color(rush.hair)
         .child(
             // Window header row (traffic lights on the left): Search & New Bot on the right.
             window_drag(h_flex().id("home-sidebar-header"))
@@ -128,11 +174,58 @@ pub fn render_sidebar(
         .when(view.search_open(), |this| {
             this.child(
                 div().px_3().pb_2().child(
-                    field_control(Input::new(view.search_input()))
+                    Input::new(view.search_input())
+                        .small()
                         .cleanable(true)
                         .prefix(Icon::new(IconName::Search).small().text_color(rush.icon)),
                 ),
             )
+        })
+        .child({
+            let main_selected = active_bot_id == "main";
+            // Hero Dino block (mock `.main`): fixed above the scrolling bot list.
+            v_flex()
+                .id("home-hero-dino")
+                .flex_shrink_0()
+                .mx_2()
+                .mb_3()
+                .items_center()
+                .justify_center()
+                .gap_1()
+                .px_2()
+                .py_1()
+                .rounded(RADIUS_LG)
+                .cursor_pointer()
+                .when(main_selected, |this| this.bg(rush.selection))
+                .when(!main_selected, |this| this.hover(|s| s.bg(rush.fill)))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.select_bot("main".to_owned(), cx);
+                }))
+                .group("home-hero-dino")
+                .child(render_presence_avatar(
+                    "roster-avatar-main",
+                    main_agent,
+                    "main",
+                    56.0,
+                    main_presence,
+                    Some("home-hero-dino".into()),
+                    cx,
+                ))
+                .child(
+                    div()
+                        .text_size(TYPE_BODY)
+                        .line_height(px(20.0))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(rush.text)
+                        .child(main_name),
+                )
+                .child(
+                    div()
+                        .text_size(TYPE_MICRO)
+                        .line_height(px(16.0))
+                        .text_color(rush.text_subtle)
+                        .child("Main"),
+                )
         })
         .child(
             div().flex_1().min_h_0().w_full().child(
@@ -140,43 +233,10 @@ pub fn render_sidebar(
                     .id("home-bots-scroll")
                     .w_full()
                     .px_2()
+                    .pt_1()
                     .pb_3()
                     .gap_0p5()
                     .overflow_y_scrollbar()
-                    .child(
-                        // Hero Dino block
-                        v_flex()
-                            .id("home-hero-dino")
-                            .w_full()
-                            .items_center()
-                            .justify_center()
-                            .gap_1()
-                            .px_2()
-                            .py_1()
-                            .mb(px(14.0))
-                            .rounded(RADIUS_LG)
-                            .cursor_pointer()
-                            .hover(|s| s.bg(rush.fill))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.select_bot("main".to_owned(), cx);
-                            }))
-                            .child(render_bot_avatar(main_agent.as_ref(), "main", 56.0, cx))
-                            .child(
-                                div()
-                                    .text_size(TYPE_BODY)
-                                    .line_height(px(20.0))
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(rush.text)
-                                    .child(main_name),
-                            )
-                            .child(
-                                div()
-                                    .text_size(TYPE_MICRO)
-                                    .line_height(px(16.0))
-                                    .text_color(rush.text_subtle)
-                                    .child("Main"),
-                            ),
-                    )
                     .when(peers.is_empty(), |this| {
                         this.child(
                             div()
@@ -207,8 +267,13 @@ pub fn render_sidebar(
                             "Peer bot".to_owned()
                         };
 
+                        let presence =
+                            peer_presence.get(&id).copied().unwrap_or(BotPresence::Idle);
+                        let row_group = SharedString::from(format!("peer-bot-row-{id}"));
+                        let avatar_id = SharedString::from(format!("roster-avatar-{id}"));
                         h_flex()
                             .id(SharedString::from(format!("peer-bot-row-{id}")))
+                            .group(row_group.clone())
                             .w_full()
                             .items_center()
                             .gap(px(10.0))
@@ -224,7 +289,15 @@ pub fn render_sidebar(
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.select_bot(id.clone(), cx);
                             }))
-                            .child(render_bot_avatar(Some(&agent), &agent.id, 36.0, cx))
+                            .child(render_presence_avatar(
+                                avatar_id,
+                                Some(agent),
+                                &agent.id,
+                                36.0,
+                                presence,
+                                Some(row_group),
+                                cx,
+                            ))
                             .child(
                                 v_flex()
                                     .flex_1()
@@ -271,6 +344,7 @@ pub fn render_sidebar(
                                 })
                                 .when(!selected, |this| this.hover(|s| s.bg(rush.fill)))
                                 .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.select_bot("main".to_owned(), cx);
                                     this.select_conversation(conv_id.clone(), cx);
                                 }))
                                 .child(
@@ -292,7 +366,9 @@ pub fn render_sidebar(
                     }),
             ),
         )
-        .into_any_element()
+        .into_any_element();
+    repaint_after(wake, cx);
+    sidebar
 }
 
 pub fn render_bot_editor_overlay(
@@ -324,6 +400,14 @@ pub fn render_bot_editor_overlay(
             .items_center()
             .justify_center()
             .p_6()
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.close_bot_editor(cx);
+            }))
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" {
+                    this.close_bot_editor(cx);
+                }
+            }))
             .child(
                 v_flex()
                     .id("bot-editor-modal")
@@ -334,9 +418,11 @@ pub fn render_bot_editor_overlay(
                     .rounded(RADIUS_LG)
                     .bg(rush.raised)
                     .shadow(rush.shadow_float())
+                    .on_click(|_, _, cx| cx.stop_propagation())
                     .child(
                         h_flex()
                             .w_full()
+                            .flex_shrink_0()
                             .items_center()
                             .justify_between()
                             .child(
@@ -356,7 +442,14 @@ pub fn render_bot_editor_overlay(
                                     .child(Icon::new(IconName::Close).size(px(14.0))),
                             ),
                     )
-                    .when_some(editor.error.clone(), |this, err| {
+                    .child(
+                        v_flex()
+                            .id("bot-editor-body")
+                            .flex_1()
+                            .min_h_0()
+                            .gap_3()
+                            .overflow_y_scrollbar()
+                            .when_some(editor.error.clone(), |this, err| {
                         this.child(
                             h_flex()
                                 .w_full()
@@ -375,26 +468,18 @@ pub fn render_bot_editor_overlay(
                                 .child(div().flex_1().min_w_0().child(err)),
                         )
                     })
-                    .child(field_row(
-                        "Name",
-                        field_control(Input::new(&editor.name_input)),
-                        rush,
-                    ))
+                    .child(field_row("Name", Input::new(&editor.name_input).small(), rush))
                     .child(field_row(
                         "Display name",
-                        field_control(Input::new(&editor.display_name_input)),
+                        Input::new(&editor.display_name_input).small(),
                         rush,
                     ))
                     .child(field_row(
                         "Description",
-                        field_control(Input::new(&editor.description_input)),
+                        Input::new(&editor.description_input).small(),
                         rush,
                     ))
-                    .child(field_row(
-                        "Model",
-                        field_control(Input::new(&editor.model_input)),
-                        rush,
-                    ))
+                    .child(field_row("Model", Input::new(&editor.model_input).small(), rush))
                     .child(
                         h_flex()
                             .w_full()
@@ -454,12 +539,14 @@ pub fn render_bot_editor_overlay(
                     )
                     .child(field_row(
                         "System prompt",
-                        field_area(Textarea::new(&editor.system_prompt_input)),
+                        Textarea::new(&editor.system_prompt_input),
                         rush,
-                    ))
+                    )),
+                    )
                     .child(
                         h_flex()
                             .w_full()
+                            .flex_shrink_0()
                             .items_center()
                             .justify_end()
                             .gap_2()

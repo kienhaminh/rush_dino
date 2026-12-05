@@ -72,6 +72,8 @@ async fn validate_url_async_blocks_loopback_and_allows_public_hosts() {
             false,
         ),
         ("unspecified zero ipv4", "http://0.0.0.0/admin", false),
+        ("aws metadata", "http://169.254.169.254/latest/meta-data", false),
+        ("alibaba metadata", "http://100.100.100.200/latest/meta-data", false),
     ] {
         let result = validate_url_async(url, &[]).await;
         assert_eq!(result.is_ok(), allowed, "{case}: {result:?}");

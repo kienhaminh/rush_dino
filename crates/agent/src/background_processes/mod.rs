@@ -9,7 +9,7 @@ mod supervisor;
 mod types;
 
 use std::{
-    path::{Path, PathBuf},
+    path::PathBuf,
     process::Stdio,
     sync::{Arc, Mutex},
     time::Duration,
@@ -29,6 +29,7 @@ use crate::background_process_output::LINE_MAX_BYTES;
 use crate::{
     background_process_output::{Output, Selection},
     caller::Caller,
+    tracing::{SpanKind, SpanRecord, SpanStatus},
 };
 
 pub use helpers::{backgrounding_hint, command_from_words};
@@ -36,7 +37,7 @@ pub use types::{
     reason, Launch, LogPage, LogQuery, Owner, ProcessView, State, WaitOutcome, WaitQuery,
     WaitResult,
 };
-use types::{Entry, Record, Status};
+use types::{Entry, ProcessLog, ProcessTrace, Record, Status};
 
 /// How long a process runs when its start names no lifetime.
 pub const DEFAULT_LIFETIME: Duration = Duration::from_secs(4 * 3600);
@@ -66,6 +67,8 @@ pub const MARKER_ENV: &str = "RUSHDINO_BACKGROUND_PROCESS";
 pub struct BackgroundProcesses {
     root: PathBuf,
     entries: Mutex<Vec<Arc<Entry>>>,
+    start_lock: Mutex<()>,
+    records_lock: Mutex<()>,
 }
 
 impl BackgroundProcesses {
@@ -76,11 +79,17 @@ impl BackgroundProcesses {
         Arc::new(Self {
             root,
             entries: Mutex::new(Vec::new()),
+            start_lock: Mutex::new(()),
+            records_lock: Mutex::new(()),
         })
     }
 
     fn entries(&self) -> std::sync::MutexGuard<'_, Vec<Arc<Entry>>> {
         self.entries.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn has_running(&self) -> bool {
+        self.entries().iter().any(|entry| entry.running())
     }
 
     /// Starts `launch` in its own process group, with stdout and stderr kept as numbered lines.
@@ -98,7 +107,16 @@ impl BackgroundProcesses {
                 MAX_LIFETIME.as_secs()
             )));
         }
+        if let Some(idle) = launch.idle_timeout {
+            if idle.is_zero() || idle > MAX_LIFETIME {
+                return Err(AppError::Validation(format!(
+                    "idle timeout must be 1 to {} seconds",
+                    MAX_LIFETIME.as_secs()
+                )));
+            }
+        }
         let owner = launch.owner.as_ref().map(Owner::of);
+        let _start_guard = self.start_lock.lock().unwrap_or_else(|e| e.into_inner());
         {
             let entries = self.entries();
             let running: Vec<&Arc<Entry>> = entries.iter().filter(|e| e.running()).collect();
@@ -122,15 +140,12 @@ impl BackgroundProcesses {
         }
 
         let id = format!("proc_{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
-        let mut command = match &launch.fence {
-            Some(fence) => crate::seatbelt::fenced_command(Path::new("/bin/sh"), fence),
-            None => Command::new("/bin/sh"),
-        };
+        let mut command = Command::new("/bin/sh");
         command
             .env_remove(rushdino_common::config::API_SECRET_ENV)
             .args(["-c", &launch.command])
             .current_dir(&launch.cwd)
-            .env("PATH", crate::seatbelt::shell_path())
+            .env("PATH", crate::shell_runner::shell_path())
             .envs(launch.env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
             .env(MARKER_ENV, &id)
             .stdin(Stdio::null())
@@ -143,20 +158,78 @@ impl BackgroundProcesses {
             AppError::Agent(format!("could not start the background process: {error}"))
         })?;
         let started_at = Utc::now();
+        let started_instant = Instant::now();
         let (changed, _) = watch::channel(0);
         let (stop, stops) = mpsc::channel(1);
+        let log_file = std::fs::create_dir_all(&self.root)
+            .and_then(|()| ProcessLog::create(self.root.join(format!("{id}.log"))))
+            .map_err(|error| {
+                tracing::warn!(%error, id = %id, "could not create background process log file");
+            })
+            .ok();
+        let trace = launch.tracer.map(|tracer| {
+            let span_id = uuid::Uuid::new_v4().to_string();
+            let (trace_id, parent_span_id) = match launch.owner.as_ref().and_then(Caller::trace_parent) {
+                Some((trace, span)) => (trace.to_owned(), Some(span.to_owned())),
+                None => (uuid::Uuid::new_v4().to_string(), None),
+            };
+            tracer.record(SpanRecord {
+                span_id: span_id.clone(),
+                trace_id,
+                parent_span_id,
+                kind: SpanKind::Process,
+                name: launch.name.clone().unwrap_or_else(|| format!("process:{id}")),
+                status: SpanStatus::Running,
+                conversation_id: launch.owner.as_ref().and_then(|c| c.conversation.clone()),
+                agent_id: launch.owner.as_ref().map(|c| c.actor.clone()),
+                epoch_id: None,
+                failure_class: None,
+                attributes_json: Some(
+                    serde_json::json!({
+                        "processId": id,
+                        "command": launch.command,
+                        "cwd": launch.cwd.display().to_string(),
+                        "pid": child.id(),
+                    })
+                    .to_string(),
+                ),
+                retention_pin: false,
+                provider: None,
+                model: None,
+                auth_method: None,
+                prompt_tokens: None,
+                completion_tokens: None,
+                cache_read_tokens: None,
+                cache_write_tokens: None,
+                cost_micro_usd: None,
+                duration_ms: None,
+                input_excerpt: Some(launch.command.clone()),
+                output_excerpt: None,
+                started_at: started_at.to_rfc3339(),
+                ended_at: None,
+            });
+            ProcessTrace {
+                tracer,
+                span_id,
+                started: started_instant,
+            }
+        });
         let entry = Arc::new(Entry {
             id,
             name: launch.name,
             command: launch.command,
             cwd: launch.cwd,
-            fenced: launch.fence.is_some(),
             owner,
             started_at,
             expires_at: started_at
                 + chrono::Duration::from_std(lifetime).unwrap_or(chrono::Duration::MAX),
+            idle_timeout: launch.idle_timeout,
+            last_activity: Mutex::new(started_instant),
+            activity_notify: Arc::new(tokio::sync::Notify::new()),
             pid: child.id(),
             output: Mutex::new(Output::default()),
+            log_file: Mutex::new(log_file),
+            trace,
             status: Mutex::new(Status {
                 state: State::Running,
                 exit_code: None,
@@ -182,6 +255,7 @@ impl BackgroundProcesses {
             entries.push(entry.clone());
             supervisor::prune_ended(&mut entries);
         }
+        drop(_start_guard);
         self.write_records();
         tokio::spawn(supervisor::supervise(
             Arc::downgrade(self),
@@ -413,6 +487,7 @@ impl BackgroundProcesses {
     }
 
     pub(super) fn write_records(&self) {
+        let _records_guard = self.records_lock.lock().unwrap_or_else(|e| e.into_inner());
         let records: Vec<Record> = self
             .entries()
             .iter()
@@ -432,9 +507,8 @@ impl BackgroundProcesses {
                 _ => Ok(()),
             }
         } else {
-            std::fs::create_dir_all(&self.root).and_then(|()| {
-                std::fs::write(&path, serde_json::to_vec(&records).unwrap_or_default())
-            })
+            std::fs::create_dir_all(&self.root)
+                .and_then(|()| rushdino_common::fs_atomic::write_json_atomic(&path, &records))
         };
         if let Err(error) = written {
             tracing::warn!(%error, "could not record running background processes");

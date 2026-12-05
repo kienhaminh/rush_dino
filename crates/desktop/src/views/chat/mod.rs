@@ -1,5 +1,5 @@
-mod approval_card;
 pub(crate) mod avatar;
+mod bot_form;
 mod composer;
 pub mod dev;
 mod form_card;
@@ -7,6 +7,7 @@ mod helpers;
 mod input_requests;
 mod inspector;
 mod model_picker;
+mod presence;
 mod sidebar;
 mod transcript;
 mod turn_cards;

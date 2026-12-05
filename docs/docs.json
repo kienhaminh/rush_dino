@@ -61,20 +61,8 @@
         "pages": [
           "architecture",
           "glossary",
-          "schema",
           "tech-debt",
           "windows"
-        ]
-      },
-      {
-        "group": "Working on the repository",
-        "pages": [
-          "engineering/index",
-          "coding-standards",
-          "engineering/development",
-          "engineering/domain",
-          "engineering/issue-tracker",
-          "engineering/triage-labels"
         ]
       }
     ]

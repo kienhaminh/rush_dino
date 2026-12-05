@@ -8,17 +8,45 @@ use super::ConversationManager;
 
 impl ConversationManager {
     pub async fn save_message(&self, conversation_id: &str, message: &Message) -> Result<()> {
+        self.save_message_inner(conversation_id, message, false)
+            .await?;
+        Ok(())
+    }
+
+    /// Inserts `message` only when `(message.id, conversation_id)` does not already exist.
+    /// Returns `true` when inserted, `false` when skipped (safe across retries).
+    pub(crate) async fn save_message_idempotent(
+        &self,
+        conversation_id: &str,
+        message: &Message,
+    ) -> Result<bool> {
+        self.save_message_inner(conversation_id, message, true)
+            .await
+    }
+
+    async fn save_message_inner(
+        &self,
+        conversation_id: &str,
+        message: &Message,
+        skip_existing: bool,
+    ) -> Result<bool> {
         // FTS preparation may read shadow tables before the first message write.
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        self.insert_message(&mut tx, conversation_id, message, false)
+        let inserted = self
+            .insert_message(&mut tx, conversation_id, message, skip_existing)
             .await?;
-        sqlx::query("UPDATE conversations SET updated_at = ?1 WHERE id = ?2")
-            .bind(Utc::now().to_rfc3339())
-            .bind(conversation_id)
-            .execute(&mut *tx)
-            .await?;
+        if inserted {
+            sqlx::query("UPDATE conversations SET updated_at = ?1 WHERE id = ?2")
+                .bind(Utc::now().to_rfc3339())
+                .bind(conversation_id)
+                .execute(&mut *tx)
+                .await?;
+        }
         tx.commit().await?;
-        Ok(())
+        if inserted {
+            self.notify_commit(conversation_id);
+        }
+        Ok(inserted)
     }
 
     pub(crate) async fn insert_message(

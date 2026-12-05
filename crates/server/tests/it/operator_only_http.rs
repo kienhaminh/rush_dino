@@ -6,7 +6,7 @@ use axum::{
 use serde_json::json;
 use tower::ServiceExt;
 
-use rushdino_agent::runtime_context::{with_tool_execution_context, ToolExecutionContext};
+use rushdino_agent::runtime_context::ToolExecutionContext;
 
 use crate::support::{
     build_test_app_with_state, mock_provider::{setup_with_state, Mock},
@@ -77,6 +77,8 @@ async fn http_api_rejects_caller_tokens_browser_sessions_and_removed_routes_whil
             "/api/web/launch-tokens/redeem",
             Some(json!({"token": "rdlt_x"})),
         ),
+        (reqwest::Method::GET, "/api/dictation/client", None),
+        (reqwest::Method::GET, "/api/providers/main/verify", None),
     ] {
         let (status, _) = api.call(method.clone(), path, body).await;
         assert_eq!(status, reqwest::StatusCode::NOT_FOUND, "{method} {path}");
@@ -106,56 +108,56 @@ async fn http_api_rejects_caller_tokens_browser_sessions_and_removed_routes_whil
     };
     let registry = engine.tool_registry();
 
-    let created = with_tool_execution_context(
-        ctx.clone(),
-        registry.get("team_tasks").expect("team_tasks").execute(json!({
-            "action": "create",
-            "title": "In-process board task"
-        })),
-    )
-    .await
-    .expect("team_tasks create");
+    let created = registry
+        .get("team_tasks")
+        .expect("team_tasks")
+        .execute_with_context(
+            &ctx,
+            json!({
+                "action": "create",
+                "title": "In-process board task"
+            }),
+        )
+        .await
+        .expect("team_tasks create");
     assert!(created.contains("In-process board task"), "{created}");
 
-    let recalled = with_tool_execution_context(
-        ctx.clone(),
-        registry.get("memory").expect("memory").execute(json!({
-            "action": "search_memory",
-            "query": "nonexistent"
-        })),
-    )
-    .await
-    .expect("memory search");
+    let recalled = registry
+        .get("memory")
+        .expect("memory")
+        .execute_with_context(
+            &ctx,
+            json!({
+                "action": "search_memory",
+                "query": "nonexistent"
+            }),
+        )
+        .await
+        .expect("memory search");
     assert!(recalled.contains("memory"), "{recalled}");
 
-    let caps = with_tool_execution_context(
-        ctx.clone(),
-        registry.get("capabilities").expect("capabilities").execute(json!({})),
-    )
-    .await
-    .expect("capabilities");
+    let caps = registry
+        .get("capabilities")
+        .expect("capabilities")
+        .execute_with_context(&ctx, json!({}))
+        .await
+        .expect("capabilities");
     assert!(caps.contains("localClis"), "{caps}");
 
-    let spaces = with_tool_execution_context(
-        ctx.clone(),
-        registry
-            .get("list_spaces")
-            .expect("list_spaces")
-            .execute(json!({})),
-    )
-    .await
-    .expect("list_spaces");
+    let spaces = registry
+        .get("list_spaces")
+        .expect("list_spaces")
+        .execute_with_context(&ctx, json!({}))
+        .await
+        .expect("list_spaces");
     assert!(spaces.contains("items"), "{spaces}");
 
-    let bg = with_tool_execution_context(
-        ctx,
-        registry
-            .get("background_process")
-            .expect("background_process")
-            .execute(json!({"action": "list"})),
-    )
-    .await
-    .expect("background_process list");
+    let bg = registry
+        .get("background_process")
+        .expect("background_process")
+        .execute_with_context(&ctx, json!({"action": "list"}))
+        .await
+        .expect("background_process list");
     assert!(bg.contains("items"), "{bg}");
 
     // Direct Router check: the API router refuses caller tokens.
@@ -209,4 +211,44 @@ async fn agent_bash_shell_receives_no_caller_token_or_endpoint_env() {
     let observed = std::fs::read_to_string(&out_file).expect("shell output");
     assert_eq!(observed, "none:none:none");
     h.stop().await;
+}
+
+#[tokio::test]
+async fn middleware_rejects_oversized_unauthenticated_before_buffering_and_rate_limits_bad_auth() {
+    let home = tempfile::tempdir().expect("home");
+    let (api, _) = setup_with_state(home.path(), Mock::new("ok".into())).await;
+    let client = reqwest::Client::new();
+
+    // Unauthenticated >2 MiB payload must fail auth with 401 before buffering up to 413.
+    let huge = vec![b'a'; 2 * 1024 * 1024 + 64];
+    let resp = client
+        .post(format!("{}/api/chat", api.base))
+        .header("content-type", "application/json")
+        .body(huge)
+        .send()
+        .await
+        .expect("oversized unauth request");
+    assert_eq!(resp.status(), reqwest::StatusCode::UNAUTHORIZED);
+
+    // Repeated bad-HMAC requests on /api/chat must still hit 429 rate limiting.
+    let mut saw_rate_limited = false;
+    for _ in 0..40 {
+        let resp = client
+            .post(format!("{}/api/chat", api.base))
+            .header("authorization", "HMAC invalid")
+            .header("content-type", "application/json")
+            .body("{}")
+            .send()
+            .await
+            .expect("bad auth request");
+        if resp.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
+            saw_rate_limited = true;
+            break;
+        }
+        assert_eq!(resp.status(), reqwest::StatusCode::UNAUTHORIZED);
+    }
+    assert!(
+        saw_rate_limited,
+        "repeated unauthenticated / bad HMAC requests to /api/chat must be rate-limited"
+    );
 }

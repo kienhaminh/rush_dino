@@ -22,8 +22,8 @@ impl RunCommandAdmission {
 }
 
 impl RunStore {
-    pub(crate) async fn lookup_run_command(
-        &self,
+    pub(crate) async fn lookup_run_command_in(
+        conn: &mut sqlx::SqliteConnection,
         owner: &str,
         request_id: &str,
         digest: &str,
@@ -34,7 +34,7 @@ impl RunStore {
         )
         .bind(owner)
         .bind(request_id)
-        .fetch_optional(self.pool.as_ref())
+        .fetch_optional(&mut *conn)
         .await?;
         row.map(|row| {
             if row.get::<String, _>("payload_digest") != digest {
@@ -50,6 +50,42 @@ impl RunStore {
             })
         })
         .transpose()
+    }
+
+    pub(crate) async fn insert_completed_run_command_in(
+        conn: &mut sqlx::SqliteConnection,
+        owner: &str,
+        request_id: &str,
+        digest: &str,
+        run_id: &str,
+        receipt: &serde_json::Value,
+    ) -> Result<()> {
+        let now = Utc::now().to_rfc3339();
+        sqlx::query(
+            "INSERT INTO runtime_run_command_admissions \
+             (logical_owner,request_id,payload_digest,run_id,receipt_json,created_at,completed_at) \
+             VALUES(?,?,?,?,?,?,?)",
+        )
+        .bind(owner)
+        .bind(request_id)
+        .bind(digest)
+        .bind(run_id)
+        .bind(receipt.to_string())
+        .bind(&now)
+        .bind(&now)
+        .execute(&mut *conn)
+        .await?;
+        Ok(())
+    }
+
+    pub(crate) async fn lookup_run_command(
+        &self,
+        owner: &str,
+        request_id: &str,
+        digest: &str,
+    ) -> Result<Option<RunCommandAdmission>> {
+        let mut conn = self.pool.acquire().await?;
+        Self::lookup_run_command_in(&mut conn, owner, request_id, digest).await
     }
 
     pub(crate) async fn reserve_run_command(

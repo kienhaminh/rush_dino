@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::{Arc, Mutex};
 
@@ -10,24 +10,24 @@ use crate::client::profiles::{
     is_loopback_url, load_saved_servers, save_saved_servers,
 };
 use crate::client::{
-    ApiClient, BackendProcess, ConversationFeed, FeedSnapshot, SavedServers, SecretStore,
-    ServerKind, default_secret_store,
+    ApiClient, BackendProcess, ConversationFeed, FeedSnapshot, LiveStreamDraft, SavedServers,
+    SecretStore, ServerKind, default_secret_store,
 };
 use crate::dev_state;
 use crate::models::{
-    AgentSetupPatch, AgentSummary, AttentionItem, AvailableModel, BotTask, BotTelegramStatus, BundledSpaceSpec, ChatMessage, ChatSteering, ConversationSelection,
+    AgentSetupPatch, AgentSummary, AttentionItem, AvailableModel, BotTask, BotTelegramStatus, BundledSpaceSpec, ChatMessage, ChatSteering, ConversationRun, ConversationSelection,
     ConversationState, ConversationSummary, HealthResponse, ProviderProfileSummary, SpaceView, SubscriptionMetrics,
     SystemCapabilitiesResponse, TeamMessage, board_open_task,
 };
-use crate::theme::{ActiveRushTheme, AppearancePreference, apply_appearance};
+use crate::theme::{AppearancePreference, apply_appearance};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SettingsSectionKind {
     #[default]
+    #[serde(alias = "security")]
     General,
     Providers,
-    Security,
     Metrics,
 }
 
@@ -35,8 +35,8 @@ pub enum SettingsSectionKind {
 #[serde(rename_all = "snake_case")]
 pub enum NavSection {
     #[default]
+    #[serde(alias = "team")]
     Chat,
-    Team,
     Brain,
     Board,
     Channels,
@@ -45,20 +45,9 @@ pub enum NavSection {
 }
 
 impl NavSection {
-    pub const ALL: [Self; 7] = [
-        Self::Chat,
-        Self::Team,
-        Self::Brain,
-        Self::Board,
-        Self::Channels,
-        Self::Spaces,
-        Self::Settings,
-    ];
-
     pub fn label(self) -> &'static str {
         match self {
             Self::Chat => "Home",
-            Self::Team => "Team",
             Self::Brain => "Brain",
             Self::Board => "Board",
             Self::Channels => "Channels",
@@ -120,13 +109,20 @@ pub struct AppState {
     pub space_catalog: Vec<BundledSpaceSpec>,
     pub subscriptions: Vec<SubscriptionMetrics>,
     pub capabilities: Option<SystemCapabilitiesResponse>,
-    pub thinking_level: String,
 
-    pub messages: Vec<ChatMessage>,
+    pub messages: Arc<Vec<ChatMessage>>,
+    pub has_older_messages: bool,
+    pub loading_older_messages: bool,
     pub team_activity: Vec<TeamMessage>,
     pub direct_bot_messages: Vec<TeamMessage>,
-    pub direct_bot_cursor: Option<String>,
     pub conversation_state: Option<ConversationState>,
+    pub live_draft: Option<LiveStreamDraft>,
+    pub messages_version: u64,
+    pub agents_version: u64,
+    pub activity_version: u64,
+    pub direct_messages_version: u64,
+    pub conv_state_version: u64,
+    pub live_draft_version: u64,
     pub feed_connected: bool,
     pub feed_error: Option<String>,
     pub last_error: Option<String>,
@@ -138,6 +134,8 @@ pub struct AppState {
     pub work_error: Option<String>,
     /// Task whose Board drawer is open; the drawer reads it from `bot_tasks` each render.
     pub board_task_id: Option<String>,
+    /// Pages whose sidebar is hidden (⌘\), for this session only.
+    pub page_sidebars: crate::shell::page_sidebar::PageSidebars,
     /// The Brain page's data (`views::brain` loads it).
     pub brain: crate::models::brain::BrainData,
     /// The open Space page and each desktop Space page's data (`views::spaces` loads it).
@@ -147,8 +145,16 @@ pub struct AppState {
     /// Provider profiles and their model catalogs for the inspector's Setup selects.
     pub provider_profiles: Vec<ProviderProfileSummary>,
     pub provider_models: HashMap<String, Vec<AvailableModel>>,
+    pub failed_provider_models: HashSet<String>,
+    /// Incremented on every server connection change so views never rely on pointer addresses.
+    pub connection_generation: u64,
     /// Bot whose Setup change is in flight (its selects are locked meanwhile).
     pub setup_saving: Option<String>,
+    setup_catalog_loading: bool,
+    setup_catalog_loaded_at: Option<std::time::Instant>,
+    last_feed_metadata_refresh: Option<std::time::Instant>,
+    pending_metadata_debounce: bool,
+    feed_generation: u64,
     inspector_refresh_started: bool,
     board_refresh_started: bool,
 }
@@ -157,6 +163,41 @@ pub struct AppState {
 const INSPECTOR_REFRESH: std::time::Duration = std::time::Duration::from_secs(10);
 /// How often board tasks refresh while the Board is open (web `refetchInterval`).
 const BOARD_REFRESH: std::time::Duration = std::time::Duration::from_secs(5);
+/// How long the provider model catalog stays fresh before re-fetching on navigation.
+const SETUP_CATALOG_TTL: std::time::Duration = std::time::Duration::from_secs(300);
+/// Minimum interval between mid-turn metadata refreshes triggered by SSE snapshots.
+const FEED_METADATA_COOLDOWN: std::time::Duration = std::time::Duration::from_secs(2);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SnapshotMetadataRefresh {
+    None,
+    Immediate,
+    Debounced,
+}
+
+pub fn classify_snapshot_metadata_refresh(
+    prev_run_active: bool,
+    next_run_active: bool,
+    messages_changed: bool,
+    run_changed: bool,
+) -> SnapshotMetadataRefresh {
+    if prev_run_active && !next_run_active {
+        SnapshotMetadataRefresh::Immediate
+    } else if messages_changed || run_changed {
+        SnapshotMetadataRefresh::Debounced
+    } else {
+        SnapshotMetadataRefresh::None
+    }
+}
+
+pub fn sort_agents_list(agents: &mut [AgentSummary]) {
+    agents.sort_by(|a, b| {
+        (a.id != "main")
+            .cmp(&(b.id != "main"))
+            .then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
+            .then_with(|| a.id.cmp(&b.id))
+    });
+}
 
 impl Drop for AppState {
     fn drop(&mut self) {
@@ -237,12 +278,19 @@ impl AppState {
             space_catalog: Vec::new(),
             subscriptions: Vec::new(),
             capabilities: None,
-            thinking_level: "medium".to_owned(),
-            messages: Vec::new(),
+            messages: Arc::new(Vec::new()),
+            has_older_messages: false,
+            loading_older_messages: false,
             team_activity: Vec::new(),
             direct_bot_messages: Vec::new(),
-            direct_bot_cursor: None,
             conversation_state: None,
+            live_draft: None,
+            messages_version: 0,
+            agents_version: 0,
+            activity_version: 0,
+            direct_messages_version: 0,
+            conv_state_version: 0,
+            live_draft_version: 0,
             feed_connected: false,
             feed_error: None,
             last_error: None,
@@ -251,12 +299,20 @@ impl AppState {
             work_loaded: false,
             work_error: None,
             board_task_id: None,
+            page_sidebars: Default::default(),
             brain: Default::default(),
             space_pages: Default::default(),
             telegram_status: HashMap::new(),
             provider_profiles: Vec::new(),
             provider_models: HashMap::new(),
+            failed_provider_models: HashSet::new(),
+            connection_generation: 0,
             setup_saving: None,
+            setup_catalog_loading: false,
+            setup_catalog_loaded_at: None,
+            last_feed_metadata_refresh: None,
+            pending_metadata_debounce: false,
+            feed_generation: 0,
             inspector_refresh_started: false,
             board_refresh_started: false,
         }
@@ -381,20 +437,23 @@ impl AppState {
                     } => BackendProcess::connect_remote(&base_url, &secret_hex).await?,
                     BootTarget::Local => BackendProcess::start().await?,
                 };
-                let api = Arc::new(ApiClient::new(
-                    process.base_url.clone(),
-                    &process.secret_hex,
-                ));
-                if let Ok(mut guard) = backend_slot.lock() {
-                    if let Some(mut old) = guard.take() {
-                        old.stop();
-                    }
+                let api = Arc::new(
+                    ApiClient::new(process.base_url.clone(), &process.secret_hex)
+                        .map_err(|err| anyhow::anyhow!(err.message))?,
+                );
+                let old = backend_slot.lock().ok().and_then(|mut guard| {
+                    let prev = guard.take();
                     *guard = Some(process);
+                    prev
+                });
+                if let Some(mut old) = old {
+                    let _ = tokio::task::spawn_blocking(move || old.stop()).await;
                 }
                 Ok::<_, anyhow::Error>((api, health))
             },
             |state, result, cx| match result {
                 Ok((api, health)) => {
+                    state.connection_generation = state.connection_generation.wrapping_add(1);
                     state.api = Some(api);
                     state.health = Some(health.clone());
                     state.server_status = ServerStatus::Ready(health);
@@ -498,11 +557,11 @@ impl AppState {
 
     fn reset_server_session_state(&mut self) {
         self.stop_feed();
-        if let Ok(mut guard) = self.backend.lock()
-            && let Some(mut child) = guard.take()
-        {
-            child.stop();
+        let old_child = self.backend.lock().ok().and_then(|mut guard| guard.take());
+        if let Some(mut child) = old_child {
+            self.runtime.spawn_blocking(move || child.stop());
         }
+        self.connection_generation = self.connection_generation.wrapping_add(1);
         self.api = None;
         self.health = None;
         self.conversations.clear();
@@ -513,11 +572,19 @@ impl AppState {
         self.space_catalog.clear();
         self.subscriptions.clear();
         self.capabilities = None;
-        self.messages.clear();
+        self.messages = Arc::new(Vec::new());
+        self.has_older_messages = false;
+        self.loading_older_messages = false;
         self.team_activity.clear();
         self.direct_bot_messages.clear();
-        self.direct_bot_cursor = None;
         self.conversation_state = None;
+        self.live_draft = None;
+        self.messages_version = self.messages_version.wrapping_add(1);
+        self.agents_version = self.agents_version.wrapping_add(1);
+        self.activity_version = self.activity_version.wrapping_add(1);
+        self.direct_messages_version = self.direct_messages_version.wrapping_add(1);
+        self.conv_state_version = self.conv_state_version.wrapping_add(1);
+        self.live_draft_version = self.live_draft_version.wrapping_add(1);
         self.feed_connected = false;
         self.feed_error = None;
         self.last_error = None;
@@ -531,7 +598,12 @@ impl AppState {
         self.telegram_status.clear();
         self.provider_profiles.clear();
         self.provider_models.clear();
+        self.failed_provider_models.clear();
         self.setup_saving = None;
+        self.setup_catalog_loading = false;
+        self.setup_catalog_loaded_at = None;
+        self.last_feed_metadata_refresh = None;
+        self.pending_metadata_debounce = false;
     }
 
     pub fn clear_last_error(&mut self, cx: &mut Context<Self>) {
@@ -542,9 +614,8 @@ impl AppState {
 
     pub fn navigate(&mut self, section: NavSection, cx: &mut Context<Self>) {
         // Spaces on the rail shows the catalog, leaving any open Space page.
-        if section == NavSection::Spaces && self.space_pages.active.take().is_some() {
-            cx.notify();
-        }
+        let left_open_space =
+            section == NavSection::Spaces && self.space_pages.active.take().is_some();
         if self.active_section != section {
             // The drawer belongs to the visit: leaving the Board closes it.
             if self.active_section == NavSection::Board {
@@ -552,9 +623,39 @@ impl AppState {
             }
             self.active_section = section;
             self.persist_dev_state();
-            if section == NavSection::Board {
+            self.refresh_for_section(section, cx);
+            cx.notify();
+        } else if left_open_space {
+            self.refresh_spaces(cx);
+            cx.notify();
+        }
+    }
+
+    fn refresh_for_section(&mut self, section: NavSection, cx: &mut Context<Self>) {
+        match section {
+            NavSection::Chat => {
+                self.refresh_agents(cx);
+                self.refresh_conversations(cx);
+                self.refresh_work(cx);
+                self.refresh_setup_catalog(cx);
+            }
+            NavSection::Board => {
                 self.refresh_work(cx);
             }
+            NavSection::Spaces => {
+                self.refresh_spaces(cx);
+            }
+            NavSection::Settings => {
+                self.refresh_usage(cx);
+                self.refresh_setup_catalog(cx);
+            }
+            NavSection::Brain | NavSection::Channels => {}
+        }
+    }
+
+    /// Hides or shows the open page's sidebar (⌘\, View › Toggle Sidebar).
+    pub fn toggle_page_sidebar(&mut self, cx: &mut Context<Self>) {
+        if self.page_sidebars.toggle(self.active_section) {
             cx.notify();
         }
     }
@@ -567,12 +668,12 @@ impl AppState {
     }
 
     pub fn navigate_settings(&mut self, section: SettingsSectionKind, cx: &mut Context<Self>) {
-        let changed =
-            self.active_section != NavSection::Settings || self.active_settings_section != section;
-        self.active_section = NavSection::Settings;
+        let section_changed = self.active_settings_section != section;
         self.active_settings_section = section;
-        self.persist_dev_state();
-        if changed {
+        if self.active_section != NavSection::Settings {
+            self.navigate(NavSection::Settings, cx);
+        } else if section_changed {
+            self.persist_dev_state();
             cx.notify();
         }
     }
@@ -597,27 +698,47 @@ impl AppState {
         }
     }
 
-    pub fn toggle_theme(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
-        let next = if cx.rush_theme().is_dark {
-            AppearancePreference::Light
-        } else {
-            AppearancePreference::Dark
-        };
-        self.set_appearance(next, window, cx);
-    }
-
     pub fn select_conversation(&mut self, id: impl Into<String>, cx: &mut Context<Self>) {
         let next = id.into();
         if self.active_conversation_id == next {
             return;
         }
         self.active_conversation_id = next;
-        self.messages.clear();
+        self.messages = Arc::new(Vec::new());
+        self.has_older_messages = false;
+        self.loading_older_messages = false;
         self.conversation_state = None;
+        self.live_draft = None;
+        self.messages_version = self.messages_version.wrapping_add(1);
+        self.conv_state_version = self.conv_state_version.wrapping_add(1);
+        self.live_draft_version = self.live_draft_version.wrapping_add(1);
+        self.last_feed_metadata_refresh = None;
+        self.pending_metadata_debounce = false;
         self.feed_error = None;
         self.persist_dev_state();
         self.start_feed(cx);
         cx.notify();
+    }
+
+    pub fn load_older_messages(&mut self, cx: &mut Context<Self>) {
+        if self.loading_older_messages || !self.has_older_messages {
+            return;
+        }
+        let Some(feed) = self.feed.clone() else {
+            return;
+        };
+        self.loading_older_messages = true;
+        cx.notify();
+        self.spawn_tokio(
+            cx,
+            async move { feed.load_older().await },
+            |state, result, _| {
+                state.loading_older_messages = false;
+                if let Err(err) = result {
+                    state.last_error = Some(err.message);
+                }
+            },
+        );
     }
 
     pub fn select_bot(&mut self, id: Option<String>, cx: &mut Context<Self>) {
@@ -626,7 +747,7 @@ impl AppState {
             self.persist_dev_state();
             if let Some(bot_id) = id.filter(|id| id != "main") {
                 self.direct_bot_messages.clear();
-                self.direct_bot_cursor = None;
+                self.direct_messages_version = self.direct_messages_version.wrapping_add(1);
                 self.refresh_direct_bot_messages(bot_id, cx);
             } else {
                 self.refresh_team_activity(cx);
@@ -642,11 +763,18 @@ impl AppState {
             .any(SubscriptionMetrics::is_using_credits)
     }
 
+    fn active_peer_bot_id(&self) -> Option<String> {
+        self.active_bot_id
+            .as_deref()
+            .filter(|id| *id != "main")
+            .map(str::to_owned)
+    }
+
     pub fn refresh_all(&mut self, cx: &mut Context<Self>) {
         self.refresh_conversations(cx);
         self.refresh_agents(cx);
         self.refresh_team_activity(cx);
-        if let Some(bot_id) = self.active_bot_id.clone().filter(|id| id != "main") {
+        if let Some(bot_id) = self.active_peer_bot_id() {
             self.refresh_direct_bot_messages(bot_id, cx);
         }
         self.refresh_spaces(cx);
@@ -657,28 +785,66 @@ impl AppState {
         self.refresh_setup_catalog(cx);
     }
 
-    /// Loads provider profiles and each one's model catalog; a catalog that fails to load
-    /// is left out (its models just aren't offered).
+    /// Forces a fresh reload of provider profiles and model catalogs (e.g. after saving keys).
+    pub fn force_refresh_setup_catalog(&mut self, cx: &mut Context<Self>) {
+        self.setup_catalog_loaded_at = None;
+        self.refresh_setup_catalog(cx);
+    }
+
+    /// Loads provider profiles and each one's model catalog; failed catalog fetches are
+    /// recorded so the picker shows an error state rather than spinning on "Loading models…".
     pub fn refresh_setup_catalog(&mut self, cx: &mut Context<Self>) {
+        if self.setup_catalog_loading {
+            return;
+        }
+        if let Some(loaded_at) = self.setup_catalog_loaded_at
+            && loaded_at.elapsed() < SETUP_CATALOG_TTL
+            && !self.provider_profiles.is_empty()
+        {
+            return;
+        }
         let Some(api) = self.api.clone() else {
             return;
         };
+        let conn_gen = self.connection_generation;
+        self.setup_catalog_loading = true;
         self.spawn_tokio(
             cx,
             async move {
                 let profiles = api.list_profiles().await?;
+                let results = futures::future::join_all(profiles.iter().map(|profile| {
+                    let api = Arc::clone(&api);
+                    let id = profile.id.clone();
+                    async move {
+                        let res = api.list_provider_models(&id).await;
+                        (id, res)
+                    }
+                }))
+                .await;
                 let mut models = HashMap::new();
-                for profile in &profiles {
-                    if let Ok(list) = api.list_provider_models(&profile.id).await {
-                        models.insert(profile.id.clone(), list);
+                let mut failed = HashSet::new();
+                for (id, res) in results {
+                    match res {
+                        Ok(list) => {
+                            models.insert(id, list);
+                        }
+                        Err(_) => {
+                            failed.insert(id);
+                        }
                     }
                 }
-                Ok::<_, crate::client::ApiError>((profiles, models))
+                Ok::<_, crate::client::ApiError>((profiles, models, failed))
             },
-            |state, result, _| {
-                if let Ok((profiles, models)) = result {
+            move |state, result, _| {
+                if state.connection_generation != conn_gen {
+                    return;
+                }
+                state.setup_catalog_loading = false;
+                if let Ok((profiles, models, failed)) = result {
                     state.provider_profiles = profiles;
                     state.provider_models = models;
+                    state.failed_provider_models = failed;
+                    state.setup_catalog_loaded_at = Some(std::time::Instant::now());
                 }
             },
         );
@@ -693,6 +859,10 @@ impl AppState {
             return;
         }
         self.setup_saving = Some(patch.name.clone());
+        if let Some(agent) = self.agents.iter_mut().find(|a| a.id == patch.name) {
+            patch.apply_to(agent);
+            self.agents_version = self.agents_version.wrapping_add(1);
+        }
         cx.notify();
         self.spawn_tokio(
             cx,
@@ -715,9 +885,10 @@ impl AppState {
         self.spawn_tokio(
             cx,
             async move {
-                let tasks = api.list_tasks().await?;
+                let (tasks_res, attention_res) = tokio::join!(api.list_tasks(), api.get_attention());
+                let tasks = tasks_res?;
                 // Attention only feeds Dino's list; a missing route leaves it empty.
-                let attention = api.get_attention().await.map(|a| a.items).unwrap_or_default();
+                let attention = attention_res.map(|a| a.items).unwrap_or_default();
                 Ok::<_, crate::client::ApiError>((tasks.items, attention))
             },
             |state, result, _| {
@@ -768,9 +939,14 @@ impl AppState {
             loop {
                 cx.background_executor().timer(INSPECTOR_REFRESH).await;
                 let alive = this.update(cx, |state, cx| {
-                    if state.server_status.is_ready() {
+                    if state.server_status.is_ready() && state.active_section == NavSection::Chat {
+                        state.refresh_agents(cx);
                         state.refresh_work(cx);
                         state.refresh_telegram(cx);
+                        state.refresh_team_activity(cx);
+                        if let Some(bot_id) = state.active_peer_bot_id() {
+                            state.refresh_direct_bot_messages(bot_id, cx);
+                        }
                     }
                 });
                 if alive.is_err() {
@@ -810,8 +986,11 @@ impl AppState {
             cx,
             async move { api.list_team_activity(None, None, 100).await },
             |state, result, _| {
-                if let Ok(page) = result {
+                if let Ok(page) = result
+                    && state.team_activity != page.items
+                {
                     state.team_activity = page.items;
+                    state.activity_version = state.activity_version.wrapping_add(1);
                 }
             },
         );
@@ -831,8 +1010,10 @@ impl AppState {
                 }
                 if let Ok(mut page) = result {
                     page.items.sort_by(|a, b| a.created_at.cmp(&b.created_at));
-                    state.direct_bot_messages = page.items;
-                    state.direct_bot_cursor = page.next_cursor;
+                    if state.direct_bot_messages != page.items {
+                        state.direct_bot_messages = page.items;
+                        state.direct_messages_version = state.direct_messages_version.wrapping_add(1);
+                    }
                 }
             },
         );
@@ -874,7 +1055,9 @@ impl AppState {
                     }
                 }
                 Err(err) => {
-                    state.last_error = Some(err.message);
+                    if state.conversations.is_empty() {
+                        state.last_error = Some(err.message);
+                    }
                 }
             },
         );
@@ -887,19 +1070,31 @@ impl AppState {
         self.spawn_tokio(
             cx,
             async move {
-                let mut agents = api.list_agents().await?.items;
+                let (agents_res, main_res) =
+                    tokio::join!(api.list_agents(), api.get_main_agent());
+                let mut agents = agents_res?.items;
                 // `/api/agents` lists the peer bots; Dino comes from `/api/agents/main`
                 // (web `agentsApi.getMain`), and views find it by id `main` here.
                 if !agents.iter().any(|a| a.id == "main")
-                    && let Ok(main) = api.get_main_agent().await
+                    && let Ok(main) = main_res
                 {
                     agents.insert(0, main);
                 }
+                sort_agents_list(&mut agents);
                 Ok::<_, crate::client::ApiError>(agents)
             },
             |state, result, _| match result {
-                Ok(agents) => state.agents = agents,
-                Err(err) => state.last_error = Some(err.message),
+                Ok(agents) => {
+                    if state.agents != agents {
+                        state.agents = agents;
+                        state.agents_version = state.agents_version.wrapping_add(1);
+                    }
+                }
+                Err(err) => {
+                    if state.agents.is_empty() {
+                        state.last_error = Some(err.message);
+                    }
+                }
             },
         );
     }
@@ -911,8 +1106,10 @@ impl AppState {
         self.spawn_tokio(
             cx,
             async move {
-                let spaces = api.list_spaces().await?;
-                let catalog = api.list_space_catalog().await.unwrap_or_default();
+                let (spaces_res, catalog_res) =
+                    tokio::join!(api.list_spaces(), api.list_space_catalog());
+                let spaces = spaces_res?;
+                let catalog = catalog_res.unwrap_or_default();
                 Ok::<_, crate::client::ApiError>((spaces, catalog))
             },
             |state, result, _| match result {
@@ -921,7 +1118,11 @@ impl AppState {
                     state.space_catalog = catalog;
                     state.space_pages.spaces_loaded = true;
                 }
-                Err(err) => state.last_error = Some(err.message),
+                Err(err) => {
+                    if state.spaces.is_empty() {
+                        state.last_error = Some(err.message);
+                    }
+                }
             },
         );
     }
@@ -953,7 +1154,7 @@ impl AppState {
         if message.trim().is_empty() {
             return;
         }
-        if let Some(bot_id) = self.active_bot_id.clone().filter(|id| id != "main") {
+        if let Some(bot_id) = self.active_peer_bot_id() {
             let target_bot = bot_id.clone();
             self.spawn_tokio(
                 cx,
@@ -1000,41 +1201,10 @@ impl AppState {
         );
     }
 
-    pub fn abort_active_run(&mut self, cx: &mut Context<Self>) {
-        let Some(api) = self.api.clone() else {
-            return;
-        };
-        let Some(run_id) = self
-            .conversation_state
-            .as_ref()
-            .and_then(|s| s.active_run.as_ref())
-            .map(|r| r.id.clone())
-        else {
-            return;
-        };
-        let feed = self.feed.clone();
-        self.spawn_tokio(
-            cx,
-            async move {
-                let run = api.abort_run(&run_id).await?;
-                if let Some(feed) = feed {
-                    feed.refresh().await;
-                }
-                Ok::<_, crate::client::ApiError>(run)
-            },
-            |state, result, _| {
-                if let Err(err) = result {
-                    state.last_error = Some(err.message);
-                }
-            },
-        );
-    }
-
     pub fn resolve_input_request(
         &mut self,
         request_id: String,
         values: Option<Value>,
-        displayed_command: Option<String>,
         cx: &mut Context<Self>,
     ) {
         let Some(api) = self.api.clone() else {
@@ -1044,9 +1214,7 @@ impl AppState {
         self.spawn_tokio(
             cx,
             async move {
-                let res = api
-                    .answer_chat_input(&request_id, values, displayed_command.as_deref())
-                    .await?;
+                let res = api.answer_chat_input(&request_id, values).await?;
                 if let Some(feed) = feed {
                     feed.refresh().await;
                 }
@@ -1060,45 +1228,6 @@ impl AppState {
         );
     }
 
-    pub fn toggle_space(
-        &mut self,
-        space_id: String,
-        enabled: Option<bool>,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(api) = self.api.clone() else {
-            return;
-        };
-        self.spawn_tokio(
-            cx,
-            async move { api.toggle_space(&space_id, enabled).await },
-            |state, result, cx| match result {
-                Ok(_) => {
-                    state.refresh_spaces(cx);
-                    state.refresh_agents(cx);
-                }
-                Err(err) => state.last_error = Some(err.message),
-            },
-        );
-    }
-
-    pub fn install_space(&mut self, source: String, cx: &mut Context<Self>) {
-        let Some(api) = self.api.clone() else {
-            return;
-        };
-        self.spawn_tokio(
-            cx,
-            async move { api.install_space(&source).await },
-            |state, result, cx| match result {
-                Ok(_) => {
-                    state.refresh_spaces(cx);
-                    state.refresh_agents(cx);
-                }
-                Err(err) => state.last_error = Some(err.message),
-            },
-        );
-    }
-
     pub fn open_external_url(&mut self, url: &str) {
         if let Err(err) = open::that(url) {
             self.last_error = Some(format!("Failed to open URL: {err}"));
@@ -1107,6 +1236,7 @@ impl AppState {
 
     pub fn shutdown(&mut self) {
         self.stop_feed();
+        dev_state::flush();
         if let Ok(mut guard) = self.backend.lock()
             && let Some(mut child) = guard.take()
         {
@@ -1126,11 +1256,25 @@ impl AppState {
         }
     }
 
+    fn refresh_feed_metadata(&mut self, cx: &mut Context<Self>) {
+        self.refresh_agents(cx);
+        self.refresh_work(cx);
+        self.refresh_conversations(cx);
+        self.refresh_team_activity(cx);
+        if let Some(bot_id) = self.active_peer_bot_id() {
+            self.refresh_direct_bot_messages(bot_id, cx);
+        }
+    }
+
     fn start_feed(&mut self, cx: &mut Context<Self>) {
         self.stop_feed();
         let Some(api) = self.api.clone() else {
             return;
         };
+        self.feed_generation = self.feed_generation.wrapping_add(1);
+        let feed_gen = self.feed_generation;
+        self.pending_metadata_debounce = false;
+
         let (feed, mut rx) =
             ConversationFeed::start(&self.runtime, api, self.active_conversation_id.clone());
         let feed_for_refresh = Arc::clone(&feed);
@@ -1142,13 +1286,48 @@ impl AppState {
         cx.spawn(async move |this, cx| {
             while let Some(snapshot) = rx.recv().await {
                 let updated = this.update(cx, |state, cx| {
-                    if state.apply_feed_snapshot(snapshot) {
-                        state.refresh_team_activity(cx);
-                        if let Some(bot_id) = state.active_bot_id.clone().filter(|id| id != "main") {
-                            state.refresh_direct_bot_messages(bot_id, cx);
+                    let outcome = state.apply_feed_snapshot_outcome(snapshot);
+                    match outcome.refresh {
+                        SnapshotMetadataRefresh::Immediate => {
+                            state.pending_metadata_debounce = false;
+                            state.last_feed_metadata_refresh = Some(std::time::Instant::now());
+                            state.refresh_feed_metadata(cx);
                         }
+                        SnapshotMetadataRefresh::Debounced => {
+                            let elapsed_ready = state
+                                .last_feed_metadata_refresh
+                                .is_none_or(|t| t.elapsed() >= FEED_METADATA_COOLDOWN);
+                            if elapsed_ready {
+                                state.pending_metadata_debounce = false;
+                                state.last_feed_metadata_refresh = Some(std::time::Instant::now());
+                                state.refresh_feed_metadata(cx);
+                            } else if !state.pending_metadata_debounce {
+                                state.pending_metadata_debounce = true;
+                                let wait_for = state
+                                    .last_feed_metadata_refresh
+                                    .map(|t| FEED_METADATA_COOLDOWN.saturating_sub(t.elapsed()))
+                                    .unwrap_or(FEED_METADATA_COOLDOWN);
+                                cx.spawn(async move |this, cx| {
+                                    cx.background_executor().timer(wait_for).await;
+                                    let _ = this.update(cx, |state, cx| {
+                                        if state.feed_generation == feed_gen
+                                            && state.pending_metadata_debounce
+                                        {
+                                            state.pending_metadata_debounce = false;
+                                            state.last_feed_metadata_refresh =
+                                                Some(std::time::Instant::now());
+                                            state.refresh_feed_metadata(cx);
+                                        }
+                                    });
+                                })
+                                .detach();
+                            }
+                        }
+                        SnapshotMetadataRefresh::None => {}
                     }
-                    cx.notify();
+                    if outcome.notify {
+                        cx.notify();
+                    }
                 });
                 if updated.is_err() {
                     break;
@@ -1158,34 +1337,345 @@ impl AppState {
         .detach();
     }
 
-    fn apply_feed_snapshot(&mut self, snapshot: FeedSnapshot) -> bool {
+    fn apply_feed_snapshot_outcome(&mut self, snapshot: FeedSnapshot) -> FeedApplyOutcome {
         if snapshot.conversation_id != self.active_conversation_id {
-            return false;
+            return FeedApplyOutcome {
+                refresh: SnapshotMetadataRefresh::None,
+                notify: false,
+            };
         }
         let prev_len = self.messages.len();
+        let messages_changed = !Arc::ptr_eq(&self.messages, &snapshot.messages)
+            && !(self.messages.is_empty() && snapshot.messages.is_empty());
+        let prev_run_active = self
+            .conversation_state
+            .as_ref()
+            .and_then(|s| s.active_run.as_ref())
+            .is_some_and(ConversationRun::is_active);
         let prev_run = self
             .conversation_state
             .as_ref()
             .and_then(|s| s.active_run.as_ref())
             .map(|r| (r.id.clone(), r.state.clone()));
 
-        self.messages = snapshot.messages;
-        if snapshot.state.is_some() {
-            self.conversation_state = snapshot.state;
+        if messages_changed {
+            self.messages = snapshot.messages;
+            self.messages_version = self.messages_version.wrapping_add(1);
         }
+
+        let older_changed = self.has_older_messages != snapshot.has_older
+            || self.loading_older_messages != snapshot.loading_older;
+        self.has_older_messages = snapshot.has_older;
+        self.loading_older_messages = snapshot.loading_older;
+
+        let state_changed = if snapshot.state.is_some() && self.conversation_state != snapshot.state {
+            self.conversation_state = snapshot.state;
+            self.conv_state_version = self.conv_state_version.wrapping_add(1);
+            true
+        } else {
+            false
+        };
+
+        let live_draft_changed = self.live_draft != snapshot.live_draft;
+        if live_draft_changed {
+            self.live_draft = snapshot.live_draft;
+            self.live_draft_version = self.live_draft_version.wrapping_add(1);
+        }
+
+        let connected_changed = self.feed_connected != snapshot.connected;
         self.feed_connected = snapshot.connected;
+        let error_changed = self.feed_error != snapshot.error;
         self.feed_error = snapshot.error;
-        if let Some(failed) = snapshot.failed_runs.into_iter().last() {
+        let failed_changed = if let Some(failed) = snapshot.failed_runs.into_iter().last() {
             self.last_error = failed
                 .error
                 .or_else(|| Some(format!("Run {} failed", failed.id)));
-        }
+            true
+        } else {
+            false
+        };
 
+        let next_run_active = self
+            .conversation_state
+            .as_ref()
+            .and_then(|s| s.active_run.as_ref())
+            .is_some_and(ConversationRun::is_active);
         let next_run = self
             .conversation_state
             .as_ref()
             .and_then(|s| s.active_run.as_ref())
             .map(|r| (r.id.clone(), r.state.clone()));
-        self.messages.len() != prev_len || prev_run != next_run
+        let len_or_ptr_changed = messages_changed || self.messages.len() != prev_len;
+        let run_changed = prev_run != next_run;
+
+        FeedApplyOutcome {
+            refresh: classify_snapshot_metadata_refresh(
+                prev_run_active,
+                next_run_active,
+                len_or_ptr_changed,
+                run_changed,
+            ),
+            notify: len_or_ptr_changed
+                || state_changed
+                || live_draft_changed
+                || connected_changed
+                || error_changed
+                || failed_changed
+                || older_changed,
+        }
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    fn apply_feed_snapshot(&mut self, snapshot: FeedSnapshot) -> bool {
+        self.apply_feed_snapshot_outcome(snapshot).refresh != SnapshotMetadataRefresh::None
+    }
+}
+
+struct FeedApplyOutcome {
+    refresh: SnapshotMetadataRefresh,
+    notify: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::{ChatRole, ConversationRun};
+
+    fn test_message(id: &str, role: ChatRole, content: &str) -> ChatMessage {
+        ChatMessage {
+            id: id.to_owned(),
+            role,
+            content: content.to_owned(),
+            tool_calls: None,
+            rich_content: None,
+            thinking: None,
+            created_at: None,
+            trace_id: None,
+        }
+    }
+
+    fn test_run(id: &str, state: &str) -> ConversationRun {
+        ConversationRun {
+            id: id.to_owned(),
+            state: state.to_owned(),
+            error: None,
+            title: None,
+            active_tool: None,
+            provider: None,
+            model: None,
+            conversation_id: None,
+            abort_requested: None,
+            trace_id: None,
+        }
+    }
+
+    #[test]
+    fn feed_snapshot_marks_refresh_on_new_message_or_run_transition_only() {
+        let mut state = AppState::new_idle();
+        let conv_id = state.active_conversation_id.clone();
+
+        let initial = FeedSnapshot {
+            conversation_id: conv_id.clone(),
+            messages: Arc::new(vec![test_message("m1", ChatRole::User, "rename bots")]),
+            state: Some(ConversationState {
+                active_run: Some(test_run("r1", "running")),
+                pending_input_requests: Vec::new(),
+                latest_metrics: None,
+                epoch_id: None,
+            }),
+            live_draft: None,
+            has_older: false,
+            loading_older: false,
+            connected: true,
+            error: None,
+            failed_runs: Vec::new(),
+        };
+        assert!(state.apply_feed_snapshot(initial.clone()));
+        assert!(!state.apply_feed_snapshot(initial));
+
+        let completed = FeedSnapshot {
+            conversation_id: conv_id,
+            messages: Arc::new(vec![
+                test_message("m1", ChatRole::User, "rename bots"),
+                test_message("m2", ChatRole::Assistant, "done"),
+            ]),
+            state: Some(ConversationState {
+                active_run: Some(test_run("r1", "completed")),
+                pending_input_requests: Vec::new(),
+                latest_metrics: None,
+                epoch_id: None,
+            }),
+            live_draft: None,
+            has_older: false,
+            loading_older: false,
+            connected: true,
+            error: None,
+            failed_runs: Vec::new(),
+        };
+        assert!(state.apply_feed_snapshot(completed.clone()));
+        assert!(!state.apply_feed_snapshot(completed.clone()));
+
+        // Run-only transition with the same message count triggers refresh.
+        let next_run = FeedSnapshot {
+            conversation_id: completed.conversation_id.clone(),
+            messages: completed.messages.clone(),
+            state: Some(ConversationState {
+                active_run: Some(test_run("r2", "running")),
+                pending_input_requests: Vec::new(),
+                latest_metrics: None,
+                epoch_id: None,
+            }),
+            live_draft: None,
+            has_older: false,
+            loading_older: false,
+            connected: true,
+            error: None,
+            failed_runs: Vec::new(),
+        };
+        assert!(state.apply_feed_snapshot(next_run));
+
+        // Snapshot for a different conversation is ignored without overwriting messages.
+        let other_conv = FeedSnapshot {
+            conversation_id: "other-conv".to_owned(),
+            messages: Arc::new(Vec::new()),
+            state: None,
+            live_draft: None,
+            has_older: false,
+            loading_older: false,
+            connected: true,
+            error: None,
+            failed_runs: Vec::new(),
+        };
+        assert!(!state.apply_feed_snapshot(other_conv));
+        assert_eq!(state.messages.len(), 2);
+    }
+
+    #[test]
+    fn classify_snapshot_metadata_refresh_distinguishes_terminal_and_mid_turn() {
+        // Mid-turn message delta -> debounced.
+        assert_eq!(
+            classify_snapshot_metadata_refresh(true, true, true, false),
+            SnapshotMetadataRefresh::Debounced
+        );
+        // Active run transitioned to terminal/None -> immediate!
+        assert_eq!(
+            classify_snapshot_metadata_refresh(true, false, false, true),
+            SnapshotMetadataRefresh::Immediate
+        );
+        assert_eq!(
+            classify_snapshot_metadata_refresh(true, false, true, true),
+            SnapshotMetadataRefresh::Immediate
+        );
+        // No change -> none.
+        assert_eq!(
+            classify_snapshot_metadata_refresh(false, false, false, false),
+            SnapshotMetadataRefresh::None
+        );
+    }
+
+    #[test]
+    fn sort_agents_list_places_main_first_and_sorts_peers_case_insensitively() {
+        let agent = |id: &str, name: &str| AgentSummary {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            emoji: String::new(),
+            workspace: String::new(),
+            description: String::new(),
+            system_prompt: String::new(),
+            rules: None,
+            tools: None,
+            inbox_enabled: false,
+            data_capable: false,
+            claim_tags: None,
+            temperament: None,
+            color: None,
+            avatar: None,
+            space_owner: None,
+            space_id: None,
+            space_lead: false,
+            team_role: None,
+            model_tier: None,
+            profile_id: None,
+            model: None,
+            effort: None,
+            resolved_model: None,
+            model_source: None,
+            mood: Default::default(),
+            active_task: None,
+            pending_inbox_count: 0,
+            pending_approval_count: 0,
+            last_completed_at: None,
+            last_outcome_at: None,
+        };
+        let mut list = vec![
+            agent("z", "zeta"),
+            agent("b", "Alpha"),
+            agent("main", "Dino"),
+            agent("a", "alpha"),
+        ];
+        sort_agents_list(&mut list);
+        let ids: Vec<&str> = list.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(ids, vec!["main", "a", "b", "z"]);
+    }
+
+    #[test]
+    fn active_peer_bot_id_skips_main_and_none() {
+        let mut state = AppState::new_idle();
+        assert_eq!(state.active_peer_bot_id(), None);
+
+        state.active_bot_id = None;
+        assert_eq!(state.active_peer_bot_id(), None);
+
+        state.active_bot_id = Some("main".to_owned());
+        assert_eq!(state.active_peer_bot_id(), None);
+
+        state.active_bot_id = Some("researcher".to_owned());
+        assert_eq!(state.active_peer_bot_id().as_deref(), Some("researcher"));
+    }
+
+    #[test]
+    fn live_draft_updates_version_without_triggering_metadata_refresh() {
+        let mut state = AppState::new_idle();
+        let conv_id = state.active_conversation_id.clone();
+
+        let stream_snap = FeedSnapshot {
+            conversation_id: conv_id.clone(),
+            messages: state.messages.clone(),
+            state: None,
+            live_draft: Some(LiveStreamDraft {
+                run_id: "r1".to_owned(),
+                text: "streaming...".to_owned(),
+                thinking: String::new(),
+            }),
+            has_older: false,
+            loading_older: false,
+            connected: true,
+            error: None,
+            failed_runs: Vec::new(),
+        };
+        let outcome = state.apply_feed_snapshot_outcome(stream_snap);
+        assert!(outcome.notify);
+        assert_eq!(outcome.refresh, SnapshotMetadataRefresh::None);
+        assert_eq!(state.live_draft_version, 1);
+        assert_eq!(
+            state.live_draft.as_ref().map(|d| d.text.as_str()),
+            Some("streaming...")
+        );
+
+        let cleared_snap = FeedSnapshot {
+            conversation_id: conv_id,
+            messages: Arc::new(vec![test_message("m1", ChatRole::Assistant, "streaming... done")]),
+            state: None,
+            live_draft: None,
+            has_older: false,
+            loading_older: false,
+            connected: true,
+            error: None,
+            failed_runs: Vec::new(),
+        };
+        let outcome2 = state.apply_feed_snapshot_outcome(cleared_snap);
+        assert!(outcome2.notify);
+        assert_eq!(state.live_draft_version, 2);
+        assert!(state.live_draft.is_none());
     }
 }

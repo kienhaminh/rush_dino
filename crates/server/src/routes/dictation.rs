@@ -2,8 +2,7 @@ use std::time::Duration;
 
 use axum::{
     extract::{ws::Message, State, WebSocketUpgrade},
-    http::{header, HeaderValue},
-    response::{Html, IntoResponse, Response},
+    response::IntoResponse,
     Json,
 };
 use futures::{SinkExt, StreamExt};
@@ -16,17 +15,8 @@ use crate::{
     state::AppState,
 };
 
-pub async fn client() -> Response {
-    let mut response = Html(include_str!("../dictation/client.html")).into_response();
-    response
-        .headers_mut()
-        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    response.headers_mut().insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("default-src 'none'; script-src 'unsafe-inline'; media-src blob:; connect-src 'none'; base-uri 'none'; frame-ancestors 'none'"));
-    response
-}
-
 pub async fn capabilities(State(state): State<AppState>) -> Json<serde_json::Value> {
-    let available = codex_dictation::available(&state.config_path, &state.credentials_path)
+    let available = codex_dictation::available(state.config_path(), state.credentials_path())
         .await
         .unwrap_or(false);
     Json(
@@ -68,8 +58,8 @@ async fn handle(socket: axum::extract::ws::WebSocket, state: AppState) {
     let (event_tx, mut event_rx) = mpsc::channel(32);
     let (command_tx, command_rx) = mpsc::channel(2);
     let worker = codex_dictation::run(
-        &state.config_path,
-        &state.credentials_path,
+        state.config_path(),
+        state.credentials_path(),
         sdp,
         event_tx,
         command_rx,

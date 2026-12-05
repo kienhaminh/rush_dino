@@ -79,52 +79,134 @@ pub(super) fn apply(
             .match_indices(edit.old_text.as_str())
             .map(|(start, _)| start)
             .collect();
-        match starts.len() {
-            0 => {
-                let reason = if index > 0 && text.contains(edit.old_text.as_str()) {
-                    "oldText was not found after the earlier edits were applied; it matches the \
-                     original file, so an earlier edit in this call changed that text"
-                        .to_owned()
-                } else {
-                    format!(
-                        "oldText was not found. It must match the file exactly, including \
-                         whitespace and indentation.{}",
-                        if quote {
-                            near_match_hint(&current, &edit.old_text)
-                        } else {
-                            String::new()
-                        }
-                    )
-                };
-                return Err(fail(reason));
-            }
-            1 => {}
-            count if !edit.replace_all => {
+        if !starts.is_empty() {
+            if starts.len() > 1 && !edit.replace_all {
                 let lines: Vec<String> = starts
                     .iter()
                     .take(MAX_CANDIDATE_LINES)
                     .map(|start| line_of(&current, *start).to_string())
                     .collect();
-                let more = if count > MAX_CANDIDATE_LINES {
+                let more = if starts.len() > MAX_CANDIDATE_LINES {
                     ", ..."
                 } else {
                     ""
                 };
                 return Err(fail(format!(
-                    "oldText matches {count} times (at lines {}{more}). Include more surrounding \
+                    "oldText matches {} times (at lines {}{more}). Include more surrounding \
                      lines so it matches once, or set replaceAll to replace every match.",
+                    starts.len(),
                     lines.join(", ")
                 )));
             }
-            _ => {}
+            replacements += starts.len();
+            current = current.replace(edit.old_text.as_str(), &edit.new_text);
+            continue;
         }
-        replacements += starts.len();
-        current = current.replace(edit.old_text.as_str(), &edit.new_text);
+
+        if current.contains("\r\n") {
+            let ranges = find_lf_normalized_ranges(&current, &edit.old_text);
+            match ranges.len() {
+                0 => {}
+                count if count > 1 && !edit.replace_all => {
+                    let lines: Vec<String> = ranges
+                        .iter()
+                        .take(MAX_CANDIDATE_LINES)
+                        .map(|(start, _)| line_of(&current, *start).to_string())
+                        .collect();
+                    let more = if count > MAX_CANDIDATE_LINES {
+                        ", ..."
+                    } else {
+                        ""
+                    };
+                    return Err(fail(format!(
+                        "oldText matches {count} times (at lines {}{more}). Include more surrounding \
+                         lines so it matches once, or set replaceAll to replace every match.",
+                        lines.join(", ")
+                    )));
+                }
+                count => {
+                    replacements += count;
+                    current = replace_ranges_with_line_endings(&current, &ranges, &edit.new_text);
+                    continue;
+                }
+            }
+        }
+
+        let reason = if index > 0 && text.contains(edit.old_text.as_str()) {
+            "oldText was not found after the earlier edits were applied; it matches the \
+             original file, so an earlier edit in this call changed that text"
+                .to_owned()
+        } else {
+            format!(
+                "oldText was not found. It must match the file exactly, including \
+                 whitespace and indentation.{}",
+                if quote {
+                    near_match_hint(&current, &edit.old_text)
+                } else {
+                    String::new()
+                }
+            )
+        };
+        return Err(fail(reason));
     }
     Ok(Applied {
         text: current,
         replacements,
     })
+}
+
+fn find_lf_normalized_ranges(haystack: &str, old_text: &str) -> Vec<(usize, usize)> {
+    let old_norm = old_text.replace("\r\n", "\n");
+    if old_norm.is_empty() {
+        return Vec::new();
+    }
+    let mut norm = String::with_capacity(haystack.len());
+    let mut norm_to_orig = Vec::with_capacity(haystack.len() + 1);
+    let mut skip_lf = false;
+    for (idx, ch) in haystack.char_indices() {
+        if skip_lf {
+            skip_lf = false;
+            continue;
+        }
+        if ch == '\r' && haystack[idx + 1..].starts_with('\n') {
+            norm.push('\n');
+            norm_to_orig.push(idx);
+            skip_lf = true;
+            continue;
+        }
+        let start_len = norm.len();
+        norm.push(ch);
+        let char_bytes = norm.len() - start_len;
+        for offset in 0..char_bytes {
+            norm_to_orig.push(idx + offset);
+        }
+    }
+    norm_to_orig.push(haystack.len());
+
+    norm.match_indices(old_norm.as_str())
+        .map(|(start, matched)| (norm_to_orig[start], norm_to_orig[start + matched.len()]))
+        .collect()
+}
+
+fn replace_ranges_with_line_endings(
+    source: &str,
+    ranges: &[(usize, usize)],
+    new_text: &str,
+) -> String {
+    let mut out = String::with_capacity(source.len());
+    let mut cursor = 0;
+    for &(start, end) in ranges {
+        out.push_str(&source[cursor..start]);
+        let segment = &source[start..end];
+        if segment.contains("\r\n") {
+            out.push_str(&new_text.replace("\r\n", "\n").replace('\n', "\r\n"));
+        } else {
+            out.push_str(&new_text.replace("\r\n", "\n"));
+        }
+        cursor = end;
+    }
+    out.push_str(&source[cursor..]);
+    out
 }
 
 /// 1-based line number of byte offset `at`.

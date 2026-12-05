@@ -10,11 +10,8 @@ use rushdino_common::Result;
 
 use super::references_sensitive_file;
 use crate::{
-    runtime_context::{with_tool_execution_context, ToolExecutionContext},
-    system_broker::{
-        InputRequest, InputRequestResult, ShellExecRequest, ShellExecResult, ShellLaunch,
-        SystemBroker,
-    },
+    runtime_context::ToolExecutionContext,
+    system_broker::{ShellExecRequest, ShellExecResult, ShellExecutor, ShellLaunch},
     tool_registry::Tool,
 };
 
@@ -24,7 +21,7 @@ struct MockBroker {
 }
 
 #[async_trait]
-impl SystemBroker for MockBroker {
+impl ShellExecutor for MockBroker {
     async fn execute_shell(&self, request: ShellExecRequest) -> Result<ShellExecResult> {
         *self
             .last_request
@@ -43,12 +40,6 @@ impl SystemBroker for MockBroker {
         Ok(ShellLaunch {
             workspace: request.workspace.clone(),
             cwd: PathBuf::from("/tmp/host"),
-            // Like the real broker on a fenced host under Standard.
-            fence: Some(crate::seatbelt::Fence {
-                writable: vec![request.workspace.clone()],
-                protected: Vec::new(),
-            }),
-            env: vec![],
         })
     }
 
@@ -59,30 +50,12 @@ impl SystemBroker for MockBroker {
     ) -> Result<ShellExecResult> {
         self.execute_shell(request).await
     }
-
-    async fn request_user_input(&self, _request: InputRequest) -> Result<InputRequestResult> {
-        Ok(InputRequestResult::cancelled())
-    }
 }
 
 #[tokio::test]
 async fn shell_exec_forwards_request_to_broker() {
     let broker = Arc::new(MockBroker::default());
-    let policy = Arc::new(std::sync::atomic::AtomicU8::new(0));
-    let tool = super::ShellExecTool::new(
-        30,
-        broker.clone(),
-        PathBuf::from("/tmp/home"),
-        crate::danger::Guard::new_with_reviewer_and_policy(
-            broker.clone(),
-            None,
-            vec![],
-            PathBuf::from("/tmp"),
-            true,
-            None,
-            policy.clone(),
-        ),
-    );
+    let tool = super::ShellExecTool::new(30, broker.clone(), PathBuf::from("/tmp/home"));
 
     let context = ToolExecutionContext {
         actor_id: "main".to_owned(),
@@ -91,8 +64,6 @@ async fn shell_exec_forwards_request_to_broker() {
         run_id: Some("run-1".to_owned()),
         delegation_depth: 0,
         turn: crate::caller::Turn::Agent,
-        permission_policy: crate::caller::PermissionPolicy::FullAccess,
-        permission_task: None,
         workspace_override: None,
         workspace_fenced: false,
         root_run_id: None,
@@ -100,15 +71,16 @@ async fn shell_exec_forwards_request_to_broker() {
         parent_context: None,
         ..Default::default()
     };
-    let output = with_tool_execution_context(
-        context.clone(),
-        tool.execute(json!({
-            "command": "pwd",
-            "cwd": "/tmp/example"
-        })),
-    )
-    .await
-    .expect("tool should succeed");
+    let output = tool
+        .execute_with_context(
+            &context,
+            json!({
+                "command": "pwd",
+                "cwd": "/tmp/example"
+            }),
+        )
+        .await
+        .expect("tool should succeed");
 
     let request = broker
         .last_request
@@ -117,10 +89,6 @@ async fn shell_exec_forwards_request_to_broker() {
         .clone()
         .expect("broker should receive request");
     assert_eq!(request.command, "pwd");
-    assert_eq!(
-        request.permission_policy,
-        crate::caller::PermissionPolicy::Standard
-    );
     assert_eq!(request.timeout_secs, 30);
     assert_eq!(request.host_cwd, Some(PathBuf::from("/tmp/example")));
     assert_eq!(request.session_id.as_deref(), Some("session-1"));
@@ -128,37 +96,17 @@ async fn shell_exec_forwards_request_to_broker() {
     assert_eq!(request.run_id.as_deref(), Some("run-1"));
     assert!(output.contains("cwd: /tmp/host"));
 
-    assert!(with_tool_execution_context(
-        context,
-        tool.execute(json!({"command":"cat credentials.toml"}))
-    )
-    .await
-    .is_err());
-    policy.store(2, std::sync::atomic::Ordering::SeqCst);
-    tool.execute(json!({"command":"cat credentials.toml"}))
+    assert!(tool
+        .execute_with_context(&context, json!({"command":"cat credentials.toml"}))
         .await
-        .unwrap();
-    assert_eq!(
-        broker
-            .last_request
-            .lock()
-            .unwrap()
-            .as_ref()
-            .unwrap()
-            .permission_policy,
-        crate::caller::PermissionPolicy::FullAccess
-    );
+        .is_err());
+    assert!(tool.execute(json!({"command":"cat credentials.toml"})).await.is_err());
 }
 
 #[tokio::test]
 async fn shell_exec_accepts_bounded_long_checks_and_rejects_invalid_deadlines_before_launch() {
     let broker = Arc::new(MockBroker::default());
-    let tool = super::ShellExecTool::new(
-        30,
-        broker.clone(),
-        PathBuf::from("/tmp/home"),
-        crate::danger::Guard::new(broker.clone(), None, vec![], PathBuf::from("/tmp"), true),
-    );
+    let tool = super::ShellExecTool::new(30, broker.clone(), PathBuf::from("/tmp/home"));
     tool.execute(json!({"command":"cargo test --workspace", "timeoutSeconds":900}))
         .await
         .expect("long check admitted");
@@ -194,12 +142,7 @@ async fn shell_exec_accepts_bounded_long_checks_and_rejects_invalid_deadlines_be
 #[tokio::test]
 async fn a_backgrounded_command_is_refused_with_a_hint_and_never_runs() {
     let broker = Arc::new(MockBroker::default());
-    let tool = super::ShellExecTool::new(
-        30,
-        broker.clone(),
-        PathBuf::from("/tmp/home"),
-        crate::danger::Guard::new(broker.clone(), None, vec![], PathBuf::from("/tmp"), true),
-    );
+    let tool = super::ShellExecTool::new(30, broker.clone(), PathBuf::from("/tmp/home"));
     for command in ["npm run dev &", "nohup python -m http.server"] {
         let error = tool
             .execute(json!({ "command": command }))
@@ -212,6 +155,41 @@ async fn a_backgrounded_command_is_refused_with_a_hint_and_never_runs() {
     tool.execute(json!({"command": "cargo build && cargo test"}))
         .await
         .expect("a chained command runs");
+}
+
+#[tokio::test]
+async fn shell_timeout_suggests_background_process() {
+    struct TimeoutBroker;
+    #[async_trait]
+    impl ShellExecutor for TimeoutBroker {
+        async fn execute_shell(&self, _request: ShellExecRequest) -> Result<ShellExecResult> {
+            Err(rushdino_common::AppError::Agent(
+                "shell_exec timed out".to_owned(),
+            ))
+        }
+        async fn prepare_shell(&self, request: &ShellExecRequest) -> Result<ShellLaunch> {
+            Ok(ShellLaunch {
+                workspace: request.workspace.clone(),
+                cwd: PathBuf::from("/tmp"),
+            })
+        }
+        async fn execute_prepared_shell(
+            &self,
+            request: ShellExecRequest,
+            _: ShellLaunch,
+        ) -> Result<ShellExecResult> {
+            self.execute_shell(request).await
+        }
+    }
+
+    let tool = super::ShellExecTool::new(1, Arc::new(TimeoutBroker), PathBuf::from("/tmp/home"));
+    let err = tool
+        .execute(json!({ "command": "sleep 10" }))
+        .await
+        .expect_err("timed out shell should return error")
+        .to_string();
+    assert!(err.contains("timed out"), "{err}");
+    assert!(err.contains("background_process"), "{err}");
 }
 
 #[test]

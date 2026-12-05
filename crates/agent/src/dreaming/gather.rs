@@ -1,12 +1,11 @@
 //! Gather (ADR 0035): a dream reads its scope's conversations since its checkpoint. Failed
-//! tools and rejected approvals become system Observations. Jev picks the user's follow-ups
+//! tools become system Observations. Jev picks the user's follow-ups
 //! that carry feedback; only those turns are read, with the turn they follow, by the runtime
 //! model, which extracts Observations. Provenance comes from who said each line, never from the
 //! model, and an Observation cited to the user's line keeps the user's provenance only when Jev
 //! finds that line says it. Every append commits with the checkpoint it advances, so a dream that stops resumes
 //! without duplicates.
 use rushdino_common::{
-    jev::JevClient,
     models::{Message, Role},
     Result,
 };
@@ -18,9 +17,10 @@ use serde::Deserialize;
 use sqlx::{sqlite::SqliteRow, Row, SqlitePool};
 use uuid::Uuid;
 
-use super::{messages_of, runs, Checkpoint, DreamScope, CONVERSATIONS};
+use crate::jev::JevClient;
+
+use super::{messages_of, runs, Checkpoint, CONVERSATIONS};
 use crate::{
-    danger::APPROVAL_REJECTED,
     observations::{self, split_quotes, Evidence, NewObservation, ObservationKind, Provenance},
     tracing::{traced, Purpose},
 };
@@ -64,7 +64,6 @@ pub(crate) struct Gatherer<'a> {
     pub provider: &'a Provider,
     pub model: &'a str,
     pub dream_id: &'a str,
-    pub scope: &'a DreamScope,
     pub token_budget: u64,
 }
 
@@ -155,14 +154,14 @@ impl Gatherer<'_> {
 
     /// Appends `found`, advances the checkpoint to `to` and counts both, in one transaction.
     async fn commit(&self, found: Vec<NewObservation>, to: Checkpoint, tokens: u64) -> Result<()> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let mut added = 0;
         for observation in &found {
             if observations::append_in(&mut tx, observation, self.dream_id).await? {
                 added += 1;
             }
         }
-        runs::advance(&mut tx, self.scope, to).await?;
+        runs::advance(&mut tx, to).await?;
         runs::count(
             &mut tx,
             self.dream_id,
@@ -255,6 +254,7 @@ impl Gatherer<'_> {
             thinking_level: Some(ThinkingLevel::Off),
             prompt_cache_key: None,
             system_layers: None,
+            mcp_bridge: None,
         };
         let response = traced::chat(self.provider, request, Purpose::Dreaming, None).await?;
         let tokens = tokens_of(&response, &shown);
@@ -535,7 +535,6 @@ fn parse_extracted(content: &str) -> Vec<Item> {
 fn tool_observation(row: &SqliteRow, status: &str) -> Result<Option<NewObservation>> {
     let tool: String = row.try_get("tool_name")?;
     let failure_kind: Option<String> = row.try_get("failure_kind")?;
-    let failure_code: Option<String> = row.try_get("failure_code")?;
     let (kind, signal, content) = match status {
         "failed" => (
             ObservationKind::Trace,
@@ -544,11 +543,6 @@ fn tool_observation(row: &SqliteRow, status: &str) -> Result<Option<NewObservati
                 "The {tool} tool failed ({}).",
                 failure_kind.as_deref().unwrap_or("unknown")
             ),
-        ),
-        "blocked" if failure_code.as_deref() == Some(APPROVAL_REJECTED) => (
-            ObservationKind::Rejection,
-            "approval_denied",
-            format!("The user did not allow a risky {tool} call."),
         ),
         _ => return Ok(None),
     };

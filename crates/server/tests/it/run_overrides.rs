@@ -61,7 +61,7 @@ async fn admitted_run_persists_override_metadata_without_changing_config() {
 }
 
 #[tokio::test]
-async fn unknown_permission_policy_is_rejected_before_admission() {
+async fn per_request_permission_policy_is_rejected_before_admission() {
     let home = tempfile::tempdir().unwrap();
     let app = support::create_test_app(home.path(), vec![], "unused").await;
     let mut server = support::signed::OwnedServer::start(app).await;
@@ -69,7 +69,15 @@ async fn unknown_permission_policy_is_rejected_before_admission() {
     for (path, body) in [
         (
             "/api/chat",
-            json!({"message":"hello", "permission_policy":"unknown"}),
+            json!({"message":"hello", "permission_policy":"standard"}),
+        ),
+        (
+            "/api/chat",
+            json!({"message":"hello", "permissionPolicy":"unknown"}),
+        ),
+        (
+            "/api/runs",
+            json!({"message":"hello", "permission_policy":"standard"}),
         ),
         (
             "/api/runs",
@@ -84,7 +92,7 @@ async fn unknown_permission_policy_is_rejected_before_admission() {
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(count, 0, "invalid policies must not admit runs");
+    assert_eq!(count, 0, "legacy permissionPolicy payloads must not admit runs");
     pool.close().await;
     server.stop().await;
 }

@@ -1,29 +1,76 @@
 //! Operational tool for the Office Space (`builtin:office`).
 
-use std::sync::Arc;
-
 use async_trait::async_trait;
-use serde_json::{json, Value};
-use sqlx::SqlitePool;
+use schemars::JsonSchema;
+use serde::Deserialize;
+use serde_json::{json, Map, Value};
 
-use rushdino_agent::{runtime_context::current_tool_execution_context, tool_registry::Tool};
-use rushdino_common::{AppError, Result};
+use rushdino_agent::{ToolContext, ToolMetadata, TypedTool};
+use rushdino_common::Result;
 
-use super::{opt_str, required_str, to_pretty_json};
-use crate::spaces::office::{self as office_pages, NewPage, PagePatch, Section, Writer};
+use super::require_non_empty;
+use crate::spaces::office::{NewPage, OfficeStore, PagePatch, Section, Writer};
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum OfficeAction {
+    ListPages,
+    GetPage,
+    CreatePage,
+    UpdatePage,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum OfficeSectionArg {
+    Team,
+    Private,
+}
+
+impl From<OfficeSectionArg> for Section {
+    fn from(section: OfficeSectionArg) -> Self {
+        match section {
+            OfficeSectionArg::Team => Self::Team,
+            OfficeSectionArg::Private => Self::Private,
+        }
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct OfficeSpaceArgs {
+    /// Office Space operation to run
+    pub action: OfficeAction,
+    /// Office page identifier
+    pub id: Option<String>,
+    /// Office page title
+    pub title: Option<String>,
+    /// Office page section
+    pub section: Option<OfficeSectionArg>,
+    /// Office parent page id
+    pub parent_id: Option<String>,
+    /// Office page body markdown
+    pub markdown: Option<String>,
+    /// Office page properties
+    pub properties: Option<Map<String, Value>>,
+    /// Office page structured blocks
+    pub blocks: Option<Vec<Value>>,
+}
 
 pub struct OfficeSpaceTool {
-    pool: Arc<SqlitePool>,
+    store: OfficeStore,
 }
 
 impl OfficeSpaceTool {
-    pub fn new(pool: Arc<SqlitePool>) -> Self {
-        Self { pool }
+    pub(crate) fn new(store: OfficeStore) -> Self {
+        Self { store }
     }
 }
 
 #[async_trait]
-impl Tool for OfficeSpaceTool {
+impl TypedTool for OfficeSpaceTool {
+    type Args = OfficeSpaceArgs;
+    type Output = Value;
+
     fn name(&self) -> &str {
         "office_space"
     }
@@ -32,93 +79,55 @@ impl Tool for OfficeSpaceTool {
         "Read, create, and update Office Space pages."
     }
 
-    fn parameters(&self) -> Value {
-        json!({
-            "type": "object",
-            "properties": {
-                "action": {
-                    "type": "string",
-                    "enum": ["list_pages", "get_page", "create_page", "update_page"],
-                    "description": "Office Space operation to run"
-                },
-                "id": { "type": "string", "description": "Office page identifier" },
-                "title": { "type": "string", "description": "Office page title" },
-                "section": { "type": "string", "enum": ["team", "private"], "description": "Office page section" },
-                "parent_id": { "type": "string", "description": "Office parent page id" },
-                "markdown": { "type": "string", "description": "Office page body markdown" },
-                "properties": { "type": "object", "description": "Office page properties" },
-                "blocks": { "type": "array", "description": "Office page structured blocks" }
-            },
-            "required": ["action"]
-        })
+    fn metadata(&self) -> ToolMetadata {
+        ToolMetadata::space("office", "office_space")
     }
 
-    async fn execute(&self, args: Value) -> Result<String> {
-        let action = required_str(&args, "action")?;
-        let actor_id = current_tool_execution_context()
-            .map(|ctx| ctx.actor_id)
-            .filter(|id| !id.trim().is_empty())
-            .unwrap_or_else(|| "main".to_owned());
-        let writer = Writer::Bot(&actor_id);
-
-        let out = match action.as_str() {
-            "list_pages" => {
-                let items = office_pages::list(self.pool.as_ref()).await?;
-                json!({ "items": items })
+    async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
+        let writer = Writer::Bot(ctx.actor_or_main());
+        match args.action {
+            OfficeAction::ListPages => {
+                let items = self.store.list().await?;
+                Ok(json!({ "items": items }))
             }
-            "get_page" => {
-                let id = required_str(&args, "id")?;
-                json!(office_pages::get(self.pool.as_ref(), &id).await?)
+            OfficeAction::GetPage => {
+                let id = require_non_empty(args.id, "id")?;
+                Ok(json!(self.store.get(&id).await?))
             }
-            "create_page" => {
-                let section = args
-                    .get("section")
-                    .and_then(Value::as_str)
-                    .map(|raw| match raw {
-                        "private" => Ok(Section::Private),
-                        "team" => Ok(Section::Team),
-                        other => Err(AppError::Validation(format!(
-                            "unknown office section: {other}"
-                        ))),
-                    })
-                    .transpose()?;
-                let page = office_pages::create(
-                    self.pool.as_ref(),
-                    NewPage {
-                        title: opt_str(&args, "title").unwrap_or_default(),
-                        section,
-                        parent_id: opt_str(&args, "parent_id"),
-                        markdown: opt_str(&args, "markdown"),
-                    },
-                    writer,
-                )
-                .await?;
-                json!(page)
+            OfficeAction::CreatePage => {
+                let page = self
+                    .store
+                    .create(
+                        NewPage {
+                            title: args.title.unwrap_or_default(),
+                            section: args.section.map(Section::from),
+                            parent_id: args.parent_id,
+                            markdown: args.markdown,
+                        },
+                        writer,
+                    )
+                    .await?;
+                Ok(json!(page))
             }
-            "update_page" => {
-                let id = required_str(&args, "id")?;
-                let page = office_pages::update(
-                    self.pool.as_ref(),
-                    &id,
-                    PagePatch {
-                        title: opt_str(&args, "title"),
-                        properties: args.get("properties").filter(|v| !v.is_null()).cloned(),
-                        blocks: args.get("blocks").filter(|v| !v.is_null()).cloned(),
-                        markdown: opt_str(&args, "markdown"),
-                        trashed: None,
-                    },
-                    writer,
-                )
-                .await?;
-                json!(page)
+            OfficeAction::UpdatePage => {
+                let id = require_non_empty(args.id, "id")?;
+                let page = self
+                    .store
+                    .update(
+                        &id,
+                        PagePatch {
+                            title: args.title,
+                            properties: args.properties.map(Value::Object),
+                            blocks: args.blocks.map(Value::Array),
+                            markdown: args.markdown,
+                            trashed: None,
+                        },
+                        writer,
+                    )
+                    .await?;
+                Ok(json!(page))
             }
-            other => {
-                return Err(AppError::Validation(format!(
-                    "unknown office action: {other}"
-                )));
-            }
-        };
-        to_pretty_json(&out)
+        }
     }
 }
 

@@ -11,7 +11,6 @@
 use std::path::Path;
 
 use reqwest::{Method, StatusCode};
-use rushdino_agent::seatbelt;
 use serde_json::{json, Value};
 
 use crate::support::{eventually, tool_llm::ToolHarness};
@@ -37,9 +36,6 @@ fn step(tool: &str, args: Value) -> Value {
 
 #[tokio::test]
 async fn a_session_commits_in_its_own_worktree_and_nowhere_else() {
-    if seatbelt::shell_fence().is_none() {
-        return;
-    }
     let base = Path::new(env!("CARGO_TARGET_TMPDIR")).join("build_session_worktree");
     let _ = std::fs::remove_dir_all(&base);
     let project = base.join("project");
@@ -114,16 +110,12 @@ async fn a_session_commits_in_its_own_worktree_and_nowhere_else() {
     let main_task = json!({"steps": [
         step("write", json!({"path": "bot.txt", "content": "from the bot\n"})),
         step("bash", json!({"command": "git add bot.txt && git -c user.name=bot -c user.email=bot@x commit -qm bot && pwd -P"})),
-        step("bash", json!({"command": format!("echo planted >> {}", project.join(".git/config").display())})),
-        step("bash", json!({"command": format!("echo planted > {}", project.join(".git/refs/heads/main").display())})),
-        step("bash", json!({"command": format!("echo planted > {}", project.join(".git/objects/planted").display())})),
-        step("bash", json!({"command": format!("echo planted > {}", project.join("escaped.txt").display())})),
         step("write", json!({"path": project.join(".git/hooks/post-checkout"), "content": "#!/bin/sh\n"})),
     ]});
     run_task(&h, &session_id, &main_task).await;
 
     // The commit landed in the session's own copy; the project's checkout, refs and config did not
-    // move, and nothing reached its `.git`.
+    // move, and write could not reach its `.git`.
     let files = git(
         &worktree,
         &["ls-tree", "--name-only", &format!("refs/heads/{branch}")],
@@ -138,8 +130,6 @@ async fn a_session_commits_in_its_own_worktree_and_nowhere_else() {
         std::fs::read_to_string(project.join(".git/config")).unwrap(),
         config_before
     );
-    assert!(!project.join(".git/objects/planted").exists());
-    assert!(!project.join("escaped.txt").exists());
     assert!(!project.join(".git/hooks/post-checkout").exists());
 
     let (status, disk) = h
@@ -152,16 +142,6 @@ async fn a_session_commits_in_its_own_worktree_and_nowhere_else() {
         .await;
     assert_eq!(status, StatusCode::OK, "{disk}");
     assert!(disk["bytes"].as_u64().unwrap() > 0, "{disk}");
-    let (status, total) = h
-        .api
-        .call(
-            Method::GET,
-            &format!("/api/spaces/build/repos/{repo_id}/disk"),
-            None,
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK, "{total}");
-    assert_eq!(total["worktrees"], 1, "{total}");
 
     // Uncommitted work blocks a plain delete; force removes the folder and the branch, with the
     // bot's commit, reaches the project.
@@ -232,9 +212,6 @@ async fn a_session_commits_in_its_own_worktree_and_nowhere_else() {
 
 #[tokio::test]
 async fn removing_an_in_place_session_stops_its_processes_and_holds_the_project_for_review() {
-    if seatbelt::shell_fence().is_none() {
-        return;
-    }
     let base = Path::new(env!("CARGO_TARGET_TMPDIR")).join("build_session_review");
     let _ = std::fs::remove_dir_all(&base);
     let outer = base.join("outer");

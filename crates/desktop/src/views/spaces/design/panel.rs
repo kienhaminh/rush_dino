@@ -6,18 +6,13 @@ use gpui::{
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled, div,
     prelude::FluentBuilder as _, px,
 };
-use gpui_component::{
-    Disableable as _, Icon, h_flex, input::Input, scroll::ScrollableElement as _, v_flex,
-};
+use gpui_component::{Disableable as _, Icon, Sizable as _, h_flex, input::Input, scroll::ScrollableElement as _, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 
 use super::{DesignSpaceView, Menu};
 use crate::models::space_design::{Layer, LayerKind};
 use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
-use crate::theme::{
-    RADIUS_CONTROL_SM, RushTheme, TYPE_MICRO, TYPE_SECONDARY, field_control, floating_surface,
-    ghost_button, icon_button, secondary_button,
-};
+use crate::theme::{RADIUS_CONTROL_SM, RADIUS_MD, RushTheme, TYPE_MICRO, TYPE_SECONDARY, ghost_button, icon_button, secondary_button};
 
 fn layer_icon(kind: LayerKind) -> KitIcon {
     match kind {
@@ -101,11 +96,16 @@ impl DesignSpaceView {
                     }))
                     .child(div().truncate().child(f.name.clone()))
             });
-            floating_surface(v_flex(), &rush)
+            v_flex()
                 .occlude()
                 .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_menu_outside(cx)))
                 .w(px(224.0))
                 .p_1()
+                .rounded(RADIUS_MD)
+                .border_1()
+                .border_color(rush.hair)
+                .bg(rush.raised)
+                .shadow(rush.shadow_float())
                 .children(items)
                 .child(div().my_1().h(px(1.0)).bg(rush.hair))
                 .child(
@@ -123,7 +123,7 @@ impl DesignSpaceView {
         let header = window_drag(div().id("design-file-header"))
             .h(WINDOW_HEADER_HEIGHT)
             .flex_shrink_0()
-            .pl(px(14.0))
+            .pl(crate::shell::LIGHTS_INSET)
             .pr(px(10.0))
             .flex()
             .items_center()
@@ -143,19 +143,14 @@ impl DesignSpaceView {
                                 h_flex()
                                     .gap_1()
                                     .min_w_0()
-                                    .child(div().truncate().text_size(TYPE_SECONDARY).font_weight(FontWeight::SEMIBOLD).text_color(rush.text).child(file.name.clone()))
+                                    .child(div().truncate().text_size(TYPE_SECONDARY).font_weight(FontWeight::MEDIUM).text_color(rush.text).child(file.name.clone()))
                                     .child(Icon::new(KitIcon::ChevronDown).size(px(11.0)).flex_shrink_0().text_color(rush.text_subtle)),
                             )
                             .child(div().max_w(px(170.0)).truncate().text_size(TYPE_MICRO).text_color(rush.text_subtle).child(file.path.clone())),
                     )
                     .children(menu.map(|m| div().absolute().top(px(36.0)).left_0().child(gpui::deferred(gpui::anchored().snap_to_window_with_margin(px(8.0)).child(m)).with_priority(1)))),
             )
-            .child(
-                icon_button("design-collapse")
-                    .icon(Icon::new(KitIcon::PanelLeft))
-                    .disabled(true)
-                    .tooltip("Collapse panel"),
-            );
+            .child(icon_button("design-collapse").icon(Icon::new(KitIcon::PanelLeft)).xsmall().disabled(true).tooltip("Collapse panel"));
 
         let form = self.adding.then(|| div().border_t_1().border_color(rush.hair).px_3().py_2().child(self.render_register_form(true, registering, cx)));
 
@@ -166,14 +161,7 @@ impl DesignSpaceView {
             .gap_0p5()
             .child(tab("File", true, rush))
             .child(tab("Assets", false, rush))
-            .child(
-                div().ml_auto().child(
-                    icon_button("design-search-layers")
-                        .icon(Icon::new(KitIcon::Search))
-                        .disabled(true)
-                        .tooltip("Search layers"),
-                ),
-            );
+            .child(div().ml_auto().child(icon_button("design-search-layers").icon(Icon::new(KitIcon::Search)).xsmall().disabled(true).tooltip("Search layers")));
 
         let mut page_rows: Vec<AnyElement> = Vec::new();
         if pages.is_empty() {
@@ -226,6 +214,7 @@ impl DesignSpaceView {
             .border_r_1()
             .border_color(rush.hair)
             .bg(rush.canvas)
+            .rounded_tl(crate::theme::RADIUS_WORK).rounded_bl(crate::theme::RADIUS_WORK)
             .child(header)
             .children(form)
             .children(register_error.filter(|_| !files.is_empty()).map(|e| div().px_3().pb_2().text_size(TYPE_MICRO).text_color(rush.danger).child(e)))
@@ -249,25 +238,22 @@ impl DesignSpaceView {
         v_flex()
             .w_full()
             .gap_2()
-            .child(field_control(Input::new(&self.register_path)))
-            .child(field_control(Input::new(&self.register_name)))
+            .child(Input::new(&self.register_path).small())
+            .child(Input::new(&self.register_name).small())
             .child(
                 h_flex()
                     .justify_end()
                     .gap_2()
                     .when(cancel, |d| {
-                        d.child(
-                            ghost_button("design-register-cancel")
-                                .label("Cancel")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.adding = false;
-                                    cx.notify();
-                                })),
-                        )
+                        d.child(ghost_button("design-register-cancel").label("Cancel").small().on_click(cx.listener(|this, _, _, cx| {
+                            this.adding = false;
+                            cx.notify();
+                        })))
                     })
                     .child(
                         secondary_button("design-register")
                             .label("Add design file")
+                            .small()
                             .disabled(registering || !has_path)
                             .on_click(cx.listener(|this, _, window, cx| this.register(window, cx))),
                     ),
@@ -299,13 +285,13 @@ fn tab(label: &'static str, selected: bool, rush: RushTheme) -> AnyElement {
         .text_size(TYPE_MICRO)
         .font_weight(FontWeight::MEDIUM)
         .when(selected, |d| d.bg(rush.item).text_color(rush.text))
-        .when(!selected, |d| d.text_color(rush.text_subtle).opacity(0.6))
+        .when(!selected, |d| d.text_color(rush.text_subtle))
         .child(label)
         .into_any_element()
 }
 
 fn section_title(title: &'static str, rush: RushTheme) -> AnyElement {
-    div().h(px(32.0)).pl_1p5().flex().items_center().text_size(TYPE_MICRO).font_weight(FontWeight::SEMIBOLD).text_color(rush.text).child(title).into_any_element()
+    div().h(px(32.0)).pl_1p5().flex().items_center().text_size(TYPE_MICRO).font_weight(FontWeight::MEDIUM).text_color(rush.text).child(title).into_any_element()
 }
 
 fn tree_row(ix: usize, row: Row, rush: RushTheme, cx: &mut Context<DesignSpaceView>) -> AnyElement {
@@ -336,7 +322,7 @@ fn tree_row(ix: usize, row: Row, rush: RushTheme, cx: &mut Context<DesignSpaceVi
         .cursor_pointer()
         .text_size(TYPE_MICRO)
         .text_color(rush.text)
-        .when(row.selected, |d| d.bg(rush.accent_surface))
+        .when(row.selected, |d| d.bg(rush.selection))
         .when(!row.selected, |d| d.hover(|d| d.bg(rush.fill)))
         .on_click(cx.listener(move |this, _, _, cx| {
             this.app_state.update(cx, |s, cx| {
@@ -354,6 +340,6 @@ fn tree_row(ix: usize, row: Row, rush: RushTheme, cx: &mut Context<DesignSpaceVi
                 .flex_shrink_0()
                 .text_color(if row.selected { rush.text } else { rush.text_subtle }),
         )
-        .child(div().flex_1().min_w_0().truncate().when(row.kind.is_none(), |d| d.font_weight(FontWeight::SEMIBOLD)).child(row.label))
+        .child(div().flex_1().min_w_0().truncate().when(row.kind.is_none(), |d| d.font_weight(FontWeight::MEDIUM)).child(row.label))
         .into_any_element()
 }

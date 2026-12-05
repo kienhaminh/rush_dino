@@ -13,7 +13,7 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Disableable as _, Icon, IconName, h_flex,
+    Disableable as _, Icon, IconName, Sizable as _, h_flex,
     input::{Input, InputState, Textarea, TextareaState},
     scroll::ScrollableElement as _,
     select::{Select, SelectEvent, SelectItem, SelectState},
@@ -24,11 +24,11 @@ use gpui_kit_assets::IconName as LucideIcon;
 use crate::fonts::mono_font;
 use crate::models::space_pages::has_desktop_page;
 use crate::models::{BundledSpaceSpec, SpaceView};
-use crate::state::AppState;
+use crate::state::{AppState, NavSection};
 use crate::theme::{
     ActiveRushTheme, RADIUS_LG, RADIUS_MD, RushTheme, TYPE_BODY, TYPE_HEADLINE, TYPE_MICRO,
-    TYPE_SECONDARY, TYPE_TITLE, destructive_button, field_area, field_control, field_control_sm,
-    ghost_button, icon_button, primary_button, secondary_button, section_label,
+    TYPE_SECONDARY, TYPE_TITLE, destructive_button, ghost_button, icon_button, primary_button,
+    secondary_button, section_label,
 };
 use helpers::{
     available_space_catalog, display_space_name, format_query_result, format_space_bots_summary,
@@ -72,6 +72,7 @@ pub struct SpacesView {
     selected_space_id: Option<String>,
     synced_presets_for_space: Option<String>,
     toggling_space_id: Option<String>,
+    confirm_uninstall_space_id: Option<String>,
     uninstalling_space_id: Option<String>,
     installing_source: Option<String>,
     install_drawer_open: bool,
@@ -110,7 +111,11 @@ impl SpacesView {
         });
 
         let state_sub = cx.observe(&app_state, |this, state, cx| {
-            let spaces = state.read(cx).spaces.clone();
+            let s = state.read(cx);
+            if s.active_section != NavSection::Spaces {
+                return;
+            }
+            let spaces = s.spaces.clone();
             this.reconcile_selection(&spaces);
             cx.notify();
         });
@@ -148,6 +153,7 @@ impl SpacesView {
             selected_space_id: initial_selected,
             synced_presets_for_space: None,
             toggling_space_id: None,
+            confirm_uninstall_space_id: None,
             uninstalling_space_id: None,
             installing_source: None,
             install_drawer_open: false,
@@ -394,6 +400,7 @@ impl SpacesView {
         };
         let runtime = state.runtime().clone();
 
+        self.confirm_uninstall_space_id = None;
         self.uninstalling_space_id = Some(space_id.clone());
         self.feedback_error = None;
         self.feedback_notice = None;
@@ -507,25 +514,14 @@ impl SpacesView {
             .items_end()
             .gap_3()
             .child(
-                v_flex()
+                div()
                     .flex_1()
                     .min_w_0()
-                    .gap_1()
-                    .child(
-                        div()
-                            .text_size(TYPE_TITLE)
-                            .line_height(px(26.0))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(rush.text)
-                            .child("Spaces"),
-                    )
-                    .child(
-                        div()
-                            .text_size(TYPE_BODY)
-                            .line_height(px(21.0))
-                            .text_color(rush.text_muted)
-                            .child("Each Space is its own workspace, with the tools and bots that fit it."),
-                    ),
+                    .text_size(TYPE_TITLE)
+                    .line_height(px(26.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rush.text)
+                    .child("Spaces"),
             )
             .child(
                 ghost_button("spaces-toggle-package-install")
@@ -578,7 +574,7 @@ impl SpacesView {
                     .w_full()
                     .gap_2()
                     .items_center()
-                    .child(div().flex_1().min_w_0().child(field_control_sm(Input::new(&self.install_source_input))))
+                    .child(div().flex_1().min_w_0().child(Input::new(&self.install_source_input).small()))
                     .child(
                         primary_button("spaces-install-submit")
                             .label(if installing { "Installing…" } else { "Install" })
@@ -603,12 +599,16 @@ impl SpacesView {
     fn render_installed_card(
         &self,
         space: &SpaceView,
+        developer_mode: bool,
         rush: &RushTheme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let space_id = space.id.clone();
         let busy = self.is_busy();
         let is_toggling = self.toggling_space_id.as_deref() == Some(space_id.as_str());
+        let is_uninstalling = self.uninstalling_space_id.as_deref() == Some(space_id.as_str());
+        let confirming_uninstall =
+            !space.enabled && self.confirm_uninstall_space_id.as_deref() == Some(space_id.as_str());
         let is_inspecting =
             self.query_drawer_open && self.selected_space_id.as_deref() == Some(space_id.as_str());
         let bots_summary = format_space_bots_summary(space);
@@ -653,32 +653,82 @@ impl SpacesView {
                                 .ml_auto()
                                 .items_center()
                                 .gap_1()
-                                .child(
-                                    ghost_button(SharedString::from(format!(
-                                        "space-inspect-{space_id}"
-                                    )))
-                                    .label(if is_inspecting { "Hide" } else { "Query" })
-                                    .on_click({
-                                        let space_id = space_id.clone();
-                                        cx.listener(move |this, _, window, cx| {
-                                            this.open_query_drawer(space_id.clone(), window, cx);
+                                .when(developer_mode, |this| {
+                                    this.child(
+                                        ghost_button(SharedString::from(format!(
+                                            "space-inspect-{space_id}"
+                                        )))
+                                        .label(if is_inspecting { "Hide" } else { "Query" })
+                                        .on_click({
+                                            let space_id = space_id.clone();
+                                            cx.listener(move |this, _, window, cx| {
+                                                this.open_query_drawer(space_id.clone(), window, cx);
+                                            })
+                                        }),
+                                    )
+                                })
+                                .when(!space.enabled && !confirming_uninstall, |this| {
+                                    this.child(
+                                        ghost_button(SharedString::from(format!(
+                                            "space-uninstall-{space_id}"
+                                        )))
+                                        .label(if is_uninstalling {
+                                            "Uninstalling…"
+                                        } else {
+                                            "Uninstall"
                                         })
-                                    }),
-                                )
-                                .child(
-                                    ghost_button(SharedString::from(format!(
-                                        "space-toggle-{space_id}"
-                                    )))
-                                    .label(toggle_label)
-                                    .disabled(busy)
-                                    .on_click({
-                                        let next_enabled = !space.enabled;
-                                        let space_id = space_id.clone();
-                                        cx.listener(move |this, _, _, cx| {
-                                            this.toggle_space(space_id.clone(), next_enabled, cx);
-                                        })
-                                    }),
-                                )
+                                        .disabled(busy)
+                                        .on_click({
+                                            let space_id = space_id.clone();
+                                            cx.listener(move |this, _, _, cx| {
+                                                this.confirm_uninstall_space_id =
+                                                    Some(space_id.clone());
+                                                cx.notify();
+                                            })
+                                        }),
+                                    )
+                                })
+                                .when(confirming_uninstall, |this| {
+                                    this.child(
+                                        ghost_button(SharedString::from(format!(
+                                            "space-uninstall-cancel-{space_id}"
+                                        )))
+                                        .label("Cancel")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.confirm_uninstall_space_id = None;
+                                            cx.notify();
+                                        })),
+                                    )
+                                    .child(
+                                        destructive_button(SharedString::from(format!(
+                                            "space-uninstall-confirm-{space_id}"
+                                        )))
+                                        .label("Uninstall")
+                                        .disabled(busy)
+                                        .on_click({
+                                            let space_id = space_id.clone();
+                                            cx.listener(move |this, _, _, cx| {
+                                                this.uninstall_space(space_id.clone(), cx);
+                                            })
+                                        }),
+                                    )
+                                })
+                                .when(!confirming_uninstall, |this| {
+                                    this.child(
+                                        ghost_button(SharedString::from(format!(
+                                            "space-toggle-{space_id}"
+                                        )))
+                                        .label(toggle_label)
+                                        .disabled(busy)
+                                        .on_click({
+                                            let next_enabled = !space.enabled;
+                                            let space_id = space_id.clone();
+                                            cx.listener(move |this, _, _, cx| {
+                                                this.toggle_space(space_id.clone(), next_enabled, cx);
+                                            })
+                                        }),
+                                    )
+                                })
                                 .when(space.enabled && has_desktop_page(&space_id), |this| this.child(
                                     secondary_button(SharedString::from(format!(
                                         "space-open-{space_id}"
@@ -821,7 +871,8 @@ impl SpacesView {
                         .gap_1()
                         .child(section_label("Preset query", &rush))
                         .child(
-                            field_control(Select::new(&self.query_preset_select))
+                            Select::new(&self.query_preset_select)
+                                .small()
                                 .placeholder("Choose a preset…"),
                         ),
                 )
@@ -836,7 +887,7 @@ impl SpacesView {
                             .flex_1()
                             .min_w_0()
                             .font(mono_font(FontWeight::NORMAL))
-                            .child(field_control_sm(Input::new(&self.query_name_input))),
+                            .child(Input::new(&self.query_name_input).small()),
                     )
                     .child(
                         run_query_button
@@ -858,7 +909,7 @@ impl SpacesView {
                 div()
                     .w_full()
                     .font(mono_font(FontWeight::NORMAL))
-                    .child(field_area(Textarea::new(&self.query_params_input))),
+                    .child(Textarea::new(&self.query_params_input)),
             )
             .when_some(self.query_error.clone(), |el, err| {
                 el.child(render_inline_feedback(&err, true, &rush))
@@ -946,6 +997,7 @@ impl SpacesView {
         }
         let rush = *cx.rush_theme();
         let state = self.app_state.read(cx);
+        let developer_mode = state.developer_mode;
         let spaces = state.spaces.clone();
         let catalog = state.space_catalog.clone();
         let available = available_space_catalog(&catalog, &spaces);
@@ -1009,13 +1061,18 @@ impl SpacesView {
                                             spaces
                                                 .iter()
                                                 .map(|space| {
-                                                    self.render_installed_card(space, &rush, cx)
+                                                    self.render_installed_card(
+                                                        space,
+                                                        developer_mode,
+                                                        &rush,
+                                                        cx,
+                                                    )
                                                 })
                                                 .collect(),
                                         )
                                     }),
                             )
-                            .when(self.query_drawer_open, |el| {
+                            .when(developer_mode && self.query_drawer_open, |el| {
                                 el.when_some(selected_space, |el, space| {
                                     el.child(self.render_query_drawer(&space, cx))
                                 })

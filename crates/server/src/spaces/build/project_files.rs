@@ -18,8 +18,6 @@ use super::git_status::{git, is_safe_branch, run, run_capped, RunError};
 pub const MAX_TREE_ENTRIES: usize = 20_000;
 /// The largest file the viewer shows; a bigger one comes back cut at this size.
 pub const MAX_FILE_BYTES: u64 = 1024 * 1024;
-/// The largest raster image the viewer can open.
-const MAX_IMAGE_BYTES: u64 = 10 * 1024 * 1024;
 /// The largest diff returned; a bigger one comes back cut at this size.
 pub const MAX_DIFF_BYTES: usize = 512 * 1024;
 /// The most `git ls-files` output read.
@@ -48,12 +46,6 @@ pub struct FileContent {
     pub truncated: bool,
     /// `None` for a binary file.
     pub content: Option<String>,
-}
-
-#[derive(Debug)]
-pub struct ImageFile {
-    pub content_type: &'static str,
-    pub bytes: Vec<u8>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -95,7 +87,7 @@ pub fn safe_relative_path(raw: &str) -> Result<PathBuf> {
 }
 
 fn is_git_dir(name: &str) -> bool {
-    name.eq_ignore_ascii_case(".git")
+    crate::spaces::is_git_dir(name)
 }
 
 /// `rel` inside `root` after every symlink is resolved; refused when it lands outside `root` or
@@ -265,141 +257,10 @@ fn read_file_blocking(root: &Path, rel: &Path, raw: String) -> Result<FileConten
     })
 }
 
-/// One bounded raster image whose extension and signature agree.
-pub async fn read_image(root: &Path, raw: &str) -> Result<ImageFile> {
-    let rel = safe_relative_path(raw)?;
-    let root = root.to_path_buf();
-    tokio::task::spawn_blocking(move || read_image_blocking(&root, &rel))
-        .await
-        .map_err(|err| AppError::Agent(err.to_string()))?
-}
-
-fn read_image_blocking(root: &Path, rel: &Path) -> Result<ImageFile> {
-    let (file, size) = open_project_file(root, rel).map_err(|err| match err {
-        AppError::NotFound(message) => AppError::Validation(message),
-        other => other,
-    })?;
-    let too_large = || AppError::Validation("image exceeds the 10 MiB limit".into());
-    if size > MAX_IMAGE_BYTES {
-        return Err(too_large());
-    }
-    let mut bytes = Vec::with_capacity(size as usize);
-    file.take(MAX_IMAGE_BYTES + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MAX_IMAGE_BYTES {
-        return Err(too_large());
-    }
-    let extension = rel.extension().and_then(|s| s.to_str()).unwrap_or_default();
-    let (content_type, matches) = match extension.to_ascii_lowercase().as_str() {
-        "png" => ("image/png", bytes.starts_with(b"\x89PNG\r\n\x1a\n")),
-        "jpg" | "jpeg" => ("image/jpeg", bytes.starts_with(b"\xff\xd8\xff")),
-        "gif" => (
-            "image/gif",
-            bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a"),
-        ),
-        "webp" => (
-            "image/webp",
-            bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP"),
-        ),
-        "avif" => (
-            "image/avif",
-            matches!(bytes.get(4..12), Some(b"ftypavif" | b"ftypavis")),
-        ),
-        "bmp" => ("image/bmp", bytes.starts_with(b"BM")),
-        "ico" => ("image/x-icon", bytes.starts_with(b"\0\0\x01\0")),
-        _ => return Err(AppError::Validation("unsupported image extension".into())),
-    };
-    if !matches {
-        return Err(AppError::Validation(format!(
-            "file signature does not match {content_type}"
-        )));
-    }
-    Ok(ImageFile {
-        content_type,
-        bytes,
-    })
-}
-
 fn open_project_file(root: &Path, rel: &Path) -> Result<(std::fs::File, u64)> {
-    let raw = rel.display();
+    let raw = rel.display().to_string();
     let (root, target) = resolve_inside(root, rel)?;
-    let file = open_regular(&target)
-        .ok_or_else(|| AppError::Validation(format!("`{raw}` is not a regular file")))?;
-    // The folder can change between the check and the open: the file opened must still sit at a
-    // path inside the project, or a swapped-in symlink led somewhere else.
-    if !opened_inside(&file, &root) {
-        return Err(outside(rel));
-    }
-    let meta = file.metadata()?;
-    #[cfg(unix)]
-    {
-        // A hard link has no path that tells where its other names are; it may be a file from
-        // outside the project.
-        use std::os::unix::fs::MetadataExt;
-        if meta.nlink() > 1 {
-            return Err(AppError::Validation(format!(
-                "`{raw}` is a hard link, which the panel does not open"
-            )));
-        }
-    }
-    Ok((file, meta.len()))
-}
-
-/// Opens `path` for reading without following a final symlink and without blocking on a FIFO,
-/// and only when it is a regular file.
-fn open_regular(path: &Path) -> Option<std::fs::File> {
-    let mut options = std::fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        // `path` is canonical, so it holds no symlink; on macOS `O_NOFOLLOW_ANY` refuses one
-        // swapped into any of its folders since.
-        #[cfg(target_os = "macos")]
-        let flags = libc::O_NOFOLLOW_ANY | libc::O_NONBLOCK;
-        #[cfg(not(target_os = "macos"))]
-        let flags = libc::O_NOFOLLOW | libc::O_NONBLOCK;
-        options.custom_flags(flags);
-    }
-    let file = options.open(path).ok()?;
-    file.metadata().ok()?.is_file().then_some(file)
-}
-
-/// Whether the open file's own path, as the system reports it, is inside `root` and not in a
-/// `.git` folder.
-fn opened_inside(file: &std::fs::File, root: &Path) -> bool {
-    let Some(path) = open_path(file) else {
-        return false;
-    };
-    path.strip_prefix(root).is_ok_and(|rel| {
-        rel.components().all(
-            |c| matches!(c, Component::Normal(part) if !is_git_dir(part.to_str().unwrap_or_default())),
-        )
-    })
-}
-
-#[cfg(target_os = "macos")]
-fn open_path(file: &std::fs::File) -> Option<PathBuf> {
-    use std::os::fd::AsRawFd;
-    use std::os::unix::ffi::OsStrExt;
-    let mut buf = vec![0u8; libc::PATH_MAX as usize];
-    // SAFETY: `F_GETPATH` writes a NUL-terminated path of at most `PATH_MAX` bytes into `buf`.
-    let rc = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETPATH, buf.as_mut_ptr()) };
-    if rc == -1 {
-        return None;
-    }
-    let len = buf.iter().position(|&b| b == 0)?;
-    Some(PathBuf::from(std::ffi::OsStr::from_bytes(&buf[..len])))
-}
-
-#[cfg(target_os = "linux")]
-fn open_path(file: &std::fs::File) -> Option<PathBuf> {
-    use std::os::fd::AsRawFd;
-    std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd())).ok()
-}
-
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
-fn open_path(_: &std::fs::File) -> Option<PathBuf> {
-    None
+    crate::spaces::open_verified_file_inside(&root, &target, &raw, true)
 }
 
 /// Text when the bytes are UTF-8 without NUL bytes; a cut file may end inside a character.

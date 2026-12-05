@@ -5,8 +5,11 @@ use serde_json::{json, Value};
 
 use rushdino_common::{AppError, Result};
 
-use crate::memory_scope::RecallScopes;
-use crate::observations::ObservationStore;
+use crate::{
+    memory_scope::RecallScopes,
+    observations::ObservationStore,
+    runtime_context::ToolExecutionContext,
+};
 
 const DEFAULT_MAX_RESULTS: usize = 10;
 
@@ -19,11 +22,16 @@ impl MemoryRecall {
         Self { observations }
     }
 
-    /// Unconsolidated Observations that share a query term.
-    async fn observations(&self, query: &str, limit: usize) -> Result<Vec<Value>> {
+    /// Unconsolidated Observations that share a query term in `scopes`.
+    async fn observations(
+        &self,
+        scopes: &RecallScopes,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<Value>> {
         Ok(self
             .observations
-            .search_unconsolidated(query, limit)
+            .search_unconsolidated(query, limit, scopes)
             .await?
             .into_iter()
             .map(|observation| {
@@ -40,12 +48,16 @@ impl MemoryRecall {
             .collect())
     }
 
-    /// Active Memory records in the scopes the running turn may recall.
-    async fn records(&self, query: &str, limit: usize) -> Result<Vec<Value>> {
+    /// Active Memory records in the scopes `context` may recall.
+    async fn records(
+        &self,
+        scopes: &RecallScopes,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<Value>> {
         let pool = self.observations.pool();
-        let scopes = RecallScopes::current(pool).await.keys();
         Ok(
-            crate::dreaming::records::search_memory(pool, query, limit, &scopes)
+            crate::dreaming::records::search_memory(pool, query, limit, &scopes.keys())
                 .await?
                 .into_iter()
                 .map(|record| {
@@ -72,7 +84,7 @@ impl MemoryRecall {
     }
 
     /// Searches Memory.
-    pub async fn run(&self, args: Value) -> Result<String> {
+    pub async fn run(&self, context: &ToolExecutionContext, args: Value) -> Result<String> {
         let query = args
             .get("query")
             .and_then(Value::as_str)
@@ -83,12 +95,15 @@ impl MemoryRecall {
             .map(|n| n as usize)
             .unwrap_or(DEFAULT_MAX_RESULTS)
             .clamp(1, 50);
+        let pool = self.observations.pool();
+        let scopes =
+            RecallScopes::for_turn(pool, &context.actor_id, context.mission_id.as_deref()).await;
         let result = json!({
             "query": query,
-            "memory": Self::or_empty("memory", self.records(query, max_results).await),
+            "memory": Self::or_empty("memory", self.records(&scopes, query, max_results).await),
             "observations": Self::or_empty(
                 "observations",
-                self.observations(query, max_results).await,
+                self.observations(&scopes, query, max_results).await,
             ),
         });
         serde_json::to_string_pretty(&result).map_err(|e| AppError::Agent(e.to_string()))

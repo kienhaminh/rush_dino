@@ -1,0 +1,298 @@
+//! Runtime Server guardrail & execution orchestrator (Layer 4):
+//! runs a single [`ToolInvocation`] with abort checks, metrics observation, prompt-injection
+//! argument scanning, explicit context passing, panic catching, timeouts, and presentation validation.
+
+use std::sync::Arc;
+use std::time::Instant;
+
+use futures::FutureExt;
+use rushdino_common::{AppError, RichContent};
+use rushdino_security::{taint::TaintLevel, validation::scan_prompt_injection};
+use tokio::sync::mpsc;
+
+use crate::{
+    engine::present_message::PresentMessageResult,
+    react_loop::StreamingEvent,
+    tool_call_metrics::{StartedInvocation, ToolCallObserver, ToolFailure, NOT_CONFIGURED},
+    tool_contract::ToolInvocation,
+    tool_registry::ToolRegistry,
+};
+
+pub(crate) struct ExecutionOutcome {
+    pub invocation: ToolInvocation,
+    pub output: String,
+    pub is_error: bool,
+    pub duration_ms: i64,
+    pub failure_kind: Option<String>,
+    pub observer_id: Option<String>,
+    pub presented: Option<RichContent>,
+}
+
+pub(crate) async fn execute_invocation(
+    invocation: ToolInvocation,
+    registry: Arc<ToolRegistry>,
+    base_taint: TaintLevel,
+    event_tx: Option<mpsc::Sender<StreamingEvent>>,
+    observer: Option<ToolCallObserver>,
+    redactor: Option<Arc<rushdino_security::SecretRedactor>>,
+) -> ExecutionOutcome {
+    let call_summary = rushdino_common::models::ToolCall {
+        id: invocation.call_id.clone(),
+        name: invocation.tool_name.clone(),
+        arguments: invocation.arguments.clone(),
+    };
+    if let Err(error) = crate::runtime::check_active_execution(Some(&invocation.context)).await {
+        return ExecutionOutcome {
+            invocation,
+            output: error.to_string(),
+            is_error: true,
+            duration_ms: 0,
+            failure_kind: Some("aborted".to_owned()),
+            observer_id: None,
+            presented: None,
+        };
+    }
+
+    let observer_handle: Option<StartedInvocation> = if let Some(observer) = &observer {
+        observer.start(&call_summary).await
+    } else {
+        None
+    };
+
+    let (output, is_error, duration_ms, failure, presented) = run_guarded(
+        &invocation,
+        &registry,
+        base_taint,
+        event_tx.as_ref(),
+        redactor.as_deref(),
+    )
+    .await;
+
+    let observer_id = if let Some(observer) = &observer {
+        observer
+            .finish(observer_handle, &output, duration_ms, failure.as_ref())
+            .await
+    } else {
+        None
+    };
+
+    ExecutionOutcome {
+        invocation,
+        output,
+        is_error,
+        duration_ms,
+        failure_kind: failure.map(|f| f.kind.to_owned()),
+        observer_id,
+        presented,
+    }
+}
+
+async fn run_guarded(
+    invocation: &ToolInvocation,
+    registry: &ToolRegistry,
+    base_taint: TaintLevel,
+    event_tx: Option<&mpsc::Sender<StreamingEvent>>,
+    redactor: Option<&rushdino_security::SecretRedactor>,
+) -> (
+    String,
+    bool,
+    i64,
+    Option<ToolFailure>,
+    Option<RichContent>,
+) {
+    let args_str = serde_json::to_string(&invocation.arguments).unwrap_or_default();
+    let redacted_args = || match redactor {
+        Some(redactor) => redactor.redact(&args_str),
+        None => args_str.clone(),
+    };
+    if invocation.tool_name.is_empty() {
+        tracing::warn!(
+            id = %invocation.call_id,
+            args = %redacted_args(),
+            "skipping tool call with empty name — likely a malformed provider response"
+        );
+        return (
+            "tool call skipped: empty tool name".to_owned(),
+            true,
+            0,
+            Some(ToolFailure::new("invalid_arguments", false)),
+            None,
+        );
+    }
+
+    tracing::info!(
+        tool = %invocation.tool_name,
+        args = %redacted_args(),
+        "tool call started"
+    );
+    emit_event(
+        event_tx,
+        StreamingEvent::ToolStart {
+            tool_call_id: invocation.call_id.clone(),
+            tool_name: invocation.tool_name.clone(),
+            args: invocation.arguments.clone(),
+        },
+    )
+    .await;
+
+    // Scan tool arguments for injected content smuggled through tool outputs or user input.
+    let scan = scan_prompt_injection(&args_str);
+    let effective_taint = base_taint.max(scan.taint);
+
+    if effective_taint >= TaintLevel::Malicious {
+        tracing::warn!(
+            tool = %invocation.tool_name,
+            score = scan.score,
+            "blocking tool execution: malicious taint level in arguments"
+        );
+        let msg =
+            "tool execution blocked: high-confidence prompt injection detected in arguments"
+                .to_owned();
+        emit_tool_end(event_tx, invocation, &msg, true).await;
+        return (
+            msg,
+            true,
+            0,
+            Some(ToolFailure::new("security_block", true)),
+            None,
+        );
+    }
+
+    if effective_taint >= TaintLevel::Suspicious {
+        tracing::warn!(
+            tool = %invocation.tool_name,
+            score = scan.score,
+            "suspicious taint in tool arguments; executing with caution"
+        );
+    }
+
+    let Some(tool) = registry.get(&invocation.tool_name) else {
+        tracing::warn!(tool = %invocation.tool_name, "tool call failed: tool not found");
+        let kind = if registry.is_disabled(&invocation.tool_name) {
+            "disabled_tool"
+        } else {
+            "unknown_tool"
+        };
+        let msg = "tool not found".to_owned();
+        emit_tool_end(event_tx, invocation, &msg, true).await;
+        return (
+            msg,
+            true,
+            0,
+            Some(ToolFailure::new(kind, kind == "disabled_tool")),
+            None,
+        );
+    };
+
+    let start = Instant::now();
+    let execution = std::panic::AssertUnwindSafe(
+        tool.execute_with_context(&invocation.context, invocation.arguments.clone()),
+    )
+    .catch_unwind();
+    let finished = match tool.timeout() {
+        Some(limit) => tokio::time::timeout(limit, execution)
+            .await
+            .map_err(|_| limit),
+        None => Ok(execution.await),
+    };
+    let (mut output, mut is_error, mut failure) = match finished {
+        Ok(Ok(Ok(value))) => (value, false, None),
+        Ok(Ok(Err(err))) => {
+            let failure = ToolFailure::from_error(&err);
+            let output = match err {
+                AppError::ProviderFailed(failure) => failure.message,
+                AppError::Refused {
+                    code: NOT_CONFIGURED,
+                    message,
+                    ..
+                } => message,
+                err => err.to_string(),
+            };
+            (output, true, Some(failure))
+        }
+        Ok(Err(panic)) => {
+            let message = format!(
+                "`{}` panicked: {}",
+                invocation.tool_name,
+                panic_message(&*panic)
+            );
+            tracing::error!(tool = %invocation.tool_name, %message, "tool call panicked");
+            (message, true, Some(ToolFailure::new("crashed", false)))
+        }
+        Err(limit) => {
+            let message = format!(
+                "`{}` did not finish within {}s",
+                invocation.tool_name,
+                limit.as_secs()
+            );
+            (message, true, Some(ToolFailure::new("timeout", false)))
+        }
+    };
+    let duration_ms = start.elapsed().as_millis() as i64;
+    let mut presented = None;
+    if !is_error && invocation.tool_name == "send_user" {
+        match PresentMessageResult::decode(&output) {
+            Ok(Some(envelope)) => {
+                output = envelope.output;
+                presented = Some(envelope.rich_content);
+            }
+            Ok(None) => {
+                if let Ok(rich_content) = RichContent::from_tool_value(&invocation.arguments) {
+                    presented = Some(rich_content);
+                }
+            }
+            Err(error) => {
+                tracing::error!(%error, "message tool returned an invalid presentation result");
+                output = "message presentation could not be validated".to_owned();
+                is_error = true;
+                failure = Some(ToolFailure::new("invalid_arguments", false));
+            }
+        }
+    }
+
+    if let Some(redactor) = redactor {
+        output = redactor.redact(&output);
+    }
+
+    tracing::info!(
+        tool = %invocation.tool_name,
+        is_error = is_error,
+        duration_ms = duration_ms,
+        result = %output.chars().take(200).collect::<String>(),
+        "tool call finished"
+    );
+    emit_tool_end(event_tx, invocation, &output, is_error).await;
+    (output, is_error, duration_ms, failure, presented)
+}
+
+async fn emit_event(event_tx: Option<&mpsc::Sender<StreamingEvent>>, event: StreamingEvent) {
+    if let Some(tx) = event_tx {
+        let _ = tx.send(event).await;
+    }
+}
+
+async fn emit_tool_end(
+    event_tx: Option<&mpsc::Sender<StreamingEvent>>,
+    invocation: &ToolInvocation,
+    result: &str,
+    is_error: bool,
+) {
+    emit_event(
+        event_tx,
+        StreamingEvent::ToolEnd {
+            tool_call_id: invocation.call_id.clone(),
+            tool_name: invocation.tool_name.clone(),
+            result: result.to_owned(),
+            is_error,
+        },
+    )
+    .await;
+}
+
+fn panic_message(panic: &(dyn std::any::Any + Send)) -> String {
+    panic
+        .downcast_ref::<&str>()
+        .map(|message| (*message).to_owned())
+        .or_else(|| panic.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "the tool panicked".to_owned())
+}

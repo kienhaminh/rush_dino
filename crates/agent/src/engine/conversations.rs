@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use rushdino_common::models::{ConversationKind, Role};
 use rushdino_common::{models::Message, Result};
-use rushdino_providers::{catalog::context_budget, Provider};
+use rushdino_providers::{catalog::context_budget_with, Provider};
 
 impl super::AgentEngine {
     pub async fn list_owned_conversations(
@@ -132,7 +132,11 @@ impl super::AgentEngine {
         let Some(measured) = crate::idle_compaction::measurement(&mut connection, id).await? else {
             return Ok(None);
         };
-        let limit = context_budget(&measured.model, self.config.max_context_tokens);
+        let limit = context_budget_with(
+            &measured.model,
+            self.config.max_context_tokens,
+            self.config.context_window_lookup.as_ref(),
+        );
         if crate::idle_compaction::eligible(
             &mut connection,
             id,
@@ -182,7 +186,11 @@ impl super::AgentEngine {
         let context_model = format!("{}/{model}", provider.label());
         self.runtime
             .with_idle_conversation_lane(conversation_id, async {
-                let max_tokens = context_budget(model, self.config.max_context_tokens);
+                let max_tokens = context_budget_with(
+                    model,
+                    self.config.max_context_tokens,
+                    self.config.context_window_lookup.as_ref(),
+                );
                 if let Some(settings) = idle {
                     if !crate::idle_compaction::eligible(
                         &mut *self.pool.acquire().await?,
@@ -222,6 +230,7 @@ impl super::AgentEngine {
                 let auth_method = match provider.kind_and_auth().1 {
                     rushdino_common::config::AuthMethod::ApiKey => "apikey",
                     rushdino_common::config::AuthMethod::OAuth => "oauth",
+                    rushdino_common::config::AuthMethod::Cli => "cli",
                 };
                 let trace = crate::tracing::TraceContext::root(
                     self.tracer.clone(),
@@ -340,9 +349,11 @@ impl super::AgentEngine {
             .processes
             .stop_conversation(id, crate::background_processes::reason::RESET)
             .await;
-        self.process_launcher.guard.clear_session_grants(id);
         let cleared = self.runtime.delete_session_runs(id).await?;
         self.pending_assistant_runs.clear(&cleared).await;
+        if let Some(bus) = self.live_stream_bus() {
+            bus.reset_conversation(id);
+        }
         Ok(())
     }
 }

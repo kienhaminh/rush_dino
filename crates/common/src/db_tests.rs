@@ -829,10 +829,18 @@ async fn an_upgrade_with_projects_keeps_install_wide_data_and_drops_the_rest() {
         remaining("SELECT id FROM derived_records ORDER BY id").await,
         ["r-global"]
     );
-    assert_eq!(
-        remaining("SELECT scope FROM dream_checkpoints").await,
-        ["global"]
-    );
+    let checkpoint_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM dream_checkpoints")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(checkpoint_count, 1);
+    let checkpoint_scope_cols: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM pragma_table_info('dream_checkpoints') WHERE name='scope'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(checkpoint_scope_cols, 0);
     assert_eq!(
         remaining("SELECT id FROM observations ORDER BY id").await,
         ["o-global"]
@@ -1057,8 +1065,8 @@ async fn bot_managed_brain_upgrade_keeps_dreaming_rows_and_their_references() {
         "pending edits leave their inputs as they were"
     );
     assert!(sqlx::query(
-        "INSERT INTO dream_changes (id, dream_id, scope, operation, status, created_at) \
-         VALUES ('no-merge', 'dream', 'global', 'pin_merge', 'applied', 'now')",
+        "INSERT INTO dream_changes (id, dream_id, operation, status, created_at) \
+         VALUES ('no-merge', 'dream', 'pin_merge', 'applied', 'now')",
     )
     .execute(&upgraded)
     .await
@@ -1068,8 +1076,8 @@ async fn bot_managed_brain_upgrade_keeps_dreaming_rows_and_their_references() {
         .await
         .unwrap();
     sqlx::query(
-        "INSERT INTO dream_changes (id, dream_id, scope, operation, pin_id, status, created_at) \
-         VALUES ('pin-change', 'dream', 'global', 'pin_delete', 'pin', 'applied', 'now')",
+        "INSERT INTO dream_changes (id, dream_id, operation, pin_id, status, created_at) \
+         VALUES ('pin-change', 'dream', 'pin_delete', 'pin', 'applied', 'now')",
     )
     .execute(&upgraded)
     .await
@@ -1336,5 +1344,171 @@ async fn a_v0_1_3_telegram_setup_survives_the_upgrade() {
     assert!(
         prebaseline_backups(home.path()).is_empty(),
         "an upgrade is never a reset"
+    );
+}
+
+#[tokio::test]
+async fn dropping_dream_scope_preserves_rows_foreign_keys_and_fts() {
+    let home = tempfile::tempdir().unwrap();
+    let db_path = home.path().join("data.db");
+    let pool = init_pool(&db_path).await.unwrap();
+    let before_drop_scope = sqlx::migrate::Migrator {
+        migrations: MIGRATOR
+            .iter()
+            .take_while(|m| m.version < 20261202140000)
+            .cloned()
+            .collect::<Vec<_>>()
+            .into(),
+        ..sqlx::migrate::Migrator::DEFAULT
+    };
+    before_drop_scope.run(&pool).await.unwrap();
+
+    for statement in [
+        "INSERT INTO dream_runs (id, scope, trigger, status, started_at) \
+         VALUES ('dream-1', 'global', 'manual', 'completed', 'now')",
+        "INSERT OR REPLACE INTO dream_checkpoints (scope, message_rowid, tool_rowid, observation_sequence, updated_at, measured_rowid) \
+         VALUES ('global', 12, 3, 7, 'now', 9)",
+        "INSERT INTO observations (id, source_id, provenance, kind, content, created_at) \
+         VALUES ('obs-1', 'src-1', 'user', 'correction', 'skill:handoff test', 'now')",
+        "INSERT INTO dream_skill_proposals (id, dream_id, scope, skill, base_hash, candidate, diff, rationale, evidence_json, through_sequence, status, created_at) \
+         VALUES ('prop-1', 'dream-1', 'global', 'handoff', 'h0', 'c', 'd', 'r', '[]', 7, 'proposed', 'now')",
+        "INSERT INTO dream_skill_checkpoints (scope, skill, through_sequence) \
+         VALUES ('global', 'handoff', 7)",
+        "INSERT INTO dream_skill_skipped_observations (scope, skill, observation_id, reason, created_at) \
+         VALUES ('global', 'handoff', 'obs-1', 'too large', 'now')",
+        "INSERT INTO derived_records (id, scope, kind, subject, attribute, claim_scope, polarity, text, status, created_at, updated_at) \
+         VALUES ('rec-1', 'global', 'memory', 'deploy', 'schedule', 'global', 'positive', 'Nightly builds deploy cleanly.', 'active', 'now', 'now')",
+        "INSERT INTO dream_changes (id, dream_id, scope, operation, record_id, status, created_at) \
+         VALUES ('chg-1', 'dream-1', 'global', 'add', 'rec-1', 'applied', 'now')",
+    ] {
+        sqlx::query(statement).execute(&pool).await.unwrap();
+    }
+    pool.close().await;
+
+    let upgraded = open_and_migrate(&db_path).await.unwrap();
+    let fk_violations: Vec<(String,)> =
+        sqlx::query_as("SELECT \"table\" FROM pragma_foreign_key_check")
+            .fetch_all(&upgraded)
+            .await
+            .unwrap();
+    assert!(fk_violations.is_empty(), "{fk_violations:?}");
+
+    let remaining_scope_cols: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM sqlite_master m, pragma_table_info(m.name) c \
+         WHERE m.type='table' AND c.name='scope' \
+         AND m.name IN ('dream_runs','dream_checkpoints','dream_skill_proposals',\
+         'dream_skill_checkpoints','dream_skill_skipped_observations','derived_records','dream_changes')",
+    )
+    .fetch_one(&upgraded)
+    .await
+    .unwrap();
+    assert_eq!(remaining_scope_cols, 0);
+
+    let checkpoint: (i64, i64, i64, i64) = sqlx::query_as(
+        "SELECT message_rowid, tool_rowid, observation_sequence, measured_rowid \
+         FROM dream_checkpoints WHERE singleton=1",
+    )
+    .fetch_one(&upgraded)
+    .await
+    .unwrap();
+    assert_eq!(checkpoint, (12, 3, 7, 9));
+
+    let fts_hits: Vec<String> = sqlx::query_scalar(
+        "SELECT r.id FROM derived_records_fts f \
+         JOIN derived_records r ON f.rowid = r.rowid \
+         WHERE derived_records_fts MATCH 'deploy'",
+    )
+    .fetch_all(&upgraded)
+    .await
+    .unwrap();
+    assert_eq!(fts_hits, ["rec-1"]);
+}
+
+#[tokio::test]
+async fn performance_indexes_and_pragmas_are_applied() {
+    let home = tempfile::tempdir().unwrap();
+    let db_path = home.path().join("data.db");
+    let pool = open_and_migrate(&db_path).await.unwrap();
+
+    assert_eq!(pool.options().get_max_connections(), 12);
+    let cache_size: i64 = sqlx::query_scalar("PRAGMA cache_size")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(cache_size, -32000);
+    let mmap_size: i64 = sqlx::query_scalar("PRAGMA mmap_size")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(mmap_size, 134_217_728);
+    let busy_timeout: i64 = sqlx::query_scalar("PRAGMA busy_timeout")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(busy_timeout, 10_000);
+
+    let redundant_exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_observations_sequence')",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(!redundant_exists, "redundant idx_observations_sequence should be dropped");
+
+    let expected_indexes = [
+        "idx_agent_messages_created_id",
+        "idx_agent_messages_active_state",
+        "idx_agent_messages_state_created",
+        "idx_agent_messages_attention",
+        "idx_agent_messages_reply_to",
+        "idx_agent_messages_root_conv",
+        "idx_agent_messages_from_to_created",
+        "idx_runtime_runs_active",
+        "idx_runtime_runs_updated",
+        "idx_runtime_runs_completed",
+        "idx_trace_spans_kind_started",
+        "idx_trace_spans_roots_created",
+        "idx_usage_metrics_created",
+        "idx_messages_created",
+        "idx_conversations_owner_kind_updated",
+        "idx_conversations_created",
+        "idx_derived_records_kind_status_target",
+        "idx_dream_changes_status_gate",
+        "idx_dream_changes_record",
+        "idx_dream_regression_cases_record_created",
+        "idx_agent_loop_runs_message",
+        "idx_tool_logs_created",
+        "idx_tool_invocations_created_status",
+        "idx_bot_tasks_pos_updated",
+        "idx_channels_state_created",
+        "idx_agent_loops_last_status_updated",
+        "idx_observations_kind_created",
+    ];
+    for name in expected_indexes {
+        let exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='index' AND name=?)",
+        )
+        .bind(name)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert!(exists, "missing performance index {name}");
+    }
+
+    // Verify key queries plan via indexes rather than full table scans.
+    let plan: Vec<(i64, i64, i64, String)> = sqlx::query_as(
+        "EXPLAIN QUERY PLAN SELECT id FROM agent_messages WHERE state IN ('pending', 'processing') ORDER BY created_at DESC",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert!(
+        plan.iter().any(|(_, _, _, detail)| {
+            detail.contains("idx_agent_messages_active_state")
+                || detail.contains("idx_agent_messages_state_created")
+        }) && !plan
+            .iter()
+            .any(|(_, _, _, detail)| detail.contains("SCAN agent_messages")),
+        "unexpected query plan: {plan:?}"
     );
 }

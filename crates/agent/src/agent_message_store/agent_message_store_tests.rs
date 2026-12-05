@@ -32,7 +32,7 @@ fn each_queue_has_its_own_inbox_conversation() {
 
 #[tokio::test]
 async fn messages_to_one_teammate_from_two_conversations_land_in_two_queues() {
-    use crate::runtime_context::{with_tool_execution_context, ToolExecutionContext};
+    use crate::runtime_context::ToolExecutionContext;
 
     let pool = sqlx::SqlitePool::connect(":memory:").await.unwrap();
     rushdino_common::db::run_migrations(&pool).await.unwrap();
@@ -45,8 +45,6 @@ async fn messages_to_one_teammate_from_two_conversations_land_in_two_queues() {
         run_id: None,
         delegation_depth: 0,
         turn: crate::caller::Turn::Agent,
-        permission_policy: crate::caller::PermissionPolicy::default(),
-        permission_task: None,
         workspace_override: None,
         workspace_fenced: false,
         root_run_id: None,
@@ -55,18 +53,19 @@ async fn messages_to_one_teammate_from_two_conversations_land_in_two_queues() {
         ..Default::default()
     };
     for conversation in ["desktop", "chat-7"] {
-        with_tool_execution_context(
-            context(conversation),
-            store.send(
-                "main",
-                "ankylo",
-                "fix it",
-                super::AgentMessageState::Pending,
-                None,
-            ),
-        )
-        .await
-        .unwrap();
+        store
+            .send_structured(
+                super::SendMessageOptions {
+                    from: "main".to_owned(),
+                    to: "ankylo".to_owned(),
+                    content: "fix it".to_owned(),
+                    state: super::AgentMessageState::Pending,
+                    ..Default::default()
+                }
+                .with_execution_context(&context(conversation)),
+            )
+            .await
+            .unwrap();
     }
     let mut keys: Vec<String> =
         sqlx::query_scalar("SELECT DISTINCT queue_key FROM agent_messages WHERE to_agent='ankylo'")
@@ -75,71 +74,6 @@ async fn messages_to_one_teammate_from_two_conversations_land_in_two_queues() {
             .unwrap();
     keys.sort();
     assert_eq!(keys, ["ankylo@chat-7", "ankylo@desktop"]);
-}
-
-#[tokio::test]
-async fn queued_policy_survives_but_unproven_task_does_not_authorize_review() {
-    use crate::caller::PermissionPolicy;
-    use crate::runtime_context::with_tool_execution_context;
-
-    let home = tempfile::tempdir().unwrap();
-    let path = home.path().join("queue.db");
-    let pool = std::sync::Arc::new(rushdino_common::db::init_pool(&path).await.unwrap());
-    rushdino_common::db::run_migrations(&pool).await.unwrap();
-    let store = super::AgentMessageStore::new(pool.clone());
-    let caller = crate::caller::Caller {
-        actor: "main".into(),
-        permission_policy: PermissionPolicy::FullAccess,
-        permission_task: Some("original operator task".into()),
-        ..Default::default()
-    };
-    let sent = with_tool_execution_context(
-        caller.context(),
-        store.send(
-            "main",
-            "ankylo",
-            "task",
-            super::AgentMessageState::Pending,
-            None,
-        ),
-    )
-    .await
-    .unwrap();
-    assert!(sent.permission_task.is_none());
-    drop(store);
-    pool.close().await;
-    drop(pool);
-    let pool = std::sync::Arc::new(rushdino_common::db::init_pool(&path).await.unwrap());
-    let reopened = super::AgentMessageStore::new(pool.clone());
-    let recovered = reopened
-        .claim_next_pending("ankylo")
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(recovered.permission_policy, PermissionPolicy::FullAccess);
-    assert!(recovered.permission_task.is_none());
-    let saved: Option<String> =
-        sqlx::query_scalar("SELECT permission_task FROM agent_messages WHERE id = ?")
-            .bind(&sent.id)
-            .fetch_one(pool.as_ref())
-            .await
-            .unwrap();
-    assert_eq!(saved.as_deref(), Some("original operator task"));
-    sqlx::query("INSERT INTO agent_messages (id,from_agent,to_agent,content,read,state,created_at,queue_key,permission_task) VALUES ('legacy','main','stego','task',0,'pending','2020','stego','untrusted legacy task')")
-        .execute(pool.as_ref()).await.unwrap();
-    let legacy = reopened.claim_next_pending("stego").await.unwrap().unwrap();
-    assert_eq!(legacy.permission_policy, PermissionPolicy::Standard);
-    assert!(legacy.permission_task.is_none());
-    let legacy_saved: Option<String> =
-        sqlx::query_scalar("SELECT permission_task FROM agent_messages WHERE id = 'legacy'")
-            .fetch_one(pool.as_ref())
-            .await
-            .unwrap();
-    assert_eq!(legacy_saved.as_deref(), Some("untrusted legacy task"));
-    let public_message = serde_json::to_value(sent).unwrap();
-    let object = public_message.as_object().unwrap();
-    assert!(!object.contains_key("permission_policy"));
-    assert!(!object.contains_key("permission_task"));
 }
 
 #[tokio::test]
@@ -331,4 +265,92 @@ async fn fail_undelivered_for_agent_clears_pending_and_processing_for_deleted_bo
         store.get(&other_pending.id).await.unwrap().unwrap().state,
         super::AgentMessageState::Pending
     );
+}
+
+#[tokio::test]
+async fn main_queues_route_by_origin_and_coalesce_ready_deliverables() {
+    let pool = std::sync::Arc::new(sqlx::SqlitePool::connect(":memory:").await.unwrap());
+    rushdino_common::db::run_migrations(&pool).await.unwrap();
+    let store = super::AgentMessageStore::new(pool.clone());
+
+    // Routine/Telegram turn vs Desktop mission deliverables land in separate `main@*` queues.
+    let telegram_msg = store
+        .send_structured(super::SendMessageOptions {
+            from: "chan-telegram-1".to_owned(),
+            to: "main".to_owned(),
+            content: "hello from telegram".to_owned(),
+            state: super::AgentMessageState::Pending,
+            root_chat_conversation_id: Some("chan-telegram-1".to_owned()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let d1 = store
+        .send_structured(super::SendMessageOptions {
+            from: "scout".to_owned(),
+            to: "main".to_owned(),
+            content: "part 1".to_owned(),
+            state: super::AgentMessageState::Pending,
+            mission_id: Some("mission-1".to_owned()),
+            root_chat_conversation_id: Some("desktop".to_owned()),
+            kind: Some("deliverable".to_owned()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let d2 = store
+        .send_structured(super::SendMessageOptions {
+            from: "builder".to_owned(),
+            to: "main".to_owned(),
+            content: "part 2".to_owned(),
+            state: super::AgentMessageState::Pending,
+            mission_id: Some("mission-1".to_owned()),
+            root_chat_conversation_id: Some("desktop".to_owned()),
+            kind: Some("deliverable".to_owned()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+
+    let mut queue_keys: Vec<String> =
+        sqlx::query_scalar("SELECT DISTINCT queue_key FROM agent_messages WHERE to_agent='main'")
+            .fetch_all(pool.as_ref())
+            .await
+            .unwrap();
+    queue_keys.sort();
+    assert_eq!(queue_keys, ["main@chan-telegram-1", "main@desktop"]);
+
+    // Claiming first deliverable + draining mission deliverables coalesces both desktop replies.
+    let first = store.claim_next_pending("main@desktop").await.unwrap().unwrap();
+    assert_eq!(first.id, d1.id);
+    let extra = store
+        .claim_pending_mission_deliverables("main@desktop", "mission-1")
+        .await
+        .unwrap();
+    assert_eq!(extra.len(), 1);
+    assert_eq!(extra[0].id, d2.id);
+
+    // Telegram queue remains independently claimable.
+    let tg = store
+        .claim_next_pending("main@chan-telegram-1")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(tg.id, telegram_msg.id);
+
+    // Dynamic `list_page_filtered` filters by mission_id and kind cleanly.
+    let filtered = store
+        .list_page_filtered(
+            10,
+            None,
+            None,
+            Some(super::AgentMessageState::Processing),
+            None,
+            None,
+            Some("deliverable"),
+            Some("mission-1"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(filtered.len(), 2);
 }

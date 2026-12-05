@@ -197,29 +197,6 @@ pub async fn mark_reviewed(pool: &SqlitePool, folder: &Path) -> Result<()> {
             "a live session still works in this folder itself; delete it before reviewing".into(),
         ));
     }
-    let rows: Vec<(String, String)> = sqlx::query_as(
-        "SELECT mission_id, retired_folder FROM mission_folders
-         WHERE folder = '' AND retired_folder IS NOT NULL AND retired_folder <> ''",
-    )
-    .fetch_all(pool)
-    .await?;
-    for (mission, retired) in rows {
-        if !folder.starts_with(Path::new(&retired)) {
-            continue;
-        }
-        let running: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM durable_shells WHERE state IN ('starting', 'running')
-             AND json_extract(caller_json, '$.missionId') = ?1)",
-        )
-        .bind(&mission)
-        .fetch_one(pool)
-        .await?;
-        if running {
-            return Err(AppError::Validation(
-                "a removed session's command is still stopping in this folder; review it again in a moment".into(),
-            ));
-        }
-    }
     sqlx::query(&format!(
         "INSERT INTO reviewed_folders (folder, reviewed_at) VALUES (?1, {NOW})
          ON CONFLICT(folder) DO UPDATE SET reviewed_at = excluded.reviewed_at"
@@ -270,7 +247,7 @@ pub async fn folder_for(pool: &SqlitePool, mission_id: Option<&str>) -> Result<O
 pub fn check_write(folder: &Path, target: &Path) -> Result<()> {
     let resolved = resolve_existing_prefix(target);
     let inside = std::iter::once(folder.to_path_buf())
-        .chain(crate::seatbelt::temp_roots())
+        .chain(crate::shell_runner::temp_roots())
         .any(|root| resolved.starts_with(root));
     if inside {
         Ok(())

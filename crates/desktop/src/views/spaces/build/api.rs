@@ -141,8 +141,4 @@ impl ApiClient {
         self.send_json(Method::DELETE, &format!("/api/spaces/build/sessions/{}{q}", seg(id)), None)
             .await
     }
-
-    pub async fn build_bootstrap_team(&self) -> Result<Value, ApiError> {
-        self.post_json("/api/spaces/build/bootstrap-team", Some(&json!({}))).await
-    }
 }

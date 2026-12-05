@@ -4,7 +4,7 @@ use rushdino_common::{
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
     AppConfig, CredentialsConfig,
 };
-use rushdino_providers::types::{OpenAIAuth, ProviderConfig, ThinkingLevel};
+use rushdino_providers::types::{ProviderConfig, ThinkingLevel};
 
 use super::resolve_profile_override;
 
@@ -43,13 +43,13 @@ fn choice(profile_id: &str, model: &str) -> Option<rushdino_common::config::Chat
     })
 }
 
-fn codex_token(config: &ProviderConfig) -> (&str, &str) {
+async fn codex_token(config: &ProviderConfig) -> (String, &str) {
     match config {
         ProviderConfig::OpenAI {
-            auth: OpenAIAuth::Codex { access_token },
+            auth,
             model,
             base_url: None,
-        } => (access_token, model),
+        } => (auth.oauth_token().await.expect("codex token"), model),
         other => panic!("expected an OpenAI sign-in account, got {other:?}"),
     }
 }
@@ -149,31 +149,35 @@ async fn default_uses_a_connected_openai_profile_and_ignores_old_choice() {
         chat_model_choice: choice("signed-out", "old-model"),
         ..AppConfig::default()
     };
+    let credentials_path = temp_credentials_path();
     let mut credentials = CredentialsConfig::default();
     signed_in(&mut credentials, "claude");
     signed_in(&mut credentials, "connected");
+    credentials.save_to_path(&credentials_path).unwrap();
     let resolved = crate::provider_runtime::resolve_default_provider(
         &config,
         &mut credentials,
-        &temp_credentials_path(),
+        &credentials_path,
     )
     .await
     .unwrap();
     assert_eq!(resolved.profile_id, "connected");
     assert_eq!(
-        codex_token(&resolved.provider_config),
-        ("connected-token", "gpt-6.2-sol")
+        codex_token(&resolved.provider_config).await,
+        ("connected-token".to_owned(), "gpt-6.2-sol")
     );
+    let _ = fs::remove_file(credentials_path);
 }
 
 #[tokio::test]
 async fn default_without_openai_explains_how_to_connect() {
     let mut only_profile = profile("anthropic");
     only_profile.provider_kind = Provider::Anthropic;
-    let config = AppConfig {
+    let mut config = AppConfig {
         profiles: vec![only_profile],
         ..AppConfig::default()
     };
+    config.local_clis.discover_system_paths = false;
     let error = crate::provider_runtime::resolve_default_provider(
         &config,
         &mut CredentialsConfig::default(),
@@ -191,21 +195,24 @@ async fn default_keeps_saved_account_but_replaces_its_old_model() {
         chat_model_choice: choice("saved", "old-model"),
         ..AppConfig::default()
     };
+    let credentials_path = temp_credentials_path();
     let mut credentials = CredentialsConfig::default();
     signed_in(&mut credentials, "first");
     signed_in(&mut credentials, "saved");
+    credentials.save_to_path(&credentials_path).unwrap();
     let resolved = crate::provider_runtime::resolve_default_provider(
         &config,
         &mut credentials,
-        &temp_credentials_path(),
+        &credentials_path,
     )
     .await
     .unwrap();
     assert_eq!(resolved.profile_id, "saved");
     assert_eq!(
-        codex_token(&resolved.provider_config),
-        ("saved-token", "gpt-6.2-sol")
+        codex_token(&resolved.provider_config).await,
+        ("saved-token".to_owned(), "gpt-6.2-sol")
     );
+    let _ = fs::remove_file(credentials_path);
 }
 
 // Failure cases: a saved OpenAI or Anthropic API-key profile runs, its key is sent anywhere, or
@@ -345,79 +352,6 @@ async fn a_sign_in_token_never_goes_to_a_saved_foreign_base_url() {
     )
     .await
     .is_err());
-    let _ = fs::remove_file(credentials_path);
-}
-
-// Failure cases: a legacy `openai` or `anthropic` id stops resolving, falls to an API-key
-// profile, or loses the saved model.
-#[tokio::test]
-async fn legacy_openai_and_anthropic_ids_fall_to_a_signed_in_account() {
-    let mut api_key = profile("api-key");
-    api_key.auth_method = AuthMethod::ApiKey;
-    let mut claude = profile("claude");
-    claude.provider_kind = Provider::Anthropic;
-    let config = AppConfig {
-        profiles: vec![api_key, profile("signed-in"), claude],
-        chat_model_choice: choice("openai", "gpt-6.2-astra"),
-        ..AppConfig::default()
-    };
-    let credentials_path = temp_credentials_path();
-    let mut credentials = CredentialsConfig::default();
-    credentials.profiles.insert(
-        "api-key".into(),
-        ProfileSecrets {
-            api_key: Some("api-key-key".into()),
-            access_token: Some("api-key-token".into()),
-            ..Default::default()
-        },
-    );
-    signed_in(&mut credentials, "signed-in");
-    signed_in(&mut credentials, "claude");
-    credentials.save_to_path(&credentials_path).unwrap();
-
-    let saved = crate::provider_runtime::resolve_selected_provider(
-        &config,
-        &mut credentials,
-        &credentials_path,
-        "openai",
-        None,
-    )
-    .await
-    .unwrap();
-    assert_eq!(saved.profile_id, "signed-in");
-    assert_eq!(
-        codex_token(&saved.provider_config),
-        ("signed-in-token", "gpt-6.2-astra")
-    );
-    let called = crate::provider_runtime::resolve_selected_provider(
-        &config,
-        &mut credentials,
-        &credentials_path,
-        "Anthropic",
-        Some("claude-opus-5-5"),
-    )
-    .await
-    .unwrap();
-    assert_eq!(called.profile_id, "claude");
-    assert!(matches!(
-        called.provider_config,
-        ProviderConfig::Anthropic { ref model, .. } if model == "claude-opus-5-5"
-    ));
-
-    let no_account = AppConfig {
-        profiles: config.profiles[..1].to_vec(),
-        ..config.clone()
-    };
-    let error = crate::provider_runtime::resolve_selected_provider(
-        &no_account,
-        &mut credentials,
-        &credentials_path,
-        "openai",
-        None,
-    )
-    .await
-    .unwrap_err();
-    assert!(!error.to_string().contains("api-key-key"), "{error}");
     let _ = fs::remove_file(credentials_path);
 }
 

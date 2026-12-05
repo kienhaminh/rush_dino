@@ -8,7 +8,6 @@ use crate::{
     images::{GeneratedImage, ImageRequest},
     observations::ObservationStore,
     recall::{history::HistoryRecall, memory::MemoryRecall},
-    runtime_context::with_tool_execution_context,
 };
 
 impl AgentEngine {
@@ -25,17 +24,19 @@ impl AgentEngine {
             turn: crate::caller::Turn::Main,
             ..Caller::default()
         };
-        let run = async {
-            match kind {
-                "history" => HistoryRecall::new(self.pool.clone()).run(args).await,
-                _ => {
-                    MemoryRecall::new(ObservationStore::new(self.pool.clone()))
-                        .run(args)
-                        .await
-                }
+        let context = caller.context();
+        match kind {
+            "history" => {
+                HistoryRecall::new(self.pool.clone())
+                    .run(&context, args)
+                    .await
             }
-        };
-        with_tool_execution_context(caller.context(), run).await
+            _ => {
+                MemoryRecall::new(ObservationStore::new(self.pool.clone()))
+                    .run(&context, args)
+                    .await
+            }
+        }
     }
 
     /// Generates one image as `caller`.

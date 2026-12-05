@@ -4,14 +4,14 @@ use std::{collections::HashSet, time::Duration};
 use rushdino_agent::{
     caller::{self, Caller},
     conversation::ConversationManager,
-    AgentRuntime, RunSnapshot, RunStart, RunState,
+    AgentRuntime, RunListFilter, RunSnapshot, RunStart, RunState,
 };
-use rushdino_common::{commands::CommandStatus, AppError, Result};
+use rushdino_common::{error::RefusalKind, AppError, Result};
 use rushdino_providers::types::ThinkingLevel;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{json, Value};
 
-use crate::runtime_state::RuntimeState;
+use crate::{runtime_state::RuntimeState, state::AppState};
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -112,14 +112,6 @@ impl WaitRunInput {
     }
 }
 
-/// The bypass is only for a host-owned observer that holds no shell/temp execution fence.
-#[derive(Clone, Copy)]
-pub enum WaitExecution {
-    Shell,
-    #[cfg_attr(not(test), allow(dead_code))]
-    ShellFree,
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RunData {
@@ -144,25 +136,38 @@ pub enum RunOutcome {
     Pending,
 }
 
-/// Control metadata belongs in the command envelope, not in `data`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunOperationStatus {
+    Accepted,
+    Succeeded,
+    Unknown,
+}
+
+/// Control metadata belongs in the operation result, not in `data`.
 pub struct RunOperationResult {
-    pub status: CommandStatus,
+    pub status: RunOperationStatus,
+    #[cfg(test)]
     pub replayed: bool,
     pub data: Option<RunData>,
+    pub snapshot: Option<RunSnapshot>,
 }
 
 impl RunOperationResult {
     fn unknown() -> Self {
         Self {
-            status: CommandStatus::Unknown,
+            status: RunOperationStatus::Unknown,
+            #[cfg(test)]
             replayed: false,
             data: None,
+            snapshot: None,
         }
     }
 }
 
 /// `logical_owner` is a trusted authenticated identity, stable across
 /// credential rotation; adapters must never accept it from command arguments.
+#[cfg(test)]
 pub async fn start(
     state: &RuntimeState,
     logical_owner: &str,
@@ -182,6 +187,7 @@ pub async fn start_with_mission(
     mission_id: Option<String>,
 ) -> Result<RunOperationResult> {
     input.validate()?;
+    crate::input_guard::validate_inbound_text(&input.message)?;
     nonempty(logical_owner, "authenticated owner")?;
     nonempty(request_id, "requestId")?;
     let conversation_id = input.conversation_id.as_deref().unwrap_or("desktop");
@@ -196,7 +202,7 @@ pub async fn start_with_mission(
     let digest = rushdino_common::digest::sha256_hex(
         json!({
             "commandId":"run.start", "contractVersion":1, "input":input,
-            "conversationId":conversation_id, "relaySessionId":null,
+            "conversationId":conversation_id,
         })
         .to_string(),
     );
@@ -222,22 +228,12 @@ pub async fn start_with_mission(
     .await?;
     overrides.selected_skills = selected_skills;
     overrides.mission_id = mission_id.filter(|s| !s.trim().is_empty());
-    let admission = match runtime
-        .reserve_run_command(logical_owner, request_id, &digest)
-        .await
-    {
-        Ok(admission) => admission,
-        Err(error) => return observation_error(error),
-    };
-    if !admission.is_reserved() {
-        return replay(&runtime, caller, admission.receipt()).await;
-    }
     let session_id = input
         .session_id
         .clone()
         .unwrap_or_else(|| format!("ui-run-{}", uuid::Uuid::new_v4()));
-    let snapshot = match engine
-        .start_run(
+    let admission = match engine
+        .start_run_with_receipt(
             caller,
             RunStart {
                 session_id: &session_id,
@@ -245,37 +241,29 @@ pub async fn start_with_mission(
                 message: &input.message,
                 overrides,
             },
+            logical_owner,
+            request_id,
+            &digest,
         )
         .await
     {
-        Ok(snapshot) => snapshot,
-        Err(error) => {
-            tracing::warn!(%error, "reserved run admission did not return a trustworthy snapshot");
-            return Ok(RunOperationResult::unknown());
+        Ok(admission) => admission,
+        Err(error) => return observation_error(error),
+    };
+    let receipt = match admission {
+        rushdino_agent::AtomicRunAdmission::Replayed(receipt) => {
+            return replay(&runtime, caller, receipt.as_ref()).await;
         }
+        rushdino_agent::AtomicRunAdmission::Accepted(receipt) => receipt,
     };
-    // Admission inserts a queued run; execution may already have advanced its snapshot.
-    let data = RunData {
-        run: RunProjection {
-            id: snapshot.id.clone(),
-            state: RunState::Queued,
-            outcome: RunOutcome::Pending,
-            error: None,
-        },
-    };
-    let receipt = serde_json::to_value(&data)
+    let data: RunData = serde_json::from_value(receipt)
         .map_err(|_| AppError::Agent("invalid run admission projection".into()))?;
-    if let Err(error) = runtime
-        .complete_run_command(logical_owner, request_id, &digest, &snapshot.id, &receipt)
-        .await
-    {
-        tracing::warn!(%error, run_id=%snapshot.id, "run admission receipt could not be confirmed");
-        return Ok(RunOperationResult::unknown());
-    }
     Ok(RunOperationResult {
-        status: CommandStatus::Accepted,
+        status: RunOperationStatus::Accepted,
+        #[cfg(test)]
         replayed: false,
         data: Some(data),
+        snapshot: None,
     })
 }
 
@@ -293,9 +281,11 @@ async fn replay(
         return observation_error(error);
     }
     Ok(RunOperationResult {
-        status: CommandStatus::Accepted,
+        status: RunOperationStatus::Accepted,
+        #[cfg(test)]
         replayed: true,
         data: Some(data),
+        snapshot: None,
     })
 }
 
@@ -314,9 +304,11 @@ pub async fn get(
         Err(error) => return observation_error(error),
     };
     Ok(RunOperationResult {
-        status: CommandStatus::Succeeded,
+        status: RunOperationStatus::Succeeded,
+        #[cfg(test)]
         replayed: false,
         data: Some(project_snapshot(&snapshot)),
+        snapshot: Some(snapshot),
     })
 }
 
@@ -324,29 +316,11 @@ pub async fn wait(
     state: &RuntimeState,
     caller: Option<&Caller>,
     input: WaitRunInput,
-    execution: WaitExecution,
 ) -> Result<RunOperationResult> {
     input.validate()?;
     let runtime = state.agent_runtime();
     if let Err(error) = runtime.ensure_sees_run(&input.id, caller).await {
         return observation_error(error);
-    }
-    if matches!(execution, WaitExecution::Shell)
-        && input.timeout_ms != 0
-        && caller.is_some_and(|caller| {
-            !caller.workspace_only
-                || caller.workspace.as_ref().is_none_or(|workspace| {
-                    rushdino_agent::seatbelt::writes_temp(&[std::path::PathBuf::from(workspace)])
-                })
-        })
-    {
-        match runtime.get_run(&input.id).await {
-            Ok(snapshot) if !snapshot.state.is_terminal() => return Err(AppError::Validation(
-                "a temp-capable shell cannot block on another run".into(),
-            )),
-            Err(error) => return observation_error(error),
-            _ => {}
-        }
     }
     let snapshot = match runtime
         .wait_for_run(
@@ -361,17 +335,20 @@ pub async fn wait(
     };
     Ok(RunOperationResult {
         status: if input.until.matches(snapshot.state) {
-            CommandStatus::Succeeded
+            RunOperationStatus::Succeeded
         } else {
-            CommandStatus::Accepted
+            RunOperationStatus::Accepted
         },
+        #[cfg(test)]
         replayed: false,
         data: Some(project_snapshot(&snapshot)),
+        snapshot: Some(snapshot),
     })
 }
 
 fn observation_error(error: AppError) -> Result<RunOperationResult> {
     match error {
+        AppError::NotFound(_) => Err(AppError::NotFound("run not found".into())),
         AppError::Db(error) if matches!(error.as_ref(), sqlx::Error::RowNotFound) => {
             Err(AppError::NotFound("run not found".into()))
         }
@@ -413,12 +390,142 @@ fn nonempty(value: &str, name: &str) -> Result<()> {
     }
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SteeringInput {
+    pub run_id: String,
+    pub request_id: Option<String>,
+}
+
+impl SteeringInput {
+    pub(crate) fn request_id_or_new(&self) -> String {
+        self.request_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string())
+    }
+}
+
+pub(crate) fn logical_owner(owner_id: &str) -> String {
+    rushdino_common::digest::sha256_hex(json!([owner_id, Option::<Value>::None]).to_string())
+}
+
+/// Admits an operator-owned HTTP run (optionally pinned to a Space mission) with an optional
+/// durable idempotency `request_id` and returns its current `RunSnapshot`.
+pub(crate) async fn start_run(
+    state: &AppState,
+    request_id: Option<String>,
+    input: StartRunInput,
+    mission_id: Option<String>,
+) -> Result<RunSnapshot> {
+    start_http_run_in_with_request_id(
+        state.runtime.as_ref(),
+        &state.operator.principal().id,
+        request_id,
+        input,
+        mission_id,
+    )
+    .await
+}
+
+pub(crate) async fn start_http_run_in(
+    runtime: &RuntimeState,
+    operator_id: &str,
+    input: StartRunInput,
+    mission_id: Option<String>,
+) -> Result<RunSnapshot> {
+    start_http_run_in_with_request_id(runtime, operator_id, None, input, mission_id).await
+}
+
+async fn start_http_run_in_with_request_id(
+    runtime: &RuntimeState,
+    operator_id: &str,
+    request_id: Option<String>,
+    input: StartRunInput,
+    mission_id: Option<String>,
+) -> Result<RunSnapshot> {
+    let logical_owner = logical_owner(operator_id);
+    let request_id = match request_id {
+        Some(raw) => {
+            nonempty(&raw, "requestId")?;
+            raw
+        }
+        None => uuid::Uuid::new_v4().to_string(),
+    };
+    let admission =
+        start_with_mission(runtime, &logical_owner, None, &request_id, input, mission_id)
+            .await?;
+    let data = match (admission.status, admission.data) {
+        (RunOperationStatus::Accepted | RunOperationStatus::Succeeded, Some(data)) => data,
+        _ => {
+            return Err(AppError::Refused {
+                kind: RefusalKind::Conflict,
+                code: "run_admission_unknown",
+                message: format!(
+                    "Run admission outcome is unknown for request {request_id}. Inspect existing runs before submitting new work; this request was not retried."
+                ),
+            });
+        }
+    };
+    runtime
+        .agent_runtime()
+        .get_run(&data.run.id)
+        .await
+        .map_err(|error| {
+            tracing::warn!(%error, run_id = %data.run.id, "admitted HTTP run snapshot is unavailable");
+            AppError::Refused {
+                kind: RefusalKind::Conflict,
+                code: "run_snapshot_unavailable",
+                message: format!(
+                    "Run {} was admitted, but its current snapshot could not be read. Inspect this run; do not resubmit the work.",
+                    data.run.id
+                ),
+            }
+        })
+}
+
+pub(crate) async fn abort_http_run(runtime: &RuntimeState, run_id: &str) -> Result<RunSnapshot> {
+    let engine = runtime.engine()?;
+    engine.ensure_sees_run(run_id, None).await?;
+    let snapshot = engine.abort_run(run_id).await?;
+    if let Some(conversation_id) = snapshot.conversation_id.as_deref() {
+        runtime
+            .live_stream_bus()
+            .reset(conversation_id, &snapshot.id);
+    }
+    let _ = runtime.system_broker().discard_run_decisions(run_id).await;
+    Ok(engine.get_run(run_id).await.unwrap_or(snapshot))
+}
+
 fn non_null<'de, D, T>(deserializer: D) -> std::result::Result<Option<T>, D::Error>
 where
     D: Deserializer<'de>,
     T: Deserialize<'de>,
 {
     T::deserialize(deserializer).map(Some)
+}
+
+pub(crate) async fn list_runs(state: &AppState, filter: RunListFilter) -> Result<Vec<RunSnapshot>> {
+    match state.engine_opt() {
+        Some(engine) => engine.list_runs(filter, None).await,
+        None => state.runtime.agent_runtime().list_runs(filter).await,
+    }
+}
+
+pub(crate) async fn list_background_runs(state: &AppState) -> Result<Vec<RunSnapshot>> {
+    match state.engine_opt() {
+        Some(engine) => engine.list_background_actions(100).await,
+        None => {
+            rushdino_agent::list_background_actions_in(
+                state.pool().as_ref(),
+                state.runtime.agent_runtime().as_ref(),
+                100,
+            )
+            .await
+        }
+    }
 }
 
 #[cfg(test)]

@@ -3,7 +3,7 @@ use gpui::{
     AnyElement, App, Context, Hsla, IntoElement, ParentElement, Styled, div,
     prelude::FluentBuilder as _, px, relative,
 };
-use gpui_component::{h_flex, v_flex};
+use gpui_component::{Disableable, h_flex, v_flex};
 
 use crate::brand_logos::render_provider_logo;
 use crate::models::{QuotaCredits, QuotaWindow, SubscriptionMetrics};
@@ -168,15 +168,69 @@ fn format_with_commas(num_str: &str) -> String {
 }
 
 pub fn format_reset_timestamp(resets_at: Option<&str>) -> Option<String> {
+    format_reset_relative(resets_at, Local::now())
+}
+
+/// When a quota resets, as short as it can be read: the time alone today, the weekday and
+/// time within the week, else the date ("Resets 20:02", "Resets Tue 15:04", "Resets Dec 8").
+pub fn format_reset_relative(resets_at: Option<&str>, now: DateTime<Local>) -> Option<String> {
     let raw = resets_at?.trim();
     if raw.is_empty() {
         return None;
     }
-    if let Ok(dt) = DateTime::parse_from_rfc3339(raw) {
-        let local = dt.with_timezone(&Local);
-        return Some(format!("Resets {}", local.format("%b %d, %H:%M")));
+    let Ok(dt) = DateTime::parse_from_rfc3339(raw) else {
+        return Some(format!("Resets {raw}"));
+    };
+    let local = dt.with_timezone(&Local);
+    let days = (local.date_naive() - now.date_naive()).num_days();
+    let when = match days {
+        0 => local.format("%H:%M").to_string(),
+        1..=6 => local.format("%a %H:%M").to_string(),
+        _ => local.format("%b %-d").to_string(),
+    };
+    Some(format!("Resets {when}"))
+}
+
+/// Remaining share as a whole percent for compact surfaces; never rounds a sliver to 0% or a
+/// used window to 100%.
+pub fn format_remaining_whole(remaining: f64) -> String {
+    let clamped = if remaining.is_finite() { remaining.clamp(0.0, 100.0) } else { 0.0 };
+    let whole = clamped.round();
+    let whole = if clamped > 0.0 && whole == 0.0 {
+        1.0
+    } else if clamped < 100.0 && whole == 100.0 {
+        99.0
+    } else {
+        whole
+    };
+    format!("{whole:.0}%")
+}
+
+/// Quota windows sharing one model family, in report order. `name` is `None` for providers
+/// whose windows are not split by family.
+#[derive(Debug, PartialEq)]
+pub struct QuotaGroup<'a> {
+    pub name: Option<&'a str>,
+    /// Each window with its own label, the family prefix removed.
+    pub windows: Vec<(String, &'a QuotaWindow)>,
+}
+
+/// Groups windows whose label reads "<family> · <period>" (Antigravity) under the family, so
+/// the family is said once instead of on every row.
+pub fn group_quota_windows(windows: &[QuotaWindow]) -> Vec<QuotaGroup<'_>> {
+    let mut groups: Vec<QuotaGroup<'_>> = Vec::new();
+    for window in windows {
+        let (name, period) = match window.label.split_once(" · ") {
+            Some((family, period)) => (Some(family.trim()), period.trim()),
+            None => (None, window.label.as_str()),
+        };
+        let entry = (quota_window_label(period), window);
+        match groups.last_mut() {
+            Some(group) if group.name == name => group.windows.push(entry),
+            _ => groups.push(QuotaGroup { name, windows: vec![entry] }),
+        }
     }
-    Some(format!("Resets {raw}"))
+    groups
 }
 
 /// Renders the `Subscriptions` card embedded at the top of Settings -> Providers,
@@ -191,57 +245,50 @@ pub(crate) fn render_subscriptions_card(
 
     let refresh_btn = soft_button("settings-usage-refresh", cx, rush)
         .label("Refresh quota")
+        .disabled(view.cli_providers_loading || !view.app_state.read(cx).server_status.is_ready())
         .on_click(cx.listener(|this, _, _, cx| {
-            this.app_state.update(cx, |s, cx| s.refresh_usage(cx));
+            this.refresh_cli_providers_and_usage(cx);
         }));
 
     if subscriptions.is_empty() {
         return settings_group(
             Some("Subscriptions"),
-            None,
-            Some("Connect a ChatGPT, Codex or Claude subscription profile to see session and weekly quotas."),
-            [settings_row_empty_subscriptions(refresh_btn.into_any_element(), rush)],
+            Some(refresh_btn.into_any_element()),
+            Some("Sign in to Codex, Claude Code, or Antigravity CLI on this computer to see subscription quotas."),
+            [settings_row(
+                "No subscription usage yet.",
+                None,
+                None,
+                std::iter::empty::<AnyElement>(),
+                rush,
+            )
+            .into_any_element()],
             rush,
         );
     }
 
-    let mut rows: Vec<AnyElement> = vec![
-        settings_row(
-            format!(
-                "{} connected",
-                count_noun(subscriptions.len(), "plan", "plans")
-            ),
-            None,
-            None,
-            [refresh_btn.into_any_element()],
-            rush,
-        )
-        .into_any_element(),
-    ];
-
-    for (idx, sub) in subscriptions.iter().enumerate() {
-        rows.push(render_subscription_block(idx, sub, rush, cx));
-    }
-
-    settings_group(Some("Subscriptions"), None, None, rows, rush)
-}
-
-fn settings_row_empty_subscriptions(action: AnyElement, rush: &RushTheme) -> AnyElement {
-    h_flex()
-        .w_full()
-        .min_h(px(52.0))
-        .py_2p5()
+    let trailing = h_flex()
         .items_center()
-        .justify_between()
-        .gap_4()
+        .gap_2()
         .child(
             div()
-                .text_size(TYPE_SECONDARY)
+                .text_size(TYPE_MICRO)
                 .text_color(rush.text_subtle)
-                .child("No subscription usage yet."),
+                .child(format!(
+                    "{} connected",
+                    count_noun(subscriptions.len(), "plan", "plans")
+                )),
         )
-        .child(action)
-        .into_any_element()
+        .child(refresh_btn)
+        .into_any_element();
+
+    let rows: Vec<AnyElement> = subscriptions
+        .iter()
+        .enumerate()
+        .map(|(idx, sub)| render_subscription_block(idx, sub, rush, cx))
+        .collect();
+
+    settings_group(Some("Subscriptions"), Some(trailing), None, rows, rush)
 }
 
 fn render_subscription_block(
@@ -264,12 +311,7 @@ fn render_subscription_block(
     } else if sub.status == "stale" {
         Some(neutral_chip("Out of date", false, rush))
     } else {
-        Some(pill_badge(
-            "Unavailable",
-            rush.danger,
-            rush.danger_surface,
-            Some(rush.danger),
-        ))
+        Some(pill_badge("Unavailable", rush.danger, Some(rush.danger)))
     };
 
     let mut card = v_flex()
@@ -311,74 +353,21 @@ fn render_subscription_block(
 
     if !sub.windows.is_empty() {
         let mut windows_col = v_flex().w_full().gap_2p5().pl(px(28.0));
-        for window in &sub.windows {
-            let remaining = window.remaining_percent().unwrap_or(0.0);
-            let tone = quota_bar_tone(window, using_credits);
-            let bar_color = tone.color(rush);
-            let label = quota_window_label(&window.label);
-            let pct_label = format_remaining_percent(remaining);
-            let reset_text = format_reset_timestamp(window.resets_at.as_deref());
-            let fill_ratio = (remaining as f32 / 100.0).clamp(0.0, 1.0);
-
-            let value_color = match tone {
-                QuotaTone::Attention => rush.attention,
-                QuotaTone::Danger => rush.danger,
-                QuotaTone::Normal => rush.text,
-            };
-
-            windows_col = windows_col.child(
-                v_flex()
-                    .w_full()
-                    .gap_1()
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .items_baseline()
-                            .justify_between()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .text_size(TYPE_MICRO)
-                                    .text_color(rush.text_muted)
-                                    .child(label),
-                            )
-                            .child(
-                                h_flex()
-                                    .items_baseline()
-                                    .gap_2()
-                                    .when_some(reset_text, |this, reset| {
-                                        this.child(
-                                            div()
-                                                .text_size(TYPE_MICRO)
-                                                .text_color(rush.text_subtle)
-                                                .child(reset),
-                                        )
-                                    })
-                                    .child(
-                                        div()
-                                            .text_size(TYPE_MICRO)
-                                            .font_weight(gpui::FontWeight::MEDIUM)
-                                            .text_color(value_color)
-                                            .child(format!("{pct_label} remaining")),
-                                    ),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .w_full()
-                            .h(px(4.0))
-                            .rounded(RADIUS_PILL)
-                            .bg(rush.fill)
-                            .overflow_hidden()
-                            .child(
-                                div()
-                                    .h_full()
-                                    .w(relative(fill_ratio))
-                                    .rounded(RADIUS_PILL)
-                                    .bg(bar_color),
-                            ),
-                    ),
-            );
+        for (gix, group) in group_quota_windows(&sub.windows).into_iter().enumerate() {
+            if let Some(name) = group.name {
+                windows_col = windows_col.child(
+                    div()
+                        .when(gix > 0, |this| this.pt_1())
+                        .text_size(TYPE_MICRO)
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(rush.text_subtle)
+                        .child(name.to_owned()),
+                );
+            }
+            for (label, window) in group.windows {
+                windows_col =
+                    windows_col.child(settings_quota_row(label, window, using_credits, rush));
+            }
         }
         card = card.child(windows_col);
     }
@@ -446,4 +435,78 @@ fn render_subscription_block(
         card = card.child(credits_row);
     }
     card.into_any_element()
+}
+
+/// One quota window row in Settings: its name, reset time and remaining share, then the bar.
+fn settings_quota_row(
+    label: String,
+    window: &QuotaWindow,
+    using_credits: bool,
+    rush: &RushTheme,
+) -> AnyElement {
+    let remaining = window.remaining_percent().unwrap_or(0.0);
+    let tone = quota_bar_tone(window, using_credits);
+    let bar_color = tone.color(rush);
+    let pct_label = format_remaining_percent(remaining);
+    let reset_text = format_reset_timestamp(window.resets_at.as_deref());
+    let fill_ratio = (remaining as f32 / 100.0).clamp(0.0, 1.0);
+
+    let value_color = match tone {
+        QuotaTone::Attention => rush.attention,
+        QuotaTone::Danger => rush.danger,
+        QuotaTone::Normal => rush.text,
+    };
+
+    v_flex()
+        .w_full()
+        .gap_1()
+        .child(
+            h_flex()
+                .w_full()
+                .items_baseline()
+                .justify_between()
+                .gap_2()
+                .child(
+                    div()
+                        .text_size(TYPE_MICRO)
+                        .text_color(rush.text_muted)
+                        .child(label),
+                )
+                .child(
+                    h_flex()
+                        .items_baseline()
+                        .gap_2()
+                        .when_some(reset_text, |this, reset| {
+                            this.child(
+                                div()
+                                    .text_size(TYPE_MICRO)
+                                    .text_color(rush.text_subtle)
+                                    .child(reset),
+                            )
+                        })
+                        .child(
+                            div()
+                                .text_size(TYPE_MICRO)
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(value_color)
+                                .child(format!("{pct_label} remaining")),
+                        ),
+                ),
+        )
+        .child(
+            div()
+                .w_full()
+                .h(px(4.0))
+                .rounded(RADIUS_PILL)
+                .bg(rush.fill)
+                .overflow_hidden()
+                .child(
+                    div()
+                        .h_full()
+                        .w(relative(fill_ratio))
+                        .rounded(RADIUS_PILL)
+                        .bg(bar_color),
+                ),
+        )
+        .into_any_element()
 }

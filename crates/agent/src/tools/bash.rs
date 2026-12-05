@@ -1,220 +1,130 @@
-use std::{path::PathBuf, sync::Arc};
+use std::path::PathBuf;
 
 use async_trait::async_trait;
-use serde_json::{json, Value};
+use schemars::JsonSchema;
+use serde::Deserialize;
 
 use rushdino_common::{AppError, Result};
 
 use crate::{
-    runtime_context::{current_tool_execution_context, writes_workspace_only},
-    system_broker::{SharedSystemBroker, ShellExecRequest},
-    tool_registry::Tool,
+    caller::Caller,
+    system_broker::{SharedShellExecutor, ShellExecRequest},
+    tool_contract::{ToolAvailability, ToolCategory, ToolContext, ToolMetadata, TypedTool},
 };
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ShellExecArgs {
+    /// The bash command to execute
+    #[serde(alias = "cmd")]
+    pub command: String,
+    /// Optional working directory for the command, relative to the workspace
+    pub cwd: Option<String>,
+    /// Optional deadline for long builds or tests, up to one hour. Omit to use the default tool timeout.
+    #[serde(default, deserialize_with = "super::deserialize_present_u64")]
+    #[schemars(range(min = 1, max = 3600))]
+    pub timeout_seconds: Option<u64>,
+}
 
 pub struct ShellExecTool {
     timeout_secs: u64,
-    broker: SharedSystemBroker,
+    broker: SharedShellExecutor,
     home: PathBuf,
-    guard: Arc<crate::danger::Guard>,
 }
 
 impl ShellExecTool {
     /// `home` is the runtime home, the workspace of an agent that has none of its own.
-    pub fn new(
-        timeout_secs: u64,
-        broker: SharedSystemBroker,
-        home: PathBuf,
-        guard: Arc<crate::danger::Guard>,
-    ) -> Self {
+    pub fn new(timeout_secs: u64, broker: SharedShellExecutor, home: PathBuf) -> Self {
         Self {
             timeout_secs,
             broker,
             home,
-            guard,
         }
     }
 }
 
 #[async_trait]
-impl Tool for ShellExecTool {
+impl TypedTool for ShellExecTool {
+    type Args = ShellExecArgs;
+    type Output = String;
+
     fn name(&self) -> &str {
         "bash"
+    }
+
+    fn metadata(&self) -> ToolMetadata {
+        ToolMetadata::builtin("bash", ToolCategory::Runtime, ToolAvailability::BaseBot)
     }
 
     fn description(&self) -> &str {
         "Execute a bash command and return its output (exit status, stdout, stderr). \
          Use for shell operations, running tests, git commands, build tools, and system tasks. \
-         The command starts in the workspace; its filesystem access follows the current run's \
-         security level and operating-system permissions. It runs to completion and its \
-         process group is killed when it ends: start servers and watchers with the \
-         `background_process` tool (`action: \"start\"`), never with `&` or `nohup`."
+         The command starts in the workspace and runs under runtime guardrails. It runs to \
+         completion and its process group is killed when it ends: start servers and watchers \
+         with the `background_process` tool (`action: \"start\"`), never with `&` or `nohup`."
     }
 
-    fn parameters(&self) -> Value {
-        json!({
-            "type": "object",
-            "properties": {
-                "command": {
-                    "type": "string",
-                    "description": "The bash command to execute"
-                },
-                "cwd": {
-                    "type": "string",
-                    "description": "Optional working directory for the command, relative to the workspace"
-                },
-                "timeoutSeconds": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 3600,
-                    "description": "Optional deadline for long builds or tests, up to one hour. Omit to use the default tool timeout."
-                }
-            },
-            "required": ["command"]
-        })
-    }
-
-    async fn execute(&self, args: Value) -> Result<String> {
-        // Accept "command" (canonical) or "cmd" (common LLM alias).
-        let command = args
-            .get("command")
-            .or_else(|| args.get("cmd"))
-            .and_then(Value::as_str)
-            .ok_or_else(|| AppError::Validation("command is required".to_owned()))?;
-
-        if let Some(hint) = crate::background_processes::backgrounding_hint(command) {
+    async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
+        if let Some(hint) = crate::background_processes::backgrounding_hint(&args.command) {
             return Err(AppError::Validation(hint));
         }
 
-        let context = current_tool_execution_context();
-        let permission_policy = if crate::approval_checkpoint::current()
-            .is_some_and(|state| state.get("resume_request").is_some())
-        {
-            crate::caller::PermissionPolicy::Standard
-        } else {
-            self.guard.policy()
-        };
-        let timeout_secs = match args.get("timeoutSeconds") {
+        let timeout_secs = match args.timeout_seconds {
             None => self.timeout_secs,
-            Some(value) => value
-                .as_u64()
-                .filter(|seconds| (1..=3600).contains(seconds))
-                .ok_or_else(|| {
-                    AppError::Validation("timeoutSeconds must be an integer from 1 to 3600".into())
-                })?,
+            Some(seconds) if (1..=3600).contains(&seconds) => seconds,
+            Some(_) => {
+                return Err(AppError::Validation(
+                    "timeoutSeconds must be an integer from 1 to 3600".into(),
+                ));
+            }
         };
-        let cwd = args.get("cwd").and_then(Value::as_str).map(PathBuf::from);
-        let caller = crate::caller::Caller::current();
-        let workspace = context
-            .as_ref()
-            .and_then(|ctx| ctx.workspace_override.clone())
+        let cwd = args.cwd.map(PathBuf::from);
+        let caller = Caller::from_context(ctx);
+        let workspace = ctx
+            .workspace_override
+            .clone()
             .unwrap_or_else(|| self.home.clone());
 
+        guard_sensitive_file(&args.command)?;
         let request = ShellExecRequest {
-            command: command.to_owned(),
+            command: args.command,
             workspace,
             runtime_home: self.home.clone(),
-            workspace_only: writes_workspace_only(),
-            workspace_fenced: context.as_ref().is_some_and(|ctx| ctx.workspace_fenced),
-            permission_policy,
+            workspace_fenced: ctx.workspace_fenced,
             host_cwd: cwd,
             timeout_secs,
-            session_id: context.as_ref().and_then(|ctx| ctx.session_id.clone()),
-            conversation_id: context.as_ref().and_then(|ctx| ctx.conversation_id.clone()),
-            run_id: context.as_ref().and_then(|ctx| ctx.run_id.clone()),
+            session_id: ctx.session_id.clone(),
+            conversation_id: ctx.conversation_id.clone(),
+            run_id: ctx.run_id.clone(),
             caller,
         };
-        let guard = &self.guard;
-        let result = if let Some(id) = crate::approval_checkpoint::current()
-            .and_then(|frame| frame["active_shell"]["id"].as_str().map(str::to_owned))
-        {
-            guard_sensitive_file(command, permission_policy)?;
-            let result = self.broker.resume_shell(&id).await?;
-            if let Some(mut frame) = crate::approval_checkpoint::current() {
-                frame
-                    .as_object_mut()
-                    .expect("shell frame")
-                    .remove("resume_request");
-                frame
-                    .as_object_mut()
-                    .expect("shell frame")
-                    .remove("active_shell");
-                crate::approval_checkpoint::update(frame);
+        let result = match self.broker.execute_shell(request).await {
+            Ok(result) => result,
+            Err(err) if err.to_string().contains("timed out") => {
+                return Err(AppError::Agent(format!(
+                    "{err}. Long-running commands belong in `background_process` (`action: \"start\"`, `name`, `command`)."
+                )));
             }
-            result
-        } else {
-            async {
-                guard_sensitive_file(command, permission_policy)?;
-                let launch = self.broker.prepare_shell(&request).await?;
-                let policy = crate::danger::GuardPolicy::from_snapshot(
-                    permission_policy,
-                    context
-                        .as_ref()
-                        .and_then(|ctx| ctx.permission_task.as_deref()),
-                );
-                let chat = context.as_ref().and_then(crate::danger::Chat::of);
-                let agent = context.as_ref().map_or("main", |ctx| ctx.actor_id.as_str());
-                guard
-                    .authorize_prepared_launch(
-                        policy,
-                        agent,
-                        chat.as_ref(),
-                        &request.command,
-                        Some(&launch.workspace),
-                        Some(&launch.cwd),
-                        launch.fence.as_ref(),
-                        false,
-                    )
-                    .await?;
-                let shell_id = crate::shell_inflight::new_id();
-                let pool = crate::approval_checkpoint::bound_pool();
-                if let Some(pool) = &pool {
-                    crate::shell_inflight::note_running(
-                        pool,
-                        &shell_id,
-                        request.run_id.as_deref(),
-                        request.conversation_id.as_deref(),
-                        &request.command,
-                        launch.cwd.to_str().unwrap_or(""),
-                    )
-                    .await?;
-                }
-                let result = self.broker.execute_prepared_shell(request, launch).await;
-                if let Some(pool) = &pool {
-                    let _ = crate::shell_inflight::note_done(pool, &shell_id).await;
-                }
-                result
-            }
-            .await?
+            Err(err) => return Err(err),
         };
-
-        if let Some(mut frame) = crate::approval_checkpoint::current() {
-            frame
-                .as_object_mut()
-                .expect("shell frame")
-                .remove("active_shell");
-            frame
-                .as_object_mut()
-                .expect("shell frame")
-                .remove("resume_request");
-            crate::approval_checkpoint::update(frame);
-        }
+        let timeout_hint = if result.exit_status == "timed out" {
+            "\nhint: Command timed out. Start long-running commands with `background_process` (`action: \"start\"`, `name`, `command`)."
+        } else {
+            ""
+        };
         Ok(format!(
-            "status: {}\ncwd: {}\nstdout:\n{}\nstderr:\n{}",
+            "status: {}\ncwd: {}\nstdout:\n{}\nstderr:\n{}{}",
             result.exit_status,
             result.cwd.display(),
             clip_output(&result.stdout, OUTPUT_MAX_CHARS),
-            clip_output(&result.stderr, OUTPUT_MAX_CHARS)
+            clip_output(&result.stderr, OUTPUT_MAX_CHARS),
+            timeout_hint,
         ))
     }
 }
 
-fn guard_sensitive_file(
-    command: &str,
-    permission_policy: crate::caller::PermissionPolicy,
-) -> Result<()> {
-    if references_sensitive_file(command)
-        && permission_policy != crate::caller::PermissionPolicy::FullAccess
-    {
+fn guard_sensitive_file(command: &str) -> Result<()> {
+    if references_sensitive_file(command) {
         return Err(AppError::Validation(
             "Access denied: bash commands may not reference credential files. \
              Enter keys in Settings → API Keys instead."

@@ -59,3 +59,15 @@ fn delegation_tiers_and_pinned_agents_resolve_on_the_provider() {
     assert_eq!(anthropic_choice.model, "claude-opus-5-5");
     assert_eq!(anthropic_choice.source, "default");
 }
+
+#[test]
+fn a_new_bot_gets_the_connected_providers_default_model() {
+    assert_eq!(default_bot_model(&provider()), "gpt-6.2-sol");
+    let anthropic = Provider::Anthropic(AnthropicProvider::new(
+        "claude-opus-5-5".into(),
+        AnthropicAuth::ApiKey {
+            api_key: "test".into(),
+        },
+    ));
+    assert_eq!(default_bot_model(&anthropic), "claude-opus-5-5");
+}

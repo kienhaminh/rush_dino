@@ -1,8 +1,5 @@
 use super::*;
-use crate::{
-    caller::{PermissionPolicy, Turn},
-    runtime_context::{with_tool_execution_context, ToolExecutionContext},
-};
+use crate::{caller::Turn, runtime_context::ToolExecutionContext};
 use rushdino_providers::{types::ProviderConfig, ProviderService};
 
 #[tokio::test]
@@ -72,6 +69,7 @@ async fn stop_closes_provider_transport_before_headers_and_during_idle_streams()
                 base_url: Some(format!("http://{address}/v1")),
             })
             .unwrap();
+            let cancellation_token = runtime.cancellation_token(&run.id).await;
             let context = ToolExecutionContext {
                 actor_id: "main".into(),
                 session_id: None,
@@ -84,8 +82,8 @@ async fn stop_closes_provider_transport_before_headers_and_during_idle_streams()
                 root_chat: None,
                 parent_context: None,
                 turn: Turn::Main,
-                permission_policy: PermissionPolicy::Standard,
-                permission_task: None,
+                run_pool: Some(pool),
+                cancellation_token: Some(cancellation_token),
                 ..Default::default()
             };
             let request = ChatRequest {
@@ -97,18 +95,18 @@ async fn stop_closes_provider_transport_before_headers_and_during_idle_streams()
                 thinking_level: None,
                 prompt_cache_key: None,
                 system_layers: None,
+                mcp_bridge: None,
             };
             let call = crate::tracing::LlmCall::start(&request, crate::tracing::Purpose::Chat);
             let mut turns = ModelTurns {
                 provider: &provider,
+                exec_ctx: &context,
                 trace_id: None,
                 trace: None,
                 total_usage: None,
+                event_tx: None,
             };
-            let work = crate::approval_checkpoint::bind_pool(
-                pool,
-                with_tool_execution_context(context, turns.call(request, &call)),
-            );
+            let work = turns.call(request, &call);
             let stop = async {
                 arrived.await.unwrap();
                 runtime
@@ -130,4 +128,93 @@ async fn stop_closes_provider_transport_before_headers_and_during_idle_streams()
             }
         }
     }
+}
+
+#[tokio::test]
+async fn model_turns_call_streams_deltas_and_resets_draft_when_tool_calls_arrive() {
+    use rushdino_common::models::ToolCall;
+
+    let (tx, rx) = mpsc::channel(16);
+    let (event_tx, mut event_rx) = mpsc::channel(32);
+
+    // 1. Pure text + thinking stream emits deltas and collects identical response.
+    tx.send(ChatChunk::thinking("ponder "))
+        .await
+        .unwrap();
+    tx.send(ChatChunk::text("Hello "))
+        .await
+        .unwrap();
+    tx.send(ChatChunk::text("world!"))
+        .await
+        .unwrap();
+    tx.send(ChatChunk {
+        delta: String::new(),
+        tool_calls: Vec::new(),
+        done: true,
+        finish_reason: Some("stop".to_owned()),
+        usage: None,
+        thinking_delta: None,
+        anthropic_content: None,
+        total_ms: Some(42),
+        ttft_ms: Some(12),
+        error: None,
+    })
+    .await
+    .unwrap();
+    drop(tx);
+
+    let response = collect_and_stream_chunks(rx, Some(&event_tx)).await.unwrap();
+    assert_eq!(response.content, "Hello world!");
+    assert_eq!(response.thinking.as_deref(), Some("ponder "));
+    assert_eq!(response.finish_reason, "stop");
+    assert_eq!(response.ttft_ms, Some(12));
+    assert_eq!(response.total_ms, Some(42));
+
+    let mut streamed_text = String::new();
+    let mut streamed_thinking = String::new();
+    let mut saw_reset = false;
+    while let Ok(ev) = event_rx.try_recv() {
+        match ev {
+            StreamingEvent::TextDelta { text } => streamed_text.push_str(&text),
+            StreamingEvent::ThinkingDelta { thinking } => streamed_thinking.push_str(&thinking),
+            StreamingEvent::DraftReset => saw_reset = true,
+            _ => {}
+        }
+    }
+    assert_eq!(streamed_text, "Hello world!");
+    assert_eq!(streamed_thinking, "ponder ");
+    assert!(!saw_reset);
+
+    // 2. Tool call chunk triggers DraftReset and suppresses further text deltas.
+    let (tx2, rx2) = mpsc::channel(16);
+    tx2.send(ChatChunk::text("Internal preamble"))
+        .await
+        .unwrap();
+    tx2.send(ChatChunk::calls(vec![ToolCall {
+        id: "tc-1".to_owned(),
+        name: "read".to_owned(),
+        arguments: serde_json::json!({"path": "Cargo.toml"}),
+    }]))
+    .await
+    .unwrap();
+    tx2.send(ChatChunk::text(" trailing")).await.unwrap();
+    tx2.send(ChatChunk::end()).await.unwrap();
+    drop(tx2);
+
+    let response2 = collect_and_stream_chunks(rx2, Some(&event_tx)).await.unwrap();
+    assert_eq!(response2.tool_calls.len(), 1);
+    assert_eq!(response2.content, "Internal preamble trailing");
+
+    let mut events2 = Vec::new();
+    while let Ok(ev) = event_rx.try_recv() {
+        events2.push(ev);
+    }
+    assert!(
+        events2.iter().any(|e| matches!(e, StreamingEvent::DraftReset)),
+        "expected DraftReset when tool call arrived: {events2:?}"
+    );
+    assert!(
+        !events2.iter().any(|e| matches!(e, StreamingEvent::TextDelta { text } if text.contains("trailing"))),
+        "trailing text after tool call must be suppressed: {events2:?}"
+    );
 }

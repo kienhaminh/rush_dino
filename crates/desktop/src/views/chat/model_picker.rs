@@ -1,11 +1,15 @@
-//! Bot model picker (web `ModelPicker`): one two-column popover — Auto and a provider logo
-//! rail on the left, the browsed provider's searchable model list on the right — closed by
-//! "Manage providers".
+//! Bot model picker (web `ModelPicker`): one two-column popover — a provider logo rail on the
+//! left, the browsed provider's searchable model list on the right — closed by "Manage
+//! providers". There is no Auto choice: a bot shows its saved model, or the model it resolves to.
+
+use std::ops::Range;
+use std::sync::Arc;
 
 use gpui::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
-    prelude::FluentBuilder as _, px,
+    Render, ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, UniformListScrollHandle, Window, div, prelude::FluentBuilder as _, px,
+    uniform_list,
 };
 use gpui_component::{
     Icon, IconName, h_flex,
@@ -14,18 +18,63 @@ use gpui_component::{
     tooltip::Tooltip,
     v_flex,
 };
-use gpui_kit_assets::IconName as KitIcon;
 
 use crate::brand_logos::render_provider_logo;
-use crate::models::{AgentSetupPatch, ProviderProfileSummary, effort_options};
+use crate::models::{
+    AgentSetupPatch, AvailableModel, DEFAULT_EFFORT, ProviderProfileSummary, effort_label,
+    effort_options, saved_effort,
+};
 use crate::state::{AppState, SettingsSectionKind};
 use crate::theme::{
-    ActiveRushTheme as _, RADIUS_MD, RADIUS_SM, RushTheme, TYPE_MICRO, TYPE_SECONDARY,
-    field_control,
+    ActiveRushTheme as _, RADIUS_CONTROL_SM, RADIUS_LG, RADIUS_MD, RushTheme, TYPE_EYEBROW,
+    TYPE_MICRO, TYPE_SECONDARY, segmented,
 };
 
-const PICKER_WIDTH: f32 = 416.0;
-const LIST_HEIGHT: f32 = 320.0;
+/// Compact width: the 48px rail plus the list column.
+const PICKER_WIDTH: f32 = 340.0;
+/// About six model rows before the list scrolls.
+const LIST_HEIGHT: f32 = 216.0;
+/// Row height (`36px`) plus bottom gap (`2px`).
+const MODEL_ROW_STRIDE: f32 = 38.0;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct IndexedModel {
+    pub id: String,
+    pub label: SharedString,
+    pub search_key: String,
+    pub is_free: bool,
+}
+
+pub(crate) fn build_indexed_models(models: &[AvailableModel]) -> Vec<IndexedModel> {
+    models
+        .iter()
+        .map(|m| {
+            let label = m.label();
+            let search_key = format!(
+                "{}\0{}",
+                m.id.to_lowercase(),
+                label.to_lowercase()
+            );
+            IndexedModel {
+                id: m.id.clone(),
+                label: SharedString::from(label),
+                search_key,
+                is_free: m.is_free(),
+            }
+        })
+        .collect()
+}
+
+pub(crate) fn filter_indexed_models(models: &[IndexedModel], query_lower: &str) -> Vec<usize> {
+    if query_lower.is_empty() {
+        return (0..models.len()).collect();
+    }
+    models
+        .iter()
+        .enumerate()
+        .filter_map(|(ix, m)| m.search_key.contains(query_lower).then_some(ix))
+        .collect()
+}
 
 pub struct ModelPicker {
     app_state: Entity<AppState>,
@@ -33,14 +82,25 @@ pub struct ModelPicker {
     /// Provider shown on the right; defaults to the chosen one, then the first.
     browsing: Option<String>,
     search: Entity<InputState>,
-    _search_sub: Subscription,
+    list_scroll: UniformListScrollHandle,
+    cached_catalog_key: Option<(String, usize, usize, u64)>,
+    cached_models: Arc<Vec<IndexedModel>>,
+    cached_query: String,
+    cached_filtered: Arc<Vec<usize>>,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl ModelPicker {
     pub fn new(app_state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search models…"));
-        let _search_sub = cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::Change) {
+        let search_sub = cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) && this.open {
+                this.list_scroll.scroll_to_item(0, ScrollStrategy::Top);
+                cx.notify();
+            }
+        });
+        let state_sub = cx.observe(&app_state, |this, _, cx| {
+            if this.open {
                 cx.notify();
             }
         });
@@ -49,7 +109,12 @@ impl ModelPicker {
             open: false,
             browsing: None,
             search,
-            _search_sub,
+            list_scroll: UniformListScrollHandle::new(),
+            cached_catalog_key: None,
+            cached_models: Arc::new(Vec::new()),
+            cached_query: String::new(),
+            cached_filtered: Arc::new(Vec::new()),
+            _subscriptions: vec![search_sub, state_sub],
         }
     }
 
@@ -61,6 +126,7 @@ impl ModelPicker {
         self.open = open;
         if open {
             self.browsing = None;
+            self.list_scroll.scroll_to_item(0, ScrollStrategy::Top);
             self.search.update(cx, |s, cx| {
                 s.set_value("", window, cx);
                 s.focus(window, cx);
@@ -71,27 +137,53 @@ impl ModelPicker {
 
     fn browse(&mut self, profile_id: String, window: &mut Window, cx: &mut Context<Self>) {
         self.browsing = Some(profile_id);
+        self.list_scroll.scroll_to_item(0, ScrollStrategy::Top);
         self.search
             .update(cx, |s, cx| s.set_value("", window, cx));
         cx.notify();
     }
 
+    fn sync_model_cache(
+        &mut self,
+        profile_id: &str,
+        raw_models: Option<&Vec<AvailableModel>>,
+        conn_gen: u64,
+        query_lower: &str,
+    ) {
+        let key = (
+            profile_id.to_owned(),
+            raw_models.map_or(0, |v| v.as_ptr() as usize),
+            raw_models.map_or(0, Vec::len),
+            conn_gen,
+        );
+        let catalog_changed = self.cached_catalog_key.as_ref() != Some(&key);
+        if catalog_changed {
+            self.cached_catalog_key = Some(key);
+            self.cached_models = Arc::new(
+                raw_models
+                    .map(|list| build_indexed_models(list))
+                    .unwrap_or_default(),
+            );
+        }
+        if catalog_changed || self.cached_query != query_lower {
+            self.cached_query = query_lower.to_owned();
+            self.cached_filtered = Arc::new(filter_indexed_models(&self.cached_models, query_lower));
+        }
+    }
+
     /// Saves the pick for the active bot and closes; drops a saved effort the new model
     /// does not offer (web `handleModelChange`).
-    fn pick(&mut self, choice: Option<(String, String)>, window: &mut Window, cx: &mut Context<Self>) {
+    fn pick(&mut self, choice: (String, String), window: &mut Window, cx: &mut Context<Self>) {
         let state = self.app_state.read(cx);
         let agent_id = state.active_bot_id.clone().unwrap_or_else(|| "main".to_owned());
         let saved_effort = state
             .agents
             .iter()
             .find(|a| a.id == agent_id)
-            .and_then(|a| a.effort.clone())
-            .filter(|e| !e.is_empty());
-        let mut patch = AgentSetupPatch::model(
-            &agent_id,
-            choice.as_ref().map(|(p, m)| (p.as_str(), m.as_str())),
-        );
-        if let (Some((profile_id, model)), Some(effort)) = (&choice, &saved_effort) {
+            .and_then(|a| saved_effort(a.effort.as_deref()).map(str::to_owned));
+        let (profile_id, model) = &choice;
+        let mut patch = AgentSetupPatch::model(&agent_id, profile_id, model);
+        if let Some(effort) = &saved_effort {
             let catalog = state.provider_models.get(profile_id).map(Vec::as_slice);
             let (efforts, _) = effort_options(catalog, Some(model), None);
             if catalog.is_some() && !efforts.iter().any(|e| e == effort) {
@@ -111,7 +203,9 @@ impl Render for ModelPicker {
         let agent_id = state.active_bot_id.clone().unwrap_or_else(|| "main".to_owned());
         let agent = state.agents.iter().find(|a| a.id == agent_id);
         let non_empty = |v: Option<&String>| v.filter(|s| !s.trim().is_empty()).cloned();
-        let chosen_model = agent.and_then(|a| non_empty(a.model.as_ref()));
+        let chosen_model = agent.and_then(|a| {
+            non_empty(a.model.as_ref()).or_else(|| non_empty(a.resolved_model.as_ref()))
+        });
         let profiles: Vec<ProviderProfileSummary> = state.provider_profiles.clone();
         let chosen_profile = chosen_model.as_ref().and_then(|_| {
             agent
@@ -129,37 +223,52 @@ impl Render for ModelPicker {
             })
             .or(profiles.first())
             .cloned();
-        let models = profile
+        let conn_gen = state.connection_generation;
+        let has_models = profile
             .as_ref()
-            .and_then(|p| state.provider_models.get(&p.id))
-            .cloned();
+            .is_some_and(|p| state.provider_models.contains_key(&p.id));
+        let models_failed = profile
+            .as_ref()
+            .is_some_and(|p| state.failed_provider_models.contains(&p.id));
+        let effort_row = chosen_model.as_ref().and_then(|model| {
+            effort_row(
+                &self.app_state,
+                agent_id.clone(),
+                agent,
+                chosen_profile.as_deref(),
+                model,
+                state,
+                rush,
+            )
+        });
         let query = self.search.read(cx).value().trim().to_owned();
         let query_lower = query.to_lowercase();
 
-        // Left rail: Auto, then one logo tab per provider profile.
-        let auto_selected = chosen_model.is_none();
-        let mut rail = v_flex().flex_shrink_0().items_center().gap_1().child(
-            rail_tab("model-picker-auto", auto_selected, false, rush)
-                .child(Icon::new(KitIcon::Sparkles).size(px(16.0)).text_color(rush.icon))
-                .on_click(cx.listener(|this, _, window, cx| this.pick(None, window, cx))),
-        );
-        if !profiles.is_empty() {
-            rail = rail.child(div().w(px(20.0)).h(px(1.0)).my_0p5().bg(rush.hair));
+        if let Some(p) = &profile {
+            let raw_models = state.provider_models.get(&p.id);
+            self.sync_model_cache(&p.id, raw_models, conn_gen, &query_lower);
         }
+
+        // Left rail (mock `.mp-rail`): one logo tab per provider profile on the `item` shell.
+        let mut rail = v_flex()
+            .flex_shrink_0()
+            .w(px(48.0))
+            .py_2()
+            .items_center()
+            .gap_1();
         for (index, p) in profiles.iter().enumerate() {
             let active = profile.as_ref().is_some_and(|cur| cur.id == p.id);
-            let current = chosen_profile.as_deref() == Some(p.id.as_str());
             let id = p.id.clone();
             rail = rail.child(
-                rail_tab(("model-picker-provider", index), current, active, rush)
+                rail_tab(("model-picker-provider", index), active, rush)
                     .tooltip({
                         let name = p.name.clone();
                         move |window, cx| Tooltip::new(name.clone()).build(window, cx)
                     })
                     .child(
-                        render_provider_logo(&p.provider_kind, 16.0, cx).unwrap_or_else(|| {
+                        render_provider_logo(&p.provider_kind, 20.0, cx).unwrap_or_else(|| {
                             Icon::new(IconName::Cpu)
-                                .size(px(16.0))
+                                .size(px(20.0))
                                 .text_color(rush.icon)
                                 .into_any_element()
                         }),
@@ -170,60 +279,107 @@ impl Render for ModelPicker {
             );
         }
 
-        // Right: provider name, search, then the filtered model list.
+        // Right: search, the browsed provider's name, then the filtered model list.
         let body = profile.map(|profile| {
-            let mut list = v_flex().w_full().gap_0p5();
-            let mut shown = 0usize;
-            for (index, m) in models.iter().flatten().enumerate() {
-                let label = m.label();
-                if !query_lower.is_empty()
-                    && !m.id.to_lowercase().contains(&query_lower)
-                    && !label.to_lowercase().contains(&query_lower)
-                {
-                    continue;
-                }
-                let checked = chosen_profile.as_deref() == Some(profile.id.as_str())
-                    && chosen_model.as_deref() == Some(m.id.as_str());
-                let choice = (profile.id.clone(), m.id.clone());
-                list = list.child(
-                    model_row(("model-picker-model", index), label, checked, rush)
-                        .tooltip({
-                            let id = m.id.clone();
-                            move |window, cx| Tooltip::new(id.clone()).build(window, cx)
-                        })
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.pick(Some(choice.clone()), window, cx)
-                        })),
-                );
-                shown += 1;
-            }
-            let status = match &models {
-                None => Some("Loading models…"),
-                Some(_) if shown == 0 && !query.is_empty() => Some("No matching model."),
-                Some(_) if shown == 0 => Some("No models listed."),
+            let shown = self.cached_filtered.len();
+            let list_height = ((shown as f32) * MODEL_ROW_STRIDE).min(LIST_HEIGHT);
+            let list_content = if shown > 0 {
+                let indexed_models = Arc::clone(&self.cached_models);
+                let filtered_indices = Arc::clone(&self.cached_filtered);
+                let profile_id = profile.id.clone();
+                let is_chosen_profile = chosen_profile.as_deref() == Some(profile.id.as_str());
+                let chosen_model_id = chosen_model.clone();
+                div()
+                    .relative()
+                    .w_full()
+                    .h(px(list_height))
+                    .child(
+                        uniform_list(
+                            "model-picker-list",
+                            shown,
+                            cx.processor(move |_this, range: Range<usize>, _window, cx| {
+                                range
+                                    .map(|vis_ix| {
+                                        let model_ix = filtered_indices[vis_ix];
+                                        let item = &indexed_models[model_ix];
+                                        let checked = is_chosen_profile
+                                            && chosen_model_id.as_deref() == Some(item.id.as_str());
+                                        let choice = (profile_id.clone(), item.id.clone());
+                                        let tooltip_id = item.id.clone();
+                                        div().w_full().pb(px(2.0)).child(
+                                            model_row(
+                                                ("model-picker-model", vis_ix),
+                                                item.label.clone(),
+                                                item.is_free,
+                                                checked,
+                                                rush,
+                                            )
+                                            .tooltip(move |window, cx| {
+                                                Tooltip::new(tooltip_id.clone()).build(window, cx)
+                                            })
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                this.pick(choice.clone(), window, cx)
+                                            })),
+                                        )
+                                    })
+                                    .collect()
+                            }),
+                        )
+                        .track_scroll(&self.list_scroll)
+                        .h(px(list_height))
+                        .w_full(),
+                    )
+                    .vertical_scrollbar(&self.list_scroll)
+                    .into_any_element()
+            } else {
+                div().into_any_element()
+            };
+            let status = match (has_models, models_failed) {
+                (false, true) => Some("Unable to load models."),
+                (false, false) => Some("Loading models…"),
+                (true, _) if shown == 0 && !query.is_empty() => Some("No matching model."),
+                (true, _) if shown == 0 => Some("No models listed."),
                 _ => None,
             };
             v_flex()
-                .flex_1()
-                .min_w_0()
-                .gap_1()
+                .w_full()
+                // Search field (mock `.mp-q`): a `canvas` well with a `hair` edge and no
+                // hover or focus outline.
+                .child(
+                    h_flex()
+                        .w_full()
+                        .h(px(32.0))
+                        .pl(px(10.0))
+                        .gap_1p5()
+                        .items_center()
+                        .rounded(px(10.0))
+                        .bg(rush.canvas)
+                        .border_1()
+                        .border_color(rush.hair)
+                        .child(Icon::new(IconName::Search).size(px(14.0)).text_color(rush.icon))
+                        .child(
+                            div().flex_1().min_w_0().child(
+                                Input::new(&self.search).appearance(false).cleanable(true),
+                            ),
+                        ),
+                )
                 .child(
                     div()
+                        .flex_shrink_0()
                         .truncate()
+                        .px_2()
+                        .pt(px(10.0))
                         .pb_1()
                         .text_size(TYPE_MICRO)
                         .line_height(px(16.0))
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(rush.text_muted)
+                        .text_color(rush.text_subtle)
                         .child(profile.name.clone()),
                 )
-                .child(field_control(Input::new(&self.search)).cleanable(true))
                 .child(
                     div()
-                        .id("model-picker-list")
+                        .w_full()
                         .max_h(px(LIST_HEIGHT))
-                        .overflow_y_scrollbar()
-                        .child(list)
+                        .child(list_content)
                         .when_some(status, |this, text| {
                             this.child(
                                 div()
@@ -236,67 +392,65 @@ impl Render for ModelPicker {
                 )
         });
 
-        v_flex()
+        // Two layers (mock `.mp`): the rail sits on the `item` shell, and search, list, effort
+        // and "Manage providers" sit on a `raised` panel inset into it.
+        let has_effort = effort_row.is_some();
+        h_flex()
             .w(px(PICKER_WIDTH))
-            .gap_3()
+            .items_stretch()
+            .rounded(RADIUS_LG)
+            .bg(rush.item)
+            .shadow(rush.shadow_float())
+            .overflow_hidden()
+            .child(rail)
             .child(
                 v_flex()
-                    .gap_0p5()
+                    .flex_1()
+                    .min_w_0()
+                    .p_2()
+                    .rounded(px(12.0))
+                    .bg(rush.raised)
+                    .children(body)
+                    .children(effort_row)
                     .child(
-                        div()
-                            .text_size(TYPE_SECONDARY)
-                            .line_height(px(18.0))
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .text_color(rush.text)
-                            .child("Choose model"),
-                    )
-                    .child(
-                        div()
+                        h_flex()
+                            .id("model-picker-manage")
                             .w_full()
-                            .whitespace_normal()
-                            .text_size(TYPE_MICRO)
-                            .line_height(px(16.0))
+                            .h(px(32.0))
+                            .px_2()
+                            .gap_2()
+                            .items_center()
+                            .when(!has_effort, |this| {
+                                this.mt_1().border_t_1().border_color(rush.hair)
+                            })
+                            .cursor_pointer()
+                            .text_size(TYPE_SECONDARY)
                             .text_color(rush.text_muted)
-                            .child(
-                                "Applies to the next turn. Auto uses the harness default model \
-                                 and connection.",
-                            ),
+                            .hover(|s| s.text_color(rush.text))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.app_state.update(cx, |s, cx| {
+                                    s.navigate_settings(SettingsSectionKind::Providers, cx)
+                                });
+                                this.set_open(false, window, cx);
+                            }))
+                            .child(Icon::new(IconName::Settings).size(px(14.0)).text_color(rush.icon))
+                            .child("Manage providers"),
                     ),
-            )
-            .child(h_flex().items_start().gap_3().child(rail).children(body))
-            .child(div().w_full().h(px(1.0)).bg(rush.hair))
-            .child(
-                div()
-                    .id("model-picker-manage")
-                    .cursor_pointer()
-                    .text_size(TYPE_MICRO)
-                    .line_height(px(16.0))
-                    .text_color(rush.text_muted)
-                    .underline()
-                    .hover(|s| s.text_color(rush.text))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.app_state.update(cx, |s, cx| {
-                            s.navigate_settings(SettingsSectionKind::Providers, cx)
-                        });
-                        this.set_open(false, window, cx);
-                    }))
-                    .child("Manage providers"),
             )
     }
 }
 
-/// 36px rail tab; `active` is the browsed provider (`selection`), `current` adds the check
-/// mark of the saved choice.
+/// 32px rail tab holding a 20px provider logo (mock `.mp-pv`); `active` is the browsed
+/// provider (`selection`). The saved choice is marked by its model row's check, not here.
 fn rail_tab(
     id: impl Into<gpui::ElementId>,
-    current: bool,
     active: bool,
     rush: RushTheme,
 ) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
         .relative()
-        .size(px(36.0))
+        .size(px(32.0))
         .flex()
         .items_center()
         .justify_center()
@@ -305,39 +459,164 @@ fn rail_tab(
         .when(active, |this| this.bg(rush.selection))
         .when(!active, |this| this.hover(|s| s.bg(rush.fill)))
         .active(|s| s.bg(rush.selection))
-        .when(current, |this| {
-            this.child(
-                div()
-                    .absolute()
-                    .top(px(-2.0))
-                    .right(px(-2.0))
-                    .child(Icon::new(IconName::Check).size(px(12.0)).text_color(rush.text)),
-            )
-        })
 }
 
 /// One model in the list: readable name, check when it is the saved choice.
 fn model_row(
     id: impl Into<gpui::ElementId>,
-    label: String,
+    label: SharedString,
+    free: bool,
     checked: bool,
     rush: RushTheme,
 ) -> gpui::Stateful<gpui::Div> {
     h_flex()
         .id(id)
         .w_full()
-        .h(px(32.0))
+        .h(px(36.0))
         .px_2()
         .gap_2()
         .items_center()
-        .rounded(RADIUS_SM)
+        .rounded(px(6.0))
         .cursor_pointer()
         .text_size(TYPE_SECONDARY)
+        .font_weight(gpui::FontWeight::MEDIUM)
         .text_color(rush.text)
         .hover(|s| s.bg(rush.fill))
         .active(|s| s.bg(rush.selection))
-        .child(div().flex_1().min_w_0().truncate().child(label))
+        .child(div().min_w_0().truncate().child(label))
+        .when(free, |this| this.child(free_tag(rush)))
+        .child(div().flex_1())
         .when(checked, |this| {
-            this.child(Icon::new(IconName::Check).size(px(14.0)).text_color(rush.text))
+            this.child(Icon::new(IconName::Check).size(px(16.0)).text_color(rush.text))
         })
+}
+
+/// Small green tag beside a model its catalog marks free (11px medium badge, `sm` badge radius).
+fn free_tag(rush: RushTheme) -> impl IntoElement {
+    div()
+        .flex_shrink_0()
+        .h(px(18.0))
+        .px(px(6.0))
+        .flex()
+        .items_center()
+        .rounded(RADIUS_CONTROL_SM)
+        .bg(rush.success_surface)
+        .text_color(rush.success)
+        .text_size(TYPE_EYEBROW)
+        .line_height(px(14.0))
+        .font_weight(gpui::FontWeight::MEDIUM)
+        .child("Free")
+}
+
+/// Reasoning effort for the chosen model, under the model list (mock `.mp-ef`): a label naming
+/// the model, then one segment per effort it offers; hidden when it offers none. Saves on pick,
+/// like the Setup Effort row.
+fn effort_row(
+    app_state: &Entity<AppState>,
+    agent_id: String,
+    agent: Option<&crate::models::AgentSummary>,
+    profile_id: Option<&str>,
+    model: &str,
+    state: &AppState,
+    rush: RushTheme,
+) -> Option<gpui::AnyElement> {
+    let catalog = profile_id.and_then(|id| state.provider_models.get(id));
+    let saved = agent
+        .and_then(|a| a.effort.clone())
+        .filter(|e| !e.trim().is_empty());
+    let (efforts, unsupported) =
+        effort_options(catalog.map(Vec::as_slice), Some(model), saved.as_deref());
+    if unsupported {
+        return None;
+    }
+    let current = saved_effort(saved.as_deref()).unwrap_or(DEFAULT_EFFORT);
+    let selected = efforts.iter().position(|e| e == current).unwrap_or(0);
+    let options: Vec<(usize, &'static str)> = efforts
+        .iter()
+        .enumerate()
+        .map(|(index, e)| (index, effort_label(e)))
+        .collect();
+    let model_label = catalog
+        .and_then(|models| models.iter().find(|m| m.id == model))
+        .map(|m| m.label())
+        .unwrap_or_else(|| model.to_owned());
+    let app_state = app_state.clone();
+    Some(
+        v_flex()
+            .w_full()
+            .gap_1p5()
+            .mt_1p5()
+            .pt(px(10.0))
+            .px_2()
+            .pb_2()
+            .border_t_1()
+            .border_color(rush.hair)
+            .child(
+                h_flex()
+                    .w_full()
+                    .gap_2()
+                    .justify_between()
+                    .items_baseline()
+                    .child(
+                        div()
+                            .text_size(TYPE_SECONDARY)
+                            .line_height(px(18.0))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(rush.text)
+                            .child("Effort"),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(TYPE_MICRO)
+                            .line_height(px(16.0))
+                            .text_color(rush.text_subtle)
+                            .child(format!("for {model_label}")),
+                    ),
+            )
+            .child(
+                segmented("model-picker-effort", &options, selected, &rush, move |index, _, cx| {
+                    let patch = AgentSetupPatch::effort(&agent_id, &efforts[index]);
+                    app_state.update(cx, |s, cx| s.update_bot_setup(patch, cx));
+                })
+                .fill(true),
+            )
+            .into_any_element(),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn indexed_model_cache_builds_lowercase_keys_and_filters_accurately() {
+        let models = vec![
+            AvailableModel {
+                id: "anthropic/claude-opus-4-6".to_owned(),
+                name: Some("Anthropic: Claude Opus 4.6".to_owned()),
+                reasoning_efforts: None,
+                is_free: Some(false),
+            },
+            AvailableModel {
+                id: "deepseek/deepseek-chat:free".to_owned(),
+                name: None,
+                reasoning_efforts: None,
+                is_free: Some(true),
+            },
+        ];
+
+        let indexed = build_indexed_models(&models);
+        assert_eq!(indexed.len(), 2);
+        assert_eq!(indexed[0].label.as_ref(), "Claude Opus 4.6");
+        assert_eq!(indexed[1].label.as_ref(), "DeepSeek Chat");
+        assert!(indexed[1].is_free);
+
+        assert_eq!(filter_indexed_models(&indexed, ""), vec![0, 1]);
+        assert_eq!(filter_indexed_models(&indexed, "opus"), vec![0]);
+        assert_eq!(filter_indexed_models(&indexed, "anthropic/"), vec![0]);
+        assert_eq!(filter_indexed_models(&indexed, "deepseek"), vec![1]);
+        assert!(filter_indexed_models(&indexed, "nonexistent").is_empty());
+    }
 }

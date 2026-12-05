@@ -93,20 +93,21 @@ async fn memory_line(
     let record = crate::dreaming::records::search_memory(
         sources.pool,
         &terms.join(" "),
-        1,
+        5,
         &sources.scopes.keys(),
     )
     .await
     .ok()
-    .and_then(|records| records.into_iter().next())
-    .filter(|record| {
-        relates(
-            shared(
+    .and_then(|records| {
+        records.into_iter().find(|record| {
+            relates(
+                shared(
+                    terms,
+                    &format!("{} {} {}", record.text, record.subject, record.attribute),
+                ),
                 terms,
-                &format!("{} {} {}", record.text, record.subject, record.attribute),
-            ),
-            terms,
-        )
+            )
+        })
     });
     let command =
         format!("`memory` tool (`action: \"search_memory\"`, `query: \"{search_terms}\"`)");

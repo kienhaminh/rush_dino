@@ -30,6 +30,9 @@ fn a_session_that_loads_skills_gets_pointers_not_the_guidance() {
     let prompt = build_system_prompt(params);
     assert!(prompt.contains("load `team-coordination`"));
     assert!(prompt.contains(OPERATOR_ADMIN_NOTE));
+    assert!(prompt.contains("create_agent"));
+    assert!(prompt.contains("update_agent"));
+    assert!(prompt.contains("deleting bots"));
     assert!(prompt.contains("Follow peer rules."));
     assert!(
         !prompt.contains("Use tool_search"),
@@ -155,4 +158,18 @@ fn list_spaces_tool_adds_per_space_tool_guidance() {
     assert!(prompt.contains("`office_space`"));
     assert!(prompt.contains("`design_space`"));
     assert!(!prompt.contains("with `space` (`action: \"list\"`"));
+}
+
+#[test]
+fn recent_task_log_does_not_mutate_static_system_prompt_prefix() {
+    let mut first = make_params();
+    first.recent_task_log = Some("- 2026-06-01T10:00:00Z · Task: a → Outcome: done".to_owned());
+
+    let mut second = make_params();
+    second.recent_task_log = Some("- 2026-06-01T10:05:00Z · Task: b → Outcome: ok".to_owned());
+
+    let prompt_a = build_system_prompt(first);
+    let prompt_b = build_system_prompt(second);
+    assert_eq!(prompt_a, prompt_b);
+    assert!(!prompt_a.contains("## Recent Task Log"));
 }

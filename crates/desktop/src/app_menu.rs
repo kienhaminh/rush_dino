@@ -1,4 +1,4 @@
-//! macOS menu bar and standard shortcuts (Apple HIG: app, File, Edit and Window menus;
+//! macOS menu bar and standard shortcuts (Apple HIG: app, File, Edit, View and Window menus;
 //! every shortcut is reachable from a menu item).
 
 use gpui::{App, KeyBinding, Menu, MenuItem, OsAction, SystemMenuType, actions};
@@ -16,6 +16,7 @@ actions!(
         CloseWindow,
         Minimize,
         Zoom,
+        ToggleSidebar,
         Hide,
         HideOthers,
         ShowAll
@@ -32,6 +33,7 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-n", NewConversation, None),
         KeyBinding::new("cmd-w", CloseWindow, None),
         KeyBinding::new("cmd-m", Minimize, None),
+        KeyBinding::new("cmd-\\", ToggleSidebar, None),
     ]
 }
 
@@ -64,6 +66,7 @@ pub fn app_menus() -> Vec<Menu> {
             MenuItem::os_action("Paste", input::Paste, OsAction::Paste),
             MenuItem::os_action("Select All", input::SelectAll, OsAction::SelectAll),
         ]),
+        Menu::new("View").items([MenuItem::action("Toggle Sidebar", ToggleSidebar)]),
         Menu::new("Window").items([
             MenuItem::action("Minimize", Minimize),
             MenuItem::action("Zoom", Zoom),
@@ -121,13 +124,14 @@ mod tests {
         assert_eq!(bound_action("cmd-n"), Some(NewConversation.name()));
         assert_eq!(bound_action("cmd-w"), Some(CloseWindow.name()));
         assert_eq!(bound_action("cmd-m"), Some(Minimize.name()));
+        assert_eq!(bound_action("cmd-\\"), Some(ToggleSidebar.name()));
     }
 
     #[test]
     fn every_shortcut_is_reachable_from_a_menu() {
         let menus = app_menus();
         let names: Vec<_> = menus.iter().map(|m| m.name.as_ref()).collect();
-        assert_eq!(names, [APP_NAME, "File", "Edit", "Window"]);
+        assert_eq!(names, [APP_NAME, "File", "Edit", "View", "Window"]);
         assert!(matches!(
             &menus[0].items[0],
             MenuItem::Action { name, .. } if name.as_ref() == "About RushDino"

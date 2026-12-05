@@ -6,26 +6,41 @@ mod checks;
 mod comprehend;
 mod consolidate;
 mod gather;
+pub mod golden_eval;
+pub(crate) mod idle_gate;
 pub mod measure;
 pub mod records;
+pub mod research;
 pub mod runs;
 pub mod schedule;
+pub mod sim;
 pub mod skill_proposals;
 
 use std::sync::Arc;
 
-use rushdino_common::{config::DreamingConfig, jev::JevClient, Result};
+use rushdino_common::{config::DreamingConfig, Result};
 use serde_json::json;
 use sqlx::SqlitePool;
 use uuid::Uuid;
 
 use crate::{
     background_model::BackgroundModels,
+    jev::JevClient,
     tracing::{scope, Purpose, SpanKind, SpanStart, TraceContext, TraceStore},
 };
 use consolidate::{Consolidated, Consolidator};
 use gather::{Gathered, Gatherer};
-pub use runs::{Checkpoint, DreamRun, DreamScope, DreamStatus};
+pub use runs::{Checkpoint, DreamRun, DreamStatus};
+
+/// Flushes staged Dreaming changes for bots that are now sleeping past `cooldown_minutes`.
+pub async fn flush_staged_changes(pool: &SqlitePool, cooldown_minutes: u32) -> Result<usize> {
+    idle_gate::flush_staged_for_idle_bots(
+        pool,
+        chrono::Duration::minutes(i64::from(cooldown_minutes)),
+        chrono::Utc::now(),
+    )
+    .await
+}
 
 #[derive(Clone)]
 pub struct Dreamer {
@@ -39,41 +54,54 @@ pub struct Dreamer {
     home: std::path::PathBuf,
     /// The longest a Pinned instruction may be, as Main's pins are bounded.
     pin_max_chars: usize,
-}
-
-impl crate::engine::AgentEngine {
-    /// A Dreamer; comprehension reads Main's ordinary prompt.
-    pub async fn dreamer(&self) -> Result<Dreamer> {
-        let base_prompt = self.build_main_base_prompt_without_guidance().await?;
-        Ok(Dreamer {
-            pool: self.pool.clone(),
-            jev: self.jev.clone(),
-            tracer: self.tracer.clone(),
-            background: self.background.clone(),
-            base_prompt: Arc::new(base_prompt),
-            home: self.memory.root().clone(),
-            pin_max_chars: self.config.pinned_instructions_max_chars,
-        })
-    }
+    /// Runtime safety guards (daily/weekly spend budgets).
+    safety: Arc<crate::safety::Safety>,
+    /// Tool registry providing read-only `web_search` for quarantined research.
+    tools: Arc<crate::tool_registry::ToolRegistry>,
 }
 
 /// Why a dream ended, when it did not complete.
 type Outcome = (DreamStatus, Option<String>);
 
 impl Dreamer {
-    /// Dreams `scope` to its end and returns the finished run; refuses while one is running.
-    pub async fn run(&self, scope: DreamScope, settings: DreamingConfig) -> Result<DreamRun> {
-        let run = runs::begin(&self.pool, &scope).await?;
-        self.execute(&scope, &run.id, &settings).await;
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn new(
+        pool: Arc<SqlitePool>,
+        jev: Option<Arc<JevClient>>,
+        tracer: Arc<TraceStore>,
+        background: BackgroundModels,
+        base_prompt: Arc<String>,
+        home: std::path::PathBuf,
+        pin_max_chars: usize,
+        safety: Arc<crate::safety::Safety>,
+        tools: Arc<crate::tool_registry::ToolRegistry>,
+    ) -> Self {
+        Self {
+            pool,
+            jev,
+            tracer,
+            background,
+            base_prompt,
+            home,
+            pin_max_chars,
+            safety,
+            tools,
+        }
+    }
+
+    /// Dreams to completion and returns the finished run; refuses while one is running.
+    pub async fn run(&self, settings: DreamingConfig) -> Result<DreamRun> {
+        let run = runs::begin(&self.pool).await?;
+        self.execute(&run.id, &settings).await;
         runs::get(&self.pool, &run.id).await
     }
 
-    async fn execute(&self, scope: &DreamScope, id: &str, settings: &DreamingConfig) {
-        let dreamed = Box::pin(self.dream(scope, id, settings)).await;
+    async fn execute(&self, id: &str, settings: &DreamingConfig) {
+        let dreamed = Box::pin(self.dream(id, settings)).await;
         let (_status, detail) = match dreamed {
             Ok(outcome) => outcome,
             Err(error) => {
-                tracing::warn!(scope = scope.as_str(), %error, "dream failed");
+                tracing::warn!(%error, "dream failed");
                 (DreamStatus::Failed, Some(error.to_string()))
             }
         };
@@ -82,39 +110,42 @@ impl Dreamer {
         }
     }
 
-    async fn dream(
-        &self,
-        scope: &DreamScope,
-        id: &str,
-        settings: &DreamingConfig,
-    ) -> Result<Outcome> {
-        let checkpoint = runs::checkpoint(&self.pool, scope).await?;
+    async fn dream(&self, id: &str, settings: &DreamingConfig) -> Result<Outcome> {
+        flush_staged_changes(&self.pool, settings.idle_commit_cooldown_minutes).await?;
+        let checkpoint = runs::checkpoint(&self.pool).await?;
         let latest = latest(&self.pool).await?;
         let runtime = self.background.runtime().await;
-        if !latest.is_beyond(&checkpoint)
-            && !skill_proposals::has_ready(
+        let has_work = latest.is_beyond(&checkpoint)
+            || skill_proposals::has_ready(
                 &self.pool,
-                scope,
                 &self.home,
                 settings.token_budget,
                 settings.max_operations,
             )
             .await?
-            && !records::stale_regressions(&self.pool, scope, &runtime.model).await?
-        {
+            || records::stale_regressions(&self.pool, &runtime.model).await?
+            || sim::has_stale_model(&self.pool).await?
+            || (settings.web_research_enabled && research::has_queued_agenda(&self.pool).await?);
+        if !has_work {
             return Ok((
                 DreamStatus::Skipped,
                 Some("nothing new since the checkpoint".to_owned()),
             ));
         }
-        let name = format!("dream: {}", scope.as_str());
+        if let Err(err) = self.safety.check_spend_budget().await {
+            return Ok((
+                DreamStatus::Deferred,
+                Some(format!("spend budget reached; dreaming deferred: {err}")),
+            ));
+        }
+        let name = "dream";
         let trace = TraceContext::root(
             self.tracer.clone(),
             Uuid::new_v4().to_string(),
             runtime.trace_identity(),
             SpanStart {
                 attributes: Some(json!({"purpose": Purpose::Dreaming.as_str(), "dreamId": id})),
-                ..SpanStart::new(SpanKind::Request, &name)
+                ..SpanStart::new(SpanKind::Request, name)
             },
         );
         runs::set_trace(&self.pool, id, &trace.trace_id).await?;
@@ -124,7 +155,6 @@ impl Dreamer {
             provider: &runtime.provider,
             model: &runtime.model,
             dream_id: id,
-            scope,
             token_budget: settings.token_budget,
         };
         let outcome: Result<Outcome> = scope::within(Some(&trace), async {
@@ -133,6 +163,31 @@ impl Dreamer {
                 Gathered::OverBudget => return Ok(over_budget()),
                 Gathered::Done => {}
             }
+            if let Err(error) = research::mine_learning_gaps(&self.pool).await {
+                tracing::warn!(dream = id, %error, "learning gap mining failed");
+            }
+            let spent = u64::try_from(runs::get(&self.pool, id).await?.tokens).unwrap_or(0);
+            if settings.web_research_enabled && settings.max_research_per_dream > 0 {
+                let searcher = research::RegistryWebSearcher {
+                    tools: self.tools.clone(),
+                };
+                if let Err(error) = (research::Researcher {
+                    pool: &self.pool,
+                    home: &self.home,
+                    provider: &runtime.provider,
+                    model: &runtime.model,
+                    safety: &self.safety,
+                    searcher: &searcher,
+                    dream_id: id,
+                    max_items: settings.max_research_per_dream,
+                    token_budget: settings.token_budget.saturating_sub(spent),
+                })
+                .run()
+                .await
+                {
+                    tracing::warn!(dream = id, %error, "web research stage failed");
+                }
+            }
             let spent = u64::try_from(runs::get(&self.pool, id).await?.tokens).unwrap_or(0);
             let skill_failure = if let Err(error) = (skill_proposals::Proposer {
                 pool: &self.pool,
@@ -140,7 +195,6 @@ impl Dreamer {
                 provider: &runtime.provider,
                 model: &runtime.model,
                 dream_id: id,
-                scope,
                 budget: settings.token_budget.saturating_sub(spent),
                 max_operations: settings.max_operations,
             })
@@ -156,13 +210,13 @@ impl Dreamer {
                 pool: &self.pool,
                 jev: self.jev.as_deref(),
                 dream_id: id,
-                scope,
                 settings,
             };
             if let measure::Measured::Deferred(reason) = measurer.run().await? {
                 return Ok((DreamStatus::Deferred, Some(reason)));
             }
             let spent = u64::try_from(runs::get(&self.pool, id).await?.tokens).unwrap_or(0);
+            let calibration_tripped = measure::calibration_tripped(&self.pool, settings).await?;
             let consolidator = Consolidator {
                 pool: &self.pool,
                 jev: self.jev.as_deref(),
@@ -170,15 +224,14 @@ impl Dreamer {
                 model: &runtime.model,
                 base_prompt: &self.base_prompt,
                 dream_id: id,
-                scope,
                 max_operations: settings.max_operations,
                 token_budget: settings.token_budget.saturating_sub(spent),
                 pin_max_chars: self.pin_max_chars,
+                idle_commit_cooldown_minutes: settings.idle_commit_cooldown_minutes,
+                calibration_tripped,
             };
             consolidator.rerun_regressions().await?;
-            let after = runs::checkpoint(&self.pool, scope)
-                .await?
-                .observation_sequence;
+            let after = runs::checkpoint(&self.pool).await?.observation_sequence;
             let outcome = match consolidator.run(after).await? {
                 Consolidated::Done => (DreamStatus::Completed, None),
                 Consolidated::Bounded => bounded(settings),
@@ -242,10 +295,10 @@ fn embedded_json(content: &str) -> Option<&str> {
     }
 }
 
-/// Main's operator conversations, which the dream reads; never an outside channel's (channels.md).
+/// Main's operator conversations, which the dream reads; never outside channels or event triggers.
 pub(crate) const CONVERSATIONS: &str =
     "SELECT id FROM conversations WHERE (kind='user' AND source IN ('desktop','session')) \
-     OR (kind='agent' AND id NOT LIKE 'inbox-%@channel-%')";
+     OR (kind='agent' AND id NOT LIKE 'inbox-%@channel-%' AND id NOT LIKE 'inbox-%@trigger-%')";
 
 /// Messages in Main's operator conversations.
 pub(crate) fn messages_of() -> String {

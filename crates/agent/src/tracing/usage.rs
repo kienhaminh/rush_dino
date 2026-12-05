@@ -41,7 +41,7 @@ pub async fn buckets(
                  AND json_extract(attributes_json, '$.ttftMs') >= 0 \
                THEN json_extract(attributes_json, '$.ttftMs') END END AS ttft_ms, \
              0 AS ttft_sum, 0 AS ttft_count \
-           FROM trace_spans WHERE kind = 'llm_call' AND julianday(started_at) >= julianday(?1) \
+           FROM trace_spans WHERE kind = 'llm_call' AND started_at >= ?1 \
              AND (?4 IS NULL OR substr(started_at, 1, 10) > ?4 OR substr(started_at, 1, 10) = ?5) \
            UNION ALL \
            SELECT day AS time, provider, model, call_count, prompt_tokens, completion_tokens, \

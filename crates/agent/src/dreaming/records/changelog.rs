@@ -3,8 +3,6 @@ use sqlx::{Row, SqlitePool};
 
 use rushdino_common::Result;
 
-use crate::dreaming::DreamScope;
-
 use super::{map_change, DreamChange, CHANGE_COLUMNS, PIN_OPERATIONS};
 
 /// One entry of Brain's changelog: what a bot added, edited, retired or deleted.
@@ -51,22 +49,17 @@ const UNDOABLE: &str = "(status='applied' AND undone_at IS NULL AND NOT EXISTS (
      WHERE v.value IS NOT COALESCE((SELECT version FROM derived_records WHERE id=v.key), \
        (SELECT updated_at FROM pinned_instructions WHERE id=v.key))))";
 
-/// Brain's changelog, newest first: the applied dream changes of `scope` and the pins Main
-/// created from the user's words.
-pub async fn changelog(
-    pool: &SqlitePool,
-    scope: &DreamScope,
-    limit: i64,
-) -> Result<Vec<BrainChange>> {
+/// Brain's changelog, newest first: applied dream changes and the pins Main created from the
+/// user's words.
+pub async fn changelog(pool: &SqlitePool, limit: i64) -> Result<Vec<BrainChange>> {
     let rows = sqlx::query(&format!(
         "SELECT {CHANGE_COLUMNS}, (SELECT kind FROM derived_records WHERE id=dream_changes.record_id) \
          AS record_kind, COALESCE((SELECT attribute FROM derived_records \
            WHERE id=dream_changes.record_id), (SELECT attribute FROM pinned_instructions \
            WHERE id=dream_changes.pin_id)) AS attribute, {UNDOABLE} AS undoable FROM dream_changes \
-         WHERE scope=?1 AND status IN ('applied','approved') \
-         AND operation IN ({CHANGELOG_OPERATIONS}) ORDER BY decided_at DESC, rowid DESC LIMIT ?2"
+         WHERE status IN ('applied','approved') \
+         AND operation IN ({CHANGELOG_OPERATIONS}) ORDER BY decided_at DESC, rowid DESC LIMIT ?1"
     ))
-    .bind(scope.as_str())
     .bind(limit)
     .fetch_all(pool)
     .await?;

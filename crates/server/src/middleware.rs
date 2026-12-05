@@ -3,62 +3,49 @@ use std::net::IpAddr;
 use ipnet::IpNet;
 
 use axum::{
-    body::Body,
+    body::{Body, Bytes},
     extract::{ConnectInfo, Request},
     http::{HeaderValue, StatusCode},
     middleware::Next,
-    response::{IntoResponse, Response},
-    Json,
+    response::Response,
 };
 use futures::StreamExt;
-use tower_http::cors::CorsLayer;
 
-use rushdino_common::commands::{CommandError, CommandResult, ErrorCode};
-use rushdino_common::AppConfig;
+use rushdino_common::error::ApiErrorEnvelope;
 
-use crate::provider_profiles::{MODEL_SOURCE_HEADER, REMOTE_VERIFIED_HEADER};
 use crate::state::AppState;
-
-/// Restricts CORS to `security.allowed_origins`; an empty or unparseable list allows no other origin.
-pub fn cors_layer(config: &AppConfig) -> CorsLayer {
-    let cors = CorsLayer::new()
-        .allow_methods(tower_http::cors::Any)
-        .allow_headers(tower_http::cors::Any)
-        .expose_headers([MODEL_SOURCE_HEADER, REMOTE_VERIFIED_HEADER]);
-    let origins = &config.security.allowed_origins;
-    if origins.is_empty() {
-        return cors;
-    }
-
-    let parsed: Vec<HeaderValue> = origins
-        .iter()
-        .filter_map(|o| o.parse::<HeaderValue>().ok())
-        .collect();
-
-    if parsed.is_empty() {
-        tracing::error!(
-            "cors: allowed_origins is non-empty but all entries failed to parse as valid \
-             HTTP origin headers — no other origin is allowed. \
-             Fix the values in security.allowed_origins."
-        );
-        return cors;
-    }
-
-    cors.allow_origin(parsed)
-}
 
 pub const BODY_MAX_BYTES: usize = 2 * 1024 * 1024;
 const BODY_DRAIN_MAX_BYTES: usize = 16 * BODY_MAX_BYTES;
 
 /// Buffers bodies up to [`BODY_MAX_BYTES`]; oversized bodies drain up to [`BODY_DRAIN_MAX_BYTES`] before returning 413.
-pub async fn body_limit_middleware(request: Request, next: Next) -> Response {
-    let (parts, body) = request.into_parts();
+pub(crate) async fn read_bounded_body(body: Body) -> Result<Bytes, Response> {
+    use axum::body::HttpBody;
+    let hint = body.size_hint();
+    if hint.exact() == Some(0) {
+        return Ok(Bytes::new());
+    }
+    let initial_cap = usize::try_from(
+        hint.exact()
+            .or_else(|| {
+                let lower = hint.lower();
+                (lower > 0).then_some(lower)
+            })
+            .unwrap_or(0)
+            .min(BODY_MAX_BYTES as u64),
+    )
+    .unwrap_or(BODY_MAX_BYTES);
     let mut stream = body.into_data_stream();
-    let mut buffered = Vec::new();
+    let mut buffered = Vec::with_capacity(initial_cap);
     let mut seen = 0usize;
     while let Some(chunk) = stream.next().await {
         let Ok(chunk) = chunk else {
-            return (StatusCode::BAD_REQUEST, "failed to read request body").into_response();
+            return Err(ApiErrorEnvelope::new(
+                "bad_request",
+                "failed to read request body",
+                false,
+            )
+            .into_response(StatusCode::BAD_REQUEST));
         };
         seen += chunk.len();
         if seen <= BODY_MAX_BYTES {
@@ -68,19 +55,14 @@ pub async fn body_limit_middleware(request: Request, next: Next) -> Response {
         }
     }
     if seen > BODY_MAX_BYTES {
-        let error = CommandError::new(
-            ErrorCode::PayloadTooLarge,
+        return Err(ApiErrorEnvelope::new(
+            "payload_too_large",
             format!("request body exceeds {BODY_MAX_BYTES} bytes"),
+            false,
         )
-        .with_details(serde_json::json!({"limitBytes": BODY_MAX_BYTES}));
-        return (
-            StatusCode::PAYLOAD_TOO_LARGE,
-            Json(CommandResult::failed(None, None, None, error)),
-        )
-            .into_response();
+        .into_response(StatusCode::PAYLOAD_TOO_LARGE));
     }
-    next.run(Request::from_parts(parts, Body::from(buffered)))
-        .await
+    Ok(Bytes::from(buffered))
 }
 
 pub async fn rate_limit_middleware(
@@ -93,30 +75,27 @@ pub async fn rate_limit_middleware(
         None => return next.run(request).await,
     };
 
-    let path = request.uri().path().to_owned();
-    let trusted: Vec<IpNet> = state
-        .config()
-        .security
-        .trusted_proxies
-        .iter()
-        .filter_map(|s| s.parse().ok())
-        .collect();
-    let ip = extract_ip(&request, &trusted);
-
-    let result = match path.as_str() {
-        "/api/chat" => limiters.chat.check(ip),
-        "/api/runs" if request.method() == axum::http::Method::POST => limiters.chat.check(ip),
-        "/api/pair/start" if request.method() == axum::http::Method::POST => {
-            limiters.pair_start.check(ip)
+    let path = request.uri().path();
+    let method = request.method();
+    let limiter = match path {
+        "/api/chat" => Some(&limiters.chat),
+        "/api/runs" if *method == axum::http::Method::POST => Some(&limiters.chat),
+        "/api/pair/start" if *method == axum::http::Method::POST => Some(&limiters.pair_start),
+        "/api/pair/complete" if *method == axum::http::Method::POST => {
+            Some(&limiters.pair_complete)
         }
-        "/api/pair/complete" if request.method() == axum::http::Method::POST => {
-            limiters.pair_complete.check(ip)
-        }
-        p if p.starts_with("/api/conversations") => limiters.conversations.check(ip),
-        _ => Ok(()),
+        p if p.starts_with("/api/conversations") => Some(&limiters.conversations),
+        _ => None,
     };
 
-    match result {
+    let Some(limiter) = limiter else {
+        return next.run(request).await;
+    };
+
+    let trusted = state.runtime.trusted_proxies();
+    let ip = extract_ip(&request, &trusted);
+
+    match limiter.check(ip) {
         Ok(()) => next.run(request).await,
         Err(e) => {
             let retry_after_secs = match e {
@@ -127,7 +106,8 @@ pub async fn rate_limit_middleware(
             tracing::debug!(
                 "rate limit exceeded for {ip} on {path}; retry after {retry_after_secs}s"
             );
-            let mut resp = (StatusCode::TOO_MANY_REQUESTS, "rate limit exceeded").into_response();
+            let mut resp = ApiErrorEnvelope::new("rate_limited", "rate limit exceeded", true)
+                .into_response(StatusCode::TOO_MANY_REQUESTS);
             if let Ok(v) = HeaderValue::from_str(&retry_after_secs.to_string()) {
                 resp.headers_mut().insert("Retry-After", v);
             }
@@ -163,5 +143,23 @@ fn extract_ip(request: &Request, trusted_proxies: &[IpNet]) -> IpAddr {
 }
 
 #[cfg(test)]
-#[path = "middleware_tests.rs"]
-mod tests;
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn read_bounded_body_handles_empty_and_bounded_payloads() {
+        let empty = read_bounded_body(Body::empty()).await.expect("empty body");
+        assert!(empty.is_empty());
+
+        let small = read_bounded_body(Body::from("hello world"))
+            .await
+            .expect("small body");
+        assert_eq!(small.as_ref(), b"hello world");
+
+        let oversized = vec![b'x'; BODY_MAX_BYTES + 1];
+        let err = read_bounded_body(Body::from(oversized))
+            .await
+            .expect_err("oversized body should fail");
+        assert_eq!(err.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    }
+}

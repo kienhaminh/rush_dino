@@ -59,12 +59,6 @@ pub struct SpaceBotManifest {
     pub claim_tags: Option<String>,
     #[serde(default)]
     pub temperament: Option<String>,
-    #[serde(default)]
-    pub owns: Option<String>,
-    #[serde(default)]
-    pub anti_jobs: Option<String>,
-    #[serde(default)]
-    pub proof_requirements: Option<String>,
 }
 
 fn default_bot_inbox_enabled() -> bool {
@@ -94,10 +88,6 @@ impl SpaceBotManifest {
             inbox_enabled: self.inbox_enabled,
             claim_tags: clean_opt(self.claim_tags),
             temperament: clean_opt(self.temperament),
-            owns: clean_opt(self.owns),
-            anti_jobs: clean_opt(self.anti_jobs),
-            oversight: None,
-            proof_requirements: clean_opt(self.proof_requirements),
         }
     }
 }
@@ -169,6 +159,7 @@ impl Space for FolderSpace {
             .cloned()
             .map(|spec| {
                 Arc::new(FolderQueryTool {
+                    space_id: self.id.clone(),
                     spec,
                     reader: reader.clone(),
                 }) as Arc<dyn Tool>
@@ -190,6 +181,7 @@ impl Space for FolderSpace {
 }
 
 struct FolderQueryTool {
+    space_id: String,
     spec: SpaceQuerySpec,
     reader: SpaceReader,
 }
@@ -202,6 +194,11 @@ impl Tool for FolderQueryTool {
 
     fn description(&self) -> &str {
         &self.spec.description
+    }
+
+    fn metadata(&self) -> rushdino_agent::ToolMetadata {
+        rushdino_agent::ToolMetadata::space(&self.space_id, self.spec.name.clone())
+            .with_concurrency_safe(true)
     }
 
     fn parameters(&self) -> Value {
@@ -228,7 +225,11 @@ impl Tool for FolderQueryTool {
         Value::Object(schema)
     }
 
-    async fn execute(&self, args: Value) -> Result<String> {
+    async fn execute_with_context(
+        &self,
+        _ctx: &rushdino_agent::ToolContext,
+        args: Value,
+    ) -> Result<String> {
         let obj = match &args {
             Value::Null => None,
             Value::Object(map) => Some(map),

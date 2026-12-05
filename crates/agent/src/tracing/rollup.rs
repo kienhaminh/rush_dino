@@ -138,7 +138,7 @@ fn breakdown_counts(breakdown: &serde_json::Value) -> Counts {
 }
 
 impl Bucket {
-    fn add_span(&mut self, row: &SqliteRow) {
+    fn add_span(&mut self, row: &SqliteRow, attributes: &serde_json::Value) {
         let totals = &mut self.totals;
         totals.call_count += 1;
         self.turns.insert(row.get("trace_id"));
@@ -156,7 +156,6 @@ impl Bucket {
         totals.cache_read_tokens += sum("cache_read_tokens");
         totals.cache_write_tokens += sum("cache_write_tokens");
         totals.cost_micro_usd += sum("cost_micro_usd");
-        let attributes = attributes_of(row);
         if row.get::<String, _>("kind") == "llm_call" {
             if let Some(ttft_ms) = ttft_ms(&attributes["ttftMs"]) {
                 self.ttft_sum_ms += ttft_ms;
@@ -205,11 +204,11 @@ pub(super) fn ttft_ms(value: &serde_json::Value) -> Option<i64> {
     value.as_u64().and_then(|value| i64::try_from(value).ok())
 }
 
-fn dims_of(row: &SqliteRow) -> Dims {
+fn dims_of(row: &SqliteRow, attributes: &serde_json::Value) -> Dims {
     let kind: String = row.get("kind");
     let purpose = match kind.as_str() {
         "tool_call" => row.get("name"),
-        _ => attributes_of(row)["purpose"]
+        _ => attributes["purpose"]
             .as_str()
             .unwrap_or_default()
             .to_owned(),
@@ -229,11 +228,12 @@ fn dims_of(row: &SqliteRow) -> Dims {
 fn bucket_rows(rows: &[SqliteRow], filter: Option<&RollupFilter>) -> Vec<RollupRow> {
     let mut buckets: BTreeMap<Dims, Bucket> = BTreeMap::new();
     for row in rows {
-        let dims = dims_of(row);
+        let attributes = attributes_of(row);
+        let dims = dims_of(row, &attributes);
         if filter.is_some_and(|filter| !filter.keeps(&dims)) {
             continue;
         }
-        buckets.entry(dims).or_default().add_span(row);
+        buckets.entry(dims).or_default().add_span(row, &attributes);
     }
     buckets
         .into_iter()
@@ -241,22 +241,30 @@ fn bucket_rows(rows: &[SqliteRow], filter: Option<&RollupFilter>) -> Vec<RollupR
         .collect()
 }
 
-/// Rolls `llm_call` and `tool_call` spans of the days in `(watermark, today)` into
-/// `trace_purpose_rollups`, inside the retention transaction.
-pub(super) async fn roll_up(
-    tx: &mut Transaction<'_, Sqlite>,
+/// Reads and aggregates `llm_call` and `tool_call` spans in `(watermark, today)` outside any
+/// write lock so `retention::run` does not block writers while scanning `trace_spans`.
+pub(super) async fn compute_purpose_rollups(
+    pool: &SqlitePool,
     today: &str,
     watermark: Option<&str>,
-    created_at: &str,
-) -> Result<()> {
+) -> Result<Vec<RollupRow>> {
     let rows = sqlx::query(&format!(
         "SELECT {SPAN_COLUMNS} FROM trace_spans WHERE kind IN ('llm_call', 'tool_call') \
          AND substr(started_at, 1, 10) < ?1 AND (?2 IS NULL OR substr(started_at, 1, 10) > ?2)"
     ))
     .bind(today)
     .bind(watermark)
-    .fetch_all(&mut **tx)
+    .fetch_all(pool)
     .await?;
+    Ok(bucket_rows(&rows, None))
+}
+
+/// Persists precomputed `trace_purpose_rollups` inside the short retention write transaction.
+pub(super) async fn write_purpose_rollups(
+    tx: &mut Transaction<'_, Sqlite>,
+    rows: Vec<RollupRow>,
+    created_at: &str,
+) -> Result<()> {
     for RollupRow {
         dims,
         totals,
@@ -264,7 +272,7 @@ pub(super) async fn roll_up(
         ttft_count,
         latency,
         ..
-    } in bucket_rows(&rows, None)
+    } in rows
     {
         sqlx::query(
             "INSERT INTO trace_purpose_rollups (day, agent_id, provider, model, epoch_id, \

@@ -1,19 +1,79 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use schemars::JsonSchema;
+use serde::Deserialize;
 use serde_json::{json, Value};
 
 use rushdino_common::{AppError, Result};
 
+use super::require_non_empty;
 use crate::{
     background_processes::{LogQuery, Stream, WaitQuery},
     caller::Caller,
     engine::background_processes::{ProcessLauncher, StartProcess},
-    tool_registry::Tool,
+    tool_contract::{ToolAvailability, ToolCategory, ToolContext, ToolMetadata, TypedTool},
 };
 
+#[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum BackgroundProcessAction {
+    Start,
+    List,
+    Status,
+    Logs,
+    Wait,
+    Stop,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LogStreamArg {
+    Stdout,
+    Stderr,
+}
+
+impl From<LogStreamArg> for Stream {
+    fn from(stream: LogStreamArg) -> Self {
+        match stream {
+            LogStreamArg::Stdout => Self::Stdout,
+            LogStreamArg::Stderr => Self::Stderr,
+        }
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct BackgroundProcessArgs {
+    /// Process lifecycle operation
+    pub action: BackgroundProcessAction,
+    /// Shell command to run (required for `start`)
+    pub command: Option<String>,
+    /// Optional unique process name (`start`)
+    pub name: Option<String>,
+    /// Working directory relative to workspace or absolute (`start`)
+    pub cwd: Option<String>,
+    /// Max lifetime in seconds (`start`)
+    pub max_lifetime_secs: Option<u64>,
+    /// Process id or name (`status`, `logs`, `wait`, `stop`)
+    pub id: Option<String>,
+    /// Last N output lines (`logs`)
+    pub tail: Option<u64>,
+    /// Line sequence cursor (`logs`, `wait`)
+    pub since: Option<u64>,
+    /// Wait up to N seconds for new logs (`logs`)
+    pub follow_for_secs: Option<u64>,
+    /// Regex filter (`logs`)
+    pub grep: Option<String>,
+    /// Output stream filter (`logs`)
+    pub stream: Option<LogStreamArg>,
+    /// Regex line to wait for (`wait`)
+    pub for_output: Option<String>,
+    /// Wait timeout in seconds (`wait`)
+    pub timeout_secs: Option<u64>,
+}
+
 /// In-process manager for server-owned background processes (`start`, `list`, `status`,
-/// `logs`, `wait`, `stop`), replacing the CLI loopback for long-running servers and watchers.
+/// `logs`, `wait`, `stop`).
 pub struct BackgroundProcessTool {
     launcher: Arc<ProcessLauncher>,
 }
@@ -25,56 +85,35 @@ impl BackgroundProcessTool {
 }
 
 #[async_trait]
-impl Tool for BackgroundProcessTool {
+impl TypedTool for BackgroundProcessTool {
+    type Args = BackgroundProcessArgs;
+    type Output = Value;
+
     fn name(&self) -> &str {
         "background_process"
     }
 
+    fn metadata(&self) -> ToolMetadata {
+        ToolMetadata::builtin(
+            "background_process",
+            ToolCategory::Registered,
+            ToolAvailability::BaseBot,
+        )
+    }
+
     fn description(&self) -> &str {
         "Start, list, inspect, read logs, wait on, or stop long-running background processes \
-         (dev servers, watchers, long test runs) in your workspace under your shell fence and risk policy."
+         (dev servers, watchers, long test runs) in your workspace under runtime guardrails."
     }
 
-    fn parameters(&self) -> Value {
-        json!({
-            "type": "object",
-            "properties": {
-                "action": {
-                    "type": "string",
-                    "enum": ["start", "list", "status", "logs", "wait", "stop"],
-                    "description": "Process lifecycle operation"
-                },
-                "command": { "type": "string", "description": "Shell command to run (required for start)" },
-                "name": { "type": "string", "description": "Optional unique process name (start)" },
-                "cwd": { "type": "string", "description": "Working directory relative to workspace or absolute (start)" },
-                "max_lifetime_secs": { "type": "integer", "description": "Max lifetime in seconds (start)" },
-                "id": { "type": "string", "description": "Process id or name (status, logs, wait, stop)" },
-                "tail": { "type": "integer", "description": "Last N output lines (logs)" },
-                "since": { "type": "integer", "description": "Line sequence cursor (logs, wait)" },
-                "follow_for_secs": { "type": "integer", "description": "Wait up to N seconds for new logs (logs)" },
-                "grep": { "type": "string", "description": "Regex filter (logs)" },
-                "stream": { "type": "string", "enum": ["stdout", "stderr"], "description": "Output stream filter (logs)" },
-                "for_output": { "type": "string", "description": "Regex line to wait for (wait)" },
-                "timeout_secs": { "type": "integer", "description": "Wait timeout in seconds (wait)" }
-            },
-            "required": ["action"]
-        })
-    }
-
-    async fn execute(&self, args: Value) -> Result<String> {
-        let action = args
-            .get("action")
-            .and_then(Value::as_str)
-            .ok_or_else(|| AppError::Validation("action is required".to_owned()))?;
-        let caller = Caller::current();
+    async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
+        let caller = Caller::from_context(ctx);
         let caller_ref = caller.as_ref();
 
-        let value = match action {
-            "start" => {
+        match args.action {
+            BackgroundProcessAction::Start => {
                 let command = args
-                    .get("command")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned)
+                    .command
                     .ok_or_else(|| AppError::Validation("command is required for start".into()))?;
                 let view = self
                     .launcher
@@ -83,31 +122,24 @@ impl Tool for BackgroundProcessTool {
                         StartProcess {
                             operation_id: None,
                             command,
-                            cwd: args.get("cwd").and_then(Value::as_str).map(str::to_owned),
-                            name: args.get("name").and_then(Value::as_str).map(str::to_owned),
-                            max_lifetime_secs: args.get("max_lifetime_secs").and_then(Value::as_u64),
+                            cwd: args.cwd,
+                            name: args.name,
+                            max_lifetime_secs: args.max_lifetime_secs,
+                            idle_timeout_secs: None,
                         },
                     )
                     .await?;
-                json!(view)
+                Ok(json!(view))
             }
-            "list" => json!({ "items": self.launcher.processes.list(caller_ref) }),
-            "status" => {
-                let id = required_id(&args)?;
-                json!(self.launcher.processes.get(caller_ref, &id)?)
+            BackgroundProcessAction::List => {
+                Ok(json!({ "items": self.launcher.processes.list(caller_ref) }))
             }
-            "logs" => {
-                let id = required_id(&args)?;
-                let stream = match args.get("stream").and_then(Value::as_str) {
-                    Some("stdout") => Some(Stream::Stdout),
-                    Some("stderr") => Some(Stream::Stderr),
-                    Some(other) => {
-                        return Err(AppError::Validation(format!(
-                            "stream must be stdout or stderr, not {other}"
-                        )));
-                    }
-                    None => None,
-                };
+            BackgroundProcessAction::Status => {
+                let id = require_non_empty(args.id, "id")?;
+                Ok(json!(self.launcher.processes.get(caller_ref, &id)?))
+            }
+            BackgroundProcessAction::Logs => {
+                let id = require_non_empty(args.id, "id")?;
                 let page = self
                     .launcher
                     .processes
@@ -115,18 +147,18 @@ impl Tool for BackgroundProcessTool {
                         caller_ref,
                         &id,
                         LogQuery {
-                            tail: args.get("tail").and_then(Value::as_u64).map(|n| n as usize),
-                            since: args.get("since").and_then(Value::as_u64),
-                            grep: args.get("grep").and_then(Value::as_str).map(str::to_owned),
-                            stream,
-                            follow_for_secs: args.get("follow_for_secs").and_then(Value::as_u64),
+                            tail: args.tail.map(|n| n as usize),
+                            since: args.since,
+                            grep: args.grep,
+                            stream: args.stream.map(Stream::from),
+                            follow_for_secs: args.follow_for_secs,
                         },
                     )
                     .await?;
-                json!(page)
+                Ok(json!(page))
             }
-            "wait" => {
-                let id = required_id(&args)?;
+            BackgroundProcessAction::Wait => {
+                let id = require_non_empty(args.id, "id")?;
                 let outcome = self
                     .launcher
                     .processes
@@ -134,33 +166,18 @@ impl Tool for BackgroundProcessTool {
                         caller_ref,
                         &id,
                         WaitQuery {
-                            for_output: args
-                                .get("for_output")
-                                .and_then(Value::as_str)
-                                .map(str::to_owned),
-                            since: args.get("since").and_then(Value::as_u64),
-                            timeout_secs: args.get("timeout_secs").and_then(Value::as_u64),
+                            for_output: args.for_output,
+                            since: args.since,
+                            timeout_secs: args.timeout_secs,
                         },
                     )
                     .await?;
-                json!(outcome)
+                Ok(json!(outcome))
             }
-            "stop" => {
-                let id = required_id(&args)?;
-                json!(self.launcher.processes.stop(caller_ref, &id).await?)
+            BackgroundProcessAction::Stop => {
+                let id = require_non_empty(args.id, "id")?;
+                Ok(json!(self.launcher.processes.stop(caller_ref, &id).await?))
             }
-            other => return Err(AppError::Validation(format!("unknown action: {other}"))),
-        };
-
-        serde_json::to_string_pretty(&value).map_err(|e| AppError::Agent(e.to_string()))
+        }
     }
-}
-
-fn required_id(args: &Value) -> Result<String> {
-    args.get("id")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
-        .ok_or_else(|| AppError::Validation("id is required".to_owned()))
 }

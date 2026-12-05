@@ -7,10 +7,9 @@ use gpui::{
     div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    ActiveTheme as _, Disableable as _, Icon, IconName, h_flex,
-    input::{Input, InputEvent, InputState},
-    scroll::ScrollableElement as _,
-    v_flex,
+    Disableable as _,
+    ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, input::{Input, InputEvent, InputState},
+    scroll::ScrollableElement as _, v_flex,
 };
 use gpui_kit_assets::IconName as KitIcon;
 
@@ -19,8 +18,8 @@ use super::load::create_repo_body;
 use crate::fonts::MONO_FONT_FAMILY;
 use crate::models::space_build::{FolderBrowseResult, FolderEntry, filter_folders};
 use crate::theme::{
-    RADIUS_LG, RADIUS_SM, RushTheme, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, field_control,
-    ghost_button, icon_button, secondary_button, segmented_control,
+    RADIUS_LG, RADIUS_SM, RushTheme, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, ghost_button,
+    icon_button, secondary_button, segmented_control,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -194,9 +193,9 @@ impl BuildSpaceView {
             SourceKind::Github => v_flex()
                 .gap_2()
                 .child(label("Repository", rush))
-                .child(field_control(Input::new(&d.url)))
+                .child(Input::new(&d.url).small())
                 .child(label("Clone into", rush))
-                .child(field_control(Input::new(&d.clone_into)))
+                .child(Input::new(&d.clone_into).small())
                 .child(
                     div()
                         .text_size(TYPE_MICRO)
@@ -245,21 +244,16 @@ impl BuildSpaceView {
                             ),
                     )
                     .child(
-                        div()
-                            .id("build-dialog-body")
-                            .flex_1()
-                            .min_h_0()
-                            .overflow_y_scrollbar()
-                            .child(
-                                v_flex()
-                                    .px_4()
-                                    .pb_4()
-                                    .gap_3()
-                                    .child(label("Name", rush))
-                                    .child(field_control(Input::new(&d.name)))
-                                    .child(switch)
-                                    .child(source),
-                            ),
+                        div().id("build-dialog-body").flex_1().min_h_0().overflow_y_scrollbar().child(
+                            v_flex()
+                                .px_4()
+                                .pb_4()
+                                .gap_3()
+                                .child(label("Name", rush))
+                                .child(Input::new(&d.name).small())
+                                .child(switch)
+                                .child(source),
+                        ),
                     )
                     .child(
                         h_flex()
@@ -335,6 +329,7 @@ impl BuildSpaceView {
                 )
                 .child(
                     (if selected { secondary_button(SharedString::from(format!("build-folder-pick-{}", e.path))) } else { ghost_button(SharedString::from(format!("build-folder-pick-{}", e.path))) })
+                        .xsmall()
                         .label(if selected { "Selected" } else { "Select" })
                         .disabled(!e.selectable)
                         .on_click(cx.listener(move |this, _, window, cx| this.choose_folder(pick.clone(), window, cx))),
@@ -346,18 +341,19 @@ impl BuildSpaceView {
         v_flex()
             .gap_2()
             .child(label("Selected folder", rush))
-            .child(field_control(Input::new(&d.path)))
+            .child(Input::new(&d.path).small())
             .child(
                 v_flex()
                     .gap_2()
                     .p(px(10.0))
                     .rounded(RADIUS_LG)
-                    .bg(rush.sunken)
+                    .bg(rush.item)
                     .child(
                         h_flex()
                             .gap_1p5()
                             .child(
                                 icon_button("build-folder-home")
+                                    .xsmall()
                                     .tooltip("Home folder")
                                     .disabled(home.is_none())
                                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -369,6 +365,7 @@ impl BuildSpaceView {
                             )
                             .child(
                                 icon_button("build-folder-up")
+                                    .xsmall()
                                     .tooltip("Parent folder")
                                     .disabled(parent.is_none())
                                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -381,6 +378,7 @@ impl BuildSpaceView {
                             .child(div().flex_1().min_w_0().truncate().font_family(MONO_FONT_FAMILY).text_size(TYPE_MICRO).text_color(rush.text_muted).child(current_label))
                             .child(
                                 secondary_button("build-folder-use-current")
+                                    .xsmall()
                                     .label("Use this folder")
                                     .disabled(!can_use_current)
                                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -390,7 +388,7 @@ impl BuildSpaceView {
                                     })),
                             ),
                     )
-                    .child(field_control(Input::new(&d.filter)))
+                    .child(Input::new(&d.filter).small())
                     .when_some(error, |this, err| this.child(div().text_size(TYPE_SECONDARY).text_color(rush.danger).child(err)))
                     .when(browse.as_ref().is_some_and(|b| !b.can_select_current), |this| {
                         this.child(

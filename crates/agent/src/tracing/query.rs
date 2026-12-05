@@ -73,13 +73,13 @@ WITH projected_spans AS (
                 WHEN r.state = 'completed' THEN 'ok' ELSE 'error' END AS effective_status,
            CASE WHEN r.trace_id IS NULL THEN s.ended_at ELSE r.completed_at END AS effective_end,
            CASE WHEN r.trace_id IS NULL THEN s.duration_ms
-                ELSE CAST(ROUND((julianday(r.completed_at) - julianday(s.started_at)) * 86400000) AS INTEGER)
+                ELSE CAST(ROUND((unixepoch(r.completed_at, 'subsec') - unixepoch(s.started_at, 'subsec')) * 1000.0) AS INTEGER)
            END AS effective_duration
     FROM trace_spans s LEFT JOIN runtime_runs r
       ON r.trace_id = s.trace_id AND r.conversation_id IS s.conversation_id
      AND s.parent_span_id IS NULL AND s.kind = 'request' AND s.status = 'running'
      AND r.kind = 'assistant' AND r.state IN ('completed','failed','aborted')
-     AND julianday(r.completed_at) >= julianday(s.started_at)
+     AND unixepoch(r.completed_at, 'subsec') >= unixepoch(s.started_at, 'subsec')
      AND NOT EXISTS (SELECT 1 FROM runtime_runs other
                      WHERE other.trace_id = r.trace_id AND other.id <> r.id)
 )

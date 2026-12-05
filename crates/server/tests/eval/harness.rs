@@ -149,8 +149,14 @@ impl Eval {
     /// Leaves the shard as the next trial expects it: no run still working,
     /// no question pending, and the memory files as they started.
     pub async fn reset(&self) {
-        let runs = std::mem::take(&mut *self.runs.lock().unwrap());
-        for run in runs {
+        let mut runs = std::mem::take(&mut *self.runs.lock().unwrap());
+        let desktop = self.server.api.get("/api/conversations/desktop").await;
+        if let Some(active_id) = desktop["activeRun"]["id"].as_str() {
+            if !runs.iter().any(|id| id == active_id) {
+                runs.push(active_id.to_owned());
+            }
+        }
+        for run in &runs {
             let _ = self
                 .server
                 .api
@@ -160,6 +166,30 @@ impl Eval {
                     Some(json!({})),
                 )
                 .await;
+        }
+        if !runs.is_empty() {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while Instant::now() < deadline {
+                let mut all_settled = true;
+                for run in &runs {
+                    let (status, detail) = self
+                        .server
+                        .api
+                        .call(reqwest::Method::GET, &format!("/api/runs/{run}"), None)
+                        .await;
+                    if status.is_success() {
+                        let state = detail["snapshot"]["state"].as_str().unwrap_or_default();
+                        if !matches!(state, "completed" | "failed" | "aborted") {
+                            all_settled = false;
+                            break;
+                        }
+                    }
+                }
+                if all_settled {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
         }
         let (_, pending) = self
             .server
@@ -279,10 +309,9 @@ impl Eval {
         self.turn_in(self.conversation().await, message).await
     }
 
-    /// Sends a turn with the operator's Full Access policy through chat admission.
+    /// Sends a turn as `Turn::Main` through chat admission.
     pub async fn turn_full_access(&self, message: &str) -> Turn {
-        self.turn_in_with_policy(self.conversation().await, message, "full_access")
-            .await
+        self.turn_in(self.conversation().await, message).await
     }
 
     /// Sends `message` in the desktop conversation, the conversation of Main.
@@ -302,16 +331,6 @@ impl Eval {
     }
 
     pub async fn turn_in(&self, conversation: String, message: &str) -> Turn {
-        self.turn_in_with_policy(conversation, message, "standard")
-            .await
-    }
-
-    pub async fn turn_in_with_policy(
-        &self,
-        conversation: String,
-        message: &str,
-        policy: &str,
-    ) -> Turn {
         let before = self
             .server
             .api
@@ -336,7 +355,7 @@ impl Eval {
             .api
             .post(
                 "/api/runs",
-                json!({"conversationId":conversation,"message":message,"permissionPolicy":policy}),
+                json!({"conversationId":conversation,"message":message}),
             )
             .await;
         let run_id = run["id"].as_str().expect("admitted run id").to_owned();
@@ -852,7 +871,6 @@ fn write_home(
     // Settings that reach outside the home (MCP servers, write roots, CLI paths) start from defaults.
     config.mcp_servers = fresh.mcp_servers;
     config.local_clis = fresh.local_clis;
-    config.commands = fresh.commands;
     config.host = "127.0.0.1".to_owned();
     config.port = port;
     config.data_dir = home.to_path_buf();

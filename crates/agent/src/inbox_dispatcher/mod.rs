@@ -12,7 +12,7 @@ use tokio::time;
 use crate::{
     agent_message_store::AgentMessageStore,
     agent_task_memory::AgentTaskMemory,
-    tools::agent_turn::AgentTurnCtx,
+    engine::turn_runner::AgentTurnCtx,
 };
 use rushdino_common::{AppError, Result};
 
@@ -36,6 +36,7 @@ pub struct InboxDispatcher {
     pub safety: Arc<crate::safety::Safety>,
     pub background: Option<crate::background_model::BackgroundModels>,
     pub runtime: Option<Arc<crate::runtime::AgentRuntime>>,
+    pub processes: Option<Arc<crate::background_processes::BackgroundProcesses>>,
     main_wake: std::sync::Mutex<Option<std::sync::Weak<crate::engine::AgentEngine>>>,
 }
 
@@ -57,12 +58,21 @@ impl InboxDispatcher {
             safety,
             background: None,
             runtime: None,
+            processes: None,
             main_wake: std::sync::Mutex::new(None),
         }
     }
 
     pub fn with_runtime(mut self, runtime: Arc<crate::runtime::AgentRuntime>) -> Self {
         self.runtime = Some(runtime);
+        self
+    }
+
+    pub fn with_processes(
+        mut self,
+        processes: Arc<crate::background_processes::BackgroundProcesses>,
+    ) -> Self {
+        self.processes = Some(processes);
         self
     }
 
@@ -83,7 +93,7 @@ impl InboxDispatcher {
             .and_then(|guard| guard.as_ref().and_then(std::sync::Weak::upgrade))
     }
 
-    fn has_engine(&self) -> bool {
+    pub(super) fn has_engine(&self) -> bool {
         self.upgrade_engine().is_some()
     }
 
@@ -158,10 +168,18 @@ impl InboxDispatcher {
                     let worker_key = queue_key.clone();
                     let handle = workers.spawn(async move {
                         let result = async {
-                            let _permit = limit
-                                .acquire_owned()
-                                .await
-                                .map_err(|error| AppError::Agent(error.to_string()))?;
+                            let is_main = queue_key == crate::agent_manager::MAIN_BOT_ID
+                                || queue_key.starts_with("main@");
+                            let _permit = if is_main {
+                                None
+                            } else {
+                                Some(
+                                    limit
+                                        .acquire_owned()
+                                        .await
+                                        .map_err(|error| AppError::Agent(error.to_string()))?,
+                                )
+                            };
                             dispatcher.process_agent(&queue_key).await
                         }
                         .await;

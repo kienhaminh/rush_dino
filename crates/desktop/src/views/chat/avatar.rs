@@ -417,11 +417,67 @@ fn push_eyes_svg(out: &mut String, expression: BotAvatarExpression, stroke: &str
     }
 }
 
-/// Builds the full-color SVG document for a bot avatar.
-pub fn build_bot_avatar_svg(resolved: &ResolvedBotAvatar, lit: bool, is_dark: bool) -> String {
+/// Each avatar in an overlapping stack covers this share of the one before it.
+pub const STACK_OVERLAP_SHARE: f32 = 0.375;
+/// The gap a stacked avatar cuts around its silhouette, as a share of its size.
+pub const STACK_GAP_SHARE: f32 = 0.125;
+
+/// A band of the surface colour that hugs an avatar's silhouette. Painted over the avatar
+/// it overlaps, it reads as a gap shaped like the bot on top, not a disc behind it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct AvatarCutout {
+    /// Band width in the avatar's 64-unit viewBox, in hundredths.
+    width_centi: u32,
+    /// The surface behind the stack as `0xRRGGBB`.
+    surface_rgb: u32,
+}
+
+impl AvatarCutout {
+    /// A `gap_px` band for an avatar drawn at `size_px` on `surface`.
+    pub fn new(gap_px: f32, size_px: f32, surface: Hsla) -> Self {
+        let width = gap_px.max(0.0) * 64.0 / size_px.max(1.0);
+        let rgb = surface.to_rgb();
+        let channel = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
+        Self {
+            width_centi: (width * 100.0).round() as u32,
+            surface_rgb: channel(rgb.r) << 16 | channel(rgb.g) << 8 | channel(rgb.b),
+        }
+    }
+
+    fn width(self) -> f32 {
+        self.width_centi as f32 / 100.0
+    }
+}
+
+/// Builds the full-color SVG document for a bot avatar. With a `cutout` the canvas grows by
+/// the band on every side, so the body keeps its size and place.
+pub fn build_bot_avatar_svg(
+    resolved: &ResolvedBotAvatar,
+    lit: bool,
+    is_dark: bool,
+    cutout: Option<AvatarCutout>,
+) -> String {
     let (d, cx, cy, scale) = resolved.shape.geometry();
-    let mut svg = String::with_capacity(900);
-    svg.push_str(r#"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">"#);
+    let mut svg = String::with_capacity(1000);
+    let pad = cutout.map_or(0.0, AvatarCutout::width);
+    let side = 64.0 + 2.0 * pad;
+    let _ = write!(
+        svg,
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{side}" height="{side}" viewBox="{o} {o} {side} {side}">"#,
+        o = 0.0 - pad
+    );
+    if let Some(cutout) = cutout {
+        // The near-clear wash gives the empty pixels the surface's colour, not black, so
+        // GPUI's scaled-down sampling feathers the band into the surface instead of a grey
+        // halo. At 1% of the surface's own colour it is invisible over that surface.
+        let _ = write!(
+            svg,
+            r##"<rect x="{o}" y="{o}" width="{side}" height="{side}" fill="#{rgb:06x}" fill-opacity="0.01"/><path d="{d}" fill="#{rgb:06x}" stroke="#{rgb:06x}" stroke-width="{w}" stroke-linejoin="round"/>"##,
+            o = 0.0 - pad,
+            rgb = cutout.surface_rgb,
+            w = 2.0 * pad
+        );
+    }
 
     if lit {
         let _ = write!(
@@ -454,13 +510,21 @@ pub fn build_bot_avatar_svg(resolved: &ResolvedBotAvatar, lit: bool, is_dark: bo
     svg
 }
 
-type AvatarCacheKey = (BotAvatarShape, BotAvatarExpression, &'static str, bool, bool);
+type AvatarCacheKey = (
+    BotAvatarShape,
+    BotAvatarExpression,
+    &'static str,
+    bool,
+    bool,
+    Option<AvatarCutout>,
+);
 static AVATAR_CACHE: OnceLock<Mutex<HashMap<AvatarCacheKey, Arc<RenderImage>>>> = OnceLock::new();
 
 pub fn rasterize_bot_avatar(
     resolved: &ResolvedBotAvatar,
     lit: bool,
     is_dark: bool,
+    cutout: Option<AvatarCutout>,
     renderer: &SvgRenderer,
 ) -> Option<Arc<RenderImage>> {
     let key = (
@@ -469,6 +533,7 @@ pub fn rasterize_bot_avatar(
         resolved.color.id,
         lit,
         is_dark,
+        cutout,
     );
     let cache = AVATAR_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     if let Ok(guard) = cache.lock()
@@ -477,13 +542,63 @@ pub fn rasterize_bot_avatar(
         return Some(cached.clone());
     }
 
-    let svg = build_bot_avatar_svg(resolved, lit, is_dark);
+    let svg = build_bot_avatar_svg(resolved, lit, is_dark, cutout);
     let rendered = renderer.render_single_frame(svg.as_bytes(), 2.0).ok()?;
 
     if let Ok(mut guard) = cache.lock() {
         guard.insert(key, rendered.clone());
     }
     Some(rendered)
+}
+
+fn resolve_shown_avatar(agent: Option<&AgentSummary>, id_hint: &str) -> ResolvedBotAvatar {
+    let id = agent.map(|a| a.id.as_str()).unwrap_or(id_hint);
+    resolve_bot_avatar(id, agent.and_then(|a| a.avatar.as_ref()))
+}
+
+/// A bot's color carried outside its avatar (send button, name pill), so the operator sees
+/// at a glance who they are talking to. `on_fill` is the palette's own eye color, chosen to
+/// read on that fill.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BotAccent {
+    pub fill: Hsla,
+    pub on_fill: Hsla,
+}
+
+pub fn bot_accent(agent: Option<&AgentSummary>, id_hint: &str) -> BotAccent {
+    let color = resolve_shown_avatar(agent, id_hint).color;
+    let eye = u32::from_str_radix(color.eye.trim_start_matches('#'), 16).unwrap_or(0x17191d);
+    BotAccent {
+        fill: crate::theme::hex(color.rgb_u32),
+        on_fill: crate::theme::hex(eye),
+    }
+}
+
+/// Renders one avatar of an overlapping stack. It takes `size_px` in layout; a band of
+/// `surface` [`STACK_GAP_SHARE`] of its size wide hugs its silhouette and spills past that
+/// box, cutting a bot-shaped gap into the avatar before it. Later siblings paint on top, so
+/// overlap each one onto the previous by [`STACK_OVERLAP_SHARE`] of its size.
+pub fn render_stacked_bot_avatar(
+    agent: Option<&AgentSummary>,
+    id_hint: &str,
+    size_px: f32,
+    surface: Hsla,
+    cx: &App,
+) -> AnyElement {
+    let resolved = resolve_shown_avatar(agent, id_hint);
+    let gap = size_px * STACK_GAP_SHARE;
+    let cutout = AvatarCutout::new(gap, size_px, surface);
+    let lit = size_px > 20.0;
+    let is_dark = cx.rush_theme().is_dark;
+
+    match rasterize_bot_avatar(&resolved, lit, is_dark, Some(cutout), &cx.svg_renderer()) {
+        Some(image) => img(ImageSource::Render(image))
+            .size(px(size_px + 2.0 * gap))
+            .m(px(-gap))
+            .flex_shrink_0()
+            .into_any_element(),
+        None => render_bot_avatar(agent, id_hint, size_px, cx),
+    }
 }
 
 /// Renders a procedural expressive SVG bot avatar.
@@ -493,13 +608,25 @@ pub fn render_bot_avatar(
     size_px: f32,
     cx: &App,
 ) -> AnyElement {
-    let id = agent.map(|a| a.id.as_str()).unwrap_or(id_hint);
-    let explicit = agent.and_then(|a| a.avatar.as_ref());
-    let resolved = resolve_bot_avatar(id, explicit);
+    render_bot_avatar_as(agent, id_hint, size_px, None, cx)
+}
+
+/// [`render_bot_avatar`] wearing `expression` instead of the bot's own resting face, when given.
+pub fn render_bot_avatar_as(
+    agent: Option<&AgentSummary>,
+    id_hint: &str,
+    size_px: f32,
+    expression: Option<BotAvatarExpression>,
+    cx: &App,
+) -> AnyElement {
+    let mut resolved = resolve_shown_avatar(agent, id_hint);
+    if let Some(expression) = expression {
+        resolved.expression = expression;
+    }
     let lit = size_px > 20.0;
     let is_dark = cx.rush_theme().is_dark;
 
-    if let Some(image) = rasterize_bot_avatar(&resolved, lit, is_dark, &cx.svg_renderer()) {
+    if let Some(image) = rasterize_bot_avatar(&resolved, lit, is_dark, None, &cx.svg_renderer()) {
         return img(ImageSource::Render(image))
             .size(px(size_px))
             .flex_shrink_0()
@@ -507,10 +634,12 @@ pub fn render_bot_avatar(
     }
 
     // Minimal safe fallback if SVG rasterization ever fails.
+    #[allow(clippy::disallowed_methods)] // Procedural bot avatar palette fallback.
     let fill: Hsla = rgb(resolved.color.rgb_u32).into();
     let eye_w = (size_px * 0.14).max(2.5);
     let eye_h = (size_px * 0.16).max(3.0);
     let gap = (size_px * 0.16).max(3.0);
+    #[allow(clippy::disallowed_methods)] // Procedural bot avatar eye contrast fallback.
     let eye_color = Hsla::from(rgb(0x17191D));
 
     div()
@@ -545,6 +674,21 @@ mod tests {
     }
 
     #[test]
+    fn every_palette_accent_parses_its_own_contrast_color() {
+        for color in BOT_AVATAR_COLORS {
+            assert!(u32::from_str_radix(color.eye.trim_start_matches('#'), 16).is_ok(), "{}", color.id);
+        }
+        let main = bot_accent(None, "main");
+        assert_eq!(main.fill, crate::theme::hex(0x4a9df0));
+    }
+
+    #[test]
+    fn the_seed_matches_the_server_default_avatar_hash() {
+        // Pinned in crates/agent `template.rs` too: new bots get their stored avatar from it.
+        assert_eq!(hash_seed("architect"), 172_442_964);
+    }
+
+    #[test]
     fn peer_bots_resolve_deterministically_with_varied_shapes() {
         let a = resolve_bot_avatar("architect", None);
         let b = resolve_bot_avatar("builder", None);
@@ -566,7 +710,7 @@ mod tests {
                     expression,
                     color: &BOT_AVATAR_COLORS[7],
                 };
-                let image = rasterize_bot_avatar(&resolved, true, true, &renderer)
+                let image = rasterize_bot_avatar(&resolved, true, true, None, &renderer)
                     .unwrap_or_else(|| panic!("failed for {shape:?} / {expression:?}"));
                 let size = image.size(0);
                 assert!(
@@ -575,5 +719,50 @@ mod tests {
                 );
             }
         }
+    }
+
+    fn stacked_cutout(size_px: f32) -> AvatarCutout {
+        AvatarCutout::new(size_px * STACK_GAP_SHARE, size_px, crate::theme::hex(0x1a2b3c))
+    }
+
+    #[test]
+    fn a_stacked_avatar_cuts_a_gap_shaped_like_itself() {
+        let resolved = resolve_bot_avatar("reviewer", None);
+        let (body, ..) = resolved.shape.geometry();
+        // 16px avatar, 2px gap: 8 units of the 64-unit face on every side.
+        let svg = build_bot_avatar_svg(&resolved, false, true, Some(stacked_cutout(16.0)));
+
+        assert!(svg.contains(r#"viewBox="-8 -8 80 80""#), "{svg}");
+        assert!(
+            svg.contains(r##"<rect x="-8" y="-8" width="80" height="80" fill="#1a2b3c" fill-opacity="0.01"/>"##),
+            "empty pixels carry the surface colour so the band's edge has no halo: {svg}"
+        );
+        let band = format!(
+            r##"<path d="{body}" fill="#1a2b3c" stroke="#1a2b3c" stroke-width="16" stroke-linejoin="round"/>"##
+        );
+        let band_at = svg.find(&band).expect("band traces the body's own outline");
+        let body_at = svg.rfind(&format!(r#"<path d="{body}""#)).expect("body");
+        assert!(band_at < body_at, "the band sits under the body");
+    }
+
+    #[test]
+    fn a_plain_avatar_keeps_its_bare_face() {
+        let resolved = resolve_bot_avatar("reviewer", None);
+        let svg = build_bot_avatar_svg(&resolved, false, true, None);
+        assert!(svg.contains(r#"viewBox="0 0 64 64""#), "{svg}");
+        assert!(!svg.contains("#1a2b3c"));
+    }
+
+    #[test]
+    fn the_cutout_grows_the_image_by_the_band_on_each_side() {
+        let renderer = SvgRenderer::new(Arc::new(()));
+        let resolved = resolve_bot_avatar("builder", None);
+        let plain = rasterize_bot_avatar(&resolved, false, true, None, &renderer).expect("plain");
+        let cut = rasterize_bot_avatar(&resolved, false, true, Some(stacked_cutout(16.0)), &renderer)
+            .expect("cut");
+        // The face is 64 units; the cut one adds 8 on each side, so it is 80/64 as wide.
+        let plain_w = i32::from(plain.size(0).width);
+        assert!(plain_w > 0);
+        assert_eq!(i32::from(cut.size(0).width) * 64, plain_w * 80);
     }
 }

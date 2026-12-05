@@ -1,5 +1,5 @@
 //! Operator display synchronization; adapters do not assemble independent snapshots.
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use futures::{stream, Stream};
@@ -8,15 +8,21 @@ use rushdino_agent::{
         resync_required, ConversationUpdateReader, ConversationUpdateState, DisplayMessage,
         DisplayOrder, DisplayPage,
     },
+    engine::live_stream::{LiveStreamBus, LiveStreamDelta},
     InputRequest, RunSnapshot,
 };
-use rushdino_common::{models::LOCAL_CONVERSATION_OWNER_ID, AppError, RefusalKind, Result};
-use rushdino_providers::catalog::context_budget;
+use rushdino_common::{
+    models::LOCAL_CONVERSATION_OWNER_ID, pricing::estimate_cost_usd, AppError, RefusalKind, Result,
+};
+use rushdino_providers::catalog::{context_budget_with, ContextWindowLookup};
 use rushdino_security::auth_hmac::compute_hmac;
 use serde::{Deserialize, Serialize};
-use tokio::{sync::OwnedSemaphorePermit, time};
+use tokio::{
+    sync::{broadcast, OwnedSemaphorePermit},
+    time,
+};
 
-use crate::{state::AppState, usage_pricing::compute_usage_costs};
+use crate::state::AppState;
 
 struct NotificationWatermark {
     generation: String,
@@ -49,15 +55,40 @@ impl NotificationWatermark {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConversationEventFrame {
+    Changed,
+    Delta(LiveStreamDelta),
+}
+
+struct LiveStreamDropGuard {
+    bus: Arc<LiveStreamBus>,
+    id: String,
+}
+
+impl Drop for LiveStreamDropGuard {
+    fn drop(&mut self) {
+        self.bus.prune_if_unused(&self.id);
+    }
+}
+
 struct ConversationNotifications {
     state: AppState,
     id: String,
     watermark: NotificationWatermark,
     live_revision: u64,
     live_requests: Vec<InputRequest>,
+    commits: broadcast::Receiver<Option<String>>,
+    commits_closed: bool,
+    live_stream: Arc<LiveStreamBus>,
+    // Declared before `_live_stream_guard` so the receiver drops before pruning.
+    deltas: broadcast::Receiver<LiveStreamDelta>,
+    deltas_closed: bool,
+    initial_delta: Option<LiveStreamDelta>,
     interval: time::Interval,
     initial: bool,
     _permit: OwnedSemaphorePermit,
+    _live_stream_guard: LiveStreamDropGuard,
 }
 
 fn live_inputs(state: &AppState, id: &str) -> (u64, Vec<InputRequest>) {
@@ -66,43 +97,103 @@ fn live_inputs(state: &AppState, id: &str) -> (u64, Vec<InputRequest>) {
     (revision, requests)
 }
 
-/// Notifications are hints only; the last applied updates cursor owns recovery.
-pub async fn owned_notifications(
+/// Streams post-commit invalidation hints (`changed`) and ephemeral live token deltas (`delta`).
+pub async fn owned_events(
     state: AppState,
     id: String,
-) -> Result<impl Stream<Item = ()> + Send + 'static> {
-    let watermark = NotificationWatermark::read(&state, &id).await?;
-    let permit = state
+) -> Result<impl Stream<Item = ConversationEventFrame> + Send + 'static> {
+    // Subscribe before reading the baseline watermark so no post-commit hint or delta between
+    // the read and the first select can be missed.
+    let commits = state.runtime.agent_runtime().commit_notifier().subscribe();
+    let live_stream = state.runtime.live_stream_bus();
+    let (deltas, initial_delta) = live_stream.subscribe(&id);
+    let watermark = match NotificationWatermark::read(&state, &id).await {
+        Ok(watermark) => watermark,
+        Err(err) => {
+            drop(deltas);
+            live_stream.prune_if_unused(&id);
+            return Err(err);
+        }
+    };
+    let permit = match state
         .conversation_event_slots
         .clone()
         .try_acquire_owned()
-        .map_err(|_| AppError::Refused {
-            kind: RefusalKind::Conflict,
-            code: "conversation_event_capacity",
-            message: "Too many conversation notification streams; retry later.".into(),
-        })?;
+    {
+        Ok(permit) => permit,
+        Err(_) => {
+            drop(deltas);
+            live_stream.prune_if_unused(&id);
+            return Err(AppError::Refused {
+                kind: RefusalKind::Conflict,
+                code: "conversation_event_capacity",
+                message: "Too many conversation notification streams; retry later.".into(),
+            });
+        }
+    };
     let (live_revision, live_requests) = live_inputs(&state, &id);
-    let period = Duration::from_millis(250);
-    let mut interval = time::interval_at(time::Instant::now() + period, period);
+    let safety_period = Duration::from_millis(1500);
+    let mut interval = time::interval_at(time::Instant::now() + safety_period, safety_period);
     interval.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
+    let live_stream_guard = LiveStreamDropGuard {
+        bus: live_stream.clone(),
+        id: id.clone(),
+    };
     let notifications = ConversationNotifications {
         state,
         id,
         watermark,
         live_revision,
         live_requests,
+        commits,
+        commits_closed: false,
+        live_stream,
+        deltas,
+        deltas_closed: false,
+        initial_delta,
         interval,
         initial: true,
         _permit: permit,
+        _live_stream_guard: live_stream_guard,
     };
     Ok(stream::unfold(notifications, |mut feed| async move {
         if feed.initial {
             feed.initial = false;
-            return Some(((), feed));
+            return Some((ConversationEventFrame::Changed, feed));
+        }
+        if let Some(delta) = feed.initial_delta.take() {
+            return Some((ConversationEventFrame::Delta(delta), feed));
         }
         loop {
+            loop {
+                tokio::select! {
+                    biased;
+                    delta = feed.deltas.recv(), if !feed.deltas_closed => match delta {
+                        Ok(delta) => return Some((ConversationEventFrame::Delta(delta), feed)),
+                        Err(broadcast::error::RecvError::Lagged(_)) => {
+                            if let Some(snap) = feed.live_stream.snapshot(&feed.id) {
+                                return Some((ConversationEventFrame::Delta(snap), feed));
+                            }
+                            continue;
+                        }
+                        Err(broadcast::error::RecvError::Closed) => {
+                            feed.deltas_closed = true;
+                            continue;
+                        }
+                    },
+                    recv = feed.commits.recv(), if !feed.commits_closed => match recv {
+                        Ok(Some(cid)) if cid != feed.id => continue,
+                        Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => break,
+                        Err(broadcast::error::RecvError::Closed) => {
+                            feed.commits_closed = true;
+                            feed.interval.tick().await;
+                            break;
+                        }
+                    },
+                    _ = feed.interval.tick() => break,
+                }
+            }
             // Each metadata read releases its connection before the next wait.
-            feed.interval.tick().await;
             let current = match NotificationWatermark::read(&feed.state, &feed.id).await {
                 Ok(current) => current,
                 Err(AppError::NotFound(_)) => return None,
@@ -135,7 +226,7 @@ pub async fn owned_notifications(
                 feed.live_requests = requests;
             }
             if changed {
-                return Some(((), feed));
+                return Some((ConversationEventFrame::Changed, feed));
             }
         }
     }))
@@ -239,7 +330,7 @@ impl Cursor {
         let body = URL_SAFE_NO_PAD
             .encode(serde_json::to_vec(self).map_err(|e| AppError::Agent(e.to_string()))?);
         let signature = compute_hmac(
-            &state.hmac_auth.secret,
+            state.hmac_auth.secret(),
             &format!("conversation_cursor.{body}"),
         );
         Ok(format!("{body}.{signature}"))
@@ -257,7 +348,7 @@ impl Cursor {
         }
         let (body, signature) = token.rsplit_once('.').ok_or_else(resync_required)?;
         let expected = compute_hmac(
-            &state.hmac_auth.secret,
+            state.hmac_auth.secret(),
             &format!("conversation_cursor.{body}"),
         );
         let different = signature
@@ -314,12 +405,25 @@ fn configured_context_cap(state: &AppState) -> usize {
         })
 }
 
+pub(crate) async fn read_owned_state(state: &AppState, id: &str) -> Result<UpdateState> {
+    let pool = state.pool();
+    let cap = configured_context_cap(state);
+    let lookup = state.catalogs().context_window_lookup();
+    let (_, live) = state.input_gate.live_snapshot_for_conversation(id);
+    let mut reader =
+        ConversationUpdateReader::begin(&pool, LOCAL_CONVERSATION_OWNER_ID, id).await?;
+    let raw = reader.state(live).await?;
+    reader.finish().await?;
+    Ok(build_state(raw, cap, Some(&lookup)))
+}
+
 pub async fn read_owned_updates(
     state: &AppState,
     id: &str,
     token: Option<&str>,
 ) -> Result<ConversationUpdates> {
     let pool = state.pool();
+    let lookup = state.catalogs().context_window_lookup();
     for _ in 0..4 {
         let cap = configured_context_cap(state);
         let (revision, live) = state.input_gate.live_snapshot_for_conversation(id);
@@ -330,7 +434,11 @@ pub async fn read_owned_updates(
             let previous = Cursor::decode(state, token, &current, &reader, false)?;
             let changes = reader.changes(previous.db_sequence).await?;
             let replacement = if changes.state_changed || previous.live_revision != revision {
-                Some(Box::new(build_state(reader.state(live).await?, cap)))
+                Some(Box::new(build_state(
+                    reader.state(live).await?,
+                    cap,
+                    Some(&lookup),
+                )))
             } else {
                 None
             };
@@ -347,7 +455,7 @@ pub async fn read_owned_updates(
             let page = reader.page(None, 100).await?;
             let cursor = current.encode(state)?;
             let older_cursor = older_cursor(state, current, &page)?;
-            let replacement = build_state(reader.state(live).await?, cap);
+            let replacement = build_state(reader.state(live).await?, cap, Some(&lookup));
             ConversationUpdates::Snapshot {
                 id: id.into(),
                 cursor,
@@ -356,6 +464,7 @@ pub async fn read_owned_updates(
                 state: Box::new(replacement),
             }
         };
+        reader.finish().await?;
         if state.input_gate.live_revision() == revision && configured_context_cap(state) == cap {
             return Ok(response);
         }
@@ -378,6 +487,7 @@ pub async fn read_owned_messages(
     let current = Cursor::current(state, &reader, id, cap, state.input_gate.live_revision());
     let previous = Cursor::decode(state, token, &current, &reader, true)?;
     let page = reader.page(previous.before.as_ref(), limit).await?;
+    reader.finish().await?;
     // Preserve the original paging cut's expiry; history never advances the live cursor.
     let older_cursor = older_cursor(state, previous, &page)?;
     Ok(ConversationMessages {
@@ -392,15 +502,16 @@ impl ConversationMetrics {
         usage: rushdino_agent::UsageMetricSnapshot,
         response_time_ms: Option<i64>,
         cap: usize,
+        lookup: Option<&ContextWindowLookup>,
     ) -> Self {
-        let (input_cost, output_cost) = compute_usage_costs(
+        let (input_cost, output_cost) = estimate_cost_usd(
             &usage.provider,
             &usage.model,
             usage.prompt_tokens,
             usage.completion_tokens,
         );
         Self {
-            limit_tokens: Some(context_budget(&usage.model, cap) as i64),
+            limit_tokens: Some(context_budget_with(&usage.model, cap, lookup) as i64),
             compacted_at: usage.compacted_at,
             provider: usage.provider,
             model: usage.model,
@@ -419,10 +530,14 @@ impl ConversationMetrics {
     }
 }
 
-fn build_state(raw: ConversationUpdateState, cap: usize) -> UpdateState {
+fn build_state(
+    raw: ConversationUpdateState,
+    cap: usize,
+    lookup: Option<&ContextWindowLookup>,
+) -> UpdateState {
     let latest_metrics = raw
         .usage
-        .map(|usage| ConversationMetrics::from_usage(usage, raw.response_time_ms, cap));
+        .map(|usage| ConversationMetrics::from_usage(usage, raw.response_time_ms, cap, lookup));
     UpdateState {
         pending_input_requests: raw.pending_input_requests,
         latest_metrics,

@@ -1,8 +1,4 @@
-use std::{
-    collections::{BTreeMap, HashSet},
-    fs,
-    path::PathBuf,
-};
+use std::{collections::BTreeMap, fs, path::PathBuf};
 
 use sqlx::Row;
 
@@ -10,7 +6,10 @@ use rushdino_common::{error::RefusalKind, AppError, Result};
 
 use super::{
     non_empty_opt,
-    template::{default_main_template, AgentTemplate, BotAvatarSpec, OversightLevel, MAIN_BOT_ID},
+    template::{
+        default_main_template, spread_peer_avatar_colors, AgentTemplate, BotAvatarSpec,
+        MAIN_BOT_ID,
+    },
     AgentManager,
 };
 
@@ -23,7 +22,7 @@ impl AgentManager {
         let rows = sqlx::query(
             "SELECT id, display_name, description, system_prompt, rules, icon, tools, skills, \
              color, avatar_json, profile_id, model, model_tier, effort, inbox_enabled, claim_tags, temperament, \
-             owns, anti_jobs, oversight, proof_requirements, space_id, is_space_lead \
+             space_id, is_space_lead \
              FROM bots ORDER BY id",
         )
         .fetch_all(pool.as_ref())
@@ -36,13 +35,12 @@ impl AgentManager {
             let space_id_raw: Option<String> = row.get("space_id");
             let space_id = space_id_raw.and_then(non_empty_opt);
             let is_space_lead = row.get::<i64, _>("is_space_lead") != 0 && space_id.is_some();
-            let oversight_raw: Option<String> = row.get("oversight");
             let effort_raw: Option<String> = row.get("effort");
             let avatar_raw: Option<String> = row.get("avatar_json");
             let avatar = avatar_raw
                 .as_deref()
                 .and_then(|raw| serde_json::from_str::<BotAvatarSpec>(raw).ok());
-            let mut template = AgentTemplate {
+            let template = AgentTemplate {
                 name: name.clone(),
                 display_name: non_empty_opt(display_raw),
                 description: row.get("description"),
@@ -62,22 +60,28 @@ impl AgentManager {
                 inbox_enabled: row.get::<i64, _>("inbox_enabled") != 0,
                 claim_tags: row.get("claim_tags"),
                 temperament: row.get("temperament"),
-                owns: row.get("owns"),
-                anti_jobs: row.get("anti_jobs"),
-                oversight: oversight_raw.as_deref().and_then(OversightLevel::parse),
-                proof_requirements: row.get("proof_requirements"),
                 space_owner: None,
                 space_id,
                 space_lead: is_space_lead,
-                sandbox_policy: None,
             };
-            template.sandbox_policy = rushdino_security::policy::types::SandboxPolicy::load_for_agent(
-                &self.agents_dir,
-                &name,
-            )
-            .ok()
-            .flatten();
             loaded.insert(name, template);
+        }
+
+        let current: Vec<(String, Option<BotAvatarSpec>)> = loaded
+            .values()
+            .map(|t| (t.name.clone(), t.avatar.clone()))
+            .collect();
+        for (id, avatar) in spread_peer_avatar_colors(&current) {
+            let json = serde_json::to_string(&avatar)
+                .map_err(|e| AppError::Agent(format!("avatar json for {id}: {e}")))?;
+            sqlx::query("UPDATE bots SET avatar_json = ? WHERE id = ?")
+                .bind(&json)
+                .bind(&id)
+                .execute(pool.as_ref())
+                .await?;
+            if let Some(template) = loaded.get_mut(&id) {
+                template.avatar = Some(avatar);
+            }
         }
 
         *self.bots.write().expect("bots lock poisoned") = loaded;
@@ -94,69 +98,26 @@ impl AgentManager {
             .unwrap_or_else(default_main_template)
     }
 
-    /// Reads a bot definition from SQLite-hydrated cache or active Spaces.
+    /// Reads a bot definition from the SQLite-hydrated cache.
     pub fn get(&self, name: &str) -> Option<AgentTemplate> {
         Self::validate_name(name).ok()?;
         let cached = self.bots.read().expect("bots lock poisoned").get(name).cloned();
-        let mut template = match cached {
-            Some(bot) => bot,
-            None if name == MAIN_BOT_ID => default_main_template(),
-            None => self
-                .space_teammates
-                .read()
-                .expect("space teammates lock poisoned")
-                .iter()
-                .find(|template| template.name == name)
-                .cloned()?,
-        };
-        template.sandbox_policy =
-            rushdino_security::policy::types::SandboxPolicy::load_for_agent(&self.agents_dir, name)
-                .ok()
-                .flatten();
-        Some(template)
+        match cached {
+            Some(bot) => Some(bot),
+            None if name == MAIN_BOT_ID => Some(default_main_template()),
+            None => None,
+        }
     }
 
-    /// Lists all peer bots from the DB-hydrated store plus active Space bots (excluding `main`).
+    /// Lists all peer bots from the DB-hydrated store (excluding `main`).
     pub fn list(&self) -> Vec<AgentTemplate> {
-        let mut seen_names: HashSet<String> = HashSet::new();
-        let mut out: Vec<AgentTemplate> = Vec::new();
-        {
-            let bots = self.bots.read().expect("bots lock poisoned");
-            for mut template in bots.values().cloned() {
-                if template.name == MAIN_BOT_ID {
-                    continue;
-                }
-                if seen_names.insert(template.name.clone()) {
-                    template.sandbox_policy =
-                        rushdino_security::policy::types::SandboxPolicy::load_for_agent(
-                            &self.agents_dir,
-                            &template.name,
-                        )
-                        .ok()
-                        .flatten();
-                    out.push(template);
-                }
-            }
-        }
-
-        let space_teammates = self
-            .space_teammates
+        self.bots
             .read()
-            .expect("space teammates lock poisoned")
-            .clone();
-        for mut template in space_teammates {
-            if seen_names.insert(template.name.clone()) {
-                template.sandbox_policy =
-                    rushdino_security::policy::types::SandboxPolicy::load_for_agent(
-                        &self.agents_dir,
-                        &template.name,
-                    )
-                    .ok()
-                    .flatten();
-                out.push(template);
-            }
-        }
-        out
+            .expect("bots lock poisoned")
+            .values()
+            .filter(|template| template.name != MAIN_BOT_ID)
+            .cloned()
+            .collect()
     }
 
     fn ensure_not_space_owned(&self, name: &str, space_owner: Option<&str>) -> Result<()> {
@@ -180,6 +141,7 @@ impl AgentManager {
     pub async fn save_bot(&self, template: &AgentTemplate) -> Result<()> {
         Self::validate_name(&template.name)?;
         self.ensure_not_space_owned(&template.name, template.space_owner.as_deref())?;
+        let previous = self.get(&template.name);
 
         let space_id = template
             .space_id
@@ -199,9 +161,9 @@ impl AgentManager {
                 "INSERT INTO bots (
                     id, display_name, description, system_prompt, rules, icon, tools, skills,
                     color, avatar_json, profile_id, model, model_tier, effort, inbox_enabled, claim_tags,
-                    temperament, owns, anti_jobs, oversight, proof_requirements, space_id, is_space_lead,
+                    temperament, space_id, is_space_lead,
                     created_at, updated_at
-                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                  ON CONFLICT(id) DO UPDATE SET
                     display_name = excluded.display_name,
                     description = excluded.description,
@@ -219,10 +181,6 @@ impl AgentManager {
                     inbox_enabled = excluded.inbox_enabled,
                     claim_tags = excluded.claim_tags,
                     temperament = excluded.temperament,
-                    owns = excluded.owns,
-                    anti_jobs = excluded.anti_jobs,
-                    oversight = excluded.oversight,
-                    proof_requirements = excluded.proof_requirements,
                     space_id = excluded.space_id,
                     is_space_lead = excluded.is_space_lead,
                     updated_at = excluded.updated_at",
@@ -244,16 +202,38 @@ impl AgentManager {
             .bind(i64::from(template.inbox_enabled))
             .bind(template.claim_tags.as_deref())
             .bind(template.temperament.as_deref())
-            .bind(template.owns.as_deref())
-            .bind(template.anti_jobs.as_deref())
-            .bind(template.oversight.map(|level| level.as_str()))
-            .bind(template.proof_requirements.as_deref())
             .bind(space_id.as_deref())
             .bind(i64::from(space_lead))
             .bind(&now)
             .bind(&now)
             .execute(pool.as_ref())
             .await?;
+
+            if let (Some(prev), Some(new_model)) = (
+                previous,
+                template
+                    .model
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty()),
+            ) {
+                let prev_model = prev.model.as_deref().map(str::trim);
+                if prev_model != Some(new_model) {
+                    if let Err(error) = crate::dreaming::sim::mark_bot_model_changed(
+                        pool.as_ref(),
+                        &template.name,
+                        new_model,
+                    )
+                    .await
+                    {
+                        tracing::warn!(
+                            bot = %template.name,
+                            %error,
+                            "could not mark SIM entries stale after model change"
+                        );
+                    }
+                }
+            }
         }
 
         let mut stored = template.clone();

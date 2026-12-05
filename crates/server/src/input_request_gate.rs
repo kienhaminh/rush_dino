@@ -1,28 +1,21 @@
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex as StdMutex},
+    sync::{Arc, Mutex as StdMutex, MutexGuard},
     time::Duration,
 };
 
 use chrono::Utc;
-use sha2::{Digest, Sha256};
-use tokio::sync::{mpsc, oneshot, Mutex};
+use tokio::sync::oneshot;
 use uuid::Uuid;
 
 use rushdino_agent::{
-    approval_checkpoint::{self, ApprovalCheckpointStore},
     input_validation::{validate_input_spec, validate_input_values},
-    InputRequest, InputRequestPayload, InputRequestResult, InputRequestStatus,
+    ConversationCommitNotifier, InputRequest, InputRequestPayload, InputRequestResult,
+    InputRequestStatus,
 };
 use rushdino_common::{AppError, Result};
 
 const DEFAULT_INPUT_REQUEST_TIMEOUT: Duration = Duration::from_secs(1800);
-
-enum InputWait {
-    Question(Duration),
-    Approval,
-    ResumedApproval,
-}
 
 struct PendingInputRequest {
     request: InputRequest,
@@ -39,85 +32,84 @@ struct PendingRequests {
 struct PendingGuard<'a> {
     pending: &'a StdMutex<PendingRequests>,
     request_id: String,
+    conversation_id: String,
     generation: Uuid,
+    notifier: Option<&'a Arc<ConversationCommitNotifier>>,
 }
 
 impl Drop for PendingGuard<'_> {
     fn drop(&mut self) {
-        let mut pending = self.pending.lock().expect("pending requests lock poisoned");
-        if pending
-            .entries
-            .get(&self.request_id)
-            .is_some_and(|entry| entry.generation == self.generation)
-        {
-            pending.entries.remove(&self.request_id);
-            pending.revision += 1;
+        let removed = {
+            let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+            if pending
+                .entries
+                .get(&self.request_id)
+                .is_some_and(|entry| entry.generation == self.generation)
+            {
+                pending.entries.remove(&self.request_id);
+                pending.revision += 1;
+                true
+            } else {
+                false
+            }
+        };
+        if removed {
+            if let Some(notifier) = self.notifier {
+                notifier.notify_conversation(&self.conversation_id);
+            }
         }
     }
 }
 
 pub struct InputRequestGate {
-    sessions: Mutex<HashMap<String, mpsc::Sender<InputRequest>>>,
     pending: StdMutex<PendingRequests>,
     timeout: Duration,
-    durable: Option<ApprovalCheckpointStore>,
-    durable_lock: Mutex<()>,
+    notifier: Option<Arc<ConversationCommitNotifier>>,
 }
 
 impl InputRequestGate {
-    pub fn new() -> Arc<Self> {
-        Self::with_timeout(DEFAULT_INPUT_REQUEST_TIMEOUT)
+    fn lock_pending(&self) -> MutexGuard<'_, PendingRequests> {
+        self.pending.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    pub fn with_timeout(timeout: Duration) -> Arc<Self> {
+    fn notify(&self, conversation_id: &str) {
+        if let Some(notifier) = &self.notifier {
+            notifier.notify_conversation(conversation_id);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_tests() -> Arc<Self> {
+        Self::for_tests_with_timeout(DEFAULT_INPUT_REQUEST_TIMEOUT)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_tests_with_timeout(timeout: Duration) -> Arc<Self> {
         Arc::new(Self {
-            sessions: Mutex::new(HashMap::new()),
             pending: StdMutex::new(PendingRequests::default()),
             timeout,
-            durable: None,
-            durable_lock: Mutex::new(()),
+            notifier: None,
         })
     }
 
-    pub fn with_durable_store(pool: Arc<sqlx::SqlitePool>) -> Arc<Self> {
+    pub fn new() -> Arc<Self> {
         Arc::new(Self {
-            sessions: Mutex::new(HashMap::new()),
             pending: StdMutex::new(PendingRequests::default()),
             timeout: DEFAULT_INPUT_REQUEST_TIMEOUT,
-            durable: Some(ApprovalCheckpointStore::new(pool)),
-            durable_lock: Mutex::new(()),
+            notifier: None,
         })
     }
 
-    pub async fn register_session(&self, session_id: &str) -> mpsc::Receiver<InputRequest> {
-        let (tx, rx) = mpsc::channel(64);
-        self.sessions.lock().await.insert(session_id.to_owned(), tx);
-        rx
+    pub(crate) fn with_notifier(notifier: Arc<ConversationCommitNotifier>) -> Arc<Self> {
+        Arc::new(Self {
+            pending: StdMutex::new(PendingRequests::default()),
+            timeout: DEFAULT_INPUT_REQUEST_TIMEOUT,
+            notifier: Some(notifier),
+        })
     }
 
-    pub async fn unregister_session(&self, session_id: &str) {
-        self.sessions.lock().await.remove(session_id);
-    }
-
-    pub async fn request_input(
-        &self,
-        session_id: &str,
-        conversation_id: &str,
-        run_id: Option<&str>,
-        payload: InputRequestPayload,
-    ) -> Result<InputRequestResult> {
-        self.request_input_as(
-            Uuid::new_v4().to_string(),
-            session_id,
-            conversation_id,
-            run_id,
-            payload,
-        )
-        .await
-    }
-
-    /// Like `request_input`, under the caller's `request_id`, so a caller that records the
-    /// request can name the one the user sees.
+    /// Requests user input under the caller's `request_id` so UI polling observes the same
+    /// request identity.
     pub async fn request_input_as(
         &self,
         request_id: String,
@@ -126,67 +118,6 @@ impl InputRequestGate {
         run_id: Option<&str>,
         payload: InputRequestPayload,
     ) -> Result<InputRequestResult> {
-        self.request_with_timeout(
-            request_id,
-            session_id,
-            conversation_id,
-            run_id,
-            payload,
-            InputWait::Question(self.timeout),
-        )
-        .await
-    }
-
-    pub async fn request_approval_as(
-        &self,
-        request_id: String,
-        session_id: &str,
-        conversation_id: &str,
-        run_id: Option<&str>,
-        payload: InputRequestPayload,
-    ) -> Result<InputRequestResult> {
-        let resume_request = approval_checkpoint::current()
-            .and_then(|checkpoint| checkpoint.get("resume_request").cloned())
-            .and_then(|value| serde_json::from_value::<InputRequest>(value).ok());
-        if let (Some(_), Some(resume)) = (&self.durable, resume_request) {
-            if resume.run_id.as_deref() == run_id {
-                return self
-                    .request_with_timeout(
-                        resume.request_id,
-                        session_id,
-                        conversation_id,
-                        run_id,
-                        payload,
-                        InputWait::ResumedApproval,
-                    )
-                    .await;
-            }
-        }
-        self.request_with_timeout(
-            request_id,
-            session_id,
-            conversation_id,
-            run_id,
-            payload,
-            InputWait::Approval,
-        )
-        .await
-    }
-
-    async fn request_with_timeout(
-        &self,
-        request_id: String,
-        session_id: &str,
-        conversation_id: &str,
-        run_id: Option<&str>,
-        payload: InputRequestPayload,
-        wait: InputWait,
-    ) -> Result<InputRequestResult> {
-        let (timeout, approval) = match wait {
-            InputWait::Question(timeout) => (Some(timeout), false),
-            InputWait::Approval => (None, true),
-            InputWait::ResumedApproval => (None, false),
-        };
         validate_input_spec(&payload.spec)?;
         let created_at = Utc::now();
         let request = InputRequest {
@@ -197,111 +128,50 @@ impl InputRequestGate {
             payload,
             created_at: created_at.to_rfc3339(),
         };
-        let durable_guard = self.durable_lock.lock().await;
-        if !approval && timeout.is_none() {
-            if let Some(store) = &self.durable {
-                if let Some(mut answer) = store.answer_for_request(&request_id).await? {
-                    validate_approval_display(&request, &answer, None, true)?;
-                    return if store.claim(&request_id).await?.is_some() {
-                        answer.approval_view_receipt = None;
-                        Ok(answer)
-                    } else {
-                        Err(AppError::Conflict("approval is no longer claimable".into()))
-                    };
-                }
-            }
-        }
-        if approval {
-            if let (Some(store), Some(checkpoint)) =
-                (&self.durable, approval_checkpoint::snapshot())
-            {
-                store.publish(&request, &checkpoint).await?;
-            }
-        }
         let (response_tx, response_rx) = oneshot::channel();
 
         let generation = Uuid::new_v4();
         {
-            let mut pending = self.pending.lock().expect("pending requests lock poisoned");
+            let mut pending = self.lock_pending();
             pending.entries.insert(
                 request_id.clone(),
                 PendingInputRequest {
-                    request: request.clone(),
+                    request,
                     responder: response_tx,
                     generation,
                 },
             );
             pending.revision += 1;
         }
+        self.notify(conversation_id);
 
         let _guard = PendingGuard {
             pending: &self.pending,
             request_id: request_id.clone(),
+            conversation_id: conversation_id.to_owned(),
             generation,
+            notifier: self.notifier.as_ref(),
         };
 
-        drop(durable_guard);
-        let has_shell_approval = request
-            .payload
-            .approval
-            .as_ref()
-            .is_some_and(|approval| !approval.command.is_empty());
-
-        if let Some(sender) = self.sessions.lock().await.get(session_id).cloned() {
-            if sender.send(request).await.is_err() {
-                tracing::warn!(
-                    session_id = session_id,
-                    "failed to deliver input request to live session"
-                );
-            }
-        }
-
-        let response = match timeout {
-            Some(timeout) => tokio::time::timeout(timeout, response_rx)
-                .await
-                .map_err(|_| {
-                    AppError::Agent(format!(
-                        "input request timed out after {}s",
-                        timeout.as_secs()
-                    ))
-                })?,
-            None => response_rx.await,
-        };
-        let response = response.map_err(|_| {
+        let response = tokio::time::timeout(self.timeout, response_rx)
+            .await
+            .map_err(|_| {
+                AppError::Agent(format!(
+                    "input request timed out after {}s",
+                    self.timeout.as_secs()
+                ))
+            })?;
+        response.map_err(|_| {
             AppError::Agent("input request failed: response channel dropped".to_owned())
-        })?;
-        if self.durable.is_some()
-            && has_shell_approval
-            && response.status == InputRequestStatus::Submitted
-            && response
-                .values
-                .as_ref()
-                .and_then(|values| values["decision"].as_str())
-                == Some("allow")
-        {
-            if let Some(mut frame) = approval_checkpoint::current() {
-                if let Some(object) = frame.as_object_mut() {
-                    object.remove("resume_request");
-                    object.insert(
-                        "active_shell".to_owned(),
-                        serde_json::json!({"id": request_id}),
-                    );
-                }
-                approval_checkpoint::update(frame);
-            }
-        }
-        Ok(response)
+        })
     }
 
-    pub async fn has_pending(&self, request_id: &str) -> bool {
-        self.list_pending()
-            .await
-            .iter()
-            .any(|request| request.request_id == request_id)
+    pub fn has_pending(&self, request_id: &str) -> bool {
+        self.lock_pending().entries.contains_key(request_id)
     }
 
     pub(crate) fn live_snapshot_for_conversation(&self, id: &str) -> (u64, Vec<InputRequest>) {
-        let pending = self.pending.lock().expect("pending requests lock poisoned");
+        let pending = self.lock_pending();
         (
             pending.revision,
             pending
@@ -314,197 +184,100 @@ impl InputRequestGate {
     }
 
     pub(crate) fn live_revision(&self) -> u64 {
-        self.pending
-            .lock()
-            .expect("pending requests lock poisoned")
-            .revision
+        self.lock_pending().revision
     }
 
-    pub async fn list_pending(&self) -> Vec<InputRequest> {
+    pub fn list_pending(&self) -> Vec<InputRequest> {
         let mut pending: Vec<InputRequest> = self
-            .pending
-            .lock()
-            .expect("pending requests lock poisoned")
+            .lock_pending()
             .entries
             .values()
             .map(|entry| entry.request.clone())
             .collect();
-        if let Some(store) = &self.durable {
-            match store.pending().await {
-                Ok(restored) => {
-                    for request in restored {
-                        if !pending
-                            .iter()
-                            .any(|entry| entry.request_id == request.request_id)
-                        {
-                            pending.push(request);
-                        }
-                    }
-                }
-                Err(error) => tracing::error!(%error, "failed to list durable approval requests"),
-            }
-        }
         pending.sort_by(|a, b| b.created_at.cmp(&a.created_at));
         pending
     }
 
-    pub async fn list_pending_for_conversation(&self, conversation_id: &str) -> Vec<InputRequest> {
-        let mut pending: Vec<_> = self
-            .list_pending()
-            .await
-            .into_iter()
-            .filter(|request| request.conversation_id == conversation_id)
+    pub fn list_pending_for_conversation(&self, conversation_id: &str) -> Vec<InputRequest> {
+        let mut pending: Vec<InputRequest> = self
+            .lock_pending()
+            .entries
+            .values()
+            .filter(|entry| entry.request.conversation_id == conversation_id)
+            .map(|entry| entry.request.clone())
             .collect();
-        pending.reverse();
+        pending.sort_by(|a, b| a.created_at.cmp(&b.created_at));
         pending
     }
 
-    pub async fn find_pending_for_run(&self, run_id: &str) -> Option<InputRequest> {
-        self.list_pending()
-            .await
-            .into_iter()
-            .find(|request| request.run_id.as_deref() == Some(run_id))
-    }
-
-    pub async fn resolve(
-        &self,
-        request_id: &str,
-        result: InputRequestResult,
-    ) -> Result<InputRequest> {
-        self.resolve_with_displayed_command(request_id, result, None)
-            .await
-    }
-
-    pub async fn resolve_with_displayed_command(
-        &self,
-        request_id: &str,
-        result: InputRequestResult,
-        displayed_command: Option<&str>,
-    ) -> Result<InputRequest> {
-        let _lock = self.durable_lock.lock().await;
-        let live = self
-            .pending
-            .lock()
-            .expect("pending requests lock poisoned")
+    pub fn find_pending_for_run(&self, run_id: &str) -> Option<InputRequest> {
+        self.lock_pending()
             .entries
-            .get(request_id)
-            .map(|entry| entry.request.clone());
-        let durable = if let Some(store) = &self.durable {
-            store
-                .pending()
-                .await?
+            .values()
+            .filter(|entry| entry.request.run_id.as_deref() == Some(run_id))
+            .max_by(|a, b| a.request.created_at.cmp(&b.request.created_at))
+            .map(|entry| entry.request.clone())
+    }
+
+    /// Cancels every still-pending input request for `run_id` atomically without aborting on
+    /// entries concurrently resolved by the operator.
+    pub fn discard_for_run(&self, run_id: &str) {
+        let removed: Vec<PendingInputRequest> = {
+            let mut pending = self.lock_pending();
+            let matching_ids: Vec<String> = pending
+                .entries
+                .iter()
+                .filter(|(_, entry)| entry.request.run_id.as_deref() == Some(run_id))
+                .map(|(id, _)| id.clone())
+                .collect();
+            if matching_ids.is_empty() {
+                return;
+            }
+            pending.revision += 1;
+            matching_ids
                 .into_iter()
-                .find(|request| request.request_id == request_id)
-        } else {
-            None
+                .filter_map(|id| pending.entries.remove(&id))
+                .collect()
         };
-        let has_live = live.is_some();
-        if durable.is_none() {
-            if let Some(store) = &self.durable {
-                if store.contains(request_id).await? {
-                    return Err(AppError::Conflict(format!(
-                        "input request '{request_id}' is no longer pending"
-                    )));
-                }
-            }
+        for entry in removed {
+            let conv_id = entry.request.conversation_id;
+            let _ = entry.responder.send(InputRequestResult::cancelled());
+            self.notify(&conv_id);
         }
-        let request = durable
-            .clone()
-            .or(live)
-            .ok_or_else(|| AppError::NotFound(format!("input request '{request_id}' not found")))?;
-        if result.status == InputRequestStatus::Submitted {
-            let values = result.values.as_ref().ok_or_else(|| {
-                AppError::Validation("submitted input request requires values".to_owned())
+    }
+
+    pub fn resolve(
+        &self,
+        request_id: &str,
+        result: InputRequestResult,
+    ) -> Result<InputRequest> {
+        let (request, responder) = {
+            let mut pending = self.lock_pending();
+            let spec = &pending
+                .entries
+                .get(request_id)
+                .ok_or_else(|| {
+                    AppError::NotFound(format!("input request '{request_id}' not found"))
+                })?
+                .request
+                .payload
+                .spec;
+            if result.status == InputRequestStatus::Submitted {
+                let values = result.values.as_ref().ok_or_else(|| {
+                    AppError::Validation("submitted input request requires values".to_owned())
+                })?;
+                validate_input_values(spec, values)?;
+            }
+            let entry = pending.entries.remove(request_id).ok_or_else(|| {
+                AppError::NotFound(format!("input request '{request_id}' not found"))
             })?;
-            validate_input_values(&request.payload.spec, values)?;
-        }
-        let receipt = validate_approval_display(&request, &result, displayed_command, false)?;
-        let mut stored_result = result.clone();
-        stored_result.approval_view_receipt = receipt;
-        if durable.is_some() {
-            let store = self
-                .durable
-                .as_ref()
-                .expect("durable request requires store");
-            if !store.answer(request_id, &stored_result).await? {
-                return Err(AppError::Conflict(format!(
-                    "input request '{request_id}' is no longer pending"
-                )));
-            }
-            if has_live && store.claim(request_id).await?.is_none() {
-                return Err(AppError::Conflict(format!(
-                    "input request '{request_id}' can no longer be claimed"
-                )));
-            }
-        }
-        let entry = {
-            let mut pending = self.pending.lock().expect("pending requests lock poisoned");
-            let entry = pending.entries.remove(request_id);
-            if entry.is_some() {
-                pending.revision += 1;
-            }
-            entry
+            pending.revision += 1;
+            (entry.request, entry.responder)
         };
-        if let Some(entry) = entry {
-            let _ = entry.responder.send(result);
-        }
+        let _ = responder.send(result);
+        self.notify(&request.conversation_id);
         Ok(request)
     }
-}
-
-fn validate_approval_display(
-    request: &InputRequest,
-    result: &InputRequestResult,
-    displayed_command: Option<&str>,
-    resumed: bool,
-) -> Result<Option<String>> {
-    if result.status != InputRequestStatus::Submitted
-        || !matches!(
-            result
-                .values
-                .as_ref()
-                .and_then(|values| values["decision"].as_str()),
-            Some("allow" | "allow_session")
-        )
-    {
-        return Ok(None);
-    }
-    let Some(approval) = &request.payload.approval else {
-        return Ok(None);
-    };
-    if approval.command.is_empty() || approval.cwd.is_empty() {
-        return Err(AppError::Validation(
-            "The full shell action must be displayed before approval".into(),
-        ));
-    }
-    let fully_described = request
-        .payload
-        .spec
-        .description
-        .as_deref()
-        .is_some_and(|description| {
-            description.contains(&approval.command) && description.contains(&approval.cwd)
-        });
-    if fully_described {
-        return Ok(None);
-    }
-    let mut digest = Sha256::new();
-    for value in [&request.request_id, &approval.command, &approval.cwd] {
-        digest.update((value.len() as u64).to_be_bytes());
-        digest.update(value.as_bytes());
-    }
-    let receipt = format!("{:x}", digest.finalize());
-    let confirmed = if resumed {
-        result.approval_view_receipt.as_deref() == Some(receipt.as_str())
-    } else {
-        displayed_command == Some(approval.command.as_str())
-    };
-    if !confirmed {
-        return Err(AppError::Validation(
-            "The full shell action must be displayed before approval".into(),
-        ));
-    }
-    Ok(Some(receipt))
 }
 
 #[cfg(test)]

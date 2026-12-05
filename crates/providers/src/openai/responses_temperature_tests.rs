@@ -64,6 +64,7 @@ async fn custom_responses_endpoint_receives_requested_temperature() {
                 thinking_level: None,
                 prompt_cache_key: None,
                 system_layers: None,
+                mcp_bridge: None,
             })
             .await
             .unwrap();

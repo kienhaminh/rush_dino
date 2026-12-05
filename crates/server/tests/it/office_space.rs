@@ -177,33 +177,35 @@ async fn a_bot_writes_its_own_pages_through_office_space_tool() {
         ..Default::default()
     };
 
-    let created_raw = rushdino_agent::runtime_context::with_tool_execution_context(
-        ctx.clone(),
-        office_tool.execute(json!({
-            "action": "create_page",
-            "title": "Weekly report",
-            "markdown": "# Shipped\n\n- [x] Office"
-        })),
-    )
-    .await
-    .expect("create_page");
+    let created_raw = office_tool
+        .execute_with_context(
+            &ctx,
+            json!({
+                "action": "create_page",
+                "title": "Weekly report",
+                "markdown": "# Shipped\n\n- [x] Office"
+            }),
+        )
+        .await
+        .expect("create_page");
     let report: serde_json::Value = serde_json::from_str(&created_raw).unwrap();
     assert_eq!(report["createdBy"], "main");
     assert_eq!(report["section"], "team");
     assert_eq!(report["blocks"][1]["type"], "todo");
     let id = report["id"].as_str().unwrap();
 
-    let updated_raw = rushdino_agent::runtime_context::with_tool_execution_context(
-        ctx.clone(),
-        office_tool.execute(json!({
-            "action": "update_page",
-            "id": id,
-            "markdown": "Nothing new",
-            "trashed": true
-        })),
-    )
-    .await
-    .expect("update_page");
+    let updated_raw = office_tool
+        .execute_with_context(
+            &ctx,
+            json!({
+                "action": "update_page",
+                "id": id,
+                "markdown": "Nothing new",
+                "trashed": true
+            }),
+        )
+        .await
+        .expect("update_page");
     let rewritten: serde_json::Value = serde_json::from_str(&updated_raw).unwrap();
     assert_eq!(rewritten["blocks"][0]["text"], "Nothing new");
     assert_eq!(
@@ -220,16 +222,17 @@ async fn a_bot_writes_its_own_pages_through_office_space_tool() {
         )
         .await;
     assert_eq!(plan["createdBy"], serde_json::Value::Null);
-    let err = rushdino_agent::runtime_context::with_tool_execution_context(
-        ctx,
-        office_tool.execute(json!({
-            "action": "update_page",
-            "id": plan["id"].as_str().unwrap(),
-            "title": "Mine now"
-        })),
-    )
-    .await
-    .expect_err("bot cannot edit operator page");
+    let err = office_tool
+        .execute_with_context(
+            &ctx,
+            json!({
+                "action": "update_page",
+                "id": plan["id"].as_str().unwrap(),
+                "title": "Mine now"
+            }),
+        )
+        .await
+        .expect_err("bot cannot edit operator page");
     assert!(!err.to_string().is_empty());
 
     let (status, _) = api

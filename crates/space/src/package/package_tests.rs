@@ -458,10 +458,6 @@ system_prompt = "You process items."
     .unwrap();
 
     let pkg = load_package(dir.path()).unwrap();
-    assert!(
-        pkg.teammates().is_empty(),
-        "package starter bots must not auto-inject into active space teammates"
-    );
     let starters = pkg.starter_bots();
     assert_eq!(starters.len(), 2);
     assert!(starters[0].lead);
@@ -509,7 +505,6 @@ async fn every_bundled_space_declares_default_bots_and_one_lead() {
         let (pkg, _dir) = install_package_from_source(&source, spaces_dir.path())
             .await
             .unwrap();
-        assert!(pkg.teammates().is_empty(), "space {id} teammates empty");
         let starters = pkg.starter_bots();
         assert_eq!(starters.len(), expected_count, "space {id}");
         for member in required_members {
@@ -522,4 +517,27 @@ async fn every_bundled_space_declares_default_bots_and_one_lead() {
         assert_eq!(leads.len(), 1, "space {id} leads");
         assert_eq!(leads[0].name, expected_lead, "space {id} lead name");
     }
+}
+
+#[tokio::test]
+async fn clone_remote_git_enforces_bounded_timeout() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        if let Ok((_socket, _)) = listener.accept().await {
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        }
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("cloned");
+    let err = super::install::clone_remote_git(
+        &format!("http://{addr}/space.git"),
+        &dest,
+        std::time::Duration::from_millis(100),
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("timed out"), "{err}");
+    server.abort();
 }

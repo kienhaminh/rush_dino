@@ -31,6 +31,7 @@ async fn collected_stream_preserves_anthropic_stop_reason() {
                 thinking_level: None,
                 prompt_cache_key: None,
                 system_layers: None,
+                mcp_bridge: None,
             })
             .await
             .unwrap();

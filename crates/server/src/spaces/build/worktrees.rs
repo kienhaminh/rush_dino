@@ -21,20 +21,8 @@ const WORKTREES_DIR: [&str; 2] = [".rushdino", "worktrees"];
 const EXCLUDE_LINE: &str = "/.rushdino/";
 
 /// `git -C <repo>` with the repository's hooks and fsmonitor off, no prompt and no lazy fetch.
-pub(crate) fn git(repo: &Path) -> Command {
-    let mut command = Command::new("git");
-    command
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_NO_LAZY_FETCH", "1")
-        .args([
-            "-c",
-            "core.hooksPath=/dev/null",
-            "-c",
-            "core.fsmonitor=false",
-        ])
-        .arg("-C")
-        .arg(repo);
-    command
+fn git(repo: &Path) -> Command {
+    crate::spaces::safe_git_command(repo)
 }
 
 fn git_ok(command: &mut Command) -> Result<String> {
@@ -68,8 +56,7 @@ pub fn own_git_dir(project: &Path) -> Option<PathBuf> {
     if !meta.is_dir() {
         return None;
     }
-    let top = git_ok(git(project).args(["rev-parse", "--show-toplevel"])).ok()?;
-    let top = Path::new(top.trim()).canonicalize().ok()?;
+    let top = crate::spaces::git_repo_toplevel(project)?;
     (top == project)
         .then(|| dot_git.canonicalize().ok())
         .flatten()
@@ -340,19 +327,9 @@ pub fn remove(worktree: &SessionWorktree) -> Result<()> {
 /// At most 4 KiB of a file the bots may have written, as text.
 fn read_small(path: &Path) -> String {
     use std::io::Read;
-    let mut options = std::fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
-    let Ok(file) = options.open(path) else {
+    let Ok(file) = crate::spaces::open_regular_file(path, false) else {
         return String::new();
     };
-    if !file.metadata().is_ok_and(|meta| meta.is_file()) {
-        return String::new();
-    }
     let mut buf = Vec::new();
     let _ = file.take(4096).read_to_end(&mut buf);
     String::from_utf8_lossy(&buf).into_owned()

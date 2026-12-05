@@ -6,7 +6,7 @@ async fn spend_budget_blocks_until_over_budget_override_enabled() {
     let safety = crate::safety::test_safety().await;
     sqlx::query(
         "INSERT INTO service_usage (service, operation, estimated_cost_usd, created_at) \
-         VALUES ('brave', 'search', 1.25, ?1)",
+         VALUES ('tinyfish', 'search', 1.25, ?1)",
     )
     .bind(Utc::now().to_rfc3339())
     .execute(&safety.pool)

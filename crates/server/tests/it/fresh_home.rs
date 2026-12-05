@@ -63,7 +63,7 @@ async fn app(home: &Path) -> axum::Router {
     )
     .await
     .unwrap();
-    support::signed::sign_as_operator(app, state.hmac_auth.secret.clone())
+    support::signed::sign_as_operator(app, state.hmac_secret_for_tests().to_vec())
 }
 
 async fn request(app: &axum::Router, method: &str, uri: &str) -> (StatusCode, Vec<u8>) {

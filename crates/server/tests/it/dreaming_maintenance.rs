@@ -246,8 +246,8 @@ async fn the_dreamer_maintains_pins_on_the_users_words_and_never_creates_one() {
     });
     let pool = open_db(home.path()).await;
     sqlx::query(
-        "INSERT INTO derived_records (id, scope, kind, subject, attribute, claim_scope, polarity, \
-         target, text, status, version, created_at, updated_at) VALUES ('brief', 'global', \
+        "INSERT INTO derived_records (id, kind, subject, attribute, claim_scope, polarity, \
+         target, text, status, version, created_at, updated_at) VALUES ('brief', \
          'guidance', 'team', 'tone', 'global', 'positive', 'main', 'Keep answers brief.', \
          'active', 1, 'now', 'now')",
     )

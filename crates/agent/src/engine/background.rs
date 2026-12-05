@@ -113,42 +113,35 @@ pub async fn say_delegation_unavailable(
 
 pub async fn list_background_actions_in(
     pool: &sqlx::SqlitePool,
-    runtime: &crate::runtime::AgentRuntime,
+    _runtime: &crate::runtime::AgentRuntime,
     limit: i64,
 ) -> Result<Vec<RunSnapshot>> {
-    let ids: Vec<String> = sqlx::query_scalar(
-        "SELECT r.id FROM runtime_runs r \
-         LEFT JOIN conversations c ON c.id=r.session_id \
+    let rows = sqlx::query(
+        "SELECT \
+           r.id, r.kind, r.state, r.source, r.session_id, r.conversation_id, r.title, r.input_text, \
+           r.output_text, r.provider, r.model, r.fallback_profile_id, r.queue_position, r.active_tool, \
+           r.policy_decision, r.approval_state, r.sandbox_state, r.effective_scope, r.reason, r.error, \
+           r.selected_skills_json, \
+           r.abort_requested, r.trace_id, r.parent_session_id, r.parent_run_id, r.created_at, \
+           r.started_at, r.completed_at, r.updated_at, r.summary, \
+           CASE WHEN r.parent_session_id = ?2 THEN 'Desktop Chat' ELSE pc.title END AS parent_title \
+         FROM runtime_runs r \
+         LEFT JOIN conversations c ON c.id = r.session_id \
+         LEFT JOIN conversations pc ON pc.id = r.parent_session_id \
          WHERE (c.owner_id='local' AND c.kind='user' AND c.source='background') \
             OR r.parent_session_id IS NOT NULL \
             OR c.parent_id IS NOT NULL \
             OR r.source LIKE 'tool:%' \
          ORDER BY r.created_at DESC, r.id DESC \
-         LIMIT ?",
+         LIMIT ?1",
     )
     .bind(limit.clamp(1, 200))
+    .bind(rushdino_common::models::DESKTOP_CONVERSATION_ID)
     .fetch_all(pool)
     .await?;
-    let mut runs = Vec::with_capacity(ids.len());
-    for id in ids {
-        let mut snapshot = runtime.get_run(&id).await?;
-        if let Some(parent_id) = &snapshot.parent_session_id {
-            let parent_title: Option<String> =
-                if parent_id == rushdino_common::models::DESKTOP_CONVERSATION_ID {
-                    Some("Desktop Chat".to_owned())
-                } else {
-                    sqlx::query_scalar("SELECT title FROM conversations WHERE id = ?")
-                        .bind(parent_id)
-                        .fetch_optional(pool)
-                        .await
-                        .ok()
-                        .flatten()
-                };
-            snapshot.parent_title = parent_title;
-        }
-        runs.push(snapshot);
-    }
-    Ok(runs)
+    rows.into_iter()
+        .map(crate::runtime::store::map_run_row)
+        .collect()
 }
 
 #[cfg(test)]

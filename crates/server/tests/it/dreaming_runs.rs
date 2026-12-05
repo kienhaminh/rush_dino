@@ -19,7 +19,7 @@ async fn dreams_skip_idle_scopes_and_advance_from_the_checkpoint() {
 
     let fresh = env.dream().await;
     assert_eq!(fresh["status"], "skipped", "{fresh}");
-    assert_eq!(fresh["scope"], "global");
+    assert!(fresh.get("scope").is_none(), "{fresh}");
     assert_eq!(fresh["trigger"], "schedule");
 
     env.say("What is on today?", "Two meetings.").await;

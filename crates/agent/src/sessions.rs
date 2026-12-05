@@ -2,7 +2,6 @@
 //! what the calling agent may see.
 use chrono::{DateTime, Duration, Utc};
 use rushdino_common::{AppError, Result};
-use rushdino_providers::catalog::context_budget;
 use serde::Serialize;
 
 use crate::{
@@ -188,9 +187,13 @@ impl crate::engine::AgentEngine {
             .as_ref()
             .map(|usage| usage.provider.clone())
             .or_else(|| latest_run.map(|run| run.provider.clone()));
-        let limit_tokens = model
-            .as_deref()
-            .map(|model| context_budget(model, self.config().max_context_tokens) as u32);
+        let limit_tokens = model.as_deref().map(|model| {
+            rushdino_providers::catalog::context_budget_with(
+                model,
+                self.config().max_context_tokens,
+                self.config().context_window_lookup.as_ref(),
+            ) as u32
+        });
         let prompt_tokens = latest_usage.as_ref().map(|usage| usage.prompt_tokens);
         let completion_tokens = latest_usage.as_ref().map(|usage| usage.completion_tokens);
         let total_tokens = latest_usage.as_ref().map(|usage| usage.total_tokens);

@@ -1,6 +1,7 @@
 use serde_json::json;
 
 use super::*;
+use crate::tool_contract::Tool;
 use crate::tools::file_read::FileReadTool;
 use crate::tools::file_write::FileWriteTool;
 
@@ -133,7 +134,7 @@ async fn malformed_edit_arguments_are_refused() {
         (json!({"path": "settings.ini"}), "oldText is required"),
         (
             json!({"path": "settings.ini", "edits": [{"oldText": "a"}]}),
-            "edits[0].newText is required",
+            "newText",
         ),
         (
             json!({"path": "settings.ini", "edits": [], "oldText": "a", "newText": "b"}),
@@ -141,7 +142,7 @@ async fn malformed_edit_arguments_are_refused() {
         ),
         (
             json!({"path": "settings.ini", "edits": "x"}),
-            "must be an array",
+            "sequence",
         ),
     ] {
         let error = fixture.edit.execute(args).await.unwrap_err().to_string();

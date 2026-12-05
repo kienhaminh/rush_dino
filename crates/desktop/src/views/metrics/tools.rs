@@ -98,8 +98,8 @@ pub const OPTIMIZATION_UNAVAILABLE: &str = "Tool optimization unavailable.";
 pub const NO_MATCH: &str = "No tools match these filters.";
 pub const NO_TIMING: &str = "Execution timing unavailable.";
 pub const NO_ACTIVITY: &str = "No measured activity in this range.";
-pub const EFFICIENCY_NOTE: &str = "Bubble area: measured total execution time. Color: failed / (succeeded + failed). Missing timing is omitted; low sample p95 may be unstable.";
-pub const QUALITY_NOTE: &str = "Jev scores below 40%. Warning rates use assessed calls and can overlap. Unassessed buckets remain unavailable. Both charts use the selected group.";
+pub const EFFICIENCY_NOTE: &str = "Bubble size reflects total duration; color shows failure rate.";
+pub const QUALITY_NOTE: &str = "Share of assessed calls flagged for quality issues.";
 
 /// "UTC+07:00" for minutes east of UTC.
 pub fn zone_label(tz_offset_minutes: i32) -> String {

@@ -50,6 +50,7 @@ pub(crate) fn render_gate<V: GateHost>(
     v_flex()
         .size_full()
         .bg(rush.canvas)
+        .rounded_tl(crate::theme::RADIUS_WORK).rounded_bl(crate::theme::RADIUS_WORK)
         .child(
             v_flex()
                 .flex_1()

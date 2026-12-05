@@ -9,15 +9,17 @@
 use std::collections::HashMap;
 
 use chrono::{DateTime, Utc};
-use rushdino_common::{config::DreamingConfig, jev::JevClient, AppError, Result};
+use rushdino_common::{config::DreamingConfig, AppError, Result};
 use serde::Serialize;
 use serde_json::json;
 use sqlx::{sqlite::SqliteRow, Row, SqlitePool};
 use uuid::Uuid;
 
+use crate::jev::JevClient;
+
 use super::{
     gather::{ends_turn, user_speaker},
-    messages_of, records, runs, DreamScope,
+    messages_of, records, runs,
 };
 
 /// Jev's chance at or above which a judgment holds.
@@ -95,23 +97,18 @@ impl Effect {
     }
 }
 
-/// The measured effect of each Guidance item of `scope`, by record id.
-pub async fn effects(
-    pool: &SqlitePool,
-    scope: &DreamScope,
-    settings: &DreamingConfig,
-) -> Result<HashMap<String, Effect>> {
+/// The measured effect of each Guidance item, by record id.
+pub async fn effects(pool: &SqlitePool, settings: &DreamingConfig) -> Result<HashMap<String, Effect>> {
     let rows = sqlx::query(&format!(
         "SELECT r.id, COALESCE(SUM(m.opportunity),0) AS opportunities, \
              COALESCE(SUM(m.opportunity AND m.complied),0) AS complied, \
              COALESCE(SUM(m.harm),0) AS harmed, COALESCE(SUM(m.flagged),0) AS flagged \
              FROM derived_records r LEFT JOIN guidance_measurements m ON m.record_id=r.id \
              AND m.admission_id IS COALESCE(({}),({})) \
-             WHERE r.scope=?1 AND r.kind='guidance' GROUP BY r.id",
-        records::ADMISSION.replace("?1", "r.id"),
-        records::LAST_ADMISSION.replace("?1", "r.id")
+             WHERE r.kind='guidance' GROUP BY r.id",
+        records::admission_subquery("r.id"),
+        records::last_admission_subquery("r.id")
     ))
-    .bind(scope.as_str())
     .fetch_all(pool)
     .await?;
     rows.iter()
@@ -170,22 +167,148 @@ pub async fn label(
     map_measurement(&row)
 }
 
-/// How Jev's judgments of `scope`'s Guidance agree with the hand-labeled sample.
-pub async fn calibration(pool: &SqlitePool, scope: &DreamScope) -> Result<Calibration> {
+/// How Jev's judgments of Guidance agree with the hand-labeled sample.
+pub async fn calibration(pool: &SqlitePool) -> Result<Calibration> {
     let row = sqlx::query(
         "SELECT COUNT(*) AS labeled, \
          AVG(m.opportunity = m.labeled_opportunity) AS opportunity, \
          AVG(m.complied = m.labeled_complied) AS compliance \
-         FROM guidance_measurements m JOIN derived_records r ON r.id=m.record_id \
-         WHERE r.scope=?1 AND m.labeled_at IS NOT NULL",
+         FROM guidance_measurements m WHERE m.labeled_at IS NOT NULL",
     )
-    .bind(scope.as_str())
     .fetch_one(pool)
     .await?;
     Ok(Calibration {
         labeled: row.try_get("labeled")?,
         opportunity_agreement: row.try_get("opportunity")?,
         compliance_agreement: row.try_get("compliance")?,
+    })
+}
+
+/// Summary health digest for the Brain UI covering outcomes, stability, calibration, and research.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DreamHealthDigest {
+    pub calibration: Calibration,
+    pub calibration_circuit_breaker_tripped: bool,
+    pub guidance_active: i64,
+    pub guidance_staged: i64,
+    pub guidance_reverted: i64,
+    pub guidance_retired: i64,
+    pub operator_undos: i64,
+    pub sim_stale_model: i64,
+    pub sim_rejected: i64,
+    pub tool_errors_7d: i64,
+    pub corrections_7d: i64,
+    pub pending_skill_proposals: i64,
+    pub queued_learning_agenda: i64,
+    pub flagged_research_briefs: i64,
+}
+
+/// Returns true when enough labeled audit samples exist and judge agreement drops below the
+/// configured floor, pausing new Guidance admission.
+pub async fn calibration_tripped(pool: &SqlitePool, settings: &DreamingConfig) -> Result<bool> {
+    let cal = calibration(pool).await?;
+    Ok(is_calibration_tripped(&cal, settings))
+}
+
+pub(crate) fn is_calibration_tripped(cal: &Calibration, settings: &DreamingConfig) -> bool {
+    if cal.labeled < settings.calibration_min_labeled.max(1) {
+        return false;
+    }
+    let floor = f64::from(settings.calibration_min_agreement_percent.min(100)) / 100.0;
+    cal.opportunity_agreement.is_some_and(|v| v < floor)
+        || cal.compliance_agreement.is_some_and(|v| v < floor)
+}
+
+/// Computes the SQLite-backed operator health digest without invoking any LLM.
+pub async fn health_digest(
+    pool: &SqlitePool,
+    settings: &DreamingConfig,
+) -> Result<DreamHealthDigest> {
+    let cal = calibration(pool).await?;
+    let tripped = is_calibration_tripped(&cal, settings);
+    let since_7d = (Utc::now() - chrono::Duration::days(7)).to_rfc3339();
+
+    let guidance_active: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM derived_records WHERE kind='guidance' AND status='active'",
+    )
+    .fetch_one(pool)
+    .await?;
+    let guidance_staged: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM derived_records WHERE kind='guidance' AND status='staged'",
+    )
+    .fetch_one(pool)
+    .await?;
+    let guidance_reverted: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM dream_changes \
+         WHERE undone_at IS NOT NULL AND json_extract(detail_json, '$.revertedFor') IS NOT NULL",
+    )
+    .fetch_one(pool)
+    .await?;
+    let guidance_retired: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM derived_records WHERE kind='guidance' AND status='retired'",
+    )
+    .fetch_one(pool)
+    .await?;
+    let operator_undos: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM dream_changes \
+         WHERE undone_at IS NOT NULL AND json_extract(detail_json, '$.revertedFor') IS NULL",
+    )
+    .fetch_one(pool)
+    .await?;
+    let sim_stale_model: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM dream_sim_entries WHERE status='stale_model'",
+    )
+    .fetch_one(pool)
+    .await?;
+    let sim_rejected: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM dream_sim_entries WHERE status='rejected'",
+    )
+    .fetch_one(pool)
+    .await?;
+    let tool_errors_7d: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM observations WHERE kind='trace' AND created_at >= ?1",
+    )
+    .bind(&since_7d)
+    .fetch_one(pool)
+    .await?;
+    let corrections_7d: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM observations WHERE kind='correction' AND created_at >= ?1",
+    )
+    .bind(&since_7d)
+    .fetch_one(pool)
+    .await?;
+    let pending_skill_proposals: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM dream_skill_proposals WHERE status IN ('proposed','acknowledged')",
+    )
+    .fetch_one(pool)
+    .await?;
+    let queued_learning_agenda: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM dream_learning_agenda WHERE status='queued'",
+    )
+    .fetch_one(pool)
+    .await?;
+    let flagged_research_briefs: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM dream_research_briefs WHERE lint_status='flagged'",
+    )
+    .fetch_one(pool)
+    .await?;
+
+    Ok(DreamHealthDigest {
+        calibration: cal,
+        calibration_circuit_breaker_tripped: tripped,
+        guidance_active,
+        guidance_staged,
+        guidance_reverted,
+        guidance_retired,
+        operator_undos,
+        sim_stale_model,
+        sim_rejected,
+        tool_errors_7d,
+        corrections_7d,
+        pending_skill_proposals,
+        queued_learning_agenda,
+        flagged_research_briefs,
     })
 }
 
@@ -221,7 +344,6 @@ pub(crate) struct Measurer<'a> {
     pub pool: &'a SqlitePool,
     pub jev: Option<&'a JevClient>,
     pub dream_id: &'a str,
-    pub scope: &'a DreamScope,
     pub settings: &'a DreamingConfig,
 }
 
@@ -246,8 +368,8 @@ struct Reply {
 impl Measurer<'_> {
     pub async fn run(&self) -> Result<Measured> {
         let items = self.items().await?;
-        let through = runs::checkpoint(self.pool, self.scope).await?.message_rowid;
-        let from = runs::measured_rowid(self.pool, self.scope).await?;
+        let through = runs::checkpoint(self.pool).await?.message_rowid;
+        let from = runs::measured_rowid(self.pool).await?;
         if items.is_empty() {
             self.advance(through).await?;
             return Ok(Measured::Done);
@@ -296,15 +418,31 @@ impl Measurer<'_> {
     /// Judges `reply` for every active item and commits the judgments with the
     /// checkpoint moved to `settled`; `Some` says why Jev could not judge.
     async fn measure(&self, reply: &Reply, items: &[Item], settled: i64) -> Result<Option<String>> {
-        let layer = super::records::global_guidance_section(self.pool, "main").await?;
+        let (reply_target, layer) =
+            if let Some(bot_id) = super::idle_gate::inbox_bot_id(&reply.conversation_id) {
+                (
+                    format!("agent:{bot_id}"),
+                    super::records::agent_guidance_section(self.pool, bot_id, false).await?,
+                )
+            } else {
+                (
+                    crate::agent_manager::MAIN_BOT_ID.to_owned(),
+                    super::records::global_guidance_section(
+                        self.pool,
+                        crate::agent_manager::MAIN_BOT_ID,
+                    )
+                    .await?,
+                )
+            };
         let epoch: Option<String> = None;
         let present: Vec<&Item> = items
             .iter()
             .filter(|item| {
-                item.wordings.iter().any(|wording| {
-                    let line = format!("- {wording}");
-                    layer.lines().any(|shown| shown.trim() == line)
-                })
+                item.record.target.as_deref() == Some(reply_target.as_str())
+                    && item.wordings.iter().any(|wording| {
+                        let line = format!("- {wording}");
+                        layer.lines().any(|shown| shown.trim() == line)
+                    })
             })
             .collect();
         let request = self.request(reply).await?;
@@ -370,7 +508,7 @@ impl Measurer<'_> {
             .execute(&mut *tx)
             .await?;
         }
-        runs::advance_measured(&mut tx, self.scope, settled).await?;
+        runs::advance_measured(&mut tx, settled).await?;
         tx.commit().await?;
         Ok(None)
     }
@@ -378,16 +516,16 @@ impl Measurer<'_> {
     /// Acts on each active item's measured effect: a harmful item is reverted, one with
     /// persistently low compliance retires, and while active Guidance is over its budget the
     /// items with the weakest evidence retire first. Each applies with undo.
-    async fn verdicts(&self) -> Result<()> {
-        let effects = effects(self.pool, self.scope, self.settings).await?;
-        for item in records::active_guidance(self.pool, self.scope).await? {
+    pub(super) async fn verdicts(&self) -> Result<()> {
+        let effects = effects(self.pool, self.settings).await?;
+        for item in records::active_guidance(self.pool).await? {
             if effects.get(&item.id).map(|effect| effect.verdict.as_str()) == Some("harmful") {
                 records::revert(self.pool, &item.id, &json!(effects[&item.id])).await?;
             }
         }
-        let pending = records::pending_edits(self.pool, self.scope).await?;
+        let pending = records::pending_edits(self.pool).await?;
         let mut active = Vec::new();
-        for item in records::active_guidance(self.pool, self.scope).await? {
+        for item in records::active_guidance(self.pool).await? {
             let retiring = records::edit_key("retire", vec![(item.id.clone(), Some(item.version))])
                 .is_some_and(|key| pending.contains(&key));
             if !retiring {
@@ -409,26 +547,53 @@ impl Measurer<'_> {
             retires.push((item.clone(), reason, json!(effect)));
             false
         });
-        let mut used: usize = active.iter().map(|item| item.text.chars().count()).sum();
-        active.sort_by(|a, b| {
-            (a.evidence.len(), &a.created_at, &a.id).cmp(&(b.evidence.len(), &b.created_at, &b.id))
-        });
+        let mut by_target: std::collections::BTreeMap<String, Vec<records::DerivedRecord>> =
+            std::collections::BTreeMap::new();
         for item in active {
-            if used <= self.settings.guidance_budget_chars {
-                break;
+            let key = item
+                .target
+                .as_deref()
+                .unwrap_or(crate::agent_manager::MAIN_BOT_ID)
+                .to_owned();
+            by_target.entry(key).or_default().push(item);
+        }
+        for (_, mut group) in by_target {
+            let mut used: usize = group.iter().map(|item| item.text.chars().count()).sum();
+            group.sort_by(|a, b| {
+                (a.evidence.len(), &a.created_at, &a.id).cmp(&(
+                    b.evidence.len(),
+                    &b.created_at,
+                    &b.id,
+                ))
+            });
+            for item in group {
+                if used <= self.settings.guidance_budget_chars {
+                    break;
+                }
+                used -= item.text.chars().count();
+                let reason = format!(
+                    "Guidance is over its budget of {} characters; this item has the weakest \
+                     evidence ({} Observations)",
+                    self.settings.guidance_budget_chars,
+                    item.evidence.len()
+                );
+                let effect = json!(effects.get(&item.id));
+                retires.push((item, reason, effect));
             }
-            used -= item.text.chars().count();
-            let reason = format!(
-                "Guidance is over its budget of {} characters; this item has the weakest \
-                 evidence ({} Observations)",
-                self.settings.guidance_budget_chars,
-                item.evidence.len()
-            );
-            let effect = json!(effects.get(&item.id));
-            retires.push((item, reason, effect));
         }
         for (item, reason, effect) in retires {
             self.retire(&item, reason, effect).await?;
+        }
+        for (record_id, effect) in &effects {
+            if matches!(effect.verdict.as_str(), "measured" | "low_compliance") {
+                super::sim::update_observed_for_record(
+                    self.pool,
+                    record_id,
+                    &json!(effect).to_string(),
+                    None,
+                )
+                .await?;
+            }
         }
         Ok(())
     }
@@ -443,7 +608,6 @@ impl Measurer<'_> {
     ) -> Result<()> {
         if records::turned_down_edit(
             self.pool,
-            self.scope,
             "retire",
             std::slice::from_ref(&item.id),
         )
@@ -452,7 +616,7 @@ impl Measurer<'_> {
         {
             return Ok(());
         }
-        let mut change = records::DreamChange::new(self.dream_id, self.scope, "retire", "proposed");
+        let mut change = records::DreamChange::new(self.dream_id, "retire", "proposed");
         change.record_id = Some(item.id.clone());
         change.base_version = Some(item.version);
         change.reason = Some(reason);
@@ -466,7 +630,7 @@ impl Measurer<'_> {
     /// The scope's active Guidance with every wording it had.
     async fn items(&self) -> Result<Vec<Item>> {
         let mut items = Vec::new();
-        for record in records::active_guidance(self.pool, self.scope).await? {
+        for record in records::active_guidance(self.pool).await? {
             let mut wordings: Vec<String> = sqlx::query_scalar(
                 "SELECT DISTINCT text FROM derived_record_versions WHERE record_id=?1",
             )
@@ -531,8 +695,8 @@ impl Measurer<'_> {
     }
 
     async fn advance(&self, rowid: i64) -> Result<()> {
-        let mut tx = self.pool.begin().await?;
-        runs::advance_measured(&mut tx, self.scope, rowid).await?;
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        runs::advance_measured(&mut tx, rowid).await?;
         tx.commit().await?;
         Ok(())
     }

@@ -4,170 +4,130 @@ use axum::{
 };
 use rushdino_common::{
     config::{AuthMethod, Provider, ProviderProfile},
-    AppConfig, AppError, CredentialsConfig, Result,
+    Result,
 };
 use serde::Deserialize;
 
-use crate::provider_profiles::{sync_openrouter_profile, validate_base_url};
+use crate::provider_profiles::{self, UpdateProfileRequest};
 use crate::state::AppState;
 
 pub use rushdino_common::config::NewProfile as CreateProfileRequest;
 
-#[derive(Debug, Deserialize)]
-pub struct UpdateProfileRequest {
+#[derive(Debug, Clone, Copy, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ApiProvider {
+    OpenAI,
+    OpenRouter,
+    Anthropic,
+    Antigravity,
+    OpenCode,
+    Vercel,
+}
+
+impl From<ApiProvider> for Provider {
+    fn from(value: ApiProvider) -> Self {
+        match value {
+            ApiProvider::OpenAI => Self::OpenAI,
+            ApiProvider::OpenRouter => Self::OpenRouter,
+            ApiProvider::Anthropic => Self::Anthropic,
+            ApiProvider::Antigravity => Self::Antigravity,
+            ApiProvider::OpenCode => Self::OpenCode,
+            ApiProvider::Vercel => Self::Vercel,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ApiAuthMethod {
+    ApiKey,
+    OAuth,
+    Cli,
+}
+
+impl From<ApiAuthMethod> for AuthMethod {
+    fn from(value: ApiAuthMethod) -> Self {
+        match value {
+            ApiAuthMethod::ApiKey => Self::ApiKey,
+            ApiAuthMethod::OAuth => Self::OAuth,
+            ApiAuthMethod::Cli => Self::Cli,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct CreateProfileBody {
     pub name: String,
-    pub auth_method: AuthMethod,
+    pub provider_kind: ApiProvider,
+    pub auth_method: ApiAuthMethod,
     pub base_url: Option<String>,
     pub api_key: Option<String>,
 }
 
+impl From<CreateProfileBody> for CreateProfileRequest {
+    fn from(body: CreateProfileBody) -> Self {
+        Self {
+            name: body.name,
+            provider_kind: body.provider_kind.into(),
+            auth_method: body.auth_method.into(),
+            base_url: body.base_url,
+            api_key: body.api_key,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct UpdateProfileBody {
+    pub name: String,
+    pub auth_method: ApiAuthMethod,
+    pub base_url: Option<String>,
+    pub api_key: Option<String>,
+}
+
+impl From<UpdateProfileBody> for UpdateProfileRequest {
+    fn from(body: UpdateProfileBody) -> Self {
+        Self {
+            name: body.name,
+            auth_method: body.auth_method.into(),
+            base_url: body.base_url,
+            api_key: body.api_key,
+        }
+    }
+}
+
 pub async fn list_profiles(State(state): State<AppState>) -> Result<Json<Vec<ProviderProfile>>> {
-    let config = AppConfig::load_from_path(&state.config_path)?;
-    Ok(Json(config.profiles))
+    let config = state.config();
+    let mut profiles = provider_profiles::list_profiles(&state)?;
+    let probe = state.runtime.local_cli_cache().probe(&config.local_clis);
+    let statuses = state.runtime.cli_providers().cached_or_probe(&probe).await;
+    profiles.extend(crate::cli_providers::virtual_cli_profiles(&statuses, &profiles));
+    Ok(Json(profiles))
 }
 
 pub async fn create_profile(
     State(state): State<AppState>,
-    Json(payload): Json<CreateProfileRequest>,
+    Json(payload): Json<CreateProfileBody>,
 ) -> Result<Json<ProviderProfile>> {
     tracing::info!("POST /api/profiles - creating profile: {}", payload.name);
-    validate_create_profile_request(&payload)?;
-    let config_guard = state.runtime.config_write_lock.lock().await;
-    let config_file_guard = state.runtime.lock_config_file().await?;
-    let mut config = AppConfig::load_from_path(&state.config_path)?;
-    let mut credentials = CredentialsConfig::load_from_path(&state.credentials_path)?;
-
-    let profile = payload.add_to(
-        uuid::Uuid::new_v4().to_string(),
-        &mut config,
-        &mut credentials,
-    );
-
-    validate_base_url(&profile)?;
-
-    // The first OpenAI connection added to a home with no saved preference becomes Auto's.
-    if profile.provider_kind == Provider::OpenAI
-        && config.chat_model_choice.is_none()
-        && !config
-            .profiles
-            .iter()
-            .any(|other| other.id != profile.id && other.provider_kind == Provider::OpenAI)
-    {
-        config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
-            profile_id: profile.id.clone(),
-            model: crate::provider_runtime::DEFAULT_MAIN_MODEL.to_owned(),
-        });
-    }
-
-    config.save_to_path(&state.config_path)?;
-    credentials.save_to_path(&state.credentials_path)?;
-    drop(config_file_guard);
-    drop(config_guard);
-
-    // Refresh engine with new config
-    let _ = crate::refresh_engine_provider(&state).await;
-
-    sync_openrouter_profile(&state, &profile);
-
-    Ok(Json(profile))
-}
-
-pub(super) fn validate_create_profile_request(payload: &CreateProfileRequest) -> Result<()> {
-    payload.validate()
+    Ok(Json(
+        provider_profiles::create_profile(&state, payload.into()).await?,
+    ))
 }
 
 pub async fn update_profile(
     State(state): State<AppState>,
     Path(id): Path<String>,
-    Json(payload): Json<UpdateProfileRequest>,
+    Json(payload): Json<UpdateProfileBody>,
 ) -> Result<Json<ProviderProfile>> {
-    let config_guard = state.runtime.config_write_lock.lock().await;
-    let config_file_guard = state.runtime.lock_config_file().await?;
-    let mut config = AppConfig::load_from_path(&state.config_path)?;
-    let mut credentials = CredentialsConfig::load_from_path(&state.credentials_path)?;
-
-    let profile = config
-        .profiles
-        .iter_mut()
-        .find(|p| p.id == id)
-        .ok_or_else(|| AppError::Validation(format!("Profile not found: {}", id)))?;
-
-    let key_only = match profile.provider_kind {
-        Provider::OpenRouter => Some("OpenRouter"),
-        Provider::OpenCode => Some("OpenCode"),
-        Provider::Vercel => Some("Vercel AI Gateway"),
-        _ => None,
-    };
-    if let Some(name) = key_only.filter(|_| payload.auth_method != AuthMethod::ApiKey) {
-        return Err(AppError::Validation(format!(
-            "{name} requires API-key authentication"
-        )));
-    }
-    profile
-        .provider_kind
-        .check_connection(&payload.auth_method)
-        .map_err(AppError::Validation)?;
-
-    profile.name = payload.name;
-    profile.auth_method = payload.auth_method;
-    profile.base_url = payload.base_url;
-
-    if let Some(api_key) = payload.api_key {
-        let mut secrets = credentials.profiles.entry(id.clone()).or_default().clone();
-        if api_key.is_empty() {
-            secrets.api_key = None;
-        } else {
-            secrets.api_key = Some(api_key);
-        }
-        credentials.profiles.insert(id.clone(), secrets);
-    }
-
-    let updated_profile = profile.clone();
-
-    validate_base_url(&updated_profile)?;
-
-    config.save_to_path(&state.config_path)?;
-    credentials.save_to_path(&state.credentials_path)?;
-    drop(config_file_guard);
-    drop(config_guard);
-
-    // Refresh engine with new config
-    let _ = crate::refresh_engine_provider(&state).await;
-
-    crate::provider_connections::clear(&config.data_dir, &updated_profile.id).await;
-    sync_openrouter_profile(&state, &updated_profile);
-
-    Ok(Json(updated_profile))
+    Ok(Json(
+        provider_profiles::update_profile(&state, &id, payload.into()).await?,
+    ))
 }
 
 pub async fn delete_profile(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>> {
-    let config_guard = state.runtime.config_write_lock.lock().await;
-    let config_file_guard = state.runtime.lock_config_file().await?;
-    let mut config = AppConfig::load_from_path(&state.config_path)?;
-    let mut credentials = CredentialsConfig::load_from_path(&state.credentials_path)?;
-
-    config.fallback_profile_ids.retain(|fid| fid != &id);
-    config.profiles.retain(|p| p.id != id);
-    if config
-        .chat_model_choice
-        .as_ref()
-        .is_some_and(|choice| choice.profile_id == id)
-    {
-        config.chat_model_choice = None;
-    }
-    credentials.profiles.remove(&id);
-
-    config.save_to_path(&state.config_path)?;
-    credentials.save_to_path(&state.credentials_path)?;
-    drop(config_file_guard);
-    drop(config_guard);
-    crate::provider_connections::clear(&config.data_dir, &id).await;
-
-    // Refresh engine with new config
-    let _ = crate::refresh_engine_provider(&state).await;
-
+    provider_profiles::delete_profile(&state, &id).await?;
     Ok(Json(serde_json::json!({ "status": "deleted" })))
 }

@@ -1,68 +1,25 @@
 use gpui::{
-    AnyElement, Context, IntoElement, ParentElement, Styled, div, prelude::FluentBuilder as _, px,
+    AnyElement, ClipboardItem, Context, IntoElement, ParentElement, Styled, div,
+    prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Disableable, IconName, h_flex, input::Input, v_flex};
+use gpui_component::{Disableable, IconName, Sizable as _, h_flex, input::Input, v_flex};
 use serde_json::Value;
 
 use crate::brand_logos::render_provider_logo;
-use crate::models::{ProviderKind, ProviderProfileSummary};
-use crate::theme::{RushTheme, TYPE_SECONDARY, field_control, ghost_button};
+use crate::models::CliProviderStatus;
+use crate::theme::{RushTheme, TYPE_MICRO, ghost_button};
 
 use super::components::{
-    DotTone, destructive_button, inline_feedback, neutral_chip, page_header, primary_button,
-    segmented_control, settings_group, settings_row, settings_row_with_leading, soft_button,
-    status_line,
+    DotTone, destructive_button, inline_feedback, neutral_chip, page_header, settings_group,
+    settings_row, settings_row_with_leading, soft_button, status_line,
 };
 use super::{SettingsView, count_noun};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum NewProfileAuth {
-    ApiKey,
-    OAuth,
-}
-
-impl NewProfileAuth {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::ApiKey => "apikey",
-            Self::OAuth => "oauth",
-        }
-    }
-
-    /// OpenAI and Anthropic connect only by sign-in; every other provider by API key.
-    pub fn for_kind(kind: ProviderKind) -> Self {
-        if provider_supports_oauth(kind) {
-            Self::OAuth
-        } else {
-            Self::ApiKey
-        }
-    }
-}
-
-pub fn provider_supports_oauth(kind: ProviderKind) -> bool {
-    matches!(kind, ProviderKind::OpenAI | ProviderKind::Anthropic)
-}
 
 pub fn credential_is_set(credentials: Option<&Value>, field: &str) -> bool {
     credentials
         .and_then(|c| c.get(field))
         .and_then(Value::as_str)
         .is_some_and(|s| !s.trim().is_empty())
-}
-
-pub fn profile_oauth_connected(credentials: Option<&Value>, profile_id: &str) -> bool {
-    let Some(profile_creds) = credentials
-        .and_then(|c| c.get("profiles"))
-        .and_then(|p| p.get(profile_id))
-    else {
-        return false;
-    };
-    ["access_token", "refresh_token"].iter().any(|field| {
-        profile_creds
-            .get(*field)
-            .and_then(Value::as_str)
-            .is_some_and(|s| !s.trim().is_empty())
-    })
 }
 
 pub fn profile_api_key_set(credentials: Option<&Value>, profile_id: &str) -> bool {
@@ -85,219 +42,185 @@ pub fn oauth_status_label(status: &str) -> &'static str {
     }
 }
 
+/// Maps an auto-detected CLI provider status to its Settings row dot, label, and detail copy.
+pub fn cli_provider_status_copy(cli: &CliProviderStatus) -> (DotTone, &'static str, Option<String>) {
+    match cli.auth_state.as_str() {
+        "ready" => {
+            let mut details = Vec::new();
+            if let Some(plan) = cli.plan.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                details.push(plan.to_owned());
+            } else if let Some(account) = cli
+                .account
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                details.push(account.to_owned());
+            }
+            if let Some(version) = cli
+                .version
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                details.push(version.to_owned());
+            }
+            let note = if !details.is_empty() {
+                Some(details.join(" · "))
+            } else {
+                cli.note.clone()
+            };
+            (DotTone::Ok, "Connected", note)
+        }
+        "needs_login" => (
+            DotTone::Live,
+            "Sign in required",
+            Some(format!("Run `{}` in your terminal", cli.login_command)),
+        ),
+        "not_installed" => (
+            DotTone::Idle,
+            "Not installed",
+            Some(format!("{} not found on PATH", cli.binary)),
+        ),
+        _ => (DotTone::Bad, "Check failed", cli.note.clone()),
+    }
+}
+
 pub fn render_providers_section(
     view: &SettingsView,
     rush: &RushTheme,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
-    // At most one primary per view: while the form is open its "Add profile" is the primary.
-    let add_toggle_btn = if view.show_add_provider_form {
-        soft_button("settings-toggle-add-provider", cx, rush).label("Cancel")
-    } else {
-        primary_button("settings-toggle-add-provider", cx, rush)
-            .icon(IconName::Plus)
-            .label("Add provider")
-    }
-    .on_click(cx.listener(|this, _, _, cx| {
-        this.show_add_provider_form = !this.show_add_provider_form;
-        this.create_profile_feedback = None;
-        cx.notify();
-    }));
+    let mut root = v_flex()
+        .w_full()
+        .gap_6()
+        .child(page_header("Providers", rush));
 
-    let mut root = v_flex().w_full().gap_6().child(
-        h_flex()
-            .w_full()
-            .items_center()
-            .justify_between()
-            .gap_4()
-            .child(page_header("Providers", rush))
-            .child(add_toggle_btn),
-    );
-
-    if view.show_add_provider_form {
-        root = root.child(render_add_profile_group(view, rush, cx));
-    }
     if let Some(oauth_card) = render_oauth_card(view, rush, cx) {
         root = root.child(oauth_card);
     }
     root = root.child(super::usage::render_subscriptions_card(view, rush, cx));
-    root = root.child(render_profiles_group(view, rush, cx));
+    root = root.child(render_cli_providers_group(view, rush, cx));
     root = root.child(render_credentials_group(view, rush, cx));
 
     root.into_any_element()
 }
 
-fn render_profiles_group(
+fn render_cli_providers_group(
     view: &SettingsView,
     rush: &RushTheme,
     cx: &mut Context<SettingsView>,
 ) -> gpui::Div {
-    let active_profile_id = view
-        .config
-        .as_ref()
-        .and_then(|c| c.pointer("/chat_model_choice/profile_id"))
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-
-    let refresh_btn = soft_button("settings-profiles-refresh", cx, rush)
-        .label("Refresh")
+    let server_ready = view.app_state.read(cx).server_status.is_ready();
+    let refresh_btn = soft_button("settings-cli-providers-refresh", cx, rush)
+        .label(if view.cli_providers_loading {
+            "Checking…"
+        } else {
+            "Refresh"
+        })
+        .disabled(view.cli_providers_loading || !server_ready)
         .on_click(cx.listener(|this, _, _, cx| {
-            this.reload_all(cx);
+            this.refresh_cli_providers_and_usage(cx);
         }));
 
-    let openrouter_btn = soft_button("settings-openrouter-oauth", cx, rush)
-        .icon(IconName::ExternalLink)
-        .label("Connect OpenRouter")
-        .disabled(view.oauth_busy || !view.app_state.read(cx).server_status.is_ready())
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.start_openrouter_oauth(cx);
-        }));
-
-    let count_label = if view.profiles.is_empty() {
-        "No profiles yet".to_owned()
-    } else {
-        count_noun(view.profiles.len(), "profile", "profiles")
+    let (ready_count_label, rows): (Option<String>, Vec<AnyElement>) = match &view.cli_providers {
+        None => (
+            None,
+            vec![
+                settings_row(
+                    "Detecting installed CLIs…",
+                    None,
+                    None,
+                    std::iter::empty::<AnyElement>(),
+                    rush,
+                )
+                .into_any_element(),
+            ],
+        ),
+        Some(Err(err)) => (
+            None,
+            vec![
+                div()
+                    .py_3()
+                    .child(inline_feedback(err, true, rush))
+                    .into_any_element(),
+            ],
+        ),
+        Some(Ok(clis)) => {
+            let ready_count = clis.iter().filter(|c| c.auth_state == "ready").count();
+            let summary = (!clis.is_empty()).then(|| format!("{ready_count} of {} ready", clis.len()));
+            let mut rows = Vec::with_capacity(clis.len() + 1);
+            for (idx, cli) in clis.iter().enumerate() {
+                rows.push(render_cli_provider_row(idx, cli, rush, cx));
+            }
+            if let Some((msg, is_err)) = view.cli_providers_feedback.as_ref() {
+                rows.push(
+                    div()
+                        .py_3()
+                        .child(inline_feedback(msg, *is_err, rush))
+                        .into_any_element(),
+                );
+            }
+            (summary, rows)
+        }
     };
 
-    let mut rows: Vec<AnyElement> = vec![
-        settings_row(
-            count_label,
-            None,
-            None,
-            [
-                openrouter_btn.into_any_element(),
-                refresh_btn.into_any_element(),
-            ],
-            rush,
-        )
-        .into_any_element(),
-    ];
+    let trailing = h_flex()
+        .items_center()
+        .gap_2()
+        .when_some(ready_count_label, |this, label| {
+            this.child(
+                div()
+                    .text_size(TYPE_MICRO)
+                    .text_color(rush.text_subtle)
+                    .child(label),
+            )
+        })
+        .child(refresh_btn)
+        .into_any_element();
 
-    for (idx, profile) in view.profiles.iter().enumerate() {
-        rows.push(render_profile_row(
-            idx,
-            profile,
-            active_profile_id.as_deref() == Some(profile.id.as_str()),
-            view,
-            rush,
-            cx,
-        ));
-    }
-
-    if let Some((msg, is_err)) = view.profiles_feedback.as_ref() {
-        rows.push(
-            div()
-                .py_3()
-                .child(inline_feedback(msg, *is_err, rush))
-                .into_any_element(),
-        );
-    }
-
-    settings_group(Some("Profiles"), None, None, rows, rush)
+    settings_group(
+        Some("CLI providers"),
+        Some(trailing),
+        Some("Detected automatically from CLIs installed on this computer. Sign in through each CLI to use your subscription."),
+        rows,
+        rush,
+    )
 }
 
-fn render_profile_row(
+fn render_cli_provider_row(
     idx: usize,
-    profile: &ProviderProfileSummary,
-    is_active: bool,
-    view: &SettingsView,
+    cli: &CliProviderStatus,
     rush: &RushTheme,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
-    let is_oauth = profile.auth_method.as_deref() == Some("oauth");
-    let connected = if is_oauth {
-        profile_oauth_connected(view.credentials.as_ref(), &profile.id)
-    } else {
-        profile_api_key_set(view.credentials.as_ref(), &profile.id)
-    };
-
-    let status_text = if is_oauth {
-        if connected {
-            "Signed in"
-        } else {
-            "Not signed in"
-        }
-    } else if connected {
-        "Key saved"
-    } else {
-        "Key missing"
-    };
-
-    let mut detail_parts = vec![profile.provider_title()];
-    detail_parts.push(if is_oauth {
-        "OAuth".to_owned()
-    } else {
-        "API key".to_owned()
-    });
-    if !profile.default_model.is_empty() {
-        detail_parts.push(profile.default_model.clone());
-    }
-    if let Some(url) = profile.base_url.as_deref().filter(|u| !u.trim().is_empty()) {
-        detail_parts.push(url.to_owned());
-    }
-    let detail_joined = detail_parts.join(" · ");
-
+    let (tone, label, detail) = cli_provider_status_copy(cli);
     let mut actions: Vec<AnyElement> = Vec::new();
-    if is_active {
-        // The only marker of the active profile, so it stays — as plain text, not a pill.
-        actions.push(neutral_chip("Active", false, rush));
-    } else {
-        let pid = profile.id.clone();
-        let default_model = profile.default_model.clone();
-        let kind = profile.provider_kind.clone();
-        actions.push(
-            soft_button(("profile-activate", idx), cx, rush)
-                .label("Set active")
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.activate_profile(&pid, &kind, &default_model, cx);
-                }))
-                .into_any_element(),
-        );
-    }
-
-    if is_oauth {
-        let pid = profile.id.clone();
-        actions.push(
-            soft_button(("profile-oauth", idx), cx, rush)
-                .icon(IconName::ExternalLink)
-                .label(if connected {
-                    "Sign in again"
-                } else {
-                    "Sign in"
-                })
-                .disabled(view.oauth_busy)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.start_profile_oauth(&pid, cx);
-                }))
-                .into_any_element(),
-        );
-    }
-
-    let pid_del = profile.id.clone();
-    actions.push(
-        destructive_button(("profile-delete", idx), cx, rush)
-            .icon(IconName::Delete)
-            .tooltip("Delete profile")
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.delete_profile(&pid_del, cx);
-            }))
-            .into_any_element(),
-    );
-
-    settings_row_with_leading(
-        render_provider_logo(&profile.provider_kind, 20.0, cx),
-        profile.name.clone(),
-        Some(status_line(
-            if connected {
-                DotTone::Ok
-            } else {
-                DotTone::Idle
-            },
-            status_text,
-            Some(detail_joined.as_str()),
+    if cli.auth_state == "ready" && !cli.models.is_empty() {
+        actions.push(neutral_chip(
+            count_noun(cli.models.len(), "model", "models"),
             false,
             rush,
-        )),
+        ));
+    } else if cli.auth_state == "needs_login" {
+        let cmd = cli.login_command.clone();
+        actions.push(
+            soft_button(("cli-copy-login", idx), cx, rush)
+                .label("Copy command")
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(cmd.clone()));
+                    this.cli_providers_feedback =
+                        Some((format!("Copied `{cmd}`."), false));
+                    cx.notify();
+                }))
+                .into_any_element(),
+        );
+    }
+
+    settings_row_with_leading(
+        render_provider_logo(&cli.id, 20.0, cx),
+        cli.name.clone(),
+        Some(status_line(tone, label, detail.as_deref(), false, rush)),
         None,
         actions,
         rush,
@@ -311,8 +234,6 @@ fn render_oauth_card(
     cx: &mut Context<SettingsView>,
 ) -> Option<gpui::Div> {
     let session = view.oauth_session.as_ref()?;
-    let mut rows: Vec<AnyElement> = Vec::new();
-
     let tone = match session.status.as_str() {
         "connected" => DotTone::Ok,
         "failed" | "expired" => DotTone::Bad,
@@ -328,192 +249,34 @@ fn render_oauth_card(
             }
         }));
 
-    let refresh_btn = soft_button("oauth-refresh-status", cx, rush)
-        .label("Refresh status")
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.refresh_oauth_status(cx);
-        }));
-
     let dismiss_btn = ghost_button("oauth-dismiss")
         .label("Dismiss")
         .on_click(cx.listener(|this, _, _, cx| {
-            this.oauth_session = None;
-            cx.notify();
+            this.dismiss_oauth_session(cx);
         }));
 
-    rows.push(
-        settings_row(
-            session.label.clone(),
-            Some(status_line(
-                tone,
-                oauth_status_label(&session.status),
-                session.message.as_deref(),
-                false,
-                rush,
-            )),
-            Some(if session.callback_listening {
-                "Finish signing in in your browser. RushDino picks up the result automatically."
-                    .to_owned()
-            } else {
-                "Sign in in your browser, then paste the redirect URL or authorization code below."
-                    .to_owned()
-            }),
-            [
-                open_again.into_any_element(),
-                refresh_btn.into_any_element(),
-                dismiss_btn.into_any_element(),
-            ],
+    let row = settings_row(
+        session.label.clone(),
+        Some(status_line(
+            tone,
+            oauth_status_label(&session.status),
+            session.message.as_deref(),
+            false,
             rush,
-        )
-        .into_any_element(),
-    );
-
-    if !session.is_openrouter && session.status == "waiting" {
-        let complete_btn = soft_button("oauth-complete-manual", cx, rush)
-            .label("Complete sign-in")
-            .disabled(view.oauth_busy)
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.complete_profile_oauth(cx);
-            }));
-
-        rows.push(
-            h_flex()
-                .w_full()
-                .min_h(px(52.0))
-                .py_2p5()
-                .items_center()
-                .gap_2()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(field_control(Input::new(&view.oauth_redirect_input))),
-                )
-                .child(complete_btn)
-                .into_any_element(),
-        );
-    }
-
-    Some(settings_group(Some("Sign-in"), None, None, rows, rush))
-}
-
-/// Form row: fixed-width `text` label (matching `settings_row`) and a flexible field.
-fn form_row(label: &'static str, field: AnyElement, rush: &RushTheme) -> AnyElement {
-    h_flex()
-        .w_full()
-        .min_h(px(52.0))
-        .py_2p5()
-        .items_center()
-        .gap_4()
-        .child(
-            div()
-                .w(px(120.0))
-                .flex_shrink_0()
-                .text_size(TYPE_SECONDARY)
-                .line_height(px(18.0))
-                .text_color(rush.text)
-                .child(label),
-        )
-        .child(div().flex_1().min_w_0().child(field))
-        .into_any_element()
-}
-
-fn render_add_profile_group(
-    view: &SettingsView,
-    rush: &RushTheme,
-    cx: &mut Context<SettingsView>,
-) -> gpui::Div {
-    let kinds = [
-        (ProviderKind::OpenAI, "OpenAI"),
-        (ProviderKind::Anthropic, "Anthropic"),
-        (ProviderKind::OpenRouter, "OpenRouter"),
-        (ProviderKind::OpenCode, "OpenCode"),
-        (ProviderKind::Vercel, "Vercel"),
-    ];
-
-    let kind_entity = cx.entity().clone();
-    let kind_control = segmented_control(
-        "new-profile-kind",
-        &kinds,
-        view.new_profile_kind,
-        rush,
-        move |kind, _, cx| {
-            kind_entity.update(cx, |this, cx| {
-                this.new_profile_kind = kind;
-                this.new_profile_auth = NewProfileAuth::for_kind(kind);
-                cx.notify();
-            });
-        },
-    );
-
-    let signs_in = provider_supports_oauth(view.new_profile_kind);
-    let auth_control: AnyElement = if signs_in {
-        neutral_chip("Subscription sign-in", false, rush)
-    } else {
-        neutral_chip("API key only", false, rush)
-    };
-
-    let add_btn = primary_button("settings-add-profile", cx, rush)
-        .icon(IconName::Plus)
-        .label(if view.creating_profile {
-            "Adding…"
-        } else {
-            "Add profile"
-        })
-        .disabled(view.creating_profile || !view.app_state.read(cx).server_status.is_ready())
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.create_profile(cx);
-        }));
-
-    let mut form_rows: Vec<AnyElement> = vec![
-        settings_row("Provider", None, None, [kind_control], rush).into_any_element(),
-        settings_row("Sign-in method", None, None, [auth_control], rush).into_any_element(),
-        form_row(
-            "Name",
-            field_control(Input::new(&view.new_profile_name_input)).into_any_element(),
-            rush,
+        )),
+        Some(
+            "Finish signing in in your browser. RushDino picks up the result automatically."
+                .to_owned(),
         ),
-    ];
+        [
+            open_again.into_any_element(),
+            dismiss_btn.into_any_element(),
+        ],
+        rush,
+    )
+    .into_any_element();
 
-    if !signs_in {
-        form_rows.push(form_row(
-            "Base URL",
-            field_control(Input::new(&view.new_profile_base_url_input)).into_any_element(),
-            rush,
-        ));
-    }
-
-    if view.new_profile_auth == NewProfileAuth::ApiKey {
-        form_rows.push(form_row(
-            "API key",
-            field_control(Input::new(&view.new_profile_key_input))
-                .mask_toggle()
-                .into_any_element(),
-            rush,
-        ));
-    }
-
-    form_rows.push(
-        h_flex()
-            .w_full()
-            .min_h(px(52.0))
-            .py_2p5()
-            .items_center()
-            .justify_between()
-            .gap_3()
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .when_some(view.create_profile_feedback.as_ref(), |this, (msg, err)| {
-                        this.child(inline_feedback(msg, *err, rush))
-                    }),
-            )
-            .child(add_btn)
-            .into_any_element(),
-    );
-
-    settings_group(Some("New profile"), None, None, form_rows, rush)
+    Some(settings_group(Some("Sign-in"), None, None, [row], rush))
 }
 
 fn render_credentials_group(
@@ -538,9 +301,9 @@ fn render_credentials_group(
             credential_is_set(creds, "gemini_api_key"),
         ),
         (
-            "brave_api_key",
-            "Brave Search",
-            credential_is_set(creds, "brave_api_key"),
+            "tinyfish_api_key",
+            "TinyFish",
+            credential_is_set(creds, "tinyfish_api_key"),
         ),
         (
             "typesafe_api_key",
@@ -557,9 +320,10 @@ fn render_credentials_group(
         let field_save = field.to_owned();
         let field_clear = field.to_owned();
 
+        let server_ready = view.app_state.read(cx).server_status.is_ready();
         let save_btn = soft_button(("cred-save", idx), cx, rush)
             .label("Save")
-            .disabled(view.saving_credentials || !view.app_state.read(cx).server_status.is_ready())
+            .disabled(view.saving_credentials || !server_ready)
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.save_credential_field(&field_save, false, Some(window), cx);
             }));
@@ -567,7 +331,7 @@ fn render_credentials_group(
         let mut trailing = vec![
             div()
                 .w(px(208.0))
-                .child(field_control(Input::new(input_state)).mask_toggle())
+                .child(Input::new(input_state).small().mask_toggle())
                 .into_any_element(),
             save_btn.into_any_element(),
         ];
@@ -576,7 +340,7 @@ fn render_credentials_group(
             trailing.push(
                 destructive_button(("cred-clear", idx), cx, rush)
                     .label("Clear")
-                    .disabled(view.saving_credentials)
+                    .disabled(view.saving_credentials || !server_ready)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.save_credential_field(&field_clear, true, Some(window), cx);
                     }))
@@ -612,10 +376,18 @@ fn render_credentials_group(
         );
     }
 
+    let openrouter_btn = soft_button("settings-openrouter-oauth", cx, rush)
+        .icon(IconName::ExternalLink)
+        .label("Connect OpenRouter")
+        .disabled(view.oauth_busy || !view.app_state.read(cx).server_status.is_ready())
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.start_openrouter_oauth(cx);
+        }));
+
     settings_group(
         Some("API keys"),
-        None,
-        Some("Keys are saved to credentials.toml on this Mac and stay hidden after saving."),
+        Some(openrouter_btn.into_any_element()),
+        Some("Keys are stored locally and stay hidden after saving."),
         rows,
         rush,
     )

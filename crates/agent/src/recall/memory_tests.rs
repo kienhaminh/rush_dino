@@ -6,12 +6,12 @@ use serde_json::{json, Value};
 use sqlx::SqlitePool;
 
 use super::*;
-use crate::runtime_context::{with_tool_execution_context, ToolExecutionContext};
+use crate::runtime_context::ToolExecutionContext;
 
 async fn record(pool: &SqlitePool, id: &str, memory_scope: &str, text: &str) {
     sqlx::query(
-        "INSERT INTO derived_records (id,scope,kind,subject,attribute,claim_scope,polarity,text,status,created_at,updated_at,memory_scope) \
-         VALUES (?1,'global','memory',?1,'fact','global','positive',?2,'active','now','now',?3)",
+        "INSERT INTO derived_records (id,kind,subject,attribute,claim_scope,polarity,text,status,created_at,updated_at,memory_scope) \
+         VALUES (?1,'memory',?1,'fact','global','positive',?2,'active','now','now',?3)",
     )
     .bind(id)
     .bind(text)
@@ -22,11 +22,8 @@ async fn record(pool: &SqlitePool, id: &str, memory_scope: &str, text: &str) {
 }
 
 async fn found_ids(tool: &MemoryRecall, context: Option<ToolExecutionContext>) -> Vec<String> {
-    let search = tool.run(json!({"query": "deploy"}));
-    let output = match context {
-        Some(context) => with_tool_execution_context(context, search).await,
-        None => search.await,
-    };
+    let ctx = context.unwrap_or_default();
+    let output = tool.run(&ctx, json!({"query": "deploy"})).await;
     let output: Value = serde_json::from_str(&output.unwrap()).unwrap();
     let mut ids: Vec<String> = output["memory"]
         .as_array()
@@ -79,7 +76,10 @@ async fn records_survive_an_unreadable_observation_store() {
         .await
         .unwrap();
     let tool = MemoryRecall::new(ObservationStore::new(pool));
-    let output = tool.run(json!({"query": "tabs"})).await.expect("search");
+    let output = tool
+        .run(&ToolExecutionContext::default(), json!({"query": "tabs"}))
+        .await
+        .expect("search");
     let output: Value = serde_json::from_str(&output).unwrap();
     assert_eq!(output["memory"][0]["id"], "tabs", "{output}");
     assert_eq!(output["observations"], json!([]), "{output}");
@@ -91,8 +91,8 @@ async fn records_survive_an_unreadable_observation_store() {
 async fn memory_search_returns_records_and_unconsolidated_observations() {
     let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
     sqlx::query(
-        "INSERT INTO derived_records (id,scope,kind,subject,attribute,claim_scope,polarity,text,evidence_json,status,created_at,updated_at) \
-         VALUES ('g','global','memory','prices','currency','global','positive','The user writes prices in euros.','[\"o1\"]','active','now','now')",
+        "INSERT INTO derived_records (id,kind,subject,attribute,claim_scope,polarity,text,evidence_json,status,created_at,updated_at) \
+         VALUES ('g','memory','prices','currency','global','positive','The user writes prices in euros.','[\"o1\"]','active','now','now')",
     )
     .execute(pool.as_ref())
     .await
@@ -106,8 +106,13 @@ async fn memory_search_returns_records_and_unconsolidated_observations() {
     .await
     .unwrap();
     let tool = MemoryRecall::new(ObservationStore::new(pool));
-    let found: Value =
-        serde_json::from_str(&tool.run(json!({"query": "prices"})).await.unwrap()).unwrap();
+    let found: Value = serde_json::from_str(
+        &tool
+            .run(&ToolExecutionContext::default(), json!({"query": "prices"}))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
     assert_eq!(found["memory"][0]["id"], "g", "{found}");
     assert_eq!(found["memory"][0]["evidence"], json!(["o1"]));
     assert_eq!(

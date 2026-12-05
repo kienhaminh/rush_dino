@@ -4,18 +4,13 @@ use uuid::Uuid;
 
 use rushdino_common::models::{DESKTOP_CONVERSATION_ID, LOCAL_CONVERSATION_OWNER_ID};
 use rushdino_common::{AppError, Result};
-use rushdino_security::{
-    taint::TaintLevel,
-    validation::{check_body_size, scan_prompt_injection},
-};
 
 use crate::state::AppState;
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ChatRequest {
     pub message: String,
-    #[serde(default, rename = "permission_policy", alias = "permissionPolicy")]
-    pub _permission_policy: rushdino_agent::caller::PermissionPolicy,
     pub profile_id: Option<String>,
     pub model: Option<String>,
     pub thinking_mode: Option<rushdino_providers::types::ThinkingLevel>,
@@ -51,33 +46,10 @@ pub async fn chat(
     engine
         .get_owned_conversation(LOCAL_CONVERSATION_OWNER_ID, conversation_id)
         .await?;
-    // Layer 4d: enforce message size limit.
-    check_body_size(request.message.len())
-        .map_err(|e| AppError::Validation(format!("message too large: {e}")))?;
+    crate::input_guard::validate_inbound_text(&request.message)?;
 
-    // Layer 4a: scan for prompt injection before forwarding to the agent.
-    let scan = scan_prompt_injection(&request.message);
-    if scan.taint >= TaintLevel::Malicious {
-        tracing::warn!(
-            score = scan.score,
-            matched = ?scan.matched,
-            "prompt injection detected in HTTP chat request — rejecting"
-        );
-        return Err(AppError::Validation(format!(
-            "message rejected: prompt injection detected (score={:.2})",
-            scan.score
-        )));
-    }
-    if scan.taint == TaintLevel::Suspicious {
-        tracing::warn!(
-            score = scan.score,
-            matched = ?scan.matched,
-            "suspicious prompt injection signal — proceeding with caution"
-        );
-    }
-
-    let overrides = crate::run_overrides::resolve_run_overrides(
-        &state,
+    let overrides = crate::run_overrides::resolve_runtime_run_overrides(
+        &state.runtime,
         request.profile_id,
         request.model,
         request.thinking_mode,

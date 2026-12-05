@@ -5,11 +5,13 @@ mod pairing;
 mod polling;
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
+    path::PathBuf,
     sync::{atomic::Ordering, Arc},
     time::Duration,
 };
 
+use async_trait::async_trait;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqlitePool};
@@ -20,10 +22,12 @@ use tokio::{
 
 use rushdino_common::{AppError, CredentialsConfig, Result};
 
-use crate::state::AppState;
+use crate::{
+    channels::{ChannelPlatform, DeliveryError},
+    state::AppState,
+};
 
-use client::TELEGRAM_API_DEFAULT_BASE;
-pub use client::{TelegramChat, TelegramMessage, TelegramUpdate, TelegramUser};
+use client::{TELEGRAM_API_DEFAULT_BASE, TELEGRAM_MAX_MESSAGE_CHARS};
 use pairing::{generate_pairing_code, is_unexpired, validate_token_format, PAIRING_TTL_MINUTES};
 
 #[cfg(test)]
@@ -34,7 +38,7 @@ use pairing::{constant_time_eq_ci, parse_pairing_code};
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct BotTelegramStatus {
-    pub agent_id: String,
+    pub bot_id: String,
     pub connected: bool,
     pub state: String,
     pub bot_username: Option<String>,
@@ -64,25 +68,23 @@ pub(super) struct StoredConnectionRow {
 }
 
 pub struct TelegramManager {
+    credentials_path: PathBuf,
+    tokens: std::sync::RwLock<Option<HashMap<String, String>>>,
     pub(super) client: reqwest::Client,
     pub(super) api_base: Arc<RwLock<String>>,
     pub(super) workers: Mutex<HashMap<String, JoinHandle<()>>>,
     pub(super) poll_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
 }
 
-impl Default for TelegramManager {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl TelegramManager {
-    pub fn new() -> Self {
+    pub fn new(credentials_path: PathBuf) -> Self {
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(35))
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
         Self {
+            credentials_path,
+            tokens: std::sync::RwLock::new(None),
             client,
             api_base: Arc::new(RwLock::new(TELEGRAM_API_DEFAULT_BASE.to_owned())),
             workers: Mutex::new(HashMap::new()),
@@ -90,6 +92,41 @@ impl TelegramManager {
         }
     }
 
+    pub(crate) fn reload_tokens(&self, credentials: &CredentialsConfig) {
+        *self.tokens.write().unwrap_or_else(|e| e.into_inner()) =
+            Some(credentials.telegram_bot_tokens.clone());
+    }
+
+    pub(crate) fn get_bot_token(&self, bot_id: &str) -> Result<Option<String>> {
+        if let Some(map) = self.tokens.read().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            return Ok(normalize_token(map.get(bot_id)));
+        }
+        let credentials = CredentialsConfig::load_from_path(&self.credentials_path)?;
+        let token = normalize_token(credentials.telegram_bot_tokens.get(bot_id));
+        let mut cache = self.tokens.write().unwrap_or_else(|e| e.into_inner());
+        if cache.is_none() {
+            *cache = Some(credentials.telegram_bot_tokens);
+        } else if let Some(map) = cache.as_ref() {
+            return Ok(normalize_token(map.get(bot_id)));
+        }
+        Ok(token)
+    }
+
+    fn set_cached_token(&self, bot_id: &str, token: String) {
+        let mut cache = self.tokens.write().unwrap_or_else(|e| e.into_inner());
+        if let Some(map) = cache.as_mut() {
+            map.insert(bot_id.to_owned(), token);
+        }
+    }
+
+    fn remove_cached_token(&self, bot_id: &str) {
+        let mut cache = self.tokens.write().unwrap_or_else(|e| e.into_inner());
+        if let Some(map) = cache.as_mut() {
+            map.remove(bot_id);
+        }
+    }
+
+    #[cfg(feature = "test-support")]
     pub async fn set_api_base_for_tests(&self, base: &str) {
         *self.api_base.write().await = base.trim_end_matches('/').to_owned();
     }
@@ -100,7 +137,7 @@ impl TelegramManager {
         agent_id: &str,
     ) -> Result<BotTelegramStatus> {
         ensure_bot_exists(state.pool().as_ref(), agent_id).await?;
-        let token_configured = load_bot_token(&state.credentials_path, agent_id)?.is_some();
+        let token_configured = self.get_bot_token(agent_id)?.is_some();
         let row = fetch_connection_row(state.pool().as_ref(), agent_id).await?;
         Ok(build_status(agent_id, row.as_ref(), token_configured))
     }
@@ -114,13 +151,14 @@ impl TelegramManager {
         ensure_bot_exists(state.pool().as_ref(), agent_id).await?;
         let token = match raw_token {
             Some(candidate) if !candidate.trim().is_empty() => validate_token_format(&candidate)?,
-            _ => load_bot_token(&state.credentials_path, agent_id)?.ok_or_else(|| {
+            _ => self.get_bot_token(agent_id)?.ok_or_else(|| {
                 AppError::Validation("Enter a Telegram bot token from @BotFather.".into())
             })?,
         };
 
         let identity = self.get_me(&token).await?;
         let token_changed = save_bot_token(state, agent_id, &token).await?;
+        self.set_cached_token(agent_id, token.clone());
 
         let now = Utc::now();
         let now_str = now.to_rfc3339();
@@ -206,7 +244,7 @@ impl TelegramManager {
             .engine_background_enabled
             .load(Ordering::Acquire)
         {
-            self.spawn_worker(state.clone(), agent_id.to_owned()).await;
+            self.spawn_worker(state, agent_id.to_owned()).await;
         }
         self.get_connection(state, agent_id).await
     }
@@ -217,7 +255,7 @@ impl TelegramManager {
         agent_id: &str,
     ) -> Result<BotTelegramStatus> {
         ensure_bot_exists(state.pool().as_ref(), agent_id).await?;
-        if load_bot_token(&state.credentials_path, agent_id)?.is_none() {
+        if self.get_bot_token(agent_id)?.is_none() {
             return Err(AppError::Validation(
                 "Connect a Telegram bot token first.".into(),
             ));
@@ -259,7 +297,7 @@ impl TelegramManager {
             .engine_background_enabled
             .load(Ordering::Acquire)
         {
-            self.spawn_worker(state.clone(), agent_id.to_owned()).await;
+            self.spawn_worker(state, agent_id.to_owned()).await;
         }
         self.get_connection(state, agent_id).await
     }
@@ -276,6 +314,7 @@ impl TelegramManager {
         }
         self.poll_locks.lock().await.remove(agent_id);
         remove_bot_token(state, agent_id).await?;
+        self.remove_cached_token(agent_id);
         sqlx::query("DELETE FROM bot_telegram_connections WHERE agent_id = ?1")
             .bind(agent_id)
             .execute(state.pool().as_ref())
@@ -284,7 +323,8 @@ impl TelegramManager {
     }
 
     pub async fn start_all_workers(&self, state: &AppState) -> Result<()> {
-        let credentials = CredentialsConfig::load_from_path(&state.credentials_path)?;
+        let credentials = state.config_store().load_credentials()?;
+        self.reload_tokens(&credentials);
         let rows: Vec<String> =
             sqlx::query_scalar("SELECT agent_id FROM bot_telegram_connections WHERE enabled = 1")
                 .fetch_all(state.pool().as_ref())
@@ -295,34 +335,10 @@ impl TelegramManager {
                 .get(&agent_id)
                 .is_some_and(|token| !token.trim().is_empty())
             {
-                self.spawn_worker(state.clone(), agent_id).await;
+                self.spawn_worker(state, agent_id).await;
             }
         }
         Ok(())
-    }
-
-    /// Sends `text` into a chat with `bot_id`'s own account; returns the first message id.
-    pub(crate) async fn deliver(
-        &self,
-        state: &AppState,
-        bot_id: &str,
-        chat_id: &str,
-        thread_id: &str,
-        reply_to: Option<&str>,
-        text: &str,
-    ) -> Result<Option<i64>> {
-        let token = load_bot_token(&state.credentials_path, bot_id)?.ok_or_else(|| {
-            AppError::Validation(format!("bot '{bot_id}' has no Telegram account"))
-        })?;
-        let chat_id = chat_id
-            .parse::<i64>()
-            .map_err(|_| AppError::Validation("invalid Telegram chat id".into()))?;
-        let target = client::TelegramTarget {
-            chat_id,
-            thread_id: thread_id.parse::<i64>().ok(),
-            reply_to: reply_to.and_then(|id| id.parse::<i64>().ok()),
-        };
-        self.send_to(&token, target, text).await
     }
 
     pub async fn shutdown(&self) {
@@ -336,6 +352,98 @@ impl TelegramManager {
         for handle in handles {
             handle.abort();
         }
+    }
+}
+
+#[async_trait]
+impl ChannelPlatform for TelegramManager {
+    fn id(&self) -> &'static str {
+        "telegram"
+    }
+
+    fn max_message_len(&self) -> usize {
+        TELEGRAM_MAX_MESSAGE_CHARS
+    }
+
+    fn format_hint(&self) -> String {
+        format!(
+            "Telegram. Plain text, no Markdown rendering; at most {} characters per message, longer answers are split.",
+            self.max_message_len()
+        )
+    }
+
+    async fn deliver(
+        &self,
+        bot_id: &str,
+        chat_id: &str,
+        thread_id: &str,
+        reply_to: Option<&str>,
+        text: &str,
+    ) -> std::result::Result<Option<String>, DeliveryError> {
+        let token = self
+            .get_bot_token(bot_id)
+            .map_err(|err| DeliveryError::Permanent(err.to_string()))?
+            .ok_or_else(|| {
+                DeliveryError::Permanent(format!("bot '{bot_id}' has no Telegram account"))
+            })?;
+        let chat_id = chat_id
+            .parse::<i64>()
+            .map_err(|_| DeliveryError::Permanent("invalid Telegram chat id".to_owned()))?;
+        let target = client::TelegramTarget {
+            chat_id,
+            thread_id: thread_id.parse::<i64>().ok(),
+            reply_to: reply_to.and_then(|id| id.parse::<i64>().ok()),
+        };
+        self.send_to_classified(&token, target, text)
+            .await
+            .map(|id| id.map(|value| value.to_string()))
+    }
+
+    async fn resolve_bot_usernames(
+        &self,
+        pool: &SqlitePool,
+        bot_ids: &[String],
+    ) -> Result<HashMap<String, String>> {
+        if bot_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let wanted: HashSet<&str> = bot_ids.iter().map(String::as_str).collect();
+        let rows = sqlx::query(
+            "SELECT agent_id, bot_username FROM bot_telegram_connections WHERE bot_username IS NOT NULL",
+        )
+        .fetch_all(pool)
+        .await?;
+        let mut map = HashMap::new();
+        for row in rows {
+            let bot_id: String = row.try_get("agent_id")?;
+            if wanted.contains(bot_id.as_str()) {
+                if let Some(username) = row.try_get::<Option<String>, _>("bot_username")? {
+                    map.insert(bot_id, username);
+                }
+            }
+        }
+        Ok(map)
+    }
+
+    async fn is_operator(&self, pool: &SqlitePool, platform_user_id: &str) -> Result<bool> {
+        let Ok(user_id) = platform_user_id.parse::<i64>() else {
+            return Ok(false);
+        };
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM bot_telegram_connections WHERE allowed_chat_id = ?1)",
+        )
+        .bind(user_id)
+        .fetch_one(pool)
+        .await?)
+    }
+
+    async fn operator_user_ids(&self, pool: &SqlitePool) -> Result<HashSet<String>> {
+        let rows: Vec<i64> = sqlx::query_scalar(
+            "SELECT DISTINCT allowed_chat_id FROM bot_telegram_connections WHERE allowed_chat_id IS NOT NULL",
+        )
+        .fetch_all(pool)
+        .await?;
+        Ok(rows.into_iter().map(|id| id.to_string()).collect())
     }
 }
 
@@ -394,7 +502,7 @@ fn build_status(
 ) -> BotTelegramStatus {
     let Some(row) = row else {
         return BotTelegramStatus {
-            agent_id: agent_id.to_owned(),
+            bot_id: agent_id.to_owned(),
             connected: false,
             state: "disconnected".to_owned(),
             bot_username: None,
@@ -422,7 +530,7 @@ fn build_status(
     };
 
     BotTelegramStatus {
-        agent_id: agent_id.to_owned(),
+        bot_id: agent_id.to_owned(),
         connected: token_configured && row.enabled,
         state: if token_configured {
             row.state.clone()
@@ -442,22 +550,13 @@ fn build_status(
     }
 }
 
-pub(super) fn load_bot_token(
-    credentials_path: &std::path::Path,
-    agent_id: &str,
-) -> Result<Option<String>> {
-    let credentials = CredentialsConfig::load_from_path(credentials_path)?;
-    Ok(credentials
-        .telegram_bot_tokens
-        .get(agent_id)
-        .map(|s| s.trim().to_owned())
-        .filter(|s| !s.is_empty()))
+fn normalize_token(raw: Option<&String>) -> Option<String> {
+    raw.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty())
 }
 
 async fn save_bot_token(state: &AppState, agent_id: &str, token: &str) -> Result<bool> {
-    let _config_guard = state.runtime.config_write_lock.lock().await;
-    let _file_guard = state.runtime.lock_config_file().await?;
-    let mut credentials = CredentialsConfig::load_from_path(&state.credentials_path)?;
+    let guard = state.config_store().lock_write().await?;
+    let mut credentials = guard.load_credentials()?;
     let changed = credentials
         .telegram_bot_tokens
         .get(agent_id)
@@ -466,17 +565,20 @@ async fn save_bot_token(state: &AppState, agent_id: &str, token: &str) -> Result
     credentials
         .telegram_bot_tokens
         .insert(agent_id.to_owned(), token.to_owned());
-    credentials.save_to_path(&state.credentials_path)?;
+    guard.save_credentials(&credentials)?;
+    state.runtime.update_redactor(&credentials);
+    drop(guard);
     Ok(changed)
 }
 
 async fn remove_bot_token(state: &AppState, agent_id: &str) -> Result<()> {
-    let _config_guard = state.runtime.config_write_lock.lock().await;
-    let _file_guard = state.runtime.lock_config_file().await?;
-    let mut credentials = CredentialsConfig::load_from_path(&state.credentials_path)?;
+    let guard = state.config_store().lock_write().await?;
+    let mut credentials = guard.load_credentials()?;
     if credentials.telegram_bot_tokens.remove(agent_id).is_some() {
-        credentials.save_to_path(&state.credentials_path)?;
+        guard.save_credentials(&credentials)?;
+        state.runtime.update_redactor(&credentials);
     }
+    drop(guard);
     Ok(())
 }
 

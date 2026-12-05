@@ -3,13 +3,13 @@ title: "Context"
 description: "What goes into a prompt, when it changes, and how skills are loaded."
 ---
 
-<Info>**Status:** Built. The recall hint matches words, not meaning; see Memory read on every chat turn in [tech debt](../tech-debt.md).</Info>
+<Info>**Status:** Built. The recall hint uses SQLite FTS5 BM25 keyword ranking rather than semantic similarity; see Memory read on every chat turn in [tech debt](../tech-debt.md).</Info>
 
 ## Rules
 
 ### Live deterministic system prompt
 
-- **Built live per turn, one flat prompt.** Each turn builds one deterministic system prompt directly from the live `bots` row in SQLite, active skills, sorted peer bots, active Dreaming guidance, active pinned instructions, reply-surface hint, host security mode, and any explicitly selected run skills. There are no frozen Epoch snapshots, pending-change queues, manual prompt refreshes, idle-rebind workers, or `l1_static` / `l2_slow` / `l3_fast` layer splits.
+- **Built live per turn, one flat prompt.** Each turn builds one deterministic system prompt directly from the live `bots` row in SQLite, active skills, sorted peer bots, active Dreaming guidance, active pinned instructions, reply-surface hint, and any explicitly selected run skills. There are no frozen Epoch snapshots, pending-change queues, manual prompt refreshes, idle-rebind workers, or `l1_static` / `l2_slow` / `l3_fast` layer splits.
 - **Deterministic ordering.** Tool definitions, skill lists, and peer bot lists are sorted by name before assembly so unchanged configuration yields a byte-identical system prompt across turns and restarts.
 - **Stored history stays separate and untouched.** Compaction summarizes older model context without deleting the transcript; edits to bots, skills, guidance, or pins apply directly on the next turn while an in-flight turn finishes with the prompt it was admitted with.
 
@@ -28,7 +28,8 @@ Why: inserting an ephemeral clock message before the last user turn and numberin
 ### Recall hint
 
 - **Nothing from Memory is imported up front.**
-- **One pointer, not content.** After the user's message a cheap lexical pass, with no model call, looks for the single most related Memory item. When one clearly relates, a short hint says where it lives and how to read it.
+- **One pointer, not content.** After the user's message a fast SQLite FTS5 BM25 lookup, with no model call, looks for the top related Memory candidates. When one clearly relates, a short hint says where it lives and how to read it.
+- **Pinned instruction budget notices.** When a detected follow-up instruction exceeds the active pin budget, an idempotent progress notification warns the operator instead of dropping it silently.
 - **The hint is ephemeral.** It sits just before the user's message, is never saved and never reaches a later turn. The agent searches and reads further itself.
 
 Why: importing the top Memory snippets on every turn spends tokens on material most turns never use and presents it as if read and confirmed. A pointer keeps the agent aware of what exists and leaves the reading, and the judgment of what applies, to the agent. Rejected: a model call to pick or summarize candidates, for its latency and cost on every message. Accepted cost: lexical matching misses paraphrases.
@@ -46,14 +47,14 @@ Why: live discovery reads installed files directly while an admitted run stays p
 
 ### Context budget
 
-- **The budget is the running model's context window, never above the cap** (272,000 tokens by default). A smaller model uses its window; a larger or unknown model uses the cap. Compaction and the context meter use the same budget.
+- **The budget is the running model's context window, never above the cap** (272,000 tokens by default). Static catalog entries (OpenAI, Anthropic) and live gateway catalog windows (OpenRouter, OpenCode, Vercel) propagate into a shared lookup; any larger or unknown model is capped at `DEFAULT_CONTEXT_CAP`. Compaction accounts for active tool schemas alongside the system prompt and messages (`needs_compaction_with_tools`), using the same budget as the context meter.
 
 Why: one fixed budget would compact large-window models far too early and let small-window models overflow. The cap keeps prompt cost and latency bounded on very large windows.
 
 ### Unified minimalist flat prompt
 
 - **Same DB-backed model for Main and peer bots.** Dino (`main`) and every peer bot live solely as rows in the SQLite `bots` table (`id = 'main'` for Dino); no legacy OpenClaw core markdown templates (`AGENTS.md`, `SOUL.md`, `IDENTITY.md`, `BOOTSTRAP.md`, `USER.md`, `TOOLS.md`, `HEARTBEAT.md`, `BOOT.md`) are seeded or read.
-- **One deterministic Markdown prompt.** Both Main and peer bots assemble through `system_prompt.rs`: Core rules, sorted tooling/CLI index, active bot identity (`system_prompt`, temperament, `## Rules`, `## Self Notes`, assigned skills), skill discovery/index, sorted `## Peer Bots`, workspace path, recent task log, optional `## Learned guidance` / `## Pinned instructions`, and `Host security mode` render into one deterministic `system` message—with no ephemeral user-context suffix or `## Oversight Level` / contract boilerplate.
+- **One deterministic Markdown prompt.** Both Main and peer bots assemble through `system_prompt.rs`: Core rules, sorted tooling/CLI index, active bot identity (`system_prompt`, temperament, `## Rules`, `## Self Notes`, assigned skills), skill discovery/index, sorted `## Peer Bots`, workspace path, recent task log, and optional `## Learned guidance` / `## Pinned instructions` render into one deterministic `system` message—with no ephemeral user-context suffix or `## Oversight Level` / contract boilerplate.
 - **Operational guidance is loaded on demand.** Delegation and peer bot management live in a skill; the prompt keeps a one-line pointer to it.
 
 Why: storing every bot in SQLite `bots` with one flat deterministic prompt eliminates disk template drift, cuts prompt tokens, reduces latency, and makes edits apply predictably on the next turn.
@@ -64,7 +65,7 @@ Why: storing every bot in SQLite `bots` with one flat deterministic prompt elimi
 
 ### Compaction
 
-- **Contract-preserving summary.** Compaction summaries preserve active constraints and `anti_jobs`, verified facts with exact paths or IDs (never promoting unverified claims), pending or unverified work, approval decisions and refusals (as reference only), active files/artifacts/processes, and the next concrete step.
+- **Contract-preserving summary.** Compaction summaries preserve active constraints and task boundaries, verified facts with exact paths or IDs (never promoting unverified claims), pending or unverified work, operator decisions and refusals (as reference only), active files/artifacts/processes, and the next concrete step.
 
 Why: free-form summaries drop boundaries and blur verified evidence with unconfirmed assumptions across long runs.
 
@@ -74,7 +75,7 @@ Why: free-form summaries drop boundaries and blur verified evidence with unconfi
 | --- | --- |
 | `crates/agent/src/system_prompt.rs` | Assembly of the flat system prompt |
 | `crates/agent/src/engine/bootstrap.rs` | Engine bootstrap and live prompt context wiring |
-| `crates/agent/src/runtime_context.rs` | `ToolExecutionContext` scope and deterministic user-turn `[sent ...]` timestamp formatting |
+| `crates/agent/src/runtime_context.rs` | Explicit `ToolExecutionContext` scope and deterministic user-turn `[sent ...]` timestamp formatting |
 | `crates/agent/src/prompt_cache.rs` | Per-request `prompt_cache_key` and timestamp stamping |
 | `crates/agent/src/compaction.rs` | Context compaction |
 | `crates/agent/src/idle_compaction.rs` | Idle maintenance eligibility |

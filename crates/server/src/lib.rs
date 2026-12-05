@@ -1,54 +1,67 @@
-pub mod agent_tools;
+mod agent_tools;
+mod agent_runtime_view;
 mod agent_workspace_service;
+#[cfg(feature = "test-support")]
 pub mod antigravity_images;
+#[cfg(not(feature = "test-support"))]
+mod antigravity_images;
 pub mod api_routes;
 mod attention_service;
 mod background_choice;
 mod background_workers;
-pub mod capabilities_service;
-pub mod channels;
+mod broker;
+mod capabilities_service;
+mod channels;
+mod cli_providers;
 #[cfg(target_os = "macos")]
 mod codex_app_server;
 mod codex_dictation;
-mod codex_image_service;
 mod codex_images;
 mod codex_oauth;
-pub mod commands;
+mod config_service;
+mod config_store;
 mod conversation_updates;
 mod dream_schedule;
+mod gateway_catalog;
 mod host_metrics;
 mod idle_compaction;
 #[cfg(target_os = "macos")]
 mod image_artifacts;
+mod input_guard;
+#[cfg(feature = "test-support")]
 pub mod input_request_gate;
+#[cfg(not(feature = "test-support"))]
+mod input_request_gate;
 mod local_cli;
-pub mod mcp_manager;
-pub mod memory_notes_service;
-pub mod metrics_service;
-pub mod middleware;
+mod mcp_manager;
+mod metrics_service;
+mod middleware;
 mod oauth_callback;
 mod opencode_catalog;
 mod openrouter_catalog;
-pub mod operator;
+mod operator;
 pub mod parent_lifeline;
-mod provider_connections;
+mod pending_map;
+mod pending_oauth;
 mod provider_profiles;
 mod provider_runtime;
-pub mod request_auth;
-pub mod routes;
+mod request_auth;
+mod routes;
 mod run_operations;
 mod run_overrides;
 mod runtime_log_store;
 mod runtime_state;
-pub mod spaces;
+#[cfg(target_os = "macos")]
+mod sidecar_process;
+mod spaces;
 mod startup;
-pub mod state;
-mod system_broker;
-pub mod telegram;
+mod state;
+mod system_diagnostics;
+mod telegram;
 mod trace_retention;
 mod update_maintenance;
-mod usage_pricing;
 mod vercel_catalog;
+mod workers;
 
 use std::sync::Arc;
 
@@ -66,25 +79,25 @@ pub async fn run_dream_for_tests(state: &AppState) -> Result<rushdino_agent::dre
         .engine()?
         .dreamer()
         .await?
-        .run(
-            rushdino_agent::dreaming::DreamScope::Global,
-            state.config().dreaming.clone(),
-        )
+        .run(state.config().dreaming.clone())
         .await
 }
 
-#[cfg(all(target_os = "macos", feature = "test-support"))]
-pub use codex_images::with_scratch_in_for_tests as with_codex_image_scratch_in_for_tests;
 use tokio::net::TcpListener;
-use tower_http::trace::TraceLayer;
+use tower_http::{
+    compression::{
+        predicate::{DefaultPredicate, NotForContentType, Predicate},
+        CompressionLayer,
+    },
+    trace::TraceLayer,
+};
 
 use rushdino_common::{db, init, AppConfig, AppError, CredentialsConfig, Result};
 
 use crate::{
-    middleware::{body_limit_middleware, cors_layer, rate_limit_middleware},
+    middleware::rate_limit_middleware,
     provider_runtime::refresh_runtime_from_disk,
     request_auth::auth_middleware,
-    runtime_log_store::RuntimeLogStore,
 };
 
 /// Build the router and recover core state without activating background workers.
@@ -116,7 +129,6 @@ pub async fn build_app_with_spaces(
     pool: Arc<SqlitePool>,
     spaces: Vec<Arc<dyn rushdino_space::Space>>,
 ) -> Result<(Router, AppState)> {
-    let endpoint = (config.host.clone(), config.port);
     build_app_with_endpoint(
         config,
         credentials,
@@ -125,7 +137,6 @@ pub async fn build_app_with_spaces(
             credentials: credentials_path,
         },
         pool,
-        endpoint,
         std::convert::identity,
         spaces,
     )
@@ -137,11 +148,9 @@ async fn build_app_with_endpoint(
     credentials: Arc<CredentialsConfig>,
     paths: runtime_state::RuntimeConfigPaths,
     pool: Arc<SqlitePool>,
-    endpoint: (String, u16),
     prepare_state: fn(AppState) -> AppState,
     spaces: Vec<Arc<dyn rushdino_space::Space>>,
 ) -> Result<(Router, AppState)> {
-    rushdino_agent::approval_review::interrupt_pending(&pool).await?;
     // Memory lives in SQLite: the old Memory files are imported once; a failure leaves them as
     // they were and the next start tries again (docs/features/memory.md, One store).
     match rushdino_agent::memory_import::import_memory_files(&pool, &config.data_dir).await {
@@ -161,28 +170,23 @@ async fn build_app_with_endpoint(
         .with_limits(config.limits.clone()),
     );
     let operator = Arc::new(operator::OperatorIdentity::new(&pool).await?);
-    let services = startup::ServerServices::new(
-        config.clone(),
-        credentials,
-        paths,
-        pool,
-        safety,
-        operator,
-        endpoint,
-    )?
-    .with_spaces(spaces);
+    let services =
+        startup::ServerServices::new(config.clone(), credentials, paths, pool, safety, operator)?
+            .with_spaces(spaces);
     let state = prepare_state(services.start().await?);
-    let app = api_routes::router()
-        .layer(axum_middleware::from_fn_with_state(
-            state.clone(),
-            rate_limit_middleware,
-        ))
+    let compression = CompressionLayer::new().compress_when(
+        DefaultPredicate::new().and(NotForContentType::new("text/event-stream")),
+    );
+    let app = api_routes::router(state.clone())
         .layer(axum_middleware::from_fn_with_state(
             state.clone(),
             auth_middleware,
         ))
-        .layer(axum_middleware::from_fn(body_limit_middleware))
-        .layer(cors_layer(&config))
+        .layer(axum_middleware::from_fn_with_state(
+            state.clone(),
+            rate_limit_middleware,
+        ))
+        .layer(compression)
         .layer(TraceLayer::new_for_http())
         .with_state(state.clone());
 
@@ -237,7 +241,6 @@ async fn run_server_with_state(
 
     let addr = format!("{}:{}", config.host, config.port);
     let listener = TcpListener::bind(&addr).await?;
-    let endpoint = (config.host.clone(), listener.local_addr()?.port());
 
     let (app, state) = build_app_with_endpoint(
         config.clone(),
@@ -247,7 +250,6 @@ async fn run_server_with_state(
             credentials: credentials_path,
         },
         pool,
-        endpoint,
         prepare_state,
         spaces,
     )
@@ -260,10 +262,12 @@ async fn run_server_with_state(
     );
 
     state.start_background_workers().await?;
-    let idle_compaction = tokio::spawn(crate::idle_compaction::run(state.runtime.clone()));
-    let serving = axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown.clone().requested())
-        .into_future();
+    let serving = axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown.clone().requested())
+    .into_future();
     let served = tokio::select! {
         result = serving => result,
         _ = async { shutdown.clone().requested().await; tokio::time::sleep(std::time::Duration::from_secs(2)).await; } => Ok(()),
@@ -273,21 +277,8 @@ async fn run_server_with_state(
         let marker = init::default_home_dir().join("service/stop-request");
         let _ = tokio::fs::remove_file(marker).await;
     }
-    idle_compaction.abort();
-    let _ = idle_compaction.await;
-    state.telegram.shutdown().await;
-    state.runtime.background_processes().shutdown().await;
+    state.shutdown().await;
     served.map_err(|e| AppError::Agent(format!("server error: {e}")))
-}
-
-async fn log_runtime(
-    store: &RuntimeLogStore,
-    level: &str,
-    target: &str,
-    message: &str,
-    fields: Option<serde_json::Value>,
-) -> Result<()> {
-    store.insert(level, target, message, fields).await
 }
 
 pub async fn refresh_engine_provider(state: &AppState) -> Result<()> {

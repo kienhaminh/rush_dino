@@ -70,7 +70,7 @@ pub struct SkillSection {
 #[serde(rename_all = "camelCase")]
 pub struct CacheBreakItem {
     pub conversation_id: String,
-    pub agent_id: Option<String>,
+    pub bot_id: Option<String>,
     pub breaks: i64,
     /// Cache-write tokens of each break call and the later calls of its turn.
     pub cache_write_tokens_after: i64,
@@ -82,7 +82,7 @@ pub struct CacheBreakItem {
 pub struct LoopItem {
     pub trace_id: String,
     pub conversation_id: Option<String>,
-    pub agent_id: Option<String>,
+    pub bot_id: Option<String>,
     pub llm_calls: i64,
     pub tool_calls: i64,
     pub prompt_tokens: i64,
@@ -405,7 +405,7 @@ fn cache_breaks(spans: &[Span], turns: &Turns) -> Vec<CacheBreakItem> {
             .entry((conversation.clone(), span.agent_id.clone()))
             .or_insert_with(|| CacheBreakItem {
                 conversation_id: conversation,
-                agent_id: span.agent_id.clone(),
+                bot_id: span.agent_id.clone(),
                 breaks: 0,
                 cache_write_tokens_after: 0,
                 trace_ids: Vec::new(),
@@ -438,7 +438,7 @@ fn loops(turns: &Turns) -> Vec<LoopItem> {
             Some(LoopItem {
                 trace_id: (*trace).to_owned(),
                 conversation_id: first.conversation_id.clone(),
-                agent_id: first.agent_id.clone(),
+                bot_id: first.agent_id.clone(),
                 llm_calls: calls.len() as i64,
                 tool_calls: spans.iter().filter(|s| s.kind == "tool_call").count() as i64,
                 prompt_tokens: prompt,

@@ -69,7 +69,6 @@ impl AgentEngine {
                 root_chat_conversation_id: Some(conversation_id),
                 kind: Some("request".to_owned()),
                 hop_count: Some(0),
-                permission_verified: Some(false),
                 channel_card: Some(input.card.to_owned()),
                 ..Default::default()
             })

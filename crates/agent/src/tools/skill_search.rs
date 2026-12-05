@@ -2,9 +2,25 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use rushdino_common::{AppError, Result};
-use serde_json::{json, Value};
+use schemars::JsonSchema;
+use serde::Deserialize;
+use serde_json::json;
 
-use crate::{skill_manager::SkillManager, tool_registry::Tool};
+use crate::{
+    skill_manager::SkillManager,
+    tool_contract::{ToolAvailability, ToolCategory, ToolContext, ToolMetadata, TypedTool},
+};
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SkillSearchArgs {
+    /// Words describing the skill, such as `release notes` or `code review`.
+    pub query: String,
+    /// Maximum number of skills to return (1-10, default 5).
+    #[serde(default, deserialize_with = "super::deserialize_present_u64")]
+    #[schemars(range(min = 1, max = 10))]
+    pub limit: Option<u64>,
+}
 
 pub struct SkillSearchTool {
     skills: Arc<SkillManager>,
@@ -17,54 +33,38 @@ impl SkillSearchTool {
 }
 
 #[async_trait]
-impl Tool for SkillSearchTool {
+impl TypedTool for SkillSearchTool {
+    type Args = SkillSearchArgs;
+    type Output = String;
+
     fn name(&self) -> &str {
         "skill_search"
+    }
+
+    fn metadata(&self) -> ToolMetadata {
+        ToolMetadata::builtin(
+            "skill_search",
+            ToolCategory::Skills,
+            ToolAvailability::BaseBot,
+        )
+        .with_concurrency_safe(true)
     }
 
     fn description(&self) -> &str {
         "Search currently installed, enabled skills by name and description. Returns only names and descriptions; use skill_load to read a skill's instructions."
     }
 
-    fn concurrency_safe(&self) -> bool {
-        true
-    }
-
-    fn parameters(&self) -> Value {
-        json!({
-            "type": "object",
-            "properties": {
-                "query": {
-                    "type": "string",
-                    "description": "Words describing the skill, such as `release notes` or `code review`."
-                },
-                "limit": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 10,
-                    "default": 5
-                }
-            },
-            "required": ["query"],
-            "additionalProperties": false
-        })
-    }
-
-    async fn execute(&self, args: Value) -> Result<String> {
-        let query = args
-            .get("query")
-            .and_then(Value::as_str)
-            .ok_or_else(|| AppError::Validation("query must be a string".to_owned()))?;
-        let limit = match args.get("limit") {
+    async fn call(&self, _ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
+        let limit = match args.limit {
             None => 5,
-            Some(value) => value
-                .as_u64()
-                .filter(|limit| (1..=10).contains(limit))
-                .ok_or_else(|| {
-                    AppError::Validation("limit must be an integer from 1 to 10".to_owned())
-                })? as usize,
+            Some(limit) if (1..=10).contains(&limit) => limit as usize,
+            Some(_) => {
+                return Err(AppError::Validation(
+                    "limit must be an integer from 1 to 10".to_owned(),
+                ));
+            }
         };
-        let skills = self.skills.search(query, limit)?;
+        let skills = self.skills.search(&args.query, limit)?;
         Ok(json!({"skills": skills}).to_string())
     }
 }

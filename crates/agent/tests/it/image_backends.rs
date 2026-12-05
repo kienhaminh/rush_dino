@@ -10,8 +10,7 @@ use axum::{extract::State, routing::post, Json, Router};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use rushdino_agent::{
     images::{GeneratedImage, ImageGenerator, ImageRequest},
-    system_broker::ImageGenerationRequest,
-    InputRequest, InputRequestResult, ShellExecRequest, ShellExecResult, SystemBroker,
+    system_broker::{ImageGenerationRequest, ImageGenerator as ImageBackendBroker},
 };
 use rushdino_common::{
     provider_failure::{ProviderErrorKind, ProviderFailure},
@@ -74,13 +73,7 @@ struct Broker {
 }
 
 #[async_trait]
-impl SystemBroker for Broker {
-    async fn execute_shell(&self, _: ShellExecRequest) -> Result<ShellExecResult> {
-        unreachable!()
-    }
-    async fn request_user_input(&self, _: InputRequest) -> Result<InputRequestResult> {
-        unreachable!()
-    }
+impl ImageBackendBroker for Broker {
     async fn codex_image_available(&self) -> Result<bool> {
         Ok(self.codex_connected)
     }

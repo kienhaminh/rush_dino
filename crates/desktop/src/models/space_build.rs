@@ -721,25 +721,86 @@ impl PanelTab {
     }
 }
 
+/// The active tab in Build's session panel: one of the four fixed tabs or an opened Office page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ActivePanelTab {
+    Fixed(PanelTab),
+    OfficePage(String),
+}
+
+impl Default for ActivePanelTab {
+    fn default() -> Self {
+        Self::Fixed(PanelTab::Overview)
+    }
+}
+
+/// An Office page currently open as a closable tab after the four fixed Build panel tabs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenOfficeTab {
+    pub page_id: String,
+    pub title: String,
+}
+
 /// What a panel shortcut does, from the key pressed with Control and Shift.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PanelShortcut {
-    Tab(PanelTab),
+    TabIndex(usize),
     Step(bool),
+    CloseTab,
     TogglePanel,
 }
 
 pub fn panel_shortcut(key: &str) -> Option<PanelShortcut> {
     match key {
-        "1" | "!" => Some(PanelShortcut::Tab(PanelTab::Overview)),
-        "2" | "@" => Some(PanelShortcut::Tab(PanelTab::Changes)),
-        "3" | "#" => Some(PanelShortcut::Tab(PanelTab::Files)),
-        "4" | "$" => Some(PanelShortcut::Tab(PanelTab::Processes)),
+        "1" | "!" => Some(PanelShortcut::TabIndex(0)),
+        "2" | "@" => Some(PanelShortcut::TabIndex(1)),
+        "3" | "#" => Some(PanelShortcut::TabIndex(2)),
+        "4" | "$" => Some(PanelShortcut::TabIndex(3)),
+        "5" | "%" => Some(PanelShortcut::TabIndex(4)),
+        "6" | "^" => Some(PanelShortcut::TabIndex(5)),
+        "7" | "&" => Some(PanelShortcut::TabIndex(6)),
+        "8" | "*" => Some(PanelShortcut::TabIndex(7)),
+        "9" | "(" => Some(PanelShortcut::TabIndex(8)),
         "[" | "{" => Some(PanelShortcut::Step(false)),
         "]" | "}" => Some(PanelShortcut::Step(true)),
+        "w" | "W" => Some(PanelShortcut::CloseTab),
         "." | ">" => Some(PanelShortcut::TogglePanel),
         _ => None,
     }
+}
+
+pub fn all_panel_tabs(office_tabs: &[OpenOfficeTab]) -> Vec<ActivePanelTab> {
+    PanelTab::ALL
+        .into_iter()
+        .map(ActivePanelTab::Fixed)
+        .chain(
+            office_tabs
+                .iter()
+                .map(|tab| ActivePanelTab::OfficePage(tab.page_id.clone())),
+        )
+        .collect()
+}
+
+pub fn panel_tab_at(index: usize, office_tabs: &[OpenOfficeTab]) -> Option<ActivePanelTab> {
+    all_panel_tabs(office_tabs).into_iter().nth(index)
+}
+
+pub fn step_panel_tab(
+    current: &ActivePanelTab,
+    forward: bool,
+    office_tabs: &[OpenOfficeTab],
+) -> ActivePanelTab {
+    let tabs = all_panel_tabs(office_tabs);
+    if tabs.is_empty() {
+        return ActivePanelTab::default();
+    }
+    let idx = tabs.iter().position(|t| t == current).unwrap_or(0);
+    let next = if forward {
+        (idx + 1) % tabs.len()
+    } else {
+        (idx + tabs.len() - 1) % tabs.len()
+    };
+    tabs[next].clone()
 }
 
 /// How a project file shows in the Files tab.
@@ -783,8 +844,8 @@ pub fn language_for(path: &str) -> Option<&'static str> {
         "java" => "java",
         "js" | "jsx" | "cjs" | "mjs" => "javascript",
         "json" => "json",
-        "kt" => "kotlin",
-        "md" | "mdx" => "markdown",
+        "kt" | "kts" => "kotlin",
+        "md" | "mdx" | "markdown" => "markdown",
         "py" => "python",
         "rb" => "ruby",
         "rs" => "rust",
@@ -1120,8 +1181,6 @@ pub fn clock_time(iso: &str, now: chrono::DateTime<chrono::Local>) -> String {
 /// How the thread answers one of Dino's open questions.
 #[derive(Debug, Clone, PartialEq)]
 pub enum QuestionShape {
-    /// A shell command waiting for approval: Allow or Deny.
-    Approval { command: String },
     /// One choice among options; each click answers.
     Choice { name: String, multi: bool, options: Vec<(String, String)> },
     /// One typed answer for the first field.
@@ -1130,9 +1189,6 @@ pub enum QuestionShape {
 
 pub fn question_shape(request: &super::InputRequest) -> QuestionShape {
     use super::InputFieldType as T;
-    if let Some(approval) = &request.payload.approval {
-        return QuestionShape::Approval { command: approval.command.clone() };
-    }
     let field = request.payload.spec.fields.first();
     match field {
         Some(f) if matches!(f.field_type, T::Select | T::Multiselect | T::Radio) && !f.options.is_empty() => {
@@ -1150,17 +1206,6 @@ pub fn question_shape(request: &super::InputRequest) -> QuestionShape {
 /// The values submitted for an answer, keyed by the field's name.
 pub fn question_values(request: &super::InputRequest, answer: &str) -> serde_json::Value {
     match question_shape(request) {
-        QuestionShape::Approval { .. } => {
-            let name = request
-                .payload
-                .spec
-                .fields
-                .first()
-                .map(|f| f.name.clone())
-                .filter(|n| !n.is_empty())
-                .unwrap_or_else(|| "decision".to_owned());
-            serde_json::json!({ name: answer })
-        }
         QuestionShape::Choice { name, multi: true, .. } => serde_json::json!({ name: [answer] }),
         QuestionShape::Choice { name, .. } | QuestionShape::Text { name, .. } => {
             serde_json::json!({ name: answer })

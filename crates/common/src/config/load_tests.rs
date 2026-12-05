@@ -13,37 +13,16 @@ fn retired_agent_tool_keys_still_load() {
 }
 
 #[test]
-fn a_retired_hmac_off_switch_still_loads() {
-    // Operator authentication is always on (ADR 0063); an upgraded config keeps loading.
-    let config = load("[security]\nhmac_auth_enabled = false\nallowed_origins = []\n");
-    assert!(config.security.allowed_origins.is_empty());
-}
-
-#[test]
-fn permission_policy_defaults_to_standard_and_round_trips() {
-    let home = tempfile::tempdir().expect("home");
-    let path = home.path().join("config.toml");
-    fs::write(&path, "[security]\nallowed_origins = []\n").expect("legacy config");
-    let mut config = AppConfig::load_from_path(&path).expect("load legacy config");
-    assert_eq!(
-        serde_json::to_value(&config).unwrap()["security"]["permission_policy"],
-        "standard"
+fn retired_security_switches_still_load_and_are_dropped_on_save() {
+    // Operator authentication is always on and permission_policy/sandbox are retired; upgraded configs keep loading.
+    let config = load(
+        "[security]\nhmac_auth_enabled = false\nallowed_origins = []\npermission_policy = \"auto_review\"\nsandbox = false\ntrusted_proxies = [\"10.0.0.0/8\"]\n",
     );
-
-    for policy in ["auto_review", "full_access", "standard"] {
-        let mut value = serde_json::to_value(&config).unwrap();
-        value["security"]["permission_policy"] = policy.into();
-        config = serde_json::from_value(value).expect("valid policy");
-        config.save_to_path(&path).expect("save config");
-        config = AppConfig::load_from_path(&path).expect("reload config");
-        assert_eq!(
-            serde_json::to_value(&config).unwrap()["security"]["permission_policy"],
-            policy
-        );
-    }
-    let mut value = serde_json::to_value(&config).unwrap();
-    value["security"]["permission_policy"] = "unknown".into();
-    assert!(serde_json::from_value::<AppConfig>(value).is_err());
+    assert_eq!(config.security.trusted_proxies, vec!["10.0.0.0/8"]);
+    let saved = toml::to_string(&config).unwrap();
+    assert!(!saved.contains("permission_policy"), "{saved}");
+    assert!(!saved.contains("sandbox"), "{saved}");
+    assert!(!saved.contains("hmac_auth_enabled"), "{saved}");
 }
 
 #[test]
@@ -154,21 +133,12 @@ fn a_saved_profile_of_a_removed_provider_is_named_and_left_in_place() {
 }
 
 #[test]
-fn sandbox_is_on_unless_the_operator_saved_it_off() {
-    let home = tempfile::tempdir().expect("tempdir");
-    let path = home.path().join("config.toml");
-    fs::write(&path, "[security]\nallowed_origins = []\n").expect("legacy config");
-    let mut config = AppConfig::load_from_path(&path).expect("load legacy config");
-    assert!(
-        config.security.sandbox,
-        "a config without the key keeps the fence"
+fn retired_brave_search_endpoint_still_loads_and_is_dropped_on_save() {
+    let config = load("brave_search_endpoint = \"https://api.search.brave.com/res/v1/web/search\"\n");
+    assert_eq!(
+        config.tinyfish_search_endpoint,
+        "https://api.search.tinyfish.ai"
     );
-    config.security.sandbox = false;
-    config.save_to_path(&path).expect("save config");
-    assert!(
-        !AppConfig::load_from_path(&path)
-            .expect("reload")
-            .security
-            .sandbox
-    );
+    let saved = toml::to_string(&config).unwrap();
+    assert!(!saved.contains("brave_search_endpoint"), "{saved}");
 }

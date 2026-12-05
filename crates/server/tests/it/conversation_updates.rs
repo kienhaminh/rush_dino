@@ -160,25 +160,44 @@ fn question_payload() -> rushdino_agent::InputRequestPayload {
     })).unwrap()
 }
 
+async fn wait_until_pending(gate: &rushdino_server::input_request_gate::InputRequestGate, id: &str) {
+    for _ in 0..2000 {
+        if gate.has_pending(id) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    panic!("timed out waiting for pending input request '{id}'");
+}
+
 #[tokio::test]
 async fn input_only_changes_and_cancelled_waiters_replace_pending_state() {
     let home = tempfile::tempdir().unwrap();
     let h = ToolHarness::start(home.path(), |_| {}).await;
     let gate = h.state.input_gate.clone();
-    let mut requests = gate.register_session("poll-questions").await;
     let mut cursor = snapshot(&h).await["cursor"].clone();
     for abort in [false, true] {
         let requester = gate.clone();
-        let waiter = tokio::spawn(async move {
-            requester
-                .request_input("poll-questions", "desktop", None, question_payload())
-                .await
+        let request_id = uuid::Uuid::new_v4().to_string();
+        let waiter = tokio::spawn({
+            let request_id = request_id.clone();
+            async move {
+                requester
+                    .request_input_as(
+                        request_id,
+                        "poll-questions",
+                        "desktop",
+                        None,
+                        question_payload(),
+                    )
+                    .await
+            }
         });
-        let request = requests.recv().await.unwrap();
+        wait_until_pending(&gate, &request_id).await;
         let opened = delta(&h, &cursor).await;
         assert_eq!(
             opened["state"]["pendingInputRequests"][0]["requestId"],
-            request.request_id
+            request_id
         );
         assert_eq!(opened["upserts"], json!([]));
         cursor = opened["cursor"].clone();
@@ -187,10 +206,9 @@ async fn input_only_changes_and_cancelled_waiters_replace_pending_state() {
             assert!(waiter.await.unwrap_err().is_cancelled());
         } else {
             gate.resolve(
-                &request.request_id,
+                &request_id,
                 rushdino_agent::InputRequestResult::cancelled(),
             )
-            .await
             .unwrap();
             waiter.await.unwrap().unwrap();
         }
@@ -207,30 +225,41 @@ async fn run_approval_and_metrics_state_stays_current_without_a_closing_message(
     let home = tempfile::tempdir().unwrap();
     let h = ToolHarness::start(home.path(), |_| {}).await;
     let pool = h.state.pool();
+    let gate = h.state.input_gate.clone();
     let first = snapshot(&h).await;
-    sqlx::query("INSERT INTO runtime_runs(id,kind,state,conversation_id,title,provider,model,created_at,updated_at,started_at,trace_id) VALUES('r','assistant','awaiting_approval','desktop','Work','openai','gpt-6.1-terra','2026-11-14T00:00:00Z','2026-11-14T00:00:00Z','2026-11-14T00:00:00Z','root-trace')")
+    sqlx::query("INSERT INTO runtime_runs(id,kind,state,conversation_id,title,provider,model,created_at,updated_at,started_at,trace_id) VALUES('r','assistant','awaiting_input','desktop','Work','openai','gpt-6.1-terra','2026-11-14T00:00:00Z','2026-11-14T00:00:00Z','2026-11-14T00:00:00Z','root-trace')")
         .execute(&*pool).await.unwrap();
-    let request = json!({"requestId":"approval","sessionId":"desktop","conversationId":"desktop","runId":"r","payload":question_payload(),"createdAt":"2026-11-14T00:00:01Z"});
-    sqlx::query("INSERT INTO approval_requests(request_id,run_id,request_json,checkpoint_json,call_path,state) VALUES('approval','r',?,'{}','','pending')")
-        .bind(request.to_string()).execute(&*pool).await.unwrap();
+    let requester = gate.clone();
+    let waiter = tokio::spawn(async move {
+        requester
+            .request_input_as(
+                "approval".into(),
+                "desktop",
+                "desktop",
+                Some("r"),
+                question_payload(),
+            )
+            .await
+    });
+    wait_until_pending(&gate, "approval").await;
     sqlx::query("INSERT INTO user_notifications(id,conversation_id,run_id,kind,text,created_at) VALUES('p','desktop','r','progress','Working','2026-11-14T00:00:01Z')")
         .execute(&*pool).await.unwrap();
     let running = delta(&h, &first["cursor"]).await;
-    assert_eq!(running["runUpserts"][0]["state"], "awaiting_approval");
+    assert_eq!(running["runUpserts"][0]["state"], "awaiting_input");
     assert_eq!(running["state"]["activeRun"]["id"], "r");
     assert_eq!(
         running["state"]["pendingInputRequests"][0]["requestId"],
         "approval"
     );
     assert_eq!(running["upserts"][0]["message"]["traceId"], "root-trace");
-    sqlx::query("UPDATE approval_requests SET state='answered',answer_json='{}' WHERE request_id='approval'")
-        .execute(&*pool).await.unwrap();
+    gate.resolve(
+        "approval",
+        rushdino_agent::InputRequestResult::submitted(json!({})),
+    )
+    .unwrap();
+    let _ = waiter.await.unwrap().unwrap();
     let answered = delta(&h, &running["cursor"]).await;
     assert_eq!(answered["state"]["pendingInputRequests"], json!([]));
-    sqlx::query("UPDATE approval_requests SET state='claimed' WHERE request_id='approval'")
-        .execute(&*pool)
-        .await
-        .unwrap();
     sqlx::query("INSERT INTO usage_metrics(id,conversation_id,provider,model,prompt_tokens,completion_tokens,total_tokens,cache_read_tokens,cache_write_tokens,context_tokens,created_at) VALUES('u','desktop','openai','gpt-6.1-terra',713,29,742,513,17,997,'2026-11-14T00:00:02Z')")
         .execute(&*pool).await.unwrap();
     sqlx::query("UPDATE runtime_runs SET state='completed',completed_at='2026-11-14T00:00:03.125Z',trace_id='changed-trace' WHERE id='r'")
@@ -314,7 +343,7 @@ async fn cursors_are_owned_expire_and_reset_even_without_messages() {
     future["db_sequence"] = json!(i64::MAX);
     let future_body = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&future).unwrap());
     let signature = rushdino_security::auth_hmac::compute_hmac(
-        &h.state.hmac_auth.secret,
+        h.state.hmac_secret_for_tests(),
         &format!("conversation_cursor.{future_body}"),
     );
     resync(
@@ -524,32 +553,40 @@ async fn events_follow_commits_not_rollbacks_and_reconnect_uses_last_applied_cur
     let progress = delta(&h, &message["cursor"]).await;
     assert_eq!(ids(&progress["upserts"]), ["notification:sse-progress"]);
 
-    sqlx::query("INSERT INTO runtime_runs(id,kind,state,conversation_id,title,provider,model,created_at,updated_at) VALUES('sse-run','assistant','awaiting_approval','desktop','Work','openai','gpt-6.1-terra','2026-11-14T00:00:01Z','2026-11-14T00:00:01Z')")
+    sqlx::query("INSERT INTO runtime_runs(id,kind,state,conversation_id,title,provider,model,created_at,updated_at) VALUES('sse-run','assistant','awaiting_input','desktop','Work','openai','gpt-6.1-terra','2026-11-14T00:00:01Z','2026-11-14T00:00:01Z')")
         .execute(&*pool).await.unwrap();
     events.changed().await;
     let running = delta(&h, &progress["cursor"]).await;
     assert_eq!(running["runUpserts"][0]["id"], "sse-run");
 
-    let request = json!({"requestId":"sse-approval","sessionId":"desktop","conversationId":"desktop","runId":"sse-run","payload":question_payload(),"createdAt":"2026-11-14T00:00:02Z"});
-    sqlx::query("INSERT INTO approval_requests(request_id,run_id,request_json,checkpoint_json,call_path,state) VALUES('sse-approval','sse-run',?,'{}','','pending')")
-        .bind(request.to_string()).execute(&*pool).await.unwrap();
+    let gate = h.state.input_gate.clone();
+    let requester = gate.clone();
+    let waiter = tokio::spawn(async move {
+        requester
+            .request_input_as(
+                "sse-approval".into(),
+                "desktop",
+                "desktop",
+                Some("sse-run"),
+                question_payload(),
+            )
+            .await
+    });
+    wait_until_pending(&gate, "sse-approval").await;
     events.changed().await;
     let approval = delta(&h, &running["cursor"]).await;
     assert_eq!(
         approval["state"]["pendingInputRequests"][0]["requestId"],
         "sse-approval"
     );
-    sqlx::query("UPDATE approval_requests SET state='answered',answer_json='{}' WHERE request_id='sse-approval'")
-        .execute(&*pool).await.unwrap();
+    gate.resolve(
+        "sse-approval",
+        rushdino_agent::InputRequestResult::submitted(json!({})),
+    )
+    .unwrap();
+    let _ = waiter.await.unwrap().unwrap();
     events.changed().await;
-    let answered = delta(&h, &approval["cursor"]).await;
-    assert_eq!(answered["state"]["pendingInputRequests"], json!([]));
-    sqlx::query("DELETE FROM approval_requests WHERE request_id='sse-approval'")
-        .execute(&*pool)
-        .await
-        .unwrap();
-    events.changed().await;
-    let cleaned = delta(&h, &answered["cursor"]).await;
+    let cleaned = delta(&h, &approval["cursor"]).await;
     assert_eq!(cleaned["state"]["pendingInputRequests"], json!([]));
 
     sqlx::query("UPDATE runtime_runs SET state='completed',completed_at='2026-11-14T00:00:03Z' WHERE id='sse-run'")
@@ -629,44 +666,64 @@ async fn events_keepalive_and_question_cleanup_are_conversation_scoped() {
         .await;
     assert_ne!(other["id"], "desktop");
     let other_id = other["id"].as_str().unwrap().to_owned();
-    let mut requests = gate.register_session("sse-questions").await;
     let mut events = Events::open(&h, "desktop").await;
     let initial = snapshot(&h).await;
     let requester = gate.clone();
-    let other_waiter = tokio::spawn(async move {
-        requester
-            .request_input("sse-questions", &other_id, None, question_payload())
-            .await
+    let other_request_id = uuid::Uuid::new_v4().to_string();
+    let other_waiter = tokio::spawn({
+        let other_request_id = other_request_id.clone();
+        async move {
+            requester
+                .request_input_as(
+                    other_request_id,
+                    "sse-questions",
+                    &other_id,
+                    None,
+                    question_payload(),
+                )
+                .await
+        }
     });
-    requests.recv().await.unwrap();
+    wait_until_pending(&gate, &other_request_id).await;
     events.quiet().await;
     other_waiter.abort();
     assert!(other_waiter.await.unwrap_err().is_cancelled());
     events.quiet().await;
 
     let requester = gate.clone();
-    let waiter = tokio::spawn(async move {
-        requester
-            .request_input("sse-questions", "desktop", None, question_payload())
-            .await
+    let request_id = uuid::Uuid::new_v4().to_string();
+    let waiter = tokio::spawn({
+        let request_id = request_id.clone();
+        async move {
+            requester
+                .request_input_as(
+                    request_id,
+                    "sse-questions",
+                    "desktop",
+                    None,
+                    question_payload(),
+                )
+                .await
+        }
     });
-    let request = requests.recv().await.unwrap();
+    wait_until_pending(&gate, &request_id).await;
     events.changed().await;
     let opened = delta(&h, &initial["cursor"]).await;
     assert_eq!(
         opened["state"]["pendingInputRequests"][0]["requestId"],
-        request.request_id
+        request_id
     );
     let requester = gate.clone();
-    let request_id = request.request_id.clone();
     let mut replacement = question_payload();
     replacement.spec.title = "Revised question under the same identity".into();
-    let replacement_waiter = tokio::spawn(async move {
-        requester
-            .request_input_as(request_id, "sse-questions", "desktop", None, replacement)
-            .await
+    let replacement_waiter = tokio::spawn({
+        let request_id = request_id.clone();
+        async move {
+            requester
+                .request_input_as(request_id, "sse-questions", "desktop", None, replacement)
+                .await
+        }
     });
-    requests.recv().await.unwrap();
     let _ = waiter.await.unwrap();
     events.changed().await;
     let revised = delta(&h, &opened["cursor"]).await;
@@ -794,5 +851,99 @@ async fn events_require_operator_ownership_and_release_bounded_capacity_on_close
     drop(events);
     drop(replacement);
     drop(streams);
+    h.stop().await;
+}
+
+#[tokio::test]
+async fn events_wake_on_app_commits_below_200ms_and_ignore_other_conversations() {
+    let home = tempfile::tempdir().unwrap();
+    let h = ToolHarness::start(home.path(), |_| {}).await;
+    let mut events = Events::open(&h, "desktop").await;
+    let other = h
+        .api
+        .post("/api/conversations", json!({"source":"session"}))
+        .await;
+    let other_id = other["id"].as_str().unwrap().to_owned();
+
+    // Commit in another conversation through ConversationManager + notifier must stay quiet on desktop.
+    let manager = rushdino_agent::conversation::ConversationManager::new(h.state.pool())
+        .with_commit_notifier(h.state.runtime.conversation_commit_notifier());
+    let mut other_msg = rushdino_common::models::Message::new(
+        "other-app-msg",
+        rushdino_common::models::Role::User,
+        "other",
+    );
+    other_msg.created_at = chrono::DateTime::parse_from_rfc3339("2026-11-14T00:00:00Z")
+        .unwrap()
+        .with_timezone(&chrono::Utc);
+    manager.save_message(&other_id, &other_msg).await.unwrap();
+    events.quiet().await;
+
+    // Commit in desktop through ConversationManager wakes SSE immediately (< 200ms).
+    let mut desktop_msg = rushdino_common::models::Message::new(
+        "desktop-app-msg",
+        rushdino_common::models::Role::User,
+        "hello fast sse",
+    );
+    desktop_msg.created_at = chrono::DateTime::parse_from_rfc3339("2026-11-14T00:00:01Z")
+        .unwrap()
+        .with_timezone(&chrono::Utc);
+    let started = std::time::Instant::now();
+    manager.save_message("desktop", &desktop_msg).await.unwrap();
+    let frame = tokio::time::timeout(Duration::from_millis(200), events.frame())
+        .await
+        .expect("app-driven commit did not wake SSE within 200ms")
+        .expect("stream closed");
+    assert!(started.elapsed() < Duration::from_millis(200));
+    assert!(frame.contains("event: changed"), "{frame}");
+
+    drop(events);
+    h.stop().await;
+}
+
+#[tokio::test]
+async fn events_stream_ephemeral_deltas_replay_on_reconnect_and_clear_on_completion() {
+    let home = tempfile::tempdir().unwrap();
+    let h = ToolHarness::start(home.path(), |_| {}).await;
+    let bus = h.state.runtime.live_stream_bus();
+    let mut events = Events::open(&h, "desktop").await;
+
+    bus.publish_thinking("desktop", "run-stream-1", "checking");
+    let frame1 = tokio::time::timeout(Duration::from_millis(200), events.frame())
+        .await
+        .expect("thinking delta")
+        .expect("stream open");
+    assert!(frame1.contains("event: delta"), "{frame1}");
+    assert!(frame1.contains("\"runId\":\"run-stream-1\""), "{frame1}");
+    assert!(frame1.contains("\"thinkingDelta\":\"checking\""), "{frame1}");
+    assert!(frame1.contains("\"reset\":false"), "{frame1}");
+
+    bus.publish_text("desktop", "run-stream-1", "Hello ");
+    let frame2 = tokio::time::timeout(Duration::from_millis(200), events.frame())
+        .await
+        .expect("text delta")
+        .expect("stream open");
+    assert!(frame2.contains("event: delta"), "{frame2}");
+    assert!(frame2.contains("\"textDelta\":\"Hello \""), "{frame2}");
+
+    // Late-joining / reconnecting SSE subscriber receives accumulated draft immediately as reset=true.
+    let mut reconnected = Events::open(&h, "desktop").await;
+    let replay = tokio::time::timeout(Duration::from_millis(200), reconnected.frame())
+        .await
+        .expect("replay delta")
+        .expect("stream open");
+    assert!(replay.contains("event: delta"), "{replay}");
+    assert!(replay.contains("\"reset\":true"), "{replay}");
+    assert!(replay.contains("\"textDelta\":\"Hello \""), "{replay}");
+    assert!(replay.contains("\"thinkingDelta\":\"checking\""), "{replay}");
+
+    // Clearing on completion removes snapshot so a subsequent connect has no stale delta.
+    bus.clear_completed("desktop", "run-stream-1");
+    drop(events);
+    drop(reconnected);
+    let mut after_clear = Events::open(&h, "desktop").await;
+    after_clear.quiet().await;
+
+    drop(after_clear);
     h.stop().await;
 }

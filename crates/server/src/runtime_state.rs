@@ -1,14 +1,21 @@
 use std::{
-    path::{Path, PathBuf},
+    path::Path,
     sync::{Arc, RwLock},
 };
 
-use arc_swap::{ArcSwap, ArcSwapOption};
+use arc_swap::ArcSwap;
+#[cfg(feature = "test-support")]
+use arc_swap::ArcSwapOption;
+use ipnet::IpNet;
 use sqlx::SqlitePool;
 
 use rushdino_agent::{AgentEngine, AgentRuntime, SharedSystemBroker};
-use rushdino_common::{config::Provider, AppConfig, AppError, Result};
+use rushdino_common::{config::Provider, AppConfig, AppError, CredentialsConfig, Result};
 use rushdino_providers::types::ThinkingLevel;
+use rushdino_security::SecretRedactor;
+
+use crate::{config_store::ConfigStore, gateway_catalog::GatewayCatalogs};
+
 #[derive(Debug, Clone, Default)]
 pub struct RuntimeStatus {
     pub chat_ready: bool,
@@ -18,33 +25,62 @@ pub struct RuntimeStatus {
 }
 
 pub struct RuntimeConfigPaths {
-    pub config: PathBuf,
-    pub credentials: PathBuf,
+    pub config: std::path::PathBuf,
+    pub credentials: std::path::PathBuf,
+}
+
+/// Immutable atomic snapshot of live server configuration, compiled proxy CIDRs, provider status, and engine.
+#[derive(Clone)]
+pub struct RuntimeSnapshot {
+    pub config: Arc<AppConfig>,
+    pub engine: Option<Arc<AgentEngine>>,
+    pub status: RuntimeStatus,
+    pub trusted_proxies: Arc<[IpNet]>,
+}
+
+fn parse_trusted_proxies(config: &AppConfig) -> Arc<[IpNet]> {
+    config
+        .security
+        .trusted_proxies
+        .iter()
+        .filter_map(|s| s.parse::<IpNet>().ok())
+        .collect::<Vec<_>>()
+        .into()
 }
 
 pub struct RuntimeState {
     pub(crate) refresh_lock: tokio::sync::Mutex<()>,
     /// Activation survives unavailable providers and engine swaps. Changed under refresh_lock.
     pub(crate) engine_background_enabled: std::sync::atomic::AtomicBool,
-    pub(crate) config_write_lock: tokio::sync::Mutex<()>,
     #[cfg(feature = "test-support")]
-    pub(crate) test_jev: ArcSwapOption<rushdino_common::jev::JevClient>,
+    pub(crate) test_jev: ArcSwapOption<rushdino_agent::jev::JevClient>,
+    #[cfg(feature = "test-support")]
+    pub(crate) test_codex_scratch_in: crate::codex_images::ScratchInOverride,
     safety: Arc<rushdino_agent::safety::Safety>,
-    engine: Arc<ArcSwapOption<AgentEngine>>,
-    config: Arc<ArcSwap<AppConfig>>,
-    status: Arc<ArcSwap<RuntimeStatus>>,
+    snapshot: Arc<ArcSwap<RuntimeSnapshot>>,
+    config_store: Arc<ConfigStore>,
+    redactor: Arc<SecretRedactor>,
+    redactor_secrets: Arc<std::sync::Mutex<Option<Vec<String>>>>,
+    catalogs: Arc<GatewayCatalogs>,
+    cli_providers: Arc<crate::cli_providers::CliProvidersCache>,
+    local_cli_cache: Arc<crate::local_cli::LocalCliCache>,
+    token_sources: Arc<crate::provider_runtime::TokenSourceCache>,
+    channel_outbox_notify: Arc<tokio::sync::Notify>,
+    has_channels: Arc<std::sync::atomic::AtomicBool>,
+    metrics_epoch: Arc<std::sync::atomic::AtomicU64>,
     pool: Arc<SqlitePool>,
     runtime: Arc<AgentRuntime>,
+    live_stream_bus: Arc<rushdino_agent::engine::live_stream::LiveStreamBus>,
     system_broker: SharedSystemBroker,
     /// Background processes agents started; they outlive engine swaps (ADR 0060).
     background_processes: Arc<rushdino_agent::background_processes::BackgroundProcesses>,
-    config_path: PathBuf,
-    credentials_path: PathBuf,
     /// Runtime-only override for the agent's thinking level.
     /// Shared with the engine via Arc so it survives engine swaps.
     pub thinking_level_override: Arc<RwLock<Option<ThinkingLevel>>>,
     /// The Spaces the binary lists; set once at startup, before the first engine is built.
     spaces: std::sync::OnceLock<Arc<crate::spaces::SpaceHost>>,
+    /// The outside-chat platforms, set once the app state builds them.
+    channel_platforms: crate::channels::ChannelPlatformSlot,
 }
 
 impl RuntimeState {
@@ -56,6 +92,19 @@ impl RuntimeState {
 
     pub(crate) fn spaces(&self) -> Option<&Arc<crate::spaces::SpaceHost>> {
         self.spaces.get()
+    }
+
+    pub(crate) fn set_channel_platforms(
+        &self,
+        platforms: Arc<crate::channels::ChannelPlatformRegistry>,
+    ) {
+        if self.channel_platforms.set(platforms).is_err() {
+            tracing::warn!("channel platforms were already set; keeping the first registry");
+        }
+    }
+
+    pub(crate) fn channel_platforms_slot(&self) -> crate::channels::ChannelPlatformSlot {
+        self.channel_platforms.clone()
     }
 
     /// Makes `spaces` the live `[spaces]` setting and switches the listed Spaces to match it.
@@ -81,50 +130,68 @@ impl RuntimeState {
         paths: RuntimeConfigPaths,
         safety: Arc<rushdino_agent::safety::Safety>,
     ) -> Self {
-        runtime.set_permission_policy(initial_config.security.permission_policy);
-        runtime.set_sandbox(initial_config.security.sandbox);
-        let config = Arc::new(ArcSwap::new(initial_config.clone()));
         let background_processes = rushdino_agent::background_processes::BackgroundProcesses::new(
             initial_config.data_dir.join("background-processes"),
         );
+        let initial_thinking = initial_config
+            .agent
+            .thinking_level
+            .as_deref()
+            .and_then(ThinkingLevel::parse);
+        let trusted_proxies = parse_trusted_proxies(&initial_config);
+        let catalogs = Arc::new(GatewayCatalogs::new(&initial_config));
+        let snapshot = Arc::new(ArcSwap::from_pointee(RuntimeSnapshot {
+            config: initial_config,
+            engine: None,
+            status: RuntimeStatus::default(),
+            trusted_proxies,
+        }));
         Self {
             background_processes,
             refresh_lock: tokio::sync::Mutex::new(()),
             engine_background_enabled: std::sync::atomic::AtomicBool::new(false),
-            config_write_lock: tokio::sync::Mutex::new(()),
             #[cfg(feature = "test-support")]
             test_jev: ArcSwapOption::new(None),
+            #[cfg(feature = "test-support")]
+            test_codex_scratch_in: Arc::new(ArcSwapOption::new(None)),
             safety,
-            engine: Arc::new(ArcSwapOption::new(None)),
-            config,
-            status: Arc::new(ArcSwap::new(Arc::new(RuntimeStatus::default()))),
+            snapshot,
+            config_store: Arc::new(ConfigStore::new(paths.config, paths.credentials)),
+            redactor: Arc::new(SecretRedactor::new(Vec::new())),
+            redactor_secrets: Arc::new(std::sync::Mutex::new(None)),
+            catalogs,
+            cli_providers: Arc::new(crate::cli_providers::CliProvidersCache::default()),
+            local_cli_cache: Arc::new(crate::local_cli::LocalCliCache::default()),
+            token_sources: Arc::new(crate::provider_runtime::TokenSourceCache::default()),
+            channel_outbox_notify: Arc::new(tokio::sync::Notify::new()),
+            has_channels: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            metrics_epoch: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             pool,
             runtime,
+            live_stream_bus: Arc::new(rushdino_agent::engine::live_stream::LiveStreamBus::new()),
             system_broker,
-            config_path: paths.config,
-            credentials_path: paths.credentials,
             spaces: std::sync::OnceLock::new(),
-            thinking_level_override: Arc::new(RwLock::new(
-                initial_config
-                    .agent
-                    .thinking_level
-                    .as_deref()
-                    .and_then(ThinkingLevel::parse),
-            )),
+            channel_platforms: crate::channels::ChannelPlatformSlot::default(),
+            thinking_level_override: Arc::new(RwLock::new(initial_thinking)),
         }
     }
 
-    pub fn config(&self) -> Arc<AppConfig> {
-        self.config.load_full()
+    pub fn snapshot(&self) -> Arc<RuntimeSnapshot> {
+        self.snapshot.load_full()
     }
 
-    /// The engine, or the provider error that keeps it unavailable. `unavailable_error` is
-    /// already displayed with the provider prefix, which the returned error adds again.
+    pub fn config(&self) -> Arc<AppConfig> {
+        self.snapshot.load_full().config.clone()
+    }
+
+    /// The engine, or the provider error that keeps it unavailable from the same atomic snapshot.
     pub fn engine(&self) -> Result<Arc<AgentEngine>> {
-        self.engine.load_full().ok_or_else(|| {
-            let unavailable = self
-                .status()
+        let snap = self.snapshot();
+        snap.engine.clone().ok_or_else(|| {
+            let unavailable = snap
+                .status
                 .unavailable_error
+                .clone()
                 .unwrap_or_else(|| "Connect a provider to start".to_owned());
             AppError::Provider(match unavailable.strip_prefix("provider error: ") {
                 Some(message) => message.to_owned(),
@@ -134,18 +201,70 @@ impl RuntimeState {
     }
 
     pub fn engine_opt(&self) -> Option<Arc<AgentEngine>> {
-        self.engine.load_full()
+        self.snapshot.load_full().engine.clone()
+    }
+
+    pub fn trusted_proxies(&self) -> Arc<[IpNet]> {
+        self.snapshot.load_full().trusted_proxies.clone()
     }
 
     pub(crate) fn background_choices(&self) -> crate::background_choice::BackgroundChoices {
         crate::background_choice::BackgroundChoices {
-            config: self.config.clone(),
-            credentials_path: self.credentials_path.clone(),
+            snapshot: self.snapshot.clone(),
+            config_store: self.config_store.clone(),
+            catalogs: self.catalogs.clone(),
+            cli_providers: self.cli_providers.clone(),
+            token_sources: self.token_sources.clone(),
+            redactor: self.redactor.clone(),
+            redactor_secrets: self.redactor_secrets.clone(),
         }
     }
 
+    pub(crate) fn catalogs(&self) -> &Arc<GatewayCatalogs> {
+        &self.catalogs
+    }
+
+    pub(crate) fn cli_providers(&self) -> &crate::cli_providers::CliProvidersCache {
+        &self.cli_providers
+    }
+
+    pub(crate) fn local_cli_cache(&self) -> &crate::local_cli::LocalCliCache {
+        &self.local_cli_cache
+    }
+
+    pub(crate) fn token_sources(&self) -> &crate::provider_runtime::TokenSourceCache {
+        &self.token_sources
+    }
+
+    pub(crate) fn channel_outbox_notify(&self) -> &Arc<tokio::sync::Notify> {
+        &self.channel_outbox_notify
+    }
+
+    pub(crate) fn notify_channel_outbox(&self) {
+        self.channel_outbox_notify.notify_one();
+    }
+
+    pub(crate) fn has_channels(&self) -> bool {
+        self.has_channels.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    pub(crate) fn set_has_channels(&self, present: bool) {
+        self.has_channels
+            .store(present, std::sync::atomic::Ordering::Release);
+    }
+
+    pub(crate) fn metrics_epoch(&self) -> u64 {
+        self.metrics_epoch
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    pub(crate) fn bump_metrics_epoch(&self) {
+        self.metrics_epoch
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+    }
+
     pub fn status(&self) -> RuntimeStatus {
-        (*self.status.load_full()).clone()
+        self.snapshot.load_full().status.clone()
     }
 
     pub(crate) fn pool(&self) -> Arc<SqlitePool> {
@@ -154,6 +273,14 @@ impl RuntimeState {
 
     pub(crate) fn agent_runtime(&self) -> Arc<AgentRuntime> {
         self.runtime.clone()
+    }
+
+    pub fn conversation_commit_notifier(&self) -> Arc<rushdino_agent::ConversationCommitNotifier> {
+        self.runtime.commit_notifier()
+    }
+
+    pub fn live_stream_bus(&self) -> Arc<rushdino_agent::engine::live_stream::LiveStreamBus> {
+        self.live_stream_bus.clone()
     }
 
     pub fn background_processes(
@@ -166,12 +293,63 @@ impl RuntimeState {
         self.system_broker.clone()
     }
 
+    pub(crate) fn config_store(&self) -> &Arc<ConfigStore> {
+        &self.config_store
+    }
+
     pub(crate) fn config_path(&self) -> &Path {
-        &self.config_path
+        self.config_store.config_path()
     }
 
     pub(crate) fn credentials_path(&self) -> &Path {
-        &self.credentials_path
+        self.config_store.credentials_path()
+    }
+
+    pub(crate) fn redactor(&self) -> &Arc<SecretRedactor> {
+        &self.redactor
+    }
+
+    pub(crate) fn update_redactor(&self, credentials: &CredentialsConfig) {
+        update_redactor_secrets_if_changed(
+            &self.redactor,
+            &self.redactor_secrets,
+            credentials.clone().with_env_fallbacks().secret_values(),
+        );
+    }
+
+    pub(crate) fn update_redactor_from_env_credentials(&self, credentials: &CredentialsConfig) {
+        update_redactor_secrets_if_changed(
+            &self.redactor,
+            &self.redactor_secrets,
+            credentials.secret_values(),
+        );
+    }
+
+    pub(crate) fn sync_thinking_level(&self, config: &AppConfig) {
+        let parsed = config
+            .agent
+            .thinking_level
+            .as_deref()
+            .and_then(ThinkingLevel::parse);
+        *self
+            .thinking_level_override
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = parsed;
+    }
+
+    fn apply_runtime(
+        &self,
+        config: Arc<AppConfig>,
+        engine: Option<Arc<AgentEngine>>,
+        status: RuntimeStatus,
+    ) {
+        let trusted_proxies = parse_trusted_proxies(&config);
+        self.snapshot.store(Arc::new(RuntimeSnapshot {
+            config,
+            engine,
+            status,
+            trusted_proxies,
+        }));
     }
 
     pub(crate) fn update_available(
@@ -180,46 +358,40 @@ impl RuntimeState {
         engine: Arc<AgentEngine>,
         status: RuntimeStatus,
     ) {
-        self.runtime
-            .set_permission_policy(config.security.permission_policy);
-        self.runtime.set_sandbox(config.security.sandbox);
-        self.config.store(config);
-        self.engine.store(Some(engine));
-        self.status.store(Arc::new(status));
+        self.apply_runtime(config, Some(engine), status);
     }
 
-    /// Publishes a saved config whose changes need no engine rebuild, such as Main chat's
-    /// picked model, so the next run that names no model sees it.
+    /// Publishes a saved config whose changes need no engine rebuild, atomically swapping `config`
+    /// and `trusted_proxies` while keeping the current `engine` and `status`.
     pub(crate) fn update_config(&self, config: Arc<AppConfig>) {
-        self.config.store(config);
-    }
-
-    pub(crate) fn set_permission_policy(&self, policy: rushdino_common::config::PermissionPolicy) {
-        self.runtime.set_permission_policy(policy);
-    }
-
-    pub(crate) fn set_sandbox(&self, on: bool) {
-        self.runtime.set_sandbox(on);
-    }
-
-    /// The operator's Sandbox switch as the next shell launch reads it.
-    pub(crate) fn sandbox(&self) -> bool {
-        self.runtime.sandbox()
-    }
-
-    pub(crate) async fn lock_config_file(&self) -> Result<rushdino_common::config::ConfigLock> {
-        let path = self.config_path.clone();
-        tokio::task::spawn_blocking(move || rushdino_common::config::lock_config(&path))
-            .await
-            .map_err(|error| AppError::Agent(format!("configuration lock failed: {error}")))?
+        let trusted_proxies = parse_trusted_proxies(&config);
+        self.snapshot.rcu(|current| RuntimeSnapshot {
+            config: config.clone(),
+            engine: current.engine.clone(),
+            status: current.status.clone(),
+            trusted_proxies: trusted_proxies.clone(),
+        });
     }
 
     pub(crate) fn update_unavailable(&self, config: Arc<AppConfig>, status: RuntimeStatus) {
-        self.runtime
-            .set_permission_policy(config.security.permission_policy);
-        self.runtime.set_sandbox(config.security.sandbox);
-        self.config.store(config);
-        self.engine.store(None);
-        self.status.store(Arc::new(status));
+        self.apply_runtime(config, None, status);
     }
+}
+
+#[cfg(test)]
+pub(crate) fn update_redactor_secrets(redactor: &SecretRedactor, credentials: &CredentialsConfig) {
+    redactor.update_secrets(credentials.clone().with_env_fallbacks().secret_values());
+}
+
+pub(crate) fn update_redactor_secrets_if_changed(
+    redactor: &SecretRedactor,
+    last_secrets: &std::sync::Mutex<Option<Vec<String>>>,
+    secrets: Vec<String>,
+) {
+    let mut guard = last_secrets.lock().unwrap_or_else(|e| e.into_inner());
+    if guard.as_ref() == Some(&secrets) {
+        return;
+    }
+    redactor.update_secrets(secrets.clone());
+    *guard = Some(secrets);
 }

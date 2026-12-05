@@ -1,10 +1,10 @@
 use std::{
     path::PathBuf,
-    sync::{Arc, Weak},
+    sync::{Arc, RwLock, Weak},
 };
 
-use rushdino_common::{jev::JevClient, service_usage::ServiceUsageStore, Result};
-use rushdino_providers::Provider;
+use rushdino_common::{service_usage::ServiceUsageStore, Result};
+use rushdino_providers::{types::ThinkingLevel, Provider};
 use sqlx::SqlitePool;
 
 use crate::{
@@ -12,23 +12,13 @@ use crate::{
     agent_message_store::AgentMessageStore,
     agent_task_memory::AgentTaskMemory,
     conversation::ConversationManager,
-    danger::Guard,
-    engine::AgentConfig,
-    memory::MemoryManager,
+    engine::{turn_runner::AgentTurnCtx, AgentConfig},
+    jev::JevClient,
     runtime::AgentRuntime,
     skill_manager::SkillManager,
     system_broker::SharedSystemBroker,
-    tool_registry::{SessionToolContext, Tool, ToolRegistry},
-    tools::{
-        agent_turn::AgentTurnCtx, background_process::BackgroundProcessTool, bash::ShellExecTool,
-        channel_send::ChannelSendTool, file_edit::FileEditTool, file_read::FileReadTool,
-        file_write::FileWriteTool, generate_image::GenerateImageTool, glob_search::GlobSearchTool,
-        grep_search::GrepSearchTool, memory::MemoryTool, message_agent::MessageAgentTool,
-        present_message::PresentMessageTool, request_user_input::RequestUserInputTool,
-        routines::RoutinesTool, send_message::SendUserTool, skill_load::SkillLoadTool,
-        skill_search::SkillSearchTool,
-        team_tasks::TeamTasksTool, web_fetch::WebFetchTool, web_search::WebSearchTool,
-    },
+    tool_registry::{SessionToolContext, ToolContributor, ToolRegistry},
+    tools::BuiltinToolContributor,
     tracing::{ModelIdentity, SpanOpener, TraceStore},
 };
 
@@ -37,32 +27,34 @@ pub struct EngineBuildInput {
     pub provider: Arc<Provider>,
     pub pool: Arc<SqlitePool>,
     pub home_dir: PathBuf,
-    pub brave_api_key: Option<String>,
-    pub brave_search_endpoint: String,
+    pub tinyfish_api_key: Option<String>,
+    pub tinyfish_search_endpoint: String,
     /// Hosts `web_search` may reach even when they resolve to private addresses.
     pub allowed_external_hosts: Vec<String>,
     pub gemini_api_key: Option<String>,
     pub config: AgentConfig,
+    /// Shared runtime thinking-level override owned by the caller (e.g. `RuntimeState`).
+    pub thinking_level_override: Option<Arc<RwLock<Option<ThinkingLevel>>>>,
     pub runtime: Arc<AgentRuntime>,
     pub system_broker: SharedSystemBroker,
     pub jev: Option<Arc<JevClient>>,
-    pub review_jev: Option<Arc<JevClient>>,
     pub tracing_config: rushdino_common::config::TracingConfig,
     pub trace_secrets: Vec<String>,
+    /// Optional live shared redactor owned by the server runtime so credential updates apply without rebuild.
+    pub shared_redactor: Option<Arc<rushdino_security::SecretRedactor>>,
     pub safety: Arc<crate::safety::Safety>,
     pub capabilities: rushdino_common::config::CapabilitiesConfig,
     pub background: Option<Arc<dyn crate::background_model::BackgroundProviderSource>>,
     /// The server's background processes; they outlive the engine (ADR 0060).
     pub background_processes: Arc<crate::background_processes::BackgroundProcesses>,
-    /// Additional in-process tools supplied by the server crate (e.g. `list_spaces`, `capabilities`).
-    pub extra_tools: Vec<Arc<dyn Tool>>,
+    /// Additional tool contributors supplied by the server crate (e.g. `ServerCoreToolContributor`).
+    pub tool_contributors: Vec<Arc<dyn ToolContributor>>,
 }
 
 pub struct EngineDeps {
     pub pool: Arc<SqlitePool>,
     pub conversation: Arc<ConversationManager>,
     pub tool_registry: Arc<ToolRegistry>,
-    pub memory: Arc<MemoryManager>,
     pub skill_manager: Arc<SkillManager>,
     pub agent_manager: Arc<AgentManager>,
     pub task_memory: Arc<AgentTaskMemory>,
@@ -85,52 +77,40 @@ pub fn build_engine_deps(
         provider,
         pool,
         home_dir,
-        brave_api_key,
-        brave_search_endpoint,
+        tinyfish_api_key,
+        tinyfish_search_endpoint,
         allowed_external_hosts,
         gemini_api_key,
         config,
+        thinking_level_override: _,
         runtime,
         system_broker,
         jev,
-        review_jev,
         tracing_config,
         trace_secrets,
+        shared_redactor,
         safety,
         capabilities,
         background: _,
         background_processes,
-        extra_tools,
+        tool_contributors,
     } = input;
     let usage_store = Arc::new(ServiceUsageStore::new(pool.clone()));
     let jev = jev.map(|client| Arc::new((*client).clone().with_usage_store(usage_store.clone())));
-    let tool_metrics = Arc::new(crate::tool_call_metrics::ToolCallMetricsStore::new(
+    let redactor = shared_redactor
+        .unwrap_or_else(|| Arc::new(rushdino_security::SecretRedactor::new(trace_secrets)));
+    let tool_metrics = Arc::new(crate::tool_call_metrics::ToolCallMetricsStore::with_redactor(
         pool.clone(),
         jev.clone().filter(|_| config.tool_evaluation),
-        trace_secrets.clone(),
+        redactor.clone(),
     ));
-    let guard = Guard::new_with_switches(
-        system_broker.clone(),
-        jev.clone(),
-        trace_secrets.clone(),
-        home_dir.clone(),
-        crate::seatbelt::shell_fence().is_some(),
-        Some(Arc::new(crate::approval_review::Reviewer::new(
-            review_jev,
-            trace_secrets.clone(),
-            pool.as_ref().clone(),
-        ))),
-        runtime.permission_policy_handle(),
-        runtime.sandbox_handle(),
-    );
-    let tracer = TraceStore::new(
+    let tracer = TraceStore::with_redactor(
         pool.clone(),
-        trace_secrets,
+        redactor,
         tracing_config.max_excerpt_bytes,
         tracing_config.channel_capacity,
     );
     let spans = SpanOpener::new(tracer.clone(), trace_identity);
-    let memory = Arc::new(MemoryManager::new(home_dir.clone()));
     let skills = Arc::new(
         SkillManager::new(home_dir.join("skills")).with_disabled(capabilities.disabled_skills),
     );
@@ -146,87 +126,51 @@ pub fn build_engine_deps(
         home_dir.join("agents"),
     ));
 
-    let conversation = Arc::new(ConversationManager::new(pool.clone()));
+    let commit_notifier = runtime.commit_notifier();
+    tracer.set_commit_notifier(commit_notifier.clone());
+    let conversation = Arc::new(
+        ConversationManager::new(pool.clone()).with_commit_notifier(commit_notifier.clone()),
+    );
 
-    // Clone all variables needed inside Arc::new_cyclic closures before they
-    // capture them. The closures are SYNC so all construction inside must be sync.
-    let home_c = home_dir.clone();
-    let brave_c = brave_api_key.clone();
-    let system_broker_c = system_broker.clone();
-    let usage_c = usage_store.clone();
-    let pool_c = pool.clone();
-    let tool_timeout = config.tool_timeout_secs;
     let images = Arc::new(
         crate::images::ImageGenerator::new(gemini_api_key, home_dir.join("documents/images"))
             .with_image_broker(system_broker.clone())
-            .with_usage_store(usage_c.clone()),
+            .with_usage_store(usage_store.clone()),
     );
     let process_launcher = Arc::new(super::background_processes::ProcessLauncher {
         processes: background_processes,
-        guard: guard.clone(),
         broker: system_broker.clone(),
         home: home_dir.clone(),
         safety,
+        tracer: Some(tracer.clone()),
     });
 
-    let file_states = Arc::new(crate::file_state::FileStateStore::default());
-    let message_store_c = message_store.clone();
-    let agent_manager_c = agent_manager.clone();
-    let images_c = images.clone();
-    let launcher_c = process_launcher.clone();
-    let registry = Arc::new_cyclic(|_| {
-        let shell_exec = ShellExecTool::new(
-            tool_timeout,
-            system_broker_c.clone(),
-            home_c.clone(),
-            guard.clone(),
-        );
-
-        let r = ToolRegistry::new();
-        // Build WebSearchTool.
-        let web_search = WebSearchTool::new(brave_search_endpoint.clone(), brave_c)
-            .with_allowed_hosts(allowed_external_hosts.clone())
-            .with_usage_store(usage_c.clone());
-        r.register(web_search);
-        r.register(FileReadTool::new(home_c.clone(), file_states.clone()));
-        r.register(FileWriteTool::new(home_c.clone(), file_states.clone()));
-        r.register(FileEditTool::new(home_c.clone(), file_states.clone()));
-        r.register(GlobSearchTool::new(home_c.clone()));
-        r.register(GrepSearchTool::new(home_c.clone()));
-        r.register(shell_exec);
-        r.register(PresentMessageTool::new());
-        r.register(RequestUserInputTool::new(system_broker_c.clone()));
-        r.register(SendUserTool::new(pool_c.clone()));
-        r.register(ChannelSendTool::new(pool_c.clone()));
-        r.register(MessageAgentTool::new(
-            message_store_c.clone(),
-            agent_manager_c.clone(),
-        ));
-        r.register(TeamTasksTool::new(
-            pool_c.clone(),
-            message_store_c,
-            agent_manager_c,
-        ));
-        r.register(MemoryTool::new(
-            pool_c.clone(),
-            message_store.clone(),
-            agent_manager.clone(),
-        ));
-        r.register(RoutinesTool::new(pool_c, agent_manager.clone()));
-        r.register(BackgroundProcessTool::new(launcher_c));
-        r.register(GenerateImageTool::new(images_c));
-        r.register(SkillSearchTool::new(skills.clone()));
-        r.register(SkillLoadTool::new(skills.clone()));
-        r
+    let file_states = Arc::new(crate::file_state::FileStateStore::with_pool(
+        crate::file_state::StalePolicy::default(),
+        pool.clone(),
+    ));
+    let registry = Arc::new(ToolRegistry::new());
+    registry.register_contributor(&BuiltinToolContributor {
+        home_dir: home_dir.clone(),
+        pool: pool.clone(),
+        provider: provider.clone(),
+        system_broker: system_broker.clone(),
+        agent_manager: agent_manager.clone(),
+        message_store: message_store.clone(),
+        skills: skills.clone(),
+        tool_registry: Arc::downgrade(&registry),
+        file_states,
+        images: images.clone(),
+        process_launcher: process_launcher.clone(),
+        usage_store,
+        tinyfish_search_endpoint,
+        tinyfish_api_key,
+        allowed_external_hosts,
+        tool_timeout_secs: config.tool_timeout_secs,
+        commit_notifier,
     });
-
-    // Build WebFetchTool, attaching the provider.
-    let web_fetch = WebFetchTool::new()
-        .with_provider(provider.clone())
-        .with_allowed_hosts(allowed_external_hosts);
-    registry.register(web_fetch);
-    for tool in extra_tools {
-        registry.insert(tool);
+    for contributor in tool_contributors {
+        registry.register_contributor(contributor.as_ref());
     }
 
     let mut turn_out = None;
@@ -237,7 +181,6 @@ pub fn build_engine_deps(
             provider: provider.clone(),
             registry: Arc::downgrade(&registry),
             session_ctx: weak.clone(),
-            memory: memory.clone(),
             skill_manager: skills.clone(),
             config: config.clone(),
             spans: spans.clone(),
@@ -251,7 +194,6 @@ pub fn build_engine_deps(
         pool: pool.clone(),
         conversation,
         tool_registry: registry,
-        memory,
         skill_manager: skills,
         agent_manager,
         message_store,

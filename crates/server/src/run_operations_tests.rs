@@ -77,8 +77,8 @@ async fn state(home: &std::path::Path) -> crate::runtime_state::RuntimeState {
         .unwrap(),
     );
     let runtime = Arc::new(rushdino_agent::AgentRuntime::new(pool.clone()));
-    let broker = Arc::new(crate::system_broker::LocalSystemBroker::new(
-        crate::input_request_gate::InputRequestGate::new(),
+    let broker = Arc::new(crate::broker::LocalSystemBroker::new(
+        crate::input_request_gate::InputRequestGate::for_tests(),
         runtime.clone(),
     ));
     let state = crate::runtime_state::RuntimeState::new(
@@ -101,7 +101,8 @@ async fn state(home: &std::path::Path) -> crate::runtime_state::RuntimeState {
 
 #[tokio::test]
 async fn start_replays_original_admission_without_engine_skills_or_current_defaults() {
-    use rushdino_common::{commands::CommandStatus, AppError};
+    use rushdino_common::AppError;
+    use super::RunOperationStatus;
     let home = tempfile::tempdir().unwrap();
     let state = state(home.path()).await;
     // There is deliberately no engine, config file, installed skill or provider credential.
@@ -114,7 +115,7 @@ async fn start_replays_original_admission_without_engine_skills_or_current_defau
                 "conversationId":null,"sessionId":null,
                 "profileId":null,"model":null,"thinkingMode":null
             },
-            "conversationId":"desktop", "relaySessionId":null
+            "conversationId":"desktop"
         })
         .to_string(),
     );
@@ -157,7 +158,7 @@ async fn start_replays_original_admission_without_engine_skills_or_current_defau
     )
     .await
     .unwrap();
-    assert_eq!(replay.status, CommandStatus::Accepted);
+    assert_eq!(replay.status, RunOperationStatus::Accepted);
     assert!(replay.replayed);
     assert_eq!(
         serde_json::to_value(replay.data.unwrap()).unwrap(),
@@ -204,14 +205,14 @@ async fn start_replays_original_admission_without_engine_skills_or_current_defau
     )
     .await
     .unwrap();
-    assert_eq!(pending.status, CommandStatus::Unknown);
+    assert_eq!(pending.status, RunOperationStatus::Unknown);
     assert!(pending.data.is_none());
     assert!(!pending.replayed);
 }
 
 #[tokio::test]
 async fn observations_distinguish_timeout_actionable_and_failed_work_without_leaking_errors() {
-    use rushdino_common::commands::CommandStatus;
+    use super::RunOperationStatus;
     let home = tempfile::tempdir().unwrap();
     let state = state(home.path()).await;
     assert!(matches!(
@@ -230,7 +231,6 @@ async fn observations_distinguish_timeout_actionable_and_failed_work_without_lea
             &state,
             None,
             serde_json::from_value(json!({"id":"absent","timeoutMs":0})).unwrap(),
-            super::WaitExecution::ShellFree
         )
         .await,
         Err(rushdino_common::AppError::NotFound(_))
@@ -242,32 +242,22 @@ async fn observations_distinguish_timeout_actionable_and_failed_work_without_lea
         turn: rushdino_agent::caller::Turn::Main,
         ..Default::default()
     };
-    assert!(super::wait(
-        &state,
-        Some(&caller),
-        serde_json::from_value(json!({"id":"observed","timeoutMs":1})).unwrap(),
-        super::WaitExecution::Shell
-    )
-    .await
-    .is_err());
     let direct = super::wait(
         &state,
         Some(&caller),
         serde_json::from_value(json!({"id":"observed","timeoutMs":1})).unwrap(),
-        super::WaitExecution::ShellFree,
     )
     .await
     .unwrap();
-    assert_eq!(direct.status, CommandStatus::Accepted);
+    assert_eq!(direct.status, RunOperationStatus::Accepted);
     let timeout = super::wait(
         &state,
         None,
         serde_json::from_value(json!({"id":"observed","timeoutMs":0})).unwrap(),
-        super::WaitExecution::ShellFree,
     )
     .await
     .unwrap();
-    assert_eq!(timeout.status, CommandStatus::Accepted);
+    assert_eq!(timeout.status, RunOperationStatus::Accepted);
     assert_eq!(
         serde_json::to_value(timeout.data.unwrap()).unwrap()["run"]["outcome"],
         "pending"
@@ -281,20 +271,18 @@ async fn observations_distinguish_timeout_actionable_and_failed_work_without_lea
         &state,
         None,
         serde_json::from_value(json!({"id":"observed","timeoutMs":0})).unwrap(),
-        super::WaitExecution::ShellFree,
     )
     .await
     .unwrap();
-    assert_eq!(actionable.status, CommandStatus::Succeeded);
+    assert_eq!(actionable.status, RunOperationStatus::Succeeded);
     let terminal = super::wait(
         &state,
         None,
         serde_json::from_value(json!({"id":"observed","until":"terminal","timeoutMs":0})).unwrap(),
-        super::WaitExecution::ShellFree,
     )
     .await
     .unwrap();
-    assert_eq!(terminal.status, CommandStatus::Accepted);
+    assert_eq!(terminal.status, RunOperationStatus::Accepted);
     runtime
         .mark_failed("observed", "secret-credential-value")
         .await
@@ -303,11 +291,10 @@ async fn observations_distinguish_timeout_actionable_and_failed_work_without_lea
         &state,
         None,
         serde_json::from_value(json!({"id":"observed","until":"terminal","timeoutMs":0})).unwrap(),
-        super::WaitExecution::ShellFree,
     )
     .await
     .unwrap();
-    assert_eq!(failed.status, CommandStatus::Succeeded);
+    assert_eq!(failed.status, RunOperationStatus::Succeeded);
     let data = serde_json::to_value(failed.data.unwrap()).unwrap();
     assert_eq!(data["run"]["outcome"], "failure");
     assert!(!data.to_string().contains("secret-credential-value"));
@@ -326,11 +313,10 @@ async fn observations_distinguish_timeout_actionable_and_failed_work_without_lea
         &state,
         None,
         serde_json::from_value(json!({"id":"observed","timeoutMs":0})).unwrap(),
-        super::WaitExecution::ShellFree,
     )
     .await
     .unwrap();
-    assert_eq!(unknown.status, CommandStatus::Unknown);
+    assert_eq!(unknown.status, RunOperationStatus::Unknown);
     assert!(unknown.data.is_none());
 }
 
@@ -407,7 +393,6 @@ async fn standalone_chat_survives_provider_refresh() {
                 "id":run.data.unwrap().run.id,"until":"terminal","timeoutMs":10000
             }))
             .unwrap(),
-            super::WaitExecution::ShellFree,
         )
         .await
         .unwrap();
@@ -434,6 +419,175 @@ async fn standalone_chat_survives_provider_refresh() {
             .unwrap(),
         0
     );
+    state.engine().unwrap().stop_background_work().await;
+    provider.abort();
+}
+
+async fn setup_fixture_engine(
+    home: &std::path::Path,
+) -> (crate::runtime_state::RuntimeState, tokio::task::JoinHandle<()>) {
+    use axum::{response::Json, routing::post, Router};
+    use rushdino_common::{
+        config::{AuthMethod, ChatModelChoice, ProfileSecrets, Provider, ProviderProfile},
+    };
+    let state = state(home).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = listener.local_addr().unwrap();
+    let provider = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            Router::new().route(
+                "/v1/responses",
+                post(|| async {
+                    Json(json!({
+                        "output": [{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Atomic ok."}]}],
+                        "usage": {"input_tokens":5,"output_tokens":3,"total_tokens":8}
+                    }))
+                }),
+            ),
+        )
+        .await
+        .unwrap();
+    });
+    let mut config = (*state.config()).clone();
+    config.db_path = home.join("data.db");
+    config.profiles = vec![ProviderProfile {
+        id: "local-fixture".into(),
+        name: "local-fixture".into(),
+        provider_kind: Provider::OpenAI,
+        auth_method: AuthMethod::OAuth,
+        base_url: Some(format!("http://{endpoint}/v1")),
+    }];
+    config.chat_model_choice = Some(ChatModelChoice {
+        profile_id: "local-fixture".into(),
+        model: "fixture".into(),
+    });
+    config.save_to_path(state.config_path()).unwrap();
+    rushdino_common::CredentialsConfig {
+        profiles: [(
+            "local-fixture".into(),
+            ProfileSecrets {
+                access_token: Some("local-fixture-only".into()),
+                ..Default::default()
+            },
+        )]
+        .into_iter()
+        .collect(),
+        ..Default::default()
+    }
+    .save_to_path(state.credentials_path())
+    .unwrap();
+    crate::provider_runtime::refresh_runtime_from_disk(&state, None)
+        .await
+        .unwrap();
+    (state, provider)
+}
+
+#[tokio::test]
+async fn atomic_admission_rolls_back_both_tables_under_update_maintenance_and_allows_retry() {
+    let home = tempfile::tempdir().unwrap();
+    let (state, provider) = setup_fixture_engine(home.path()).await;
+
+    sqlx::query(
+        "INSERT INTO update_maintenance (singleton,generation,expires_at) VALUES (1,1,unixepoch()+60)",
+    )
+    .execute(state.pool().as_ref())
+    .await
+    .unwrap();
+
+    let err = super::start(
+        &state,
+        "operator",
+        None,
+        "req-atomic",
+        serde_json::from_value(json!({"message":"hello atomic"})).unwrap(),
+    )
+    .await
+    .err()
+    .unwrap();
+    assert!(err.to_string().contains("update_maintenance"), "{err}");
+
+    let receipts: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM runtime_run_command_admissions")
+        .fetch_one(state.pool().as_ref())
+        .await
+        .unwrap();
+    let runs: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM runtime_runs")
+        .fetch_one(state.pool().as_ref())
+        .await
+        .unwrap();
+    assert_eq!(receipts, 0, "receipt row must roll back cleanly");
+    assert_eq!(runs, 0, "run row must roll back cleanly");
+
+    sqlx::query("DELETE FROM update_maintenance")
+        .execute(state.pool().as_ref())
+        .await
+        .unwrap();
+
+    let retry = super::start(
+        &state,
+        "operator",
+        None,
+        "req-atomic",
+        serde_json::from_value(json!({"message":"hello atomic"})).unwrap(),
+    )
+    .await
+    .unwrap();
+    assert!(!retry.replayed);
+    let run_id = retry.data.unwrap().run.id;
+    let _ = super::wait(
+        &state,
+        None,
+        serde_json::from_value(json!({"id":run_id,"until":"terminal","timeoutMs":10000})).unwrap(),
+    )
+    .await
+    .unwrap();
+
+    state.engine().unwrap().stop_background_work().await;
+    provider.abort();
+}
+
+#[tokio::test]
+async fn atomic_admission_concurrent_identical_requests_share_receipt_and_mismatch_conflicts() {
+    let home = tempfile::tempdir().unwrap();
+    let (state, provider) = setup_fixture_engine(home.path()).await;
+
+    let first_input: super::StartRunInput = serde_json::from_value(json!({"message":"race"})).unwrap();
+    let second_input: super::StartRunInput = serde_json::from_value(json!({"message":"race"})).unwrap();
+    let (a, b) = tokio::join!(
+        super::start(&state, "operator", None, "req-race", first_input),
+        super::start(&state, "operator", None, "req-race", second_input),
+    );
+    let (a, b) = (a.unwrap(), b.unwrap());
+    assert_ne!(a.replayed, b.replayed);
+    let a_id = a.data.unwrap().run.id;
+    let b_id = b.data.unwrap().run.id;
+    assert_eq!(a_id, b_id);
+
+    let runs: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM runtime_runs")
+        .fetch_one(state.pool().as_ref())
+        .await
+        .unwrap();
+    assert_eq!(runs, 1);
+
+    let conflict = super::start(
+        &state,
+        "operator",
+        None,
+        "req-race",
+        serde_json::from_value(json!({"message":"different payload"})).unwrap(),
+    )
+    .await
+    .err()
+    .unwrap();
+    assert!(matches!(conflict, rushdino_common::AppError::Conflict(_)), "{conflict}");
+
+    let _ = super::wait(
+        &state,
+        None,
+        serde_json::from_value(json!({"id":a_id,"until":"terminal","timeoutMs":10000})).unwrap(),
+    )
+    .await
+    .unwrap();
     state.engine().unwrap().stop_background_work().await;
     provider.abort();
 }

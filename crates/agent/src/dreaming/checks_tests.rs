@@ -1,5 +1,6 @@
 use super::{
-    guidance_form, lost_qualifier, qualifiers_at_add, relation, valid_claim_scope, Claim, Relation,
+    guidance_agent_id, guidance_form, guidance_target_supported, lost_qualifier, qualifiers_at_add,
+    relation, valid_claim_scope, Claim, Relation,
 };
 
 fn claim(scope: &str, polarity: &str, conditions: &str) -> Claim {
@@ -115,4 +116,33 @@ fn claim_scopes_are_structured() {
     assert!(!valid_claim_scope("this project"));
     assert!(!valid_claim_scope("target:"));
     assert!(!valid_claim_scope("project:alpha-1"));
+}
+
+#[test]
+fn guidance_targets_support_main_and_valid_peer_agents_only() {
+    assert!(guidance_target_supported(Some("main")));
+    assert_eq!(guidance_agent_id(Some("main")), None);
+
+    assert!(guidance_target_supported(Some("agent:writer")));
+    assert_eq!(guidance_agent_id(Some("agent:writer")), Some("writer"));
+    assert!(guidance_target_supported(Some("agent:code-rev_1")));
+    assert_eq!(
+        guidance_agent_id(Some("agent:code-rev_1")),
+        Some("code-rev_1")
+    );
+
+    for rejected in [
+        None,
+        Some(""),
+        Some("agent:"),
+        Some("agent:main"),
+        Some("agent:bad/id"),
+        Some("skill:review"),
+        Some("tool:bash"),
+        Some("team"),
+        Some("user_preferences"),
+    ] {
+        assert!(!guidance_target_supported(rejected), "{rejected:?}");
+        assert_eq!(guidance_agent_id(rejected), None, "{rejected:?}");
+    }
 }

@@ -100,14 +100,13 @@ impl SettingsView {
         self.spawn_api(
             cx,
             async move { api.get_json("/api/mcp/status").await },
-            |view, result, cx| {
+            |view, result, _| {
                 view.connectors_loading = false;
                 view.connectors = Some(
                     result
                         .map_err(|err| err.message)
                         .and_then(|value| parse_connectors(&value)),
                 );
-                cx.notify();
             },
         );
     }

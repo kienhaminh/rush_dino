@@ -84,7 +84,7 @@ async fn create_test_app_with_state(home: &Path) -> (axum::Router, rushdino_serv
     .await
     .expect("build app");
     (
-        crate::support::signed::sign_as_operator(app, state.hmac_auth.secret.clone()),
+        crate::support::signed::sign_as_operator(app, state.hmac_secret_for_tests().to_vec()),
         state,
     )
 }
@@ -477,38 +477,23 @@ async fn team_activity_lists_pages_filters_and_reads_messages_without_mutating_t
         assert_eq!(status_filtered["items"][0]["id"], id);
     }
 
-    let (status, detail) = send_json(
-        &app,
-        Method::GET,
-        "/api/team-activity/detail-parent",
-        json!({}),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(detail["message"]["id"], "detail-parent");
+    let store = rushdino_agent::AgentMessageStore::new(pool.clone().into());
+    let detail_msg = store.get("detail-parent").await.unwrap().unwrap();
+    let (replies, replies_truncated) = store.replies("detail-parent").await.unwrap();
+    assert_eq!(detail_msg.id, "detail-parent");
     assert_eq!(
-        detail["replies"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|item| item["id"].as_str().unwrap())
-            .collect::<Vec<_>>(),
+        replies.iter().map(|item| item.id.as_str()).collect::<Vec<_>>(),
         ["reply-older", "reply-newer"]
     );
-    assert_eq!(detail["repliesTruncated"], false);
-    assert_eq!(detail["message"]["read"], false);
+    assert!(!replies_truncated);
+    assert!(!detail_msg.read);
 
-    let (_, bounded_detail) = send_json(
-        &app,
-        Method::GET,
-        "/api/team-activity/many-parent",
-        json!({}),
-    )
-    .await;
-    assert_eq!(bounded_detail["replies"].as_array().unwrap().len(), 100);
-    assert_eq!(bounded_detail["replies"][0]["id"], "many-reply-000");
-    assert_eq!(bounded_detail["replies"][99]["id"], "many-reply-099");
-    assert_eq!(bounded_detail["repliesTruncated"], true);
+    let (bounded_replies, bounded_truncated) = store.replies("many-parent").await.unwrap();
+    assert_eq!(bounded_replies.len(), 100);
+    assert_eq!(bounded_replies[0].id, "many-reply-000");
+    assert_eq!(bounded_replies[99].id, "many-reply-099");
+    assert!(bounded_truncated);
+    assert!(store.get("missing").await.unwrap().is_none());
 
     // `since` keeps messages at or after an instant, in any RFC 3339 offset.
     let (_, recent) = send_json(
@@ -539,8 +524,6 @@ async fn team_activity_lists_pages_filters_and_reads_messages_without_mutating_t
         let (status, _) = send_json(&app, Method::GET, uri, json!({})).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{uri}");
     }
-    let (status, _) = send_json(&app, Method::GET, "/api/team-activity/missing", json!({})).await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
 
     let unchanged: Vec<(String, i32, String)> = sqlx::query_as(
         "SELECT id, read, state FROM agent_messages WHERE id NOT LIKE 'many-%' ORDER BY id",
@@ -711,38 +694,35 @@ async fn http_rejects_caller_tokens_while_in_process_memory_and_messaging_work()
         conversation_id: Some("desktop".into()),
         ..Default::default()
     };
-    let sent = rushdino_agent::runtime_context::with_tool_execution_context(
-        ctx.clone(),
-        engine
-            .tool_registry()
-            .get("message_agent")
-            .expect("message_agent")
-            .execute(json!({
+    let sent = engine
+        .tool_registry()
+        .get("message_agent")
+        .expect("message_agent")
+        .execute_with_context(
+            &ctx,
+            json!({
                 "to": "cli-receiver",
                 "content": "Rows are clean."
-            })),
-    )
-    .await
-    .expect("message_agent");
+            }),
+        )
+        .await
+        .expect("message_agent");
     assert!(sent.contains("cli-receiver"), "{sent}");
 
     sqlx::query(
-        "INSERT INTO derived_records (id,scope,kind,subject,attribute,claim_scope,polarity,text,status,created_at,updated_at,memory_scope) \
-         VALUES ('tea','global','memory','drink','tea','global','positive','The user drinks oolong tea.','active','now','now','general')",
+        "INSERT INTO derived_records (id,kind,subject,attribute,claim_scope,polarity,text,status,created_at,updated_at,memory_scope) \
+         VALUES ('tea','memory','drink','tea','global','positive','The user drinks oolong tea.','active','now','now','general')",
     )
     .execute(state.pool().as_ref())
     .await
     .unwrap();
-    let recalled = rushdino_agent::runtime_context::with_tool_execution_context(
-        ctx,
-        engine
-            .tool_registry()
-            .get("memory")
-            .expect("memory")
-            .execute(json!({"action": "search_memory", "query": "oolong"})),
-    )
-    .await
-    .expect("memory search");
+    let recalled = engine
+        .tool_registry()
+        .get("memory")
+        .expect("memory")
+        .execute_with_context(&ctx, json!({"action": "search_memory", "query": "oolong"}))
+        .await
+        .expect("memory search");
     let recalled: Value = serde_json::from_str(&recalled).expect("recall JSON");
     assert_eq!(
         recalled["memory"][0]["text"], "The user drinks oolong tea.",
@@ -750,8 +730,8 @@ async fn http_rejects_caller_tokens_while_in_process_memory_and_messaging_work()
     );
 
     let pool = db::init_pool(&home.join("data.db")).await.unwrap();
-    let rows: Vec<(String, String, String)> = sqlx::query_as(
-        "SELECT from_agent, queue_key, permission_policy FROM agent_messages WHERE to_agent = 'cli-receiver' ORDER BY created_at",
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT from_agent, queue_key FROM agent_messages WHERE to_agent = 'cli-receiver' ORDER BY created_at",
     )
     .fetch_all(&pool)
     .await
@@ -759,11 +739,7 @@ async fn http_rejects_caller_tokens_while_in_process_memory_and_messaging_work()
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert_eq!(
         rows[0],
-        (
-            "cli-sender".into(),
-            "cli-receiver@desktop".into(),
-            "standard".into()
-        )
+        ("cli-sender".into(), "cli-receiver@desktop".into())
     );
     pool.close().await;
     let _ = std::fs::remove_dir_all(home);
@@ -876,105 +852,32 @@ async fn per_bot_memory_api_persists_and_stays_isolated_from_global_recall() {
     let create_resp = app.clone().oneshot(create_req).await.unwrap();
     assert_eq!(create_resp.status(), StatusCode::OK);
 
-    let put_req = Request::builder()
-        .method(Method::PUT)
-        .uri("/api/agents/research-scout/memory")
-        .header("content-type", "application/json")
-        .body(Body::from(
-            json!({ "content": "Prefer primary RFC drafts and secret-bot-marker-77." }).to_string(),
-        ))
+    let task_memory = rushdino_agent::agent_task_memory::AgentTaskMemory::new(state.pool());
+    task_memory
+        .save_bot_memory(
+            "research-scout",
+            "Prefer primary RFC drafts and secret-bot-marker-77.",
+            "operator",
+        )
+        .await
         .unwrap();
-    let put_resp = app.clone().oneshot(put_req).await.unwrap();
-    assert_eq!(put_resp.status(), StatusCode::OK);
-    let put_bytes = to_bytes(put_resp.into_body(), usize::MAX).await.unwrap();
-    let body: Value = serde_json::from_slice(&put_bytes).unwrap();
+    let versions = task_memory.seat_notes("research-scout").await.unwrap();
     assert_eq!(
-        body["content"],
-        "Prefer primary RFC drafts and secret-bot-marker-77."
+        versions.first().map(|v| v.text.as_str()),
+        Some("Prefer primary RFC drafts and secret-bot-marker-77.")
     );
 
-    let get_resp = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .method(Method::GET)
-                .uri("/api/agents/research-scout/memory")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(get_resp.status(), StatusCode::OK);
-    let fetched_bytes = to_bytes(get_resp.into_body(), usize::MAX).await.unwrap();
-    let fetched: Value = serde_json::from_slice(&fetched_bytes).unwrap();
-    assert_eq!(
-        fetched["content"],
-        "Prefer primary RFC drafts and secret-bot-marker-77."
-    );
-
-    // Main has no seat notes: the endpoint is for peer bots only.
-    let main_resp = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .method(Method::GET)
-                .uri("/api/agents/main/memory")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(main_resp.status(), StatusCode::BAD_REQUEST);
-
-    // The seat notes are rows: undo saves the previous version again, here none, and export
-    // under bot scope shows them; General export never does.
-    let undo = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .method(Method::POST)
-                .uri("/api/agents/research-scout/memory/undo")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(undo.status(), StatusCode::OK);
-    let undone: Value =
-        serde_json::from_slice(&to_bytes(undo.into_body(), usize::MAX).await.unwrap()).unwrap();
-    assert_eq!(undone["content"], "");
-    assert_eq!(undone["versions"].as_array().unwrap().len(), 2, "{undone}");
+    // The seat notes are rows: undo saves the previous version again, here none.
+    task_memory.undo_bot_memory("research-scout").await.unwrap();
+    let versions_after = task_memory.seat_notes("research-scout").await.unwrap();
+    assert_eq!(versions_after.first().map(|v| v.text.as_str()), Some(""));
+    assert_eq!(versions_after.len(), 2, "{versions_after:?}");
     assert!(
         !home.join("agents/research-scout/MEMORY.md").exists(),
         "seat notes are no longer a file"
     );
-    let export = |scope: &'static str| {
-        let app = app.clone();
-        async move {
-            let response = app
-                .oneshot(
-                    Request::builder()
-                        .method(Method::GET)
-                        .uri(format!("/api/memory/export?scope={scope}"))
-                        .body(Body::empty())
-                        .unwrap(),
-                )
-                .await
-                .unwrap();
-            assert_eq!(response.status(), StatusCode::OK);
-            String::from_utf8(
-                to_bytes(response.into_body(), usize::MAX)
-                    .await
-                    .unwrap()
-                    .to_vec(),
-            )
-            .unwrap()
-        }
-    };
-    assert!(!export("general").await.contains("secret-bot-marker-77"));
 
     // A bot's private task log never reaches another turn's recall.
-    let task_memory = rushdino_agent::agent_task_memory::AgentTaskMemory::new(state.pool());
     task_memory
         .append_task(
             "research-scout",
@@ -990,8 +893,9 @@ async fn per_bot_memory_api_persists_and_stays_isolated_from_global_recall() {
     let recall = rushdino_agent::recall::memory::MemoryRecall::new(
         rushdino_agent::observations::ObservationStore::new(state.pool()),
     );
+    let recall_ctx = rushdino_agent::ToolExecutionContext::default();
     let raw = recall
-        .run(json!({ "query": "private-task-token-99", "maxResults": 5 }))
+        .run(&recall_ctx, json!({ "query": "private-task-token-99", "maxResults": 5 }))
         .await
         .expect("recall run");
     let parsed: Value = serde_json::from_str(&raw).expect("parse recall JSON");
@@ -1001,6 +905,143 @@ async fn per_bot_memory_api_persists_and_stays_isolated_from_global_recall() {
         "private per-bot task log leaked: {parsed}"
     );
     assert_eq!(parsed["observations"], json!([]), "{parsed}");
+
+    let _ = std::fs::remove_dir_all(home);
+}
+
+#[tokio::test]
+async fn runtime_view_reports_full_deduped_tools_and_migration_unrestricts_legacy_bots() {
+    let home = std::env::temp_dir().join(format!(
+        "rushdino-team-runtime-{}",
+        uuid::Uuid::new_v4()
+    ));
+    let (app, state) = create_test_app_with_state(&home).await;
+    let pool = state.pool();
+
+    // Verify new custom peer bots default to unrestricted tools (`NULL`) and expose the full
+    // teammate toolset without duplicate entries in `/api/agents/:id/runtime`.
+    let (status, created) = send_json(
+        &app,
+        Method::POST,
+        "/api/agents",
+        json!({
+            "name": "omni-bot",
+            "description": "Full tool peer bot",
+            "systemPrompt": "You help with everything."
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+
+    let (status, peer_runtime) =
+        send_json(&app, Method::GET, "/api/agents/omni-bot/runtime", json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{peer_runtime}");
+    let mut enabled_peer_tools = Vec::new();
+    let mut all_peer_tools = Vec::new();
+    for section in peer_runtime["toolSections"].as_array().unwrap() {
+        for tool in section["tools"].as_array().unwrap() {
+            let id = tool["id"].as_str().unwrap().to_owned();
+            all_peer_tools.push(id.clone());
+            if tool["enabled"].as_bool().unwrap_or(false) {
+                enabled_peer_tools.push(id);
+            }
+        }
+    }
+    let unique_peer: std::collections::HashSet<&String> = all_peer_tools.iter().collect();
+    assert_eq!(
+        all_peer_tools.len(),
+        unique_peer.len(),
+        "duplicate tool entries in peer runtime: {all_peer_tools:?}"
+    );
+    for expected in [
+        "bash",
+        "read",
+        "write",
+        "edit",
+        "glob",
+        "grep",
+        "web_search",
+        "web_fetch",
+        "request_user_input",
+        "send_user",
+        "channel_send",
+    ] {
+        assert!(
+            enabled_peer_tools.iter().any(|id| id == expected),
+            "peer runtime missing enabled tool `{expected}`: {enabled_peer_tools:?}"
+        );
+    }
+    assert!(!all_peer_tools.iter().any(|id| id == "message"));
+
+    // Verify Main and peer bots expose the exact same unified tool set with zero duplicates.
+    let (status, main_runtime) =
+        send_json(&app, Method::GET, "/api/agents/main/runtime", json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{main_runtime}");
+    let mut enabled_main_tools = Vec::new();
+    let mut all_main_tools = Vec::new();
+    for section in main_runtime["toolSections"].as_array().unwrap() {
+        for tool in section["tools"].as_array().unwrap() {
+            let id = tool["id"].as_str().unwrap().to_owned();
+            all_main_tools.push(id.clone());
+            if tool["enabled"].as_bool().unwrap_or(false) {
+                enabled_main_tools.push(id);
+            }
+        }
+    }
+    let unique_main: std::collections::HashSet<&String> = all_main_tools.iter().collect();
+    assert_eq!(
+        all_main_tools.len(),
+        unique_main.len(),
+        "duplicate tool entries in main runtime: {all_main_tools:?}"
+    );
+    assert!(!all_main_tools.iter().any(|id| id == "message"));
+    enabled_peer_tools.sort();
+    enabled_main_tools.sort();
+    assert_eq!(enabled_peer_tools, enabled_main_tools);
+
+    // Verify migration clears legacy default `bash, read` and starter-bot lists while preserving
+    // custom tool restrictions and `__no_tools__`.
+    let now = "2026-12-01T00:00:00.000Z";
+    for (id, tools) in [
+        ("legacy-default", "bash, read"),
+        ("build-lead", "read, glob, grep, bash"),
+        ("custom-only", "read, glob"),
+        ("mute-bot", "__no_tools__"),
+    ] {
+        sqlx::query(
+            "INSERT INTO bots (id, display_name, description, system_prompt, tools, created_at, updated_at) \
+             VALUES (?, ?, '', 'prompt', ?, ?, ?)",
+        )
+        .bind(id)
+        .bind(id)
+        .bind(tools)
+        .bind(now)
+        .bind(now)
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+    }
+    let migration_sql = include_str!(
+        "../../../common/migrations/20261201120000_unrestrict_default_bot_tools.sql"
+    );
+    sqlx::query(migration_sql)
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+    let load_tools = |id: &'static str| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, Option<String>>("SELECT tools FROM bots WHERE id = ?")
+                .bind(id)
+                .fetch_one(pool.as_ref())
+                .await
+                .unwrap()
+        }
+    };
+    assert_eq!(load_tools("legacy-default").await, None);
+    assert_eq!(load_tools("build-lead").await, None);
+    assert_eq!(load_tools("custom-only").await.as_deref(), Some("read, glob"));
+    assert_eq!(load_tools("mute-bot").await.as_deref(), Some("__no_tools__"));
 
     let _ = std::fs::remove_dir_all(home);
 }

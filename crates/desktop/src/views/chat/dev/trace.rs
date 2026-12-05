@@ -18,6 +18,7 @@ use gpui_component::{
     spinner::Spinner,
     v_flex,
 };
+use gpui_kit_assets::IconName as KitIcon;
 
 use super::model::{
     NO_SPANS, NO_TRACES, PAGE, SpanFilter, StatusFilter, TimeFilter, TraceDetail, TraceList,
@@ -29,12 +30,12 @@ use crate::fonts::MONO_FONT_FAMILY;
 use crate::state::AppState;
 use crate::theme::{
     ActiveRushTheme as _, RADIUS_SM, RushTheme, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY,
-    TYPE_TITLE, dialog_entrance, dialog_surface, icon_button, secondary_button, segmented,
+    TYPE_TITLE, icon_button, secondary_button, segmented,
 };
 use crate::views::metrics::model::Slot;
 
-const LOAD_TITLE: &str = "Unable to load workspace";
-const LOAD_HINT: &str = "Check your local server connection and try again.";
+const LOAD_TITLE: &str = "Unable to load trace";
+const LOAD_HINT: &str = "Check your connection and try again.";
 
 pub struct TraceBrowser {
     app_state: Entity<AppState>,
@@ -57,7 +58,7 @@ pub struct TraceBrowser {
 /// Opens the browser for `trace_id` in a dialog sized to the window.
 pub fn open_trace(app_state: Entity<AppState>, trace_id: String, window: &mut Window, cx: &mut App) {
     let browser = cx.new(|cx| TraceBrowser::new(app_state, trace_id, cx));
-    window.open_dialog(cx, move |d, window, cx| {
+    window.open_dialog(cx, move |d, window, _| {
         let size = window.viewport_size();
         let w = (f32::from(size.width) - 48.0).clamp(640.0, 1200.0);
         let h = (f32::from(size.height) - 160.0).clamp(360.0, 720.0);
@@ -65,8 +66,9 @@ pub fn open_trace(app_state: Entity<AppState>, trace_id: String, window: &mut Wi
             .p_0()
             .close_button(false)
             .child(div().h(px(h)).child(browser.clone()))
-            .entrance(dialog_entrance())
-            .map(|d| dialog_surface(d, cx.rush_theme()))
+            .when(cfg!(feature = "visual-snapshot"), |d| {
+                d.entrance(gpui_component::dialog::DialogEntrance::None)
+            })
     });
 }
 
@@ -254,6 +256,7 @@ impl TraceBrowser {
                 let origin = self.origin.clone();
                 this.child(
                     secondary_button("trace-back")
+                        .small()
                         .label("Back to original trace")
                         .on_click(cx.listener(move |b, _, _, cx| b.show_trace(origin.clone(), cx))),
                 )
@@ -270,13 +273,14 @@ impl TraceBrowser {
             ))
             .child(
                 icon_button("trace-refresh")
-                    .icon(IconName::Redo)
+                    .icon(KitIcon::RotateCw)
                     .tooltip("Refresh traces")
                     .disabled(loading)
                     .on_click(cx.listener(|b, _, _, cx| b.refresh(cx))),
             )
             .child(
                 secondary_button("trace-done")
+                    .small()
                     .label("Done")
                     .on_click(|_, window, cx| window.close_dialog(cx)),
             )
@@ -295,6 +299,7 @@ impl TraceBrowser {
         let entity = cx.entity();
         let options = options.to_vec();
         secondary_button(id)
+            .small()
             .label(label(chosen))
             .icon(IconName::ChevronDown)
             .dropdown_menu(move |menu, _, _| {
@@ -362,6 +367,7 @@ impl TraceBrowser {
                 .justify_between()
                 .child(
                     secondary_button("trace-prev")
+                        .small()
                         .label("Previous")
                         .disabled(self.offset == 0)
                         .on_click(cx.listener(|b, _, _, cx| b.page(false, cx))),
@@ -369,6 +375,7 @@ impl TraceBrowser {
                 .child(muted(label, rush))
                 .child(
                     secondary_button("trace-next")
+                        .small()
                         .label("Next")
                         .disabled(self.offset + PAGE >= total)
                         .on_click(cx.listener(|b, _, _, cx| b.page(true, cx))),
@@ -475,16 +482,17 @@ impl TraceBrowser {
                         .items_center()
                         .rounded(RADIUS_SM)
                         .cursor_pointer()
-                        .when(on_path && !selected, |this| this.bg(rush.danger.opacity(0.06)))
+                        .when(on_path && !selected, |this| this.bg(rush.danger_surface))
                         .when(selected, |this| this.bg(rush.selection))
                         .hover(|st| st.bg(rush.fill))
                         .on_click(cx.listener(move |b, _, _, cx| {
                             b.selected = Some(id.clone());
                             cx.notify();
                         }))
-                        .child(div().w(px(24.0)).when(row.has_children, |this| {
+                        .child(div().w(px(16.0)).when(row.has_children, |this| {
                             this.child(
                                 icon_button(SharedString::from(format!("trace-toggle-{i}")))
+                                    .xsmall()
                                     .icon(if collapsed { IconName::ChevronRight } else { IconName::ChevronDown })
                                     .tooltip(if collapsed { format!("Expand {}", s.name) } else { format!("Collapse {}", s.name) })
                                     .on_click(cx.listener(move |b, _, _, cx| {
@@ -570,7 +578,7 @@ impl TraceBrowser {
             .child(
                 h_flex()
                     .gap_1()
-                    .child(mono(s.kind.to_uppercase(), rush))
+                    .child(mono(s.kind.clone(), rush))
                     .when(is_cause, |this| {
                         this.child(div().font_family(MONO_FONT_FAMILY).text_size(TYPE_MICRO).text_color(rush.danger).child("· root cause"))
                     }),
@@ -601,7 +609,7 @@ impl TraceBrowser {
                         div()
                             .p_2()
                             .rounded(RADIUS_SM)
-                            .bg(rush.fill)
+                            .bg(rush.sunken)
                             .font_family(MONO_FONT_FAMILY)
                             .text_size(TYPE_MICRO)
                             .text_color(rush.text)
@@ -657,7 +665,7 @@ fn loading_state(rush: &RushTheme) -> AnyElement {
         .gap_2()
         .items_center()
         .child(Spinner::new().small())
-        .child(muted("Loading workspace…", rush))
+        .child(muted("Loading trace…", rush))
         .into_any_element()
 }
 
@@ -677,6 +685,7 @@ fn error_state(
         .child(
             h_flex().pt_1().child(
                 secondary_button(id)
+                    .small()
                     .label("Try again")
                     .on_click(cx.listener(move |b, _, _, cx| retry(b, cx))),
             ),

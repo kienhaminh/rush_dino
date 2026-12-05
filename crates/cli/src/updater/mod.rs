@@ -5,8 +5,13 @@ use std::time::Duration;
 use clap::{Subcommand, ValueEnum};
 #[cfg(test)]
 use rushdino_common::updates::StagedUpdate;
+#[cfg(test)]
+use rushdino_common::updates::settings_path;
+pub use rushdino_common::updates::UpdateMode;
+use rushdino_common::updates::{
+    read_settings, write_settings as write_shared_settings, UpdateSettings,
+};
 use rushdino_common::{init, updates, AppError, Result};
-use serde::{Deserialize, Serialize};
 
 mod release;
 mod staging;
@@ -26,29 +31,40 @@ use watchdog::{
     probe_health, run_managed_at, spawn_server_at, stop_child, terminate_child, WatchdogPolicy,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ValueEnum)]
-#[serde(rename_all = "lowercase")]
-pub enum UpdateMode {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum UpdateModeArg {
     Off,
     Download,
     Auto,
 }
 
-#[derive(Debug, Default, Serialize, Deserialize)]
-struct Settings {
-    mode: Option<UpdateMode>,
+impl From<UpdateModeArg> for UpdateMode {
+    fn from(value: UpdateModeArg) -> Self {
+        match value {
+            UpdateModeArg::Off => Self::Off,
+            UpdateModeArg::Download => Self::Download,
+            UpdateModeArg::Auto => Self::Auto,
+        }
+    }
 }
+
+#[cfg(test)]
+type Settings = UpdateSettings;
 
 #[derive(Debug, Subcommand)]
 pub enum UpdateAction {
     Status,
     Mode {
-        mode: UpdateMode,
+        mode: UpdateModeArg,
     },
     Check,
     Apply,
     /// Retry a failed version after correcting its reported problem
     Retry,
+    /// Clear a pinned/beta version hold so automatic stable updates resume
+    Unhold,
+    /// Roll back an interrupted update left in validation phase
+    Repair,
     #[command(hide = true)]
     ValidateServer,
     #[command(hide = true)]
@@ -76,6 +92,9 @@ pub async fn execute(action: UpdateAction) -> Result<()> {
                     .map(|mode| mode.as_str())
                     .unwrap_or("auto (managed release installations only)")
             );
+            if let Some(held) = settings.held_version.as_deref() {
+                println!("held version: {held}");
+            }
             for name in ["check.json", "last-update.json", "installing.json"] {
                 if let Ok(contents) = std::fs::read_to_string(home.join("updates").join(name)) {
                     println!("{name}: {}", contents.trim());
@@ -89,7 +108,10 @@ pub async fn execute(action: UpdateAction) -> Result<()> {
             }
         }
         UpdateAction::Mode { mode } => {
-            write_settings(&home, Settings { mode: Some(mode) })?;
+            let mode: UpdateMode = mode.into();
+            let mut settings = read_settings(&home)?;
+            settings.mode = Some(mode);
+            write_settings(&home, settings)?;
             println!("Update mode set to {}", mode.as_str());
         }
         UpdateAction::Check => match updates::stage_latest(&home).await? {
@@ -107,6 +129,20 @@ pub async fn execute(action: UpdateAction) -> Result<()> {
             }
             let _ = std::fs::remove_file(home.join("updates/failure.json"));
             release::request_apply().await?;
+        }
+        UpdateAction::Unhold => {
+            let mut settings = read_settings(&home)?;
+            let previous = settings.held_version.take();
+            write_settings(&home, settings)?;
+            match previous {
+                Some(version) => {
+                    println!("Cleared version hold on {version}; automatic stable updates resumed")
+                }
+                None => println!("No version hold was active"),
+            }
+        }
+        UpdateAction::Repair => {
+            staging::repair_failed_install(&home).await?;
         }
         UpdateAction::Apply => {
             release::request_apply().await?;
@@ -127,16 +163,6 @@ pub async fn execute(action: UpdateAction) -> Result<()> {
         }
     }
     Ok(())
-}
-
-impl UpdateMode {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Off => "off",
-            Self::Download => "download",
-            Self::Auto => "auto",
-        }
-    }
 }
 
 /// Entry point of the installed native service; it keeps the server running and applies updates.
@@ -186,33 +212,8 @@ async fn sleep_until(instant: tokio::time::Instant) {
     tokio::time::sleep_until(instant).await;
 }
 
-fn settings_path(home: &Path) -> PathBuf {
-    home.join("updates/settings.json")
-}
-
-fn read_settings(home: &Path) -> Result<Settings> {
-    let path = settings_path(home);
-    match std::fs::read(path) {
-        Ok(bytes) => serde_json::from_slice(&bytes)
-            .map_err(|e| AppError::Validation(format!("invalid update settings: {e}"))),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Settings::default()),
-        Err(e) => Err(e.into()),
-    }
-}
-
-fn write_settings(home: &Path, settings: Settings) -> Result<()> {
-    updates::directory(home)?;
-    let bytes = serde_json::to_vec_pretty(&settings).map_err(|e| AppError::Agent(e.to_string()))?;
-    let path = settings_path(home);
-    let tmp = path.with_extension(format!("{:032x}.tmp", rand::random::<u128>()));
-    std::fs::write(&tmp, bytes)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
-    }
-    std::fs::rename(tmp, path)?;
-    Ok(())
+fn write_settings(home: &Path, settings: UpdateSettings) -> Result<()> {
+    write_shared_settings(home, &settings)
 }
 
 fn acquire_lock(home: &Path) -> Result<std::fs::File> {

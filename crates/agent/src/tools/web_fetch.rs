@@ -1,6 +1,8 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use schemars::JsonSchema;
+use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
@@ -14,13 +16,23 @@ use rushdino_providers::{
 };
 use rushdino_security::validation::{validate_and_resolve_url_async, ValidationError};
 
-use crate::tool_registry::Tool;
+use crate::tool_contract::{ToolAvailability, ToolCategory, ToolContext, ToolMetadata, TypedTool};
 
 const DEFAULT_MAX_CHARS: usize = 50_000;
 const DEFAULT_MAX_RESPONSE_BYTES: usize = 2_000_000;
 const DEFAULT_TIMEOUT_SECS: u64 = 30;
 const LLM_INPUT_LIMIT: usize = 40_000;
 const LLM_EXTRACT_MAX_TOKENS: u32 = 2048;
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WebFetchArgs {
+    /// HTTP or HTTPS URL to fetch.
+    pub url: String,
+    /// Maximum characters to return (truncates when exceeded).
+    #[schemars(range(min = 100))]
+    pub max_chars: Option<u64>,
+}
 
 pub struct WebFetchTool {
     max_chars: usize,
@@ -59,49 +71,41 @@ impl Default for WebFetchTool {
 }
 
 #[async_trait]
-impl Tool for WebFetchTool {
+impl TypedTool for WebFetchTool {
+    type Args = WebFetchArgs;
+    type Output = Value;
+
     fn name(&self) -> &str {
         "web_fetch"
     }
 
-    fn concurrency_safe(&self) -> bool {
-        true
+    fn metadata(&self) -> ToolMetadata {
+        ToolMetadata::builtin(
+            "web_fetch",
+            ToolCategory::Web,
+            ToolAvailability::FullWorkspace,
+        )
+        .with_concurrency_safe(true)
     }
 
     fn description(&self) -> &str {
         "Fetch and extract readable content from a URL (HTML, JSON, or plain text). Use for lightweight page access without browser automation."
     }
 
-    fn parameters(&self) -> Value {
-        json!({
-            "type": "object",
-            "properties": {
-                "url": {"type": "string", "description": "HTTP or HTTPS URL to fetch."},
-                "maxChars": {"type": "number", "description": "Maximum characters to return (truncates when exceeded).", "minimum": 100}
-            },
-            "required": ["url"]
-        })
-    }
-
-    async fn execute(&self, args: Value) -> Result<String> {
-        let url_str = args
-            .get("url")
-            .and_then(Value::as_str)
-            .ok_or_else(|| AppError::Validation("url is required".to_owned()))?;
-
+    async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
+        let url_str = args.url.as_str();
         let max_chars = args
-            .get("maxChars")
-            .and_then(Value::as_u64)
+            .max_chars
             .map(|n| n as usize)
             .unwrap_or(self.max_chars)
             .max(100)
             .min(self.max_chars);
 
-        let mut current_url_str = url_str.to_owned();
+        let mut current_url_str = args.url.clone();
         let mut hops = 0usize;
         const MAX_REDIRECTS: usize = 3;
 
-        let res = loop {
+        let mut res = loop {
             let (url, resolved_addrs) =
                 validate_and_resolve_url_async(&current_url_str, &self.allowed_external_hosts)
                     .await
@@ -173,20 +177,37 @@ impl Tool for WebFetchTool {
             .unwrap_or("")
             .to_lowercase();
 
-        let body = res
-            .bytes()
-            .await
-            .map_err(|e| AppError::Agent(format!("web fetch body error: {e}")))?;
+        if let Some(len) = res.content_length() {
+            if len > self.max_response_bytes as u64 {
+                return Ok(json!({
+                    "url": url_str,
+                    "status": status.as_u16(),
+                    "contentType": content_type,
+                    "error": format!("Response body truncated: {len} bytes (max {})", self.max_response_bytes),
+                    "truncated": true
+                }));
+            }
+        }
 
-        if body.len() > self.max_response_bytes {
-            return serde_json::to_string_pretty(&json!({
-                "url": url_str,
-                "status": status.as_u16(),
-                "contentType": content_type,
-                "error": format!("Response body truncated: {} bytes (max {})", body.len(), self.max_response_bytes),
-                "truncated": true
-            }))
-            .map_err(|e| AppError::Agent(e.to_string()));
+        let mut body = Vec::new();
+        while let Some(chunk) = res
+            .chunk()
+            .await
+            .map_err(|e| AppError::Agent(format!("web fetch body error: {e}")))?
+        {
+            if body.len().saturating_add(chunk.len()) > self.max_response_bytes {
+                return Ok(json!({
+                    "url": url_str,
+                    "status": status.as_u16(),
+                    "contentType": content_type,
+                    "error": format!(
+                        "Response body truncated: exceeded max {} bytes",
+                        self.max_response_bytes
+                    ),
+                    "truncated": true
+                }));
+            }
+            body.extend_from_slice(&chunk);
         }
 
         let text = String::from_utf8_lossy(&body).to_string();
@@ -200,10 +221,9 @@ impl Tool for WebFetchTool {
         } else if content_type.contains("text/html") {
             let scoped = extract_main_content(&extracted);
             let plain = strip_html(&scoped);
-            let provider =
-                crate::model_choice::current_provider().or_else(|| self.provider.clone());
+            let provider = ctx.turn_provider.clone().or_else(|| self.provider.clone());
             extracted = if let Some(provider) = provider {
-                match extract_with_llm(&provider, url_str, &plain).await {
+                match extract_with_llm(&provider, url_str, &plain, ctx).await {
                     Ok(summary) => summary,
                     Err(e) => {
                         tracing::warn!(url = url_str, error = %e, "LLM extraction failed, falling back to stripped text");
@@ -230,21 +250,19 @@ impl Tool for WebFetchTool {
             );
         }
 
-        let result = json!({
+        Ok(json!({
             "url": url_str,
             "status": status.as_u16(),
             "contentType": content_type,
             "truncated": truncated,
             "length": extracted.len(),
             "text": extracted
-        });
-
-        serde_json::to_string_pretty(&result).map_err(|e| AppError::Agent(e.to_string()))
+        }))
     }
 }
 
 fn extract_main_content(html: &str) -> String {
-    let lower = html.to_lowercase();
+    let lower = html.to_ascii_lowercase();
 
     if let Some(content) = extract_tag_content(html, &lower, "main") {
         return content;
@@ -266,7 +284,7 @@ fn extract_tag_content(html: &str, lower: &str, tag: &str) -> Option<String> {
 }
 
 fn strip_html(html: &str) -> String {
-    let html_lower = html.to_lowercase();
+    let html_lower = html.to_ascii_lowercase();
     let mut out = String::with_capacity(html.len() / 3);
     let mut i = 0;
 
@@ -333,7 +351,12 @@ fn strip_html(html: &str) -> String {
         .join("\n")
 }
 
-async fn extract_with_llm(provider: &Provider, url: &str, text: &str) -> Result<String> {
+async fn extract_with_llm(
+    provider: &Provider,
+    url: &str,
+    text: &str,
+    ctx: &ToolContext,
+) -> Result<String> {
     let truncated_text = if text.len() > LLM_INPUT_LIMIT {
         let boundary = text
             .char_indices()
@@ -376,11 +399,17 @@ async fn extract_with_llm(provider: &Provider, url: &str, text: &str) -> Result<
         thinking_level: Some(ThinkingLevel::Off),
         prompt_cache_key: None,
         system_layers: None,
+        mcp_bridge: None,
     };
 
-    let response =
-        crate::tracing::traced::chat(provider, request, crate::tracing::Purpose::WebFetch, None)
-            .await?;
+    let response = crate::tracing::traced::chat_with_context(
+        provider,
+        request,
+        crate::tracing::Purpose::WebFetch,
+        None,
+        Some(ctx),
+    )
+    .await?;
     Ok(response.content)
 }
 

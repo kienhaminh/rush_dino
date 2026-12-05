@@ -11,7 +11,7 @@ use gpui_kit_assets::IconName as KitIcon;
 use super::{OfficeSpaceView, TREE_WIDTH};
 use crate::models::space_office::{OfficeView, PageNode, page_title, search_pages, section_label, section_tree};
 use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
-use crate::theme::{RADIUS_MD, RushTheme, TYPE_MICRO, TYPE_SECONDARY, field_control, icon_button};
+use crate::theme::{RADIUS_MD, RushTheme, TYPE_MICRO, TYPE_SECONDARY, icon_button};
 
 impl OfficeSpaceView {
     pub(crate) fn render_tree(&mut self, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
@@ -28,8 +28,13 @@ impl OfficeSpaceView {
 
         let mut list: Vec<AnyElement> = Vec::new();
         list.push(
-            field_control(Input::new(&self.search))
-                .prefix(Icon::new(IconName::Search).small().text_color(rush.icon))
+            h_flex()
+                .h(px(30.0))
+                .px_2()
+                .gap_2()
+                .rounded(RADIUS_MD)
+                .child(Icon::new(IconName::Search).size(px(15.0)).text_color(rush.icon))
+                .child(div().flex_1().min_w_0().child(Input::new(&self.search).small().appearance(false)))
                 .into_any_element(),
         );
         list.push(
@@ -60,6 +65,7 @@ impl OfficeSpaceView {
             for section in ["team", "private"] {
                 let tree = section_tree(&pages, section);
                 let add = icon_button(SharedString::from(format!("office-new-{section}")))
+                    .xsmall()
                     .tooltip("New page")
                     .disabled(busy)
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -82,7 +88,7 @@ impl OfficeSpaceView {
         let header = window_drag(div().id("office-tree-header"))
             .h(WINDOW_HEADER_HEIGHT)
             .flex_shrink_0()
-            .pl(px(14.0))
+            .pl(crate::shell::LIGHTS_INSET)
             .pr(px(8.0))
             .flex()
             .items_center()
@@ -96,15 +102,13 @@ impl OfficeSpaceView {
             .w(px(TREE_WIDTH))
             .h_full()
             .flex_shrink_0()
-            .border_r_1()
-            .border_color(rush.hair)
             .child(header)
             .child(v_flex().id("office-tree-list").flex_1().min_h_0().overflow_y_scrollbar().px(px(6.0)).gap_px().children(list))
             .child(
                 div().px(px(6.0)).pb_2().child(
                     row("office-trash", view == OfficeView::Trash, rush)
                         .on_click(cx.listener(|this, _, _, cx| this.app_state.update(cx, |s, cx| s.office_show(OfficeView::Trash, cx))))
-                        .child(Icon::new(IconName::Delete).size(px(15.0)).text_color(rush.icon))
+                        .child(Icon::new(KitIcon::Trash).size(px(15.0)).text_color(rush.icon))
                         .child(div().flex_1().child("Trash"))
                         .when(trash_count > 0, |this| this.child(div().text_size(TYPE_MICRO).text_color(rush.text_subtle).child(trash_count.to_string()))),
                 ),
@@ -167,6 +171,7 @@ impl OfficeSpaceView {
                 .child(
                     div().invisible().group_hover("office-row", |s| s.visible()).child(
                     icon_button(SharedString::from(format!("office-add-{id}")))
+                        .xsmall()
                         .tooltip("New page inside")
                         .disabled(busy)
                         .on_click(cx.listener(move |this, _, _, cx| {

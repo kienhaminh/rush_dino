@@ -10,15 +10,20 @@ use rushdino_common::Result;
 
 use crate::{
     channels::{
-        get_channel, list_channel_messages, list_channels, set_participant_role, set_seat_role,
-        update_channel, ChannelMessageView, ChannelUpdate, ChannelView, ParticipantView,
+        channel_activity, channel_operator_ids, channel_people, channel_work, get_channel,
+        list_channel_messages, list_channels, update_channel, ChannelActivityItem,
+        ChannelMessageView, ChannelPersonView, ChannelUpdate, ChannelView, ChannelWorkItem,
+        PendingQuestion,
     },
+    routes::common::LimitQuery,
     state::AppState,
 };
 
 /// GET /api/channels — every channel, pending ones first.
 pub async fn list(State(state): State<AppState>) -> Result<Json<Vec<ChannelView>>> {
-    Ok(Json(list_channels(state.pool().as_ref()).await?))
+    Ok(Json(
+        list_channels(state.pool().as_ref(), &state.channel_platforms).await?,
+    ))
 }
 
 /// GET /api/channels/:id — one channel with its seats.
@@ -26,10 +31,12 @@ pub async fn get(
     Path(id): Path<String>,
     State(state): State<AppState>,
 ) -> Result<Json<ChannelView>> {
-    Ok(Json(get_channel(state.pool().as_ref(), &id).await?))
+    Ok(Json(
+        get_channel(state.pool().as_ref(), &state.channel_platforms, &id).await?,
+    ))
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UpdateChannelRequest {
     pub state: Option<String>,
@@ -42,59 +49,77 @@ pub async fn update(
     State(state): State<AppState>,
     Json(body): Json<UpdateChannelRequest>,
 ) -> Result<Json<ChannelView>> {
-    Ok(Json(
-        update_channel(
-            state.pool().as_ref(),
-            &id,
-            ChannelUpdate {
-                state: body.state,
-                notes: body.notes,
-            },
-        )
-        .await?,
-    ))
+    let view = update_channel(
+        state.pool().as_ref(),
+        &state.channel_platforms,
+        &id,
+        ChannelUpdate {
+            state: body.state,
+            notes: body.notes,
+        },
+    )
+    .await?;
+    state.runtime.notify_channel_outbox();
+    Ok(Json(view))
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct RoleRequest {
-    pub role: String,
-}
-
-/// PUT /api/channels/:id/seats/:bot — set a seated bot's role.
-pub async fn put_seat(
-    Path((id, bot)): Path<(String, String)>,
+/// GET /api/channels/:id/activity — what the bots did in the chat, newest first.
+pub async fn activity(
+    Path(id): Path<String>,
+    Query(query): Query<LimitQuery>,
     State(state): State<AppState>,
-    Json(body): Json<RoleRequest>,
-) -> Result<Json<ChannelView>> {
+) -> Result<Json<Vec<ChannelActivityItem>>> {
     Ok(Json(
-        set_seat_role(state.pool().as_ref(), &id, &bot, body.role.trim()).await?,
+        channel_activity(state.pool().as_ref(), &id, query.limit.unwrap_or(50)).await?,
     ))
 }
 
-#[derive(Debug, Deserialize)]
-pub struct MessagesQuery {
-    pub limit: Option<i64>,
+/// GET /api/channels/:id/tasks — what needs the operator from the chat, then tasks started there.
+pub async fn tasks(
+    Path(id): Path<String>,
+    State(state): State<AppState>,
+) -> Result<Json<Vec<ChannelWorkItem>>> {
+    let questions: Vec<PendingQuestion> = state
+        .input_gate
+        .list_pending()
+        .into_iter()
+        .map(|request| PendingQuestion {
+            request_id: request.request_id,
+            conversation_id: request.conversation_id,
+            title: request.payload.spec.title,
+            created_at: request.created_at,
+        })
+        .collect();
+    Ok(Json(
+        channel_work(state.pool().as_ref(), &id, &questions, chrono::Utc::now()).await?,
+    ))
 }
 
-/// GET /api/channels/:id/messages — the newest messages in and out, oldest first.
+/// GET /api/channels/:id/people — the operator, then everyone who wrote in the chat.
+pub async fn people(
+    Path(id): Path<String>,
+    State(state): State<AppState>,
+) -> Result<Json<Vec<ChannelPersonView>>> {
+    let pool = state.pool();
+    let operators =
+        channel_operator_ids(pool.as_ref(), Some(&state.channel_platforms), &id).await?;
+    Ok(Json(channel_people(pool.as_ref(), &id, &operators).await?))
+}
+
+/// GET /api/channels/:id/messages — the newest messages in and out, oldest first; a pending
+/// chat's held messages are its `held` incoming rows.
 pub async fn messages(
     Path(id): Path<String>,
-    Query(query): Query<MessagesQuery>,
+    Query(query): Query<LimitQuery>,
     State(state): State<AppState>,
 ) -> Result<Json<Vec<ChannelMessageView>>> {
     Ok(Json(
-        list_channel_messages(state.pool().as_ref(), &id, query.limit.unwrap_or(100)).await?,
-    ))
-}
-
-/// PUT /api/channel-participants/:platform/:user — set a person's role on a platform.
-pub async fn put_participant(
-    Path((platform, user)): Path<(String, String)>,
-    State(state): State<AppState>,
-    Json(body): Json<RoleRequest>,
-) -> Result<Json<ParticipantView>> {
-    Ok(Json(
-        set_participant_role(state.pool().as_ref(), &platform, &user, body.role.trim()).await?,
+        list_channel_messages(
+            state.pool().as_ref(),
+            &state.channel_platforms,
+            &id,
+            query.limit.unwrap_or(100),
+        )
+        .await?,
     ))
 }

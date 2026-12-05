@@ -15,34 +15,15 @@ pub enum TlsMode {
     Native,
 }
 
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum PermissionPolicy {
-    #[default]
-    Standard,
-    AutoReview,
-    FullAccess,
-}
-
-fn sandbox_on() -> bool {
-    true
-}
-
+/// Security settings for TLS, SSRF allowlist, and reverse-proxy rate limiting.
+/// Retired keys (`allowed_origins`, `permission_policy`, `sandbox`) in older configs are ignored on load.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SecurityConfig {
-    #[serde(default)]
-    pub permission_policy: PermissionPolicy,
-    /// Whether agent shells run in the write fence where the host has one; off, they run
-    /// without it, Build and Research turns included (docs/features/safety.md).
-    #[serde(default = "sandbox_on")]
-    pub sandbox: bool,
     pub tls_mode: TlsMode,
     /// Required when `tls_mode = "native"`.
     pub tls_cert: Option<PathBuf>,
     /// Required when `tls_mode = "native"`.
     pub tls_key: Option<PathBuf>,
-    /// Empty falls back to localhost-only CORS defaults.
-    pub allowed_origins: Vec<String>,
     /// SSRF: hosts explicitly allowed even if their IPs are in private ranges.
     pub allowed_external_hosts: Vec<String>,
     /// CIDR ranges of trusted reverse proxies whose X-Forwarded-For header is
@@ -55,12 +36,9 @@ pub struct SecurityConfig {
 impl Default for SecurityConfig {
     fn default() -> Self {
         Self {
-            permission_policy: PermissionPolicy::default(),
-            sandbox: true,
             tls_mode: TlsMode::Proxy,
             tls_cert: None,
             tls_key: None,
-            allowed_origins: vec!["http://localhost:28847".to_owned()],
             allowed_external_hosts: Vec::new(),
             trusted_proxies: Vec::new(),
         }
@@ -71,7 +49,7 @@ impl Default for SecurityConfig {
 /// `tool_selection`, `model_selection`, `model_routing`) in an older config are ignored.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AgentSection {
-    /// Use Jev (TypeSafe) for memory ranking, shell risk and tool evaluation. Off by default: the harness then makes none of those calls.
+    /// Use Jev (TypeSafe) for memory ranking and tool evaluation. Off by default: the harness then makes none of those calls.
     #[serde(default)]
     pub jev: bool,
     #[serde(default)]
@@ -144,20 +122,8 @@ impl Default for TracingConfig {
     }
 }
 
-/// Where the `machine.*` commands look.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(default)]
-pub struct CommandsConfig {
-    /// Home folder `machine.*` measures and cleans; defaults to the user's home.
-    pub machine_home: Option<PathBuf>,
-    /// Folder `machine.scan` walks; defaults to the data volume.
-    pub machine_scan_root: Option<PathBuf>,
-    /// Persistent snapshot file for `machine.scan`; defaults to `<data_dir>/machine-disk-snapshot.json`.
-    pub machine_snapshot_path: Option<PathBuf>,
-}
-
-/// Where to find the local CLIs RushDino drives as backends (Codex, Antigravity).
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+/// Where to find the local CLIs RushDino drives as backends (Codex, Antigravity, Claude, OpenCode).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct LocalClisConfig {
     /// Searched before `PATH` and the usual install directories.
     #[serde(default)]
@@ -166,6 +132,23 @@ pub struct LocalClisConfig {
     /// whose hidden folders a shell may not write. Default the user's home.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub home: Option<PathBuf>,
+    /// Also search `PATH` and standard system/home install directories (default `true`).
+    #[serde(default = "default_true")]
+    pub discover_system_paths: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+impl Default for LocalClisConfig {
+    fn default() -> Self {
+        Self {
+            bin_dirs: Vec::new(),
+            home: None,
+            discover_system_paths: true,
+        }
+    }
 }
 
 /// Failure limits and loop guards for autonomous work.
@@ -352,6 +335,17 @@ pub struct DreamingConfig {
     /// Characters all active Guidance may use in a prompt; past it the items with the weakest
     /// evidence retire first.
     pub guidance_budget_chars: usize,
+    /// Minutes a bot must stay idle before staged Dreaming changes commit silently
+    /// so hot prompt caches are not invalidated (0 commits immediately when not running).
+    pub idle_commit_cooldown_minutes: u32,
+    /// Enables bounded gap-driven quarantined web research during background dreams.
+    pub web_research_enabled: bool,
+    /// Maximum number of Learning Agenda items researched in a single dream.
+    pub max_research_per_dream: usize,
+    /// Minimum labeled turns before the calibration circuit breaker can trip.
+    pub calibration_min_labeled: i64,
+    /// Minimum opportunity/compliance agreement percentage (0-100) before pausing new Guidance.
+    pub calibration_min_agreement_percent: u32,
 }
 
 impl Default for DreamingConfig {
@@ -368,6 +362,11 @@ impl Default for DreamingConfig {
             harm_to_revert: 2,
             observation_window_days: 14,
             guidance_budget_chars: 2_000,
+            idle_commit_cooldown_minutes: 15,
+            web_research_enabled: false,
+            max_research_per_dream: 2,
+            calibration_min_labeled: 5,
+            calibration_min_agreement_percent: 80,
         }
     }
 }
@@ -425,7 +424,8 @@ pub struct AppConfig {
     pub fallback_profile_ids: Vec<String>,
     pub data_dir: PathBuf,
     pub db_path: PathBuf,
-    pub brave_search_endpoint: String,
+    #[serde(default = "default_tinyfish_search_endpoint")]
+    pub tinyfish_search_endpoint: String,
     /// models.dev catalog that says which wire API each OpenCode model speaks.
     #[serde(default = "default_opencode_metadata_url")]
     pub opencode_metadata_url: String,
@@ -456,8 +456,6 @@ pub struct AppConfig {
     #[serde(default)]
     pub auto_compaction: AutoCompactionConfig,
     #[serde(default)]
-    pub commands: CommandsConfig,
-    #[serde(default)]
     pub spaces: SpacesConfig,
 }
 
@@ -466,6 +464,10 @@ pub struct AppConfig {
 pub struct SpacesConfig {
     #[serde(default)]
     pub enabled: Vec<String>,
+}
+
+fn default_tinyfish_search_endpoint() -> String {
+    "https://api.search.tinyfish.ai".to_owned()
 }
 
 fn default_opencode_metadata_url() -> String {
@@ -484,7 +486,7 @@ impl Default for AppConfig {
             fallback_profile_ids: Vec::new(),
             db_path: home.join("data.db"),
             data_dir: home,
-            brave_search_endpoint: "https://api.search.brave.com/res/v1/web/search".to_owned(),
+            tinyfish_search_endpoint: default_tinyfish_search_endpoint(),
             opencode_metadata_url: default_opencode_metadata_url(),
             openai: ProviderModelConfig {
                 model: "gpt-6.2-sol".to_owned(),
@@ -503,7 +505,6 @@ impl Default for AppConfig {
             capabilities: CapabilitiesConfig::default(),
             compaction: CompactionConfig::default(),
             auto_compaction: AutoCompactionConfig::default(),
-            commands: CommandsConfig::default(),
             spaces: SpacesConfig::default(),
         }
     }

@@ -1,14 +1,28 @@
 //! Shared agent workspace, offline manager, skill, and view mapping helpers.
 
-use std::{collections::HashSet, path::Path};
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 
-use rushdino_agent::{AgentManager, SkillManager};
-use rushdino_common::{AppError, Result};
-use rushdino_security::policy::types::SandboxPolicy;
+use rushdino_agent::{
+    agent_message_store::{AgentMessageState, AgentMessageStore, SendMessageOptions},
+    humanize_agent_name,
+    team_ops::{normalize_agent_name, AssignWorkInput, OPERATOR_ID},
+    AgentLoop, AgentLoopRun, AgentLoopStore, AgentManager, AgentMessage, AgentTemplate,
+    BotTaskStore, CreateAgentLoopInput, PersistTeammateInput, Skill, SkillManager,
+    UpdateAgentLoopInput,
+};
+use rushdino_common::{AppConfig, AppError, Result};
 
-use crate::state::AppState;
+use crate::{
+    agent_runtime_view::{self, AgentSkillRecord, AgentToolSection},
+    runtime_state::RuntimeState,
+    state::AppState,
+};
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -22,8 +36,6 @@ pub struct AgentListItem {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rules: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub sandbox_policy: Option<SandboxPolicy>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub tools: Option<String>,
     pub inbox_enabled: bool,
     pub data_capable: bool,
@@ -31,14 +43,6 @@ pub struct AgentListItem {
     pub claim_tags: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub temperament: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub owns: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub anti_jobs: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub oversight: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub proof_requirements: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -94,21 +98,10 @@ pub struct AgentFileRecord {
     pub content: String,
 }
 
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AgentMemoryResponse {
-    pub agent_id: String,
-    pub content: String,
-    /// Every saved version, newest first.
-    pub versions: Vec<rushdino_agent::agent_task_memory::SeatNoteVersion>,
-}
-
-pub(crate) async fn offline_agent_manager(state: &AppState) -> Result<AgentManager> {
-    let manager = AgentManager::with_pool(state.pool(), state.config().data_dir.join("agents"));
+pub(crate) async fn offline_agent_manager(runtime: &RuntimeState) -> Result<AgentManager> {
+    let manager =
+        AgentManager::with_pool(runtime.pool(), runtime.config().data_dir.join("agents"));
     manager.hydrate().await?;
-    if let Some(spaces) = state.runtime.spaces() {
-        manager.set_space_teammates(spaces.active_teammates());
-    }
     Ok(manager)
 }
 
@@ -149,16 +142,11 @@ pub(crate) fn agent_to_list_item(
         description: agent.description,
         system_prompt: agent.system_prompt,
         rules: agent.rules,
-        sandbox_policy: agent.sandbox_policy,
         tools: agent.tools,
         inbox_enabled: agent.inbox_enabled,
         data_capable,
         claim_tags: agent.claim_tags,
         temperament: agent.temperament,
-        owns: agent.owns,
-        anti_jobs: agent.anti_jobs,
-        oversight: agent.oversight.map(|level| level.as_str().to_owned()),
-        proof_requirements: agent.proof_requirements,
         color: agent.color,
         avatar: agent.avatar,
         space_owner: agent.space_owner,
@@ -182,22 +170,77 @@ pub(crate) fn agent_to_list_item(
     }
 }
 
-pub(crate) fn humanize_agent_name(raw: &str) -> String {
-    raw.split('-')
-        .filter(|part| !part.is_empty())
-        .map(|part| {
-            let mut chars = part.chars();
-            match chars.next() {
-                Some(first) => {
-                    let mut title = first.to_uppercase().to_string();
-                    title.push_str(chars.as_str());
-                    title
+pub(crate) async fn hydrate_agent_items(
+    state: &AppState,
+    agents: Vec<AgentTemplate>,
+) -> Result<Vec<AgentListItem>> {
+    if agents.is_empty() {
+        return Ok(Vec::new());
+    }
+    let engine = state.engine_opt();
+    let agents_dir = state.config().data_dir.join("agents");
+    let agent_ids: Vec<String> = agents.iter().map(|agent| agent.name.clone()).collect();
+    let pending_inputs = state.input_gate.list_pending();
+    let mut statuses = match engine.as_ref() {
+        Some(engine) => {
+            engine
+                .derive_agent_statuses(&agent_ids, &pending_inputs)
+                .await?
+        }
+        None => {
+            rushdino_agent::derive_agent_statuses(
+                state.pool().as_ref(),
+                state.runtime.safety().auto_pause.as_ref(),
+                &pending_inputs,
+                &agent_ids,
+            )
+            .await?
+        }
+    };
+    Ok(agents
+        .into_iter()
+        .map(|agent| {
+            let workspace = agent_workspace(&agents_dir, &agent.name);
+            let status = statuses.remove(&agent.name).unwrap_or_default();
+            let (resolved_model, model_source) = match (&agent.profile_id, &agent.model) {
+                (Some(pid), Some(m)) if !pid.trim().is_empty() && !m.trim().is_empty() => {
+                    (Some(m.clone()), Some("pinned"))
                 }
-                None => String::new(),
+                _ => match engine.as_ref() {
+                    Some(engine) => {
+                        let choice = engine.resolve_agent_model(&agent);
+                        (Some(choice.model), Some(choice.source))
+                    }
+                    None => (agent.model.clone(), agent.model.as_ref().map(|_| "pinned")),
+                },
+            };
+            AgentListItem {
+                mood: status.mood,
+                active_task: status.active_task,
+                activity: status.activity,
+                pending_inbox_count: status.pending_inbox_count,
+                pending_approval_count: status.pending_approval_count,
+                last_completed_at: status.last_completed_at,
+                last_outcome: status.last_outcome,
+                last_outcome_at: status.last_outcome_at,
+                health: status.health,
+                resolved_model,
+                model_source,
+                ..agent_to_list_item(agent, workspace)
             }
         })
-        .collect::<Vec<_>>()
-        .join(" ")
+        .collect())
+}
+
+pub(crate) async fn hydrate_agent_item(
+    state: &AppState,
+    agent: AgentTemplate,
+) -> Result<AgentListItem> {
+    Ok(hydrate_agent_items(state, vec![agent])
+        .await?
+        .into_iter()
+        .next()
+        .expect("single agent hydrated into single item"))
 }
 
 pub(crate) fn parse_configured_ids(configured: Option<&str>) -> Vec<String> {
@@ -221,66 +264,6 @@ pub(crate) fn is_valid_agent_id(id: &str) -> bool {
     !id.is_empty() && !id.starts_with('.') && !id.contains('/') && !id.contains('\\')
 }
 
-pub(crate) async fn ensure_peer_bot_exists(state: &AppState, agent_id: &str) -> Result<()> {
-    if !is_valid_agent_id(agent_id) || agent_id == rushdino_agent::agent_manager::MAIN_BOT_ID {
-        return Err(AppError::Validation(
-            "per-bot scoped memory only applies to peer bots".to_owned(),
-        ));
-    }
-    let exists = match state.engine_opt() {
-        Some(engine) => engine.agent_manager().get(agent_id).is_some(),
-        None => offline_agent_manager(state).await?.get(agent_id).is_some(),
-    };
-    if !exists {
-        return Err(AppError::NotFound(format!("unknown agent: {agent_id}")));
-    }
-    Ok(())
-}
-
-fn seat_notes(state: &AppState) -> rushdino_agent::agent_task_memory::AgentTaskMemory {
-    rushdino_agent::agent_task_memory::AgentTaskMemory::new(state.pool())
-}
-
-async fn agent_memory(state: &AppState, agent_id: &str) -> Result<AgentMemoryResponse> {
-    let versions = seat_notes(state).seat_notes(agent_id).await?;
-    Ok(AgentMemoryResponse {
-        agent_id: agent_id.to_owned(),
-        content: versions.first().map(|v| v.text.clone()).unwrap_or_default(),
-        versions,
-    })
-}
-
-pub(crate) async fn read_agent_memory(
-    state: &AppState,
-    agent_id: &str,
-) -> Result<AgentMemoryResponse> {
-    ensure_peer_bot_exists(state, agent_id).await?;
-    agent_memory(state, agent_id).await
-}
-
-/// Saves the operator's seat notes as a new version.
-pub(crate) async fn write_agent_memory(
-    state: &AppState,
-    agent_id: &str,
-    content: &str,
-) -> Result<AgentMemoryResponse> {
-    ensure_peer_bot_exists(state, agent_id).await?;
-    seat_notes(state)
-        .save_bot_memory(agent_id, content, "operator")
-        .await?;
-    agent_memory(state, agent_id).await
-}
-
-/// Saves the version before the newest again.
-pub(crate) async fn undo_agent_memory(
-    state: &AppState,
-    agent_id: &str,
-) -> Result<AgentMemoryResponse> {
-    ensure_peer_bot_exists(state, agent_id).await?;
-    seat_notes(state).undo_bot_memory(agent_id).await?;
-    agent_memory(state, agent_id).await
-}
-
 pub(crate) fn format_bytes(bytes: u64) -> String {
     const KB: u64 = 1024;
     const MB: u64 = 1024 * KB;
@@ -291,4 +274,567 @@ pub(crate) fn format_bytes(bytes: u64) -> String {
     } else {
         format!("{bytes} B")
     }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillRecord {
+    pub name: String,
+    pub description: String,
+    pub instructions: String,
+    pub path: String,
+    pub tools: Vec<String>,
+    /// Bundled / system skills — not editable or deletable via the dashboard API.
+    pub is_built_in: bool,
+    pub enabled: bool,
+    /// Teammates that list the skill. Main can use any installed skill.
+    pub used_by: Vec<SkillUser>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillUser {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillsListResponse {
+    pub items: Vec<SkillRecord>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SelectableSkill {
+    pub name: String,
+    pub description: String,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SkillCatalogResponse {
+    pub items: Vec<SelectableSkill>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct UpsertSkillRequest {
+    pub name: String,
+    pub description: String,
+    pub instructions: String,
+    pub tools: Option<Vec<String>>,
+}
+
+async fn skill_users_map(state: &AppState) -> Result<HashMap<String, Vec<SkillUser>>> {
+    let templates = match state.engine_opt().as_ref() {
+        Some(engine) => engine.list_agent_templates(),
+        None => offline_agent_manager(&state.runtime).await?.list(),
+    };
+    let mut users = HashMap::<String, Vec<SkillUser>>::new();
+    for agent in templates {
+        let display = agent
+            .display_name
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or_else(|| humanize_agent_name(&agent.name));
+        for skill in parse_configured_ids(agent.skills.as_deref()) {
+            users.entry(skill).or_default().push(SkillUser {
+                id: agent.name.clone(),
+                name: display.clone(),
+            });
+        }
+    }
+    Ok(users)
+}
+
+pub(crate) fn list_skill_catalog(state: &AppState) -> Result<SkillCatalogResponse> {
+    let engine = state.engine_opt();
+    let config = state.config();
+    let skills = match engine.as_ref() {
+        Some(engine) => engine.list_skills()?,
+        None => offline_skill_manager(state).list()?,
+    };
+    let mut items: Vec<_> = skills
+        .into_iter()
+        .filter(|skill| !config.capabilities.disabled_skills.contains(&skill.name))
+        .map(|skill| SelectableSkill {
+            name: skill.name,
+            description: skill.description,
+            enabled: true,
+        })
+        .collect();
+    items.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(SkillCatalogResponse { items })
+}
+
+pub(crate) async fn list_skills_detailed(state: &AppState) -> Result<SkillsListResponse> {
+    let engine = state.engine_opt();
+    let config = state.config();
+    let mut users = skill_users_map(state).await?;
+    let offline_mgr = engine.is_none().then(|| offline_skill_manager(state));
+    let skill_mgr = engine
+        .as_ref()
+        .map(|e| e.skill_manager())
+        .or(offline_mgr.as_ref())
+        .expect("skill manager available");
+    let mut items = skill_mgr
+        .list()?
+        .into_iter()
+        .map(|skill| {
+            let space_owner = skill_mgr.space_owner(&skill.name);
+            let used_by = users.remove(&skill.name).unwrap_or_default();
+            map_skill(config.as_ref(), skill, used_by, space_owner.as_deref())
+        })
+        .collect::<Vec<_>>();
+    items.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(SkillsListResponse { items })
+}
+
+pub(crate) async fn upsert_user_skill(
+    state: &AppState,
+    payload: UpsertSkillRequest,
+) -> Result<SkillRecord> {
+    if is_built_in_skill_name(&payload.name) {
+        return Err(AppError::Validation(format!(
+            "cannot modify built-in skill {:?}",
+            payload.name
+        )));
+    }
+    let config = state.config();
+    let skill = Skill {
+        name: payload.name,
+        description: payload.description,
+        instructions: payload.instructions,
+        tools: payload.tools,
+        metadata: Default::default(),
+        license: None,
+        compatibility: None,
+    };
+    match state.engine_opt() {
+        Some(engine) => {
+            engine.save_skill(&skill)?;
+        }
+        None => {
+            offline_skill_manager(state).save(&skill)?;
+        }
+    }
+    let used_by = skill_users_map(state)
+        .await?
+        .remove(&skill.name)
+        .unwrap_or_default();
+    Ok(map_skill(config.as_ref(), skill, used_by, None))
+}
+
+pub(crate) fn delete_user_skill(state: &AppState, name: &str) -> Result<()> {
+    if name.is_empty() {
+        return Err(AppError::Validation("invalid skill name".to_owned()));
+    }
+    if is_built_in_skill_name(name) {
+        return Err(AppError::Validation(format!(
+            "cannot delete built-in skill {:?}",
+            name
+        )));
+    }
+    match state.engine_opt() {
+        Some(engine) => engine.delete_skill(name)?,
+        None => offline_skill_manager(state).delete(name)?,
+    }
+    Ok(())
+}
+
+fn map_skill(
+    config: &AppConfig,
+    skill: Skill,
+    used_by: Vec<SkillUser>,
+    space_owner: Option<&str>,
+) -> SkillRecord {
+    let is_built_in = is_built_in_skill_name(&skill.name) || space_owner.is_some();
+    let path = match space_owner {
+        Some(owner) => format!("space:{owner}/skills/{}/SKILL.md", skill.name),
+        None => config
+            .data_dir
+            .join("skills")
+            .join(&skill.name)
+            .join("SKILL.md")
+            .display()
+            .to_string(),
+    };
+    SkillRecord {
+        enabled: !config.capabilities.disabled_skills.contains(&skill.name),
+        path,
+        name: skill.name,
+        description: skill.description,
+        instructions: skill.instructions,
+        tools: skill.tools.unwrap_or_default(),
+        is_built_in,
+        used_by,
+    }
+}
+
+pub(crate) async fn validate_assigned_agent(state: &AppState, raw: Option<&str>) -> Result<()> {
+    let Some(agent) = raw.map(normalize_agent_name).filter(|s| !s.is_empty()) else {
+        return Ok(());
+    };
+    let exists = match state.engine_opt() {
+        Some(engine) => engine.agent_manager().get(&agent).is_some(),
+        None => offline_agent_manager(&state.runtime).await?.get(&agent).is_some(),
+    };
+    if !exists {
+        return Err(AppError::Validation(format!("unknown agent: {agent}")));
+    }
+    Ok(())
+}
+
+pub(crate) async fn dispatch_board_task(
+    state: &AppState,
+    task_id: &str,
+    requested_agent_id: Option<&str>,
+) -> Result<Value> {
+    let store = BotTaskStore::new(state.pool());
+    let task = store
+        .get(task_id)
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("unknown task: {task_id}")))?;
+    let target_agent = requested_agent_id
+        .map(normalize_agent_name)
+        .filter(|s| !s.is_empty())
+        .or_else(|| task.assigned_agent.clone())
+        .ok_or_else(|| AppError::Validation("choose an assigned bot before dispatching".into()))?;
+
+    let mut prompt = format!("[Board task: {}]", task.title);
+    if !task.description.trim().is_empty() {
+        prompt.push_str("\n\n");
+        prompt.push_str(task.description.trim());
+    }
+    if let Some(proof) = task
+        .expected_proof
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+    {
+        prompt.push_str("\n\nExpected proof: ");
+        prompt.push_str(proof);
+    }
+
+    let message_id = if let Some(engine) = state.engine_opt() {
+        let record = engine
+            .assign_work_to_agent(
+                AssignWorkInput {
+                    agent_id: target_agent.clone(),
+                    message: prompt,
+                },
+                None,
+            )
+            .await?;
+        record.assignment_id
+    } else {
+        let manager = offline_agent_manager(&state.runtime).await?;
+        let teammate = manager
+            .get(&target_agent)
+            .ok_or_else(|| AppError::Validation(format!("unknown agent: {target_agent}")))?;
+        let messages = AgentMessageStore::new(state.pool());
+        let delivered = messages
+            .send_structured(SendMessageOptions {
+                from: OPERATOR_ID.to_owned(),
+                to: target_agent.clone(),
+                content: prompt,
+                state: if teammate.inbox_enabled {
+                    AgentMessageState::Pending
+                } else {
+                    AgentMessageState::Processed
+                },
+                kind: Some("assignment".to_owned()),
+                ..Default::default()
+            })
+            .await?;
+        delivered.id
+    };
+
+    let updated = store
+        .mark_dispatched(&task.id, &target_agent, &message_id)
+        .await?;
+    Ok(json!({
+        "task": updated,
+        "messageId": message_id,
+    }))
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentRuntimeResponse {
+    pub files: Vec<AgentFileRecord>,
+    pub tools_profile: String,
+    pub tool_sections: Vec<AgentToolSection>,
+    pub skills: Vec<AgentSkillRecord>,
+}
+
+pub(crate) async fn list_agents(state: &AppState) -> Result<Vec<AgentListItem>> {
+    let mut items = match state.engine_opt() {
+        Some(engine) => engine.list_agent_templates(),
+        None => {
+            let offline = offline_agent_manager(&state.runtime).await?;
+            rushdino_agent::list_teammates(&offline)
+        }
+    };
+    items.sort_by(|a, b| a.name.cmp(&b.name));
+    hydrate_agent_items(state, items).await
+}
+
+pub(crate) async fn get_main_agent(state: &AppState) -> Result<AgentListItem> {
+    let template = match state.engine_opt() {
+        Some(engine) => engine.agent_manager().get_main(),
+        None => offline_agent_manager(&state.runtime).await?.get_main(),
+    };
+    hydrate_agent_item(state, template).await
+}
+
+pub(crate) async fn get_agent(state: &AppState, id: &str) -> Result<AgentListItem> {
+    if !is_valid_agent_id(id) {
+        return Err(AppError::Validation("invalid agent id".to_owned()));
+    }
+    if id == rushdino_agent::agent_manager::MAIN_BOT_ID {
+        return get_main_agent(state).await;
+    }
+    let agent = match state.engine_opt() {
+        Some(engine) => engine.get_agent_template(id),
+        None => offline_agent_manager(&state.runtime).await?.get(id),
+    }
+    .ok_or_else(|| AppError::NotFound(format!("unknown agent: {id}")))?;
+    hydrate_agent_item(state, agent).await
+}
+
+pub(crate) async fn update_agent(
+    state: &AppState,
+    id: &str,
+    mut input: PersistTeammateInput,
+) -> Result<AgentListItem> {
+    if !is_valid_agent_id(id) {
+        return Err(AppError::Validation("invalid agent id".to_owned()));
+    }
+    if id != rushdino_agent::agent_manager::MAIN_BOT_ID {
+        let exists = match state.engine_opt() {
+            Some(engine) => engine.get_agent_template(id).is_some(),
+            None => offline_agent_manager(&state.runtime)
+                .await?
+                .get(id)
+                .is_some(),
+        };
+        if !exists {
+            return Err(AppError::NotFound(format!("unknown agent: {id}")));
+        }
+    }
+    input.name = id.to_owned();
+    input.create = false;
+    persist_agent(state, input).await
+}
+
+pub(crate) async fn get_agent_runtime(state: &AppState, id: &str) -> Result<AgentRuntimeResponse> {
+    if !is_valid_agent_id(id) {
+        return Err(AppError::Validation("invalid agent id".to_owned()));
+    }
+    let engine = state.engine_opt();
+    let agent = match engine.as_ref() {
+        Some(engine) => engine.get_agent_template(id),
+        None => offline_agent_manager(&state.runtime).await?.get(id),
+    }
+    .ok_or_else(|| AppError::Validation(format!("unknown agent: {id}")))?;
+
+    let file = AgentFileRecord {
+        name: "instructions.md".to_owned(),
+        path: match agent.space_owner.as_deref() {
+            Some(owner) => format!("space:{owner}"),
+            None => format!("db:bots/{id}"),
+        },
+        size: format_bytes(agent.system_prompt.len() as u64),
+        updated_at: if agent.space_owner.is_some() {
+            "Space-managed".to_owned()
+        } else {
+            "Database".to_owned()
+        },
+        missing: false,
+        content: agent.system_prompt.clone(),
+    };
+
+    let (tool_sections, skills) = match engine.as_ref() {
+        Some(engine) => (
+            agent_runtime_view::tool_sections(engine, &agent).await?,
+            agent_runtime_view::skills(engine, &agent),
+        ),
+        None => (Vec::new(), Vec::new()),
+    };
+
+    Ok(AgentRuntimeResponse {
+        files: vec![file],
+        tools_profile: "runtime".to_owned(),
+        tool_sections,
+        skills,
+    })
+}
+
+pub(crate) async fn delete_agent(state: &AppState, agent_id: &str) -> Result<()> {
+    if !is_valid_agent_id(agent_id) {
+        return Err(AppError::Validation("invalid agent id".to_owned()));
+    }
+    match state.engine_opt() {
+        Some(engine) => engine.delete_agent_template(agent_id).await?,
+        None => offline_agent_manager(&state.runtime).await?.delete_bot(agent_id).await?,
+    }
+    if let Err(error) = state.telegram.cleanup_deleted_bot(state, agent_id).await {
+        tracing::warn!(agent_id = %agent_id, %error, "failed to clean up deleted bot Telegram token");
+    }
+    Ok(())
+}
+
+pub(crate) async fn persist_agent(
+    state: &AppState,
+    input: PersistTeammateInput,
+) -> Result<AgentListItem> {
+    let template = match state.engine_opt() {
+        Some(engine) => engine.persist_teammate(input).await?,
+        None => {
+            let offline = offline_agent_manager(&state.runtime).await?;
+            rushdino_agent::persist_teammate_async(&offline, input).await?
+        }
+    };
+    hydrate_agent_item(state, template).await
+}
+
+pub(crate) async fn list_loops(
+    state: &AppState,
+    agent_id: Option<&str>,
+) -> Result<Vec<AgentLoop>> {
+    match state.engine_opt() {
+        Some(engine) => engine.list_agent_loops(agent_id).await,
+        None => AgentLoopStore::new(state.pool()).list(agent_id).await,
+    }
+}
+
+pub(crate) async fn get_loop(state: &AppState, id: &str) -> Result<AgentLoop> {
+    AgentLoopStore::new(state.pool())
+        .get(id)
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("unknown agent loop: {id}")))
+}
+
+pub(crate) async fn create_loop(
+    state: &AppState,
+    input: CreateAgentLoopInput,
+) -> Result<AgentLoop> {
+    match state.engine_opt() {
+        Some(engine) => engine.create_agent_loop(input).await,
+        None => {
+            let manager = offline_agent_manager(&state.runtime).await?;
+            AgentLoopStore::new(state.pool())
+                .create(&manager, input, chrono::Utc::now())
+                .await
+        }
+    }
+}
+
+pub(crate) async fn update_loop(
+    state: &AppState,
+    id: &str,
+    input: UpdateAgentLoopInput,
+) -> Result<AgentLoop> {
+    match state.engine_opt() {
+        Some(engine) => engine.update_agent_loop(id, input).await,
+        None => {
+            AgentLoopStore::new(state.pool())
+                .update(id, input, chrono::Utc::now())
+                .await
+        }
+    }
+}
+
+pub(crate) async fn delete_loop(state: &AppState, id: &str) -> Result<()> {
+    match state.engine_opt() {
+        Some(engine) => engine.delete_agent_loop(id).await,
+        None => AgentLoopStore::new(state.pool()).delete(id).await,
+    }
+}
+
+pub(crate) async fn list_loop_runs(
+    state: &AppState,
+    id: &str,
+    limit: i64,
+) -> Result<Vec<AgentLoopRun>> {
+    match state.engine_opt() {
+        Some(engine) => engine.list_agent_loop_runs(id, limit).await,
+        None => AgentLoopStore::new(state.pool()).list_runs(id, limit).await,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn list_team_activity(
+    state: &AppState,
+    limit: i64,
+    before: Option<(&str, &str)>,
+    agent: Option<&str>,
+    state_filter: Option<AgentMessageState>,
+    since: Option<&str>,
+    until: Option<&str>,
+    kind_filter: Option<&str>,
+    mission_filter: Option<&str>,
+) -> Result<Vec<AgentMessage>> {
+    match state.engine_opt() {
+        Some(engine) => {
+            engine
+                .list_team_activity_messages_filtered(
+                    limit,
+                    before,
+                    agent,
+                    state_filter,
+                    since,
+                    until,
+                    kind_filter,
+                    mission_filter,
+                )
+                .await
+        }
+        None => {
+            AgentMessageStore::new(state.pool())
+                .list_page_filtered(
+                    limit,
+                    before,
+                    agent,
+                    state_filter,
+                    since,
+                    until,
+                    kind_filter,
+                    mission_filter,
+                )
+                .await
+        }
+    }
+}
+
+pub(crate) async fn resume_agent(state: &AppState, id: &str) -> Result<AgentListItem> {
+    let engine = state.engine()?;
+    let agent = engine
+        .get_agent_template(id)
+        .ok_or_else(|| AppError::NotFound(format!("unknown agent: {id}")))?;
+    state
+        .runtime
+        .safety()
+        .auto_pause
+        .reset(rushdino_agent::safety::ItemKind::Agent, id)
+        .await?;
+    hydrate_agent_item(state, agent).await
+}
+
+pub(crate) async fn assign_agent_work(
+    state: &AppState,
+    id: String,
+    message: String,
+) -> Result<rushdino_agent::AssignmentRecord> {
+    let engine = state.engine()?;
+    if id.trim().is_empty() {
+        return Err(AppError::Validation("invalid agent id".to_owned()));
+    }
+    engine
+        .assign_work_to_agent(
+            AssignWorkInput {
+                agent_id: id,
+                message,
+            },
+            None,
+        )
+        .await
 }

@@ -7,7 +7,7 @@ use gpui::{
     div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Disableable as _, Icon, IconName, h_flex, input::Input, input::InputState,
+    Disableable as _, Icon, IconName, Sizable as _, h_flex, input::Input, input::InputState,
     scroll::ScrollableElement as _, v_flex,
 };
 use gpui_kit_assets::IconName as KitIcon;
@@ -16,8 +16,8 @@ use super::{NAV_WIDTH, ProjectForm, ResearchSpaceView};
 use crate::models::space_research::{ResearchView, experiment_tree};
 use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
 use crate::theme::{
-    RADIUS_LG, RADIUS_MD, RADIUS_PILL, RushTheme, TYPE_MICRO, TYPE_SECONDARY, field_control,
-    icon_button, secondary_button,
+    RADIUS_LG, RADIUS_MD, RADIUS_PILL, RushTheme, TYPE_MICRO, TYPE_SECONDARY, icon_button,
+    secondary_button,
 };
 
 /// The status dot colour of an experiment.
@@ -90,7 +90,7 @@ impl ResearchSpaceView {
         let header = window_drag(div().id("research-nav-header"))
             .h(WINDOW_HEADER_HEIGHT)
             .flex_shrink_0()
-            .pl(px(16.0))
+            .pl(crate::shell::LIGHTS_INSET)
             .pr(px(8.0))
             .flex()
             .items_center()
@@ -105,6 +105,7 @@ impl ResearchSpaceView {
             loaded.then_some(projects.len()),
             Some(
                 icon_button("research-add-project")
+                    .xsmall()
                     .tooltip("Add project")
                     .on_click(cx.listener(|this, _, window, cx| this.open_project_form(window, cx)))
                     .child(Icon::new(IconName::Plus).size(px(14.0)))
@@ -146,6 +147,7 @@ impl ResearchSpaceView {
                 Some(experiments.len()),
                 Some(
                     icon_button("research-new-experiment")
+                        .xsmall()
                         .tooltip("New experiment")
                         .on_click(cx.listener(|this, _, window, cx| this.open_experiment_form(None, window, cx)))
                         .child(Icon::new(IconName::Plus).size(px(14.0)))
@@ -235,8 +237,6 @@ impl ResearchSpaceView {
             .w(px(NAV_WIDTH))
             .h_full()
             .flex_shrink_0()
-            .border_r_1()
-            .border_color(rush.hair)
             .child(header)
             .child(
                 v_flex()
@@ -259,11 +259,11 @@ impl ResearchSpaceView {
             .p(px(10.0))
             .mb_1()
             .rounded(RADIUS_LG)
-            .bg(rush.sunken)
+            .bg(rush.item)
             .child(label("Folder", rush))
-            .child(field_control(Input::new(&form.path)))
+            .child(Input::new(&form.path).small())
             .child(label("Name (optional)", rush))
-            .child(field_control(Input::new(&form.name)))
+            .child(Input::new(&form.name).small())
             .when_some(form.error.clone(), |this, err| {
                 this.child(div().text_size(TYPE_SECONDARY).text_color(rush.danger).child(err))
             })

@@ -6,24 +6,6 @@ use serde::Serialize;
 
 use crate::agent_manager::AgentTemplate;
 
-tokio::task_local! {
-    static TURN_PROVIDER: std::sync::Arc<Provider>;
-}
-
-pub(crate) fn with_provider<F: std::future::Future>(
-    provider: Option<std::sync::Arc<Provider>>,
-    future: F,
-) -> impl std::future::Future<Output = F::Output> {
-    match provider {
-        Some(provider) => futures::future::Either::Left(TURN_PROVIDER.scope(provider, future)),
-        None => futures::future::Either::Right(future),
-    }
-}
-
-pub(crate) fn current_provider() -> Option<std::sync::Arc<Provider>> {
-    TURN_PROVIDER.try_with(Clone::clone).ok()
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AgentModel {
     pub model: String,
@@ -83,6 +65,16 @@ pub fn resolve_agent_model(template: &AgentTemplate, provider: &Provider) -> Age
         model: provider.model().to_owned(),
         source: "default",
         reason: "no tier or pinned model, so the chat model".to_owned(),
+    }
+}
+
+/// The model saved on a new bot that names no model or tier: the connected provider's default.
+pub fn default_bot_model(provider: &Provider) -> &'static str {
+    match provider.kind_and_auth().0 {
+        rushdino_common::config::Provider::Anthropic => {
+            rushdino_providers::catalog::DEFAULT_ANTHROPIC_MODEL
+        }
+        _ => rushdino_providers::catalog::DEFAULT_MAIN_MODEL,
     }
 }
 

@@ -1,38 +1,14 @@
 use crate::support;
 
 use axum::{
-    body::{to_bytes, Body},
+    body::Body,
     http::{Method, Request, StatusCode},
 };
 use rushdino_common::{
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
     AppConfig, CredentialsConfig,
 };
-use serde_json::{json, Value};
 use tower::util::ServiceExt;
-
-async fn send(app: &axum::Router, method: Method, uri: &str, body: Value) -> (StatusCode, Value) {
-    let response = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .method(method)
-                .uri(uri)
-                .header("content-type", "application/json")
-                .body(Body::from(body.to_string()))
-                .expect("request"),
-        )
-        .await
-        .expect("response");
-    let status = response.status();
-    let bytes = to_bytes(response.into_body(), usize::MAX)
-        .await
-        .expect("response body");
-    (
-        status,
-        serde_json::from_slice(&bytes).expect("json response"),
-    )
-}
 
 #[tokio::test]
 async fn brain_memory_management_e2e() {
@@ -63,24 +39,22 @@ async fn brain_memory_management_e2e() {
     );
     let app = support::build_test_app(home.path(), config, credentials).await;
 
-    let (status, state) = send(&app, Method::GET, "/api/system/memory-notes", json!({})).await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(state["memory"]["exists"], false);
-    assert_eq!(state["dailyFiles"], json!([]));
-    assert!(state.get("soul").is_none());
-    assert!(state.get("bootstrap").is_none());
-    assert!(state.get("identityFiles").is_none());
-
-    let legacy_res = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .method(Method::GET)
-                .uri("/api/system/soul-memory")
-                .body(Body::empty())
-                .expect("legacy request"),
-        )
-        .await
-        .expect("legacy response");
-    assert_eq!(legacy_res.status(), StatusCode::NOT_FOUND);
+    for legacy_path in ["/api/system/memory-notes", "/api/system/soul-memory"] {
+        let legacy_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::GET)
+                    .uri(legacy_path)
+                    .body(Body::empty())
+                    .expect("legacy request"),
+            )
+            .await
+            .expect("legacy response");
+        assert_eq!(
+            legacy_res.status(),
+            StatusCode::NOT_FOUND,
+            "{legacy_path} should be 404"
+        );
+    }
 }

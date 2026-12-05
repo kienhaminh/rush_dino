@@ -14,31 +14,46 @@ pub struct ConfigArgs {
 
 #[derive(Subcommand, Debug)]
 pub enum ConfigAction {
-    /// Print config.toml, or one value by dotted key such as `web.enabled`
-    Get { key: Option<String> },
+    /// Print config.toml, or one value by dotted key such as `port`
+    Get {
+        key: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
     /// Change one value by dotted key; VALUE is read as JSON, else as text
-    Set { key: String, value: String },
+    Set {
+        key: String,
+        value: String,
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 pub async fn run(args: ConfigArgs) -> Result<()> {
     let client = client()?;
     match args.action {
-        ConfigAction::Get { key } => {
+        ConfigAction::Get { key, json } => {
             let config = client.get("/api/config").await?;
             let value = match key.as_deref() {
                 None => &config,
                 Some(key) => lookup(&config, key)
                     .ok_or_else(|| AppError::NotFound(format!("no config key {key}")))?,
             };
+            if json {
+                return print_json(value);
+            }
             match value {
                 Value::String(text) => println!("{text}"),
                 other => print_json(other)?,
             }
         }
-        ConfigAction::Set { key, value } => {
+        ConfigAction::Set { key, value, json } => {
             let value = serde_json::from_str(&value).unwrap_or(Value::String(value));
             let patch = nest(&key, value.clone())?;
-            client.patch("/api/config", patch).await?;
+            let updated = client.patch("/api/config", patch).await?;
+            if json {
+                return print_json(&updated);
+            }
             println!("{} {} = {}", "✔".green(), key.bold(), value);
         }
     }

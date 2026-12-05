@@ -9,8 +9,6 @@ use uuid::Uuid;
 
 use rushdino_common::Result;
 
-use super::DreamScope;
-
 mod apply;
 mod changelog;
 mod queries;
@@ -29,20 +27,20 @@ pub(crate) use queries::{
 };
 pub(crate) use store::{attach, insert_case, insert_change, insert_record, settle_waiting};
 pub(crate) use undo::{
-    admission, blocked_evidence, canonical_attribute, rejection_of, revert, turned_down_edit,
-    ADMISSION, LAST_ADMISSION,
+    admission, admission_subquery, blocked_evidence, canonical_attribute, last_admission_subquery,
+    rejection_of, revert, turned_down_edit,
 };
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DerivedRecord {
     pub id: String,
-    pub scope: String,
     /// `memory` or `guidance`.
     pub kind: String,
     pub subject: String,
     pub attribute: String,
     pub claim_scope: String,
+    pub memory_scope: String,
     pub polarity: String,
     pub conditions: String,
     pub target: Option<String>,
@@ -65,7 +63,6 @@ pub struct DerivedRecord {
 pub struct DreamChange {
     pub id: String,
     pub dream_id: String,
-    pub scope: String,
     pub operation: String,
     pub record_id: Option<String>,
     /// Records the change replaces or relates, for `merge`, `split` and `flag_conflict`.
@@ -113,18 +110,17 @@ pub struct RegressionCase {
 /// Why the operator undid a change.
 pub const UNDO_REASONS: [&str; 3] = ["wrong", "unclear", "not_now"];
 
-const RECORD_COLUMNS: &str = "id,scope,kind,subject,attribute,claim_scope,polarity,conditions,\
+const RECORD_COLUMNS: &str = "id,kind,subject,attribute,claim_scope,memory_scope,polarity,conditions,\
      target,tier,text,qualifiers_json,evidence_json,status,version,created_at,updated_at,issue";
-const CHANGE_COLUMNS: &str = "id,dream_id,scope,operation,record_id,inputs_json,base_version,\
+const CHANGE_COLUMNS: &str = "id,dream_id,operation,record_id,inputs_json,base_version,\
      text,detail_json,evidence_json,status,reason,created_at,decided_at,gate,gate_reason,undone_at,\
      decided_by,pin_id";
 
 impl DreamChange {
-    pub(crate) fn new(dream_id: &str, scope: &DreamScope, operation: &str, status: &str) -> Self {
+    pub(crate) fn new(dream_id: &str, operation: &str, status: &str) -> Self {
         Self {
             id: Uuid::new_v4().to_string(),
             dream_id: dream_id.to_owned(),
-            scope: scope.as_str().to_owned(),
             operation: operation.to_owned(),
             record_id: None,
             inputs: Vec::new(),
@@ -156,11 +152,11 @@ fn from_json(row: &SqliteRow, column: &str) -> Result<Vec<String>> {
 fn map_record(row: &SqliteRow) -> Result<DerivedRecord> {
     Ok(DerivedRecord {
         id: row.try_get("id")?,
-        scope: row.try_get("scope")?,
         kind: row.try_get("kind")?,
         subject: row.try_get("subject")?,
         attribute: row.try_get("attribute")?,
         claim_scope: row.try_get("claim_scope")?,
+        memory_scope: row.try_get("memory_scope")?,
         polarity: row.try_get("polarity")?,
         conditions: row.try_get("conditions")?,
         target: row.try_get("target")?,
@@ -181,7 +177,6 @@ fn map_change(row: &SqliteRow) -> Result<DreamChange> {
     Ok(DreamChange {
         id: row.try_get("id")?,
         dream_id: row.try_get("dream_id")?,
-        scope: row.try_get("scope")?,
         operation: row.try_get("operation")?,
         record_id: row.try_get("record_id")?,
         inputs: from_json(row, "inputs_json")?,

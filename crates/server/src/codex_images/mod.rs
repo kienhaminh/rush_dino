@@ -1,36 +1,86 @@
 #[cfg(target_os = "macos")]
 mod protocol;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use crate::codex_oauth::CodexOAuthAuth;
+#[cfg(feature = "test-support")]
+use arc_swap::ArcSwapOption;
+#[cfg(feature = "test-support")]
+use std::sync::Arc;
+use tokio::sync::Mutex;
+
+use crate::{
+    codex_oauth::{CodexOAuthAuth, CodexOAuthSource},
+    local_cli::LocalCliProbe,
+};
 use rushdino_common::{
     provider_failure::{ProviderErrorKind, ProviderFailure},
     AppError, Result,
 };
 
-/// Pins image scratches only while polling `future`; spawned tasks do not inherit it.
-#[cfg(all(target_os = "macos", feature = "test-support"))]
-pub async fn with_scratch_in_for_tests<F: std::future::Future>(
-    parent: std::path::PathBuf,
-    future: F,
-) -> F::Output {
-    SCRATCH_IN_FOR_TESTS.scope(parent, future).await
+#[cfg(feature = "test-support")]
+pub(crate) type ScratchInOverride = Arc<ArcSwapOption<PathBuf>>;
+
+pub(crate) struct CodexImageService {
+    oauth: CodexOAuthSource,
+    active: Mutex<()>,
+    #[cfg(feature = "test-support")]
+    scratch_in: ScratchInOverride,
 }
 
-#[cfg(all(target_os = "macos", feature = "test-support"))]
-tokio::task_local! {
-    static SCRATCH_IN_FOR_TESTS: std::path::PathBuf;
+impl CodexImageService {
+    pub fn new(
+        config_path: PathBuf,
+        credentials_path: PathBuf,
+        #[cfg(feature = "test-support")] scratch_in: ScratchInOverride,
+    ) -> Self {
+        Self {
+            oauth: CodexOAuthSource::new(config_path, credentials_path),
+            active: Mutex::new(()),
+            #[cfg(feature = "test-support")]
+            scratch_in,
+        }
+    }
+
+    pub async fn available(&self) -> Result<bool> {
+        Ok(cfg!(target_os = "macos") && self.oauth.has_connected_profile("image generation")?)
+    }
+
+    pub async fn generate(
+        &self,
+        probe: &LocalCliProbe,
+        request: rushdino_agent::system_broker::ImageGenerationRequest,
+    ) -> Result<Vec<u8>> {
+        if !cfg!(target_os = "macos") {
+            return Err(service_unavailable(
+                "Codex image generation requires macOS process confinement",
+            ));
+        }
+        let _active = self.active.lock().await;
+        let auth = self.oauth.auth("image generation").await?;
+        let binary = probe.locate_codex().ok_or_else(|| {
+            service_unavailable("Codex CLI is required for OpenAI OAuth image generation. Install Codex CLI, then retry.")
+        })?;
+        generate(
+            Path::new(&binary),
+            auth,
+            &request.prompt,
+            &request.resolution,
+            request.aspect_ratio.as_deref(),
+            #[cfg(feature = "test-support")]
+            self.scratch_in.load_full().map(|path| (*path).clone()),
+        )
+        .await
+    }
 }
 
-#[cfg(all(target_os = "macos", feature = "test-support"))]
-fn scratch_in_for_tests() -> Option<std::path::PathBuf> {
-    SCRATCH_IN_FOR_TESTS.try_with(Clone::clone).ok()
+fn service_unavailable(message: &str) -> AppError {
+    AppError::ProviderFailed(ProviderFailure {
+        kind: ProviderErrorKind::Unavailable,
+        http_status: None,
+        message: message.into(),
+    })
 }
-
-#[cfg(all(test, target_os = "macos", feature = "test-support"))]
-#[path = "mod_tests.rs"]
-mod tests;
 
 #[cfg(target_os = "macos")]
 pub(crate) async fn generate(
@@ -39,6 +89,7 @@ pub(crate) async fn generate(
     prompt: &str,
     resolution: &str,
     aspect_ratio: Option<&str>,
+    #[cfg(feature = "test-support")] scratch_in: Option<PathBuf>,
 ) -> Result<Vec<u8>> {
     use std::time::Duration;
 
@@ -79,7 +130,7 @@ pub(crate) async fn generate(
             features: FEATURES,
             unavailable,
             #[cfg(feature = "test-support")]
-            scratch_in: scratch_in_for_tests(),
+            scratch_in,
         },
     )
     .await?;
@@ -112,6 +163,7 @@ pub(crate) async fn generate(
     _prompt: &str,
     _resolution: &str,
     _aspect_ratio: Option<&str>,
+    #[cfg(feature = "test-support")] _scratch_in: Option<PathBuf>,
 ) -> Result<Vec<u8>> {
     Err(unsupported())
 }
@@ -129,30 +181,7 @@ async fn run_protocol(
     use serde_json::{json, Value};
 
     let mut protocol = protocol::Client::new(stdin, stdout);
-    protocol
-        .request(
-            "initialize",
-            json!({
-                "clientInfo": {
-                    "name": "rushdino-image",
-                    "version": env!("CARGO_PKG_VERSION"),
-                },
-                "capabilities": {"experimentalApi": true},
-            }),
-        )
-        .await?;
-    protocol.notify("initialized", json!({})).await?;
-    protocol
-        .request(
-            "account/login/start",
-            json!({
-                "type": "chatgptAuthTokens",
-                "accessToken": auth.access_token,
-                "chatgptAccountId": auth.account_id,
-                "chatgptPlanType": auth.plan_type,
-            }),
-        )
-        .await?;
+    protocol.handshake("rushdino-image", auth).await?;
 
     let capabilities = protocol
         .request("modelProvider/capabilities/read", json!({}))
@@ -234,21 +263,8 @@ async fn run_protocol(
 }
 
 #[cfg(target_os = "macos")]
-const FEATURES: &crate::codex_app_server::Features = &[
-    ("image_generation", true),
-    ("shell_tool", false),
-    ("unified_exec", false),
-    ("apps", false),
-    ("plugins", false),
-    ("multi_agent", false),
-    ("view_image", false),
-    ("in_app_browser", false),
-    ("browser_use", false),
-    ("browser_use_full_cdp_access", false),
-    ("browser_use_external", false),
-    ("computer_use", false),
-    ("web_search_request", false),
-];
+const FEATURES: &crate::codex_app_server::Features =
+    &crate::codex_app_server::codex_features(false, true);
 
 #[cfg(target_os = "macos")]
 fn valid_format_value(value: &str) -> bool {

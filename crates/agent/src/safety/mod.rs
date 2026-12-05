@@ -19,6 +19,7 @@ pub fn agent_paused(agent: &str) -> AppError {
 pub struct Safety {
     pool: SqlitePool,
     limits: RwLock<LimitsConfig>,
+    budget_cache: tokio::sync::Mutex<Option<(std::time::Instant, SpendBudgetStatus)>>,
     pub maintenance: Arc<MaintenanceAdmission>,
     pub auto_pause: Arc<AutoPause>,
 }
@@ -36,6 +37,7 @@ impl Safety {
             auto_pause: Arc::new(AutoPause::new(pool.clone(), failures_before_pause)),
             maintenance: Arc::new(MaintenanceAdmission::default()),
             limits: RwLock::new(limits),
+            budget_cache: tokio::sync::Mutex::new(None),
             pool,
         })
     }
@@ -49,6 +51,9 @@ impl Safety {
         self.auto_pause
             .set_threshold(limits.consecutive_failures_before_pause);
         *self.limits.write().expect("safety limits lock poisoned") = limits;
+        if let Ok(mut guard) = self.budget_cache.try_lock() {
+            *guard = None;
+        }
     }
 
     pub fn limits(&self) -> LimitsConfig {

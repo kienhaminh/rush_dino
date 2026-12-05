@@ -32,7 +32,6 @@ pub struct SystemPromptParams {
     pub user_preference_summary: Option<String>,
     pub guidance: Option<String>,
     pub pinned_instructions: Option<String>,
-    pub security_mode: Option<String>,
 }
 
 fn build_core_rules_section(has_message_agent: bool, has_send_user: bool) -> Vec<String> {
@@ -44,9 +43,9 @@ fn build_core_rules_section(has_message_agent: bool, has_send_user: bool) -> Vec
     let mut lines = vec![
         "## Core Rules".to_owned(),
         "- Always reply in the same language the user or requester is writing in.".to_owned(),
-        "- Operate autonomously within the host Security environment; verify completion with real evidence (file paths, diffs, command results, or quoted sources).".to_owned(),
+        "- Operate autonomously within the harness; verify completion with real evidence (file paths, diffs, command results, or quoted sources).".to_owned(),
         "- Clarify ambiguous targets or broad irreversible changes before acting.".to_owned(),
-        "- Follow host Security approvals strictly; never bypass refusals, expand access, or expose credentials.".to_owned(),
+        "- Never expose credentials or bypass runtime guardrails or folder refusals.".to_owned(),
         pivot_line,
         "- Self-manage your working rules and notes using `memory` (`read_self`, `update_self_notes`, `update_self_rules`) as you learn workspace conventions or lessons.".to_owned(),
         "- User messages include a `[sent <timestamp> | <timezone>]` header from the machine's clock; use the latest timestamp as the current date and time.".to_owned(),
@@ -70,10 +69,6 @@ fn build_tooling_section(tools: &[ToolDefinition]) -> Vec<String> {
         lines.push(
             "Use `send_user` for progress updates and answers; plain text alongside tool calls is internal.".to_owned(),
         );
-    } else if tools.iter().any(|tool| tool.name == "message") {
-        lines.push(
-            "When a request needs tools, open with one short sentence before your first tool call so the user hears back right away.".to_owned(),
-        );
     }
     lines.push(format!(
         "Tool name index: {}",
@@ -86,7 +81,7 @@ fn build_tooling_section(tools: &[ToolDefinition]) -> Vec<String> {
     for tool in tools.iter().filter(|tool| {
         matches!(
             tool.name.as_str(),
-            "message" | "request_user_input" | "send_user" | "skill_search"
+            "request_user_input" | "send_user" | "skill_search"
         )
     }) {
         lines.push(format!("- {}: {}", tool.name, tool.description));
@@ -115,16 +110,19 @@ fn build_tooling_section(tools: &[ToolDefinition]) -> Vec<String> {
     if tools.iter().any(|tool| tool.name == "message_agent") {
         lines.push("Before messaging another bot or coordinating on `/board`, load `team-coordination`.".to_owned());
     }
+    if tools.iter().any(|tool| tool.name == "channel_roles") {
+        lines.push("When the operator asks to change who leads an outside channel, a seat's role, or a person's role there, use `channel_roles` (Main in operator chat only).".to_owned());
+    }
     lines.push(OPERATOR_ADMIN_NOTE.to_owned());
     lines.push(String::new());
     lines
 }
 
-const TEAM_TASKS_GUIDE: &str = "Manage shared Kanban tasks and inspect peer bots via `team_tasks` (`list`, `get`, `create`, `update`, `delete`, `dispatch`, `list_agents`, `get_agent`), and collaborate directly with peers via `message_agent`.";
+const TEAM_TASKS_GUIDE: &str = "Manage shared Kanban tasks and inspect peer bots via `team_tasks` (`list`, `get`, `create`, `update`, `delete`, `dispatch`, `list_agents`, `get_agent`; Main in operator chat may also use `create_agent` and `update_agent`), and collaborate directly with peers via `message_agent`.";
 
 const BACKGROUND_PROCESSES: &str = "Run long-lived servers or watchers with `background_process` (`start`, `list`, `status`, `logs`, `wait`, `stop`), never `&` or `nohup`, and stop them when done.";
 
-const OPERATOR_ADMIN_NOTE: &str = "Creating/deleting bots, installing/removing skills, and editing host config or credentials are operator-only actions in the RushDino app (agents never authenticate to HTTP APIs or invoke `rushdino` admin subcommands).";
+const OPERATOR_ADMIN_NOTE: &str = "Main in operator chat may create or update bots via `team_tasks` (`create_agent`, `update_agent`); deleting bots, installing/removing skills, editing host config or credentials, and invoking `rushdino` admin CLI commands are operator-only actions in the RushDino app (agents never authenticate to HTTP APIs or invoke `rushdino` admin subcommands).";
 
 fn build_agents_section(agents: &[AgentEntry]) -> Vec<String> {
     if agents.is_empty() {
@@ -240,11 +238,9 @@ pub fn build_system_prompt(params: SystemPromptParams) -> String {
     sorted_agents.sort_by(|a, b| a.name.cmp(&b.name));
     lines.extend(build_agents_section(&sorted_agents));
     lines.extend(build_workspace_section(params.workspace_dir.as_deref()));
-    push_optional_section(
-        &mut lines,
-        Some("## Recent Task Log"),
-        params.recent_task_log.as_deref(),
-    );
+    // `recent_task_log` is intentionally omitted from the cached system prefix because it
+    // changes on every completed bot turn; callers inject it into the incoming turn message.
+    let _ = params.recent_task_log;
     push_optional_section(&mut lines, None, params.guidance.as_deref());
     push_optional_section(&mut lines, None, params.pinned_instructions.as_deref());
     push_optional_section(
@@ -252,14 +248,6 @@ pub fn build_system_prompt(params: SystemPromptParams) -> String {
         Some("## User Preferences"),
         params.user_preference_summary.as_deref(),
     );
-    if let Some(mode) = params
-        .security_mode
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        lines.push(format!("Host security mode: {mode}."));
-    }
 
     while lines.last().is_some_and(|l| l.is_empty()) {
         lines.pop();

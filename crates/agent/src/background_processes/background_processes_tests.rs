@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::{path::Path, time::Duration};
 
 use super::*;
 use crate::background_process_output::{
@@ -9,11 +9,12 @@ fn launch(command: &str, cwd: &Path) -> Launch {
     Launch {
         command: command.to_owned(),
         cwd: cwd.to_path_buf(),
-        fence: None,
         env: Vec::new(),
         name: None,
         lifetime: None,
+        idle_timeout: None,
         owner: None,
+        tracer: None,
     }
 }
 
@@ -468,6 +469,8 @@ fn bash_points_backgrounded_commands_at_rushdino_process() {
     for command in [
         "npm run dev &",
         "python -m http.server 8000 >/tmp/log 2>&1 &",
+        "python -m http.server 8000 &\necho started",
+        "npm run dev & sleep 1",
         "nohup ./server",
         "./server & disown",
         "setsid ./watch.sh",
@@ -478,6 +481,10 @@ fn bash_points_backgrounded_commands_at_rushdino_process() {
     for command in [
         "cargo build && cargo test",
         "make 2>&1",
+        "cmd &> /tmp/out.log",
+        "cmd |& cat",
+        "echo foo\\&bar",
+        "echo ok # trailing & in comment",
         "echo 'nohup &'",
         "curl 'http://x/?a=1&b=2'",
         "ls | grep nohup.txt",
@@ -485,66 +492,6 @@ fn bash_points_backgrounded_commands_at_rushdino_process() {
     ] {
         assert!(backgrounding_hint(command).is_none(), "{command}");
     }
-}
-
-/// A fenced process cannot read the runtime's credentials or write outside its roots, and writes in
-/// its workspace (ADR 0018, 0060).
-#[cfg(target_os = "linux")]
-#[tokio::test]
-async fn a_fenced_process_keeps_the_runtime_state_closed() {
-    if crate::seatbelt::shell_fence().is_none() {
-        return;
-    }
-    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp");
-    std::fs::create_dir_all(&base).unwrap();
-    let root = tempfile::tempdir_in(&base).unwrap();
-    let root = root.path().canonicalize().unwrap();
-    let (home, workspace, outside) = (root.join("home"), root.join("ws"), root.join("out"));
-    for dir in [&home, &workspace, &outside] {
-        std::fs::create_dir_all(dir).unwrap();
-    }
-    std::fs::write(
-        home.join("credentials.toml"),
-        "api_secret = \"bg-secret\"\n",
-    )
-    .unwrap();
-    let registry = BackgroundProcesses::new(root.join("bg"));
-    let mut start = launch(
-        &format!(
-            "cat {home}/cred* || echo read-refused; \
-             echo x > {out}/escaped || echo write-refused; \
-             echo ok > made && echo wrote-workspace; echo done",
-            home = home.display(),
-            out = outside.display()
-        ),
-        &workspace,
-    );
-    start.fence = Some(crate::seatbelt::Fence::for_workspace(&workspace, &home));
-    let started = registry.start(start).unwrap();
-    assert!(started.fenced);
-    registry
-        .wait(None, &started.id, wait_for("^done$", 10))
-        .await
-        .unwrap();
-    let page = registry
-        .logs(None, &started.id, LogQuery::default())
-        .await
-        .unwrap();
-    let text: Vec<&str> = page
-        .page
-        .lines
-        .iter()
-        .map(|line| line.text.as_str())
-        .collect();
-    assert!(
-        !text.iter().any(|line| line.contains("bg-secret")),
-        "{text:?}"
-    );
-    for expected in ["read-refused", "write-refused", "wrote-workspace"] {
-        assert!(text.contains(&expected), "{expected}: {text:?}");
-    }
-    assert!(!outside.join("escaped").exists());
-    assert!(workspace.join("made").exists());
 }
 
 #[tokio::test]
@@ -566,7 +513,7 @@ async fn a_background_process_gets_the_agent_shell_path() {
         .await
         .unwrap();
     assert_eq!(ended.outcome, WaitResult::Exited);
-    let expected = crate::seatbelt::shell_path();
+    let expected = crate::shell_runner::shell_path();
     assert!(
         ended
             .tail
@@ -575,4 +522,331 @@ async fn a_background_process_gets_the_agent_shell_path() {
         "{:?} lacks {expected:?}",
         ended.tail
     );
+}
+
+#[tokio::test]
+async fn has_running_tracks_active_processes_until_stopped() {
+    let home = tempfile::tempdir().unwrap();
+    let registry = BackgroundProcesses::new(home.path().join("bg"));
+    assert!(!registry.has_running());
+
+    let started = registry.start(launch("sleep 30", home.path())).unwrap();
+    assert!(registry.has_running());
+
+    registry.stop(None, &started.id).await.unwrap();
+    assert!(!registry.has_running());
+}
+
+#[tokio::test]
+async fn running_json_writes_atomically_without_leaving_temp_files() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join("bg");
+    let registry = BackgroundProcesses::new(root.clone());
+    let started = registry.start(launch("sleep 30", home.path())).unwrap();
+
+    let running_path = root.join(RECORDS);
+    assert!(running_path.exists());
+    let raw = std::fs::read_to_string(&running_path).unwrap();
+    let records: Vec<serde_json::Value> = serde_json::from_str(&raw).unwrap();
+    assert!(
+        records
+            .iter()
+            .any(|r| r["id"] == started.id && r["pgid"].as_u64() == started.pid.map(u64::from)),
+        "expected {started:?} in {records:?}"
+    );
+
+    let leftovers: Vec<_> = std::fs::read_dir(&root)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_name().to_string_lossy().contains(".tmp"))
+        .collect();
+    assert!(leftovers.is_empty(), "leftover tmp files: {leftovers:?}");
+
+    registry.stop(None, &started.id).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_restart_stops_group_even_after_leader_exits() {
+    use std::io::Read;
+    #[cfg(unix)]
+    use std::os::unix::process::CommandExt;
+
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join("bg");
+    std::fs::create_dir_all(&root).unwrap();
+
+    let id = "proc_exitedleader";
+    let mut cmd = std::process::Command::new("/bin/sh");
+    cmd.args(["-c", "sleep 60 >/dev/null 2>&1 & echo $!"])
+        .current_dir(home.path())
+        .env(MARKER_ENV, id)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null());
+    #[cfg(unix)]
+    cmd.process_group(0);
+
+    let mut leader = cmd.spawn().unwrap();
+    let leader_pid = leader.id() as i32;
+    let mut out = String::new();
+    leader.stdout.take().unwrap().read_to_string(&mut out).unwrap();
+    let child_pid: i32 = out.trim().parse().expect("child pid printed by shell");
+    let _ = leader.wait();
+
+    assert!(
+        gone(leader_pid).await,
+        "shell leader {leader_pid} should exit after spawning child"
+    );
+    assert!(
+        alive(child_pid),
+        "child process {child_pid} should still be alive before restart reap"
+    );
+
+    let records = serde_json::json!([{
+        "id": id,
+        "pgid": leader_pid,
+        "started": chrono::Utc::now().timestamp(),
+    }]);
+    std::fs::write(root.join(RECORDS), records.to_string()).unwrap();
+
+    let _restarted = BackgroundProcesses::new(root.clone());
+
+    assert!(
+        gone(child_pid).await,
+        "orphan group member {child_pid} should be reaped on restart"
+    );
+    assert!(!root.join(RECORDS).exists());
+}
+
+#[tokio::test]
+async fn idle_timeout_stops_silent_process_and_resets_on_output() {
+    let home = tempfile::tempdir().unwrap();
+    let registry = BackgroundProcesses::new(home.path().join("bg"));
+
+    let mut silent = launch("sleep 30", home.path());
+    silent.idle_timeout = Some(Duration::from_secs(1));
+    let silent = registry.start(silent).unwrap();
+    let waited = registry
+        .wait(
+            None,
+            &silent.id,
+            WaitQuery {
+                for_output: None,
+                since: None,
+                timeout_secs: Some(5),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(waited.outcome, WaitResult::Exited);
+    assert_eq!(waited.process.state, State::Killed);
+    assert_eq!(waited.process.stop_reason.as_deref(), Some(reason::IDLE));
+
+    let mut chatty = launch(
+        "i=0; while [ $i -lt 4 ]; do echo tick-$i; i=$((i+1)); sleep 0.4; done; sleep 30",
+        home.path(),
+    );
+    chatty.idle_timeout = Some(Duration::from_secs(1));
+    let chatty = registry.start(chatty).unwrap();
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    assert_eq!(
+        registry.get(None, &chatty.id).unwrap().state,
+        State::Running,
+        "periodic output should keep resetting the 1s idle timer past 1.2s"
+    );
+
+    let waited = registry
+        .wait(
+            None,
+            &chatty.id,
+            WaitQuery {
+                for_output: None,
+                since: None,
+                timeout_secs: Some(5),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(waited.outcome, WaitResult::Exited);
+    assert_eq!(waited.process.state, State::Killed);
+    assert_eq!(waited.process.stop_reason.as_deref(), Some(reason::IDLE));
+}
+
+#[tokio::test]
+async fn process_persists_bounded_log_file_with_private_mode_and_cleans_on_restart() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join("bg");
+    let registry = BackgroundProcesses::new(root.clone());
+
+    let started = registry
+        .start(launch(
+            "i=0; while [ $i -lt 20 ]; do echo log-line-$i; i=$((i+1)); done",
+            home.path(),
+        ))
+        .unwrap();
+    let waited = registry
+        .wait(
+            None,
+            &started.id,
+            WaitQuery {
+                timeout_secs: Some(5),
+                ..WaitQuery::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(waited.outcome, WaitResult::Exited);
+
+    let log_path = root.join(format!("{}.log", started.id));
+    assert!(log_path.exists(), "log file should exist at {log_path:?}");
+    let contents = std::fs::read_to_string(&log_path).unwrap();
+    assert!(contents.contains("[out] log-line-0\n"), "{contents}");
+    assert!(contents.contains("[out] log-line-19\n"), "{contents}");
+    assert!(contents.len() <= OUTPUT_MAX_BYTES);
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&log_path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+
+    drop(registry);
+    let _restarted = BackgroundProcesses::new(root.clone());
+    assert!(
+        !log_path.exists(),
+        "stale log file should be removed on registry restart"
+    );
+}
+
+#[tokio::test]
+async fn process_emits_and_finishes_process_trace_span() {
+    let home = tempfile::tempdir().unwrap();
+    let pool = Arc::new(
+        sqlx::SqlitePool::connect("sqlite::memory:")
+            .await
+            .expect("in-memory sqlite"),
+    );
+    rushdino_common::db::run_migrations(&pool).await.unwrap();
+    let tracer = crate::tracing::TraceStore::new(pool.clone(), Vec::new(), 4096, 64);
+
+    let trace_id = uuid::Uuid::new_v4().to_string();
+    let parent_span_id = uuid::Uuid::new_v4().to_string();
+    tracer.record(SpanRecord {
+        span_id: parent_span_id.clone(),
+        trace_id: trace_id.clone(),
+        parent_span_id: None,
+        kind: SpanKind::ToolCall,
+        name: "background_process".to_owned(),
+        status: SpanStatus::Running,
+        conversation_id: Some("conv-1".to_owned()),
+        agent_id: Some("main".to_owned()),
+        epoch_id: None,
+        failure_class: None,
+        attributes_json: None,
+        retention_pin: false,
+        provider: None,
+        model: None,
+        auth_method: None,
+        prompt_tokens: None,
+        completion_tokens: None,
+        cache_read_tokens: None,
+        cache_write_tokens: None,
+        cost_micro_usd: None,
+        duration_ms: None,
+        input_excerpt: None,
+        output_excerpt: None,
+        started_at: chrono::Utc::now().to_rfc3339(),
+        ended_at: None,
+    });
+
+    let mut caller = agent("main", "conv-1");
+    caller.trace = Some(trace_id.clone());
+    caller.span = Some(parent_span_id.clone());
+
+    let registry = BackgroundProcesses::new(home.path().join("bg"));
+    let mut start = launch("echo traced-ok", home.path());
+    start.name = Some("traced-proc".to_owned());
+    start.owner = Some(caller);
+    start.tracer = Some(tracer);
+
+    let view = registry.start(start).unwrap();
+    let waited = registry
+        .wait(
+            None,
+            &view.id,
+            WaitQuery {
+                timeout_secs: Some(5),
+                ..WaitQuery::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(waited.outcome, WaitResult::Exited);
+
+    type SpanRow = (
+        String,
+        String,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    );
+    let mut row = None;
+    for _ in 0..20 {
+        let fetched: Option<SpanRow> = sqlx::query_as(
+                "SELECT kind, status, parent_span_id, ended_at, output_excerpt \
+                 FROM trace_spans WHERE trace_id = ?1 AND kind = 'process'",
+            )
+            .bind(&trace_id)
+            .fetch_optional(pool.as_ref())
+            .await
+            .unwrap();
+        if fetched.as_ref().is_some_and(|r| r.3.is_some()) {
+            row = fetched;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let (kind, status, parent, ended_at, output_excerpt) =
+        row.expect("process span should be recorded and finished");
+    assert_eq!(kind, "process");
+    assert_eq!(status, "ok");
+    assert_eq!(parent.as_deref(), Some(parent_span_id.as_str()));
+    assert!(ended_at.is_some());
+    assert_eq!(output_excerpt.as_deref(), Some("traced-ok"));
+}
+
+#[tokio::test]
+async fn concurrent_starts_serialize_duplicate_name_checks_and_running_json() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join("bg");
+    let registry = BackgroundProcesses::new(root.clone());
+
+    let mut handles = Vec::new();
+    for _ in 0..8 {
+        let reg = registry.clone();
+        let dir = home.path().to_path_buf();
+        handles.push(tokio::task::spawn_blocking(move || {
+            let mut l = launch("sleep 30", &dir);
+            l.name = Some("same-name".to_owned());
+            reg.start(l)
+        }));
+    }
+    let mut ok = 0;
+    let mut conflicts = 0;
+    for handle in handles {
+        match handle.await.unwrap() {
+            Ok(_) => ok += 1,
+            Err(AppError::Conflict(_)) => conflicts += 1,
+            Err(other) => panic!("unexpected error: {other}"),
+        }
+    }
+    assert_eq!(ok, 1, "exactly one concurrent named start may succeed");
+    assert_eq!(conflicts, 7);
+
+    let raw = std::fs::read_to_string(root.join(RECORDS)).unwrap();
+    let records: Vec<serde_json::Value> = serde_json::from_str(&raw).unwrap();
+    assert_eq!(records.len(), 1);
+
+    registry.shutdown().await;
 }

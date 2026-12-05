@@ -29,7 +29,7 @@ use crate::models::ConversationMetrics;
 use crate::state::{AppState, NavSection};
 use crate::theme::{
     ActiveRushTheme as _, RADIUS_PILL, RADIUS_SM, RushTheme, TYPE_MICRO, TYPE_SECONDARY,
-    dialog_entrance, dialog_surface, ghost_button, secondary_button, segmented,
+    ghost_button, secondary_button, segmented,
 };
 use crate::views::metrics::model::Slot;
 
@@ -92,18 +92,38 @@ pub struct DevPanel {
     polling: bool,
     /// Mirrors the chat's bot panel (closed → nothing here is on screen).
     inspector_open: bool,
+    last_connection_generation: u64,
     _subscriptions: Vec<Subscription>,
 }
 
 impl DevPanel {
     pub fn new(app_state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
-        // A new reply (new trace id) re-reads the breakdown while Context is shown.
-        let sub = cx.observe(&app_state, |this, _, cx| {
-            if this.context_open {
+        let initial_gen = app_state.read(cx).connection_generation;
+        // A new reply (new trace id) re-reads the breakdown while Context is actually visible.
+        let sub = cx.observe(&app_state, |this, state, cx| {
+            let (next_gen, context_visible, panel_visible) = {
+                let s = state.read(cx);
+                let panel_vis = this.inspector_open
+                    && s.developer_mode
+                    && s.active_section == NavSection::Chat
+                    && s.active_bot_id.as_deref() == Some("main");
+                (s.connection_generation, this.context_open && panel_vis, panel_vis)
+            };
+            let prev_gen = this.last_connection_generation;
+            if next_gen != prev_gen {
+                this.last_connection_generation = next_gen;
+                this.trace = Slot::default();
+                this.host = Slot::default();
+                this.compact_result = None;
+                this.compact_key.clear();
+            }
+            if context_visible {
                 this.ensure_trace(false, cx);
             }
             this.sync_polling(cx);
-            cx.notify();
+            if panel_visible || next_gen != prev_gen {
+                cx.notify();
+            }
         });
         #[cfg_attr(not(feature = "visual-snapshot"), allow(unused_mut))]
         let mut panel = Self {
@@ -117,6 +137,7 @@ impl DevPanel {
             host: Slot::default(),
             polling: false,
             inspector_open: true,
+            last_connection_generation: initial_gen,
             _subscriptions: vec![sub],
         };
         #[cfg(feature = "visual-snapshot")]
@@ -209,7 +230,7 @@ impl DevPanel {
             self.inspector_open,
             s.developer_mode,
             s.active_bot_id.as_deref(),
-            matches!(s.active_section, NavSection::Chat | NavSection::Team),
+            s.active_section == NavSection::Chat,
         )
     }
 
@@ -360,6 +381,7 @@ impl DevPanel {
                 this.child(
                     h_flex().child(
                         ghost_button("context-retry-breakdown")
+                            .small()
                             .label("Retry breakdown")
                             .on_click(cx.listener(|p, _, _, cx| p.ensure_trace(true, cx))),
                     ),
@@ -400,6 +422,7 @@ impl DevPanel {
                     .gap_2()
                     .child(
                         secondary_button("context-compact")
+                            .small()
                             .label(label)
                             .loading(self.compacting)
                             .disabled(blocked.is_some() || self.compacting || done || compacted)
@@ -409,6 +432,7 @@ impl DevPanel {
                     .when_some(snapshot, |this, (trace, span, excerpt)| {
                         this.child(
                             ghost_button("context-view")
+                                .small()
                                 .label("View context")
                                 .on_click(move |_, window, cx| {
                                     open_context(app_state.clone(), trace.clone(), span.clone(), excerpt.clone(), model.clone(), window, cx)
@@ -467,6 +491,7 @@ impl DevPanel {
             .child(div().w_full().text_size(TYPE_MICRO).text_color(rush.danger).child(host_error_line(has_sample)))
             .child(
                 secondary_button("host-retry")
+                    .small()
                     .label("Retry")
                     .disabled(self.host.loading)
                     .on_click(cx.listener(|p, _, _, cx| p.read_host(cx))),
@@ -639,7 +664,7 @@ fn open_context(
         Some(m) => format!("Latest recorded request · {m}").into(),
         None => "Latest recorded request".into(),
     };
-    window.open_dialog(cx, move |d, window, cx| {
+    window.open_dialog(cx, move |d, window, _| {
         let h = (f32::from(window.viewport_size().height) - 200.0).clamp(300.0, 640.0);
         d.title(
             v_flex()
@@ -648,8 +673,7 @@ fn open_context(
         )
         .w(px(760.0))
         .child(div().h(px(h)).child(view.clone()))
-        .entrance(dialog_entrance())
-        .map(|d| dialog_surface(d, cx.rush_theme()))
+        .when(cfg!(feature = "visual-snapshot"), |d| d.entrance(gpui_component::dialog::DialogEntrance::None))
     });
 }
 
@@ -686,6 +710,7 @@ impl Render for ContextDetails {
                 .child(
                     h_flex().child(
                         secondary_button("context-details-retry")
+                            .small()
                             .label("Try again")
                             .disabled(self.snapshot.loading)
                             .on_click(cx.listener(|d, _, _, cx| d.load(cx))),
@@ -711,6 +736,7 @@ impl Render for ContextDetails {
                 let label = SECTION_LABELS[self.section.min(SECTION_LABELS.len() - 1)];
                 let section = snap.sections.iter().find(|s| s.label == label).cloned().unwrap_or_default();
                 let picker = secondary_button("context-section")
+                    .small()
                     .label(label)
                     .icon(IconName::ChevronDown)
                     .dropdown_menu(move |menu, _, _| {
@@ -779,7 +805,7 @@ fn code(text: impl Into<SharedString>, rush: &RushTheme) -> AnyElement {
     div()
         .p_2()
         .rounded(RADIUS_SM)
-        .bg(rush.fill)
+        .bg(rush.sunken)
         .font_family(MONO_FONT_FAMILY)
         .text_size(TYPE_MICRO)
         .text_color(rush.text)

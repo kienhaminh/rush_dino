@@ -1,5 +1,6 @@
 mod anthropic;
 pub mod catalog;
+pub mod cli_headless;
 mod http;
 mod openai;
 pub mod opencode;
@@ -13,6 +14,7 @@ use rushdino_common::Result;
 use types::{ChatChunk, ChatRequest, ChatResponse, ProviderConfig};
 
 pub use anthropic::AnthropicProvider;
+pub use cli_headless::CliHeadlessProvider;
 pub use openai::completions::CompletionsProvider;
 pub use openai::OpenAIHybridProvider;
 pub use opencode::OpenCodeProvider;
@@ -23,6 +25,8 @@ pub fn estimate_tokens(text: &str) -> usize {
     (text.chars().count() / 4).max(1)
 }
 
+/// OpenRouter's OpenAI-compatible endpoint.
+pub const OPENROUTER_BASE_URL: &str = "https://openrouter.ai/api/v1";
 /// Vercel AI Gateway's OpenAI-compatible endpoint.
 pub const VERCEL_BASE_URL: &str = "https://ai-gateway.vercel.sh/v1";
 
@@ -38,6 +42,7 @@ pub enum ProviderService {
     Anthropic(AnthropicProvider),
     OpenCode(OpenCodeProvider),
     Vercel(CompletionsProvider),
+    CliHeadless(CliHeadlessProvider),
 }
 
 impl ProviderService {
@@ -64,7 +69,7 @@ impl ProviderService {
                     .as_deref()
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
-                    .unwrap_or("https://openrouter.ai/api/v1")
+                    .unwrap_or(OPENROUTER_BASE_URL)
                     .trim_end_matches('/')
                     .to_owned();
                 Ok(Self::OpenRouter(CompletionsProvider::new(
@@ -108,6 +113,17 @@ impl ProviderService {
                 api_key.clone(),
                 routes.clone(),
             )?)),
+            ProviderConfig::CliHeadless {
+                backend,
+                binary,
+                home,
+                model,
+            } => Ok(Self::CliHeadless(CliHeadlessProvider::new(
+                backend.clone(),
+                binary.clone(),
+                home.clone(),
+                model.clone(),
+            ))),
         }
     }
 
@@ -131,6 +147,7 @@ impl ProviderService {
             Self::OpenRouter(p) | Self::Vercel(p) => p.chat(request).await,
             Self::Anthropic(p) => p.chat(request).await,
             Self::OpenCode(p) => p.chat(request).await,
+            Self::CliHeadless(p) => p.chat(request).await,
         }?;
 
         tracing::debug!(
@@ -160,7 +177,13 @@ impl ProviderService {
             }
             Self::Anthropic(p) => p.stream_chat(request).await,
             Self::OpenCode(p) => p.stream_chat(request).await,
+            Self::CliHeadless(p) => p.stream_chat(request).await,
         }
+    }
+
+    /// Whether this provider runs through an external headless CLI subprocess rather than direct HTTP.
+    pub fn is_cli_headless(&self) -> bool {
+        matches!(self, Self::CliHeadless(_))
     }
 
     /// Stable provider name recorded with traces, usage and run snapshots.
@@ -171,6 +194,7 @@ impl ProviderService {
             Self::Vercel(_) => "vercel",
             Self::Anthropic(_) => "anthropic",
             Self::OpenCode(_) => "opencode",
+            Self::CliHeadless(p) => p.backend.label(),
         }
     }
 
@@ -195,6 +219,7 @@ impl ProviderService {
                 },
             ),
             Self::OpenCode(_) => (Kind::OpenCode, AuthMethod::ApiKey),
+            Self::CliHeadless(p) => (p.backend.provider_kind(), AuthMethod::Cli),
         }
     }
 
@@ -232,11 +257,20 @@ impl ProviderService {
     pub fn has_custom_endpoint(&self) -> bool {
         match self {
             Self::OpenAI(p) => !p.is_codex(),
+            Self::OpenRouter(p) => !p
+                .base_url
+                .trim_end_matches('/')
+                .eq_ignore_ascii_case(OPENROUTER_BASE_URL),
+            Self::Vercel(p) => !p
+                .base_url
+                .trim_end_matches('/')
+                .eq_ignore_ascii_case(VERCEL_BASE_URL),
             Self::Anthropic(p) => p.base_url.as_deref().is_some_and(|url| {
                 !url.trim_end_matches('/')
                     .eq_ignore_ascii_case("https://api.anthropic.com")
             }),
-            _ => false,
+            Self::OpenCode(p) => p.has_custom_endpoint(),
+            Self::CliHeadless(_) => false,
         }
     }
 
@@ -246,6 +280,7 @@ impl ProviderService {
             Self::OpenRouter(p) | Self::Vercel(p) => &p.model,
             Self::Anthropic(p) => &p.model,
             Self::OpenCode(p) => p.model(),
+            Self::CliHeadless(p) => &p.model,
         }
     }
 }

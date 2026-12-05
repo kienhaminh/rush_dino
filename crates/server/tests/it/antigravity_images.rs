@@ -4,8 +4,7 @@ use async_trait::async_trait;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use rushdino_agent::{
     images::{GeneratedImage, ImageGenerator, ImageRequest},
-    system_broker::ImageGenerationRequest,
-    InputRequest, InputRequestResult, ShellExecRequest, ShellExecResult, SystemBroker,
+    system_broker::{ImageGenerationRequest, ImageGenerator as ImageBackendBroker},
 };
 use rushdino_common::{
     config::{AuthMethod, Provider, ProviderProfile},
@@ -27,13 +26,7 @@ struct Broker {
     auth: PathBuf,
 }
 #[async_trait]
-impl SystemBroker for Broker {
-    async fn execute_shell(&self, _: ShellExecRequest) -> Result<ShellExecResult> {
-        unreachable!()
-    }
-    async fn request_user_input(&self, _: InputRequest) -> Result<InputRequestResult> {
-        unreachable!()
-    }
+impl ImageBackendBroker for Broker {
     async fn generate_antigravity_image(&self, request: ImageGenerationRequest) -> Result<Vec<u8>> {
         rushdino_server::antigravity_images::generate(&self.binary, &self.auth, &request).await
     }
