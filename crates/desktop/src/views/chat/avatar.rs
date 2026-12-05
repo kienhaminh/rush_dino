@@ -118,11 +118,13 @@ pub enum BotAvatarExpression {
     Shy,
     Unimpressed,
     Sleepy,
+    /// Tall, narrow eyes: heads-down work. A presence face only; never stored on a bot.
+    Focused,
 }
 
 impl BotAvatarExpression {
     #[cfg(test)]
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::Neutral,
         Self::Attentive,
         Self::Surprised,
@@ -139,6 +141,7 @@ impl BotAvatarExpression {
         Self::Shy,
         Self::Unimpressed,
         Self::Sleepy,
+        Self::Focused,
     ];
 
     pub const CALM: [Self; 6] = [
@@ -408,6 +411,12 @@ fn push_eyes_svg(out: &mut String, expression: BotAvatarExpression, stroke: &str
                 yh = Y - 1.3
             );
         }
+        BotAvatarExpression::Focused => {
+            let _ = write!(
+                out,
+                r#"<g><ellipse cx="23" cy="{Y}" rx="2.2" ry="4.8" fill="{stroke}"/><ellipse cx="41" cy="{Y}" rx="2.2" ry="4.8" fill="{stroke}"/></g>"#
+            );
+        }
         BotAvatarExpression::Neutral => {
             let _ = write!(
                 out,
@@ -449,6 +458,21 @@ impl AvatarCutout {
     }
 }
 
+/// A presence avatar's pose: tilt in degrees around the centre, where the eyes look (in the
+/// 64-unit face), and a blink. Posed avatars are drawn on a canvas padded by [`POSE_PAD`] on
+/// every side, so a tilted or spinning body never clips.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct AvatarPose {
+    pub tilt_deg: i16,
+    pub eye_dx: i8,
+    pub eye_dy: i8,
+    pub blink: bool,
+}
+
+/// Padding (64-unit face units) around a posed avatar's face.
+pub const POSE_PAD: f32 = 8.0;
+
+#[cfg(test)]
 /// Builds the full-color SVG document for a bot avatar. With a `cutout` the canvas grows by
 /// the band on every side, so the body keeps its size and place.
 pub fn build_bot_avatar_svg(
@@ -457,9 +481,23 @@ pub fn build_bot_avatar_svg(
     is_dark: bool,
     cutout: Option<AvatarCutout>,
 ) -> String {
+    build_avatar_svg(resolved, lit, is_dark, cutout, None)
+}
+
+fn build_avatar_svg(
+    resolved: &ResolvedBotAvatar,
+    lit: bool,
+    is_dark: bool,
+    cutout: Option<AvatarCutout>,
+    pose: Option<AvatarPose>,
+) -> String {
     let (d, cx, cy, scale) = resolved.shape.geometry();
     let mut svg = String::with_capacity(1000);
-    let pad = cutout.map_or(0.0, AvatarCutout::width);
+    let pad = match (cutout, pose) {
+        (Some(cutout), _) => cutout.width(),
+        (None, Some(_)) => POSE_PAD,
+        (None, None) => 0.0,
+    };
     let side = 64.0 + 2.0 * pad;
     let _ = write!(
         svg,
@@ -500,13 +538,31 @@ pub fn build_bot_avatar_svg(
         ""
     };
 
+    let pose = pose.unwrap_or_default();
+    if pose.tilt_deg != 0 {
+        let _ = write!(svg, r#"<g transform="rotate({} 32 32)">"#, pose.tilt_deg);
+    }
     let _ = write!(svg, r#"<path d="{d}" fill="{fill}"{stroke_attr}/>"#);
     let _ = write!(
         svg,
-        r#"<g transform="translate({cx} {cy}) scale({scale}) translate(-32 -31)">"#
+        r#"<g transform="translate({ex} {ey}) translate({cx} {cy}) scale({scale}) translate(-32 -31)">"#,
+        ex = pose.eye_dx,
+        ey = pose.eye_dy
     );
-    push_eyes_svg(&mut svg, resolved.expression, resolved.color.eye);
-    svg.push_str("</g></svg>");
+    if pose.blink {
+        let _ = write!(
+            svg,
+            r#"<g stroke="{eye}" stroke-width="2.6" stroke-linecap="round"><path d="M19 31 L27 31"/><path d="M37 31 L45 31"/></g>"#,
+            eye = resolved.color.eye
+        );
+    } else {
+        push_eyes_svg(&mut svg, resolved.expression, resolved.color.eye);
+    }
+    svg.push_str("</g>");
+    if pose.tilt_deg != 0 {
+        svg.push_str("</g>");
+    }
+    svg.push_str("</svg>");
     svg
 }
 
@@ -517,6 +573,7 @@ type AvatarCacheKey = (
     bool,
     bool,
     Option<AvatarCutout>,
+    Option<AvatarPose>,
 );
 static AVATAR_CACHE: OnceLock<Mutex<HashMap<AvatarCacheKey, Arc<RenderImage>>>> = OnceLock::new();
 
@@ -527,6 +584,29 @@ pub fn rasterize_bot_avatar(
     cutout: Option<AvatarCutout>,
     renderer: &SvgRenderer,
 ) -> Option<Arc<RenderImage>> {
+    rasterize_avatar(resolved, lit, is_dark, cutout, None, renderer)
+}
+
+/// [`rasterize_bot_avatar`] in `pose`, on a canvas padded by [`POSE_PAD`]; frames are cached, so
+/// an animation steps through a handful of images instead of drawing every frame.
+pub fn rasterize_posed_avatar(
+    resolved: &ResolvedBotAvatar,
+    lit: bool,
+    is_dark: bool,
+    pose: AvatarPose,
+    renderer: &SvgRenderer,
+) -> Option<Arc<RenderImage>> {
+    rasterize_avatar(resolved, lit, is_dark, None, Some(pose), renderer)
+}
+
+fn rasterize_avatar(
+    resolved: &ResolvedBotAvatar,
+    lit: bool,
+    is_dark: bool,
+    cutout: Option<AvatarCutout>,
+    pose: Option<AvatarPose>,
+    renderer: &SvgRenderer,
+) -> Option<Arc<RenderImage>> {
     let key = (
         resolved.shape,
         resolved.expression,
@@ -534,6 +614,7 @@ pub fn rasterize_bot_avatar(
         lit,
         is_dark,
         cutout,
+        pose,
     );
     let cache = AVATAR_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     if let Ok(guard) = cache.lock()
@@ -542,7 +623,7 @@ pub fn rasterize_bot_avatar(
         return Some(cached.clone());
     }
 
-    let svg = build_bot_avatar_svg(resolved, lit, is_dark, cutout);
+    let svg = build_avatar_svg(resolved, lit, is_dark, cutout, pose);
     let rendered = renderer.render_single_frame(svg.as_bytes(), 2.0).ok()?;
 
     if let Ok(mut guard) = cache.lock() {
@@ -551,7 +632,7 @@ pub fn rasterize_bot_avatar(
     Some(rendered)
 }
 
-fn resolve_shown_avatar(agent: Option<&AgentSummary>, id_hint: &str) -> ResolvedBotAvatar {
+pub fn resolve_shown_avatar(agent: Option<&AgentSummary>, id_hint: &str) -> ResolvedBotAvatar {
     let id = agent.map(|a| a.id.as_str()).unwrap_or(id_hint);
     resolve_bot_avatar(id, agent.and_then(|a| a.avatar.as_ref()))
 }
@@ -743,6 +824,20 @@ mod tests {
         let band_at = svg.find(&band).expect("band traces the body's own outline");
         let body_at = svg.rfind(&format!(r#"<path d="{body}""#)).expect("body");
         assert!(band_at < body_at, "the band sits under the body");
+    }
+
+    #[test]
+    fn a_posed_avatar_tilts_on_a_padded_canvas_and_can_blink() {
+        let resolved = resolve_bot_avatar("reviewer", None);
+        let pose = AvatarPose { tilt_deg: 30, eye_dx: 2, eye_dy: -1, blink: true };
+        let svg = build_avatar_svg(&resolved, true, true, None, Some(pose));
+        assert!(svg.contains(r#"viewBox="-8 -8 80 80""#), "{svg}");
+        assert!(svg.contains(r#"rotate(30 32 32)"#), "{svg}");
+        assert!(svg.contains("translate(2 -1)"), "{svg}");
+        assert!(svg.contains(r#"<path d="M19 31 L27 31"/>"#), "blinking eyes are lines: {svg}");
+
+        let renderer = SvgRenderer::new(Arc::new(()));
+        assert!(rasterize_posed_avatar(&resolved, true, true, pose, &renderer).is_some());
     }
 
     #[test]

@@ -1276,7 +1276,16 @@ fn render_transcript_header(
                     };
                     let (presence, wake) = settle_presence(&format!("header:{bot_id}"), raw);
                     repaint_after(wake, cx);
-                    render_presence_avatar("chat-header-avatar", agent, bot_id, 32.0, presence, None, cx)
+                    render_presence_avatar(
+                        "chat-header-avatar",
+                        agent,
+                        bot_id,
+                        32.0,
+                        presence,
+                        active_run.and_then(|r| r.active_tool.as_deref()).filter(|_| bot_id == "main"),
+                        None,
+                        cx,
+                    )
                 })
                 .child(
                     div()
