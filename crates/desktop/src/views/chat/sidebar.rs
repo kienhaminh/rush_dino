@@ -93,6 +93,11 @@ pub fn render_sidebar(
             )
         }
     };
+    let main_tool: Option<String> = app_state
+        .conversation_state
+        .as_ref()
+        .and_then(|s| s.active_run.as_ref())
+        .and_then(|r| r.active_tool.clone());
     let working_peers: std::collections::HashSet<String> = app_state
         .team_activity
         .iter()
@@ -207,6 +212,7 @@ pub fn render_sidebar(
                     "main",
                     56.0,
                     main_presence,
+                    main_tool.as_deref(),
                     Some("home-hero-dino".into()),
                     cx,
                 ))
@@ -294,6 +300,7 @@ pub fn render_sidebar(
                                 &agent.id,
                                 36.0,
                                 presence,
+                                None,
                                 Some(row_group),
                                 cx,
                             ))

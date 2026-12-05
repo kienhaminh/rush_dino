@@ -7,19 +7,25 @@ use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use std::sync::Arc;
+
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, App, InteractiveElement as _, IntoElement as _,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div,
+    Animation, AnimationExt as _, AnyElement, App, HighlightStyle, ImageSource,
+    InteractiveElement as _, IntoElement as _, ParentElement as _, RenderImage, SharedString,
+    StatefulInteractiveElement as _, Styled as _, StyledText, div, img,
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::tooltip::Tooltip;
 
 use crate::models::{AgentMood, AgentSummary, ConversationRun};
-use crate::theme::{ActiveRushTheme as _, RADIUS_PILL};
-use crate::views::chat::avatar::{BotAvatarExpression, render_bot_avatar_as, resolve_bot_avatar};
+use crate::theme::{ActiveRushTheme as _, RADIUS_PILL, TYPE_SECONDARY};
+use crate::views::chat::avatar::{
+    AvatarPose, BotAvatarExpression, POSE_PAD, bot_accent, rasterize_posed_avatar,
+    render_bot_avatar_as, resolve_shown_avatar,
+};
 
 /// How long a finished bot keeps its "done" face before settling back to idle.
-pub const DONE_HOLD: Duration = Duration::from_secs(4);
+pub const DONE_HOLD: Duration = Duration::from_secs(6);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BotPresence {
@@ -92,6 +98,21 @@ impl BotPresence {
             Self::Waiting => Some(BotAvatarExpression::Surprised),
             Self::Blocked => Some(BotAvatarExpression::Sad),
             Self::Done => Some(BotAvatarExpression::Laughing),
+        }
+    }
+
+    /// The short status set beside the avatar in the chat: the step, without the bot's name.
+    pub fn status_line(self, active_tool: Option<&str>) -> String {
+        match self {
+            Self::Idle => String::new(),
+            Self::Thinking => "Thinking".to_owned(),
+            Self::Working => match active_tool.map(str::trim).filter(|t| !t.is_empty()) {
+                Some(tool) => format!("Using {}", humanize_tool(tool)),
+                None => "Writing".to_owned(),
+            },
+            Self::Waiting => "Waiting for your answer".to_owned(),
+            Self::Blocked => "Needs you to continue".to_owned(),
+            Self::Done => "Done".to_owned(),
         }
     }
 
@@ -192,112 +213,285 @@ pub fn repaint_after<V: 'static>(wake: Option<Duration>, cx: &mut gpui::Context<
     }
 }
 
-/// Vertical offset (px, negative = up) of the presence motion at `phase` in `0.0..1.0`.
-/// Thinking floats slowly, working bobs in a quicker steady beat, done hops once.
-pub fn motion_offset(presence: BotPresence, phase: f32) -> f32 {
-    let wave = (phase * std::f32::consts::TAU).sin();
-    match presence {
-        BotPresence::Thinking => -1.5 * (0.5 + 0.5 * wave),
-        BotPresence::Working => -wave.abs(),
-        BotPresence::Done => -3.0 * (phase * std::f32::consts::PI).sin(),
-        BotPresence::Idle | BotPresence::Waiting | BotPresence::Blocked => 0.0,
+/// How a presence moves. Grok-style: thinking turns the body into three dots, searching
+/// glances around, working sways with tall eyes, done spins and hops, idle rests tilted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Motion {
+    /// Idle: tilted to one side, looking off; faces the operator on hover.
+    Rest,
+    /// Thinking: the body becomes three dots, lit one after another.
+    Dots,
+    /// Working with a search/read tool: round eyes glance around.
+    Glance,
+    /// Working otherwise (or writing): tall eyes, a gentle sway.
+    Sway,
+    /// Waiting or blocked: still and facing the operator, blinking now and then.
+    Still,
+    /// Done: one spin and a hop, then the happy face holds.
+    Celebrate,
+}
+
+const SEARCH_WORDS: [&str; 9] = [
+    "search", "fetch", "browse", "web", "read", "grep", "find", "lookup", "research",
+];
+
+/// A tool that looks things up rather than changes them.
+pub fn is_search_tool(tool: Option<&str>) -> bool {
+    tool.map(str::to_ascii_lowercase)
+        .is_some_and(|t| SEARCH_WORDS.iter().any(|w| t.contains(w)))
+}
+
+impl Motion {
+    pub fn of(presence: BotPresence, active_tool: Option<&str>) -> Self {
+        match presence {
+            BotPresence::Idle => Self::Rest,
+            BotPresence::Thinking => Self::Dots,
+            BotPresence::Working if is_search_tool(active_tool) => Self::Glance,
+            BotPresence::Working => Self::Sway,
+            BotPresence::Waiting | BotPresence::Blocked => Self::Still,
+            BotPresence::Done => Self::Celebrate,
+        }
+    }
+
+    /// The face the motion wears over the presence's own (glancing uses round eyes,
+    /// swaying tall ones).
+    fn expression(self, presence: BotPresence) -> Option<BotAvatarExpression> {
+        match self {
+            Self::Glance => Some(BotAvatarExpression::Excited),
+            Self::Sway => Some(BotAvatarExpression::Focused),
+            _ => presence.expression(),
+        }
+    }
+
+    /// Cycle length, and whether it repeats; `None` for a motion that never moves.
+    fn cycle(self) -> Option<(Duration, bool)> {
+        match self {
+            Self::Rest => None,
+            Self::Dots => Some((Duration::from_millis(1200), true)),
+            Self::Glance => Some((Duration::from_millis(3200), true)),
+            Self::Sway => Some((Duration::from_millis(4400), true)),
+            Self::Still => Some((Duration::from_millis(5200), true)),
+            Self::Celebrate => Some((Duration::from_millis(1200), false)),
+        }
+    }
+
+    /// The pose and vertical offset (px, negative = up) at `phase` in `0.0..1.0`.
+    pub fn frame(self, phase: f32, rest: AvatarPose) -> (AvatarPose, f32) {
+        let straight = AvatarPose::default();
+        let blink_at = |from: f32| (from..from + 0.025).contains(&phase);
+        match self {
+            Self::Rest => (rest, 0.0),
+            Self::Dots => (straight, 0.0),
+            Self::Glance => {
+                const LOOKS: [(i8, i8); 6] = [(0, 0), (-3, -1), (-3, -1), (3, -2), (3, -2), (0, 1)];
+                let (eye_dx, eye_dy) = LOOKS[((phase * 6.0) as usize).min(5)];
+                (AvatarPose { eye_dx, eye_dy, blink: blink_at(0.9), ..straight }, 0.0)
+            }
+            Self::Sway => {
+                let wave = (phase * 4.0 * std::f32::consts::TAU).sin();
+                let tilt_deg = ((wave * 2.0).round() as i16) * 2;
+                (AvatarPose { tilt_deg, blink: blink_at(0.62), ..straight }, 0.0)
+            }
+            Self::Still => (AvatarPose { blink: blink_at(0.5), ..straight }, 0.0),
+            Self::Celebrate => {
+                const SPIN: f32 = 0.6;
+                if phase < SPIN {
+                    let turn = ((phase / SPIN * 12.0) as i16).min(11) * 30;
+                    (AvatarPose { tilt_deg: turn, ..straight }, 0.0)
+                } else {
+                    let hop = ((phase - SPIN) / (1.0 - SPIN) * std::f32::consts::PI).sin();
+                    (straight, -4.0 * hop)
+                }
+            }
+        }
+    }
+
+    /// Every pose [`Motion::frame`] can return, so the frames are drawn once, up front.
+    fn poses(self, rest: AvatarPose) -> Vec<AvatarPose> {
+        let mut poses: Vec<AvatarPose> = Vec::new();
+        for step in 0..=400 {
+            let pose = self.frame(step as f32 / 400.0, rest).0;
+            if !poses.contains(&pose) {
+                poses.push(pose);
+            }
+        }
+        poses
     }
 }
 
-fn motion_period(presence: BotPresence) -> Option<(Duration, bool)> {
-    match presence {
-        BotPresence::Thinking => Some((Duration::from_millis(2400), true)),
-        BotPresence::Working => Some((Duration::from_millis(1100), true)),
-        BotPresence::Done => Some((Duration::from_millis(520), false)),
-        BotPresence::Idle | BotPresence::Waiting | BotPresence::Blocked => None,
+/// The resting pose: leaning to one side (which side follows the bot's id), eyes looking off
+/// the way it leans.
+pub fn rest_pose(bot_id: &str) -> AvatarPose {
+    let right = crate::views::chat::avatar::hash_seed(bot_id) & 1 == 1;
+    AvatarPose {
+        tilt_deg: if right { 7 } else { -7 },
+        eye_dx: if right { 2 } else { -2 },
+        eye_dy: 0,
+        blink: false,
     }
 }
 
-/// The face an idle bot turns to the operator on hover: attentive, or happy if attentive is
-/// already its resting face.
-pub fn hover_face(resting: BotAvatarExpression) -> BotAvatarExpression {
-    if resting == BotAvatarExpression::Attentive {
-        BotAvatarExpression::Happy
+/// Opacity (`0.3..=1.0`) of thinking dot `index` (`0..3`) at `phase`: lit one after another.
+pub fn dot_opacity(phase: f32, index: usize) -> f32 {
+    let local = (phase - index as f32 * 0.18).rem_euclid(1.0);
+    if local < 0.45 {
+        0.3 + 0.7 * (local / 0.45 * std::f32::consts::PI).sin()
     } else {
-        BotAvatarExpression::Attentive
+        0.3
     }
 }
 
-/// A bot avatar that wears its presence: the state's face, its motion, and a small badge
-/// when the bot needs the operator. `hover_face` swaps an idle avatar to face the operator
-/// while its `group` is hovered.
+/// How lit (`0.0..=1.0`) character `index` of `len` is as the shimmer band passes at `phase`.
+pub fn shimmer_level(phase: f32, index: usize, len: usize) -> f32 {
+    const WIDTH: f32 = 4.0;
+    let center = phase * (len as f32 + 2.0 * WIDTH) - WIDTH;
+    (1.0 - (index as f32 - center).abs() / WIDTH).max(0.0)
+}
+
+/// A bot avatar that wears its presence: the state's face and motion, and a small badge when
+/// the bot needs the operator. An idle avatar rests tilted and turns to face the operator
+/// while `hover_group` is hovered.
+#[allow(clippy::too_many_arguments)]
 pub fn render_presence_avatar(
     element_id: impl Into<SharedString>,
     agent: Option<&AgentSummary>,
     id_hint: &str,
     size_px: f32,
     presence: BotPresence,
+    active_tool: Option<&str>,
     hover_group: Option<SharedString>,
     cx: &App,
 ) -> AnyElement {
     let rush = *cx.rush_theme();
     let element_id: SharedString = element_id.into();
-    let face = render_bot_avatar_as(agent, id_hint, size_px, presence.expression(), cx);
+    let bot_id = agent.map_or(id_hint, |a| a.id.as_str()).to_owned();
+    let motion = Motion::of(presence, active_tool);
+    let rest = rest_pose(&bot_id);
 
-    let mut body = div()
+    let mut resolved = resolve_shown_avatar(agent, id_hint);
+    if let Some(expression) = motion.expression(presence) {
+        resolved.expression = expression;
+    }
+    let lit = size_px > 20.0;
+    let renderer = cx.svg_renderer();
+    let frames: Vec<(AvatarPose, Arc<RenderImage>)> = motion
+        .poses(rest)
+        .into_iter()
+        .filter_map(|pose| {
+            rasterize_posed_avatar(&resolved, lit, rush.is_dark, pose, &renderer).map(|i| (pose, i))
+        })
+        .collect();
+    if frames.is_empty() {
+        return render_bot_avatar_as(agent, id_hint, size_px, presence.expression(), cx);
+    }
+    // The posed canvas carries POSE_PAD around the 64-unit face; draw it that much larger
+    // and pull it back so the face itself keeps `size_px`.
+    let canvas = size_px * (64.0 + 2.0 * POSE_PAD) / 64.0;
+    let inset = (canvas - size_px) / 2.0;
+    let pose_img = move |image: Arc<RenderImage>| {
+        img(ImageSource::Render(image))
+            .absolute()
+            .top(px(-inset))
+            .left(px(-inset))
+            .size(px(canvas))
+    };
+
+    let mut body = div().relative().size(px(size_px)).flex_shrink_0();
+    if let (Motion::Rest, Some(group)) = (motion, hover_group) {
+        // Turn to the operator on hover: the straight-on frame fades in over the resting one.
+        if let Some(facing) =
+            rasterize_posed_avatar(&resolved, lit, rush.is_dark, AvatarPose::default(), &renderer)
+        {
+            let group_out = group.clone();
+            body = body
+                .child(
+                    div()
+                        .absolute()
+                        .size_full()
+                        .group_hover(group_out, |s| s.opacity(0.0))
+                        .child(pose_img(frames[0].1.clone())),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .size_full()
+                        .opacity(0.0)
+                        .group_hover(group, |s| s.opacity(1.0))
+                        .child(pose_img(facing)),
+                );
+        } else {
+            body = body.child(pose_img(frames[0].1.clone()));
+        }
+    } else if motion == Motion::Rest {
+        body = body.child(pose_img(frames[0].1.clone()));
+    }
+
+    let badge = move || {
+        presence.needs_you().then(|| {
+        let dot = (size_px * 0.3).clamp(7.0, 12.0);
+        div()
+            .absolute()
+            .right(px(-1.0))
+            .top(px(-1.0))
+            .size(px(dot))
+            .rounded(RADIUS_PILL)
+            .border_2()
+            .border_color(rush.surface)
+            .bg(rush.attention_fill)
+        })
+    };
+
+    let Some((period, repeat)) = motion.cycle() else {
+        return div()
+            .id(element_id)
+            .child(body.children(badge()))
+            .into_any_element();
+    };
+    let animation = Animation::new(period);
+    let animation = if repeat { animation.repeat() } else { animation };
+    let accent = bot_accent(agent, id_hint).fill;
+    div()
+        .id(element_id.clone())
         .relative()
         .size(px(size_px))
         .flex_shrink_0()
-        .child(div().absolute().top_0().left_0().child(face));
-
-    if let (BotPresence::Idle, Some(group)) = (presence, hover_group) {
-        // Turn to the operator on hover: a second face fades in over the resting one.
-        let resting = resolve_bot_avatar(
-            agent.map_or(id_hint, |a| a.id.as_str()),
-            agent.and_then(|a| a.avatar.as_ref()),
+        .with_animation(
+            SharedString::from(format!("{element_id}-{motion:?}")),
+            animation,
+            move |this, phase| {
+                let face = if motion == Motion::Dots {
+                    // The body becomes three dots in the bot's color, the middle one larger.
+                    gpui_component::h_flex()
+                        .absolute()
+                        .size_full()
+                        .items_center()
+                        .justify_center()
+                        .gap(px((size_px * 0.08).max(1.5)))
+                        .children((0..3).map(|ix| {
+                            let side = size_px * if ix == 1 { 0.3 } else { 0.2 };
+                            div()
+                                .size(px(side))
+                                .rounded(RADIUS_PILL)
+                                .bg(accent.opacity(dot_opacity(phase, ix)))
+                        }))
+                        .into_any_element()
+                } else {
+                    let (pose, offset) = motion.frame(phase, rest);
+                    let image = frames
+                        .iter()
+                        .find(|(p, _)| *p == pose)
+                        .map_or_else(|| frames[0].1.clone(), |(_, i)| i.clone());
+                    pose_img(image).top(px(offset - inset)).into_any_element()
+                };
+                this.child(face).children(badge())
+            },
         )
-        .expression;
-        let facing = render_bot_avatar_as(agent, id_hint, size_px, Some(hover_face(resting)), cx);
-        body = body.child(
-            div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .opacity(0.0)
-                .group_hover(group, |s| s.opacity(1.0))
-                .child(facing),
-        );
-    }
-
-    if presence.needs_you() {
-        let dot = (size_px * 0.3).clamp(7.0, 12.0);
-        body = body.child(
-            div()
-                .absolute()
-                .right(px(-1.0))
-                .top(px(-1.0))
-                .size(px(dot))
-                .rounded(RADIUS_PILL)
-                .border_2()
-                .border_color(rush.surface)
-                .bg(rush.attention_fill),
-        );
-    }
-
-    let moving = div().id(element_id.clone()).relative().child(body);
-    match motion_period(presence) {
-        Some((period, repeat)) => {
-            let animation = Animation::new(period);
-            let animation = if repeat { animation.repeat() } else { animation };
-            moving
-                .with_animation(
-                    SharedString::from(format!("{element_id}-{presence:?}")),
-                    animation,
-                    move |this, phase| this.top(px(motion_offset(presence, phase))),
-                )
-                .into_any_element()
-        }
-        None => moving.into_any_element(),
-    }
+        .into_any_element()
 }
 
-/// The transcript's "bot is on it" row: the bot's avatar in motion. The words wait behind a
-/// hover, except when the bot needs the operator, which is always spelled out.
+/// The transcript's "bot is on it" row: the bot's avatar in motion and a short status line
+/// naming the step. While the bot works, a band of light runs across the words instead of a
+/// spinner; when it needs the operator, the line is set in the attention color.
 pub fn render_presence_row(
     element_id: impl Into<SharedString>,
     agent: Option<&AgentSummary>,
@@ -310,15 +504,56 @@ pub fn render_presence_row(
     let element_id: SharedString = element_id.into();
     let bot_name = agent.map_or("Bot", |a| a.name.as_str()).to_owned();
     let hover_line = SharedString::from(presence.describe(&bot_name, active_tool));
+    let status = SharedString::from(presence.status_line(active_tool));
     let avatar = render_presence_avatar(
         SharedString::from(format!("{element_id}-avatar")),
         agent,
         id_hint,
         28.0,
         presence,
+        active_tool,
         None,
         cx,
     );
+
+    let line = if presence.needs_you() {
+        div()
+            .text_size(TYPE_SECONDARY)
+            .line_height(px(18.0))
+            .text_color(rush.attention)
+            .child(status)
+            .into_any_element()
+    } else {
+        let base = rush.text_subtle;
+        let lit = rush.text;
+        let text = status.clone();
+        div()
+            .id(SharedString::from(format!("{element_id}-status")))
+            .text_size(TYPE_SECONDARY)
+            .line_height(px(18.0))
+            .text_color(base)
+            .with_animation(
+                SharedString::from(format!("{element_id}-shimmer-{status}")),
+                Animation::new(Duration::from_millis(1800)).repeat(),
+                move |this, phase| {
+                    let len = text.chars().count();
+                    let highlights = text.char_indices().enumerate().filter_map(|(ix, (at, ch))| {
+                        let level = shimmer_level(phase, ix, len);
+                        (level > 0.0).then(|| {
+                            (
+                                at..at + ch.len_utf8(),
+                                HighlightStyle {
+                                    color: Some(base.blend(lit.opacity(level))),
+                                    ..Default::default()
+                                },
+                            )
+                        })
+                    });
+                    this.child(StyledText::new(text.clone()).with_highlights(highlights.collect::<Vec<_>>()))
+                },
+            )
+            .into_any_element()
+    };
 
     let tip = hover_line.clone();
     div()
@@ -332,15 +567,7 @@ pub fn render_presence_row(
                 .cursor_default()
                 .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
                 .child(avatar)
-                .when(presence.needs_you(), |this| {
-                    this.child(
-                        div()
-                            .text_size(crate::theme::TYPE_SECONDARY)
-                            .line_height(px(18.0))
-                            .text_color(rush.attention)
-                            .child(hover_line),
-                    )
-                }),
+                .when(presence != BotPresence::Idle, |this| this.child(line)),
         )
         .into_any_element()
 }
@@ -438,13 +665,6 @@ mod tests {
     }
 
     #[test]
-    fn hover_turns_an_idle_bot_to_a_face_other_than_its_own() {
-        for resting in BotAvatarExpression::CALM {
-            assert_ne!(hover_face(resting), resting);
-        }
-    }
-
-    #[test]
     fn hover_names_the_current_tool_in_plain_words() {
         assert_eq!(
             BotPresence::Working.describe("Dino", Some("web_search")),
@@ -480,17 +700,87 @@ mod tests {
     }
 
     #[test]
-    fn only_moving_states_move_and_resting_offsets_stay_at_zero() {
-        for phase in [0.0, 0.25, 0.5, 0.75] {
-            assert_eq!(motion_offset(BotPresence::Idle, phase), 0.0);
-            assert_eq!(motion_offset(BotPresence::Waiting, phase), 0.0);
-            assert_eq!(motion_offset(BotPresence::Blocked, phase), 0.0);
-            for p in [BotPresence::Thinking, BotPresence::Working, BotPresence::Done] {
-                let y = motion_offset(p, phase);
-                assert!((-3.0..=0.0).contains(&y), "{p:?} at {phase}: {y}");
+    fn each_presence_moves_its_own_way() {
+        assert_eq!(Motion::of(BotPresence::Idle, None), Motion::Rest);
+        assert_eq!(Motion::of(BotPresence::Thinking, None), Motion::Dots);
+        assert_eq!(Motion::of(BotPresence::Working, Some("web_search")), Motion::Glance);
+        assert_eq!(Motion::of(BotPresence::Working, Some("fs.read_file")), Motion::Glance);
+        assert_eq!(Motion::of(BotPresence::Working, Some("shell")), Motion::Sway);
+        assert_eq!(Motion::of(BotPresence::Working, None), Motion::Sway);
+        assert_eq!(Motion::of(BotPresence::Waiting, None), Motion::Still);
+        assert_eq!(Motion::of(BotPresence::Done, None), Motion::Celebrate);
+    }
+
+    #[test]
+    fn a_resting_bot_leans_and_looks_off_while_busy_ones_face_the_operator() {
+        let rest = rest_pose("architect");
+        assert_ne!(rest.tilt_deg, 0);
+        assert_eq!(rest.tilt_deg.signum(), i16::from(rest.eye_dx.signum()));
+        assert_eq!(Motion::Rest.frame(0.3, rest).0, rest);
+        for motion in [Motion::Glance, Motion::Still] {
+            for step in 0..20 {
+                assert_eq!(motion.frame(step as f32 / 20.0, rest).0.tilt_deg, 0, "{motion:?}");
             }
         }
-        assert!(motion_offset(BotPresence::Thinking, 0.25) < -1.0);
-        assert!(motion_offset(BotPresence::Done, 0.5) < -2.9);
+    }
+
+    #[test]
+    fn working_sways_gently_and_blinks_once_a_cycle() {
+        let poses = Motion::Sway.poses(AvatarPose::default());
+        assert!(poses.iter().all(|p| p.tilt_deg.abs() <= 4));
+        assert!(poses.iter().any(|p| p.tilt_deg != 0));
+        let blinks = (0..400)
+            .filter(|i| Motion::Sway.frame(*i as f32 / 400.0, AvatarPose::default()).0.blink)
+            .count();
+        assert!((1..=12).contains(&blinks), "{blinks}");
+    }
+
+    #[test]
+    fn done_spins_a_full_turn_then_hops_and_lands_still() {
+        let rest = AvatarPose::default();
+        let turns: Vec<i16> = Motion::Celebrate.poses(rest).iter().map(|p| p.tilt_deg).collect();
+        assert!(turns.contains(&0) && turns.contains(&330));
+        assert!(Motion::Celebrate.frame(0.8, rest).1 < -3.0, "mid-hop is up");
+        let (end, offset) = Motion::Celebrate.frame(0.999, rest);
+        assert_eq!(end, AvatarPose::default());
+        assert!(offset.abs() < 0.1);
+    }
+
+    #[test]
+    fn poses_are_few_so_frames_are_drawn_once_and_cached() {
+        let rest = rest_pose("reviewer");
+        for motion in [Motion::Rest, Motion::Glance, Motion::Sway, Motion::Still, Motion::Celebrate] {
+            let n = motion.poses(rest).len();
+            assert!((1..=14).contains(&n), "{motion:?}: {n}");
+        }
+    }
+
+    #[test]
+    fn thinking_dots_light_up_one_after_another() {
+        let at = |phase: f32| (0..3).map(|i| dot_opacity(phase, i)).collect::<Vec<_>>();
+        let early = at(0.2);
+        assert!(early[0] > early[1] && early[1] > early[2]);
+        for step in 0..100 {
+            for o in at(step as f32 / 100.0) {
+                assert!((0.3..=1.0001).contains(&o));
+            }
+        }
+    }
+
+    #[test]
+    fn the_shimmer_band_crosses_the_whole_line() {
+        let len = 12;
+        assert!((0..len).all(|i| shimmer_level(0.0, i, len) < 0.01), "starts off the left edge");
+        assert!((0..len).all(|i| shimmer_level(1.0, i, len) < 0.01), "ends off the right edge");
+        let mid: Vec<f32> = (0..len).map(|i| shimmer_level(0.5, i, len)).collect();
+        assert!(mid[len / 2] > 0.7 && mid[0] < 0.01);
+    }
+
+    #[test]
+    fn the_status_line_names_the_step_without_the_bot() {
+        assert_eq!(BotPresence::Thinking.status_line(None), "Thinking");
+        assert_eq!(BotPresence::Working.status_line(Some("web_search")), "Using web search");
+        assert_eq!(BotPresence::Working.status_line(None), "Writing");
+        assert_eq!(BotPresence::Idle.status_line(None), "");
     }
 }
