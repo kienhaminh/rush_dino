@@ -33,7 +33,7 @@ use crate::state::{AppState, NavSection};
 use crate::theme::{
     ActiveRushTheme as _, PAGE_SIDEBAR_WIDTH, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RADIUS_SM,
     RADIUS_XS, RushTheme, TYPE_BODY, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE,
-    field_control, icon_button, primary_button,
+    field_control, ghost_button, icon_button, primary_button,
 };
 use crate::views::chat::avatar::render_bot_avatar;
 
@@ -246,7 +246,7 @@ impl BoardView {
                             .pb_3()
                             .gap_1()
                             .child(all)
-                            .child(group_label("Bots", rush))
+                            .child(self.bots_label(rush, cx))
                             .child(v_flex().gap_px().children(bots))
                             .when(!space_rows.is_empty(), |this| {
                                 this.child(group_label("Spaces", rush))
@@ -873,6 +873,35 @@ impl Render for BoardView {
 }
 
 /// A sidebar group label (mock `.vl`): 12px `textSubtle`, sitting low in its 28px band.
+impl BoardView {
+    /// The Bots group label; while any bot is checked it carries Clear, which unchecks them
+    /// all and goes back to All tasks.
+    fn bots_label(&self, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
+        let checked = matches!(self.filter.scope, BoardScope::Bots(_));
+        h_flex()
+            .h(px(28.0))
+            .pt_2()
+            .pl(px(10.0))
+            .items_center()
+            .text_size(TYPE_MICRO)
+            .text_color(rush.text_subtle)
+            .child(div().flex_1().min_w_0().child("Bots"))
+            .when(checked, |this| {
+                this.child(
+                    // 20px tall so the label row keeps its 28px height.
+                    ghost_button("board-bots-clear")
+                        .h(px(20.0))
+                        .label("Clear")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.filter.scope = BoardScope::All;
+                            cx.notify();
+                        })),
+                )
+            })
+            .into_any_element()
+    }
+}
+
 fn group_label(text: &'static str, rush: RushTheme) -> AnyElement {
     div()
         .h(px(28.0))
