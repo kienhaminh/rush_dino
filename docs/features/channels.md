@@ -100,9 +100,8 @@ Why: the operator manages the team, not the conversation. What a chat is about, 
 
 | Path | Holds |
 | --- | --- |
-| `crates/common/migrations/20261129120000_channels.sql`, `crates/common/migrations/20261202152000_channel_outbox_retry.sql` | `channels`, `channel_seats`, `channel_participants`, `channel_messages`, and outbox retry scheduling |
+| `crates/common/migrations/20261205090000_initial.sql` | `channels`, `channel_seats`, `channel_participants`, `channel_messages`, outbox retry scheduling, the lead's headline and summary, and a board task's origin channel |
 | `crates/server/src/telegram/` | Telegram account polling, pairing, and the Telegram adapter |
-| `crates/common/migrations/20261204120000_channel_review.sql` | The lead's headline and summary, and a board task's origin channel |
 | `crates/server/src/channels/`, `crates/server/src/channels/platform.rs` | The gateway: platform-decoupled `ChannelPlatform` adapter trait, channel records, routing, the channel card, the outbox, review (activity, started work, people) and what bots may change (summary, roles) |
 | `crates/server/src/routes/channels.rs` | Operator-only channel routes |
 | `crates/server/src/agent_tools/channels.rs` | The `channel_summary` and `channel_roles` tools |

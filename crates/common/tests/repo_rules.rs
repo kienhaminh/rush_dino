@@ -12,11 +12,9 @@ use sha2::{Digest, Sha256};
 const EXPECTED_LEGACY_MANIFEST_SHA256: &str =
     "ab3615f712a01a89ab3f3b915c99b8a730e94e9d5df857259115b12c89fc8a55";
 
-const PREEXISTING_NO_COMMENT_MIGRATIONS: &[&str] = &[
-    "20261201120000_unrestrict_default_bot_tools.sql",
-    "20261202120000_derived_records_fts.sql",
-    "20261202150000_file_read_state.sql",
-];
+/// `migrations_legacy_2026_11/`: the first baseline's history, frozen by the 2026-12-05 baseline.
+const EXPECTED_LEGACY_2026_11_MANIFEST_SHA256: &str =
+    "c379cd2f39682aead9f914e82cd7e88e0ef199fd9955aabe9f66f8028bb75dff";
 
 const SKIP_DIRS: &[&str] = &[
     "target",
@@ -273,9 +271,7 @@ fn check_sqlite_and_migrations(
                 errors.push(format!("{rel}: migration must use LF line endings only"));
             }
             let text = String::from_utf8_lossy(&raw);
-            if !PREEXISTING_NO_COMMENT_MIGRATIONS.contains(&name)
-                && !text.trim_start().starts_with("--")
-            {
+            if !text.trim_start().starts_with("--") {
                 errors.push(format!(
                     "{rel}: new migrations must start with a '--' contract comment"
                 ));
@@ -283,28 +279,18 @@ fn check_sqlite_and_migrations(
         }
     }
 
-    let legacy_dir = root.join("crates/common/migrations_legacy");
-    if let Ok(entries) = fs::read_dir(&legacy_dir) {
-        let mut sqls: Vec<PathBuf> = entries
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("sql"))
-            .collect();
-        sqls.sort();
-        let mut manifest_lines = Vec::with_capacity(sqls.len());
-        for sql_path in sqls {
-            let name = sql_path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            let digest = hex::encode(Sha256::digest(fs::read(&sql_path).unwrap_or_default()));
-            manifest_lines.push(format!("{name}:{digest}"));
-        }
-        let actual_hash = hex::encode(Sha256::digest(manifest_lines.join("\n").as_bytes()));
-        if actual_hash != expected_legacy_hash {
-            errors.push(format!(
-                "crates/common/migrations_legacy: frozen legacy migrations were modified \
-                 (expected {expected_legacy_hash}, got {actual_hash})"
-            ));
-        }
-    }
+    check_frozen_migrations(
+        root,
+        "crates/common/migrations_legacy",
+        expected_legacy_hash,
+        errors,
+    );
+    check_frozen_migrations(
+        root,
+        "crates/common/migrations_legacy_2026_11",
+        EXPECTED_LEGACY_2026_11_MANIFEST_SHA256,
+        errors,
+    );
 
     let mut rust_files = Vec::new();
     collect_files(&root.join("crates"), ".rs", &mut rust_files);
@@ -319,6 +305,32 @@ fn check_sqlite_and_migrations(
                 "{rel}: write transactions must open with BEGIN IMMEDIATE, not bare BEGIN"
             ));
         }
+    }
+}
+
+/// A frozen history only upgrades old databases, so its files never change.
+fn check_frozen_migrations(root: &Path, dir: &str, expected_hash: &str, errors: &mut Vec<String>) {
+    let Ok(entries) = fs::read_dir(root.join(dir)) else {
+        return;
+    };
+    let mut sqls: Vec<PathBuf> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("sql"))
+        .collect();
+    sqls.sort();
+    let mut manifest_lines = Vec::with_capacity(sqls.len());
+    for sql_path in sqls {
+        let name = sql_path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        let digest = hex::encode(Sha256::digest(fs::read(&sql_path).unwrap_or_default()));
+        manifest_lines.push(format!("{name}:{digest}"));
+    }
+    let actual_hash = hex::encode(Sha256::digest(manifest_lines.join("\n").as_bytes()));
+    if actual_hash != expected_hash {
+        errors.push(format!(
+            "{dir}: frozen legacy migrations were modified \
+             (expected {expected_hash}, got {actual_hash})"
+        ));
     }
 }
 

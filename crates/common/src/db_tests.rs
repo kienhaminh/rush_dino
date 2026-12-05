@@ -1187,10 +1187,10 @@ async fn seat_notes_recorded_at_the_baseline_version_still_upgrade() {
     let db_path = home.path().join("data.db");
     let pool = init_pool(&db_path).await.unwrap();
     LEGACY.run(&pool).await.unwrap();
-    let seat_notes = MIGRATOR
+    let seat_notes = LEGACY_2026_11
         .iter()
         .find(|migration| migration.description.contains("bot seat notes self source"))
-        .expect("the seat-notes migration follows the baseline");
+        .expect("the seat-notes migration follows the first baseline");
     sqlx::raw_sql(seat_notes.sql.as_ref())
         .execute(&pool)
         .await
@@ -1199,7 +1199,7 @@ async fn seat_notes_recorded_at_the_baseline_version_still_upgrade() {
         "INSERT INTO _sqlx_migrations (version, description, installed_on, success, checksum, execution_time) \
          VALUES (?, ?, CURRENT_TIMESTAMP, 1, ?, 0)",
     )
-    .bind(BASELINE_VERSION)
+    .bind(FIRST_BASELINE_VERSION)
     .bind(seat_notes.description.as_ref())
     .bind(seat_notes.checksum.as_ref())
     .execute(&pool)
@@ -1353,7 +1353,7 @@ async fn dropping_dream_scope_preserves_rows_foreign_keys_and_fts() {
     let db_path = home.path().join("data.db");
     let pool = init_pool(&db_path).await.unwrap();
     let before_drop_scope = sqlx::migrate::Migrator {
-        migrations: MIGRATOR
+        migrations: LEGACY_2026_11
             .iter()
             .take_while(|m| m.version < 20261202140000)
             .cloned()
@@ -1511,4 +1511,90 @@ async fn performance_indexes_and_pragmas_are_applied() {
             .any(|(_, _, _, detail)| detail.contains("SCAN agent_messages")),
         "unexpected query plan: {plan:?}"
     );
+}
+
+/// A database on the first baseline's history, stopped after `last` (or at its end), with data.
+async fn database_on_the_first_baseline_history(db_path: &Path, last: Option<i64>) {
+    let pool = init_pool(db_path).await.unwrap();
+    let history = sqlx::migrate::Migrator {
+        migrations: LEGACY_2026_11
+            .iter()
+            .take_while(|migration| last.is_none_or(|last| migration.version <= last))
+            .cloned()
+            .collect::<Vec<_>>()
+            .into(),
+        ..sqlx::migrate::Migrator::DEFAULT
+    };
+    history.run(&pool).await.unwrap();
+    for statement in [
+        "INSERT INTO conversations (id, title, source, created_at, updated_at) \
+         VALUES ('kept', 'A conversation before the squash', 'desktop', 'created', 'updated')",
+        "INSERT INTO messages (id, conversation_id, role, content, created_at) \
+         VALUES ('kept-message', 'kept', 'user', 'remember this', '2026-12-05T00:00:00Z')",
+        "INSERT INTO bot_tasks (id, title, assigned_agent, created_at, updated_at) \
+         VALUES ('kept-task', 'Ship the hierarchy', 'main', 'now', 'now')",
+    ] {
+        sqlx::query(statement).execute(&pool).await.unwrap();
+    }
+    pool.close().await;
+}
+
+async fn assert_upgraded_to_the_baseline_with_its_data(home: &Path, db_path: &Path) {
+    let upgraded = open_and_migrate(db_path)
+        .await
+        .expect("a database on the first baseline's history upgrades");
+    let content: String =
+        sqlx::query_scalar("SELECT content FROM messages WHERE id = 'kept-message'")
+            .fetch_one(&upgraded)
+            .await
+            .unwrap();
+    assert_eq!(content, "remember this");
+    let task: String = sqlx::query_scalar("SELECT title FROM bot_tasks WHERE id = 'kept-task'")
+        .fetch_one(&upgraded)
+        .await
+        .unwrap();
+    assert_eq!(task, "Ship the hierarchy");
+    let versions: Vec<i64> =
+        sqlx::query_scalar("SELECT version FROM _sqlx_migrations ORDER BY version")
+            .fetch_all(&upgraded)
+            .await
+            .unwrap();
+    let expected: Vec<i64> = MIGRATOR.iter().map(|migration| migration.version).collect();
+    assert_eq!(versions, expected, "only the baseline and what follows it");
+
+    let fresh_home = tempfile::tempdir().unwrap();
+    let fresh = open_and_migrate(&fresh_home.path().join("data.db"))
+        .await
+        .unwrap();
+    assert_eq!(schema_of(&upgraded).await, schema_of(&fresh).await);
+    upgraded.close().await;
+    fresh.close().await;
+
+    let reopened = open_and_migrate(db_path)
+        .await
+        .expect("upgraded database reopens");
+    reopened.close().await;
+    assert!(
+        prebaseline_backups(home).is_empty(),
+        "an upgrade is never a reset"
+    );
+}
+
+// A database at the end of the first baseline's history (the state of every development install
+// before the 2026-12-05 squash) records the new baseline in its place and keeps its data.
+#[tokio::test]
+async fn a_database_at_the_end_of_the_first_baseline_history_keeps_its_data() {
+    let home = tempfile::tempdir().unwrap();
+    let db_path = home.path().join("data.db");
+    database_on_the_first_baseline_history(&db_path, None).await;
+    assert_upgraded_to_the_baseline_with_its_data(home.path(), &db_path).await;
+}
+
+// One partway through that history finishes it first.
+#[tokio::test]
+async fn a_database_partway_through_the_first_baseline_history_keeps_its_data() {
+    let home = tempfile::tempdir().unwrap();
+    let db_path = home.path().join("data.db");
+    database_on_the_first_baseline_history(&db_path, Some(20261202000000)).await;
+    assert_upgraded_to_the_baseline_with_its_data(home.path(), &db_path).await;
 }
