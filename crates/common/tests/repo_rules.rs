@@ -455,7 +455,56 @@ fn check_docs_integrity(root: &Path, errors: &mut Vec<String>) {
                 }
             }
         }
+
+        if rel.starts_with("docs/features/") {
+            if let Some(code_section) = text
+                .split("\n## Code")
+                .nth(1)
+                .or_else(|| text.strip_prefix("## Code"))
+            {
+                let mut rest = code_section;
+                while let Some(start) = rest.find('`') {
+                    let after = &rest[start + 1..];
+                    let Some(end) = after.find('`') else {
+                        break;
+                    };
+                    let token = &after[..end];
+                    if (token.starts_with("crates/")
+                        || token.starts_with("scripts/")
+                        || token.starts_with("spaces/"))
+                        && !token.contains(char::is_whitespace)
+                    {
+                        for expanded in expand_braces(token) {
+                            if !root.join(&expanded).exists() {
+                                errors.push(format!(
+                                    "{rel}: ## Code references missing path '{expanded}'"
+                                ));
+                            }
+                        }
+                    }
+                    rest = &after[end + 1..];
+                }
+            }
+        }
     }
+}
+
+fn expand_braces(pattern: &str) -> Vec<String> {
+    let Some(open) = pattern.find('{') else {
+        return vec![pattern.to_owned()];
+    };
+    let Some(rel_close) = pattern[open + 1..].find('}') else {
+        return vec![pattern.to_owned()];
+    };
+    let close = open + 1 + rel_close;
+    let prefix = &pattern[..open];
+    let suffix = &pattern[close + 1..];
+    let mut out = Vec::new();
+    for part in pattern[open + 1..close].split(',') {
+        let joined = format!("{prefix}{}{suffix}", part.trim());
+        out.extend(expand_braces(&joined));
+    }
+    out
 }
 
 fn check_repo(root: &Path, expected_legacy_hash: &str) -> Vec<String> {
@@ -568,18 +617,27 @@ fn rejects_legacy_migration_tampering_and_bare_begin() {
 #[test]
 fn rejects_broken_markdown_link_and_missing_docs_json_target() {
     let (dir, hash) = setup_clean_fixture();
-    fs::create_dir_all(dir.path().join("docs")).unwrap();
+    fs::create_dir_all(dir.path().join("docs/features")).unwrap();
     fs::write(
         dir.path().join("docs/docs.json"),
         r#"{"navigation":{"groups":[{"group":"G","pages":["missing"]}]}}"#,
     )
     .unwrap();
     fs::write(dir.path().join("docs/index.md"), "See [bad](nope.md).\n").unwrap();
+    fs::write(
+        dir.path().join("docs/features/sample.md"),
+        "## Code\n\n| Path | Holds |\n| --- | --- |\n| `crates/missing/mod.rs` | Missing |\n",
+    )
+    .unwrap();
 
     let errors = check_repo(dir.path(), &hash);
     assert!(errors.iter().any(|e| e.contains("docs/missing.md")), "{errors:?}");
     assert!(
         errors.iter().any(|e| e.contains("broken markdown link")),
+        "{errors:?}"
+    );
+    assert!(
+        errors.iter().any(|e| e.contains("crates/missing/mod.rs")),
         "{errors:?}"
     );
 }

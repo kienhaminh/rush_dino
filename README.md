@@ -48,7 +48,7 @@ Run backend (`crates/*`, `spaces/`) and GPUI Desktop (`crates/desktop/`, toolcha
 RUSHDINO_DEV_SERVER_LOGS=1 ./scripts/dev-server-desktop.sh
 ```
 
-See `scripts/` for local dev watcher and bundle tooling.
+See `scripts/` for local dev watcher/bundle tooling and [docs/windows.md](docs/windows.md) for Windows setup.
 
 ## Providers, CLI & updates
 
@@ -58,9 +58,10 @@ See `scripts/` for local dev watcher and bundle tooling.
 
 ## Docs & release
 
-Follow [AGENTS.md](AGENTS.md).
+Follow [AGENTS.md](AGENTS.md). Preview docs locally with `cd docs && MINTLIFY_TELEMETRY_DISABLED=1 bunx mint@4.3.11 dev --port 3333`.
 
-- [Railway deployment](deploy/railway/README.md)
+- [Overview & features](docs/index.md) · [Architecture](docs/architecture.md) · [Operations](docs/features/operations.md)
+- [Railway deployment](deploy/railway/README.md) · [Design rules](DESIGN_RULES.md) · [Known gaps](docs/tech-debt.md)
 - Release tags (`v*`): `./scripts/release.sh patch --latest` (or `--beta`)
 
 ## License

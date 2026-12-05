@@ -1,0 +1,54 @@
+---
+title: "Models"
+description: "Which provider and model a run uses, and who chooses."
+---
+
+<Info>**Status:** Built.</Info>
+
+## Rules
+
+### Teammate model tiers
+
+- **The tier is a setting, never a per-message choice.** A bot's tier (`fast`, `balanced` or `deep`) is set in its settings when it is created or edited, and a recurring loop's in the loop's settings. Messages, assignments, Board tasks and Space dispatches carry no tier; the receiving bot runs on its own setting. A bot or loop with no tier runs in normal mode: its own model, or the harness default; nothing falls back to `fast`. The active provider resolves the tier to a model. OpenAI resolves every tier (`fast`, `balanced`, `deep`) at or above `gpt-6.2-sol` (never downgrading to smaller models like `luna` or `terra`), and Anthropic resolves every tier to `claude-opus-5-5` (never downgrading to Haiku or Sonnet).
+- **A queued message keeps its provider.** An asynchronous message or assignment stores the provider profile it came from, so it runs on the same connection after queuing or a restart. If that profile is unavailable the turn fails; it does not switch providers.
+- **Unattended runs use the bot's settings,** or the harness default when the bot names no model or tier. A new bot created without an explicit `model` or `model_tier` gets a model chosen for it at creation and saved on the bot: the connected provider's default (`claude-opus-5-5` when Claude is connected, `gpt-6.2-sol` when OpenAI is).
+- **A run records the provider and model it actually used.**
+
+Why: a bot's capability and cost are the operator's choice, made once in its settings; letting each sender pick a tier per message would spread cost decisions across the team with no one accountable for them.
+
+### Provider connections
+
+- **A connection is a prerequisite, not something RushDino invents.** Main uses one harness default model (`gpt-6.2-sol` on OpenAI and `claude-opus-5-5` on Anthropic; other providers such as OpenRouter, OpenCode, and Vercel still require an explicit model). A fresh home has no connection and manufactures none; the server stays healthy while it waits for one.
+- **A profile is a connection, not a model.** It carries no default model. Provider kinds are OpenAI, Anthropic, Antigravity, OpenRouter, OpenCode and Vercel AI Gateway; there are no keyless profiles. OpenAI and Anthropic connect only by subscription sign-in or a ready local CLI, never by API key; Antigravity connects only through its local CLI; OpenRouter and Vercel connect with an API key; OpenCode connects with an API key or its local CLI. A saved OpenAI or Anthropic API-key profile still loads, but resolving it fails with a message to sign in instead; old top-level OpenAI and Anthropic keys in `credentials.toml` are ignored and dropped on the next save. A subscription sign-in token goes only to that provider's official host over HTTPS (`api.anthropic.com` for Anthropic; `chatgpt.com` or `api.openai.com` for OpenAI): a sign-in profile whose saved base URL names any other host, another scheme or port, or credentials in the URL is refused when saved and fails when used, so a custom proxy is not supported. Settings › Providers lists the model API keys for OpenRouter and Vercel beside the tool keys; each model key is saved on that provider's profile, creating one when none exists. A saved profile of an unsupported kind stops the load with a message naming the entry to delete and is never rewritten.
+- **The only fallback is the documented one.** Resolving the default tries the saved official OpenAI profile first, then the operator's other usable official accounts, then ready auto-detected local CLI connections (`cli:codex`, `cli:claude`, `cli:antigravity`, `cli:opencode`). A custom profile, an explicit choice and a pinned execution fail when they cannot resolve; none switches account, provider or model.
+- **Each bot carries its own model and effort setting.** Per-bot `profile_id`, `model`, and `effort` are stored on each bot row in SQLite and configured inline in the right-hand bot panel on `/chat` (or via CLI). A bot's model, effort and tier are decided when it is created or edited, never per turn or per message. There is no Auto choice: the picker always shows the bot's saved model. Explicit per-turn API overrides still take precedence when supplied. Assignments (`POST /api/agents/:id/assign`) and messages honor the target bot's configured `profile_id`/`model`/`model_tier`/`effort`, and a bot with none of these runs on the harness default; setting `bot.model` without `profile_id` resolves on the active profile when no originating Main turn model is attached; and `wake_main_from_inbox` preserves an explicitly configured `main.effort`.
+- **A running turn keeps the choice it started with.** Changing a bot's model or effort in the right-hand panel is disabled during an active turn (and steering does not replace it mid-run).
+- **Settings › Providers discovers local provider CLIs automatically.** Settings › Providers probes the local provider CLIs (`codex`, `claude`, `agy`, `opencode`) across `PATH`, standard install directories, and `[local_clis].bin_dirs` via each CLI's official status and model commands rather than requiring manual profile creation in Settings.
+- **Subscription quota is read through official CLI interfaces.** Quota for detected local CLIs (`codex`, `claude`, `agy`) is collected through each CLI's own interface (`codex app-server`, `claude` control channel, `agy usage --json`) and cached in `subscription_quota_cache`, without copying CLI tokens or calling unofficial endpoints.
+- **Direct HTTP and headless CLI execution are split by provider surface.** API-key profiles (`OpenRouter`, `Vercel`, `OpenCode`) and saved `OpenAI` OAuth profiles execute over direct HTTP, keeping RushDino's in-process ReAct loop. Ready auto-detected local CLIs are exposed as virtual connections (`cli:claude`, `cli:antigravity`, `cli:codex`, `cli:opencode`) without writing credentials to `config.toml` or `credentials.toml` (`cli:codex` is omitted when a saved OpenAI OAuth profile already exists, and `cli:claude` when a saved Anthropic OAuth profile does, so one subscription is offered once), and execute via each CLI's official headless mode (`claude -p` with `--system-prompt-file`, `agy -p --output-format stream-json`, `codex exec --json`, `opencode run --format json`). Headless CLI turns receive RushDino's registered tools through an ephemeral per-turn loopback MCP bridge on `127.0.0.1` authenticated with a per-turn bearer token while native CLI tools stay disabled or restricted.
+- **Settings › Providers manages model and tool API keys.** **OpenRouter** and **Vercel** model API keys are saved beside the tool keys (`Gemini`, `TinyFish`, `TypeSafe`), creating a profile for that provider when none exists.
+- **Local CLI token isolation stays enforced.** Installed local CLIs (`codex`, `claude`, `agy`, `opencode`, `gh`, `git`, `ffmpeg`) expose availability and capability metadata via `GET /api/system/capabilities` and `GET /api/providers/clis`: RushDino never extracts or copies CLI OAuth tokens.
+- **A running provider pins its connection, not a token.** Credentials are reloaded for each request, and disconnecting fails the next call with no API-key fallback. A credential rotation, once started, finishes and is saved even if the caller that triggered it is cancelled.
+- **Anthropic history keeps the provider's own blocks.** Assistant history retains the ordered native response blocks, signed and redacted thinking included, through tool rounds and reload. Only Anthropic is sent them back, and display feeds omit them.
+- **Nothing routes models per turn.** A run uses its bot's configured model and effort, an explicit per-turn choice, or a teammate tier; no automatic step picks a different model or effort.
+
+Why: an account, its cost and its terms are the operator's choices. A silent switch to another account or provider would spend money and send data somewhere the operator did not pick, so anything not resolvable as chosen fails visibly.
+
+
+## Code
+
+| Path | Holds |
+| --- | --- |
+| `crates/providers/src` | Provider transports, the `TokenProvider` boundary, model catalog and tiers |
+| `crates/providers/src/cli_headless/` | Headless CLI provider transports (`claude`, `agy`, `codex`, `opencode`) |
+| `crates/agent/src/mcp_bridge.rs` | Ephemeral per-turn loopback MCP tool bridge for headless CLI turns |
+| `crates/auth/src` | Subscription sign-in, token refresh, and `CachedTokenSource` |
+| `crates/server/src/provider_profiles/` | Provider profile resolution, OAuth sign-in completion, and catalog loading |
+| `crates/server/src/cli_providers.rs` | Automatic local CLI provider discovery, auth probing, and CLI subscription quota parsing |
+| `crates/server/src/provider_runtime/` | Resolving the provider for a run |
+| `crates/server/src/routes/system.rs` | System status, health, prompt, tools, and Layer A/B capabilities routes |
+| `crates/server/src/run_overrides.rs` | The model choice of a chat turn |
+| `crates/agent/src/model_choice.rs` | The model a run is bound to |
+| `crates/providers/src/tier.rs` | Model tiers |
+| `crates/desktop/src/views/chat/model_picker.rs` | Right-hand Bot Info panel model and effort controls |
+| `crates/desktop/src/views/settings` | Settings, including General, Providers, Connectors and Metrics |
