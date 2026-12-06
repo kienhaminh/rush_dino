@@ -255,11 +255,6 @@ pub fn inline_feedback(message: &str, is_error: bool, rush: &RushTheme) -> AnyEl
         .into_any_element()
 }
 
-/// Inverse Primary button (at most one per visible view). See [`crate::theme::primary_button`].
-pub fn primary_button(id: impl Into<ElementId>, _cx: &App, _rush: &RushTheme) -> Button {
-    theme::primary_button(id)
-}
-
 /// Secondary button. See [`crate::theme::secondary_button`].
 pub fn soft_button(id: impl Into<ElementId>, _cx: &App, _rush: &RushTheme) -> Button {
     theme::secondary_button(id)

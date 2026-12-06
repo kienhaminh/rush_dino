@@ -1,8 +1,7 @@
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px,
+    AnyElement, Context, IntoElement, ParentElement, Styled, div, prelude::FluentBuilder as _,
 };
-use gpui_component::{Disableable, Sizable as _, h_flex, input::Input, switch::Switch, v_flex};
+use gpui_component::{Disableable, Sizable as _, h_flex, switch::Switch, v_flex};
 use serde_json::Value;
 
 use crate::brand_logos::render_provider_logo;
@@ -10,15 +9,12 @@ use crate::client::ServerKind;
 use crate::fonts::MONO_FONT_FAMILY;
 use crate::models::{ProviderKind, UpdateMode};
 use crate::state::ServerStatus;
-use crate::theme::{
-    AppearancePreference, RADIUS_PILL, RushTheme, TYPE_MICRO, TYPE_SECONDARY, field_control,
-    kv_row,
-};
+use crate::theme::{AppearancePreference, RushTheme, TYPE_MICRO, kv_row};
 
 use super::SettingsView;
 use super::connectors::render_connectors_group;
 use super::components::{
-    DotTone, inline_feedback, neutral_chip, page_header, primary_button, segmented_control,
+    DotTone, inline_feedback, neutral_chip, page_header, segmented_control,
     settings_group, settings_row, settings_row_with_leading, soft_button, status_line,
 };
 
@@ -350,7 +346,6 @@ pub fn render_general_section(
     );
 
     let updates_group = render_updates_group(view, rush, cx);
-    let model_group = render_default_model_group(view, rush, cx);
 
     v_flex()
         .w_full()
@@ -362,142 +357,11 @@ pub fn render_general_section(
         .child(clis_group)
         .child(appearance_group)
         .child(developer_group)
-        .child(model_group)
         // Log level, data directory and the rest are tuning details (Developer mode).
         .when(developer_mode, |this| {
             this.child(render_config_summary_group(view, rush))
         })
         .into_any_element()
-}
-
-fn render_default_model_group(
-    view: &SettingsView,
-    rush: &RushTheme,
-    cx: &mut Context<SettingsView>,
-) -> gpui::Div {
-    let current_choice = view
-        .config
-        .as_ref()
-        .and_then(|c| c.get("chat_model_choice"))
-        .filter(|v| !v.is_null());
-
-    let active_summary = current_choice.map(|choice| {
-        let pid = choice.get("profile_id").and_then(Value::as_str);
-        let model = choice.get("model").and_then(Value::as_str).unwrap_or("—");
-        let profile_name = pid
-            .and_then(|pid| view.profiles.iter().find(|p| p.id == pid))
-            .map(|p| p.name.as_str())
-            .unwrap_or("Unknown profile");
-        format!("Current: {profile_name} · {model}")
-    });
-
-    // Default provider picker: plain chips, `fill` hover and `selection` for the chosen one.
-    let profile_picker: AnyElement = if view.profiles.is_empty() {
-        div()
-            .text_size(TYPE_MICRO)
-            .text_color(rush.text_subtle)
-            .child("No provider profiles configured yet.")
-            .into_any_element()
-    } else {
-        h_flex()
-            .flex_wrap()
-            .gap_1()
-            .children(view.profiles.iter().enumerate().map(|(idx, profile)| {
-                let selected = view.selected_default_profile_id.as_deref() == Some(&profile.id);
-                let pid = profile.id.clone();
-                let default_model = profile.default_model.clone();
-                let kind = profile.provider_kind.clone();
-                h_flex()
-                    .id(("general-profile-pill", idx))
-                    .items_center()
-                    .px_2p5()
-                    .h(px(24.0))
-                    .rounded(RADIUS_PILL)
-                    .cursor_pointer()
-                    .text_size(TYPE_MICRO)
-                    .when(selected, |this| {
-                        this.bg(rush.selection).text_color(rush.text)
-                    })
-                    .when(!selected, |this| {
-                        this.text_color(rush.text_muted)
-                            .hover(|s| s.bg(rush.fill).text_color(rush.text))
-                    })
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.selected_default_profile_id = Some(pid.clone());
-                        if this.default_model_input.read(cx).value().trim().is_empty() {
-                            let model = if !default_model.trim().is_empty() {
-                                default_model.clone()
-                            } else {
-                                this.fallback_model_for(&kind)
-                            };
-                            this.default_model_input.update(cx, |input, cx| {
-                                input.set_value(model, window, cx);
-                            });
-                        }
-                        cx.notify();
-                    }))
-                    .child(format!("{} ({})", profile.name, profile.provider_title()))
-            }))
-            .into_any_element()
-    };
-
-    let save_btn = primary_button("settings-save-default-model", cx, rush)
-        .label(if view.saving_config {
-            "Saving…"
-        } else {
-            "Save model"
-        })
-        .disabled(view.saving_config || !view.app_state.read(cx).server_status.is_ready())
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.save_default_model(cx);
-        }));
-
-    let rows: Vec<AnyElement> = vec![
-        v_flex()
-            .w_full()
-            .pb_3()
-            .child(settings_row(
-                "Provider",
-                None,
-                active_summary,
-                std::iter::empty::<AnyElement>(),
-                rush,
-            ))
-            .child(profile_picker)
-            .into_any_element(),
-        v_flex()
-            .w_full()
-            .py_2p5()
-            .gap_2()
-            .child(
-                h_flex()
-                    .w_full()
-                    .min_h(px(32.0))
-                    .items_center()
-                    .gap_4()
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .text_size(TYPE_SECONDARY)
-                            .line_height(px(18.0))
-                            .text_color(rush.text)
-                            .child("Model"),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(field_control(Input::new(&view.default_model_input))),
-                    )
-                    .child(save_btn),
-            )
-            .when_some(view.config_feedback.as_ref(), |this, (msg, is_err)| {
-                this.child(inline_feedback(msg, *is_err, rush))
-            })
-            .into_any_element(),
-    ];
-
-    settings_group(Some("Default model"), None, None, rows, rush)
 }
 
 /// Read-only summary of the server configuration from GET /api/config.

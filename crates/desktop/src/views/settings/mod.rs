@@ -14,7 +14,7 @@ mod settings_tests;
 use std::collections::HashMap;
 
 use gpui::{
-    AppContext as _, Context, Entity, Focusable as _, InteractiveElement, IntoElement, ParentElement,
+    AppContext as _, Context, Entity, InteractiveElement, IntoElement, ParentElement,
     Render, StatefulInteractiveElement, Styled, Subscription, Window, div,
     prelude::FluentBuilder as _, px,
 };
@@ -75,26 +75,6 @@ pub(crate) fn should_reload_on_settings_observe(
         && (!was_on_settings || loaded_for_generation != Some(next_gen))
 }
 
-/// Only updates the selected default profile from server config if the user has not
-/// picked a different profile locally since the last sync.
-pub(crate) fn should_sync_default_profile(selected: Option<&str>, synced: Option<&str>) -> bool {
-    selected.is_none() || selected == synced
-}
-
-/// Only updates `default_model_input` from server config when the input is not focused
-/// and still matches the last synced value (or is empty before the first sync).
-pub(crate) fn should_sync_default_model_input(
-    current: &str,
-    synced: Option<&str>,
-    is_focused: bool,
-) -> bool {
-    !is_focused
-        && match synced {
-            None => current.trim().is_empty(),
-            Some(prev) => current == prev,
-        }
-}
-
 pub struct SettingsView {
     pub(crate) app_state: Entity<AppState>,
 
@@ -113,15 +93,6 @@ pub struct SettingsView {
     pub(crate) update_status: Option<UpdateStatusSnapshot>,
     pub(crate) update_busy: bool,
     pub(crate) update_feedback: Option<(String, bool)>,
-
-    // General -> Default model
-    pub(crate) selected_default_profile_id: Option<String>,
-    synced_default_profile_id: Option<String>,
-    pub(crate) default_model_input: Entity<InputState>,
-    pub(crate) pending_default_model_sync: Option<String>,
-    synced_default_model: Option<String>,
-    pub(crate) saving_config: bool,
-    pub(crate) config_feedback: Option<(String, bool)>,
 
     // Providers -> Auto-detected CLIs (`None` until the first load)
     pub(crate) cli_providers: Option<Result<Vec<CliProviderStatus>, String>>,
@@ -153,10 +124,6 @@ pub struct SettingsView {
 
 impl SettingsView {
     pub fn new(app_state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let default_model_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("e.g. gpt-6.2-sol or claude-opus-5-5")
-        });
-
         let mut credential_inputs = HashMap::new();
         for field in [
             "openrouter_api_key",
@@ -228,13 +195,6 @@ impl SettingsView {
             update_status: None,
             update_busy: false,
             update_feedback: None,
-            selected_default_profile_id: None,
-            synced_default_profile_id: None,
-            default_model_input,
-            pending_default_model_sync: None,
-            synced_default_model: None,
-            saving_config: false,
-            config_feedback: None,
             cli_providers: None,
             cli_providers_loading: false,
             cli_providers_feedback: None,
@@ -265,7 +225,7 @@ impl SettingsView {
         #[cfg(feature = "visual-snapshot")]
         if let Some(fixture) = snapshot::current() {
             if let Some(config) = fixture.config {
-                view.apply_loaded_config(config);
+                view.config = Some(config);
             }
             view.config_error = fixture.config_error;
             view.snapshot_scroll_to_bottom = fixture.scroll_to_bottom;
@@ -331,12 +291,6 @@ impl SettingsView {
         self.update_status = None;
         self.update_busy = false;
         self.update_feedback = None;
-        self.selected_default_profile_id = None;
-        self.synced_default_profile_id = None;
-        self.pending_default_model_sync = None;
-        self.synced_default_model = None;
-        self.saving_config = false;
-        self.config_feedback = None;
         self.cli_providers = None;
         self.cli_providers_loading = false;
         self.cli_providers_feedback = None;
@@ -374,7 +328,7 @@ impl SettingsView {
                 match config_res {
                     Ok(cfg) => {
                         view.config_error = None;
-                        view.apply_loaded_config(cfg);
+                        view.config = Some(cfg);
                     }
                     Err(err) => view.config_error = Some(err.message),
                 }
@@ -383,7 +337,6 @@ impl SettingsView {
                 }
                 if let Ok(profiles) = profiles_res {
                     view.profiles = profiles;
-                    view.reconcile_default_selection();
                 }
                 if let Ok(status) = update_res {
                     view.update_status = Some(status);
@@ -533,116 +486,6 @@ impl SettingsView {
             },
         );
         cx.notify();
-    }
-
-    pub(crate) fn apply_loaded_config(&mut self, cfg: Value) {
-        if let Some(choice) = cfg.get("chat_model_choice").filter(|v| !v.is_null()) {
-            if let Some(pid) = choice.get("profile_id").and_then(Value::as_str) {
-                if should_sync_default_profile(
-                    self.selected_default_profile_id.as_deref(),
-                    self.synced_default_profile_id.as_deref(),
-                ) {
-                    self.selected_default_profile_id = Some(pid.to_owned());
-                }
-                self.synced_default_profile_id = Some(pid.to_owned());
-            }
-            if let Some(model) = choice.get("model").and_then(Value::as_str) {
-                self.pending_default_model_sync = Some(model.to_owned());
-            }
-        }
-        self.config = Some(cfg);
-    }
-
-    pub(crate) fn fallback_model_for(&self, provider_kind: &str) -> String {
-        match provider_kind {
-            "anthropic" => self
-                .config
-                .as_ref()
-                .and_then(|c| c.pointer("/anthropic/model"))
-                .and_then(Value::as_str)
-                .filter(|s| !s.trim().is_empty())
-                .unwrap_or("claude-opus-5-5")
-                .to_owned(),
-            "openrouter" => "openrouter/auto".to_owned(),
-            _ => self
-                .config
-                .as_ref()
-                .and_then(|c| c.pointer("/openai/model"))
-                .and_then(Value::as_str)
-                .filter(|s| !s.trim().is_empty())
-                .unwrap_or("gpt-6.2-sol")
-                .to_owned(),
-        }
-    }
-
-    fn reconcile_default_selection(&mut self) {
-        let valid_current = self
-            .selected_default_profile_id
-            .as_deref()
-            .is_some_and(|pid| self.profiles.iter().any(|p| p.id == pid));
-        if !valid_current {
-            self.selected_default_profile_id = self.profiles.first().map(|p| p.id.clone());
-        }
-        if self.pending_default_model_sync.is_none()
-            && let Some(pid) = self.selected_default_profile_id.as_deref()
-            && let Some(profile) = self.profiles.iter().find(|p| p.id == pid)
-        {
-            let model = if !profile.default_model.trim().is_empty() {
-                profile.default_model.clone()
-            } else {
-                self.fallback_model_for(&profile.provider_kind)
-            };
-            self.pending_default_model_sync = Some(model);
-        }
-    }
-
-    pub(crate) fn save_default_model(&mut self, cx: &mut Context<Self>) {
-        let Some(api) = self.app_state.read(cx).api.clone() else {
-            return;
-        };
-        let model = self.default_model_input.read(cx).value().trim().to_owned();
-        if model.is_empty() {
-            self.config_feedback = Some(("Enter a default model ID before saving.".to_owned(), true));
-            cx.notify();
-            return;
-        }
-        let Some(profile_id) = self.selected_default_profile_id.clone() else {
-            self.config_feedback = Some((
-                "Add or select a provider profile first to save a default model.".to_owned(),
-                true,
-            ));
-            cx.notify();
-            return;
-        };
-
-        self.saving_config = true;
-        self.config_feedback = None;
-        let patch = json!({
-            "chat_model_choice": {
-                "profile_id": profile_id.clone(),
-                "model": model.clone(),
-            }
-        });
-
-        self.spawn_api(
-            cx,
-            async move { api.patch_config(patch).await },
-            move |view, res, _| {
-                view.saving_config = false;
-                match res {
-                    Ok(updated) => {
-                        view.selected_default_profile_id = Some(profile_id.clone());
-                        view.synced_default_profile_id = Some(profile_id);
-                        view.synced_default_model = Some(model);
-                        view.apply_loaded_config(updated);
-                        view.config_feedback = Some(("Default model saved.".to_owned(), false));
-                    }
-                    Err(err) => {
-                        view.config_feedback = Some((err.message, true));
-                    }
-                }
-            },
-        );
     }
 
     pub(crate) fn save_credential_field(
@@ -875,23 +718,6 @@ impl SettingsView {
     }
 
     fn flush_pending_input_syncs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(model) = self.pending_default_model_sync.take() {
-            let current = self.default_model_input.read(cx).value().to_string();
-            let is_focused = self.default_model_input.focus_handle(cx).is_focused(window);
-            if should_sync_default_model_input(
-                &current,
-                self.synced_default_model.as_deref(),
-                is_focused,
-            ) {
-                if current != model {
-                    self.default_model_input
-                        .update(cx, |input, cx| input.set_value(model.clone(), window, cx));
-                }
-                self.synced_default_model = Some(model);
-            } else if current == model {
-                self.synced_default_model = Some(model);
-            }
-        }
         if !self.pending_clear_credential_inputs.is_empty() {
             let fields = std::mem::take(&mut self.pending_clear_credential_inputs);
             for field in fields {

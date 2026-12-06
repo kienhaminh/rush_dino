@@ -6,7 +6,7 @@ use super::components::DotTone;
 use super::count_noun;
 use super::profile_key_provider;
 use super::{
-    should_reload_on_settings_observe, should_sync_default_model_input, should_sync_default_profile,
+    should_reload_on_settings_observe,
 };
 use super::general::extract_port_from_url;
 use super::providers::{
@@ -361,36 +361,4 @@ fn settings_observe_reloads_on_entry_and_generation_change_without_spam() {
     assert!(!should_reload_on_settings_observe(
         true, false, false, None, 1, false,
     ));
-}
-
-#[test]
-fn default_model_sync_updates_from_server_without_clobbering_in_progress_edits() {
-    // Initial empty input syncs when unfocused; pre-typed draft does not.
-    assert!(should_sync_default_model_input("", None, false));
-    assert!(!should_sync_default_model_input("my-draft", None, false));
-    assert!(!should_sync_default_model_input("", None, true));
-
-    // Unedited input matching the previously synced server model updates on reload.
-    assert!(should_sync_default_model_input(
-        "gpt-6.2-sol",
-        Some("gpt-6.2-sol"),
-        false,
-    ));
-
-    // In-progress edit or focused field is preserved across reload.
-    assert!(!should_sync_default_model_input(
-        "claude-draft",
-        Some("gpt-6.2-sol"),
-        false,
-    ));
-    assert!(!should_sync_default_model_input(
-        "gpt-6.2-sol",
-        Some("gpt-6.2-sol"),
-        true,
-    ));
-
-    // Profile selection follows server config only when not locally changed.
-    assert!(should_sync_default_profile(None, None));
-    assert!(should_sync_default_profile(Some("p1"), Some("p1")));
-    assert!(!should_sync_default_profile(Some("p2"), Some("p1")));
 }
