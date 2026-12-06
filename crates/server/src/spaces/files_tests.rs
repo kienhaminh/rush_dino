@@ -232,3 +232,42 @@ async fn import_copies_files_and_folders_and_renames_on_a_clash() {
     .await
     .is_err());
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_hard_link_to_a_file_elsewhere_is_never_written() {
+    let root = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    fs::write(outside.path().join("profile"), "keep").unwrap();
+    fs::hard_link(outside.path().join("profile"), root.path().join("notes.md")).unwrap();
+
+    assert!(write_file(root.path(), "notes.md", "x".into(), None)
+        .await
+        .is_err());
+    assert_eq!(
+        fs::read_to_string(outside.path().join("profile")).unwrap(),
+        "keep"
+    );
+}
+
+#[tokio::test]
+async fn importing_a_folder_that_holds_the_runtime_home_leaves_it_out() {
+    let root = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let runtime = home.path().join(".rushdino");
+    fs::create_dir_all(&runtime).unwrap();
+    fs::write(runtime.join("credentials.toml"), "x").unwrap();
+    fs::write(home.path().join("todo.md"), "a").unwrap();
+
+    let made = import(
+        root.path(),
+        "",
+        vec![home.path().to_string_lossy().into_owned()],
+        runtime.clone(),
+    )
+    .await
+    .unwrap();
+    let copied = root.path().join(&made[0]);
+    assert!(copied.join("todo.md").is_file());
+    assert!(!copied.join(".rushdino").exists());
+}

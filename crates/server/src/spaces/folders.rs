@@ -8,7 +8,7 @@ use serde::Serialize;
 
 use rushdino_common::{AppError, Result};
 
-/// A local folder the operator offers as a project: an existing directory, stored canonical, that
+/// A local folder the operator offers as a Space: an existing directory, stored canonical, that
 /// is neither the runtime home, inside it, one of its parents, nor the user's home itself. Its
 /// turns may write there, so this is a grant of write access.
 pub fn validate_folder(

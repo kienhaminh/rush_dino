@@ -294,21 +294,23 @@ pub async fn mine_learning_gaps(pool: &SqlitePool) -> Result<usize> {
 
     let now = Utc::now().to_rfc3339();
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let mut queued_count: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM dream_learning_agenda WHERE status = 'queued'")
-            .fetch_one(&mut *tx)
-            .await?;
+    let mut queued_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM dream_learning_agenda WHERE status = 'queued'",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
     let mut added_or_updated = 0usize;
 
     for (gap_key, cluster) in clusters {
         if cluster.obs_ids.len() < 2 {
             continue;
         }
-        let existing: Option<(String, String)> =
-            sqlx::query_as("SELECT id, status FROM dream_learning_agenda WHERE gap_key = ?1")
-                .bind(&gap_key)
-                .fetch_optional(&mut *tx)
-                .await?;
+        let existing: Option<(String, String)> = sqlx::query_as(
+            "SELECT id, status FROM dream_learning_agenda WHERE gap_key = ?1",
+        )
+        .bind(&gap_key)
+        .fetch_optional(&mut *tx)
+        .await?;
 
         let recent_ids: Vec<String> = cluster
             .obs_ids
@@ -527,10 +529,12 @@ pub async fn dismiss_agenda(pool: &SqlitePool, id: &str) -> Result<LearningAgend
 }
 
 pub async fn list_briefs(pool: &SqlitePool, limit: i64) -> Result<Vec<ResearchBrief>> {
-    let rows = sqlx::query("SELECT * FROM dream_research_briefs ORDER BY created_at DESC LIMIT ?1")
-        .bind(limit.clamp(1, 200))
-        .fetch_all(pool)
-        .await?;
+    let rows = sqlx::query(
+        "SELECT * FROM dream_research_briefs ORDER BY created_at DESC LIMIT ?1",
+    )
+    .bind(limit.clamp(1, 200))
+    .fetch_all(pool)
+    .await?;
     rows.into_iter().map(map_brief).collect()
 }
 
@@ -567,12 +571,7 @@ impl Researcher<'_> {
         if self.max_items == 0 || self.token_budget == 0 {
             return Ok(());
         }
-        let items = list_agenda(
-            self.pool,
-            Some("queued"),
-            i64::try_from(self.max_items).unwrap_or(10),
-        )
-        .await?;
+        let items = list_agenda(self.pool, Some("queued"), i64::try_from(self.max_items).unwrap_or(10)).await?;
         let mut remaining_tokens = self.token_budget;
         for item in items.into_iter().take(self.max_items) {
             if remaining_tokens == 0 || self.safety.check_spend_budget().await.is_err() {
@@ -626,9 +625,7 @@ impl Researcher<'_> {
             .filter(|name| !name.is_empty());
         let base_skill = target_skill.and_then(|name| {
             let path = skill_file_path(self.home, name)?;
-            std::fs::read_to_string(path)
-                .ok()
-                .map(|content| (name, content))
+            std::fs::read_to_string(path).ok().map(|content| (name, content))
         });
 
         let source_lines = sources
@@ -647,9 +644,7 @@ impl Researcher<'_> {
              \"rationale\":\"short reason citing sources\"}}.";
         let skill_block = base_skill
             .as_ref()
-            .map(|(name, content)| {
-                format!("\n\nTarget skill `{name}` current SKILL.md:\n{content}")
-            })
+            .map(|(name, content)| format!("\n\nTarget skill `{name}` current SKILL.md:\n{content}"))
             .unwrap_or_default();
         let user_prompt = format!(
             "[dreaming:web-research]\nGap key: {}\nTarget scope: {}\nQuery: {}\nSummary: {}{}\n\nSources:\n{}",

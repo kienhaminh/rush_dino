@@ -43,6 +43,12 @@ pub(crate) async fn submit_or_steer_turn(
 ) -> Result<FileTurnOutcome> {
     let (prompt, folder) = match turn {
         FileTurn::Steer(steering) => {
+            let target = runtime.agent_runtime().get_run(&steering.run_id).await?;
+            if target.conversation_id.as_deref() != Some(conversation_id) {
+                return Err(AppError::Validation(
+                    "that run is not working on this file".into(),
+                ));
+            }
             let request_id = steering.request_id_or_new();
             let snapshot = runtime
                 .engine()?

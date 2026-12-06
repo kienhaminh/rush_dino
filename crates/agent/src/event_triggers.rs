@@ -656,9 +656,7 @@ fn validate_cooldown(seconds: i64) -> Result<i64> {
 
 fn validate_target_bot(bot_id: &str, agent_manager: &AgentManager) -> Result<()> {
     if bot_id != MAIN_BOT_ID && agent_manager.get(bot_id).is_none() {
-        return Err(AppError::Validation(format!(
-            "unknown target bot: {bot_id}"
-        )));
+        return Err(AppError::Validation(format!("unknown target bot: {bot_id}")));
     }
     Ok(())
 }

@@ -287,15 +287,14 @@ impl SpaceStore {
         id: &str,
     ) -> Result<()> {
         self.get(id).await?;
+        // Rows go first, in one transaction, so no file can be opened in this Space once its
+        // missions are collected; then every collected mission is retired.
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let missions: Vec<String> =
             sqlx::query_scalar("SELECT mission_id FROM space_files WHERE space_id = ?1")
                 .bind(id)
-                .fetch_all(self.pool.as_ref())
+                .fetch_all(&mut *tx)
                 .await?;
-        for mission in missions {
-            retire_mission(self.pool.as_ref(), background_processes, &mission).await?;
-        }
-        let mut tx = self.pool.begin().await?;
         for table in ["space_files", "space_results", "space_edits"] {
             sqlx::query(&format!("DELETE FROM {table} WHERE space_id = ?1"))
                 .bind(id)
@@ -307,6 +306,9 @@ impl SpaceStore {
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
+        for mission in missions {
+            retire_mission(self.pool.as_ref(), background_processes, &mission).await?;
+        }
         Ok(())
     }
 
@@ -448,7 +450,7 @@ impl SpaceStore {
         let (_, folder) = self.space_and_folder(id).await?;
         let from = files::clean_path(from)?;
         let entry = files::move_entry(&folder, &from, to).await?;
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         // Rows left at the target by a file trashed earlier would clash with the moved ones.
         for table in ["space_files", "space_edits"] {
             sqlx::query(&format!(
@@ -637,7 +639,7 @@ impl SpaceStore {
             )
             .await?;
             let now = now_iso();
-            let mut tx = self.pool.begin().await?;
+            let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
             sqlx::query("UPDATE space_files SET updated_at = ?1 WHERE id = ?2")
                 .bind(&now)
                 .bind(&file.id)
@@ -704,6 +706,11 @@ impl SpaceStore {
         if title.is_empty() {
             return Err(AppError::Validation("a Result needs a title".into()));
         }
+        if title.chars().count() > 200 || input.summary.chars().count() > 4000 {
+            return Err(AppError::Validation(
+                "a Result's title is at most 200 characters and its summary 4000".into(),
+            ));
+        }
         let path = match input
             .path
             .as_deref()
@@ -725,8 +732,14 @@ impl SpaceStore {
             .map(str::trim)
             .filter(|u| !u.is_empty());
         if let Some(url) = url {
-            if !(url.starts_with("https://") || url.starts_with("http://")) {
-                return Err(AppError::Validation("a Result link must be http(s)".into()));
+            let parsed = url::Url::parse(url).ok();
+            let web = parsed
+                .as_ref()
+                .is_some_and(|u| matches!(u.scheme(), "http" | "https") && u.host().is_some());
+            if !web || url.len() > 2048 {
+                return Err(AppError::Validation(
+                    "a Result link must be an http(s) URL of at most 2048 characters".into(),
+                ));
             }
         }
         if path.is_none() && url.is_none() {

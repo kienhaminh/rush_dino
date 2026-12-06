@@ -16,9 +16,7 @@ use rushdino_common::{
     AppConfig, AppError, Result,
 };
 use rushdino_providers::{
-    catalog::{
-        context_window_for_model, get_static_models, DEFAULT_ANTHROPIC_MODEL, DEFAULT_MAIN_MODEL,
-    },
+    catalog::{context_window_for_model, get_static_models, DEFAULT_ANTHROPIC_MODEL, DEFAULT_MAIN_MODEL},
     subscription_quota::{QuotaCredits, QuotaWindow, SubscriptionQuotaSnapshot},
     types::{CliBackendKind, ModelInfo, ProviderConfig},
 };
@@ -116,7 +114,9 @@ impl CliProvidersCache {
                 return cached.iter().find(|s| s.id == cli_id).cloned();
             }
         }
-        if let Some((observed, cached_key, cached)) = self.single_entries.read().await.get(cli_id) {
+        if let Some((observed, cached_key, cached)) =
+            self.single_entries.read().await.get(cli_id)
+        {
             if observed.elapsed() < PROBE_TTL && *cached_key == key {
                 return Some(cached.clone());
             }
@@ -127,7 +127,9 @@ impl CliProvidersCache {
                 return cached.iter().find(|s| s.id == cli_id).cloned();
             }
         }
-        if let Some((observed, cached_key, cached)) = self.single_entries.read().await.get(cli_id) {
+        if let Some((observed, cached_key, cached)) =
+            self.single_entries.read().await.get(cli_id)
+        {
             if observed.elapsed() < PROBE_TTL && *cached_key == key {
                 return Some(cached.clone());
             }
@@ -353,7 +355,9 @@ pub(crate) fn parse_codex_login_status(
     if exit_code == Some(0) && lower.contains("logged in") {
         let is_api_key = lower.contains("api key");
         let auth_method = Some(if is_api_key { "api_key" } else { "oauth" }.to_owned());
-        let account = lower.contains("chatgpt").then(|| "ChatGPT".to_owned());
+        let account = lower
+            .contains("chatgpt")
+            .then(|| "ChatGPT".to_owned());
         return CodexAuthParsed {
             auth_state: CliAuthState::Ready,
             auth_method,
@@ -471,8 +475,8 @@ async fn codex_app_server_request(
     let _ = child.kill().await;
     let _ = child.wait().await;
 
-    let response =
-        result.map_err(|_| AppError::Provider("codex app-server timed out".into()))??;
+    let response = result
+        .map_err(|_| AppError::Provider("codex app-server timed out".into()))??;
     if let Some(err) = response.get("error") {
         let message = err
             .get("message")
@@ -506,12 +510,8 @@ async fn recv_jsonrpc_id(
     Err(AppError::Provider("Codex closed before replying".into()))
 }
 
-pub(crate) async fn fetch_codex_quota(
-    bin: &Path,
-    home: &Path,
-) -> Result<SubscriptionQuotaSnapshot> {
-    let result =
-        codex_app_server_request(bin, home, "account/rateLimits/read", Value::Null).await?;
+pub(crate) async fn fetch_codex_quota(bin: &Path, home: &Path) -> Result<SubscriptionQuotaSnapshot> {
+    let result = codex_app_server_request(bin, home, "account/rateLimits/read", Value::Null).await?;
     parse_codex_cli_rate_limits(&result)
 }
 
@@ -564,9 +564,7 @@ struct CodexCreditsPayload {
 
 pub(crate) fn parse_codex_cli_rate_limits(result: &Value) -> Result<SubscriptionQuotaSnapshot> {
     let parsed: CodexRateLimitsResponse = serde_json::from_value(result.clone()).map_err(|e| {
-        AppError::Provider(format!(
-            "Codex returned an unreadable rate-limit response: {e}"
-        ))
+        AppError::Provider(format!("Codex returned an unreadable rate-limit response: {e}"))
     })?;
     let Some(main) = parsed.rate_limits else {
         return Err(AppError::Provider(
@@ -632,10 +630,7 @@ fn append_codex_bucket(
     name_prefix: Option<&str>,
     bucket: &CodexRateLimitBucket,
 ) {
-    for (slot, window) in [
-        ("primary", &bucket.primary),
-        ("secondary", &bucket.secondary),
-    ] {
+    for (slot, window) in [("primary", &bucket.primary), ("secondary", &bucket.secondary)] {
         let Some(window) = window else {
             continue;
         };
@@ -763,13 +758,14 @@ pub(crate) fn parse_claude_auth_status(
         None => CliAuthState::Unknown,
     };
 
-    let auth_method = json.get("authMethod").and_then(Value::as_str).map(|raw| {
-        match raw.trim().to_ascii_lowercase().as_str() {
+    let auth_method = json
+        .get("authMethod")
+        .and_then(Value::as_str)
+        .map(|raw| match raw.trim().to_ascii_lowercase().as_str() {
             "oauth" | "claude.ai" => "oauth".to_owned(),
             "api-key" | "api_key" | "apikey" | "api_key_helper" => "api_key".to_owned(),
             other => other.to_owned(),
-        }
-    });
+        });
 
     let account = non_empty_str(&json, "email");
     let plan = non_empty_str(&json, "planTier")
@@ -797,10 +793,7 @@ fn format_claude_plan(raw: &str) -> String {
     }
 }
 
-pub(crate) async fn fetch_claude_quota(
-    bin: &Path,
-    home: &Path,
-) -> Result<SubscriptionQuotaSnapshot> {
+pub(crate) async fn fetch_claude_quota(bin: &Path, home: &Path) -> Result<SubscriptionQuotaSnapshot> {
     let _permit = probe_semaphore()
         .acquire()
         .await
@@ -867,8 +860,7 @@ pub(crate) async fn fetch_claude_quota(
     let _ = child.kill().await;
     let _ = child.wait().await;
 
-    let resp =
-        reply.map_err(|_| AppError::Provider("Claude Code quota request timed out".into()))??;
+    let resp = reply.map_err(|_| AppError::Provider("Claude Code quota request timed out".into()))??;
     if resp.get("subtype").and_then(Value::as_str) != Some("success") {
         let message = resp
             .get("error")
@@ -999,7 +991,11 @@ pub(crate) fn parse_claude_cli_usage(payload: &Value) -> Result<SubscriptionQuot
             label: row.display_name,
             used_percent: utilization.clamp(0.0, 100.0),
             window_duration_mins: Some(10080),
-            resets_at: row.window.resets_at.as_deref().and_then(format_rfc3339_utc),
+            resets_at: row
+                .window
+                .resets_at
+                .as_deref()
+                .and_then(format_rfc3339_utc),
         });
     }
 
@@ -1112,8 +1108,7 @@ pub(crate) fn parse_agy_models(text: &str) -> Vec<CliModelEntry> {
             if id.is_empty()
                 || id == "default"
                 || !id.chars().all(|c| {
-                    c.is_ascii_alphanumeric()
-                        || matches!(c, '-' | '_' | '.' | '[' | ']' | '=' | ',')
+                    c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '[' | ']' | '=' | ',')
                 })
             {
                 return None;
@@ -1173,11 +1168,18 @@ pub(crate) fn parse_agy_cli_usage(stdout: &[u8]) -> Result<SubscriptionQuotaSnap
                 continue;
             };
             let used_percent = ((1.0 - remaining.clamp(0.0, 1.0)) * 100.0).clamp(0.0, 100.0);
-            let raw_window = bucket.get("window").and_then(Value::as_str).unwrap_or("");
+            let raw_window = bucket
+                .get("window")
+                .and_then(Value::as_str)
+                .unwrap_or("");
             let (order, mins, period) = match raw_window {
                 "5h" => (0_u8, Some(300_i64), "5-hour"),
                 "weekly" => (1_u8, Some(10080_i64), "Weekly"),
-                other => (2_u8, None, if other.is_empty() { "Quota" } else { other }),
+                other => (
+                    2_u8,
+                    None,
+                    if other.is_empty() { "Quota" } else { other },
+                ),
             };
             let id = bucket
                 .get("id")
@@ -1335,10 +1337,9 @@ fn format_epoch_utc(timestamp: i64) -> Option<String> {
 }
 
 fn format_rfc3339_utc(raw: &str) -> Option<String> {
-    DateTime::parse_from_rfc3339(raw.trim()).ok().map(|dt| {
-        dt.with_timezone(&Utc)
-            .to_rfc3339_opts(SecondsFormat::AutoSi, true)
-    })
+    DateTime::parse_from_rfc3339(raw.trim())
+        .ok()
+        .map(|dt| dt.with_timezone(&Utc).to_rfc3339_opts(SecondsFormat::AutoSi, true))
 }
 
 fn format_non_epoch_rfc3339_utc(raw: &str) -> Option<String> {
@@ -1350,10 +1351,7 @@ fn format_non_epoch_rfc3339_utc(raw: &str) -> Option<String> {
     if dt.timestamp() <= 0 {
         return None;
     }
-    Some(
-        dt.with_timezone(&Utc)
-            .to_rfc3339_opts(SecondsFormat::AutoSi, true),
-    )
+    Some(dt.with_timezone(&Utc).to_rfc3339_opts(SecondsFormat::AutoSi, true))
 }
 
 fn duration_label(duration_mins: i64) -> String {
@@ -1367,38 +1365,23 @@ fn duration_label(duration_mins: i64) -> String {
 }
 
 /// Concurrent status check helper used when refreshing CLI subscription quotas.
-pub(crate) async fn check_ready_for_quota(probe: &LocalCliProbe) -> (bool, bool, bool) {
+pub(crate) async fn check_ready_for_quota(
+    probe: &LocalCliProbe,
+) -> (bool, bool, bool) {
     let (codex, claude, agy) = future::join3(
         async {
             match probe.locate_codex() {
-                Some(bin) => {
-                    match run_cli(&bin, &probe.home, &["login", "status"], PROBE_TIMEOUT).await {
-                        Ok(out) => {
-                            parse_codex_login_status(out.status.code(), &out.stdout, &out.stderr)
-                                .auth_state
-                                == CliAuthState::Ready
-                        }
-                        Err(_) => false,
-                    }
-                }
+                Some(bin) => match run_cli(&bin, &probe.home, &["login", "status"], PROBE_TIMEOUT).await {
+                    Ok(out) => parse_codex_login_status(out.status.code(), &out.stdout, &out.stderr).auth_state == CliAuthState::Ready,
+                    Err(_) => false,
+                },
                 None => false,
             }
         },
         async {
             match probe.locate_claude() {
-                Some(bin) => match run_cli(
-                    &bin,
-                    &probe.home,
-                    &["auth", "status", "--json"],
-                    PROBE_TIMEOUT,
-                )
-                .await
-                {
-                    Ok(out) => {
-                        parse_claude_auth_status(out.status.code(), &out.stdout, &out.stderr)
-                            .auth_state
-                            == CliAuthState::Ready
-                    }
+                Some(bin) => match run_cli(&bin, &probe.home, &["auth", "status", "--json"], PROBE_TIMEOUT).await {
+                    Ok(out) => parse_claude_auth_status(out.status.code(), &out.stdout, &out.stderr).auth_state == CliAuthState::Ready,
                     Err(_) => false,
                 },
                 None => false,
@@ -1407,10 +1390,7 @@ pub(crate) async fn check_ready_for_quota(probe: &LocalCliProbe) -> (bool, bool,
         async {
             match probe.locate_antigravity() {
                 Some(bin) => match run_cli(&bin, &probe.home, &["models"], PROBE_TIMEOUT).await {
-                    Ok(out) => {
-                        out.status.success()
-                            && !parse_agy_models(&String::from_utf8_lossy(&out.stdout)).is_empty()
-                    }
+                    Ok(out) => out.status.success() && !parse_agy_models(&String::from_utf8_lossy(&out.stdout)).is_empty(),
                     Err(_) => false,
                 },
                 None => false,
@@ -1615,9 +1595,10 @@ fn resolve_from_statuses(
 ) -> Result<crate::provider_runtime::ResolvedRuntimeProvider> {
     let cli_id = cli_id_from_profile_id(profile_id)
         .ok_or_else(|| AppError::Provider(format!("Unknown CLI provider '{profile_id}'")))?;
-    let status = statuses.iter().find(|s| s.id == cli_id).ok_or_else(|| {
-        AppError::Provider(format!("CLI provider '{profile_id}' was not detected"))
-    })?;
+    let status = statuses
+        .iter()
+        .find(|s| s.id == cli_id)
+        .ok_or_else(|| AppError::Provider(format!("CLI provider '{profile_id}' was not detected")))?;
     resolve_from_status(config, probe, status, cli_id, profile_id, requested_model)
 }
 

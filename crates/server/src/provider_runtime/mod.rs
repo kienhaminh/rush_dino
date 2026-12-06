@@ -19,9 +19,7 @@ use crate::{
     runtime_state::{RuntimeState, RuntimeStatus},
 };
 
-pub(crate) use config::{
-    provider_config_from_profile_with_cache, provider_kind_label, TokenSourceCache,
-};
+pub(crate) use config::{provider_config_from_profile_with_cache, provider_kind_label, TokenSourceCache};
 #[cfg(test)]
 pub(crate) use resolve::resolve_default_provider;
 #[cfg(test)]
@@ -131,8 +129,8 @@ pub async fn refresh_runtime_from_disk(
                 context_window_lookup: Some(runtime.catalogs().context_window_lookup()),
                 ..AgentConfig::default()
             };
-            let tool_contributors: Vec<Arc<dyn ToolContributor>> =
-                vec![Arc::new(crate::agent_tools::ServerCoreToolContributor {
+            let tool_contributors: Vec<Arc<dyn ToolContributor>> = vec![Arc::new(
+                crate::agent_tools::ServerCoreToolContributor {
                     pool: runtime.pool(),
                     channel_platforms: runtime.channel_platforms_slot(),
                     config_path: runtime.config_path().to_path_buf(),
@@ -140,7 +138,8 @@ pub async fn refresh_runtime_from_disk(
                     data_dir: config.data_dir.clone(),
                     effective_profile_id: Some(resolved.profile_id.clone()),
                     effective_provider_kind: Some(resolved.provider_kind.clone()),
-                })];
+                },
+            )];
             let engine_inner = AgentEngine::new(
                 EngineBuildInput {
                     provider,

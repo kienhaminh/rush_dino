@@ -177,7 +177,8 @@ impl BoundedBuffer {
                 .saturating_add(self.tail.len())
                 .saturating_add(bytes.len() - DRAIN_TAIL_BYTES);
             self.tail.clear();
-            self.tail.extend(&bytes[bytes.len() - DRAIN_TAIL_BYTES..]);
+            self.tail
+                .extend(&bytes[bytes.len() - DRAIN_TAIL_BYTES..]);
             return;
         }
         let overflow = (self.tail.len() + bytes.len()).saturating_sub(DRAIN_TAIL_BYTES);
@@ -195,10 +196,7 @@ impl BoundedBuffer {
         let head = String::from_utf8_lossy(&self.head);
         let tail_slice = self.tail.make_contiguous();
         let tail = String::from_utf8_lossy(tail_slice);
-        format!(
-            "{head}\n[... {} bytes omitted ...]\n{tail}",
-            self.omitted_bytes
-        )
+        format!("{head}\n[... {} bytes omitted ...]\n{tail}", self.omitted_bytes)
     }
 }
 

@@ -510,5 +510,3 @@ impl AppConfig {
             .filter(|model| !model.is_empty())
     }
 }
-
-

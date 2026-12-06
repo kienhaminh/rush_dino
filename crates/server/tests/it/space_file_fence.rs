@@ -151,6 +151,12 @@ async fn file_turns_stay_in_the_space_folder() {
     .await;
     assert_eq!(finished["snapshot"]["state"], "completed", "{finished}");
     wait_processed(&h, "scout").await;
+    // The inbox row settles before the teammate's turn has run both of its steps.
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while tool_results(&h, true).len() < 2 {
+        assert!(Instant::now() < deadline, "the teammate's turn did not finish");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 
     // Inside the Space folder: both agents start and write there.
     assert!(project.join("main.txt").exists());
@@ -181,15 +187,11 @@ async fn file_turns_stay_in_the_space_folder() {
     );
 
     // Removing the Space retires the mission; the file chat cannot start a new turn.
-    let (status, _) = h
+    let (status, removed) = h
         .api
-        .call(
-            Method::DELETE,
-            &format!("/api/spaces/{space_id}"),
-            None,
-        )
+        .call(Method::DELETE, &format!("/api/spaces/{space_id}"), None)
         .await;
-    assert_eq!(status, StatusCode::OK);
+    assert_eq!(status, StatusCode::OK, "{removed}");
     let retired: String = sqlx::query_scalar("SELECT folder FROM mission_folders")
         .fetch_one(h.state.pool().as_ref())
         .await

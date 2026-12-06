@@ -102,13 +102,20 @@ impl McpManager {
     }
 
     /// Like `reconcile`, and publishes discovered tools into `registry`.
-    pub fn reconcile_and_register(&self, servers: &[McpServerConfig], registry: Arc<ToolRegistry>) {
+    pub fn reconcile_and_register(
+        &self,
+        servers: &[McpServerConfig],
+        registry: Arc<ToolRegistry>,
+    ) {
         self.reconcile_inner(servers, Some(registry));
     }
 
     fn reconcile_inner(&self, servers: &[McpServerConfig], registry: Option<Arc<ToolRegistry>>) {
         if let Some(registry) = &registry {
-            *self.registry.write().unwrap_or_else(|e| e.into_inner()) = Arc::downgrade(registry);
+            *self
+                .registry
+                .write()
+                .unwrap_or_else(|e| e.into_inner()) = Arc::downgrade(registry);
         }
         let new_names: std::collections::HashSet<String> =
             servers.iter().map(|s| s.name.clone()).collect();
@@ -197,12 +204,20 @@ impl McpManager {
     /// Publishes every discovered tool into `registry` and keeps it as the
     /// target for later discoveries. Each tool is named `{server_name}__{tool_name}`.
     pub fn register_into(&self, registry: &Arc<ToolRegistry>) {
-        *self.registry.write().unwrap_or_else(|e| e.into_inner()) = Arc::downgrade(registry);
+        *self
+            .registry
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = Arc::downgrade(registry);
         let map = self.state.read().unwrap_or_else(|e| e.into_inner());
         for (server_name, server) in map.iter() {
             registry.replace_source(
                 ToolSource::Mcp(server_name.clone()),
-                mcp_tools(server_name, &server.tools, self.http_client(), &self.state),
+                mcp_tools(
+                    server_name,
+                    &server.tools,
+                    self.http_client(),
+                    &self.state,
+                ),
             );
         }
     }
@@ -290,7 +305,11 @@ async fn watch_server(
                     name: name.clone(),
                     session: Arc::clone(&session),
                 };
-                if let Some(reg) = registry.read().unwrap_or_else(|e| e.into_inner()).upgrade() {
+                if let Some(reg) = registry
+                    .read()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .upgrade()
+                {
                     reg.replace_source(
                         ToolSource::Mcp(name.clone()),
                         mcp_tools(&name, &tools, &http, &state),

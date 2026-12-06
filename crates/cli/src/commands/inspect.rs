@@ -23,146 +23,42 @@ pub struct InspectArgs {
 }
 
 const INSPECT_ALIASES: &[(&str, &str, &str)] = &[
-    (
-        "summary",
-        "/api/system/summary",
-        "Overall system status, provider, runs, conversations, and recent incidents",
-    ),
-    (
-        "host",
-        "/api/system/host-metrics",
-        "Host CPU, memory, and disk usage",
-    ),
-    (
-        "host-metrics",
-        "/api/system/host-metrics",
-        "Host CPU, memory, and disk usage",
-    ),
+    ("summary", "/api/system/summary", "Overall system status, provider, runs, conversations, and recent incidents"),
+    ("host", "/api/system/host-metrics", "Host CPU, memory, and disk usage"),
+    ("host-metrics", "/api/system/host-metrics", "Host CPU, memory, and disk usage"),
     ("doctor", "/api/system/doctor", "System diagnostic report"),
-    (
-        "capabilities",
-        "/api/system/capabilities",
-        "Installed local CLIs and provider connection capabilities",
-    ),
-    (
-        "prompt",
-        "/api/system/prompt",
-        "Main's compiled system prompt",
-    ),
+    ("capabilities", "/api/system/capabilities", "Installed local CLIs and provider connection capabilities"),
+    ("prompt", "/api/system/prompt", "Main's compiled system prompt"),
     ("tools", "/api/system/tools", "Registered agent tools"),
-    (
-        "dictation",
-        "/api/dictation/capabilities",
-        "Available dictation engines",
-    ),
+    ("dictation", "/api/dictation/capabilities", "Available dictation engines"),
     ("metrics", "/api/metrics", "Usage and cost metrics"),
-    (
-        "prompt-cache",
-        "/api/metrics/prompt-cache",
-        "Prompt cache hit rates and savings",
-    ),
-    (
-        "metrics-compare",
-        "/api/metrics/compare",
-        "Compare metrics between time periods",
-    ),
-    (
-        "bottlenecks",
-        "/api/metrics/bottlenecks",
-        "Slowest tools and execution steps",
-    ),
-    (
-        "usage",
-        "/api/providers/usage",
-        "Provider subscription quota usage",
-    ),
-    (
-        "logs",
-        "/api/logs",
-        "Runtime server logs (filterable via --query level=... -q q=... -q limit=...)",
-    ),
+    ("prompt-cache", "/api/metrics/prompt-cache", "Prompt cache hit rates and savings"),
+    ("metrics-compare", "/api/metrics/compare", "Compare metrics between time periods"),
+    ("bottlenecks", "/api/metrics/bottlenecks", "Slowest tools and execution steps"),
+    ("usage", "/api/providers/usage", "Provider subscription quota usage"),
+    ("logs", "/api/logs", "Runtime server logs (filterable via --query level=... -q q=... -q limit=...)"),
     ("traces", "/api/traces", "Execution traces list"),
-    (
-        "attention",
-        "/api/attention",
-        "Unified operator attention inbox across questions, bots, blockers, routines, and spend",
-    ),
-    (
-        "team-activity",
-        "/api/team-activity",
-        "Agent team message activity",
-    ),
-    (
-        "loops",
-        "/api/agent-loops",
-        "Configured recurring agent loops",
-    ),
-    (
-        "background-runs",
-        "/api/background-runs",
-        "Background runs list",
-    ),
-    (
-        "input-requests",
-        "/api/input-requests",
-        "Pending approval and input questions",
-    ),
-    (
-        "conversations",
-        "/api/conversations",
-        "Owned conversations list",
-    ),
+    ("attention", "/api/attention", "Unified operator attention inbox across questions, bots, blockers, routines, and spend"),
+    ("team-activity", "/api/team-activity", "Agent team message activity"),
+    ("loops", "/api/agent-loops", "Configured recurring agent loops"),
+    ("background-runs", "/api/background-runs", "Background runs list"),
+    ("input-requests", "/api/input-requests", "Pending approval and input questions"),
+    ("conversations", "/api/conversations", "Owned conversations list"),
     ("sessions", "/api/sessions", "Chat sessions list"),
     ("agents", "/api/agents", "Configured peer bots"),
     ("tasks", "/api/tasks", "Kanban board bot tasks"),
     ("runs", "/api/runs", "Runs list"),
-    (
-        "processes",
-        "/api/background-processes",
-        "Managed background processes",
-    ),
+    ("processes", "/api/background-processes", "Managed background processes"),
     ("dreams", "/api/dreams", "Dreams list"),
-    (
-        "dreams-journal",
-        "/api/dreams/journal",
-        "Journal of dream proposals and applied changes",
-    ),
-    (
-        "dreams-records",
-        "/api/dreams/records",
-        "Derived memory records and guidance items",
-    ),
-    (
-        "pins",
-        "/api/pinned-instructions",
-        "Active pinned user instructions",
-    ),
-    (
-        "profiles",
-        "/api/profiles",
-        "Configured provider profiles (without secrets)",
-    ),
-    (
-        "mcp",
-        "/api/mcp/status",
-        "Connected MCP server statuses and tool counts",
-    ),
+    ("dreams-journal", "/api/dreams/journal", "Journal of dream proposals and applied changes"),
+    ("dreams-records", "/api/dreams/records", "Derived memory records and guidance items"),
+    ("pins", "/api/pinned-instructions", "Active pinned user instructions"),
+    ("profiles", "/api/profiles", "Configured provider profiles (without secrets)"),
+    ("mcp", "/api/mcp/status", "Connected MCP server statuses and tool counts"),
     ("skills", "/api/skills", "Installed skills"),
-    (
-        "skill-catalog",
-        "/api/skill-catalog",
-        "Skills available in the catalog",
-    ),
-    (
-        "spaces",
-        "/api/spaces",
-        "Spaces: the folders the bots work in",
-    ),
-    (
-        "config",
-        "/api/config",
-        "Effective RushDino config (with secrets redacted for Main)",
-    ),
+    ("skill-catalog", "/api/skill-catalog", "Skills available in the catalog"),
+    ("spaces", "/api/spaces", "Spaces: the folders the bots work in"),
+    ("config", "/api/config", "Effective RushDino config (with secrets redacted for Main)"),
 ];
 
 pub async fn run(args: InspectArgs) -> Result<()> {
@@ -184,9 +80,7 @@ pub async fn run(args: InspectArgs) -> Result<()> {
     }
 
     let target = args.target.as_deref().ok_or_else(|| {
-        AppError::Validation(
-            "missing target; pass `--list`, an alias, or a path under `/api`".into(),
-        )
+        AppError::Validation("missing target; pass `--list`, an alias, or a path under `/api`".into())
     })?;
     let path = resolve_inspect_path(target, &args.query)?;
     let value = client()?.get(&path).await?;
@@ -225,7 +119,9 @@ pub(crate) fn resolve_inspect_path(target: &str, query: &[String]) -> Result<Str
         .strip_prefix("/api")
         .and_then(|rest| rest.strip_prefix('/'))
         .is_some_and(|rest| !rest.is_empty());
-    if !under_api || path_only.split('/').any(|segment| segment == "..") {
+    if !under_api
+        || path_only.split('/').any(|segment| segment == "..")
+    {
         return Err(AppError::Validation(format!(
             "inspect path `{base}` must be a path under `/api` and contain no `..` segments"
         )));

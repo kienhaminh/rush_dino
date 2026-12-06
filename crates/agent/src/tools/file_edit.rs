@@ -62,22 +62,11 @@ impl FileEditTool {
         self
     }
 
-    async fn with_area_warning(
-        &self,
-        ctx: &ToolContext,
-        target: &std::path::Path,
-        out: String,
-    ) -> String {
+    async fn with_area_warning(&self, ctx: &ToolContext, target: &std::path::Path, out: String) -> String {
         let Some(pool) = self.pool.clone() else {
             return out;
         };
-        match crate::team_board::area_warning(
-            pool,
-            ctx.actor_or_main(),
-            &target.display().to_string(),
-        )
-        .await
-        {
+        match crate::team_board::area_warning(pool, ctx.actor_or_main(), &target.display().to_string()).await {
             Some(warning) => format!("{out}\n\n{warning}"),
             None => out,
         }
@@ -108,10 +97,8 @@ fn resolve_edits(
                 .collect())
         }
         None => Ok(vec![Edit {
-            old_text: old_text
-                .ok_or_else(|| AppError::Validation("oldText is required".to_owned()))?,
-            new_text: new_text
-                .ok_or_else(|| AppError::Validation("newText is required".to_owned()))?,
+            old_text: old_text.ok_or_else(|| AppError::Validation("oldText is required".to_owned()))?,
+            new_text: new_text.ok_or_else(|| AppError::Validation("newText is required".to_owned()))?,
             replace_all: replace_all.unwrap_or(false),
         }]),
     }

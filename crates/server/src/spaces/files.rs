@@ -343,9 +343,11 @@ fn walk_folder(root: &Path) -> Result<Listing> {
     Ok((files, dirs, truncated))
 }
 
+/// Whether a listed name is shown: a plain relative path (git's index can hold `../x` or an
+/// absolute name) outside `.git` and the runtime folder.
 fn listed(path: &str) -> bool {
     let first = path.split('/').next().unwrap_or_default();
-    !first.eq_ignore_ascii_case(RUNTIME_DIR) && !path.split('/').any(is_git_dir)
+    !first.eq_ignore_ascii_case(RUNTIME_DIR) && safe_relative_path(path).is_ok()
 }
 
 fn build_tree(root: &Path, paths: Vec<String>, dirs: Vec<String>, truncated: bool) -> Tree {
@@ -479,28 +481,62 @@ fn decode_text(bytes: &[u8], truncated: bool) -> Option<String> {
     }
 }
 
-/// Opens `dir/name` for writing without following a symlink there.
-fn open_for_write(dir: &Path, name: &str, create_new: bool) -> Result<std::fs::File> {
+/// Opens `dir/name` for writing without following a symlink there, emptied unless `create_new`.
+/// The opened file must be a single-named regular file whose real path is inside `root`, so a
+/// hard link to a file elsewhere, or a parent folder swapped for a symlink after the checks,
+/// never gets written.
+fn open_for_write(root: &Path, dir: &Path, name: &str, create_new: bool) -> Result<std::fs::File> {
     let mut options = std::fs::OpenOptions::new();
     options.write(true);
     if create_new {
         options.create_new(true);
     } else {
-        options.create(true).truncate(true);
+        options.create(true);
     }
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW);
+        // O_NONBLOCK: a FIFO swapped in after the checks fails instead of hanging the open.
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
-    options
+    let file = options
         .open(dir.join(name))
         .map_err(|err| match err.kind() {
             std::io::ErrorKind::AlreadyExists => {
                 AppError::Conflict(format!("`{name}` already exists"))
             }
-            _ => AppError::Validation(format!("`{name}` cannot be written: {err}")),
-        })
+            std::io::ErrorKind::InvalidInput | std::io::ErrorKind::NotFound => {
+                AppError::Validation(format!("`{name}` cannot be written: {err}"))
+            }
+            _ => AppError::from(err),
+        })?;
+    let meta = file.metadata()?;
+    if !meta.is_file() {
+        return Err(AppError::Validation(format!(
+            "`{name}` is not a regular file"
+        )));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if meta.nlink() > 1 {
+            return Err(AppError::Validation(format!(
+                "`{name}` is a hard link, which a Space does not write"
+            )));
+        }
+    }
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    if !super::safe_fs::opened_inside(&file, root, true) {
+        return Err(AppError::Validation(format!(
+            "`{name}` leads outside the Space folder"
+        )));
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    let _ = root;
+    if !create_new {
+        file.set_len(0)?;
+    }
+    Ok(file)
 }
 
 /// Writes `content` to the text file `raw`, creating it if needed. With `expected_modified_at`
@@ -534,7 +570,7 @@ pub async fn write_file(
                 }
             }
         }
-        let mut file = open_for_write(&dir, &name, false)?;
+        let mut file = open_for_write(&root_canonical, &dir, &name, false)?;
         file.write_all(content.as_bytes())?;
         file.sync_all()?;
         Ok(())
@@ -595,7 +631,7 @@ pub async fn create_file(
                     NewFileKind::Song => kinds::empty_song(&title),
                     _ => kinds::empty_doc(&title),
                 };
-                let mut file = open_for_write(&dir, &name, true)?;
+                let mut file = open_for_write(&root_canonical, &dir, &name, true)?;
                 file.write_all(text.as_bytes())?;
                 Ok(())
             }
@@ -620,18 +656,60 @@ fn free_name(dir: &Path, name: &str) -> String {
         .expect("a free name exists")
 }
 
-/// Copies plain files and folders (symlinks skipped) from `from` into `dir/name`.
-fn copy_into(from: &Path, dir: &Path, name: &str) -> Result<()> {
+/// Caps on one import, so a huge or very deep folder cannot fill the disk or exhaust the stack.
+const MAX_IMPORT_DEPTH: usize = 64;
+const MAX_IMPORT_ENTRIES: usize = 50_000;
+const MAX_IMPORT_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+
+struct ImportBudget<'a> {
+    root: &'a Path,
+    refused: &'a Path,
+    entries: usize,
+    bytes: u64,
+}
+
+impl ImportBudget<'_> {
+    fn take(&mut self, bytes: u64) -> Result<()> {
+        self.entries += 1;
+        self.bytes = self.bytes.saturating_add(bytes);
+        if self.entries > MAX_IMPORT_ENTRIES || self.bytes > MAX_IMPORT_BYTES {
+            return Err(AppError::Validation(format!(
+                "the import is over {MAX_IMPORT_ENTRIES} files or 4 GB; copy it in parts"
+            )));
+        }
+        Ok(())
+    }
+}
+
+/// Copies plain files and folders (symlinks, `.git` and RushDino's runtime home skipped) from
+/// `from` into `dir/name`.
+fn copy_into(
+    from: &Path,
+    dir: &Path,
+    name: &str,
+    depth: usize,
+    budget: &mut ImportBudget<'_>,
+) -> Result<()> {
+    if from == budget.refused {
+        return Ok(());
+    }
     let meta = std::fs::symlink_metadata(from)?;
     if meta.is_file() {
+        budget.take(meta.len())?;
         let mut source = std::fs::File::open(from)?;
-        let mut target = open_for_write(dir, name, true)?;
+        let mut target = open_for_write(budget.root, dir, name, true)?;
         std::io::copy(&mut source, &mut target)?;
         return Ok(());
     }
     if !meta.is_dir() {
         return Ok(());
     }
+    if depth >= MAX_IMPORT_DEPTH {
+        return Err(AppError::Validation(format!(
+            "the import is over {MAX_IMPORT_DEPTH} folders deep"
+        )));
+    }
+    budget.take(0)?;
     let target = dir.join(name);
     std::fs::create_dir(&target)?;
     for child in std::fs::read_dir(from)?.flatten() {
@@ -641,13 +719,14 @@ fn copy_into(from: &Path, dir: &Path, name: &str) -> Result<()> {
         if is_git_dir(&child_name) {
             continue;
         }
-        copy_into(&child.path(), &target, &child_name)?;
+        copy_into(&child.path(), &target, &child_name, depth + 1, budget)?;
     }
     Ok(())
 }
 
 /// Copies the operator's local files or folders `sources` into `parent`, renaming on a name
-/// clash. Sources inside `refused` (RushDino's runtime home) are refused. Returns the new paths.
+/// clash. Sources inside `refused` (RushDino's runtime home) are refused, and a source holding it
+/// is copied without it. Returns the new paths.
 pub async fn import(
     root: &Path,
     parent: &str,
@@ -662,6 +741,12 @@ pub async fn import(
     blocking(move || {
         let dir = resolve_dir(&root_canonical, parent.as_deref())?;
         let refused = refused.canonicalize().unwrap_or(refused);
+        let mut budget = ImportBudget {
+            root: &root_canonical,
+            refused: &refused,
+            entries: 0,
+            bytes: 0,
+        };
         let mut made = Vec::new();
         for raw in sources {
             let source = PathBuf::from(raw.trim());
@@ -688,7 +773,7 @@ pub async fn import(
                 .and_then(|name| name.to_str())
                 .ok_or_else(|| AppError::Validation(format!("`{raw}` has no name")))?;
             let name = free_name(&dir, &clean_name(base)?);
-            copy_into(&canonical, &dir, &name)?;
+            copy_into(&canonical, &dir, &name, 0, &mut budget)?;
             made.push(join_rel(parent.as_deref(), &name));
         }
         Ok(made)

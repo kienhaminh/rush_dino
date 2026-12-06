@@ -70,7 +70,8 @@ impl Eval {
         std::fs::create_dir_all(&user_home).unwrap();
         let port = free_port();
         let secret = uuid::Uuid::new_v4().to_string();
-        let (profile, secrets, oauth) = write_home(source, &home, port, &secret, disabled_skills);
+        let (profile, secrets, oauth) =
+            write_home(source, &home, port, &secret, disabled_skills);
         let server = start_server_with_env(
             &home,
             port,

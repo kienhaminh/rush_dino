@@ -112,3 +112,24 @@ async fn a_turn_fenced_to_one_space_cannot_write_in_another() {
         .await
         .is_ok());
 }
+
+#[tokio::test]
+async fn a_background_session_only_reads_spaces() {
+    let (tool, album, _thesis, home) = tool_with_two_spaces().await;
+    let ctx = ToolContext {
+        actor_id: "main".into(),
+        turn: rushdino_agent::caller::Turn::Background,
+        ..Default::default()
+    };
+    let write = SpaceArgs {
+        path: Some("notes.md".into()),
+        content: Some("x".into()),
+        ..args(SpaceAction::WriteFile, &album)
+    };
+    assert!(tool.call(&ctx, write).await.is_err());
+    assert!(!home.path().join("Album/notes.md").exists());
+    assert!(tool
+        .call(&ctx, args(SpaceAction::ListFiles, &album))
+        .await
+        .is_ok());
+}

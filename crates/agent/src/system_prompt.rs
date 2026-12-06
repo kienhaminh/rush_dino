@@ -94,9 +94,7 @@ fn build_tooling_section(tools: &[ToolDefinition]) -> Vec<String> {
         lines.push(BACKGROUND_PROCESSES.to_owned());
     }
     if tools.iter().any(|tool| tool.name == "capabilities") {
-        lines.push(
-            "Inspect installed local CLIs and provider readiness with `capabilities`.".to_owned(),
-        );
+        lines.push("Inspect installed local CLIs and provider readiness with `capabilities`.".to_owned());
     }
     if tools.iter().any(|tool| tool.name == "memory") {
         lines.push("Use `memory` to search distilled memory, past conversations, or inbox messages, and to self-manage your working rules and seat notes (`read_self`, `update_self_notes`, `update_self_rules`).".to_owned());
@@ -164,8 +162,7 @@ fn build_workspace_section(workspace_dir: Option<&str>) -> Vec<String> {
     vec![
         "## Workspace".to_owned(),
         format!("Working directory: {dir}"),
-        "Treat this directory as the workspace root for file operations unless told otherwise."
-            .to_owned(),
+        "Treat this directory as the workspace root for file operations unless told otherwise.".to_owned(),
         String::new(),
     ]
 }
@@ -198,7 +195,11 @@ pub fn build_system_prompt(params: SystemPromptParams) -> String {
         Some("## Temperament"),
         params.agent_temperament.as_deref(),
     );
-    push_optional_section(&mut lines, Some("## Rules"), params.agent_rules.as_deref());
+    push_optional_section(
+        &mut lines,
+        Some("## Rules"),
+        params.agent_rules.as_deref(),
+    );
     push_optional_section(
         &mut lines,
         Some("## Self Notes"),

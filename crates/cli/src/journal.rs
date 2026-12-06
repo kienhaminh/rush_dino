@@ -14,9 +14,7 @@ pub enum Recorded {
 }
 
 fn failure(error: impl std::fmt::Display) -> AppError {
-    AppError::Agent(format!(
-        "cannot journal the request; nothing was sent: {error}"
-    ))
+    AppError::Agent(format!("cannot journal the request; nothing was sent: {error}"))
 }
 
 fn payload_digest(payload: &Value) -> String {

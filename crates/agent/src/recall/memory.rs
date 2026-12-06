@@ -6,7 +6,8 @@ use serde_json::{json, Value};
 use rushdino_common::{AppError, Result};
 
 use crate::{
-    memory_scope::RecallScopes, observations::ObservationStore,
+    memory_scope::RecallScopes,
+    observations::ObservationStore,
     runtime_context::ToolExecutionContext,
 };
 

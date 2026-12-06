@@ -300,7 +300,7 @@ fn check_sqlite_and_migrations(
             continue;
         }
         let text = fs::read_to_string(&path).unwrap_or_default();
-        if rel != "crates/space/src/ledger.rs" && has_bare_begin_query(&text) {
+        if has_bare_begin_query(&text) {
             errors.push(format!(
                 "{rel}: write transactions must open with BEGIN IMMEDIATE, not bare BEGIN"
             ));
@@ -436,7 +436,7 @@ fn check_docs_integrity(root: &Path, errors: &mut Vec<String>) {
     collect_files(root, ".md", &mut md_files);
     for md_path in md_files {
         let rel = rel_posix(root, &md_path);
-        if rel.starts_with("crates/common/src/skills/") || rel.starts_with("spaces/") {
+        if rel.starts_with("crates/common/src/skills/") {
             continue;
         }
         let text = fs::read_to_string(&md_path).unwrap_or_default();
@@ -481,9 +481,7 @@ fn check_docs_integrity(root: &Path, errors: &mut Vec<String>) {
                         break;
                     };
                     let token = &after[..end];
-                    if (token.starts_with("crates/")
-                        || token.starts_with("scripts/")
-                        || token.starts_with("spaces/"))
+                    if (token.starts_with("crates/") || token.starts_with("scripts/"))
                         && !token.contains(char::is_whitespace)
                     {
                         for expanded in expand_braces(token) {

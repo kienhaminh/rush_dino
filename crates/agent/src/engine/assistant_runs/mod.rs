@@ -10,13 +10,13 @@ use rushdino_common::models::{Message, Role};
 use rushdino_common::Result;
 use rushdino_providers::Provider;
 
-#[cfg(test)]
-use crate::runtime::RunSnapshot;
 use crate::{
     engine::{live_stream::LiveStreamBus, AssistantRunJob},
     react_loop::StreamingEvent,
     runtime::AgentRuntime,
 };
+#[cfg(test)]
+use crate::runtime::RunSnapshot;
 
 mod admission;
 pub use admission::AtomicRunAdmission;

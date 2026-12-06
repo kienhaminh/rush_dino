@@ -23,9 +23,9 @@ use tokio::{
     time::Instant,
 };
 
+pub use crate::background_process_output::{Line, Page, Stream};
 #[cfg(test)]
 use crate::background_process_output::LINE_MAX_BYTES;
-pub use crate::background_process_output::{Line, Page, Stream};
 use crate::{
     background_process_output::{Output, Selection},
     caller::Caller,
@@ -189,20 +189,16 @@ impl BackgroundProcesses {
             .ok();
         let trace = launch.tracer.map(|tracer| {
             let span_id = uuid::Uuid::new_v4().to_string();
-            let (trace_id, parent_span_id) =
-                match launch.owner.as_ref().and_then(Caller::trace_parent) {
-                    Some((trace, span)) => (trace.to_owned(), Some(span.to_owned())),
-                    None => (uuid::Uuid::new_v4().to_string(), None),
-                };
+            let (trace_id, parent_span_id) = match launch.owner.as_ref().and_then(Caller::trace_parent) {
+                Some((trace, span)) => (trace.to_owned(), Some(span.to_owned())),
+                None => (uuid::Uuid::new_v4().to_string(), None),
+            };
             tracer.record(SpanRecord {
                 span_id: span_id.clone(),
                 trace_id,
                 parent_span_id,
                 kind: SpanKind::Process,
-                name: launch
-                    .name
-                    .clone()
-                    .unwrap_or_else(|| format!("process:{id}")),
+                name: launch.name.clone().unwrap_or_else(|| format!("process:{id}")),
                 status: SpanStatus::Running,
                 conversation_id: launch.owner.as_ref().and_then(|c| c.conversation.clone()),
                 agent_id: launch.owner.as_ref().map(|c| c.actor.clone()),
@@ -266,12 +262,14 @@ impl BackgroundProcesses {
             end_seen: std::sync::atomic::AtomicBool::new(false),
         });
         let readers = [
-            child.stdout.take().map(|out| {
-                tokio::spawn(supervisor::read_stream(entry.clone(), Stream::Stdout, out))
-            }),
-            child.stderr.take().map(|err| {
-                tokio::spawn(supervisor::read_stream(entry.clone(), Stream::Stderr, err))
-            }),
+            child
+                .stdout
+                .take()
+                .map(|out| tokio::spawn(supervisor::read_stream(entry.clone(), Stream::Stdout, out))),
+            child
+                .stderr
+                .take()
+                .map(|err| tokio::spawn(supervisor::read_stream(entry.clone(), Stream::Stderr, err))),
         ];
         {
             let mut entries = self.entries();
@@ -293,20 +291,11 @@ impl BackgroundProcesses {
 
     /// The processes `caller` sees, newest first.
     pub fn list(&self, caller: Option<&Caller>) -> Vec<ProcessView> {
-        self.list_where(|owner| helpers::visible(caller, owner))
-    }
-
-    /// The processes started for this mission, newest first.
-    pub fn list_mission(&self, mission: &str) -> Vec<ProcessView> {
-        self.list_where(|owner| helpers::belongs_to_mission(owner, mission))
-    }
-
-    fn list_where(&self, matches: impl Fn(Option<&Owner>) -> bool) -> Vec<ProcessView> {
         let entries = self.entries();
         entries
             .iter()
             .rev()
-            .filter(|entry| matches(entry.owner.as_ref()))
+            .filter(|entry| helpers::visible(caller, entry.owner.as_ref()))
             .map(|entry| entry.view())
             .collect()
     }

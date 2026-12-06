@@ -22,7 +22,7 @@ pub(crate) fn open_verified_file_inside(
         .map_err(|_| AppError::Validation(format!("`{display_name}` is not a regular file")))?;
     if !opened_inside(&file, root, reject_git) {
         return Err(AppError::Validation(format!(
-            "`{display_name}` leads outside the project folder"
+            "`{display_name}` leads outside the Space folder"
         )));
     }
     let meta = file.metadata()?;
@@ -31,7 +31,7 @@ pub(crate) fn open_verified_file_inside(
         use std::os::unix::fs::MetadataExt;
         if meta.nlink() > 1 {
             return Err(AppError::Validation(format!(
-                "`{display_name}` is a hard link, which the panel does not open"
+                "`{display_name}` is a hard link, which a Space does not open"
             )));
         }
     }

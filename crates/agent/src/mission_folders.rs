@@ -63,8 +63,8 @@ const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 
 /// Retires `mission_id`'s folder when its Space or file is removed. The row stays with an
 /// empty folder, so a message still queued on the mission fails instead of running unfenced, and
-/// keeps the folder it had, so [`untrusted`] can ask for the operator's review of it. The caller
-/// also stops the mission's background processes.
+/// keeps the folder it had in `retired_folder`. The caller also stops the mission's background
+/// processes.
 pub async fn retire(pool: &SqlitePool, mission_id: &str) -> Result<()> {
     RETIRED
         .lock()
@@ -154,58 +154,6 @@ pub async fn until_retired<T>(
     }
 }
 
-/// Why the server must not run git in a Space folder's `.git`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Untrusted {
-    /// A live mission is pinned to the folder or a folder above it, so its turns can write the
-    /// folder's `.git`.
-    PinnedInPlace,
-    /// A mission that was pinned there was retired after the folder's last review; what its turns
-    /// left in `.git` stays until the operator has looked.
-    NeedsReview,
-}
-
-/// Whether `folder` (canonical) is unsafe for the server's own git commands, and why.
-pub async fn untrusted(pool: &SqlitePool, folder: &Path) -> Result<Option<Untrusted>> {
-    let rows: Vec<(String, Option<String>, Option<String>)> =
-        sqlx::query_as("SELECT folder, retired_folder, retired_at FROM mission_folders")
-            .fetch_all(pool)
-            .await?;
-    let over = |pinned: &str| !pinned.is_empty() && folder.starts_with(Path::new(pinned));
-    if rows.iter().any(|(pinned, _, _)| over(pinned)) {
-        return Ok(Some(Untrusted::PinnedInPlace));
-    }
-    let reviewed: Option<String> =
-        sqlx::query_scalar("SELECT reviewed_at FROM reviewed_folders WHERE folder = ?1")
-            .bind(folder.to_string_lossy().as_ref())
-            .fetch_optional(pool)
-            .await?;
-    let reviewed = reviewed.unwrap_or_default();
-    let tainted = rows.iter().any(|(_, retired, at)| {
-        retired.as_deref().is_some_and(over)
-            && at.as_deref().unwrap_or_default() > reviewed.as_str()
-    });
-    Ok(tainted.then_some(Untrusted::NeedsReview))
-}
-
-/// Records the operator's review of `folder` (canonical): missions retired over it until now no
-/// longer hold it back. Refused while a live mission is still pinned over it.
-pub async fn mark_reviewed(pool: &SqlitePool, folder: &Path) -> Result<()> {
-    if untrusted(pool, folder).await? == Some(Untrusted::PinnedInPlace) {
-        return Err(AppError::Validation(
-            "a live mission still works in this folder itself; remove it before reviewing".into(),
-        ));
-    }
-    sqlx::query(&format!(
-        "INSERT INTO reviewed_folders (folder, reviewed_at) VALUES (?1, {NOW})
-         ON CONFLICT(folder) DO UPDATE SET reviewed_at = excluded.reviewed_at"
-    ))
-    .bind(folder.to_string_lossy().as_ref())
-    .execute(pool)
-    .await?;
-    Ok(())
-}
-
 /// The folder `mission_id` is pinned to, if any. A pinned folder that no longer exists fails, so
 /// the turn stops instead of running unfenced.
 pub async fn folder_for(pool: &SqlitePool, mission_id: Option<&str>) -> Result<Option<PathBuf>> {
@@ -248,7 +196,12 @@ pub fn check_write(folder: &Path, target: &Path) -> Result<()> {
     let inside = std::iter::once(folder.to_path_buf())
         .chain(crate::shell_runner::temp_roots())
         .any(|root| resolved.starts_with(root));
-    if inside {
+    if inside && resolved.strip_prefix(folder).is_ok_and(touches_git_dir) {
+        Err(AppError::Validation(format!(
+            "`{}` is inside a `.git` folder; bots on a Space mission do not write git internals",
+            target.display()
+        )))
+    } else if inside {
         Ok(())
     } else {
         Err(AppError::Validation(format!(
@@ -257,6 +210,12 @@ pub fn check_write(folder: &Path, target: &Path) -> Result<()> {
             folder.display()
         )))
     }
+}
+
+/// Whether `rel` (relative to the mission's folder) goes through a `.git` entry, in any case.
+fn touches_git_dir(rel: &Path) -> bool {
+    rel.components()
+        .any(|part| part.as_os_str().to_string_lossy().eq_ignore_ascii_case(".git"))
 }
 
 /// `path` with its longest existing ancestor canonicalized, so a symlink inside the folder that

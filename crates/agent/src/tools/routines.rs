@@ -136,10 +136,8 @@ impl TypedTool for RoutinesTool {
             actor_id
         };
         let in_channel = crate::channel_turn::channel_of_context(ctx).is_some();
-        let is_main = Caller::from_context(ctx)
-            .as_ref()
-            .is_some_and(Caller::is_main)
-            && !in_channel;
+        let is_main =
+            Caller::from_context(ctx).as_ref().is_some_and(Caller::is_main) && !in_channel;
         let is_mutating = matches!(
             args.action,
             RoutineAction::Create | RoutineAction::Update | RoutineAction::Delete

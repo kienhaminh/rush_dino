@@ -19,12 +19,13 @@ pub use validation::{
     validate_temperament, DEFAULT_TEMPERAMENTS,
 };
 
-use crate::agent_manager::BotAvatarSpec;
 #[cfg(test)]
 use crate::{
-    agent_manager::AgentManager, agent_message_store::AgentMessageStore,
+    agent_manager::AgentManager,
+    agent_message_store::AgentMessageStore,
     conversation::ConversationManager,
 };
+use crate::agent_manager::BotAvatarSpec;
 
 /// Inbox sender identity for work assigned by the human operator.
 pub const OPERATOR_ID: &str = "operator";

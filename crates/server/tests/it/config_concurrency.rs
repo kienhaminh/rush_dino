@@ -59,7 +59,7 @@ async fn config_patch_waits_for_another_process_and_preserves_its_changes() {
 }
 
 #[tokio::test]
-async fn thinking_level_dual_path_and_reload_spaces_stay_in_sync() {
+async fn thinking_level_dual_path_and_reload_fields_stay_in_sync() {
     use rushdino_common::config::{
         AuthMethod, ChatModelChoice, ProfileSecrets, Provider, ProviderProfile,
     };

@@ -11,9 +11,11 @@
 //! - Office pages stay in `office_pages` untouched (the operator's decision).
 //!
 //! A copy of the database is saved before anything changes, then the imported tables are dropped.
+//! A table keeps its rows when any of them found no Space (a Research experiment or paper whose
+//! project is gone), so nothing is lost; the copy is made once and reused if a start fails.
 
-use std::collections::HashMap;
-use std::path::Path;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 
 use sqlx::{Row, SqlitePool};
 use uuid::Uuid;
@@ -36,6 +38,48 @@ const IMPORTED_TABLES: &[&str] = &[
 ];
 
 const SOURCE: &str = "packages";
+
+const BACKUP_PREFIX: &str = "data-before-folder-spaces-";
+
+/// Memory columns that hold `project:<id>` scopes, rescoped to the Space made from that project.
+const SCOPE_COLUMNS: &[(&str, &str)] = &[
+    ("derived_records", "memory_scope"),
+    ("dream_sim_entries", "target_scope"),
+    ("dream_learning_agenda", "target_scope"),
+    ("dream_research_briefs", "target_scope"),
+];
+
+/// Longest copy of a run's log or metric series kept in a Result's summary.
+const MAX_DETAIL_CHARS: usize = 2000;
+
+/// The column `name` as text, or `None` when it is null or the table never had it.
+fn text(row: &sqlx::sqlite::SqliteRow, name: &str) -> Option<String> {
+    row.try_get::<Option<String>, _>(name)
+        .ok()
+        .flatten()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+}
+
+fn clipped(value: &str) -> String {
+    match value.char_indices().nth(MAX_DETAIL_CHARS) {
+        Some((end, _)) => format!("{}…", &value[..end]),
+        None => value.to_owned(),
+    }
+}
+
+/// The database copy an earlier, failed start already made, if any.
+fn earlier_backup(data_dir: &Path) -> Option<PathBuf> {
+    std::fs::read_dir(data_dir)
+        .ok()?
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with(BACKUP_PREFIX) && name.ends_with(".db"))
+        })
+}
 
 async fn table_exists(pool: &SqlitePool, name: &str) -> Result<bool> {
     let found: Option<String> =
@@ -64,14 +108,21 @@ pub(crate) async fn import_legacy_spaces(pool: &SqlitePool, data_dir: &Path) -> 
         }
     }
     if !present.is_empty() {
-        let backup = data_dir.join(format!(
-            "data-before-folder-spaces-{}.db",
-            chrono::Utc::now().format("%Y%m%dT%H%M%SZ")
-        ));
-        sqlx::query("VACUUM INTO ?1")
-            .bind(backup.to_string_lossy().into_owned())
-            .execute(pool)
-            .await?;
+        let backup = match earlier_backup(data_dir) {
+            Some(backup) => backup,
+            None => {
+                let backup = data_dir.join(format!(
+                    "{BACKUP_PREFIX}{}-{}.db",
+                    chrono::Utc::now().format("%Y%m%dT%H%M%S%3fZ"),
+                    &Uuid::new_v4().simple().to_string()[..8]
+                ));
+                sqlx::query("VACUUM INTO ?1")
+                    .bind(backup.to_string_lossy().into_owned())
+                    .execute(pool)
+                    .await?;
+                backup
+            }
+        };
         tracing::info!(backup = %backup.display(), "importing old Space packages into folder Spaces");
     }
     let has = |table: &str| present.contains(&table);
@@ -81,7 +132,7 @@ pub(crate) async fn import_legacy_spaces(pool: &SqlitePool, data_dir: &Path) -> 
         Vec::new()
     };
 
-    let mut tx = pool.begin().await?;
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let mut project_spaces: HashMap<String, String> = HashMap::new();
     for (table, enabled) in [
         ("build_repos", has("build_repos")),
@@ -110,6 +161,15 @@ pub(crate) async fn import_legacy_spaces(pool: &SqlitePool, data_dir: &Path) -> 
                 .bind(&old_id)
                 .execute(&mut *tx)
                 .await?;
+            for (scoped, column) in SCOPE_COLUMNS {
+                sqlx::query(&format!(
+                    "UPDATE {scoped} SET {column} = ?1 WHERE {column} = ?2"
+                ))
+                .bind(format!("project:{}", space.id))
+                .bind(format!("project:{old_id}"))
+                .execute(&mut *tx)
+                .await?;
+            }
             project_spaces.insert(old_id, space.id);
         }
     }
@@ -123,17 +183,26 @@ pub(crate) async fn import_legacy_spaces(pool: &SqlitePool, data_dir: &Path) -> 
         )
         .await?;
     }
-    if has("research_experiments") {
-        import_experiments(&mut tx, &project_spaces, has("research_runs")).await?;
+    let mut kept: HashSet<&str> = HashSet::new();
+    if has("research_experiments")
+        && !import_experiments(&mut tx, &project_spaces, has("research_runs")).await?
+    {
+        kept.extend(["research_experiments", "research_runs", "research_projects"]);
     }
-    if has("research_papers") {
-        import_papers(&mut tx, &project_spaces).await?;
+    if has("research_papers") && !import_papers(&mut tx, &project_spaces).await? {
+        kept.extend(["research_papers", "research_projects"]);
+    }
+    if !kept.is_empty() {
+        tracing::warn!(
+            tables = ?kept,
+            "some Research rows have no project left; their tables are kept"
+        );
     }
     for canvas in canvases {
         import_canvas(&mut tx, canvas).await?;
     }
 
-    for table in &present {
+    for table in present.iter().filter(|table| !kept.contains(*table)) {
         sqlx::query(&format!("DROP TABLE {table}"))
             .execute(&mut *tx)
             .await?;
@@ -198,8 +267,7 @@ async fn import_build_sessions(
     with_runs: bool,
 ) -> Result<()> {
     let sessions = sqlx::query(
-        "SELECT id, title, repo_id, repo_path, base_branch, branch_name, conversation_id, status, \
-         summary, created_at FROM build_sessions ORDER BY created_at ASC",
+        "SELECT * FROM build_sessions ORDER BY created_at ASC",
     )
     .fetch_all(&mut **tx)
     .await?;
@@ -207,10 +275,16 @@ async fn import_build_sessions(
         let id: String = row.try_get("id")?;
         let repo_id: Option<String> = row.try_get("repo_id")?;
         let repo_path: String = row.try_get("repo_path")?;
-        let Some(space) =
-            space_for(tx, project_spaces, repo_id.as_deref(), Some(&repo_path)).await?
-        else {
-            continue;
+        let space = match space_for(tx, project_spaces, repo_id.as_deref(), Some(&repo_path)).await? {
+            Some(space) => space,
+            // The project was removed but the session kept its folder: that folder is the Space.
+            None => {
+                let name = Path::new(&repo_path)
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| repo_path.clone());
+                insert_space(tx, &name, None, &repo_path).await?.id
+            }
         };
         let title: String = row.try_get("title")?;
         let branch: Option<String> = row.try_get("branch_name")?;
@@ -220,6 +294,9 @@ async fn import_build_sessions(
         summary.push_str(&format!("\n\nBuild Session ({status})"));
         if let Some(branch) = branch.filter(|b| !b.is_empty()) {
             summary.push_str(&format!(", branch {branch} from {base}"));
+        }
+        if let Some(worktree) = text(&row, "worktree_path") {
+            summary.push_str(&format!("\nWorktree: {worktree}"));
         }
         if with_threads {
             let threads: Vec<String> = sqlx::query_scalar(
@@ -234,8 +311,7 @@ async fn import_build_sessions(
         }
         if with_runs {
             let runs = sqlx::query(
-                "SELECT agent_id, status, summary FROM build_runs WHERE session_id = ?1 \
-                 ORDER BY started_at",
+                "SELECT * FROM build_runs WHERE session_id = ?1 ORDER BY started_at",
             )
             .bind(&id)
             .fetch_all(&mut **tx)
@@ -243,8 +319,11 @@ async fn import_build_sessions(
             for run in runs {
                 let agent: String = run.try_get("agent_id")?;
                 let status: String = run.try_get("status")?;
-                let text: String = run.try_get("summary")?;
-                summary.push_str(&format!("\nRun by {agent} ({status}): {}", text.trim()));
+                let run_summary: String = run.try_get("summary")?;
+                summary.push_str(&format!("\nRun by {agent} ({status}): {}", run_summary.trim()));
+                if let Some(output) = text(&run, "verification_output") {
+                    summary.push_str(&format!("\nVerification:\n{}", clipped(&output)));
+                }
             }
         }
         let conversation: String = row.try_get("conversation_id")?;
@@ -263,21 +342,26 @@ async fn import_build_sessions(
     Ok(())
 }
 
+/// Imports every experiment that still has its project; false when any had none.
 async fn import_experiments(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     project_spaces: &HashMap<String, String>,
     with_runs: bool,
-) -> Result<()> {
-    let experiments = sqlx::query(
-        "SELECT id, project_id, title, hypothesis, command, branch_name, conversation_id, status, \
-         summary, created_at FROM research_experiments ORDER BY created_at ASC",
-    )
-    .fetch_all(&mut **tx)
-    .await?;
+) -> Result<bool> {
+    let experiments =
+        sqlx::query("SELECT * FROM research_experiments ORDER BY created_at ASC")
+            .fetch_all(&mut **tx)
+            .await?;
+    let titles: HashMap<String, String> = experiments
+        .iter()
+        .filter_map(|row| Some((text(row, "id")?, text(row, "title")?)))
+        .collect();
+    let mut all = true;
     for row in experiments {
         let id: String = row.try_get("id")?;
         let project_id: String = row.try_get("project_id")?;
         let Some(space) = space_for(tx, project_spaces, Some(&project_id), None).await? else {
+            all = false;
             continue;
         };
         let title: String = row.try_get("title")?;
@@ -296,10 +380,12 @@ async fn import_experiments(
         if !command.trim().is_empty() {
             summary.push_str(&format!("\nCommand: {}", command.trim()));
         }
+        if let Some(parent) = text(&row, "parent_id").and_then(|parent| titles.get(&parent)) {
+            summary.push_str(&format!("\nFollows experiment: {parent}"));
+        }
         if with_runs {
             let runs = sqlx::query(
-                "SELECT label, status, metrics FROM research_runs WHERE experiment_id = ?1 \
-                 ORDER BY created_at",
+                "SELECT * FROM research_runs WHERE experiment_id = ?1 ORDER BY created_at",
             )
             .bind(&id)
             .fetch_all(&mut **tx)
@@ -309,6 +395,9 @@ async fn import_experiments(
                 let status: String = run.try_get("status")?;
                 let metrics: String = run.try_get("metrics")?;
                 summary.push_str(&format!("\nRun {label} ({status}): {metrics}"));
+                if let Some(series) = text(&run, "series").filter(|series| series != "[]") {
+                    summary.push_str(&format!("\nSeries: {}", clipped(&series)));
+                }
             }
         }
         let conversation: String = row.try_get("conversation_id")?;
@@ -324,22 +413,25 @@ async fn import_experiments(
         )
         .await?;
     }
-    Ok(())
+    Ok(all)
 }
 
+/// Imports every paper that still has its project; false when any had none.
 async fn import_papers(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     project_spaces: &HashMap<String, String>,
-) -> Result<()> {
+) -> Result<bool> {
     let papers = sqlx::query(
         "SELECT project_id, title, source, url, quote, created_at FROM research_papers \
          ORDER BY created_at ASC",
     )
     .fetch_all(&mut **tx)
     .await?;
+    let mut all = true;
     for row in papers {
         let project_id: String = row.try_get("project_id")?;
         let Some(space) = space_for(tx, project_spaces, Some(&project_id), None).await? else {
+            all = false;
             continue;
         };
         let title: String = row.try_get("title")?;
@@ -362,7 +454,7 @@ async fn import_papers(
         )
         .await?;
     }
-    Ok(())
+    Ok(all)
 }
 
 /// A Design file made ready to join a Space: `space_folder` is the Space's folder, `path` the

@@ -28,10 +28,6 @@ pub enum ToolSource {
 }
 
 impl ToolSource {
-    pub fn is_mcp(&self) -> bool {
-        matches!(self, Self::Mcp(_))
-    }
-
     pub fn is_external(&self) -> bool {
         matches!(self, Self::Mcp(_))
     }

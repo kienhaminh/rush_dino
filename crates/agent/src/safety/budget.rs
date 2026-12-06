@@ -46,12 +46,13 @@ impl Safety {
             .to_rfc3339_opts(SecondsFormat::Secs, false);
         let week_start = (now - Duration::days(7)).to_rfc3339_opts(SecondsFormat::Secs, false);
 
-        let (daily_spent_usd, weekly_spent_usd) =
-            if limits.daily_budget_usd.is_some() || limits.weekly_budget_usd.is_some() {
-                spend_day_and_week(&self.pool, &day_start, &week_start).await?
-            } else {
-                (0.0, 0.0)
-            };
+        let (daily_spent_usd, weekly_spent_usd) = if limits.daily_budget_usd.is_some()
+            || limits.weekly_budget_usd.is_some()
+        {
+            spend_day_and_week(&self.pool, &day_start, &week_start).await?
+        } else {
+            (0.0, 0.0)
+        };
 
         let daily_ratio = limits
             .daily_budget_usd
@@ -62,8 +63,8 @@ impl Safety {
             .filter(|limit| *limit > 0.0)
             .map(|limit| weekly_spent_usd / limit);
 
-        let exceeded =
-            daily_ratio.is_some_and(|r| r >= 1.0) || weekly_ratio.is_some_and(|r| r >= 1.0);
+        let exceeded = daily_ratio.is_some_and(|r| r >= 1.0)
+            || weekly_ratio.is_some_and(|r| r >= 1.0);
         let warning = exceeded
             || daily_ratio.is_some_and(|r| r >= BUDGET_WARNING_RATIO)
             || weekly_ratio.is_some_and(|r| r >= BUDGET_WARNING_RATIO);
@@ -115,11 +116,7 @@ impl Safety {
     }
 }
 
-async fn spend_day_and_week(
-    pool: &SqlitePool,
-    day_start: &str,
-    week_start: &str,
-) -> Result<(f64, f64)> {
+async fn spend_day_and_week(pool: &SqlitePool, day_start: &str, week_start: &str) -> Result<(f64, f64)> {
     let (span_day_micro, span_week_micro): (i64, i64) = sqlx::query_as(
         "SELECT \
            COALESCE(SUM(CASE WHEN started_at >= ?1 THEN COALESCE(cost_micro_usd, 0) ELSE 0 END), 0), \
@@ -208,10 +205,7 @@ async fn spend_day_and_week(
     .fetch_one(pool)
     .await?;
 
-    Ok((
-        llm_day_usd + service_day_usd,
-        llm_week_usd + service_week_usd,
-    ))
+    Ok((llm_day_usd + service_day_usd, llm_week_usd + service_week_usd))
 }
 
 #[cfg(test)]

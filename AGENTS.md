@@ -1,6 +1,6 @@
 # Repository instructions
 
-- `crates/common/src/skills/` and `spaces/*/skills/` are RushDino's initial runtime skills shipped for its own product bots, not instructions for coding agents.
+- `crates/common/src/skills/` holds RushDino's initial runtime skills shipped for its own product bots, not instructions for coding agents.
 - Never touch `~/.rushdino`, credentials, or the OS Keychain; use disposable `RUSHDINO_HOME` in tests.
 - Ask before pushing, opening a PR, or modifying the issue tracker.
 - Run `crates/desktop` Cargo commands from inside `crates/desktop/`.

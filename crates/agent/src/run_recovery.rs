@@ -24,7 +24,10 @@ pub enum RecoveryKind {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RecoveryDecision {
-    WakeMain { kind: RecoveryKind, summary: String },
+    WakeMain {
+        kind: RecoveryKind,
+        summary: String,
+    },
     Skip,
 }
 
@@ -200,7 +203,9 @@ pub fn build_main_recovery_prompt(
         RecoveryKind::LoopStall => {
             "The previous run stopped because the same tool call repeated without progress."
         }
-        RecoveryKind::RuntimeStep => "The previous run stopped unexpectedly on a runtime step.",
+        RecoveryKind::RuntimeStep => {
+            "The previous run stopped unexpectedly on a runtime step."
+        }
     };
     format!(
         "Server recovery wake-up for failed run `{failed_run_id}`.\n\

@@ -3,7 +3,7 @@
 #
 #   scripts/dev-server-desktop.sh [--reset] [--desktop-only] [--once] [cargo-run-args...]
 #
-# Runs independent `cargo-watch` loops (root `target/` for backend crates + `spaces/`,
+# Runs independent `cargo-watch` loops (root `target/` for backend crates,
 # and `crates/desktop/target/` for the GPUI UI and its assets) with fixed
 # API port + HMAC secret and persistent UI state across reloads.
 set -euo pipefail
@@ -229,7 +229,7 @@ echo "[dev-server-desktop] Dev state: $RUSHDINO_DESKTOP_DEV_STATE"
 if [[ "$DESKTOP_ONLY" == "1" ]]; then
   echo "[dev-server-desktop] Server:    static"
 else
-  echo "[dev-server-desktop] Server watch: crates/{agent,auth,cli,common,providers,security,server,space}, spaces/, Cargo.toml"
+  echo "[dev-server-desktop] Server watch: crates/{agent,auth,cli,common,providers,security,server}, Cargo.toml"
 fi
 
 cd "$ROOT/crates/desktop"

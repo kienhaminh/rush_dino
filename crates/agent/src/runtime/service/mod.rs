@@ -1,7 +1,4 @@
-use std::{
-    collections::{HashMap, VecDeque},
-    sync::Arc,
-};
+use std::{collections::{HashMap, VecDeque}, sync::Arc};
 
 use sqlx::SqlitePool;
 use tokio::sync::{Mutex, Notify};
@@ -12,12 +9,12 @@ use crate::runtime::{store::RunStore, RunOriginMetadata, RunSnapshot};
 
 #[cfg(test)]
 #[allow(unused_imports)]
-use crate::runtime::{RunDetail, RunKind, RunListFilter, RunPolicySnapshot, RunState};
-#[cfg(test)]
-#[allow(unused_imports)]
 use std::time::{Duration, Instant};
 #[cfg(test)]
 use uuid::Uuid;
+#[cfg(test)]
+#[allow(unused_imports)]
+use crate::runtime::{RunDetail, RunKind, RunListFilter, RunPolicySnapshot, RunState};
 
 mod lanes;
 mod lifecycle;

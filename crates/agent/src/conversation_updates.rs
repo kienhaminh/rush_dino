@@ -229,9 +229,7 @@ impl<'a> ConversationUpdateReader<'a> {
             let run_vec: Vec<String> = run_ids.iter().cloned().collect();
             let mut found_runs = HashSet::with_capacity(run_vec.len());
             for chunk in run_vec.chunks(200) {
-                let mut qb = QueryBuilder::<Sqlite>::new(
-                    "SELECT * FROM runtime_runs WHERE conversation_id=",
-                );
+                let mut qb = QueryBuilder::<Sqlite>::new("SELECT * FROM runtime_runs WHERE conversation_id=");
                 qb.push_bind(&self.id).push(" AND id IN (");
                 let mut sep = qb.separated(",");
                 for id in chunk {

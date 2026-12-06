@@ -75,8 +75,20 @@ impl SpaceTool {
         Self { store }
     }
 
-    /// Refuses a change outside the Space folder a fenced turn is pinned to.
+    /// Refuses a change from a turn that only reads (a background session, or a turn started by
+    /// an outside channel's message), and a change outside the Space folder a fenced turn is
+    /// pinned to.
     async fn check_fence(&self, ctx: &ToolContext, space_id: &str) -> Result<()> {
+        if ctx.turn == rushdino_agent::caller::Turn::Background {
+            return Err(AppError::Validation(
+                "a background session cannot change Space files".into(),
+            ));
+        }
+        if rushdino_agent::channel_turn::channel_of_context(ctx).is_some() {
+            return Err(AppError::Validation(
+                "a turn from an outside channel cannot change Space files; ask the operator".into(),
+            ));
+        }
         if !ctx.workspace_fenced {
             return Ok(());
         }
@@ -169,6 +181,7 @@ impl TypedTool for SpaceTool {
                 Ok(json!({ "entry": entry }))
             }
             SpaceAction::SaveResult => {
+                self.check_fence(ctx, &id).await?;
                 let title = require_non_empty(args.title, "title")?;
                 let result = self
                     .store

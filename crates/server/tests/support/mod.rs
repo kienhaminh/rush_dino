@@ -143,11 +143,7 @@ pub async fn seed_bot_at_home(home: &Path, template: rushdino_agent::AgentTempla
 }
 
 /// Builds a minimal [`AgentTemplate`] for test fixtures.
-pub fn bot_template(
-    name: &str,
-    description: &str,
-    system_prompt: &str,
-) -> rushdino_agent::AgentTemplate {
+pub fn bot_template(name: &str, description: &str, system_prompt: &str) -> rushdino_agent::AgentTemplate {
     rushdino_agent::AgentTemplate {
         name: name.to_owned(),
         display_name: None,

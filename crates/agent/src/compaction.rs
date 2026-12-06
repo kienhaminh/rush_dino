@@ -286,10 +286,7 @@ pub fn summary_pair(summary: &str) -> [Message; 2] {
 
 /// The exchange that stands in for compacted history, anchored to a persisted timestamp so
 /// cross-turn prompt prefixes remain byte-identical across turns.
-pub fn summary_pair_at(
-    summary: &str,
-    compacted_at: Option<chrono::DateTime<chrono::Utc>>,
-) -> [Message; 2] {
+pub fn summary_pair_at(summary: &str, compacted_at: Option<chrono::DateTime<chrono::Utc>>) -> [Message; 2] {
     let mut user = Message::new(
         Uuid::new_v4().to_string(),
         Role::User,

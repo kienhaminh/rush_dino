@@ -7,26 +7,8 @@ use rushdino_common::db;
 
 use crate::spaces::SpaceStore;
 
-const OLD_TABLES: &str = "
-CREATE TABLE build_repos (id TEXT PRIMARY KEY, name TEXT, path TEXT, created_at TEXT);
-CREATE TABLE build_sessions (id TEXT PRIMARY KEY, title TEXT, repo_id TEXT, repo_path TEXT,
-    base_branch TEXT, branch_name TEXT, conversation_id TEXT, mission_id TEXT, status TEXT,
-    summary TEXT, created_at TEXT);
-CREATE TABLE build_threads (id TEXT, session_id TEXT, name TEXT, position INTEGER, created_at TEXT);
-CREATE TABLE build_runs (id TEXT, session_id TEXT, agent_id TEXT, status TEXT, summary TEXT,
-    started_at TEXT);
-CREATE TABLE research_projects (id TEXT PRIMARY KEY, name TEXT, path TEXT, created_at TEXT);
-CREATE TABLE research_experiments (id TEXT PRIMARY KEY, project_id TEXT, title TEXT,
-    hypothesis TEXT, command TEXT, branch_name TEXT, conversation_id TEXT, status TEXT,
-    summary TEXT, created_at TEXT);
-CREATE TABLE research_runs (id TEXT, experiment_id TEXT, label TEXT, status TEXT, metrics TEXT,
-    created_at TEXT);
-CREATE TABLE research_papers (id TEXT, project_id TEXT, title TEXT, source TEXT, url TEXT,
-    quote TEXT, created_at TEXT);
-CREATE TABLE design_files (id TEXT, name TEXT, path TEXT, conversation_id TEXT, mission_id TEXT,
-    created_at TEXT);
-CREATE TABLE office_pages (id TEXT PRIMARY KEY, title TEXT);
-";
+/// The package tables exactly as their migrations left them on dev.
+const OLD_TABLES: &str = include_str!("legacy_fixture.sql");
 
 #[tokio::test]
 async fn old_package_data_becomes_spaces_results_and_canvases_once() {
@@ -41,7 +23,8 @@ async fn old_package_data_becomes_spaces_results_and_canvases_once() {
     let app = home.path().join("app");
     let thesis = home.path().join("thesis");
     let design = home.path().join("work/Landing");
-    for dir in [&app, &thesis, &design] {
+    let orphan = home.path().join("old-app");
+    for dir in [&app, &thesis, &design, &orphan] {
         fs::create_dir_all(dir).unwrap();
     }
     fs::write(design.join("Hero.svg"), "<svg/>").unwrap();
@@ -51,25 +34,61 @@ async fn old_package_data_becomes_spaces_results_and_canvases_once() {
         .await
         .unwrap();
     let inserts = [
-        format!("INSERT INTO build_repos VALUES ('r1', 'App', '{}', '2026-01-01')", app.display()),
-        "INSERT INTO build_sessions VALUES ('s1', 'Fix login', 'r1', '', 'main', 'build/fix', \
-         'c-s1', 'm-s1', 'done', 'Login fixed', '2026-01-02')"
+        format!(
+            "INSERT INTO build_repos (id, name, path, created_at) \
+             VALUES ('r1', 'App', '{}', '2026-01-01')",
+            app.display()
+        ),
+        "INSERT INTO build_sessions (id, title, repo_id, repo_path, base_branch, branch_name, \
+         conversation_id, mission_id, status, summary, worktree_path, created_at) VALUES \
+         ('s1', 'Fix login', 'r1', '', 'main', 'build/fix', 'c-s1', 'm-s1', 'done', \
+         'Login fixed', '/wt/s1', '2026-01-02')"
             .to_owned(),
-        "INSERT INTO build_threads VALUES ('t1', 's1', 'Backend', 0, '2026-01-02')".to_owned(),
-        "INSERT INTO build_runs VALUES ('b1', 's1', 'coder', 'done', 'tests pass', '2026-01-02')"
+        // A session whose project was removed keeps its folder (ON DELETE SET NULL).
+        format!(
+            "INSERT INTO build_sessions (id, title, repo_id, repo_path, conversation_id, \
+             mission_id, status, created_at) VALUES ('s2', 'Old work', NULL, '{}', 'c-s2', \
+             'm-s2', 'done', '2026-01-02')",
+            orphan.display()
+        ),
+        "INSERT INTO build_threads (id, session_id, name, created_at) \
+         VALUES ('t1', 's1', 'Backend', '2026-01-02')"
             .to_owned(),
-        format!("INSERT INTO research_projects VALUES ('p1', 'Thesis', '{}', '2026-01-01')", thesis.display()),
-        "INSERT INTO research_experiments VALUES ('e1', 'p1', 'Baseline', 'h', 'run.sh', 'orx/e1', \
-         'c-e1', 'done', 'ok', '2026-01-03')"
+        "INSERT INTO build_runs (id, session_id, agent_id, status, summary, verification_output, \
+         started_at) VALUES ('b1', 's1', 'coder', 'done', 'tests pass', '42 passed', '2026-01-02')"
             .to_owned(),
-        "INSERT INTO research_runs VALUES ('x1', 'e1', 'seed 1', 'done', '{\"acc\":0.9}', '2026-01-03')"
+        format!(
+            "INSERT INTO research_projects (id, name, path, created_at) \
+             VALUES ('p1', 'Thesis', '{}', '2026-01-01')",
+            thesis.display()
+        ),
+        "INSERT INTO research_experiments (id, project_id, title, hypothesis, command, \
+         branch_name, conversation_id, mission_id, status, summary, created_at) VALUES \
+         ('e1', 'p1', 'Baseline', 'h', 'run.sh', 'orx/e1', 'c-e1', 'm-e1', 'done', 'ok', \
+         '2026-01-03')"
             .to_owned(),
-        "INSERT INTO research_papers VALUES ('pa1', 'p1', 'Attention', 'NeurIPS', \
-         'https://arxiv.org/abs/1706.03762', 'all you need', '2026-01-04')"
+        "INSERT INTO research_experiments (id, project_id, parent_id, title, conversation_id, \
+         mission_id, status, created_at) VALUES ('e2', 'p1', 'e1', 'Wider', 'c-e2', 'm-e2', \
+         'planned', '2026-01-04')"
             .to_owned(),
-        format!("INSERT INTO design_files VALUES ('d1', 'Landing', '{}', 'c-d1', 'design-d1', '2026-01-05')", design.display()),
-        "INSERT INTO office_pages VALUES ('o1', 'Kept page')".to_owned(),
+        "INSERT INTO research_runs (id, experiment_id, label, status, metrics, series, created_at) \
+         VALUES ('x1', 'e1', 'seed 1', 'done', '{\"acc\":0.9}', '[0.5,0.9]', '2026-01-03')"
+            .to_owned(),
+        "INSERT INTO research_papers (id, project_id, title, source, url, quote, created_at) \
+         VALUES ('pa1', 'p1', 'Attention', 'NeurIPS', 'https://arxiv.org/abs/1706.03762', \
+         'all you need', '2026-01-04')"
+            .to_owned(),
+        format!(
+            "INSERT INTO design_files (id, name, path, conversation_id, mission_id, created_at) \
+             VALUES ('d1', 'Landing', '{}', 'c-d1', 'design-d1', '2026-01-05')",
+            design.display()
+        ),
+        "INSERT INTO office_pages (id, title) VALUES ('o1', 'Kept page')".to_owned(),
         "INSERT INTO mission_folders (mission_id, folder, space_id) VALUES ('m-s1', '/x', 'r1')"
+            .to_owned(),
+        "INSERT INTO derived_records (id, kind, subject, attribute, claim_scope, polarity, text, \
+         status, created_at, updated_at, memory_scope) VALUES ('mem1', 'memory', 'app', 'stack', \
+         'project', 'positive', 'Uses Rust', 'active', '2026-01-01', '2026-01-01', 'project:r1')"
             .to_owned(),
     ];
     for sql in inserts {
@@ -85,7 +104,7 @@ async fn old_package_data_becomes_spaces_results_and_canvases_once() {
     let names: std::collections::BTreeSet<String> = spaces.iter().map(|s| s.name.clone()).collect();
     assert_eq!(
         names,
-        ["App", "Thesis", "work"]
+        ["App", "Thesis", "old-app", "work"]
             .into_iter()
             .map(str::to_owned)
             .collect()
@@ -102,12 +121,20 @@ async fn old_package_data_becomes_spaces_results_and_canvases_once() {
     );
     assert!(results[0].summary.contains("Backend"));
     assert!(results[0].summary.contains("tests pass"));
+    assert!(results[0].summary.contains("42 passed"));
+    assert!(results[0].summary.contains("/wt/s1"));
+    let orphan_space = spaces.iter().find(|s| s.name == "old-app").unwrap();
+    let results = store.results(&orphan_space.id).await.unwrap();
+    assert_eq!(results[0].conversation_id.as_deref(), Some("c-s2"));
 
     let thesis_space = spaces.iter().find(|s| s.name == "Thesis").unwrap();
     let results = store.results(&thesis_space.id).await.unwrap();
-    let kinds: Vec<&str> = results.iter().map(|r| r.kind.as_str()).collect();
-    assert_eq!(kinds, ["link", "chat"]);
-    assert!(results[1].summary.contains("acc"));
+    let by_title = |title: &str| results.iter().find(|r| r.title == title).unwrap();
+    assert_eq!(by_title("Attention").kind, "link");
+    assert_eq!(by_title("Baseline").kind, "chat");
+    assert!(by_title("Baseline").summary.contains("acc"));
+    assert!(by_title("Baseline").summary.contains("[0.5,0.9]"));
+    assert!(by_title("Wider").summary.contains("Follows experiment: Baseline"));
 
     // The design folder became a canvas of its parent's Space, with its chat kept.
     assert!(home.path().join("work/Landing.canvas/Hero.svg").is_file());
@@ -127,6 +154,12 @@ async fn old_package_data_becomes_spaces_results_and_canvases_once() {
             .await
             .unwrap();
     assert_eq!(scoped.as_deref(), Some(app_space.id.as_str()));
+    let memory: String =
+        sqlx::query_scalar("SELECT memory_scope FROM derived_records WHERE id = 'mem1'")
+            .fetch_one(pool.as_ref())
+            .await
+            .unwrap();
+    assert_eq!(memory, format!("project:{}", app_space.id));
 
     for table in IMPORTED_TABLES {
         assert!(
@@ -154,7 +187,7 @@ async fn old_package_data_becomes_spaces_results_and_canvases_once() {
     import_legacy_spaces(pool.as_ref(), &data_dir)
         .await
         .unwrap();
-    assert_eq!(store.list().await.unwrap().len(), 2);
+    assert_eq!(store.list().await.unwrap().len(), 3);
 }
 
 #[tokio::test]

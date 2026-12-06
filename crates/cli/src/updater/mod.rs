@@ -4,9 +4,9 @@ use std::time::Duration;
 
 use clap::{Subcommand, ValueEnum};
 #[cfg(test)]
-use rushdino_common::updates::settings_path;
-#[cfg(test)]
 use rushdino_common::updates::StagedUpdate;
+#[cfg(test)]
+use rushdino_common::updates::settings_path;
 pub use rushdino_common::updates::UpdateMode;
 use rushdino_common::updates::{
     read_settings, write_settings as write_shared_settings, UpdateSettings,
