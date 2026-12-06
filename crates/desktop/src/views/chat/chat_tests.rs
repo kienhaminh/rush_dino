@@ -507,17 +507,14 @@ fn transcript_plan_precomputes_shared_string_markdown_and_surfaces_server_older_
 }
 
 #[test]
-fn transcript_plan_renders_live_draft_inside_active_run_and_remeasures_on_delta() {
+fn a_reply_shows_once_and_hides_the_status_row_until_the_next_tool() {
     use crate::client::LiveStreamDraft;
     use crate::models::{ChatRole, ConversationRun};
-    use crate::views::chat::transcript::{
-        ListSyncPlan, TranscriptRow, build_transcript_plan_with_older, plan_list_sync,
-    };
+    use crate::views::chat::transcript::{TranscriptRow, build_transcript_plan_with_older};
 
     let options = build_bot_options(&[]);
     let main_bot = active_bot_option(&options, None);
-    let history = vec![make_msg("u1", ChatRole::User, "hello")];
-    let active_run = ConversationRun {
+    let mut run = ConversationRun {
         id: "r1".to_owned(),
         state: "running".to_owned(),
         error: None,
@@ -527,60 +524,55 @@ fn transcript_plan_renders_live_draft_inside_active_run_and_remeasures_on_delta(
         model: None,
         conversation_id: None,
         abort_requested: None,
-        trace_id: None,
+        trace_id: Some("t1".to_owned()),
         plan: Vec::new(),
     };
-
-    let draft1 = LiveStreamDraft {
+    let draft = LiveStreamDraft {
         run_id: "r1".to_owned(),
-        text: "Hello".to_owned(),
+        text: "Hello wor".to_owned(),
         thinking: String::new(),
     };
-    let plan1 = build_transcript_plan_with_older(
-        main_bot,
-        &history,
-        &[],
-        &[],
-        &[],
-        Some(&active_run),
-        Some(&draft1),
-        &[],
-        60,
-        false,
-        false,
-        false,
-    );
+    let plan = |history: &[ChatMessage], run: &ConversationRun| {
+        build_transcript_plan_with_older(
+            main_bot,
+            history,
+            &[],
+            &[],
+            &[],
+            Some(run),
+            Some(&draft),
+            &[],
+            60,
+            false,
+            false,
+            false,
+        )
+    };
+
+    // While the bot writes, only its status row shows: no streamed text.
+    let asked = vec![make_msg("u1", ChatRole::User, "hello")];
+    let writing = plan(&asked, &run);
     assert!(matches!(
-        plan1.rows.last(),
-        Some(TranscriptRow::ActiveRun {
-            live_text: Some(t),
-            ..
-        }) if t.as_ref() == "Hello"
+        writing.rows.last(),
+        Some(TranscriptRow::ActiveRun { live_text: None, .. })
     ));
 
-    let draft2 = LiveStreamDraft {
-        run_id: "r1".to_owned(),
-        text: "Hello world".to_owned(),
-        thinking: String::new(),
-    };
-    let plan2 = build_transcript_plan_with_older(
-        main_bot,
-        &history,
-        &[],
-        &[],
-        &[],
-        Some(&active_run),
-        Some(&draft2),
-        &[],
-        60,
-        false,
-        false,
-        false,
+    // Its message arrived: the status row goes away under it.
+    let mut sent = make_msg("notification:1", ChatRole::Assistant, "Hello world");
+    sent.trace_id = Some("t1".to_owned());
+    let answered = vec![asked[0].clone(), sent];
+    let after = plan(&answered, &run);
+    assert!(
+        !after.rows.iter().any(|row| matches!(row, TranscriptRow::ActiveRun { .. })),
+        "status must hide once the message shows"
     );
-    assert_eq!(plan1.keys, plan2.keys);
+
+    // The bot starts more work: the status row is back.
+    run.active_tool = Some("read".to_owned());
+    let working = plan(&answered, &run);
     assert!(matches!(
-        plan_list_sync(&plan1.keys, plan1.tail_fp, &plan2.keys, plan2.tail_fp),
-        ListSyncPlan::Remeasure(_)
+        working.rows.last(),
+        Some(TranscriptRow::ActiveRun { .. })
     ));
 }
 
