@@ -1,9 +1,4 @@
-use std::{
-    collections::HashSet,
-    future::Future,
-    pin::Pin,
-    sync::{atomic::Ordering, Arc},
-};
+use std::{collections::HashSet, future::Future, pin::Pin, sync::Arc};
 
 use uuid::Uuid;
 
@@ -19,7 +14,9 @@ use tokio::sync::mpsc;
 
 mod model_turn;
 
+use model_turn::forget_sent_reply;
 use model_turn::ModelTurns;
+pub(crate) use model_turn::{note_tool_finished, SentReply};
 
 pub use crate::tool_router::ToolTimingRecord;
 use crate::{
@@ -116,7 +113,7 @@ pub async fn run_react_loop(
         trace,
         total_usage: None,
         event_tx: tool_events,
-        reply_sent: Arc::default(),
+        sent_reply: SentReply::default(),
     };
     let (response, messages, timing) = drive(
         &provider,
@@ -187,6 +184,7 @@ async fn drive(
     while iteration <= config.max_iterations && !guard.stalled() {
         if inject_steering(exec_ctx, &mut messages, &archived, false).await? {
             last_sent_user_content = None;
+            forget_sent_reply(&turns.sent_reply);
         }
         if let Some(observer) = tool_observer.as_mut() {
             observer.task = tool_assessment_task(&messages);
@@ -238,6 +236,7 @@ async fn drive(
                 content.clear();
                 thinking = None;
                 last_sent_user_content = None;
+                forget_sent_reply(&turns.sent_reply);
                 if let Some(tx) = tool_events {
                     let _ = tx.send(StreamingEvent::DraftReset).await;
                 }
@@ -258,9 +257,6 @@ async fn drive(
             )
             .with_context(&request, trace);
             prepare.finish();
-            turns
-                .reply_sent
-                .store(last_sent_user_content.is_some(), Ordering::Release);
             let mut response = turns.call(request, &call).await?;
             crate::runtime::check_active_execution(Some(exec_ctx)).await?;
             let limited = matches!(response.finish_reason.as_str(), "length" | "max_tokens");
@@ -337,6 +333,7 @@ async fn drive(
         if response.tool_calls.is_empty() {
             if inject_steering(exec_ctx, &mut messages, &archived, true).await? {
                 last_sent_user_content = None;
+                forget_sent_reply(&turns.sent_reply);
                 if let Some(tx) = tool_events {
                     let _ = tx.send(StreamingEvent::DraftReset).await;
                 }
@@ -386,10 +383,15 @@ async fn drive(
         )
         .await;
         messages.extend(outcome.messages);
-        all_timing.extend(outcome.timing);
         if let Some(rc) = outcome.presented {
             last_sent_user_content = Some(rc);
         }
+        for record in &outcome.timing {
+            if record.tool_name != "send_user" || !record.is_error {
+                note_tool_finished(&turns.sent_reply, &record.tool_name, &record.arguments);
+            }
+        }
+        all_timing.extend(outcome.timing);
 
         iteration += 1;
         if guard.stalled() {
@@ -441,7 +443,7 @@ async fn drive_cli_headless(
                 tool_observer.cloned(),
                 provider.clone(),
                 allowed_tools,
-                Arc::clone(&turns.reply_sent),
+                Arc::clone(&turns.sent_reply),
             )
             .await?,
         )

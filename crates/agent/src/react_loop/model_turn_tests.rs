@@ -105,7 +105,7 @@ async fn stop_closes_provider_transport_before_headers_and_during_idle_streams()
                 trace: None,
                 total_usage: None,
                 event_tx: None,
-                reply_sent: Default::default(),
+                sent_reply: Default::default(),
             };
             let work = turns.call(request, &call);
             let stop = async {
@@ -222,35 +222,67 @@ async fn model_turns_call_streams_deltas_and_resets_draft_when_tool_calls_arrive
     );
 }
 
-#[tokio::test]
-async fn text_after_send_user_is_not_streamed_but_still_collected() {
+async fn stream_after_send_user(
+    sent: &str,
+    tools_after: &[&str],
+    chunks: &[&str],
+) -> (String, String) {
     let (tx, rx) = mpsc::channel(16);
     let (event_tx, mut event_rx) = mpsc::channel(32);
-    tx.send(ChatChunk::thinking("wrap up ")).await.unwrap();
-    tx.send(ChatChunk::text("Here is the answer again"))
-        .await
-        .unwrap();
+    for chunk in chunks {
+        tx.send(ChatChunk::text(*chunk)).await.unwrap();
+    }
     tx.send(ChatChunk::end()).await.unwrap();
     drop(tx);
-
-    let reply_sent = std::sync::atomic::AtomicBool::new(true);
-    let response = collect_and_stream_chunks(rx, Some(&event_tx), &reply_sent)
+    let sent_reply = SentReply::default();
+    note_tool_finished(&sent_reply, "send_user", &serde_json::json!({"text": sent}));
+    for tool in tools_after {
+        note_tool_finished(&sent_reply, tool, &serde_json::json!({}));
+    }
+    let response = collect_and_stream_chunks(rx, Some(&event_tx), &sent_reply)
         .await
         .unwrap();
-    assert_eq!(response.content, "Here is the answer again");
-
-    let mut streamed_text = String::new();
-    let mut streamed_thinking = String::new();
+    let mut streamed = String::new();
     while let Ok(ev) = event_rx.try_recv() {
-        match ev {
-            StreamingEvent::TextDelta { text } => streamed_text.push_str(&text),
-            StreamingEvent::ThinkingDelta { thinking } => streamed_thinking.push_str(&thinking),
-            _ => {}
+        if let StreamingEvent::TextDelta { text } = ev {
+            streamed.push_str(&text);
         }
     }
-    assert!(
-        streamed_text.is_empty(),
-        "the sent message is the reply; its replay must not stream: {streamed_text:?}"
-    );
-    assert_eq!(streamed_thinking, "wrap up ");
+    (response.content, streamed)
+}
+
+#[tokio::test]
+async fn closing_text_after_the_answer_was_sent_is_not_streamed() {
+    for tools_after in [&[][..], &["update_plan"][..]] {
+        let (content, streamed) = stream_after_send_user(
+            "Here is the answer.",
+            tools_after,
+            &["Here is ", "the answer ", "again."],
+        )
+        .await;
+        assert_eq!(content, "Here is the answer again.");
+        assert!(streamed.is_empty(), "replay must not stream: {streamed:?}");
+    }
+}
+
+#[tokio::test]
+async fn an_answer_after_a_progress_message_streams_in_full() {
+    let (_, streamed) = stream_after_send_user(
+        "On it, reading the code.",
+        &["read"],
+        &["On it", ", the bug is ", "in feed.rs."],
+    )
+    .await;
+    assert_eq!(streamed, "On it, the bug is in feed.rs.");
+}
+
+#[tokio::test]
+async fn a_repeat_of_a_progress_message_is_not_streamed() {
+    let (_, streamed) = stream_after_send_user(
+        "On it, reading the code.",
+        &["read"],
+        &["On it, ", "reading"],
+    )
+    .await;
+    assert!(streamed.is_empty(), "{streamed:?}");
 }

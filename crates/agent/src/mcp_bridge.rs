@@ -4,10 +4,7 @@
 
 use std::{
     net::SocketAddr,
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc, Mutex,
-    },
+    sync::{Arc, Mutex},
 };
 
 use axum::{
@@ -57,8 +54,8 @@ struct BridgeState {
     redactor: Option<Arc<SecretRedactor>>,
     allowed_tools: Vec<ToolDefinition>,
     stats: Arc<Mutex<BridgeStats>>,
-    /// Raised when `send_user` publishes the run's answer; the model's later text is not streamed.
-    reply_sent: Arc<AtomicBool>,
+    /// The latest `send_user` message, so closing text that will not be shown is not streamed.
+    sent_reply: crate::react_loop::SentReply,
 }
 
 pub(crate) struct McpToolBridge {
@@ -79,7 +76,7 @@ impl McpToolBridge {
         observer: Option<ToolCallObserver>,
         provider: Arc<Provider>,
         allowed_tools: Vec<ToolDefinition>,
-        reply_sent: Arc<AtomicBool>,
+        sent_reply: crate::react_loop::SentReply,
     ) -> rushdino_common::Result<Self> {
         let token = generate_bearer_token();
         let redactor = trace
@@ -101,7 +98,7 @@ impl McpToolBridge {
             redactor,
             allowed_tools,
             stats: stats.clone(),
-            reply_sent,
+            sent_reply,
         };
 
         let listener = TcpListener::bind("127.0.0.1:0").await?;
@@ -352,8 +349,18 @@ async fn handle_mcp_rpc(
                 if !outcome.is_error && executed_name == "send_user" {
                     if let Some(rich) = outcome.presented {
                         guard.presented = Some(rich);
-                        state.reply_sent.store(true, Ordering::Release);
+                        crate::react_loop::note_tool_finished(
+                            &state.sent_reply,
+                            &executed_name,
+                            &executed_args,
+                        );
                     }
+                } else if executed_name != "send_user" {
+                    crate::react_loop::note_tool_finished(
+                        &state.sent_reply,
+                        &executed_name,
+                        &executed_args,
+                    );
                 }
                 guard.timing.push(ToolTimingRecord {
                     tool_call_id: call_id,
