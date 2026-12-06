@@ -40,6 +40,7 @@ pub fn render_composer(
     let accent = bot_accent(
         app_state.agents.iter().find(|a| a.id == active_bot_id),
         active_bot_id,
+        rush.is_dark,
     );
     let is_active_run = is_main
         && app_state

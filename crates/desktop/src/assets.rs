@@ -1,4 +1,4 @@
-//! App asset source: RushDino's own icons (`icons/*-fill.svg`, the rail's chosen-page glyphs)
+//! App asset source: RushDino's own icons (selected rail pages and bot status indicators)
 //! layered over the Lucide set from `gpui_kit_assets`.
 
 use std::borrow::Cow;
@@ -29,6 +29,14 @@ const RUSH_ICONS: &[(&str, &[u8])] = &[
         SLIDERS_HORIZONTAL_FILL,
         include_bytes!("../assets/icons/sliders-horizontal-fill.svg"),
     ),
+    (
+        CIRCLE_QUESTION_FILL,
+        include_bytes!("../assets/icons/circle-question-fill.svg"),
+    ),
+    (
+        TRIANGLE_ALERT_FILL,
+        include_bytes!("../assets/icons/triangle-alert-fill.svg"),
+    ),
 ];
 
 pub const HOUSE_FILL: &str = "icons/house-fill.svg";
@@ -37,6 +45,8 @@ pub const BOXES_FILL: &str = "icons/boxes-fill.svg";
 pub const SLIDERS_HORIZONTAL_FILL: &str = "icons/sliders-horizontal-fill.svg";
 pub const BRAIN_FILL: &str = "icons/brain-fill.svg";
 pub const MESSAGES_SQUARE_FILL: &str = "icons/messages-square-fill.svg";
+pub const CIRCLE_QUESTION_FILL: &str = "icons/circle-question-fill.svg";
+pub const TRIANGLE_ALERT_FILL: &str = "icons/triangle-alert-fill.svg";
 pub const APP_ICON: &str = "app-icon.png";
 
 const RUSH_IMAGES: &[(&str, &[u8])] = &[(
@@ -83,6 +93,8 @@ mod tests {
             BOXES_FILL,
             SLIDERS_HORIZONTAL_FILL,
             MESSAGES_SQUARE_FILL,
+            CIRCLE_QUESTION_FILL,
+            TRIANGLE_ALERT_FILL,
         ] {
             let bytes = RushAssets.load(path).unwrap().expect(path);
             assert!(bytes.starts_with(b"<svg"), "{path} is not an SVG");

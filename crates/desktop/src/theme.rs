@@ -149,6 +149,54 @@ impl Series {
     }
 }
 
+/// Stored IDs keep their original order for seeded bot identities. Their visual
+/// fills identify bots on the neutral roster surfaces in both appearances.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BotAvatarColorSpec {
+    pub id: &'static str,
+    light: u32,
+    dark: u32,
+}
+
+impl BotAvatarColorSpec {
+    const fn new(id: &'static str, light: u32, dark: u32) -> Self {
+        Self { id, light, dark }
+    }
+
+    pub fn paint(self, is_dark: bool) -> AvatarPaint {
+        AvatarPaint {
+            fill: if is_dark { self.dark } else { self.light },
+            eye: if is_dark { 0x000000 } else { 0xFFFFFF },
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AvatarPaint {
+    pub fill: u32,
+    pub eye: u32,
+}
+
+const LINEAR_PRIMARY: u32 = 0x5E6AD2;
+const LINEAR_CANVAS: u32 = 0x010102;
+const LINEAR_INK_SUBTLE: u32 = 0x8A8F98;
+const LINEAR_INK_TERTIARY: u32 = 0x62666D;
+
+pub const BOT_AVATAR_COLORS: [BotAvatarColorSpec; 12] = [
+    BotAvatarColorSpec::new("ink", 0x343642, 0x787988),
+    BotAvatarColorSpec::new("brown", 0x935F45, 0xCD9476),
+    BotAvatarColorSpec::new("red", 0xC14E55, 0xED7B80),
+    BotAvatarColorSpec::new("orange", 0xAF602E, 0xE99856),
+    BotAvatarColorSpec::new("amber", 0x957014, 0xE1BB55),
+    BotAvatarColorSpec::new("green", 0x3C8356, 0x76C28E),
+    BotAvatarColorSpec::new("turquoise", 0x228284, 0x59BAB9),
+    BotAvatarColorSpec::new("blue", LINEAR_PRIMARY, 0x5F6BD3),
+    BotAvatarColorSpec::new("purple", 0x8659B7, 0xB692D9),
+    BotAvatarColorSpec::new("pink", 0xB65385, 0xE68CB5),
+    BotAvatarColorSpec::new("grey", 0x697689, 0x9BABBD),
+    BotAvatarColorSpec::new("cream", 0x867356, 0xE0CFAA),
+];
+
 /// RushDino semantic palette (`DESIGN.md`); this file is the only source of design tokens.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RushTheme {
@@ -230,6 +278,23 @@ pub fn hex(value: u32) -> Hsla {
 }
 
 impl RushTheme {
+    /// Local surface and ink roles for the bot roster, including inverse light mode.
+    pub fn bot_sidebar(self) -> Self {
+        if self.is_dark {
+            Self {
+                chrome: hex(LINEAR_CANVAS), fill: hex(0x0F1011), selection: hex(0x18191A),
+                text: hex(0xF7F8F8), text_muted: hex(0xD0D6E0), text_subtle: hex(LINEAR_INK_SUBTLE),
+                ..self
+            }
+        } else {
+            Self {
+                chrome: hex(0xFFFFFF), fill: hex(0xF6F7F7), selection: hex(0xF5F6F6),
+                text: hex(0x000000), text_muted: hex(LINEAR_INK_TERTIARY), text_subtle: hex(LINEAR_INK_TERTIARY),
+                ..self
+            }
+        }
+    }
+
     pub fn global(cx: &App) -> &Self {
         cx.global::<Self>()
     }

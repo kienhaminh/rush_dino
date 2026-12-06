@@ -35,12 +35,28 @@ fn conversation_source_label(source: &str) -> String {
 /// Home sidebar width.
 const SIDEBAR_WIDTH: f32 = crate::theme::PAGE_SIDEBAR_WIDTH;
 
+const PEER_AVATAR_SIZE: f32 = 56.0;
+const MAIN_AVATAR_SIZE: f32 = PEER_AVATAR_SIZE * 2.0;
+
 pub fn render_sidebar(
     view: &ChatView,
-    _window: &mut Window,
+    window: &mut Window,
     cx: &mut Context<ChatView>,
 ) -> AnyElement {
-    let rush = *cx.rush_theme();
+    let hover = window.use_keyed_state("roster-hovered-bot", cx, |_, _| None::<SharedString>);
+    let hovered = hover.read(cx).clone();
+    let track_hover = |bot_id: SharedString| {
+        let hover = hover.clone();
+        move |inside: &bool, _: &mut Window, cx: &mut gpui::App| {
+            let current = hover.read(cx).as_ref();
+            if *inside && current != Some(&bot_id) {
+                hover.write(cx, Some(bot_id.clone()));
+            } else if !*inside && current == Some(&bot_id) {
+                hover.write(cx, None);
+            }
+        }
+    };
+    let rush = cx.rush_theme().bot_sidebar();
     let app_state = view.app_state().read(cx);
     let active_bot_id = app_state
         .active_bot_id
@@ -141,8 +157,9 @@ pub fn render_sidebar(
         Vec::new()
     };
 
-    // Mock `.side`: a page sidebar on the chrome ground, flush with the rail and no divider.
+    // The roster owns its canvas from the header through the scrolling rows.
     let sidebar = v_flex()
+        .bg(rush.chrome)
         .w(px(SIDEBAR_WIDTH))
         .h_full()
         .flex_shrink_0()
@@ -205,7 +222,7 @@ pub fn render_sidebar(
                 .child(
                     v_flex()
                         .id("home-hero-dino")
-                        .w(px(96.0))
+                        .w(px(MAIN_AVATAR_SIZE + 24.0))
                         .items_center()
                         .justify_center()
                         .gap_1()
@@ -218,16 +235,15 @@ pub fn render_sidebar(
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.select_bot("main".to_owned(), cx);
                         }))
-                        .group("home-hero-dino")
+                        .on_hover(track_hover("main".into()))
                         .child(render_presence_avatar(
                             "roster-avatar-main",
                             main_agent,
                             "main",
-                            56.0,
+                            MAIN_AVATAR_SIZE,
                             main_presence,
                             main_tool.as_deref(),
-                            Some("home-hero-dino".into()),
-                            cx,
+                            hovered.as_deref() == Some("main"),
                         ))
                         .child(
                             div()
@@ -269,7 +285,11 @@ pub fn render_sidebar(
                     .children(peers.into_iter().map(|agent| {
                         let id = agent.id.clone();
                         let selected = id == active_bot_id;
-                        let preview = if !agent.description.trim().is_empty() {
+                        let presence =
+                            peer_presence.get(&id).copied().unwrap_or(BotPresence::Idle);
+                        let preview = if presence.needs_you() {
+                            presence.status_line(None)
+                        } else if !agent.description.trim().is_empty() {
                             agent.description.trim().to_owned()
                         } else if agent.space_lead {
                             match agent.space_id.as_deref().filter(|s| !s.is_empty()) {
@@ -283,17 +303,16 @@ pub fn render_sidebar(
                         };
 
                         let indent = depth_of.get(&id).copied().unwrap_or(1).saturating_sub(1);
-                        let presence =
-                            peer_presence.get(&id).copied().unwrap_or(BotPresence::Idle);
                         let row_group = SharedString::from(format!("peer-bot-row-{id}"));
                         let avatar_id = SharedString::from(format!("roster-avatar-{id}"));
                         h_flex()
-                            .id(SharedString::from(format!("peer-bot-row-{id}")))
-                            .group(row_group.clone())
+                            .id(row_group)
+                            .on_hover(track_hover(agent.id.clone().into()))
                             .w_full()
                             .items_center()
-                            .gap(px(10.0))
-                            .p_2()
+                            .gap(px(8.0))
+                            .px_2()
+                            .py_1()
                             .when(indent > 0, |this| this.pl(px(8.0 + 18.0 * indent as f32)))
                             .rounded(RADIUS_MD)
                             .cursor_pointer()
@@ -310,11 +329,10 @@ pub fn render_sidebar(
                                 avatar_id,
                                 Some(agent),
                                 &agent.id,
-                                44.0,
+                                PEER_AVATAR_SIZE,
                                 presence,
                                 None,
-                                Some(row_group),
-                                cx,
+                                hovered.as_deref() == Some(agent.id.as_str()),
                             ))
                             .child(
                                 v_flex()

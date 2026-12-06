@@ -1240,7 +1240,7 @@ fn render_transcript_header(
     cx: &mut Context<ChatView>,
 ) -> AnyElement {
     let inspector_open = view.inspector_open();
-    let accent = bot_accent(agent, bot_id);
+    let accent = bot_accent(agent, bot_id, rush.is_dark);
     let tooltip = if inspector_open {
         format!("Hide {bot_name} details")
     } else {
@@ -1297,8 +1297,7 @@ fn render_transcript_header(
                         36.0,
                         presence,
                         active_run.and_then(|r| r.active_tool.as_deref()).filter(|_| bot_id == "main"),
-                        None,
-                        cx,
+                        false,
                     )
                 })
                 .child(

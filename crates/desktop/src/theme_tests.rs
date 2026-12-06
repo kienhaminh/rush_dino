@@ -34,6 +34,24 @@ fn contrast_ratio(fg: Hsla, bg: Hsla) -> f64 {
 }
 
 #[test]
+fn avatar_colors_keep_eyes_and_silhouettes_visible_in_both_sidebars() {
+    for theme in [RushTheme::light(), RushTheme::dark()] {
+        for color in super::BOT_AVATAR_COLORS {
+            let paint = color.paint(theme.is_dark);
+            assert_eq!(paint.eye, if theme.is_dark { 0x000000 } else { 0xFFFFFF });
+            let eye = contrast_ratio(super::hex(paint.eye), super::hex(paint.fill));
+            assert!(eye >= 4.5, "{} eye contrast {eye:.2}", color.id);
+            let body = super::hex(paint.fill);
+            let roster = theme.bot_sidebar();
+            for surface in [theme.chrome, theme.selection, theme.fill, roster.chrome, roster.selection, roster.fill] {
+                let ratio = contrast_ratio(body, surface);
+                assert!(ratio >= 3.0, "{} silhouette contrast {ratio:.2}", color.id);
+            }
+        }
+    }
+}
+
+#[test]
 fn dark_theme_meets_wcag_contrast_targets() {
     let t = RushTheme::dark();
     let worst = t.surface;
