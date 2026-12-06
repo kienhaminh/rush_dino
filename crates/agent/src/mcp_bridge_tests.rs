@@ -46,7 +46,11 @@ impl Tool for EchoTool {
     }
 
     fn metadata(&self) -> ToolMetadata {
-        ToolMetadata::builtin("echo_value", ToolCategory::Runtime, ToolAvailability::BaseBot)
+        ToolMetadata::builtin(
+            "echo_value",
+            ToolCategory::Runtime,
+            ToolAvailability::BaseBot,
+        )
     }
 
     async fn execute_with_context(&self, _ctx: &ToolContext, args: Value) -> Result<String> {
@@ -96,6 +100,7 @@ async fn mcp_bridge_enforces_bearer_auth_and_executes_allowed_tools() {
         None,
         provider,
         vec![echo_def()],
+        Default::default(),
     )
     .await
     .expect("bridge starts");

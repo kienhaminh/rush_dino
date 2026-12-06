@@ -1,4 +1,9 @@
-use std::{collections::HashSet, future::Future, pin::Pin, sync::Arc};
+use std::{
+    collections::HashSet,
+    future::Future,
+    pin::Pin,
+    sync::{atomic::Ordering, Arc},
+};
 
 use uuid::Uuid;
 
@@ -111,6 +116,7 @@ pub async fn run_react_loop(
         trace,
         total_usage: None,
         event_tx: tool_events,
+        reply_sent: Arc::default(),
     };
     let (response, messages, timing) = drive(
         &provider,
@@ -252,6 +258,9 @@ async fn drive(
             )
             .with_context(&request, trace);
             prepare.finish();
+            turns
+                .reply_sent
+                .store(last_sent_user_content.is_some(), Ordering::Release);
             let mut response = turns.call(request, &call).await?;
             crate::runtime::check_active_execution(Some(exec_ctx)).await?;
             let limited = matches!(response.finish_reason.as_str(), "length" | "max_tokens");
@@ -432,6 +441,7 @@ async fn drive_cli_headless(
                 tool_observer.cloned(),
                 provider.clone(),
                 allowed_tools,
+                Arc::clone(&turns.reply_sent),
             )
             .await?,
         )

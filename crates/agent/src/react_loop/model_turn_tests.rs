@@ -105,6 +105,7 @@ async fn stop_closes_provider_transport_before_headers_and_during_idle_streams()
                 trace: None,
                 total_usage: None,
                 event_tx: None,
+                reply_sent: Default::default(),
             };
             let work = turns.call(request, &call);
             let stop = async {
@@ -138,15 +139,9 @@ async fn model_turns_call_streams_deltas_and_resets_draft_when_tool_calls_arrive
     let (event_tx, mut event_rx) = mpsc::channel(32);
 
     // 1. Pure text + thinking stream emits deltas and collects identical response.
-    tx.send(ChatChunk::thinking("ponder "))
-        .await
-        .unwrap();
-    tx.send(ChatChunk::text("Hello "))
-        .await
-        .unwrap();
-    tx.send(ChatChunk::text("world!"))
-        .await
-        .unwrap();
+    tx.send(ChatChunk::thinking("ponder ")).await.unwrap();
+    tx.send(ChatChunk::text("Hello ")).await.unwrap();
+    tx.send(ChatChunk::text("world!")).await.unwrap();
     tx.send(ChatChunk {
         delta: String::new(),
         tool_calls: Vec::new(),
@@ -163,7 +158,9 @@ async fn model_turns_call_streams_deltas_and_resets_draft_when_tool_calls_arrive
     .unwrap();
     drop(tx);
 
-    let response = collect_and_stream_chunks(rx, Some(&event_tx)).await.unwrap();
+    let response = collect_and_stream_chunks(rx, Some(&event_tx), &Default::default())
+        .await
+        .unwrap();
     assert_eq!(response.content, "Hello world!");
     assert_eq!(response.thinking.as_deref(), Some("ponder "));
     assert_eq!(response.finish_reason, "stop");
@@ -201,7 +198,9 @@ async fn model_turns_call_streams_deltas_and_resets_draft_when_tool_calls_arrive
     tx2.send(ChatChunk::end()).await.unwrap();
     drop(tx2);
 
-    let response2 = collect_and_stream_chunks(rx2, Some(&event_tx)).await.unwrap();
+    let response2 = collect_and_stream_chunks(rx2, Some(&event_tx), &Default::default())
+        .await
+        .unwrap();
     assert_eq!(response2.tool_calls.len(), 1);
     assert_eq!(response2.content, "Internal preamble trailing");
 
@@ -210,11 +209,48 @@ async fn model_turns_call_streams_deltas_and_resets_draft_when_tool_calls_arrive
         events2.push(ev);
     }
     assert!(
-        events2.iter().any(|e| matches!(e, StreamingEvent::DraftReset)),
+        events2
+            .iter()
+            .any(|e| matches!(e, StreamingEvent::DraftReset)),
         "expected DraftReset when tool call arrived: {events2:?}"
     );
     assert!(
-        !events2.iter().any(|e| matches!(e, StreamingEvent::TextDelta { text } if text.contains("trailing"))),
+        !events2
+            .iter()
+            .any(|e| matches!(e, StreamingEvent::TextDelta { text } if text.contains("trailing"))),
         "trailing text after tool call must be suppressed: {events2:?}"
     );
+}
+
+#[tokio::test]
+async fn text_after_send_user_is_not_streamed_but_still_collected() {
+    let (tx, rx) = mpsc::channel(16);
+    let (event_tx, mut event_rx) = mpsc::channel(32);
+    tx.send(ChatChunk::thinking("wrap up ")).await.unwrap();
+    tx.send(ChatChunk::text("Here is the answer again"))
+        .await
+        .unwrap();
+    tx.send(ChatChunk::end()).await.unwrap();
+    drop(tx);
+
+    let reply_sent = std::sync::atomic::AtomicBool::new(true);
+    let response = collect_and_stream_chunks(rx, Some(&event_tx), &reply_sent)
+        .await
+        .unwrap();
+    assert_eq!(response.content, "Here is the answer again");
+
+    let mut streamed_text = String::new();
+    let mut streamed_thinking = String::new();
+    while let Ok(ev) = event_rx.try_recv() {
+        match ev {
+            StreamingEvent::TextDelta { text } => streamed_text.push_str(&text),
+            StreamingEvent::ThinkingDelta { thinking } => streamed_thinking.push_str(&thinking),
+            _ => {}
+        }
+    }
+    assert!(
+        streamed_text.is_empty(),
+        "the sent message is the reply; its replay must not stream: {streamed_text:?}"
+    );
+    assert_eq!(streamed_thinking, "wrap up ");
 }
