@@ -1,7 +1,7 @@
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _,
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    prelude::FluentBuilder as _, px, relative,
 };
 use gpui_component::{
     Disableable as _, Icon, IconName, Sizable as _,
@@ -14,7 +14,7 @@ use gpui_component::{
 use crate::models::{AgentSummary, ConversationSummary};
 use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
 use crate::theme::{
-    ActiveRushTheme as _, RADIUS_CONTROL_SM, RADIUS_LG, RADIUS_MD, RADIUS_SM, RADIUS_TRACK,
+    ActiveRushTheme as _, PAGE_SIDEBAR_WIDTH, RADIUS_CONTROL_SM, RADIUS_LG, RADIUS_MD, RADIUS_SM, RADIUS_TRACK,
     RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, field_area, field_control,
     icon_button, primary_button, secondary_button, section_label,
 };
@@ -29,11 +29,6 @@ use crate::views::spaces::helpers::display_space_name;
 fn conversation_source_label(source: &str) -> String {
     display_space_name(&source.replace(['_', '-'], " "))
 }
-
-/// Left page-sidebar-width Bots & Conversations sidebar:
-/// top-right Search + New Bot buttons, hero Dino avatar, and flat scrollable peer bots list.
-/// Home sidebar width.
-const SIDEBAR_WIDTH: f32 = crate::theme::PAGE_SIDEBAR_WIDTH;
 
 pub(super) const PEER_AVATAR_SIZE: f32 = 56.0;
 const MAIN_AVATAR_SIZE: f32 = PEER_AVATAR_SIZE * 1.5;
@@ -56,7 +51,7 @@ pub fn render_sidebar(
             }
         }
     };
-    let rush = cx.rush_theme().bot_sidebar();
+    let rush = *cx.rush_theme();
     let app_state = view.app_state().read(cx);
     let active_bot_id = app_state
         .active_bot_id
@@ -157,10 +152,11 @@ pub fn render_sidebar(
         Vec::new()
     };
 
-    // The roster owns its canvas from the header through the scrolling rows.
+    // The window frame supplies the same background beneath the rail and the roster.
     let sidebar = v_flex()
-        .bg(rush.chrome)
-        .w(px(SIDEBAR_WIDTH))
+        .w(relative(0.30))
+        .min_w(px(PAGE_SIDEBAR_WIDTH))
+        .max_w(px(352.0))
         .h_full()
         .flex_shrink_0()
         .child(

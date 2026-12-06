@@ -1,6 +1,6 @@
 use gpui::{
     Anchor, AnyElement, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px, relative,
 };
 use gpui_component::{
     Disableable as _, Icon, IconName, Sizable as _, h_flex,
@@ -27,8 +27,7 @@ use crate::views::inspector_box::{
 use crate::views::chat::model_picker::ModelPicker;
 use crate::views::chat::view::ChatView;
 
-/// Right `300px` bot info column (mock Home `.ins`): avatar and name, Work, Suggested,
-/// Communication and Setup.
+/// Bot info column with avatar and name, Work, Suggested, Communication and Setup.
 pub fn render_inspector(
     view: &ChatView,
     _window: &mut Window,
@@ -129,7 +128,9 @@ pub fn render_inspector(
     Some(
         div()
             .relative()
-            .w(px(INSPECTOR_WIDTH))
+            .w(relative(0.34))
+            .min_w(px(340.0))
+            .max_w(px(400.0))
             .h_full()
             .flex_shrink_0()
             .bg(rush.canvas)
@@ -329,8 +330,6 @@ pub fn render_inspector(
 /// (the header's top room plus half of the 46px row, less half the button).
 const CLOSE_INSET: f32 = super::transcript::HEADER_PILL_TOP + (46.0 - 28.0) / 2.0;
 
-/// Inspector column width (mock `.ins`, web Bot Info panel).
-const INSPECTOR_WIDTH: f32 = 340.0;
 const INSPECTOR_AVATAR_SIZE: f32 = super::sidebar::PEER_AVATAR_SIZE * 2.0;
 
 /// "Suggested" shortcuts with a Hide/Show toggle (mock `.sg`): the bot's routines dialog.

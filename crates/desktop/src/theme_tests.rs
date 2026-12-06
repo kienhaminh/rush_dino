@@ -42,12 +42,27 @@ fn avatar_colors_keep_eyes_and_silhouettes_visible_in_both_sidebars() {
             let eye = contrast_ratio(super::hex(paint.eye), super::hex(paint.fill));
             assert!(eye >= 4.5, "{} eye contrast {eye:.2}", color.id);
             let body = super::hex(paint.fill);
-            let roster = theme.bot_sidebar();
-            for surface in [theme.chrome, theme.selection, theme.fill, roster.chrome, roster.selection, roster.fill] {
+            for surface in [
+                theme.chrome,
+                theme.selection,
+                theme.fill,
+                theme.canvas,
+                theme.bot_avatar_picker().raised,
+            ] {
                 let ratio = contrast_ratio(body, surface);
                 assert!(ratio >= 3.0, "{} silhouette contrast {ratio:.2}", color.id);
             }
         }
+    }
+}
+
+#[test]
+fn avatar_picker_preserves_the_panel_canvas_and_keeps_the_selection_visible() {
+    for theme in [RushTheme::light(), RushTheme::dark()] {
+        let picker = theme.bot_avatar_picker();
+        assert_eq!(picker.canvas, theme.canvas);
+        assert_ne!(picker.raised, picker.canvas);
+        assert!(contrast_ratio(picker.accent, picker.raised) >= 3.0);
     }
 }
 

@@ -91,7 +91,7 @@ pub(super) fn avatar_picker(
     .appearance(false)
     .trigger(trigger)
     .content(move |_, _, cx| {
-        let rush = *cx.rush_theme();
+        let rush = cx.rush_theme().bot_avatar_picker();
         let app = state.read(cx);
         let agent = app.agents.iter().find(|a| a.id == bot_id);
         let current = resolve_shown_avatar(agent, &bot_id);

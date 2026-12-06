@@ -47,7 +47,7 @@ pub const RADIUS_SM: Pixels = px(6.0);
 pub const RADIUS_TRACK: Pixels = px(7.0);
 pub const RADIUS_MD: Pixels = px(10.0);
 pub const RADIUS_LG: Pixels = px(14.0);
-/// Width of every page sidebar (Home, Brain, Settings, Space sidebars) on the `chrome` frame.
+/// Standard page sidebar width and minimum width of the Home bot list.
 pub const PAGE_SIDEBAR_WIDTH: f32 = 288.0;
 /// Left corners of the `canvas` work area where it meets `chrome` (rail or page sidebar).
 pub const RADIUS_WORK: Pixels = px(12.0);
@@ -178,9 +178,8 @@ pub struct AvatarPaint {
 }
 
 const LINEAR_PRIMARY: u32 = 0x5E6AD2;
-const LINEAR_CANVAS: u32 = 0x010102;
-const LINEAR_INK_SUBTLE: u32 = 0x8A8F98;
-const LINEAR_INK_TERTIARY: u32 = 0x62666D;
+const LINEAR_SURFACE_3: u32 = 0x18191A;
+const LINEAR_INVERSE_SURFACE_1: u32 = 0xF5F6F6;
 
 pub const BOT_AVATAR_COLORS: [BotAvatarColorSpec; 12] = [
     BotAvatarColorSpec::new("ink", 0x343642, 0x787988),
@@ -278,21 +277,10 @@ pub fn hex(value: u32) -> Hsla {
 }
 
 impl RushTheme {
-    /// Local surface and ink roles for the bot roster, including inverse light mode.
-    pub fn bot_sidebar(self) -> Self {
-        if self.is_dark {
-            Self {
-                chrome: hex(LINEAR_CANVAS), fill: hex(0x0F1011), selection: hex(0x18191A),
-                text: hex(0xF7F8F8), text_muted: hex(0xD0D6E0), text_subtle: hex(LINEAR_INK_SUBTLE),
-                ..self
-            }
-        } else {
-            Self {
-                chrome: hex(0xFFFFFF), fill: hex(0xF6F7F7), selection: hex(0xF5F6F6),
-                text: hex(0x000000), text_muted: hex(LINEAR_INK_TERTIARY), text_subtle: hex(LINEAR_INK_TERTIARY),
-                ..self
-            }
-        }
+    /// Surface and selection ring for the avatar picker popover.
+    pub fn bot_avatar_picker(self) -> Self {
+        let raised = if self.is_dark { LINEAR_SURFACE_3 } else { LINEAR_INVERSE_SURFACE_1 };
+        Self { raised: hex(raised), accent: hex(LINEAR_PRIMARY), ..self }
     }
 
     pub fn global(cx: &App) -> &Self {

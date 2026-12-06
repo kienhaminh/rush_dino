@@ -152,9 +152,9 @@ fn scenes() -> Vec<Scene> {
         scene("home_dev_context_raw", setup_home_dev_context_raw, false),
         scene("home_dev_context_missing", setup_home_dev_context_missing, false),
         // Sidebar search toggle (magnifier, left of "+").
-        click_scene("home_search", setup_home, |_, _| (283.0, 23.0)),
+        click_scene("home_search", setup_home, |_, _| (347.0, 23.0)),
         // Sidebar "+" opens the new-bot editor overlay.
-        click_scene("home_bot_editor", setup_home, |_, _| (313.0, 23.0)),
+        click_scene("home_bot_editor", setup_home, |_, _| (377.0, 23.0)),
         // Inspector close button (top right).
         click_scene("home_inspector_closed", setup_home, |w, _| (w - 36.0, 23.0)),
         // Inspector Work row opens that task's drawer on the Board.
