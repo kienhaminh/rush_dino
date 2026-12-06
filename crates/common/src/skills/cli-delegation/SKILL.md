@@ -1,6 +1,6 @@
 ---
 name: cli-delegation
-description: Check installed local CLI capabilities (`capabilities` tool) before invoking external CLIs (`codex`, `claude`, `agy`, `opencode`, `gh`, `git`, `ffmpeg`) via `bash` or `background_process`.
+description: Check installed local CLI capabilities (`capabilities` tool) before invoking coding agent CLIs (`codex`, `claude`, `agy`, `opencode`) via `bash` or `background_process`.
 metadata:
   category: coding
   tags: cli, delegation, codex, claude, agy, capabilities
@@ -9,11 +9,11 @@ allowed-tools: capabilities background_process bash read
 
 # CLI Delegation
 
-Never assume an external CLI (`codex`, `claude`, `agy`, `opencode`, `gh`, `git`, `ffmpeg`) is installed or signed in. Discover host capabilities first, respect the Layer A / Layer B boundary, and run only what is confirmed available.
+Never assume a coding agent CLI (`codex`, `claude`, `agy`, `opencode`) is installed or signed in. Discover host capabilities first, respect the Layer A / Layer B boundary, and run only what is confirmed available.
 
 ## 1. Check capabilities first
 
-Call the `capabilities` tool before delegating to or invoking any local CLI.
+Call the `capabilities` tool before delegating to a coding agent CLI. It lists only coding agents; for any other tool, check with `command -v <tool>` in `bash`.
 
 Read `localClis` in the JSON output:
 - Only invoke a CLI when its entry has `"available": true`.

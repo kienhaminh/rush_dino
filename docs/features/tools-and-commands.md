@@ -18,7 +18,7 @@ Agents execute RushDino backend operations directly through typed in-process too
   - `routines`: list, inspect, create, update, and delete recurring scheduled routines (`agent_loops`) and inspect run history (`list_runs`). Peer bots may manage only their own routines (`actor_id`), Main may manage routines across the team, and read-only background turns cannot mutate routines.
   - `background_process`: start, list, check status, read logs, wait on, and stop server-owned background processes under the exact same sensitive-file check, mission-folder workspace pinning, and process-group controls as `bash`.
   - `generate_image`: generate one PNG under `documents/images` using the configured local CLI or Gemini image backends.
-  - `capabilities`: discover installed local CLIs (`codex`, `claude`, `agy`, `opencode`, `gh`, `git`, `ffmpeg`) and active provider transport layers before delegation.
+  - `capabilities`: discover installed coding agent CLIs (`codex`, `claude`, `agy`, `opencode`) and active provider transport layers before delegation.
   - `list_spaces`: inspect installed Spaces and see which ones are currently enabled.
   - `channel_summary`: read or write the headline and summary of the channel a channel turn serves; only that channel's lead seat writes ([Channels](channels.md#channel-turns)).
   - `channel_roles`: list channels with their seats and a channel's people, and set a seat role or a person's platform-wide role. Main in an operator conversation only; refused in external-channel turns.
@@ -50,7 +50,7 @@ Why: sharing domain functions across tools and operator HTTP/CLI adapters keeps 
 
 ### Local CLI capabilities
 
-- **Read-only discovery before delegation.** `GET /api/system/capabilities` (for the operator UI/CLI) and the `capabilities` tool (for agents) share one detector (`LocalCliProbe`) to report installed local CLIs (`codex`, `claude`, `agy`, `opencode`, `gh`, `git`, `ffmpeg`) alongside configured LLM provider connections separating Layer A provider transports (`subscription_oauth`, `api_key`) from Layer B CLI work tools (`cli_only`).
+- **Read-only discovery before delegation.** `GET /api/system/capabilities` (for the operator UI/CLI) and the `capabilities` tool (for agents) share one detector (`LocalCliProbe`) to report installed coding agent CLIs (`codex`, `claude`, `agy`, `opencode`) alongside configured LLM provider connections separating Layer A provider transports (`subscription_oauth`, `api_key`) from Layer B CLI work tools (`cli_only`).
 - **Agents check presence first and keep the CLI boundary.** Coding and specialist bots (guided by the bundled `cli-delegation` skill) call the `capabilities` tool before invoking `codex`, `claude`, or `agy`, never assume a binary is installed, and use `bash` for bounded runs or `background_process` for long-running work.
 
 Why: giving Main, teammates and the operator one deterministic capability report avoids ad-hoc filesystem probing, keeps credential boundaries explicit between RushDino providers and standalone CLIs, and prevents failures from assuming an unverified local tool is installed.
@@ -113,6 +113,6 @@ Why: a coding agent that cannot keep a dev server or watcher running cannot try 
 | `crates/agent/src/command_output.rs` | Clipping of long output |
 | `crates/agent/src/background_processes/` | Background processes |
 | `crates/agent/src/images.rs` | Image generation |
-| `crates/server/src/local_cli.rs` | Local CLI binary probe (`codex`, `claude`, `agy`, `opencode`, `gh`, `git`, `ffmpeg`) |
+| `crates/server/src/local_cli.rs` | Coding agent CLI binary probe (`codex`, `claude`, `agy`, `opencode`) |
 | `crates/server/src/routes/system.rs` | `GET /api/system/capabilities` and system inspection HTTP adapters |
 | `crates/cli/src/commands/capabilities.rs` | `rushdino capabilities [--json]` command |

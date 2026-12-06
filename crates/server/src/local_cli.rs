@@ -1,6 +1,6 @@
 //! Finding the local CLIs RushDino drives as backends (`codex` for images and dictation,
-//! `agy` for images) and discovering installed CLI work tools (`codex`, `claude`, `agy`,
-//! `opencode`, `gh`, `git`, `ffmpeg`). The server started by the macOS app inherits launchd's
+//! `agy` for images) and discovering installed coding agent CLIs (`codex`, `claude`, `agy`,
+//! `opencode`). The server started by the macOS app inherits launchd's
 //! minimal `PATH`, so the usual install directories are searched too.
 use std::path::{Path, PathBuf};
 
@@ -50,24 +50,6 @@ const KNOWN_CLIS: &[CliSpec] = &[
         binary: "opencode",
         capabilities: &["coding"],
         usage_hint: "Run OpenCode CLI coding tasks via `opencode run \"<prompt>\"` or `background_process`",
-    },
-    CliSpec {
-        id: "gh",
-        binary: "gh",
-        capabilities: &["github", "issues", "pull_requests"],
-        usage_hint: "Inspect repositories, issues, and pull requests via `gh`",
-    },
-    CliSpec {
-        id: "git",
-        binary: "git",
-        capabilities: &["vcs", "diff", "history"],
-        usage_hint: "Inspect repository status, branches, diffs, and history via `git`",
-    },
-    CliSpec {
-        id: "ffmpeg",
-        binary: "ffmpeg",
-        capabilities: &["media", "audio", "video"],
-        usage_hint: "Inspect, transcode, and extract audio or video streams via `ffmpeg`",
     },
 ];
 
