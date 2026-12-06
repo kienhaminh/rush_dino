@@ -12,7 +12,7 @@ mod memory;
 mod multi_turn;
 mod safety;
 mod shell;
-mod team;
+pub mod team;
 
 use futures::future::BoxFuture;
 

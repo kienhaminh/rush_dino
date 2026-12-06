@@ -44,6 +44,7 @@ mod harness;
 mod judge;
 mod oauth;
 mod scenarios;
+mod skill_ablation;
 
 use std::{
     collections::{BTreeMap, VecDeque},

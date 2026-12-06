@@ -59,13 +59,19 @@ pub struct Eval {
 impl Eval {
     /// Starts a server on a fresh copy of `source`'s configuration.
     pub async fn start(source: &Path) -> (Self, String) {
+        Self::start_with(source, &[]).await
+    }
+
+    /// Like `start`, with `disabled_skills` left out of every bot's skills.
+    pub async fn start_with(source: &Path, disabled_skills: &[&str]) -> (Self, String) {
         let root = tempfile::tempdir().expect("eval root");
         let home = root.path().join("rushdino");
         let user_home = root.path().join("user-home");
         std::fs::create_dir_all(&user_home).unwrap();
         let port = free_port();
         let secret = uuid::Uuid::new_v4().to_string();
-        let (profile, secrets, oauth) = write_home(source, &home, port, &secret);
+        let (profile, secrets, oauth) =
+            write_home(source, &home, port, &secret, disabled_skills);
         let server = start_server_with_env(
             &home,
             port,
@@ -863,6 +869,7 @@ fn write_home(
     home: &Path,
     port: u16,
     secret: &str,
+    disabled_skills: &[&str],
 ) -> (String, Vec<String>, Option<String>) {
     rushdino_common::init::ensure_rushdino_dir_at(home).expect("initialize eval home");
     let fresh = AppConfig::load_from_path(&home.join("config.toml")).expect("load default config");
@@ -913,6 +920,10 @@ fn write_home(
         model,
     });
     config.fallback_profile_ids.clear();
+    config
+        .capabilities
+        .disabled_skills
+        .extend(disabled_skills.iter().map(|name| (*name).to_owned()));
     let mut value = serde_json::to_value(config).expect("serialize config");
     value["web"]["enabled"] = json!(false);
     let config: AppConfig = serde_json::from_value(value).expect("decode config");
