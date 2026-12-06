@@ -260,9 +260,10 @@ pub fn board_status_tone(status: &str) -> BoardDotTone {
     }
 }
 
-/// System linkage prefixes (`build:<session_id>`, …) that are never shown as labels.
-const INTERNAL_LABEL_PREFIXES: [&str; 9] = [
-    "build", "research", "office", "design", "mission", "session", "space", "run", "loop",
+/// System linkage prefixes (`space-file:<file id>`, …) that are never shown as labels. The
+/// old Space prefixes stay listed: tasks made before folder Spaces still carry them.
+const INTERNAL_LABEL_PREFIXES: [&str; 10] = [
+    "space-file", "build", "research", "office", "design", "mission", "session", "space", "run", "loop",
 ];
 
 fn label_prefix(label: &str) -> Option<&str> {
@@ -731,6 +732,7 @@ mod tests {
     fn internal_linkage_labels_are_hidden() {
         let labels: Vec<String> = [
             "build:3e8379",
+            "space-file:f1",
             " Session:abc",
             "release",
             "spaces:x",

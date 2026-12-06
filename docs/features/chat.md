@@ -58,5 +58,5 @@ Related: [Harness](tools-and-commands.md#harness), [Workspace](desktop-app.md#wo
 | `crates/agent/src/engine/assistant_runs/` | Assistant run admission, preparation, and execution |
 | `crates/agent/src/run_recovery.rs` | Server-owned run failure classification, recovery prompts and bounded wake-up rules |
 | `crates/agent/src/tools/request_user_input.rs` | Question and form cards |
-| `crates/desktop/src/views/chat` | The chat screen: sidebar, transcript, composer, cards and the Bot Info panel |
+| `crates/desktop/src/views/chat` | The chat screen: sidebar, transcript, cards and the Bot Info panel |
 | `crates/desktop/src/client/feed.rs`, `crates/desktop/src/models/chat.rs` | Client conversation event sync and chat state |
