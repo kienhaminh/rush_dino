@@ -61,6 +61,9 @@ if [[ "$RUN_ONCE" != "1" ]] && ! command -v cargo-watch >/dev/null 2>&1; then
   exit 1
 fi
 
+# Cargo can persist a failed rustc target query across watcher restarts.
+export CARGO_CACHE_RUSTC_INFO="${CARGO_CACHE_RUSTC_INFO:-0}"
+
 if [[ -z "${RUSTC_WRAPPER+set}" ]] && ! command -v sccache >/dev/null 2>&1; then
   export RUSTC_WRAPPER=""
 fi
