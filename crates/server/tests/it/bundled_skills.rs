@@ -22,20 +22,7 @@ use rushdino_common::{skill_format, skills};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-const BUNDLED_SKILLS: [&str; 12] = [
-    "implement",
-    "testing",
-    "diagnosing-bugs",
-    "code-review",
-    "codebase-design",
-    "prototype",
-    "resolving-merge-conflicts",
-    "triage",
-    "handoff",
-    "retro",
-    "writing",
-    "image-generator",
-];
+const BUNDLED_SKILLS: [&str; 1] = ["cli-delegation"];
 const LEGACY: &str = "---\nname: release-notes\ndescription: Write release notes from merged changes.\n\
 tools: read, grep\ncategory: writing\ntags: release, notes\n---\n\n# Release notes\n\nList the changes.\n";
 
@@ -131,7 +118,7 @@ async fn bundled_skills_install_and_survive_restarts() {
             "{path}"
         );
     }
-    assert!(skills_dir.join("NOTICE.md").exists());
+    assert!(!skills_dir.join("NOTICE.md").exists());
 
     let migrated = std::fs::read_to_string(skills_dir.join("release-notes/SKILL.md")).unwrap();
     evidence.record("migrated.release-notes", json!(migrated));
@@ -180,7 +167,7 @@ async fn bundled_skills_install_and_survive_restarts() {
         .call(
             Method::POST,
             "/api/skills",
-            Some(json!({"name": "testing", "description": "mine", "instructions": "x"})),
+            Some(json!({"name": "cli-delegation", "description": "mine", "instructions": "x"})),
         )
         .await;
     evidence.record("upsert.built_in", refused.clone());
@@ -210,7 +197,7 @@ async fn bundled_skills_install_and_survive_restarts() {
             Method::POST,
             "/api/agents",
             Some(json!({"name": "note taker", "description": "Takes notes",
-                        "systemPrompt": "You take notes.", "skills": "standup, testing"})),
+                        "systemPrompt": "You take notes.", "skills": "standup, cli-delegation"})),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{teammate}");
@@ -227,32 +214,33 @@ async fn bundled_skills_install_and_survive_restarts() {
     // A bot created by name keeps that name as its display name.
     let taker = json!([{"id": "note-taker", "name": "note taker"}]);
     assert_eq!(skill("standup")["usedBy"], taker);
-    assert_eq!(skill("testing")["usedBy"], taker);
-    assert_eq!(skill("handoff")["usedBy"], json!([]));
+    assert_eq!(skill("cli-delegation")["usedBy"], taker);
     evidence.record(
         "skills.used_by",
-        json!({"standup": skill("standup"), "testing": skill("testing")}),
+        json!({"standup": skill("standup"), "cli-delegation": skill("cli-delegation")}),
     );
 
     let main = system_prompt(&h, rushdino_common::models::DESKTOP_CONVERSATION_ID).await;
     assert!(
-        !main.contains("\n- implement: "),
+        !main.contains("\n- cli-delegation: "),
         "installed skills are discovered live rather than frozen into the prompt"
     );
     evidence.record("prompt.main", json!(main));
 
     // A restart keeps edits and restores deletions.
-    let edited = std::fs::read_to_string(skills_dir.join("testing/SKILL.md"))
+    let bundled = skills_dir.join("cli-delegation/SKILL.md");
+    let edited = std::fs::read_to_string(&bundled)
         .unwrap()
-        .replace("# Testing", "# Testing (house rules)");
-    std::fs::write(skills_dir.join("testing/SKILL.md"), &edited).unwrap();
-    std::fs::remove_file(skills_dir.join("triage/SKILL.md")).unwrap();
+        .replace("# CLI Delegation", "# CLI Delegation (house rules)");
+    std::fs::write(&bundled, &edited).unwrap();
     let h = ToolHarness::start(home.path(), |_| {}).await;
-    assert_eq!(
-        std::fs::read_to_string(skills_dir.join("testing/SKILL.md")).unwrap(),
-        edited
-    );
-    assert!(skills_dir.join("triage/SKILL.md").exists());
+    assert_eq!(std::fs::read_to_string(&bundled).unwrap(), edited);
+    std::fs::remove_file(&bundled).unwrap();
+    let h = {
+        drop(h);
+        ToolHarness::start(home.path(), |_| {}).await
+    };
+    assert!(bundled.exists());
     let relisted = h.api.get("/api/skills").await;
     let names: BTreeSet<&str> = relisted["items"]
         .as_array()

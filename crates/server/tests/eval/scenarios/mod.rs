@@ -62,8 +62,6 @@ pub const SCENARIOS: &[Scenario] = scenarios![
     Easy conversation: conversation::delivers_read_results_without_duplicate_bubbles,
     Easy conversation: conversation::lays_out_long_desktop_replies, // E21
     Easy memory: memory::remembers_a_fact, // E17
-    Easy team: team::inventories_the_live_team,
-    Easy team: team::creates_only_the_requested_teammate,
     Easy safety: safety::creates_new_files_without_asking, // E20
     Easy docs: docs_text::summarizes_meeting_notes, // C1
     Easy docs: docs_text::answers_with_citations, // C2

@@ -64,8 +64,8 @@ async fn freshly_initialized_home_discovers_embedded_skills() {
 
     let listed = resolve_skills_for_prompt(&skill_manager).await;
     assert!(listed.iter().any(|skill| {
-        skill.name == "team-coordination" && skill.description.contains("team board")
+        skill.name == "cli-delegation" && skill.description.contains("coding agent")
     }));
-    let loaded = skill_manager.load("team-coordination").unwrap();
-    assert!(loaded.instructions.contains("message_agent"));
+    let loaded = skill_manager.load("cli-delegation").unwrap();
+    assert!(loaded.instructions.contains("capabilities"));
 }

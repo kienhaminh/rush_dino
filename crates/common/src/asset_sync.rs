@@ -48,6 +48,22 @@ const RETIRED_SKILL_PATHS: &[&str] = &[
     "testing/evals/suite.json",
     "triage/evals/suite.json",
     "writing/evals/suite.json",
+    "NOTICE.md",
+    "agent-cli/SKILL.md",
+    "agent-generator/SKILL.md",
+    "code-review/SKILL.md",
+    "codebase-design/SKILL.md",
+    "diagnosing-bugs/SKILL.md",
+    "handoff/SKILL.md",
+    "implement/SKILL.md",
+    "prototype/SKILL.md",
+    "resolving-merge-conflicts/SKILL.md",
+    "retro/SKILL.md",
+    "team-coordination/SKILL.md",
+    "testing/SKILL.md",
+    "triage/SKILL.md",
+    "writing/SKILL.md",
+    "image-generator/SKILL.md",
 ];
 /// Hashes of embedded skill files shipped before the manifest tracked them.
 const UNTRACKED_SHIPPED_HASHES: &[(&str, &[&str])] = &[(
