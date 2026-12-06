@@ -22,15 +22,8 @@ impl AgentLoopStore {
         background: Option<&BackgroundModels>,
         now: DateTime<Utc>,
     ) -> Result<usize> {
-        self.dispatch_due_inner(
-            agent_manager,
-            message_store,
-            auto_pause,
-            None,
-            background,
-            now,
-        )
-        .await
+        self.dispatch_due_inner(agent_manager, message_store, auto_pause, None, background, now)
+            .await
     }
 
     pub async fn dispatch_due_with_safety(

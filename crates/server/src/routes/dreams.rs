@@ -148,8 +148,12 @@ pub async fn list_sim(
     Query(query): Query<SimQuery>,
 ) -> Result<Json<Value>> {
     let limit = query.limit.unwrap_or(100).clamp(1, 500);
-    let entries =
-        dreaming::sim::list(state.pool().as_ref(), query.target_scope.as_deref(), limit).await?;
+    let entries = dreaming::sim::list(
+        state.pool().as_ref(),
+        query.target_scope.as_deref(),
+        limit,
+    )
+    .await?;
     Ok(Json(json!({"entries": entries})))
 }
 
@@ -167,9 +171,13 @@ pub async fn decide_skill_proposal(
     Json(request): Json<DecideSkillProposalRequest>,
 ) -> Result<Json<dreaming::skill_proposals::SkillProposal>> {
     let home = state.config().data_dir.clone();
-    let decided =
-        dreaming::skill_proposals::decide(state.pool().as_ref(), &home, &id, &request.decision)
-            .await?;
+    let decided = dreaming::skill_proposals::decide(
+        state.pool().as_ref(),
+        &home,
+        &id,
+        &request.decision,
+    )
+    .await?;
     Ok(Json(decided))
 }
 
@@ -204,9 +212,12 @@ pub async fn list_learning_agenda(
     Query(query): Query<AgendaQuery>,
 ) -> Result<Json<Value>> {
     let limit = query.limit.unwrap_or(50).clamp(1, 200);
-    let items =
-        dreaming::research::list_agenda(state.pool().as_ref(), query.status.as_deref(), limit)
-            .await?;
+    let items = dreaming::research::list_agenda(
+        state.pool().as_ref(),
+        query.status.as_deref(),
+        limit,
+    )
+    .await?;
     Ok(Json(json!({"items": items})))
 }
 
@@ -234,3 +245,4 @@ pub async fn list_research_briefs(
     let briefs = dreaming::research::list_briefs(state.pool().as_ref(), limit).await?;
     Ok(Json(json!({"briefs": briefs})))
 }
+

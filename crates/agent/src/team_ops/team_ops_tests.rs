@@ -204,16 +204,8 @@ fn new_bots_take_a_color_no_other_bot_shows_and_keep_it() {
     for ix in 0..11 {
         let bot = persist_teammate(&manager, persist_input(&format!("bot-{ix}"), "Helps")).unwrap();
         let avatar = bot.avatar.expect("a new bot gets an avatar");
-        assert!(
-            !colors.contains(&avatar.color),
-            "{} reused {}",
-            bot.name,
-            avatar.color
-        );
-        assert_eq!(
-            crate::agent_manager::validate_avatar(&avatar).unwrap(),
-            avatar
-        );
+        assert!(!colors.contains(&avatar.color), "{} reused {}", bot.name, avatar.color);
+        assert_eq!(crate::agent_manager::validate_avatar(&avatar).unwrap(), avatar);
         colors.push(avatar.color);
     }
 
@@ -227,14 +219,7 @@ fn new_bots_take_a_color_no_other_bot_shows_and_keep_it() {
         expression: "shy".to_owned(),
         color: "blue".to_owned(),
     });
-    assert_eq!(
-        persist_teammate(&manager, chosen)
-            .unwrap()
-            .avatar
-            .unwrap()
-            .color,
-        "blue"
-    );
+    assert_eq!(persist_teammate(&manager, chosen).unwrap().avatar.unwrap().color, "blue");
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -244,8 +229,7 @@ fn newly_created_bots_default_to_gpt_6_2_sol_unless_tier_or_model_given() {
     let dir = temp_dir();
     let manager = AgentManager::new(dir.clone());
 
-    let plain =
-        persist_teammate(&manager, persist_input("plain-bot", "Default model bot")).unwrap();
+    let plain = persist_teammate(&manager, persist_input("plain-bot", "Default model bot")).unwrap();
     assert_eq!(plain.model.as_deref(), Some("gpt-6.2-sol"));
     assert_eq!(plain.model_tier, None);
 
@@ -347,10 +331,7 @@ async fn agent_caller_assign_propagates_mission_and_context() {
         .list_page(10, None, Some("bob"), None, None)
         .await
         .unwrap();
-    let msg = inbox
-        .iter()
-        .find(|m| m.id == assigned.assignment_id)
-        .unwrap();
+    let msg = inbox.iter().find(|m| m.id == assigned.assignment_id).unwrap();
     assert_eq!(msg.mission_id.as_deref(), Some("mission-1"));
     assert_eq!(msg.hop_count, 2);
 
@@ -434,21 +415,14 @@ async fn loading_bots_saved_without_avatars_stores_distinct_ones_and_survives_re
     let mut colors = vec!["blue".to_owned()];
     for id in ["alice", "bob", "carol"] {
         let avatar = reloaded.get(id).unwrap().avatar.expect("stored on load");
-        assert!(
-            !colors.contains(&avatar.color),
-            "{id} reused {}",
-            avatar.color
-        );
+        assert!(!colors.contains(&avatar.color), "{id} reused {}", avatar.color);
         colors.push(avatar.color);
     }
 
     let again = AgentManager::with_pool(pool.clone(), dir.join("agents"));
     again.hydrate().await.unwrap();
     for id in ["alice", "bob", "carol"] {
-        assert_eq!(
-            again.get(id).unwrap().avatar,
-            reloaded.get(id).unwrap().avatar
-        );
+        assert_eq!(again.get(id).unwrap().avatar, reloaded.get(id).unwrap().avatar);
     }
 
     let _ = std::fs::remove_dir_all(&dir);

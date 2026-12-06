@@ -184,16 +184,9 @@ impl FileStateStore {
             }
             return;
         }
-        if let Err(error) = upsert_file_state(
-            pool.as_ref(),
-            session,
-            &path_str,
-            &hash,
-            mod_secs,
-            mod_nanos,
-            &updated_at,
-        )
-        .await
+        if let Err(error) =
+            upsert_file_state(pool.as_ref(), session, &path_str, &hash, mod_secs, mod_nanos, &updated_at)
+                .await
         {
             tracing::warn!(%error, "failed to persist file_read_state");
             return;
@@ -418,7 +411,13 @@ async fn drain_file_state_ops(pool: Arc<SqlitePool>, mut rx: mpsc::Receiver<File
                 let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
                 for (session, path, hash, mod_secs, mod_nanos, updated_at) in &upserts {
                     upsert_file_state(
-                        &mut *tx, session, path, hash, *mod_secs, *mod_nanos, updated_at,
+                        &mut *tx,
+                        session,
+                        path,
+                        hash,
+                        *mod_secs,
+                        *mod_nanos,
+                        updated_at,
                     )
                     .await?;
                 }

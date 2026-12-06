@@ -70,9 +70,8 @@ pub(crate) async fn collect(
     {
         Some(min_created) => {
             if let Ok(parsed) = chrono::DateTime::parse_from_rfc3339(&min_created) {
-                let upper_bound = (parsed.with_timezone(&chrono::Utc)
-                    + chrono::Duration::hours(48))
-                .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+                let upper_bound = (parsed.with_timezone(&chrono::Utc) + chrono::Duration::hours(48))
+                    .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
                 sqlx::query_scalar::<_, String>(
                     "SELECT created_at FROM tool_invocations \
                      WHERE created_at <= ?1 AND unixepoch(created_at, 'subsec') IS NOT NULL \

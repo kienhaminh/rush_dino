@@ -394,7 +394,9 @@ async fn only_output_limits_request_continuation() {
 #[tokio::test]
 async fn continuation_keeps_sent_progress_but_refuses_to_send_it_again() {
     use rushdino_agent::{
-        caller::Turn, runtime_context::ToolExecutionContext, tools::send_message::SendUserTool,
+        caller::Turn,
+        runtime_context::ToolExecutionContext,
+        tools::send_message::SendUserTool,
     };
     for repeated_tool in [None, Some("send_user"), Some("write")] {
         let home = tempfile::tempdir().unwrap();

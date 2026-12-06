@@ -142,8 +142,7 @@ fn a_saved_profile_of_a_removed_provider_is_named_and_left_in_place() {
 
 #[test]
 fn retired_brave_search_endpoint_still_loads_and_is_dropped_on_save() {
-    let config =
-        load("brave_search_endpoint = \"https://api.search.brave.com/res/v1/web/search\"\n");
+    let config = load("brave_search_endpoint = \"https://api.search.brave.com/res/v1/web/search\"\n");
     assert_eq!(
         config.tinyfish_search_endpoint,
         "https://api.search.tinyfish.ai"

@@ -49,7 +49,10 @@ fn detect_all_reports_installed_and_missing_clis_from_shims() {
 
     let detected = probe.detect_all();
     let ids: Vec<&str> = detected.iter().map(|entry| entry.id).collect();
-    assert_eq!(ids, vec!["codex", "claude", "agy", "opencode"]);
+    assert_eq!(
+        ids,
+        vec!["codex", "claude", "agy", "opencode"]
+    );
 
     let find = |id: &str| {
         detected
@@ -143,10 +146,7 @@ fn discover_system_paths_false_searches_only_configured_bin_dirs() {
         discover_system_paths: false,
     });
 
-    assert_eq!(
-        probe.locate_codex().as_deref(),
-        Some(custom_codex.as_path())
-    );
+    assert_eq!(probe.locate_codex().as_deref(), Some(custom_codex.as_path()));
     assert!(
         probe.locate_claude().is_none(),
         "HOME_BIN_DIRS must not be searched when discover_system_paths is false"
@@ -186,18 +186,6 @@ fn local_cli_cache_hits_within_ttl_and_invalidates_on_config_change() {
         discover_system_paths: false,
     };
     let refreshed = cache.detect_all(&cfg_b);
-    assert!(
-        !refreshed
-            .iter()
-            .find(|c| c.id == "codex")
-            .unwrap()
-            .available
-    );
-    assert!(
-        refreshed
-            .iter()
-            .find(|c| c.id == "claude")
-            .unwrap()
-            .available
-    );
+    assert!(!refreshed.iter().find(|c| c.id == "codex").unwrap().available);
+    assert!(refreshed.iter().find(|c| c.id == "claude").unwrap().available);
 }

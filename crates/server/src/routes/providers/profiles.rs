@@ -100,9 +100,7 @@ pub async fn list_profiles(State(state): State<AppState>) -> Result<Json<Vec<Pro
     let mut profiles = provider_profiles::list_profiles(&state)?;
     let probe = state.runtime.local_cli_cache().probe(&config.local_clis);
     let statuses = state.runtime.cli_providers().cached_or_probe(&probe).await;
-    profiles.extend(crate::cli_providers::virtual_cli_profiles(
-        &statuses, &profiles,
-    ));
+    profiles.extend(crate::cli_providers::virtual_cli_profiles(&statuses, &profiles));
     Ok(Json(profiles))
 }
 

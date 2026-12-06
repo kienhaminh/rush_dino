@@ -1,22 +1,18 @@
 pub mod agents;
-pub mod build;
 pub mod capabilities;
 pub mod channels;
 pub mod config;
 pub mod configure;
-pub mod design;
 pub mod doctor;
 pub mod downgrade;
 pub mod health;
 pub mod images;
 pub mod init;
 pub mod inspect;
-pub mod office;
 pub mod pair;
 pub mod process;
 pub mod profiles;
 pub mod release_updater;
-pub mod research;
 pub mod reset;
 pub mod routines;
 pub mod runs;
@@ -100,7 +96,10 @@ mod tests {
         assert_eq!(segment("a/b?c#d"), "a%2Fb%3Fc%23d");
         assert_eq!(with_query("/api/tasks", &[]), "/api/tasks");
         assert_eq!(
-            with_query("/api/tasks", &[("q", "a b&c".into()), ("limit", "10".into())]),
+            with_query(
+                "/api/tasks",
+                &[("q", "a b&c".into()), ("limit", "10".into())]
+            ),
             "/api/tasks?q=a+b%26c&limit=10"
         );
     }

@@ -9,17 +9,14 @@ use tower::ServiceExt;
 use rushdino_agent::runtime_context::ToolExecutionContext;
 
 use crate::support::{
-    build_test_app_with_state,
-    mock_provider::{setup_with_state, Mock},
+    build_test_app_with_state, mock_provider::{setup_with_state, Mock},
     tool_llm::ToolHarness,
 };
 
-const FAKE_CALLER_TOKEN: &str =
-    "rdct_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+const FAKE_CALLER_TOKEN: &str = "rdct_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn http_api_rejects_caller_tokens_browser_sessions_and_removed_routes_while_in_process_tools_work(
-) {
+async fn http_api_rejects_caller_tokens_browser_sessions_and_removed_routes_while_in_process_tools_work() {
     let home = tempfile::tempdir().expect("home");
     let (api, state) = setup_with_state(home.path(), Mock::new("ok".into())).await;
     let client = reqwest::Client::new();
@@ -50,14 +47,8 @@ async fn http_api_rejects_caller_tokens_browser_sessions_and_removed_routes_whil
 
     // 1b. A browser session credential is not an operator credential: no web listener admits it.
     for (name, value) in [
-        (
-            "x-rushdino-session",
-            "rdbs2.9999999999.0123456789abcdef0123456789abcdef.00",
-        ),
-        (
-            "sec-websocket-protocol",
-            "rushdino-session.rdbs2.9999999999.00.00",
-        ),
+        ("x-rushdino-session", "rdbs2.9999999999.0123456789abcdef0123456789abcdef.00"),
+        ("sec-websocket-protocol", "rushdino-session.rdbs2.9999999999.00.00"),
     ] {
         let resp = client
             .get(format!("{}/api/sessions", api.base))
@@ -80,11 +71,7 @@ async fn http_api_rejects_caller_tokens_browser_sessions_and_removed_routes_whil
             "/api/agent-tools/memory",
             Some(json!({"args": {"query": "x"}})),
         ),
-        (
-            reqwest::Method::POST,
-            "/api/web/launch-tokens",
-            Some(json!({})),
-        ),
+        (reqwest::Method::POST, "/api/web/launch-tokens", Some(json!({}))),
         (
             reqwest::Method::POST,
             "/api/web/launch-tokens/redeem",
@@ -109,11 +96,7 @@ async fn http_api_rejects_caller_tokens_browser_sessions_and_removed_routes_whil
             Some(json!({"args": {"query": "nonexistent"}})),
         )
         .await;
-    assert_eq!(
-        status,
-        reqwest::StatusCode::OK,
-        "HMAC POST /api/search/memory"
-    );
+    assert_eq!(status, reqwest::StatusCode::OK, "HMAC POST /api/search/memory");
 
     // 4. In-process tools run via ToolExecutionContext with no HTTP token.
     let engine = state.engine().expect("engine");
@@ -178,14 +161,8 @@ async fn http_api_rejects_caller_tokens_browser_sessions_and_removed_routes_whil
     assert!(bg.contains("items"), "{bg}");
 
     // Direct Router check: the API router refuses caller tokens.
-    let config =
-        rushdino_common::AppConfig::load_from_path(&home.path().join("config.toml")).unwrap();
-    let (app, _) = build_test_app_with_state(
-        home.path(),
-        config,
-        rushdino_common::CredentialsConfig::default(),
-    )
-    .await;
+    let config = rushdino_common::AppConfig::load_from_path(&home.path().join("config.toml")).unwrap();
+    let (app, _) = build_test_app_with_state(home.path(), config, rushdino_common::CredentialsConfig::default()).await;
     let res = app
         .oneshot(
             Request::builder()

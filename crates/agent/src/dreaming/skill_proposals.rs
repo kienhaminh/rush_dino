@@ -72,9 +72,7 @@ fn validate_skill_name(skill: &str) -> Result<()> {
         || skill.starts_with('.')
         || skill.chars().any(char::is_control)
     {
-        return Err(AppError::Validation(format!(
-            "invalid skill name: {skill:?}"
-        )));
+        return Err(AppError::Validation(format!("invalid skill name: {skill:?}")));
     }
     Ok(())
 }
@@ -194,12 +192,7 @@ struct Input {
     max_content: usize,
 }
 
-fn skill_base(
-    home: &Path,
-    skill: &str,
-    budget: u64,
-    instructions: &str,
-) -> Option<(String, usize)> {
+fn skill_base(home: &Path, skill: &str, budget: u64, instructions: &str) -> Option<(String, usize)> {
     let path = skill_path(home, skill).ok()?;
     let base = std::fs::read_to_string(path).ok()?;
     if base.len() > MAX_SKILL_BYTES
@@ -492,10 +485,11 @@ pub struct SkillProposalList {
 }
 
 pub async fn list(pool: &SqlitePool) -> Result<SkillProposalList> {
-    let rows =
-        sqlx::query("SELECT * FROM dream_skill_proposals ORDER BY created_at DESC LIMIT 100")
-            .fetch_all(pool)
-            .await?;
+    let rows = sqlx::query(
+        "SELECT * FROM dream_skill_proposals ORDER BY created_at DESC LIMIT 100",
+    )
+    .fetch_all(pool)
+    .await?;
     let store = ObservationStore::new(Arc::new(pool.clone()));
     let mut proposals = Vec::with_capacity(rows.len());
     for row in rows {

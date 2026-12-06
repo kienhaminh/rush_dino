@@ -102,7 +102,8 @@ pub struct AgentFileRecord {
 }
 
 pub(crate) async fn offline_agent_manager(runtime: &RuntimeState) -> Result<AgentManager> {
-    let manager = AgentManager::with_pool(runtime.pool(), runtime.config().data_dir.join("agents"));
+    let manager =
+        AgentManager::with_pool(runtime.pool(), runtime.config().data_dir.join("agents"));
     manager.hydrate().await?;
     Ok(manager)
 }
@@ -478,10 +479,7 @@ pub(crate) async fn validate_assigned_agent(state: &AppState, raw: Option<&str>)
     };
     let exists = match state.engine_opt() {
         Some(engine) => engine.agent_manager().get(&agent).is_some(),
-        None => offline_agent_manager(&state.runtime)
-            .await?
-            .get(&agent)
-            .is_some(),
+        None => offline_agent_manager(&state.runtime).await?.get(&agent).is_some(),
     };
     if !exists {
         return Err(AppError::Validation(format!("unknown agent: {agent}")));
@@ -672,12 +670,7 @@ pub(crate) async fn delete_agent(state: &AppState, agent_id: &str) -> Result<()>
     }
     match state.engine_opt() {
         Some(engine) => engine.delete_agent_template(agent_id).await?,
-        None => {
-            offline_agent_manager(&state.runtime)
-                .await?
-                .delete_bot(agent_id)
-                .await?
-        }
+        None => offline_agent_manager(&state.runtime).await?.delete_bot(agent_id).await?,
     }
     if let Err(error) = state.telegram.cleanup_deleted_bot(state, agent_id).await {
         tracing::warn!(agent_id = %agent_id, %error, "failed to clean up deleted bot Telegram token");
@@ -699,7 +692,10 @@ pub(crate) async fn persist_agent(
     hydrate_agent_item(state, template).await
 }
 
-pub(crate) async fn list_loops(state: &AppState, agent_id: Option<&str>) -> Result<Vec<AgentLoop>> {
+pub(crate) async fn list_loops(
+    state: &AppState,
+    agent_id: Option<&str>,
+) -> Result<Vec<AgentLoop>> {
     match state.engine_opt() {
         Some(engine) => engine.list_agent_loops(agent_id).await,
         None => AgentLoopStore::new(state.pool()).list(agent_id).await,

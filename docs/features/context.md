@@ -41,7 +41,6 @@ Why: importing the top Memory snippets on every turn spends tokens on material m
 - **Discovery is live.** Agents search installed skills by name and description and load what is relevant; search and load read the installed files directly. A session without discovery tools receives the current skill index in its prompt.
 - **A skill never grants tools.** Selecting or loading one registers and authorizes nothing; disabled skills and tools and agent allowlists stay authoritative.
 - **Updating bundled skills never destroys the operator's edits.** A skill file that is no longer shipped is removed only when its hash still matches its installed manifest; customized and untracked files stay.
-- **A switched-off Space's skills are not discoverable**.
 
 Why: live discovery reads installed files directly while an admitted run stays pinned to the skill text it started with. Lexical search avoids a graph service or a model-backed ranker.
 

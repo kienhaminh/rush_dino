@@ -87,10 +87,7 @@ pub async fn auth_middleware(
             Err(response) => return response,
         };
         return next
-            .run(Request::from_parts(
-                parts,
-                axum::body::Body::from(body_bytes),
-            ))
+            .run(Request::from_parts(parts, axum::body::Body::from(body_bytes)))
             .await;
     }
 
@@ -100,8 +97,12 @@ pub async fn auth_middleware(
         .and_then(|v| v.to_str().ok())
         .map(str::to_owned)
     else {
-        return ApiErrorEnvelope::new("unauthenticated", "missing Authorization header", false)
-            .into_response(StatusCode::UNAUTHORIZED);
+        return ApiErrorEnvelope::new(
+            "unauthenticated",
+            "missing Authorization header",
+            false,
+        )
+        .into_response(StatusCode::UNAUTHORIZED);
     };
     let method = request.method().as_str().to_owned();
     let (mut parts, body) = request.into_parts();

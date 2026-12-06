@@ -163,8 +163,11 @@ fn prompt_and_blocker_truncate_utf8_safely() {
     assert!(prompt.contains("Never replay risky or mutating shell commands"));
     assert!(prompt.contains("..."));
 
-    let blocker =
-        build_teammate_blocker_message("tech-researcher", &vietnamese, "provider timeout error");
+    let blocker = build_teammate_blocker_message(
+        "tech-researcher",
+        &vietnamese,
+        "provider timeout error",
+    );
     assert!(blocker.contains("tech-researcher"));
     assert!(blocker.contains("provider timeout error"));
 }

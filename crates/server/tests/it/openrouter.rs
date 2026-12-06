@@ -4,17 +4,17 @@ use std::{
 };
 
 use axum::{
+    Json, Router,
     extract::State,
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
-    Json, Router,
 };
 use rushdino_common::{
-    config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
     AppConfig, CredentialsConfig,
+    config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::support::{self, signed::serve};
 
@@ -97,10 +97,12 @@ async fn sync_catalog_select_model_and_keep_last_good_snapshot() {
     let base = serve(support::build_test_app(home.path(), config, credentials).await).await;
     let client = reqwest::Client::new();
     for auth in ["oauth", "none"] {
-        assert!(!create(&client, &base, &upstream, auth)
-            .await
-            .status()
-            .is_success());
+        assert!(
+            !create(&client, &base, &upstream, auth)
+                .await
+                .status()
+                .is_success()
+        );
     }
     let response = create(&client, &base, &upstream, "apikey").await;
     assert!(

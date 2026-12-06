@@ -164,18 +164,9 @@ fn operator_selection_picks_beta_or_exact_published_releases_only() {
     let pick = |selector| select_release(&releases, &selector).map(|r| r.tag_name.clone());
     assert_eq!(pick(ReleaseSelector::Beta).unwrap(), "v2.0.0-beta.2");
     assert_eq!(pick(ReleaseSelector::Stable).unwrap(), "v1.5.0");
-    assert_eq!(
-        pick(ReleaseSelector::Exact("1.5.0".into())).unwrap(),
-        "v1.5.0"
-    );
-    assert_eq!(
-        pick(ReleaseSelector::Exact("v2.0.0-rc.1".into())).unwrap(),
-        "v2.0.0-rc.1"
-    );
-    assert!(
-        pick(ReleaseSelector::Exact("1.4.0".into())).is_err(),
-        "drafts are not installable"
-    );
+    assert_eq!(pick(ReleaseSelector::Exact("1.5.0".into())).unwrap(), "v1.5.0");
+    assert_eq!(pick(ReleaseSelector::Exact("v2.0.0-rc.1".into())).unwrap(), "v2.0.0-rc.1");
+    assert!(pick(ReleaseSelector::Exact("1.4.0".into())).is_err(), "drafts are not installable");
     assert!(pick(ReleaseSelector::Exact("9.9.9".into())).is_err());
 }
 
@@ -228,8 +219,7 @@ async fn releases_cache_uses_etag_and_handles_304_not_modified() {
                 headers_bg.lock().unwrap().push(line.to_owned());
             }
             let payload = if call == 0 {
-                let body =
-                    r#"[{"tag_name":"v1.0.0","prerelease":false,"draft":false,"assets":[]}]"#;
+                let body = r#"[{"tag_name":"v1.0.0","prerelease":false,"draft":false,"assets":[]}]"#;
                 format!(
                     "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nETag: \"rel-etag-1\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                     body.len()
@@ -247,15 +237,11 @@ async fn releases_cache_uses_etag_and_handles_304_not_modified() {
     let client = reqwest::Client::new();
     let url = format!("http://{addr}/releases");
 
-    let first = get_releases_cached(&client, home.path(), &url)
-        .await
-        .unwrap();
+    let first = get_releases_cached(&client, home.path(), &url).await.unwrap();
     assert_eq!(first.len(), 1);
     assert_eq!(first[0].tag_name, "v1.0.0");
 
-    let second = get_releases_cached(&client, home.path(), &url)
-        .await
-        .unwrap();
+    let second = get_releases_cached(&client, home.path(), &url).await.unwrap();
     assert_eq!(second.len(), 1);
     assert_eq!(second[0].tag_name, "v1.0.0");
 
@@ -381,7 +367,9 @@ async fn manifest_signing_verifies_pinned_and_rotated_keys_and_rejects_downgrade
     let target_name = platform_asset_name();
     let expected_hash = "ab".repeat(32);
     let other_hash = "cd".repeat(32);
-    let manifest = format!("{other_hash}  other-artifact\n{expected_hash}  {target_name}\n");
+    let manifest = format!(
+        "{other_hash}  other-artifact\n{expected_hash}  {target_name}\n"
+    );
 
     let sig_json = |key_id: &str, sk: &SigningKey, msg: &[u8]| {
         let sig = sk.sign(msg);
@@ -413,10 +401,7 @@ async fn manifest_signing_verifies_pinned_and_rotated_keys_and_rejects_downgrade
     assert!(verify_manifest_signature(manifest.as_bytes(), &wrong_sig, &trusted).is_err());
 
     // Tampered manifest fails.
-    let tampered = format!(
-        "{other_hash}  other-artifact\n{}  {target_name}\n",
-        "ef".repeat(32)
-    );
+    let tampered = format!("{other_hash}  other-artifact\n{}  {target_name}\n", "ef".repeat(32));
     assert!(verify_manifest_signature(tampered.as_bytes(), &ok_sig, &trusted).is_err());
 
     // Unknown key id fails.

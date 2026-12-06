@@ -187,8 +187,9 @@ pub(crate) async fn collect_attention(state: &AppState) -> Result<AttentionRespo
             },
             severity: "medium".to_owned(),
             title: format!("Routine `{name}` ({agent_id})"),
-            detail: last_error
-                .unwrap_or_else(|| last_status.unwrap_or_else(|| "routine run failed".to_owned())),
+            detail: last_error.unwrap_or_else(|| {
+                last_status.unwrap_or_else(|| "routine run failed".to_owned())
+            }),
             agent_id: Some(agent_id),
             conversation_id: None,
             loop_id: Some(loop_id),

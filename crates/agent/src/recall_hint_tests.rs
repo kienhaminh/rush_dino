@@ -102,10 +102,9 @@ async fn fts5_search_ranks_bm25_tracks_triggers_and_sanitizes_operators() {
     assert!(!hits.is_empty());
 
     // Stemmed search `"running"` matches `"run"`.
-    let stemmed =
-        crate::dreaming::records::search_memory(pool.as_ref(), "running builds", 5, &scopes)
-            .await
-            .unwrap();
+    let stemmed = crate::dreaming::records::search_memory(pool.as_ref(), "running builds", 5, &scopes)
+        .await
+        .unwrap();
     assert_eq!(stemmed[0].id, "m1");
 
     // Trigger UPDATE removes old text from index and indexes new text.

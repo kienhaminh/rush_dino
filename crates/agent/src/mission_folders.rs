@@ -1,4 +1,4 @@
-//! Missions pinned to one folder (docs/features/safety.md, Write fence).
+//! Missions pinned to one folder (docs/features/safety.md, Runtime guardrails).
 //!
 //! A Space file's mission is pinned to the Space folder when its first turn starts: a file's team
 //! chat works in the folder that holds the file. Every turn on that mission (Main's and each teammate's) then uses the folder as its workspace, and its

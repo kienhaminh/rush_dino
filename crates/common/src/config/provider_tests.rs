@@ -176,22 +176,12 @@ fn antigravity_and_cli_profiles_are_virtual_only() {
     assert!(is_cli_profile_id("cli:claude"));
     assert!(!is_cli_profile_id("profile-123"));
 
-    assert!(Provider::Antigravity
-        .check_connection(&AuthMethod::Cli)
-        .is_ok());
-    assert!(Provider::Antigravity
-        .check_connection(&AuthMethod::ApiKey)
-        .is_err());
+    assert!(Provider::Antigravity.check_connection(&AuthMethod::Cli).is_ok());
+    assert!(Provider::Antigravity.check_connection(&AuthMethod::ApiKey).is_err());
     assert!(Provider::OpenAI.check_connection(&AuthMethod::Cli).is_ok());
-    assert!(Provider::Anthropic
-        .check_connection(&AuthMethod::Cli)
-        .is_ok());
-    assert!(Provider::OpenCode
-        .check_connection(&AuthMethod::Cli)
-        .is_ok());
-    assert!(Provider::OpenRouter
-        .check_connection(&AuthMethod::Cli)
-        .is_err());
+    assert!(Provider::Anthropic.check_connection(&AuthMethod::Cli).is_ok());
+    assert!(Provider::OpenCode.check_connection(&AuthMethod::Cli).is_ok());
+    assert!(Provider::OpenRouter.check_connection(&AuthMethod::Cli).is_err());
 
     let manual_cli = new_profile(Provider::Anthropic, AuthMethod::Cli, None);
     assert!(manual_cli.validate().is_err());

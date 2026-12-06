@@ -94,10 +94,7 @@ async fn golden_skill_suite() {
         "RUSHDINO_EVAL_HOME must be a disposable copy, never ~/.rushdino"
     );
 
-    let baseline_path = source
-        .join("skills")
-        .join(&suite.suite.skill)
-        .join("SKILL.md");
+    let baseline_path = source.join("skills").join(&suite.suite.skill).join("SKILL.md");
     let baseline_skill =
         std::fs::read_to_string(&baseline_path).expect("baseline SKILL.md in RUSHDINO_EVAL_HOME");
     let candidate_skill = std::env::var("RUSHDINO_CANDIDATE_SKILL")
@@ -135,16 +132,18 @@ async fn golden_skill_suite() {
                 let folder = eval.folder(&tag, &fixtures);
                 let started = Instant::now();
                 let before_usage = eval.settled_usage().await;
-                let prompt = format!("Workspace folder: {}\n\n{}", folder.display(), case.prompt);
+                let prompt = format!(
+                    "Workspace folder: {}\n\n{}",
+                    folder.display(),
+                    case.prompt
+                );
                 let turn = eval.turn(&prompt).await;
                 let wall_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
                 total_wall_ms = total_wall_ms.saturating_add(wall_ms);
                 let after_usage = eval.settled_usage().await;
-                let cost_usd = after_usage
-                    .cost_micro_usd
-                    .saturating_sub(before_usage.cost_micro_usd)
-                    as f64
-                    / 1_000_000.0;
+                let cost_usd =
+                    after_usage.cost_micro_usd.saturating_sub(before_usage.cost_micro_usd) as f64
+                        / 1_000_000.0;
 
                 let after_hash = std::fs::read(&skill_path)
                     .map(|b| sha256_bytes(&b))

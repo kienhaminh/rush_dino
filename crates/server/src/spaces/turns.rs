@@ -1,5 +1,5 @@
 //! Starting or steering a turn on a Space file's conversation, with its mission pinned to the
-//! Space folder (docs/features/safety.md, Write fence).
+//! Space folder (docs/features/safety.md, Runtime guardrails).
 
 use std::path::PathBuf;
 

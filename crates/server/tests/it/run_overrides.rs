@@ -92,10 +92,7 @@ async fn per_request_permission_policy_is_rejected_before_admission() {
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(
-        count, 0,
-        "legacy permissionPolicy payloads must not admit runs"
-    );
+    assert_eq!(count, 0, "legacy permissionPolicy payloads must not admit runs");
     pool.close().await;
     server.stop().await;
 }

@@ -129,14 +129,9 @@ async fn mines_recurring_tool_gaps_and_quarantines_clean_and_flagged_research() 
         .unwrap();
     }
     tx.commit().await.unwrap();
-    runs::finish(
-        &pool,
-        &seed_run.id,
-        crate::dreaming::DreamStatus::Completed,
-        None,
-    )
-    .await
-    .unwrap();
+    runs::finish(&pool, &seed_run.id, crate::dreaming::DreamStatus::Completed, None)
+        .await
+        .unwrap();
 
     let mined = mine_learning_gaps(&pool).await.unwrap();
     assert_eq!(mined, 1);
@@ -242,10 +237,7 @@ async fn mines_recurring_tool_gaps_and_quarantines_clean_and_flagged_research() 
 
     let briefs = list_briefs(&pool, 10).await.unwrap();
     assert_eq!(briefs.len(), 2);
-    let clean_brief = briefs
-        .iter()
-        .find(|b| b.agenda_id == clean_item.id)
-        .unwrap();
+    let clean_brief = briefs.iter().find(|b| b.agenda_id == clean_item.id).unwrap();
     assert_eq!(clean_brief.provenance, "third_party");
     assert_eq!(clean_brief.lint_status, "passed");
     assert!(clean_brief.proposal_id.is_some());
@@ -300,9 +292,7 @@ async fn calibration_circuit_breaker_and_spend_budget_halt_research() {
     }
 
     let settings = DreamingConfig::default();
-    assert!(measure::calibration_tripped(&pool, &settings)
-        .await
-        .unwrap());
+    assert!(measure::calibration_tripped(&pool, &settings).await.unwrap());
     let digest = measure::health_digest(&pool, &settings).await.unwrap();
     assert!(digest.calibration_circuit_breaker_tripped);
     assert_eq!(digest.guidance_active, 1);

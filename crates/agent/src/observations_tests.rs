@@ -160,7 +160,11 @@ async fn among_equal_matches_the_newest_records_are_kept() {
             .unwrap();
     }
     let found = store
-        .search_unconsolidated("deploy", 2, &crate::memory_scope::RecallScopes::default())
+        .search_unconsolidated(
+            "deploy",
+            2,
+            &crate::memory_scope::RecallScopes::default(),
+        )
         .await
         .unwrap();
     assert_eq!(
@@ -192,10 +196,7 @@ async fn search_unconsolidated_filters_past_checkpoint_and_respects_scopes() {
     .unwrap();
 
     store
-        .append(note(
-            "unconsolidated-general",
-            "deploy unconsolidated general",
-        ))
+        .append(note("unconsolidated-general", "deploy unconsolidated general"))
         .await
         .unwrap();
     store
@@ -242,7 +243,11 @@ async fn search_unconsolidated_filters_past_checkpoint_and_respects_scopes() {
         .unwrap();
 
     let default_hits: Vec<String> = store
-        .search_unconsolidated("deploy", 10, &crate::memory_scope::RecallScopes::default())
+        .search_unconsolidated(
+            "deploy",
+            10,
+            &crate::memory_scope::RecallScopes::default(),
+        )
         .await
         .unwrap()
         .into_iter()

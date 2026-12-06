@@ -118,9 +118,7 @@ mod tests {
         // Multi-byte UTF-8 character 'é' (0xC3 0xA9) split across two network chunks,
         // followed by a CRLF-terminated second event.
         let chunks = vec![
-            Ok(Bytes::from_static(
-                b"event: message\r\ndata: {\"txt\":\"caf",
-            )),
+            Ok(Bytes::from_static(b"event: message\r\ndata: {\"txt\":\"caf")),
             Ok(Bytes::from_static(b"\xc3")),
             Ok(Bytes::from_static(b"\xa9\"}\r\n\r\ndata: second\n\n")),
         ];

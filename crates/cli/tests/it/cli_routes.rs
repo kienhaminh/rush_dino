@@ -510,7 +510,6 @@ fn every_cli_write_route_exposes_a_valid_body_schema_contract() {
         ("POST", "/api/runs/:id/abort", &[], &[]),
         ("POST", "/api/sessions/:id/reset", &[], &[]),
         ("PATCH", "/api/config", &[], &[]),
-        ("POST", "/api/spaces/:id/uninstall", &[], &[]),
         (
             "POST",
             "/api/agent-loops",
@@ -604,66 +603,8 @@ fn every_cli_write_route_exposes_a_valid_body_schema_contract() {
             &["name", "description", "instructions", "tools"],
             &["name", "description", "instructions"],
         ),
-        ("POST", "/api/spaces/install", &["source"], &["source"]),
-        ("POST", "/api/spaces/:id/toggle", &["enabled"], &[]),
-        (
-            "PATCH",
-            "/api/spaces/build/sessions/:id",
-            &["title", "status", "summary"],
-            &[],
-        ),
-        (
-            "POST",
-            "/api/spaces/research/projects/:id/papers",
-            &["title", "source", "url", "quote", "experimentId"],
-            &["title"],
-        ),
-        (
-            "PATCH",
-            "/api/spaces/research/experiments/:id",
-            &["title", "status", "hypothesis", "command", "summary"],
-            &[],
-        ),
-        (
-            "POST",
-            "/api/spaces/research/experiments/:id/runs",
-            &[
-                "label",
-                "backend",
-                "status",
-                "sessionsDone",
-                "sessionsTotal",
-                "metrics",
-                "series",
-            ],
-            &[],
-        ),
-        (
-            "PATCH",
-            "/api/spaces/research/runs/:id",
-            &[
-                "label",
-                "backend",
-                "status",
-                "sessionsDone",
-                "sessionsTotal",
-                "metrics",
-                "series",
-            ],
-            &[],
-        ),
-        (
-            "POST",
-            "/api/spaces/office/pages",
-            &["title", "section", "parentId", "markdown"],
-            &[],
-        ),
-        (
-            "PATCH",
-            "/api/spaces/office/pages/:id",
-            &["title", "properties", "blocks", "markdown", "trashed"],
-            &[],
-        ),
+        ("POST", "/api/spaces", &["path", "name"], &["path"]),
+        ("PATCH", "/api/spaces/:id", &["name"], &["name"]),
     ];
 
     for &(method, path, expected_props, expected_required) in contracts {

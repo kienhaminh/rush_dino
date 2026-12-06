@@ -4,7 +4,9 @@ use rushdino_common::{AppError, Result};
 
 use super::InboxDispatcher;
 use crate::{
-    agent_manager::AgentTemplate, agent_message_store::AgentMessage, engine::AgentConfig,
+    agent_manager::AgentTemplate,
+    agent_message_store::AgentMessage,
+    engine::AgentConfig,
     tracing::ModelIdentity,
 };
 
@@ -76,10 +78,7 @@ impl InboxDispatcher {
             };
             Ok((provider, config, identity))
         } else if let (Some(pid), Some(pinned_model), Some(background)) = (
-            template
-                .profile_id
-                .as_deref()
-                .filter(|s| !s.trim().is_empty()),
+            template.profile_id.as_deref().filter(|s| !s.trim().is_empty()),
             template.model.as_deref().filter(|s| !s.trim().is_empty()),
             self.background.as_ref(),
         ) {

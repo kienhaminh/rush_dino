@@ -40,10 +40,12 @@ pub(crate) async fn read_bounded_body(body: Body) -> Result<Bytes, Response> {
     let mut seen = 0usize;
     while let Some(chunk) = stream.next().await {
         let Ok(chunk) = chunk else {
-            return Err(
-                ApiErrorEnvelope::new("bad_request", "failed to read request body", false)
-                    .into_response(StatusCode::BAD_REQUEST),
-            );
+            return Err(ApiErrorEnvelope::new(
+                "bad_request",
+                "failed to read request body",
+                false,
+            )
+            .into_response(StatusCode::BAD_REQUEST));
         };
         seen += chunk.len();
         if seen <= BODY_MAX_BYTES {

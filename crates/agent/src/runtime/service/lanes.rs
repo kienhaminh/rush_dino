@@ -100,7 +100,11 @@ impl AgentRuntime {
         lane_id: &str,
         guard: &tokio::sync::OwnedMutexGuard<ConversationLane>,
     ) {
-        self.retire_if_idle(lane_id, tokio::sync::OwnedMutexGuard::mutex(guard), guard);
+        self.retire_if_idle(
+            lane_id,
+            tokio::sync::OwnedMutexGuard::mutex(guard),
+            guard,
+        );
     }
 
     pub(super) fn retire_if_idle_by_id(&self, lane_id: &str, guard: &ConversationLane) {

@@ -85,20 +85,14 @@ impl ConfigStore {
     pub fn load_credentials_cached(&self) -> Result<Arc<CredentialsConfig>> {
         let stamp = file_stamp(&self.credentials_path);
         {
-            let guard = self
-                .credentials_cache
-                .read()
-                .unwrap_or_else(|e| e.into_inner());
+            let guard = self.credentials_cache.read().unwrap_or_else(|e| e.into_inner());
             if let Some(cached) = guard.as_ref() {
                 if cached.stamp == stamp {
                     return Ok(cached.credentials.clone());
                 }
             }
         }
-        let mut guard = self
-            .credentials_cache
-            .write()
-            .unwrap_or_else(|e| e.into_inner());
+        let mut guard = self.credentials_cache.write().unwrap_or_else(|e| e.into_inner());
         let stamp = file_stamp(&self.credentials_path);
         if let Some(cached) = guard.as_ref() {
             if cached.stamp == stamp {
@@ -123,20 +117,14 @@ impl ConfigStore {
         let stamp = file_stamp(&self.credentials_path);
         let env_key = current_env_key();
         {
-            let guard = self
-                .credentials_cache
-                .read()
-                .unwrap_or_else(|e| e.into_inner());
+            let guard = self.credentials_cache.read().unwrap_or_else(|e| e.into_inner());
             if let Some(cached) = guard.as_ref() {
                 if cached.stamp == stamp && cached.env_key == env_key {
                     return Ok(cached.with_env.clone());
                 }
             }
         }
-        let mut guard = self
-            .credentials_cache
-            .write()
-            .unwrap_or_else(|e| e.into_inner());
+        let mut guard = self.credentials_cache.write().unwrap_or_else(|e| e.into_inner());
         let stamp = file_stamp(&self.credentials_path);
         let env_key = current_env_key();
         if let Some(cached) = guard.as_ref() {
@@ -171,15 +159,13 @@ impl ConfigStore {
         let env_key = current_env_key();
         let creds_arc = Arc::new(credentials.clone());
         let with_env = Arc::new(credentials.clone().with_env_fallbacks());
-        *self
-            .credentials_cache
-            .write()
-            .unwrap_or_else(|e| e.into_inner()) = Some(CachedCredentials {
-            stamp,
-            credentials: creds_arc,
-            env_key,
-            with_env,
-        });
+        *self.credentials_cache.write().unwrap_or_else(|e| e.into_inner()) =
+            Some(CachedCredentials {
+                stamp,
+                credentials: creds_arc,
+                env_key,
+                with_env,
+            });
     }
 
     pub async fn lock_write(&self) -> Result<ConfigWriteGuard<'_>> {

@@ -140,7 +140,10 @@ async fn malformed_edit_arguments_are_refused() {
             json!({"path": "settings.ini", "edits": [], "oldText": "a", "newText": "b"}),
             "not both",
         ),
-        (json!({"path": "settings.ini", "edits": "x"}), "sequence"),
+        (
+            json!({"path": "settings.ini", "edits": "x"}),
+            "sequence",
+        ),
     ] {
         let error = fixture.edit.execute(args).await.unwrap_err().to_string();
         assert!(error.contains(expected), "{error}");

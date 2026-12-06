@@ -159,10 +159,7 @@ claude-opus-5-5-low\tClaude Opus 5.5 (Low)
     assert!((snap.windows[1].used_percent - 52.0).abs() < 1e-6);
     assert_eq!(snap.windows[1].window_duration_mins, Some(10080));
     assert_eq!(snap.windows[2].label, "Claude & GPT · Weekly");
-    assert_eq!(
-        snap.windows[2].resets_at, None,
-        "epoch-0 reset must be omitted"
-    );
+    assert_eq!(snap.windows[2].resets_at, None, "epoch-0 reset must be omitted");
 }
 
 #[test]
@@ -284,10 +281,7 @@ fn synthesizes_virtual_cli_profiles_and_deduplicates_subscription_oauth() {
     let (claude_prof, claude_models) =
         cli_profile_models(&statuses, "cli:claude").expect("claude catalog");
     assert_eq!(claude_prof.provider_kind, Provider::Anthropic);
-    assert!(
-        !claude_models.is_empty(),
-        "claude falls back to static catalog"
-    );
+    assert!(!claude_models.is_empty(), "claude falls back to static catalog");
 
     let (agy_prof, agy_models) =
         cli_profile_models(&statuses, "cli:antigravity").expect("agy catalog");

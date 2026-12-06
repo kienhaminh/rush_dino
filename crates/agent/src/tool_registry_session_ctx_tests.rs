@@ -93,5 +93,8 @@ fn tool_sources_reports_core_and_live_external_sources_without_unadvertised() {
         refreshed.get("mcp_tool").map(|(_, s)| s.as_str()),
         Some("external")
     );
-    assert_eq!(refreshed.get("bash").map(|(_, s)| s.as_str()), Some("core"));
+    assert_eq!(
+        refreshed.get("bash").map(|(_, s)| s.as_str()),
+        Some("core")
+    );
 }

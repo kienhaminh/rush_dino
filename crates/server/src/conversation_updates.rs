@@ -115,7 +115,11 @@ pub async fn owned_events(
             return Err(err);
         }
     };
-    let permit = match state.conversation_event_slots.clone().try_acquire_owned() {
+    let permit = match state
+        .conversation_event_slots
+        .clone()
+        .try_acquire_owned()
+    {
         Ok(permit) => permit,
         Err(_) => {
             drop(deltas);

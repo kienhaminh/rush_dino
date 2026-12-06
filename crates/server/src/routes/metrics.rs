@@ -29,9 +29,7 @@ pub async fn get_prompt_cache(
     State(state): State<AppState>,
     Query(query): Query<PromptCacheQuery>,
 ) -> Result<Json<PromptCacheReport>> {
-    Ok(Json(
-        prompt_cache::collect_prompt_cache(&state, query).await?,
-    ))
+    Ok(Json(prompt_cache::collect_prompt_cache(&state, query).await?))
 }
 
 pub async fn compare(

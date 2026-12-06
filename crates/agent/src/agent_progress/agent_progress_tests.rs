@@ -43,8 +43,7 @@ fn run_signal(state: RunState, active_tool: Option<&str>) -> ActiveRunSignal {
 fn derives_all_six_working_moods_with_clear_precedence() {
     // 1. Idle when nothing is active.
     let empty_paused = HashSet::new();
-    let idle =
-        derive_agent_live_status("scout", ItemHealth::default(), &[], &[], &[], &empty_paused);
+    let idle = derive_agent_live_status("scout", ItemHealth::default(), &[], &[], &[], &empty_paused);
     assert_eq!(idle.mood, AgentMood::Idle);
     assert_eq!(idle.pending_inbox_count, 0);
     assert_eq!(idle.active_task, None);
@@ -144,14 +143,8 @@ fn main_bot_tracks_desktop_runs_and_pending_approvals() {
     main_run.conversation_id = Some("desktop".to_owned());
     main_run.session_id = Some("desktop".to_owned());
     main_run.source = Some("desktop".to_owned());
-    let researching = derive_agent_live_status(
-        "main",
-        ItemHealth::default(),
-        &[main_run],
-        &[],
-        &[],
-        &empty_paused,
-    );
+    let researching =
+        derive_agent_live_status("main", ItemHealth::default(), &[main_run], &[], &[], &empty_paused);
     assert_eq!(researching.mood, AgentMood::Researching);
 
     let waiting = derive_agent_live_status(
@@ -203,10 +196,7 @@ fn own_reply_waiting_for_a_busy_recipient_does_not_keep_sender_collaborating() {
     assert_eq!(scout.active_task, None);
 
     // A new request the bot sent still counts as collaborating.
-    let request = ActiveMessageSignal {
-        is_reply: false,
-        ..deliverable
-    };
+    let request = ActiveMessageSignal { is_reply: false, ..deliverable };
     let scout = derive_agent_live_status(
         "scout",
         ItemHealth::default(),
@@ -331,24 +321,10 @@ fn a_teammates_question_on_the_desktop_chat_is_the_teammate_waiting_not_main() {
     };
     let runs = [beta_run];
     let requests = [question];
-    let main = derive_agent_live_status(
-        "main",
-        ItemHealth::default(),
-        &runs,
-        &[],
-        &requests,
-        &empty_paused,
-    );
+    let main = derive_agent_live_status("main", ItemHealth::default(), &runs, &[], &requests, &empty_paused);
     assert_eq!(main.pending_approval_count, 0);
     assert_ne!(main.mood, AgentMood::WaitingApproval);
-    let beta = derive_agent_live_status(
-        "beta",
-        ItemHealth::default(),
-        &runs,
-        &[],
-        &requests,
-        &empty_paused,
-    );
+    let beta = derive_agent_live_status("beta", ItemHealth::default(), &runs, &[], &requests, &empty_paused);
     assert_eq!(beta.mood, AgentMood::WaitingApproval);
     assert_eq!(beta.pending_approval_count, 1);
 

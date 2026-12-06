@@ -589,12 +589,7 @@ async fn a_restart_stops_group_even_after_leader_exits() {
     let mut leader = cmd.spawn().unwrap();
     let leader_pid = leader.id() as i32;
     let mut out = String::new();
-    leader
-        .stdout
-        .take()
-        .unwrap()
-        .read_to_string(&mut out)
-        .unwrap();
+    leader.stdout.take().unwrap().read_to_string(&mut out).unwrap();
     let child_pid: i32 = out.trim().parse().expect("child pid printed by shell");
     let _ = leader.wait();
 
@@ -799,13 +794,13 @@ async fn process_emits_and_finishes_process_trace_span() {
     let mut row = None;
     for _ in 0..20 {
         let fetched: Option<SpanRow> = sqlx::query_as(
-            "SELECT kind, status, parent_span_id, ended_at, output_excerpt \
+                "SELECT kind, status, parent_span_id, ended_at, output_excerpt \
                  FROM trace_spans WHERE trace_id = ?1 AND kind = 'process'",
-        )
-        .bind(&trace_id)
-        .fetch_optional(pool.as_ref())
-        .await
-        .unwrap();
+            )
+            .bind(&trace_id)
+            .fetch_optional(pool.as_ref())
+            .await
+            .unwrap();
         if fetched.as_ref().is_some_and(|r| r.3.is_some()) {
             row = fetched;
             break;

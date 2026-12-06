@@ -162,7 +162,10 @@ pub(crate) async fn insert_case(
     Ok(())
 }
 
-pub(super) async fn record_in(tx: &mut Transaction<'_, Sqlite>, id: &str) -> Result<DerivedRecord> {
+pub(super) async fn record_in(
+    tx: &mut Transaction<'_, Sqlite>,
+    id: &str,
+) -> Result<DerivedRecord> {
     let row = sqlx::query(&format!(
         "SELECT {RECORD_COLUMNS} FROM derived_records WHERE id=?1"
     ))
@@ -173,7 +176,10 @@ pub(super) async fn record_in(tx: &mut Transaction<'_, Sqlite>, id: &str) -> Res
     map_record(&row)
 }
 
-pub(super) async fn change_in(tx: &mut Transaction<'_, Sqlite>, id: &str) -> Result<DreamChange> {
+pub(super) async fn change_in(
+    tx: &mut Transaction<'_, Sqlite>,
+    id: &str,
+) -> Result<DreamChange> {
     let row = sqlx::query(&format!(
         "SELECT {CHANGE_COLUMNS} FROM dream_changes WHERE id=?1"
     ))

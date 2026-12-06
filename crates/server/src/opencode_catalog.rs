@@ -80,10 +80,7 @@ fn opencode_disk_cache() -> &'static DiskCatalogCache<Arc<CachedOpenCodeSnapshot
     CACHE.get_or_init(DiskCatalogCache::default)
 }
 
-fn cached_snapshot(
-    data_dir: &Path,
-    profile: &ProviderProfile,
-) -> Option<Arc<CachedOpenCodeSnapshot>> {
+fn cached_snapshot(data_dir: &Path, profile: &ProviderProfile) -> Option<Arc<CachedOpenCodeSnapshot>> {
     let (base, _) = opencode::resolve_base_url(profile.base_url.as_deref()).ok()?;
     let path = cache_path(data_dir, CACHE_PREFIX, &base);
     opencode_disk_cache().get_or_load(&path, |bytes| {
@@ -126,10 +123,7 @@ pub(crate) fn seed_cached_prices(data_dir: &Path) {
     let mut prices = Vec::new();
     for entry in entries.flatten() {
         let name = entry.file_name();
-        if !name
-            .to_string_lossy()
-            .starts_with(&format!("{CACHE_PREFIX}-"))
-        {
+        if !name.to_string_lossy().starts_with(&format!("{CACHE_PREFIX}-")) {
             continue;
         }
         let Ok(bytes) = std::fs::read(entry.path()) else {

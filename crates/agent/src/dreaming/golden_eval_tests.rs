@@ -130,10 +130,7 @@ fn evaluates_trials_and_enforces_paired_ab_promotion_gate() {
         verdict,
     };
     assert!(scorecard.render_markdown().contains("PASS"));
-    assert_eq!(
-        redact_secrets("token=sk-1234", &["sk-1234".into()]),
-        "token=[redacted]"
-    );
+    assert_eq!(redact_secrets("token=sk-1234", &["sk-1234".into()]), "token=[redacted]");
 
     // Regressing a near_miss case blocks promotion.
     let mut regressed = cand_results.clone();
@@ -147,10 +144,7 @@ fn evaluates_trials_and_enforces_paired_ab_promotion_gate() {
     let expensive_cand = summarize_arm("candidate", cand_results.clone(), 2.50, 1100);
     let over_budget = evaluate_promotion_gate(&suite, &baseline, &expensive_cand, false);
     assert!(!over_budget.promoted);
-    assert!(over_budget
-        .reasons
-        .iter()
-        .any(|r| r.contains("exceeds suite budget")));
+    assert!(over_budget.reasons.iter().any(|r| r.contains("exceeds suite budget")));
 
     // Tampered skill sha256 blocks promotion.
     let mut tampered = cand_results;

@@ -39,7 +39,7 @@ Download the standalone `rushdino-desktop-*` archive (+ `.sha256`) from GitHub R
 
 ## Local development (Backend + Desktop)
 
-Run backend (`crates/*`, `spaces/`) and GPUI Desktop (`crates/desktop/`, toolchain `1.100.1`) together with dual `cargo-watch` hot-reload:
+Run backend (`crates/*`) and GPUI Desktop (`crates/desktop/`, toolchain `1.100.1`) together with dual `cargo-watch` hot-reload:
 
 ```bash
 ./scripts/dev-server-desktop.sh                # backend + desktop hot-reload

@@ -114,7 +114,8 @@ async fn seed_agent(
 #[tokio::test]
 async fn poll_once_processes_pending_writer_message_and_creates_reply() {
     let pool = make_pool().await;
-    let temp_dir = std::env::temp_dir().join(format!("inbox-dispatcher-{}", uuid::Uuid::new_v4()));
+    let temp_dir =
+        std::env::temp_dir().join(format!("inbox-dispatcher-{}", uuid::Uuid::new_v4()));
     fs::create_dir_all(&temp_dir).unwrap();
     seed_agent(&pool, &temp_dir, "writer", true).await;
 
@@ -299,7 +300,8 @@ async fn poll_once_queues_blocker_message_to_main_when_teammate_fails() {
 #[tokio::test]
 async fn poll_once_retains_multi_turn_history_across_inbox_messages() {
     let pool = make_pool().await;
-    let temp_dir = std::env::temp_dir().join(format!("inbox-multi-turn-{}", uuid::Uuid::new_v4()));
+    let temp_dir =
+        std::env::temp_dir().join(format!("inbox-multi-turn-{}", uuid::Uuid::new_v4()));
     fs::create_dir_all(&temp_dir).unwrap();
     seed_agent(&pool, &temp_dir, "writer", true).await;
 
@@ -409,7 +411,8 @@ async fn poll_once_retains_multi_turn_history_across_inbox_messages() {
 #[tokio::test]
 async fn operator_direct_turn_uses_unified_prompt_recall_hint_and_usage_metrics() {
     let pool = make_pool().await;
-    let temp_dir = std::env::temp_dir().join(format!("inbox-direct-op-{}", uuid::Uuid::new_v4()));
+    let temp_dir =
+        std::env::temp_dir().join(format!("inbox-direct-op-{}", uuid::Uuid::new_v4()));
     fs::create_dir_all(&temp_dir).unwrap();
     seed_agent(&pool, &temp_dir, "writer", true).await;
     sqlx::query(
@@ -579,10 +582,7 @@ async fn delegation_turn_stops_own_background_processes_without_touching_main() 
     dispatcher.poll_once().await.unwrap();
 
     let delegate_view = processes.get(None, &delegate_proc.id).unwrap();
-    assert_eq!(
-        delegate_view.state,
-        crate::background_processes::State::Killed
-    );
+    assert_eq!(delegate_view.state, crate::background_processes::State::Killed);
     assert_eq!(
         delegate_view.stop_reason.as_deref(),
         Some(crate::background_processes::reason::DELEGATION_ENDED)
@@ -598,7 +598,8 @@ async fn delegation_turn_stops_own_background_processes_without_touching_main() 
 #[tokio::test]
 async fn process_main_message_without_engine_requeues_and_does_not_mark_done() {
     let pool = make_pool().await;
-    let temp_dir = std::env::temp_dir().join(format!("inbox-no-engine-{}", uuid::Uuid::new_v4()));
+    let temp_dir =
+        std::env::temp_dir().join(format!("inbox-no-engine-{}", uuid::Uuid::new_v4()));
     fs::create_dir_all(&temp_dir).unwrap();
 
     let store = Arc::new(AgentMessageStore::new(pool.clone()));
@@ -670,7 +671,8 @@ async fn process_main_message_without_engine_requeues_and_does_not_mark_done() {
 #[tokio::test]
 async fn teammate_inbox_turn_populates_run_pool_and_aborts_via_cancellation_token() {
     let pool = make_pool().await;
-    let temp_dir = std::env::temp_dir().join(format!("inbox-abort-{}", uuid::Uuid::new_v4()));
+    let temp_dir =
+        std::env::temp_dir().join(format!("inbox-abort-{}", uuid::Uuid::new_v4()));
     fs::create_dir_all(&temp_dir).unwrap();
     seed_agent(&pool, &temp_dir, "writer", true).await;
 
@@ -684,8 +686,7 @@ async fn teammate_inbox_turn_populates_run_pool_and_aborts_via_cancellation_toke
         let _ = stream.read(&mut buf).await;
         let _ = arrived_tx.send(());
         let mut rest = [0u8; 64];
-        let _ =
-            tokio::time::timeout(std::time::Duration::from_secs(3), stream.read(&mut rest)).await;
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(3), stream.read(&mut rest)).await;
         let _ = closed_tx.send(());
     });
 
@@ -719,13 +720,7 @@ async fn teammate_inbox_turn_populates_run_pool_and_aborts_via_cancellation_toke
     );
 
     let msg = store
-        .send(
-            "main",
-            "writer",
-            "Long running work",
-            AgentMessageState::Pending,
-            None,
-        )
+        .send("main", "writer", "Long running work", AgentMessageState::Pending, None)
         .await
         .unwrap();
 
@@ -763,8 +758,7 @@ async fn teammate_inbox_turn_populates_run_pool_and_aborts_via_cancellation_toke
     // The operator stopped this work: Main is not asked to recover or redo it.
     let all = store.list_all(10).await.unwrap();
     assert!(
-        !all.iter()
-            .any(|m| m.to_agent == "main" && m.kind == "blocker"),
+        !all.iter().any(|m| m.to_agent == "main" && m.kind == "blocker"),
         "an operator abort must not queue a blocker for main: {all:?}"
     );
     let failures: Vec<i64> = sqlx::query_scalar(
@@ -784,7 +778,8 @@ async fn teammate_inbox_turn_populates_run_pool_and_aborts_via_cancellation_toke
 #[tokio::test]
 async fn main_inbox_worker_does_not_consume_teammate_semaphore_permits() {
     let pool = make_pool().await;
-    let temp_dir = std::env::temp_dir().join(format!("inbox-semaphore-{}", uuid::Uuid::new_v4()));
+    let temp_dir =
+        std::env::temp_dir().join(format!("inbox-semaphore-{}", uuid::Uuid::new_v4()));
     fs::create_dir_all(&temp_dir).unwrap();
     for i in 1..=4 {
         seed_agent(&pool, &temp_dir, &format!("worker-{i}"), true).await;
@@ -972,7 +967,8 @@ async fn main_inbox_worker_does_not_consume_teammate_semaphore_permits() {
 #[tokio::test]
 async fn inbox_retry_deduplicates_user_message_and_uses_provider_label() {
     let pool = make_pool().await;
-    let temp_dir = std::env::temp_dir().join(format!("inbox-retry-dedup-{}", uuid::Uuid::new_v4()));
+    let temp_dir =
+        std::env::temp_dir().join(format!("inbox-retry-dedup-{}", uuid::Uuid::new_v4()));
     fs::create_dir_all(&temp_dir).unwrap();
     seed_agent(&pool, &temp_dir, "writer", true).await;
 
@@ -1126,10 +1122,7 @@ async fn finished_board_task_hands_the_bot_its_next_task() {
         )
         .await
         .unwrap();
-    tasks
-        .mark_dispatched(&first.id, "writer", &handed.id)
-        .await
-        .unwrap();
+    tasks.mark_dispatched(&first.id, "writer", &handed.id).await.unwrap();
     // The bot marks its task done during its turn (`team_tasks complete`).
     tasks
         .update(
@@ -1168,10 +1161,7 @@ async fn finished_board_task_hands_the_bot_its_next_task() {
     let pulled_id = next.last_message_id.clone().expect("next task handed over");
     let pulled = store.get(&pulled_id).await.unwrap().unwrap();
     assert_eq!(pulled.to_agent, "writer");
-    assert_eq!(
-        pulled.from_agent, "main",
-        "the bot's manager hands the next task over"
-    );
+    assert_eq!(pulled.from_agent, "main", "the bot's manager hands the next task over");
     assert!(pulled.content.contains(&second.id));
     assert_eq!(
         tasks.get(&first.id).await.unwrap().unwrap().status,

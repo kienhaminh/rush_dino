@@ -213,8 +213,12 @@ impl InboxDispatcher {
                         "retrying teammate inbox message after transient provider error"
                     );
                     tokio::time::sleep(crate::run_recovery::transient_retry_delay()).await;
-                    processed =
-                        Box::pin(self.process_message(&agent_id, queue_key, message.clone())).await;
+                    processed = Box::pin(self.process_message(
+                        &agent_id,
+                        queue_key,
+                        message.clone(),
+                    ))
+                    .await;
                 }
             }
             if let Err(err) = &processed {
@@ -222,13 +226,11 @@ impl InboxDispatcher {
                     // Stopped on purpose: not the teammate's failure, nothing for Main to redo.
                     self.fail_message(&message.id, super::OPERATOR_CANCELLED)
                         .await?;
-                    let _ =
-                        crate::bot_tasks::BotTaskStore::new(self.turn.conversation.pool().clone())
-                            .sync_from_message(
-                                &message.id,
-                                crate::bot_tasks::BotTaskStatus::Blocked,
-                            )
-                            .await;
+                    let _ = crate::bot_tasks::BotTaskStore::new(
+                        self.turn.conversation.pool().clone(),
+                    )
+                    .sync_from_message(&message.id, crate::bot_tasks::BotTaskStatus::Blocked)
+                    .await;
                     tracing::info!(
                         agent = %agent_id,
                         queue_key,
@@ -319,11 +321,7 @@ impl InboxDispatcher {
             &message.content,
             error_summary,
         );
-        match self
-            .store
-            .queue_blocker_to_main(agent_id, message, body)
-            .await
-        {
+        match self.store.queue_blocker_to_main(agent_id, message, body).await {
             Ok(true) => self.message_notify.notify_one(),
             Ok(false) => {}
             Err(error) => tracing::warn!(

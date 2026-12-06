@@ -3,15 +3,15 @@ use crate::support;
 use std::{
     path::Path,
     sync::{
-        atomic::{AtomicUsize, Ordering},
         Arc,
+        atomic::{AtomicUsize, Ordering},
     },
     time::Duration,
 };
 
-use axum::{extract::State, routing::post, Json, Router};
+use axum::{Json, Router, extract::State, routing::post};
 use rushdino_common::config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sqlx::SqlitePool;
 
 #[derive(Clone)]
@@ -251,9 +251,11 @@ async fn prompt_cache_history_uses_reported_per_call_usage_and_caps_points() {
         .unwrap();
     assert!(unknown["cacheReadTokens"].is_null(), "{unknown}");
     assert!(unknown["uncachedTokens"].is_null(), "{unknown}");
-    assert!(points
-        .iter()
-        .all(|point| point["callIndex"].as_i64().is_some()));
+    assert!(
+        points
+            .iter()
+            .all(|point| point["callIndex"].as_i64().is_some())
+    );
     assert_eq!(
         desktop["summary"],
         json!({
@@ -296,11 +298,13 @@ async fn prompt_cache_history_uses_reported_per_call_usage_and_caps_points() {
         empty_selection["selectedConversationId"], empty_id,
         "{empty_selection}"
     );
-    assert!(empty_selection["conversations"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|conversation| conversation["id"] == empty_id && conversation["calls"] == 0));
+    assert!(
+        empty_selection["conversations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|conversation| conversation["id"] == empty_id && conversation["calls"] == 0)
+    );
     assert!(empty_selection["points"].as_array().unwrap().is_empty());
     assert_eq!(empty_selection["summary"]["calls"], 0, "{empty_selection}");
     assert!(empty_selection["summary"]["hitRate"].is_null());
@@ -363,11 +367,15 @@ async fn prompt_cache_history_uses_reported_per_call_usage_and_caps_points() {
         2,
         "{invalid_cache}"
     );
-    assert!(invalid_cache["points"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .all(|point| { point["cacheReadTokens"].is_null() && point["uncachedTokens"].is_null() }));
+    assert!(
+        invalid_cache["points"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|point| {
+                point["cacheReadTokens"].is_null() && point["uncachedTokens"].is_null()
+            })
+    );
 
     let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("prompt-cache-metrics.json");
     std::fs::write(&path, serde_json::to_string_pretty(&desktop).unwrap())

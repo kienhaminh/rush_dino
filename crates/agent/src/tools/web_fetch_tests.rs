@@ -52,8 +52,7 @@ async fn web_fetch_streams_and_truncates_oversized_response_without_buffering_al
         let (mut socket, _) = listener.accept().await.unwrap();
         let mut req_buf = [0u8; 2048];
         let _ = socket.read(&mut req_buf).await;
-        let headers =
-            "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\n\r\n";
+        let headers = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\n\r\n";
         let _ = socket.write_all(headers.as_bytes()).await;
         let chunk = "a".repeat(200);
         let frame = format!("{:x}\r\n{chunk}\r\n", chunk.len());

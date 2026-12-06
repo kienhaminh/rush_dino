@@ -97,22 +97,20 @@ async fn web_search_releases_rate_limit_mutex_before_network_io() {
 
     let app = Router::new().route(
         "/search",
-        get(
-            move |Query(params): Query<std::collections::HashMap<String, String>>| {
-                let release = release_clone.clone();
-                let entered = entered_clone.clone();
-                let second = second_clone.clone();
-                async move {
-                    if params.get("query").map(String::as_str) == Some("slow") {
-                        entered.notify_one();
-                        release.notified().await;
-                    } else {
-                        second.fetch_add(1, Ordering::SeqCst);
-                    }
-                    (StatusCode::OK, r#"{"results":[]}"#)
+        get(move |Query(params): Query<std::collections::HashMap<String, String>>| {
+            let release = release_clone.clone();
+            let entered = entered_clone.clone();
+            let second = second_clone.clone();
+            async move {
+                if params.get("query").map(String::as_str) == Some("slow") {
+                    entered.notify_one();
+                    release.notified().await;
+                } else {
+                    second.fetch_add(1, Ordering::SeqCst);
                 }
-            },
-        ),
+                (StatusCode::OK, r#"{"results":[]}"#)
+            }
+        }),
     );
     let (base, server) = spawn_server(app).await;
     let tool = Arc::new(
@@ -124,7 +122,10 @@ async fn web_search_releases_rate_limit_mutex_before_network_io() {
 
     let slow_tool = tool.clone();
     let slow_task = tokio::spawn(async move {
-        slow_tool.execute(json!({ "query": "slow" })).await.unwrap();
+        slow_tool
+            .execute(json!({ "query": "slow" }))
+            .await
+            .unwrap();
     });
     first_entered.notified().await;
 

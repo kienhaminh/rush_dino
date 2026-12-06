@@ -185,17 +185,11 @@ async fn selected_skill_admission_rejects_missing_disabled_and_too_many_skills()
 
     // Discovery must not reserve a formerly valid skill name, and updating a skill
     // preserves its attached bot references in `usedBy`.
-    let created = h
-        .api
-        .post(
-            "/api/skills",
-            json!({
-                "name": "catalog",
-                "description": "A valid user skill",
-                "instructions": "Keep the skill namespace open."
-            }),
-        )
-        .await;
+    let created = h.api.post("/api/skills", json!({
+        "name": "catalog",
+        "description": "A valid user skill",
+        "instructions": "Keep the skill namespace open."
+    })).await;
     assert_eq!(created["usedBy"], json!([]), "{created}");
     let (status, _) = h
         .api
@@ -212,17 +206,11 @@ async fn selected_skill_admission_rejects_missing_disabled_and_too_many_skills()
         )
         .await;
     assert_eq!(status, StatusCode::OK);
-    let saved = h
-        .api
-        .post(
-            "/api/skills",
-            json!({
-                "name": "catalog",
-                "description": "A valid user skill",
-                "instructions": "Keep the skill namespace open and updated."
-            }),
-        )
-        .await;
+    let saved = h.api.post("/api/skills", json!({
+        "name": "catalog",
+        "description": "A valid user skill",
+        "instructions": "Keep the skill namespace open and updated."
+    })).await;
     assert_eq!(saved["usedBy"][0]["id"], "catalog-user", "{saved}");
     let (status, _) = h
         .api

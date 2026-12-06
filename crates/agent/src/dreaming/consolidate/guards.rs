@@ -22,8 +22,13 @@ impl Consolidator<'_> {
     /// since), or the user pinned an instruction on its attribute.
     pub(super) async fn unblocked(&self, claim: &Claim, evidence: &[String]) -> Checked<()> {
         let attribute = records::canonical_attribute(self.pool, &claim.attribute).await?;
-        let Some((rejection, at)) =
-            records::rejection_of(self.pool, &claim.subject, &attribute, &claim.scope).await?
+        let Some((rejection, at)) = records::rejection_of(
+            self.pool,
+            &claim.subject,
+            &attribute,
+            &claim.scope,
+        )
+        .await?
         else {
             return Ok(());
         };
@@ -99,11 +104,7 @@ impl Consolidator<'_> {
     }
 
     /// Jev's meaning pass: `text` must say only what `sources` say.
-    pub(in crate::dreaming) async fn faithful(
-        &self,
-        text: &str,
-        sources: &[String],
-    ) -> Checked<()> {
+    pub(in crate::dreaming) async fn faithful(&self, text: &str, sources: &[String]) -> Checked<()> {
         let Some(jev) = self.jev else {
             return Err(Stop::Defer(
                 "no evaluator is configured for the meaning check".to_owned(),

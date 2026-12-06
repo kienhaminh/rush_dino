@@ -1,14 +1,15 @@
-//! A Build Session's turns write only in its project folder (docs/features/safety.md, Write fence).
+//! A Space file's team turns write only in the Space folder (docs/features/safety.md, Runtime
+//! guardrails: the write fence).
 //!
 //! Failure modes this guards:
-//! - Main or a teammate on the session's mission writes outside the project folder with `bash`
-//!   or with the `write` tool's absolute path, under Full Access too;
-//! - the teammate's turn keeps its own workspace instead of the project folder, so its work
+//! - Main or a teammate on the file's mission writes outside the Space folder with `bash`
+//!   or with the `write` tool's absolute path;
+//! - the teammate's turn keeps its own workspace instead of the Space folder, so its work
 //!   lands somewhere the operator never looks;
-//! - a project folder inside another repository switches that repository's branch;
-//! - removing the project leaves the mission pinned, or a new turn runs on a removed project.
+//! - a Space folder inside another repository switches that repository's branch;
+//! - removing the Space leaves the mission pinned, or a new turn runs on a removed Space.
 //!
-//! Skips where no shell fence is available. Writes `build_project_fence.json` to
+//! Skips where no shell fence is available. Writes `space_file_fence.json` to
 //! `$CARGO_TARGET_TMPDIR`.
 use std::{
     path::Path,
@@ -68,8 +69,8 @@ fn step(tool: &str, args: Value) -> Value {
 }
 
 #[tokio::test]
-async fn session_turns_stay_in_the_project_folder() {
-    let base = Path::new(env!("CARGO_TARGET_TMPDIR")).join("build_project_fence");
+async fn file_turns_stay_in_the_space_folder() {
+    let base = Path::new(env!("CARGO_TARGET_TMPDIR")).join("space_file_fence");
     let _ = std::fs::remove_dir_all(&base);
     let project = base.join("project");
     let sibling = base.join("sibling");
@@ -77,15 +78,9 @@ async fn session_turns_stay_in_the_project_folder() {
     std::fs::create_dir_all(&sibling).unwrap();
     let project = project.canonicalize().unwrap();
     let sibling = sibling.canonicalize().unwrap();
-    // The folder sits inside this checkout; a session there must not touch the checkout's branch.
+    // The folder sits inside this checkout; a Space there must not touch the checkout's branch.
     let checkout_branch = std::process::Command::new("git")
-        .args([
-            "-C",
-            env!("CARGO_MANIFEST_DIR"),
-            "rev-parse",
-            "--abbrev-ref",
-            "HEAD",
-        ])
+        .args(["-C", env!("CARGO_MANIFEST_DIR"), "rev-parse", "--abbrev-ref", "HEAD"])
         .output()
         .unwrap()
         .stdout;
@@ -105,50 +100,28 @@ async fn session_turns_stay_in_the_project_folder() {
             }),
         )
         .await;
-    let (status, installed) = h
+    let (status, space) = h
+        .api
+        .call(Method::POST, "/api/spaces", Some(json!({"path": project})))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{space}");
+    let space_id = space["id"].as_str().unwrap().to_owned();
+    let (status, file) = h
         .api
         .call(
             Method::POST,
-            "/api/spaces/install",
-            Some(json!({"source": "builtin:build"})),
+            &format!("/api/spaces/{space_id}/files"),
+            Some(json!({"parentPath": "", "name": "notes", "kind": "doc"})),
         )
         .await;
-    assert_eq!(status, StatusCode::OK, "{installed}");
-    let (status, repo) = h
-        .api
-        .call(
-            Method::POST,
-            "/api/spaces/build/repos",
-            Some(json!({"path": project})),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK, "{repo}");
-    let (status, session) = h
-        .api
-        .call(
-            Method::POST,
-            "/api/spaces/build/sessions",
-            Some(json!({"title": "Fence probe", "repoId": repo["id"]})),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK, "{session}");
-    let session_id = session["id"].as_str().unwrap().to_owned();
-    assert!(session["branchName"].is_null(), "{session}");
+    assert_eq!(status, StatusCode::OK, "{file}");
+    let path = file["path"].as_str().unwrap().to_owned();
     let after = std::process::Command::new("git")
-        .args([
-            "-C",
-            env!("CARGO_MANIFEST_DIR"),
-            "rev-parse",
-            "--abbrev-ref",
-            "HEAD",
-        ])
+        .args(["-C", env!("CARGO_MANIFEST_DIR"), "rev-parse", "--abbrev-ref", "HEAD"])
         .output()
         .unwrap()
         .stdout;
-    assert_eq!(
-        after, checkout_branch,
-        "a project inside another repository switched its branch"
-    );
+    assert_eq!(after, checkout_branch, "a Space inside another repository switched its branch");
 
     let scout_task = json!({"steps": [
         step("bash", json!({"command": "echo scout > scout.txt && pwd -P"})),
@@ -165,8 +138,8 @@ async fn session_turns_stay_in_the_project_folder() {
         .api
         .call(
             Method::POST,
-            &format!("/api/spaces/build/sessions/{session_id}/messages"),
-            Some(json!({"message": main_task.to_string()})),
+            &format!("/api/spaces/{space_id}/files/messages"),
+            Some(json!({"path": path, "message": main_task.to_string()})),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{sent}");
@@ -179,18 +152,18 @@ async fn session_turns_stay_in_the_project_folder() {
     assert_eq!(finished["snapshot"]["state"], "completed", "{finished}");
     wait_processed(&h, "scout").await;
 
-    // Inside the project folder: both agents start and write there.
+    // Inside the Space folder: both agents start and write there.
     assert!(project.join("main.txt").exists());
     assert!(project.join("src/made.txt").exists());
     assert!(
         project.join("scout.txt").exists(),
-        "the teammate works in the project folder"
+        "the teammate works in the Space folder"
     );
-    // File tools cannot write outside the project folder.
+    // File tools cannot write outside the Space folder.
     for name in ["main-write.txt", "scout-write.txt"] {
         assert!(
             !sibling.join(name).exists(),
-            "{name} escaped the project folder"
+            "{name} escaped the Space folder"
         );
     }
     let main = tool_results(&h, false);
@@ -207,12 +180,12 @@ async fn session_turns_stay_in_the_project_folder() {
         "the write tool refuses both writes outside: {main:?} {scout:?}"
     );
 
-    // Removing the project retires the mission; the session cannot start a new turn.
+    // Removing the Space retires the mission; the file chat cannot start a new turn.
     let (status, _) = h
         .api
         .call(
             Method::DELETE,
-            &format!("/api/spaces/build/repos/{}", repo["id"].as_str().unwrap()),
+            &format!("/api/spaces/{space_id}"),
             None,
         )
         .await;
@@ -226,14 +199,14 @@ async fn session_turns_stay_in_the_project_folder() {
         .api
         .call(
             Method::POST,
-            &format!("/api/spaces/build/sessions/{session_id}/messages"),
-            Some(json!({"message": "again"})),
+            &format!("/api/spaces/{space_id}/files/messages"),
+            Some(json!({"path": path, "message": "again"})),
         )
         .await;
     assert!(status.is_client_error(), "{status}: {refused}");
 
     write_artifact(
-        "build_project_fence.json",
+        "space_file_fence.json",
         &json!({"main": main, "scout": scout}),
     );
 }

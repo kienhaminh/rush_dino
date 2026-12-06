@@ -65,10 +65,7 @@ impl std::fmt::Debug for ToolExecutionContext {
             .field("turn", &self.turn)
             .field("mission_id", &self.mission_id)
             .field("hop_count", &self.hop_count)
-            .field(
-                "turn_provider",
-                &self.turn_provider.as_ref().map(|p| p.model()),
-            )
+            .field("turn_provider", &self.turn_provider.as_ref().map(|p| p.model()))
             .field("run_pool", &self.run_pool.is_some())
             .field("cancellation_token", &self.cancellation_token.is_some())
             .finish()

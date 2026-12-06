@@ -8,7 +8,9 @@ use rushdino_security::taint::TaintLevel;
 
 use super::{dispatch_tool_calls, DispatchContext};
 use crate::{
-    react_loop_guard::TurnGuard, runtime_context::ToolExecutionContext, tool_registry::ToolRegistry,
+    react_loop_guard::TurnGuard,
+    runtime_context::ToolExecutionContext,
+    tool_registry::ToolRegistry,
 };
 
 #[tokio::test]
@@ -243,14 +245,11 @@ async fn orchestrator_redacts_secrets_from_tool_output() {
             json!({ "type": "object", "properties": {} })
         }
         async fn execute_with_context(
-            &self,
-            _ctx: &crate::tool_contract::ToolContext,
-            _args: serde_json::Value,
-        ) -> rushdino_common::Result<String> {
-            Ok(
-                "token=top-secret-literal and key=sk-ant-api03-abcdefghijklmnopqrstuvwxyz123456"
-                    .to_owned(),
-            )
+        &self,
+        _ctx: &crate::tool_contract::ToolContext,
+        _args: serde_json::Value,
+    ) -> rushdino_common::Result<String> {
+            Ok("token=top-secret-literal and key=sk-ant-api03-abcdefghijklmnopqrstuvwxyz123456".to_owned())
         }
     }
 
@@ -274,16 +273,8 @@ async fn orchestrator_redacts_secrets_from_tool_output() {
     )
     .await;
 
-    assert!(
-        !outcome.output.contains("top-secret-literal"),
-        "{}",
-        outcome.output
-    );
-    assert!(
-        !outcome.output.contains("sk-ant-api03"),
-        "{}",
-        outcome.output
-    );
+    assert!(!outcome.output.contains("top-secret-literal"), "{}", outcome.output);
+    assert!(!outcome.output.contains("sk-ant-api03"), "{}", outcome.output);
     assert!(outcome.output.contains("[REDACTED:"), "{}", outcome.output);
 }
 
@@ -292,22 +283,18 @@ async fn multi_action_tools_are_concurrency_safe_only_for_read_actions() {
     use crate::tool_contract::Tool;
     let pool = Arc::new(sqlx::SqlitePool::connect(":memory:").await.unwrap());
     rushdino_common::db::run_migrations(&pool).await.unwrap();
-    let msg_store = Arc::new(crate::agent_message_store::AgentMessageStore::new(
-        pool.clone(),
-    ));
+    let msg_store = Arc::new(crate::agent_message_store::AgentMessageStore::new(pool.clone()));
     let agents = Arc::new(crate::agent_manager::AgentManager::with_pool(
         pool.clone(),
         std::path::PathBuf::from("/tmp"),
     ));
 
-    let memory =
-        crate::tools::memory::MemoryTool::new(pool.clone(), msg_store.clone(), agents.clone());
+    let memory = crate::tools::memory::MemoryTool::new(pool.clone(), msg_store.clone(), agents.clone());
     assert!(memory.concurrency_safe_for_args(&json!({"action": "search_memory"})));
     assert!(memory.concurrency_safe_for_args(&json!({"action": "read_self"})));
     assert!(!memory.concurrency_safe_for_args(&json!({"action": "update_self_notes"})));
 
-    let tasks =
-        crate::tools::team_tasks::TeamTasksTool::new(pool.clone(), msg_store, agents.clone());
+    let tasks = crate::tools::team_tasks::TeamTasksTool::new(pool.clone(), msg_store, agents.clone());
     assert!(tasks.concurrency_safe_for_args(&json!({"action": "list"})));
     assert!(tasks.concurrency_safe_for_args(&json!({"action": "get"})));
     assert!(tasks.concurrency_safe_for_args(&json!({"action": "list_agents"})));

@@ -214,11 +214,7 @@ impl AgentMessageStore {
             .await?;
         let mut messages: Vec<AgentMessage> =
             rows.into_iter().map(Self::map_row).collect::<Result<_>>()?;
-        messages.sort_by(|a, b| {
-            a.created_at
-                .cmp(&b.created_at)
-                .then_with(|| a.id.cmp(&b.id))
-        });
+        messages.sort_by(|a, b| a.created_at.cmp(&b.created_at).then_with(|| a.id.cmp(&b.id)));
         Ok(messages)
     }
 
@@ -292,9 +288,11 @@ impl AgentMessageStore {
     /// Fails inbox messages a server restart cut off (never replayed), and asks Main to finish
     /// each interrupted teammate task so the operator still gets a final result.
     pub async fn reconcile_interrupted_processing(&self, reason: &str) -> Result<usize> {
-        let rows = sqlx::query("SELECT id, loop_id FROM agent_messages WHERE state = 'processing'")
-            .fetch_all(self.pool.as_ref())
-            .await?;
+        let rows = sqlx::query(
+            "SELECT id, loop_id FROM agent_messages WHERE state = 'processing'",
+        )
+        .fetch_all(self.pool.as_ref())
+        .await?;
         let ids: Vec<String> = rows
             .iter()
             .map(|row| row.try_get("id"))
@@ -381,11 +379,7 @@ impl AgentMessageStore {
         Ok(true)
     }
 
-    pub async fn fail_undelivered_for_agent(
-        &self,
-        agent_name: &str,
-        reason: &str,
-    ) -> Result<usize> {
+    pub async fn fail_undelivered_for_agent(&self, agent_name: &str, reason: &str) -> Result<usize> {
         let rows = sqlx::query(
             "SELECT id, loop_id FROM agent_messages \
              WHERE to_agent = ?1 AND state IN ('pending', 'processing')",

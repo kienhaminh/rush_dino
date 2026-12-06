@@ -1,7 +1,9 @@
 use super::SendUserTool;
 use crate::{
-    caller::Turn, engine::present_message::PresentMessageResult,
-    runtime_context::ToolExecutionContext, tool_registry::Tool,
+    caller::Turn,
+    runtime_context::ToolExecutionContext,
+    tool_registry::Tool,
+    engine::present_message::PresentMessageResult,
 };
 use serde_json::json;
 use std::sync::Arc;
@@ -61,10 +63,11 @@ async fn send_user_records_notification_and_returns_presentation_envelope() {
         .execute(&*pool)
         .await
         .unwrap();
-    assert!(tool
-        .execute_with_context(&ctx, json!({"text":"too late"}))
-        .await
-        .is_err());
+    assert!(
+        tool.execute_with_context(&ctx, json!({"text":"too late"}))
+            .await
+            .is_err()
+    );
     let count: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM user_notifications WHERE run_id='run-desktop-1'")
             .fetch_one(&*pool)

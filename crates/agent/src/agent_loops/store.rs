@@ -96,8 +96,7 @@ impl AgentLoopStore {
         let quiet_if_empty = input.quiet_if_empty.unwrap_or(false);
 
         let enabled = input.enabled.unwrap_or(true);
-        let next_run_at =
-            enabled.then(|| format_utc(schedule.next_after_in_tz(now, timezone.as_deref())));
+        let next_run_at = enabled.then(|| format_utc(schedule.next_after_in_tz(now, timezone.as_deref())));
         let now_str = format_utc(now);
         let id = Uuid::new_v4().to_string();
 
@@ -195,9 +194,7 @@ impl AgentLoopStore {
         let next_run_at = if !enabled {
             None
         } else if schedule_changed || current.next_run_at.is_none() {
-            Some(format_utc(
-                schedule.next_after_in_tz(now, timezone.as_deref()),
-            ))
+            Some(format_utc(schedule.next_after_in_tz(now, timezone.as_deref())))
         } else {
             current.next_run_at
         };
@@ -338,9 +335,7 @@ impl AgentLoopStore {
         let next_run_at = if loop_item.enabled {
             validate_schedule(loop_item.interval_secs, loop_item.cron_expr.as_deref())
                 .ok()
-                .map(|schedule| {
-                    format_utc(schedule.next_after_in_tz(now, loop_item.timezone.as_deref()))
-                })
+                .map(|schedule| format_utc(schedule.next_after_in_tz(now, loop_item.timezone.as_deref())))
         } else {
             None
         };

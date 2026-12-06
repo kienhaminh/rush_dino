@@ -93,7 +93,13 @@ async fn run_guarded(
     base_taint: TaintLevel,
     event_tx: Option<&mpsc::Sender<StreamingEvent>>,
     redactor: Option<&rushdino_security::SecretRedactor>,
-) -> (String, bool, i64, Option<ToolFailure>, Option<RichContent>) {
+) -> (
+    String,
+    bool,
+    i64,
+    Option<ToolFailure>,
+    Option<RichContent>,
+) {
     let args_str = serde_json::to_string(&invocation.arguments).unwrap_or_default();
     let redacted_args = || match redactor {
         Some(redactor) => redactor.redact(&args_str),
@@ -139,8 +145,9 @@ async fn run_guarded(
             score = scan.score,
             "blocking tool execution: malicious taint level in arguments"
         );
-        let msg = "tool execution blocked: high-confidence prompt injection detected in arguments"
-            .to_owned();
+        let msg =
+            "tool execution blocked: high-confidence prompt injection detected in arguments"
+                .to_owned();
         emit_tool_end(event_tx, invocation, &msg, true).await;
         return (
             msg,

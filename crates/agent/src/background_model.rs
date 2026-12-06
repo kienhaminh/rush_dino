@@ -123,10 +123,7 @@ impl BackgroundModels {
 
     pub(crate) async fn choose(&self, template: &AgentTemplate) -> BackgroundChoice {
         if let (Some(pid), Some(model)) = (
-            template
-                .profile_id
-                .as_deref()
-                .filter(|s| !s.trim().is_empty()),
+            template.profile_id.as_deref().filter(|s| !s.trim().is_empty()),
             template.model.as_deref().filter(|s| !s.trim().is_empty()),
         ) {
             if let Ok(choice) = self.assignment_pinned(pid, model).await {

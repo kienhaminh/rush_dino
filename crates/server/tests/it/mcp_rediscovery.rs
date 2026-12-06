@@ -326,7 +326,10 @@ async fn mcp_tool_set_changes_are_picked_up_live() {
     );
     tokio::time::sleep(Duration::from_millis(200)).await;
     let unchanged = h.turn("after unchanged").await;
-    assert_eq!(unchanged["tools"], added["tools"], "tools bytes changed");
+    assert_eq!(
+        unchanged["tools"], added["tools"],
+        "tools bytes changed"
+    );
     assert_eq!(
         system_of(&unchanged),
         system_of(&added),

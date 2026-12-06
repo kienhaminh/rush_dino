@@ -95,9 +95,7 @@ async fn symlink_to_credentials_toml_is_denied() {
     std::os::unix::fs::symlink(&creds, &link).unwrap();
 
     let tool = make_tool(home_dir.path().to_path_buf());
-    let result = tool
-        .execute(json!({"path": "workspace/innocent.txt"}))
-        .await;
+    let result = tool.execute(json!({"path": "workspace/innocent.txt"})).await;
     assert!(
         result.is_err(),
         "symlink to credentials.toml must be denied"

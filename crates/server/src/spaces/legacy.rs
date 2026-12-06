@@ -99,7 +99,7 @@ pub(crate) async fn import_legacy_spaces(pool: &SqlitePool, data_dir: &Path) -> 
             let old_id: String = row.try_get("id")?;
             let name: String = row.try_get("name")?;
             let path: String = row.try_get("path")?;
-            let space = insert_space(&mut *tx, &name, None, &path).await?;
+            let space = insert_space(&mut tx, &name, None, &path).await?;
             sqlx::query("UPDATE mission_folders SET space_id = ?1 WHERE space_id = ?2")
                 .bind(&space.id)
                 .bind(&old_id)
@@ -440,7 +440,7 @@ async fn import_canvas(
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| canvas.name.clone());
-    let space = insert_space(&mut **tx, &space_name, None, &canvas.space_folder).await?;
+    let space = insert_space(tx, &space_name, None, &canvas.space_folder).await?;
     if canvas.path.is_empty() {
         // The design folder is the Space; its chat stays reachable from Results.
         return insert_result(

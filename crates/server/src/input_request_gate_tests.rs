@@ -92,9 +92,7 @@ async fn invalid_submission_keeps_pending_request_for_a_valid_retry() {
                     "session-1",
                     "conversation-1",
                     Some("run-1"),
-                    InputRequestPayload {
-                        spec: request_spec(),
-                    },
+                    InputRequestPayload { spec: request_spec() },
                 )
                 .await
         }
@@ -194,9 +192,7 @@ async fn request_is_delivered_and_resolves_with_submitted_values() {
                 "session-1",
                 "conv-1",
                 Some("run-1"),
-                InputRequestPayload {
-                    spec: sample_spec(),
-                },
+                InputRequestPayload { spec: sample_spec() },
             )
             .await
     });
@@ -238,9 +234,7 @@ async fn request_times_out_when_unanswered() {
             "session-1",
             "conv-1",
             Some("run-1"),
-            InputRequestPayload {
-                spec: sample_spec(),
-            },
+            InputRequestPayload { spec: sample_spec() },
         )
         .await;
 
@@ -265,26 +259,18 @@ async fn resolve_returns_not_found_after_request_already_resolved() {
                 "session-1",
                 "conv-1",
                 Some("run-1"),
-                InputRequestPayload {
-                    spec: request_spec(),
-                },
+                InputRequestPayload { spec: request_spec() },
             )
             .await
     });
 
     wait_until_pending(&gate, "req-once").await;
-    gate.resolve(
-        "req-once",
-        InputRequestResult::submitted(json!({"mode": "simple"})),
-    )
-    .expect("first resolve should succeed");
+    gate.resolve("req-once", InputRequestResult::submitted(json!({"mode": "simple"})))
+        .expect("first resolve should succeed");
     waiter.await.expect("waiter").expect("result");
 
     let second = gate
-        .resolve(
-            "req-once",
-            InputRequestResult::submitted(json!({"mode": "simple"})),
-        )
+        .resolve("req-once", InputRequestResult::submitted(json!({"mode": "simple"})))
         .expect_err("second resolve must fail with NotFound");
     assert!(second.to_string().contains("not found"), "{second}");
 }
@@ -300,9 +286,7 @@ async fn discard_for_run_cancels_remaining_pending_requests_after_concurrent_res
                 "session-1",
                 "conv-1",
                 Some("run-1"),
-                InputRequestPayload {
-                    spec: request_spec(),
-                },
+                InputRequestPayload { spec: request_spec() },
             )
             .await
         }
@@ -315,9 +299,7 @@ async fn discard_for_run_cancels_remaining_pending_requests_after_concurrent_res
                 "session-1",
                 "conv-1",
                 Some("run-1"),
-                InputRequestPayload {
-                    spec: request_spec(),
-                },
+                InputRequestPayload { spec: request_spec() },
             )
             .await
         }
@@ -330,9 +312,7 @@ async fn discard_for_run_cancels_remaining_pending_requests_after_concurrent_res
                 "session-1",
                 "conv-1",
                 Some("run-2"),
-                InputRequestPayload {
-                    spec: request_spec(),
-                },
+                InputRequestPayload { spec: request_spec() },
             )
             .await
         }

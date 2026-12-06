@@ -80,7 +80,10 @@ pub(crate) async fn pending_edits(pool: &SqlitePool) -> Result<HashSet<EditKey>>
 /// The keys of edits a batch the operation bound cut short already applied: the batch reads its
 /// Observations again from the checkpoint at `after`, so the same edit of the records as they
 /// now stand must not apply twice. Each change names the batch end it came from.
-pub(crate) async fn unfinished_edits(pool: &SqlitePool, after: i64) -> Result<HashSet<EditKey>> {
+pub(crate) async fn unfinished_edits(
+    pool: &SqlitePool,
+    after: i64,
+) -> Result<HashSet<EditKey>> {
     let changes: Vec<DreamChange> = sqlx::query(&format!(
         "SELECT {CHANGE_COLUMNS} FROM dream_changes WHERE status='applied' \
          AND undone_at IS NULL AND json_extract(detail_json,'$.batchThrough') > ?1"

@@ -402,7 +402,12 @@ async fn two_conversations_with_an_added_skill_show_the_breakdown_delta() {
     assert_eq!(response["a"]["figures"]["turns"], 1, "{response}");
     assert_eq!(response["b"]["figures"]["turns"], 1, "{response}");
     let delta = &response["delta"]["meanPromptBreakdown"];
-    for name in ["skillIndex", "l1Static", "history", "toolDefinitions"] {
+    for name in [
+        "skillIndex",
+        "l1Static",
+        "history",
+        "toolDefinitions",
+    ] {
         let expected = part(&second.breakdown, name) - part(&first.breakdown, name);
         assert_close(&delta[name], expected, &format!("{name} in {response}"));
     }

@@ -82,11 +82,7 @@ impl Tool for FakeTool {
         }
     }
 
-    async fn execute_with_context(
-        &self,
-        _: &crate::ToolContext,
-        _: Value,
-    ) -> rushdino_common::Result<String> {
+    async fn execute_with_context(&self, _: &crate::ToolContext, _: Value) -> rushdino_common::Result<String> {
         Ok(String::new())
     }
 }
@@ -267,7 +263,11 @@ fn colliding_tool_names_are_deduplicated_across_builtin_and_mcp_sources() {
         );
     };
 
-    let mut reg_names: Vec<String> = registry.definitions().into_iter().map(|d| d.name).collect();
+    let mut reg_names: Vec<String> = registry
+        .definitions()
+        .into_iter()
+        .map(|d| d.name)
+        .collect();
     reg_names.sort();
     assert_unique(reg_names, "ToolRegistry::definitions");
 

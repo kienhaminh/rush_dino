@@ -161,11 +161,7 @@ fn check_crate_dependencies(root: &Path, errors: &mut Vec<String>) {
 
 fn check_adapter_boundaries(root: &Path, errors: &mut Vec<String>) {
     let mut route_files = Vec::new();
-    collect_files(
-        &root.join("crates/server/src/routes"),
-        ".rs",
-        &mut route_files,
-    );
+    collect_files(&root.join("crates/server/src/routes"), ".rs", &mut route_files);
     for path in route_files {
         let rel = rel_posix(root, &path);
         if rel.ends_with("_tests.rs") {
@@ -249,7 +245,11 @@ fn has_bare_begin_query(text: &str) -> bool {
     false
 }
 
-fn check_sqlite_and_migrations(root: &Path, expected_legacy_hash: &str, errors: &mut Vec<String>) {
+fn check_sqlite_and_migrations(
+    root: &Path,
+    expected_legacy_hash: &str,
+    errors: &mut Vec<String>,
+) {
     let mig_dir = root.join("crates/common/migrations");
     if let Ok(entries) = fs::read_dir(&mig_dir) {
         let mut sqls: Vec<PathBuf> = entries
@@ -571,14 +571,8 @@ fn rejects_security_depending_on_common_and_test_support_in_deps() {
     )
     .unwrap();
     let errors = check_repo(dir.path(), &hash);
-    assert!(
-        errors.iter().any(|e| e.contains("rushdino-common")),
-        "{errors:?}"
-    );
-    assert!(
-        errors.iter().any(|e| e.contains("test-support")),
-        "{errors:?}"
-    );
+    assert!(errors.iter().any(|e| e.contains("rushdino-common")), "{errors:?}");
+    assert!(errors.iter().any(|e| e.contains("test-support")), "{errors:?}");
 }
 
 #[test]
@@ -592,10 +586,7 @@ fn rejects_route_with_sqlx_or_cross_route() {
     )
     .unwrap();
     let errors = check_repo(dir.path(), &hash);
-    assert!(
-        errors.iter().any(|e| e.contains("sqlx::query")),
-        "{errors:?}"
-    );
+    assert!(errors.iter().any(|e| e.contains("sqlx::query")), "{errors:?}");
     assert!(
         errors.iter().any(|e| e.contains("crate::routes::bar")),
         "{errors:?}"
@@ -608,14 +599,8 @@ fn rejects_bad_migration_name_crlf_and_missing_comment() {
     let mig = dir.path().join("crates/common/migrations/bad_name.sql");
     fs::write(&mig, b"CREATE TABLE t (id TEXT);\r\n").unwrap();
     let errors = check_repo(dir.path(), &hash);
-    assert!(
-        errors.iter().any(|e| e.contains("YYYYMMDDHHMMSS")),
-        "{errors:?}"
-    );
-    assert!(
-        errors.iter().any(|e| e.contains("LF line endings")),
-        "{errors:?}"
-    );
+    assert!(errors.iter().any(|e| e.contains("YYYYMMDDHHMMSS")), "{errors:?}");
+    assert!(errors.iter().any(|e| e.contains("LF line endings")), "{errors:?}");
     assert!(
         errors.iter().any(|e| e.contains("'--' contract comment")),
         "{errors:?}"
@@ -638,10 +623,7 @@ fn rejects_legacy_migration_tampering_and_bare_begin() {
         errors.iter().any(|e| e.contains("migrations_legacy")),
         "{errors:?}"
     );
-    assert!(
-        errors.iter().any(|e| e.contains("BEGIN IMMEDIATE")),
-        "{errors:?}"
-    );
+    assert!(errors.iter().any(|e| e.contains("BEGIN IMMEDIATE")), "{errors:?}");
 }
 
 #[test]
@@ -661,10 +643,7 @@ fn rejects_broken_markdown_link_and_missing_docs_json_target() {
     .unwrap();
 
     let errors = check_repo(dir.path(), &hash);
-    assert!(
-        errors.iter().any(|e| e.contains("docs/missing.md")),
-        "{errors:?}"
-    );
+    assert!(errors.iter().any(|e| e.contains("docs/missing.md")), "{errors:?}");
     assert!(
         errors.iter().any(|e| e.contains("broken markdown link")),
         "{errors:?}"

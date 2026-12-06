@@ -38,12 +38,8 @@ impl TypedTool for SkillLoadTool {
     }
 
     fn metadata(&self) -> ToolMetadata {
-        ToolMetadata::builtin(
-            "skill_load",
-            ToolCategory::Skills,
-            ToolAvailability::BaseBot,
-        )
-        .with_concurrency_safe(true)
+        ToolMetadata::builtin("skill_load", ToolCategory::Skills, ToolAvailability::BaseBot)
+            .with_concurrency_safe(true)
     }
 
     fn description(&self) -> &str {

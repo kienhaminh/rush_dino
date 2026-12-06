@@ -309,9 +309,9 @@ async fn unsupported_guidance_targets_are_dropped_with_their_target_in_the_journ
     assert!(
         changes.iter().any(|change| change["operation"] == "add"
             && change["status"] == "dropped"
-            && change["reason"]
-                .as_str()
-                .is_some_and(|reason| reason.contains("unknown bot writer"))),
+            && change["reason"].as_str().is_some_and(
+                |reason| reason.contains("unknown bot writer")
+            )),
         "agent:writer: {journal}"
     );
     write_artifact(

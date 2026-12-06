@@ -227,27 +227,20 @@ impl TelegramManager {
             body["reply_parameters"] =
                 serde_json::json!({ "message_id": reply_to, "allow_sending_without_reply": true });
         }
-        let response =
-            self.client
-                .post(url)
-                .json(&body)
-                .send()
-                .await
-                .map_err(|err| {
-                    // Only pure connect failures guarantee the request never left the client.
-                    if err.is_connect() {
-                        DeliveryError::Transient {
+        let response = self.client.post(url).json(&body).send().await.map_err(|err| {
+            // Only pure connect failures guarantee the request never left the client.
+            if err.is_connect() {
+                DeliveryError::Transient {
                     message: "Telegram API connection failed. Check network access and try again."
                         .to_owned(),
                     retry_after: None,
                 }
-                    } else {
-                        DeliveryError::Permanent(
-                            "Telegram API request failed. Check network access and try again."
-                                .to_owned(),
-                        )
-                    }
-                })?;
+            } else {
+                DeliveryError::Permanent(
+                    "Telegram API request failed. Check network access and try again.".to_owned(),
+                )
+            }
+        })?;
         let sent: serde_json::Value = parse_delivery_response(response).await?;
         Ok(serde_json::from_value::<SentMessage>(sent)
             .map(|sent| sent.message_id)
@@ -303,10 +296,12 @@ async fn parse_telegram_api_body<T: serde::de::DeserializeOwned>(
                 message: "Telegram API rate limit exceeded (429).".to_owned(),
                 retry_after,
             }),
-            Some(code @ 502..=504) => ParsedTelegramError::Delivery(DeliveryError::Transient {
-                message: format!("Telegram API returned transient error {code}."),
-                retry_after: None,
-            }),
+            Some(code @ 502..=504) => {
+                ParsedTelegramError::Delivery(DeliveryError::Transient {
+                    message: format!("Telegram API returned transient error {code}."),
+                    retry_after: None,
+                })
+            }
             Some(code) => ParsedTelegramError::Delivery(DeliveryError::Permanent(format!(
                 "Telegram API returned error {code}."
             ))),

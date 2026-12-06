@@ -28,10 +28,7 @@ fn uses_main_bot_from_db_and_ignores_legacy_core_markdown_files() {
         "HEARTBEAT.md",
         "BOOT.md",
     ] {
-        assert!(
-            !home.path().join(legacy).exists(),
-            "should not seed {legacy}"
-        );
+        assert!(!home.path().join(legacy).exists(), "should not seed {legacy}");
     }
     std::fs::write(home.path().join("IDENTITY.md"), "Legacy Identity").unwrap();
     std::fs::write(home.path().join("SOUL.md"), "Legacy Soul").unwrap();

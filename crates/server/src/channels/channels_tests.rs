@@ -116,13 +116,13 @@ fn the_card_keeps_outside_text_on_one_line() {
 
 #[tokio::test]
 async fn outbox_persists_retry_backoff_and_avoids_head_of_line_starvation() {
-    use async_trait::async_trait;
-    use sqlx::Row;
     use std::{
         collections::{HashMap, HashSet},
         sync::{Arc, Mutex},
         time::Duration,
     };
+    use async_trait::async_trait;
+    use sqlx::Row;
 
     use super::platform::{ChannelPlatform, ChannelPlatformRegistry, DeliveryError};
 
@@ -209,11 +209,10 @@ async fn outbox_persists_retry_backoff_and_avoids_head_of_line_starvation() {
     super::outbox::recover_interrupted_sends(&pool)
         .await
         .unwrap();
-    let stuck =
-        sqlx::query("SELECT state, next_attempt_at FROM channel_messages WHERE id = 'm-stuck'")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    let stuck = sqlx::query("SELECT state, next_attempt_at FROM channel_messages WHERE id = 'm-stuck'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     assert_eq!(stuck.get::<String, _>("state"), "failed");
     assert_eq!(stuck.get::<Option<i64>, _>("next_attempt_at"), None);
 
@@ -226,12 +225,10 @@ async fn outbox_persists_retry_backoff_and_avoids_head_of_line_starvation() {
     // First pass: m-flaky backs off in SQLite and m-ready still delivers.
     super::outbox::send_pending(&pool, &registry).await.unwrap();
     assert_eq!(*stub.delivered.lock().unwrap(), vec!["ready".to_owned()]);
-    let flaky = sqlx::query(
-        "SELECT state, attempts, next_attempt_at FROM channel_messages WHERE id = 'm-flaky'",
-    )
-    .fetch_one(&pool)
-    .await
-    .unwrap();
+    let flaky = sqlx::query("SELECT state, attempts, next_attempt_at FROM channel_messages WHERE id = 'm-flaky'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     assert_eq!(flaky.get::<String, _>("state"), "pending");
     assert_eq!(flaky.get::<i64, _>("attempts"), 1);
     assert!(flaky.get::<Option<i64>, _>("next_attempt_at").is_some());
@@ -262,12 +259,10 @@ async fn outbox_persists_retry_backoff_and_avoids_head_of_line_starvation() {
             .await
             .unwrap();
         super::outbox::send_pending(&pool, &registry).await.unwrap();
-        let row = sqlx::query(
-            "SELECT state, attempts, next_attempt_at FROM channel_messages WHERE id = 'm-flaky'",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap();
+        let row = sqlx::query("SELECT state, attempts, next_attempt_at FROM channel_messages WHERE id = 'm-flaky'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
         assert_eq!(row.get::<i64, _>("attempts"), expected_attempts);
         if expected_attempts < 3 {
             assert_eq!(row.get::<String, _>("state"), "pending");

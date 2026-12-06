@@ -183,9 +183,6 @@ async fn build_server(
         inbox_enabled: true,
         claim_tags: None,
         temperament: None,
-        space_owner: None,
-        space_id: None,
-        space_lead: false,
     })
     .await
     .expect("seed agent");

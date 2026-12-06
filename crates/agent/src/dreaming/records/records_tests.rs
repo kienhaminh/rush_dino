@@ -93,7 +93,9 @@ async fn unsupported_guidance_targets_never_apply_but_can_be_retired() {
         let operation = if id == "old" { "retire" } else { "add" };
         sqlx::query("INSERT INTO dream_changes (id, dream_id, operation, record_id, status, created_at) VALUES (?1, 'dream', ?2, ?1, 'proposed', 'now')").bind(id).bind(operation).execute(&pool).await.unwrap();
     }
-    let journal = super::journal(&pool, 100).await.unwrap();
+    let journal = super::journal(&pool, 100)
+        .await
+        .unwrap();
     // A live item on a target that is not delivered says so in the journal.
     let old = journal.iter().find(|change| change.id == "old").unwrap();
     assert!(old.detail["deliveryWarning"].as_str().is_some(), "{old:?}");
@@ -275,7 +277,9 @@ async fn undo_refuses_a_record_that_moved_on_and_a_removal_blocks_its_twin() {
         .unwrap();
     let error = super::undo(&pool, "moved", "wrong").await.unwrap_err();
     assert!(error.to_string().contains("changed since"), "{error}");
-    let changelog = super::changelog(&pool, 10).await.unwrap();
+    let changelog = super::changelog(&pool, 10)
+        .await
+        .unwrap();
     let undoable = |id: &str| changelog.iter().find(|c| c.id == id).unwrap().undoable;
     assert!(
         !undoable("moved"),
@@ -309,7 +313,9 @@ async fn a_deleted_guidance_item_keeps_its_kind_attribute_and_text_in_the_change
     sqlx::query("INSERT INTO derived_records (id, kind, subject, attribute, claim_scope, polarity, target, text, status, version, created_at, updated_at) VALUES ('brief', 'guidance', 'team', 'reply length', 'global', 'positive', 'main', 'When replying, be brief.', 'active', 1, 'now', 'now')").execute(&pool).await.unwrap();
     sqlx::query("INSERT INTO dream_changes (id, dream_id, operation, record_id, base_version, reason, status, created_at) VALUES ('delete', 'dream', 'delete', 'brief', 1, 'withdrawn', 'proposed', 'now')").execute(&pool).await.unwrap();
     apply(&pool, "delete").await.unwrap();
-    let changelog = super::changelog(&pool, 10).await.unwrap();
+    let changelog = super::changelog(&pool, 10)
+        .await
+        .unwrap();
     let deleted = changelog
         .iter()
         .find(|change| change.id == "delete")

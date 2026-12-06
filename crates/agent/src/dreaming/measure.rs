@@ -98,10 +98,7 @@ impl Effect {
 }
 
 /// The measured effect of each Guidance item, by record id.
-pub async fn effects(
-    pool: &SqlitePool,
-    settings: &DreamingConfig,
-) -> Result<HashMap<String, Effect>> {
+pub async fn effects(pool: &SqlitePool, settings: &DreamingConfig) -> Result<HashMap<String, Effect>> {
     let rows = sqlx::query(&format!(
         "SELECT r.id, COALESCE(SUM(m.opportunity),0) AS opportunities, \
              COALESCE(SUM(m.opportunity AND m.complied),0) AS complied, \
@@ -259,14 +256,16 @@ pub async fn health_digest(
     )
     .fetch_one(pool)
     .await?;
-    let sim_stale_model: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM dream_sim_entries WHERE status='stale_model'")
-            .fetch_one(pool)
-            .await?;
-    let sim_rejected: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM dream_sim_entries WHERE status='rejected'")
-            .fetch_one(pool)
-            .await?;
+    let sim_stale_model: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM dream_sim_entries WHERE status='stale_model'",
+    )
+    .fetch_one(pool)
+    .await?;
+    let sim_rejected: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM dream_sim_entries WHERE status='rejected'",
+    )
+    .fetch_one(pool)
+    .await?;
     let tool_errors_7d: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM observations WHERE kind='trace' AND created_at >= ?1",
     )
@@ -284,10 +283,11 @@ pub async fn health_digest(
     )
     .fetch_one(pool)
     .await?;
-    let queued_learning_agenda: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM dream_learning_agenda WHERE status='queued'")
-            .fetch_one(pool)
-            .await?;
+    let queued_learning_agenda: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM dream_learning_agenda WHERE status='queued'",
+    )
+    .fetch_one(pool)
+    .await?;
     let flagged_research_briefs: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM dream_research_briefs WHERE lint_status='flagged'",
     )
@@ -606,9 +606,13 @@ impl Measurer<'_> {
         reason: String,
         effect: serde_json::Value,
     ) -> Result<()> {
-        if records::turned_down_edit(self.pool, "retire", std::slice::from_ref(&item.id))
-            .await?
-            .is_some()
+        if records::turned_down_edit(
+            self.pool,
+            "retire",
+            std::slice::from_ref(&item.id),
+        )
+        .await?
+        .is_some()
         {
             return Ok(());
         }

@@ -105,18 +105,20 @@ pub async fn connect_profile_oauth_status(
             message: None,
         }));
     }
-    Ok(Json(match state.pending_oauth.outcome(&query.session_id) {
-        Some(OAuthOutcome::Connected) => OAuthStatusResponse {
-            status: "connected",
-            message: None,
+    Ok(Json(
+        match state.pending_oauth.outcome(&query.session_id) {
+            Some(OAuthOutcome::Connected) => OAuthStatusResponse {
+                status: "connected",
+                message: None,
+            },
+            Some(OAuthOutcome::Failed(message)) => OAuthStatusResponse {
+                status: "failed",
+                message: Some(message),
+            },
+            None => OAuthStatusResponse {
+                status: "expired",
+                message: None,
+            },
         },
-        Some(OAuthOutcome::Failed(message)) => OAuthStatusResponse {
-            status: "failed",
-            message: Some(message),
-        },
-        None => OAuthStatusResponse {
-            status: "expired",
-            message: None,
-        },
-    }))
+    ))
 }

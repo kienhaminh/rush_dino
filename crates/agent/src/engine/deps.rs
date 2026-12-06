@@ -99,13 +99,11 @@ pub fn build_engine_deps(
     let jev = jev.map(|client| Arc::new((*client).clone().with_usage_store(usage_store.clone())));
     let redactor = shared_redactor
         .unwrap_or_else(|| Arc::new(rushdino_security::SecretRedactor::new(trace_secrets)));
-    let tool_metrics = Arc::new(
-        crate::tool_call_metrics::ToolCallMetricsStore::with_redactor(
-            pool.clone(),
-            jev.clone().filter(|_| config.tool_evaluation),
-            redactor.clone(),
-        ),
-    );
+    let tool_metrics = Arc::new(crate::tool_call_metrics::ToolCallMetricsStore::with_redactor(
+        pool.clone(),
+        jev.clone().filter(|_| config.tool_evaluation),
+        redactor.clone(),
+    ));
     let tracer = TraceStore::with_redactor(
         pool.clone(),
         redactor,

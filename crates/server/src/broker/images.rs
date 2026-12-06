@@ -28,7 +28,10 @@ impl ImageGenerator for LocalSystemBroker {
         service.generate(&local_clis, request).await
     }
 
-    async fn generate_antigravity_image(&self, request: ImageGenerationRequest) -> Result<Vec<u8>> {
+    async fn generate_antigravity_image(
+        &self,
+        request: ImageGenerationRequest,
+    ) -> Result<Vec<u8>> {
         let _active = self.antigravity_active.lock().await;
         let local_clis = self.live_local_clis()?;
         let binary = local_clis.locate_antigravity().ok_or_else(|| {

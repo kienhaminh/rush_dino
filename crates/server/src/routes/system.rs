@@ -7,7 +7,9 @@ use rushdino_providers::types::ThinkingLevel;
 use crate::attention_service::{self, AttentionResponse};
 use crate::provider_runtime::provider_kind_label;
 use crate::state::AppState;
-use crate::system_diagnostics::{self, DoctorReportResponse, SystemSummaryResponse};
+use crate::system_diagnostics::{
+    self, DoctorReportResponse, SystemSummaryResponse,
+};
 
 /// `GET /api/attention` — unified inbox of questions, paused bots, active blockers/reviews,
 /// failed recurring routines, and spend-budget alerts.
@@ -77,9 +79,7 @@ pub struct RegisteredToolsResponse {
     pub tools: Vec<RegisteredToolItem>,
 }
 
-pub async fn get_system_prompt(
-    State(state): State<AppState>,
-) -> Result<Json<SystemPromptResponse>> {
+pub async fn get_system_prompt(State(state): State<AppState>) -> Result<Json<SystemPromptResponse>> {
     let engine = state.runtime.engine()?;
     let skills = engine
         .skill_manager()

@@ -215,14 +215,12 @@ fn modified_at(meta: &std::fs::Metadata) -> Option<String> {
     meta.modified().ok().map(iso)
 }
 
-fn blocking<T: Send + 'static>(
+async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> Result<T> + Send + 'static,
-) -> impl std::future::Future<Output = Result<T>> {
-    async move {
-        tokio::task::spawn_blocking(work)
-            .await
-            .map_err(|err| AppError::Agent(err.to_string()))?
-    }
+) -> Result<T> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|err| AppError::Agent(err.to_string()))?
 }
 
 /// The Space's tree: folders and files, a `*.canvas` bundle as one entry, `.rushdino` left out.
@@ -431,7 +429,7 @@ pub async fn entry(root: &Path, rel: &str) -> Result<TreeEntry> {
                 .unwrap_or(0)
         });
         Ok(TreeEntry {
-            size: (!meta.is_dir()).then(|| meta.len()),
+            size: (!meta.is_dir()).then_some(meta.len()),
             modified_at: modified_at(&meta),
             child_count,
             last_editor: None,

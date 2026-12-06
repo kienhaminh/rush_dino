@@ -69,9 +69,9 @@ pub(crate) async fn begin(pool: &SqlitePool) -> Result<DreamRun> {
     .await;
     match inserted {
         Ok(_) => get(pool, &id).await,
-        Err(sqlx::Error::Database(error)) if error.is_unique_violation() => {
-            Err(AppError::Conflict("a dream is already running".to_owned()))
-        }
+        Err(sqlx::Error::Database(error)) if error.is_unique_violation() => Err(
+            AppError::Conflict("a dream is already running".to_owned()),
+        ),
         Err(error) => Err(error.into()),
     }
 }
@@ -215,11 +215,11 @@ pub async fn pending_skill_reviews(pool: &SqlitePool) -> Result<Vec<PendingSkill
 
 /// When the last scheduled or manual dream started, if any did.
 pub async fn last_started(pool: &SqlitePool) -> Result<Option<String>> {
-    Ok(
-        sqlx::query_scalar("SELECT started_at FROM dream_runs ORDER BY started_at DESC LIMIT 1")
-            .fetch_optional(pool)
-            .await?,
+    Ok(sqlx::query_scalar(
+        "SELECT started_at FROM dream_runs ORDER BY started_at DESC LIMIT 1",
     )
+    .fetch_optional(pool)
+    .await?)
 }
 
 pub(crate) async fn checkpoint(pool: &SqlitePool) -> Result<Checkpoint> {
@@ -239,7 +239,10 @@ pub(crate) async fn checkpoint(pool: &SqlitePool) -> Result<Checkpoint> {
 }
 
 /// Moves the checkpoint forward, never back.
-pub(crate) async fn advance(tx: &mut Transaction<'_, Sqlite>, to: Checkpoint) -> Result<()> {
+pub(crate) async fn advance(
+    tx: &mut Transaction<'_, Sqlite>,
+    to: Checkpoint,
+) -> Result<()> {
     sqlx::query(
         "INSERT INTO dream_checkpoints (singleton,message_rowid,tool_rowid,observation_sequence,updated_at) \
          VALUES (1,?1,?2,?3,?4) ON CONFLICT(singleton) DO UPDATE SET \
@@ -283,7 +286,10 @@ pub(crate) async fn measured_rowid(pool: &SqlitePool) -> Result<i64> {
 }
 
 /// Moves the measured reply forward, never back.
-pub(crate) async fn advance_measured(tx: &mut Transaction<'_, Sqlite>, rowid: i64) -> Result<()> {
+pub(crate) async fn advance_measured(
+    tx: &mut Transaction<'_, Sqlite>,
+    rowid: i64,
+) -> Result<()> {
     sqlx::query(
         "INSERT INTO dream_checkpoints (singleton,measured_rowid,updated_at) VALUES (1,?1,?2) \
          ON CONFLICT(singleton) DO UPDATE SET measured_rowid=MAX(measured_rowid,excluded.measured_rowid), \

@@ -545,11 +545,7 @@ async fn disconnected_provider_allows_read_routes() {
         })),
     )
     .await;
-    assert_eq!(
-        create_status,
-        StatusCode::OK,
-        "offline POST /api/agents returned {created}"
-    );
+    assert_eq!(create_status, StatusCode::OK, "offline POST /api/agents returned {created}");
     assert_eq!(created["id"], "projects-manager");
     assert_eq!(created["name"], "Projects Manager");
     assert_eq!(created["rules"], "Always coordinate deliverables cleanly.");
@@ -565,13 +561,8 @@ async fn disconnected_provider_allows_read_routes() {
     // The starter catalog is gone; `catalog` now reads as a bot id that does not exist.
     let (cat_status, _) = send_json(&app, Method::GET, "/api/agents/catalog", None).await;
     assert_eq!(cat_status, StatusCode::NOT_FOUND);
-    let (install_status, _) = send_json(
-        &app,
-        Method::POST,
-        "/api/agents/catalog/scout/install",
-        None,
-    )
-    .await;
+    let (install_status, _) =
+        send_json(&app, Method::POST, "/api/agents/catalog/scout/install", None).await;
     assert_eq!(install_status, StatusCode::NOT_FOUND);
 
     let _ = std::fs::remove_dir_all(&home);
@@ -652,7 +643,10 @@ async fn attention_inbox_and_budget_config_patch_work_end_to_end() {
 
 #[tokio::test]
 async fn kanban_board_tasks_crud_and_dispatch_work_end_to_end() {
-    let home = std::env::temp_dir().join(format!("rushdino-board-tasks-{}", uuid::Uuid::new_v4()));
+    let home = std::env::temp_dir().join(format!(
+        "rushdino-board-tasks-{}",
+        uuid::Uuid::new_v4()
+    ));
     let (app, state) = create_test_app(&home).await;
 
     let (create_status, created) = send_json(
@@ -698,15 +692,21 @@ async fn kanban_board_tasks_crud_and_dispatch_work_end_to_end() {
     assert_eq!(dispatched["task"]["status"], "in_progress");
     assert!(dispatched["messageId"].as_str().is_some());
 
-    let msg_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM agent_messages WHERE id = ?1")
-        .bind(dispatched["messageId"].as_str().unwrap())
-        .fetch_one(state.pool().as_ref())
-        .await
-        .unwrap();
+    let msg_count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM agent_messages WHERE id = ?1")
+            .bind(dispatched["messageId"].as_str().unwrap())
+            .fetch_one(state.pool().as_ref())
+            .await
+            .unwrap();
     assert_eq!(msg_count, 1);
 
-    let (del_status, deleted) =
-        send_json(&app, Method::DELETE, &format!("/api/tasks/{task_id}"), None).await;
+    let (del_status, deleted) = send_json(
+        &app,
+        Method::DELETE,
+        &format!("/api/tasks/{task_id}"),
+        None,
+    )
+    .await;
     assert_eq!(del_status, StatusCode::OK, "{deleted}");
     assert_eq!(deleted["deleted"], true);
 
