@@ -13,7 +13,8 @@ use gpui_component::{Icon, IconName, h_flex, scroll::ScrollableElement as _, tex
 
 use crate::client::LiveStreamDraft;
 use crate::models::{
-    AgentMood, AgentSummary, ChatMessage, ConversationRun, InputRequest, TeamMessage, turn_senders,
+    AgentMood, AgentSummary, ChatMessage, ChatRole, ConversationRun, InputRequest, TeamMessage,
+    turn_senders,
 };
 use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
 use crate::theme::{
@@ -527,19 +528,16 @@ pub(crate) fn build_transcript_plan_with_older(
         }
     }
 
-    if let Some(run) = active_run.filter(|_| {
+    // A reply shows once, complete: the text being written is never streamed into the chat.
+    if let Some(run) = active_run.filter(|run| {
         should_show_active_run_bubble(active_bot.is_main, active_run, has_pending_requests)
+            && !run_just_spoke(run, combined_messages)
     }) {
-        let matching_draft = live_draft.filter(|d| {
-            d.run_id == run.id && (!d.text.is_empty() || !d.thinking.is_empty())
-        });
         keys.push(format!("active-run:{}", run.id));
         rows.push(TranscriptRow::ActiveRun {
             run: run.clone(),
-            live_text: matching_draft
-                .filter(|d| !d.text.is_empty())
-                .map(|d| SharedString::from(d.text.clone())),
-            live_len: matching_draft.map_or(0, |d| d.text.len()),
+            live_text: None,
+            live_len: 0,
             trace_id: run.trace_id.clone().filter(|_| developer_mode),
             extra_top: SENDER_CHANGE_EXTRA,
         });
@@ -563,8 +561,8 @@ pub(crate) fn build_transcript_plan_with_older(
                 trace_id: None,
                 plan: Vec::new(),
             },
-            live_text: (!draft.text.is_empty()).then(|| SharedString::from(draft.text.clone())),
-            live_len: draft.text.len(),
+            live_text: None,
+            live_len: 0,
             trace_id: None,
             extra_top: SENDER_CHANGE_EXTRA,
         });
@@ -842,6 +840,26 @@ fn render_transcript_row(
         .pb(bottom_pad)
         .child(v_flex().w_full().max_w(COLUMN_MAX_WIDTH).child(inner))
         .into_any_element()
+}
+
+/// Whether the newest message in the chat is this run's own: then its status row stays hidden
+/// under it until the bot starts its next tool.
+pub(crate) fn run_just_spoke(run: &ConversationRun, messages: &[ChatMessage]) -> bool {
+    let has_tool = run.active_tool.as_deref().is_some_and(|t| !t.trim().is_empty());
+    let Some(run_trace) = run.trace_id.as_deref().filter(|_| !has_tool) else {
+        return false;
+    };
+    messages
+        .iter()
+        .rev()
+        .find(|m| {
+            m.role != ChatRole::Tool && !(m.role == ChatRole::Assistant && m.tool_calls.is_some())
+        })
+        .is_some_and(|m| {
+            m.role == ChatRole::Assistant
+                && m.trace_id.as_deref() == Some(run_trace)
+                && !m.display_content().trim().is_empty()
+        })
 }
 
 pub(crate) fn should_show_active_run_bubble(
