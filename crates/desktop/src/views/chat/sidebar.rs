@@ -36,7 +36,7 @@ fn conversation_source_label(source: &str) -> String {
 const SIDEBAR_WIDTH: f32 = crate::theme::PAGE_SIDEBAR_WIDTH;
 
 const PEER_AVATAR_SIZE: f32 = 56.0;
-const MAIN_AVATAR_SIZE: f32 = PEER_AVATAR_SIZE * 2.0;
+const MAIN_AVATAR_SIZE: f32 = PEER_AVATAR_SIZE * 1.5;
 
 pub fn render_sidebar(
     view: &ChatView,
