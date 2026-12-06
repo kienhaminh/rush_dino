@@ -1,8 +1,7 @@
 //! Developer-only ablation: can bots coordinate with no bundled skills?
 //!
 //! Two arms on the same model: `skills` (as shipped) and `no_skills` (every
-//! bundled skill disabled, so the prompt no longer asks for
-//! `team-coordination`). Each arm runs the same team scenarios, scored on what
+//! bundled skill disabled). Each arm runs the same team scenarios, scored on what
 //! the bots did (definitions, board rows, inbox messages, replies), never on
 //! wording.
 //!

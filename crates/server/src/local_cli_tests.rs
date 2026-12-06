@@ -85,13 +85,11 @@ fn detect_all_reports_installed_and_missing_clis_from_shims() {
         assert!(claude.path.is_none());
     }
 
-    for missing in ["opencode"] {
-        let entry = find(missing);
-        assert!(!entry.available, "{missing} should be unavailable");
-        assert!(entry.path.is_none(), "{missing} should have no path");
-        assert!(!entry.capabilities.is_empty());
-        assert!(!entry.usage_hint.is_empty());
-    }
+    let opencode = find("opencode");
+    assert!(!opencode.available, "opencode should be unavailable");
+    assert!(opencode.path.is_none(), "opencode should have no path");
+    assert!(!opencode.capabilities.is_empty());
+    assert!(!opencode.usage_hint.is_empty());
 }
 
 #[test]
