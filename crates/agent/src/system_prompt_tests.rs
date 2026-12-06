@@ -28,7 +28,7 @@ fn a_session_that_loads_skills_gets_pointers_not_the_guidance() {
         .map(tool)
         .to_vec();
     let prompt = build_system_prompt(params);
-    assert!(prompt.contains("load `team-coordination`"));
+    assert!(!prompt.contains("team-coordination"));
     assert!(prompt.contains(OPERATOR_ADMIN_NOTE));
     assert!(prompt.contains("create_agent"));
     assert!(prompt.contains("update_agent"));

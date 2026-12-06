@@ -33,9 +33,6 @@
 //!
 //! The scorecard goes to `$CARGO_TARGET_TMPDIR/main_agent_eval.md` and the
 //! transcripts to `main_agent_eval.json`. Cost leaves out models without a price.
-//! The separate handoff skill pilot runs with `RUSHDINO_SKILL_PILOT=1 cargo test
-//! -p rushdino-server --test eval handoff_skill_pilot -- --ignored --nocapture` and writes
-//! `handoff_skill_pilot.json`; it never changes an installed skill.
 
 #[allow(dead_code)]
 #[path = "../support/mod.rs"]
@@ -47,7 +44,6 @@ mod harness;
 mod judge;
 mod oauth;
 mod scenarios;
-mod skill_pilot;
 
 use std::{
     collections::{BTreeMap, VecDeque},
