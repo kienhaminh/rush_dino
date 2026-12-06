@@ -36,7 +36,7 @@ pub(super) fn avatar_picker(
     size: f32,
     cx: &App,
 ) -> AnyElement {
-    if agent.is_none_or(|a| a.space_owner.is_some()) {
+    if agent.is_none() {
         return render_bot_avatar(agent, bot_id, size, cx);
     }
     let face = resolve_shown_avatar(agent, bot_id);

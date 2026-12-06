@@ -7,7 +7,6 @@ pub struct BotFormValues {
     pub description: String,
     pub model: String,
     pub system_prompt: String,
-    pub space_id: String,
 }
 
 /// Validates bot form fields before submitting `POST /api/agents`.
@@ -56,8 +55,6 @@ pub fn build_persist_request(values: &BotFormValues) -> PersistAgentRequest {
         let trimmed = raw.trim();
         (!trimmed.is_empty()).then(|| trimmed.to_owned())
     };
-    let space_id = opt_field(&values.space_id);
-    let space_lead = space_id.as_ref().map(|_| false);
 
     PersistAgentRequest {
         name: raw_name.to_owned(),
@@ -67,8 +64,6 @@ pub fn build_persist_request(values: &BotFormValues) -> PersistAgentRequest {
         data_capable: false,
         model: opt_field(&values.model),
         effort: None,
-        space_id,
-        space_lead,
         create: true,
         ..Default::default()
     }
@@ -95,9 +90,6 @@ mod tests {
             temperament: None,
             color: None,
             avatar: None,
-            space_owner: None,
-            space_id: None,
-            space_lead: false,
             team_role: None,
             reports_to: None,
             autopull_paused: false,
@@ -131,7 +123,6 @@ mod tests {
         let valid = BotFormValues {
             name: "Planner".to_owned(),
             display_name: "Lead Planner".to_owned(),
-            space_id: "build".to_owned(),
             ..Default::default()
         };
         assert!(validate_bot_form(&valid, &existing).is_ok());
@@ -145,14 +136,11 @@ mod tests {
             description: "Assists".into(),
             model: " ".into(),
             system_prompt: "Be helpful.".into(),
-            space_id: "build".into(),
         });
         assert!(req.create);
         assert_eq!(req.name, "helper");
         assert_eq!(req.display_name.as_deref(), Some("helper"));
         assert_eq!(req.description.as_deref(), Some("Assists"));
         assert_eq!(req.model, None);
-        assert_eq!(req.space_id.as_deref(), Some("build"));
-        assert_eq!(req.space_lead, Some(false));
     }
 }

@@ -11,13 +11,10 @@ use tokio::sync::mpsc;
 use crate::client::signer::Signer;
 use crate::models::{
     AgentListResponse, AgentSetupPatch, AgentSummary, AttentionResponse, AvailableModel,
-    BotTaskListResponse, BotTelegramStatus, BundledSpaceSpec, ChatSteering, CliProviderStatus,
+    BotTaskListResponse, BotTelegramStatus, ChatSteering, CliProviderStatus,
     CompactConversationResponse, ConversationHistory, ConversationListResponse, ConversationRun,
     ConversationUpdates, CreateConversationRequest, DictationCapabilities, HealthResponse,
-    InputRequestDecision, InputRequestResponse, InputRequestStatus, InstallSpaceRequest,
-    PersistAgentRequest, ProviderProfileSummary, QuerySpaceRequest, RunDetailResponse, SpaceView,
-    SubscriptionMetrics, SystemCapabilitiesResponse, TeamActivityPage, ToggleSpaceRequest,
-    UninstallSpaceResponse, UpdateMode, UpdateStatusSnapshot,
+    InputRequestDecision, InputRequestResponse, InputRequestStatus, PersistAgentRequest, ProviderProfileSummary, RunDetailResponse, SubscriptionMetrics, SystemCapabilitiesResponse, TeamActivityPage, UpdateMode, UpdateStatusSnapshot,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
@@ -638,67 +635,6 @@ impl ApiClient {
         self.post_json(
             &format!("/api/agents/{}/assign", Self::path_segment(agent_id)),
             Some(&body),
-        )
-        .await
-    }
-
-    // --- Spaces ---
-
-    pub async fn list_spaces(&self) -> Result<Vec<SpaceView>, ApiError> {
-        self.get("/api/spaces").await
-    }
-
-    pub async fn list_space_catalog(&self) -> Result<Vec<BundledSpaceSpec>, ApiError> {
-        self.get("/api/spaces/catalog").await
-    }
-
-    pub async fn install_space(&self, source: &str) -> Result<SpaceView, ApiError> {
-        let body = serde_json::to_value(InstallSpaceRequest {
-            source: source.to_owned(),
-        })
-        .map_err(|e| ApiError::new(e.to_string(), None, None))?;
-        self.post_json("/api/spaces/install", Some(&body)).await
-    }
-
-    pub async fn toggle_space(
-        &self,
-        space_id: &str,
-        enabled: Option<bool>,
-    ) -> Result<SpaceView, ApiError> {
-        let body = serde_json::to_value(ToggleSpaceRequest { enabled })
-            .map_err(|e| ApiError::new(e.to_string(), None, None))?;
-        self.post_json(
-            &format!("/api/spaces/{}/toggle", Self::path_segment(space_id)),
-            Some(&body),
-        )
-        .await
-    }
-
-    pub async fn query_space(
-        &self,
-        space_id: &str,
-        tool: &str,
-        args: Value,
-    ) -> Result<Value, ApiError> {
-        let body = serde_json::to_value(QuerySpaceRequest {
-            tool: tool.to_owned(),
-            args,
-        })
-        .map_err(|e| ApiError::new(e.to_string(), None, None))?;
-        self.post_json(
-            &format!("/api/spaces/{}/query", Self::path_segment(space_id)),
-            Some(&body),
-        )
-        .await
-    }
-
-    pub async fn uninstall_space(
-        &self,
-        space_id: &str,
-    ) -> Result<UninstallSpaceResponse, ApiError> {
-        self.post_json(
-            &format!("/api/spaces/{}/uninstall", Self::path_segment(space_id)),
-            None,
         )
         .await
     }

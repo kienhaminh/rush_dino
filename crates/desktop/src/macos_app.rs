@@ -1,7 +1,6 @@
 //! macOS application identity, Dock/Cmd+Tab icon, dynamic window titles, and About panel.
 
 use crate::state::NavSection;
-use crate::views::spaces::helpers::display_space_name;
 
 pub const APP_NAME: &str = "RushDino";
 pub const APP_BUNDLE_ID: &str = "ai.rushdino.desktop";
@@ -12,12 +11,12 @@ pub const APP_COPYRIGHT: &str = "Copyright © 2026 RushDino. All rights reserved
 #[cfg(target_os = "macos")]
 pub const APP_ICON_ICNS: &[u8] = include_bytes!("../assets/macos/AppIcon.icns");
 
-/// Computes the native macOS window title for the active section and open Space.
-pub fn window_title(section: NavSection, active_space_id: Option<&str>) -> String {
+/// Computes the native macOS window title for the active section and open Space's name.
+pub fn window_title(section: NavSection, active_space: Option<&str>) -> String {
     match section {
         NavSection::Chat => APP_NAME.to_owned(),
-        NavSection::Spaces => match active_space_id.filter(|id| !id.trim().is_empty()) {
-            Some(id) => format!("{APP_NAME} — {}", display_space_name(id)),
+        NavSection::Spaces => match active_space.filter(|name| !name.trim().is_empty()) {
+            Some(name) => format!("{APP_NAME} — {name}"),
             None => format!("{APP_NAME} — {}", section.label()),
         },
         _ => format!("{APP_NAME} — {}", section.label()),
@@ -116,8 +115,8 @@ mod tests {
         assert_eq!(window_title(NavSection::Channels, None), "RushDino — Channels");
         assert_eq!(window_title(NavSection::Spaces, None), "RushDino — Spaces");
         assert_eq!(
-            window_title(NavSection::Spaces, Some("build")),
-            "RushDino — Build"
+            window_title(NavSection::Spaces, Some("Album 2027")),
+            "RushDino — Album 2027"
         );
         assert_eq!(window_title(NavSection::Settings, None), "RushDino — Settings");
     }

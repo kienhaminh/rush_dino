@@ -1,5 +1,5 @@
 //! Board page: a read-only five-column view of the bots' tasks beside a collapsible sidebar of
-//! views (all tasks, any checked bots, one per Space), with a search filter and a live task drawer.
+//! views (all tasks, any checked bots), with a search filter and a live task drawer.
 //! The rules live in `crate::models::board`; this module only renders them.
 
 use gpui::{
@@ -19,15 +19,14 @@ use gpui_kit_assets::IconName as KitIcon;
 
 use crate::models::{
     AgentSummary, BOARD_COLUMNS, BoardDotTone, BoardFilter, BoardLoad, BoardPriority, BoardProof,
-    BoardScope, BoardSidebar, BotTask, SpaceView, board_agent_name, board_assignee,
+    BoardScope, BoardSidebar, BotTask, board_agent_name, board_assignee,
     board_card_meta, board_columns, board_empty_column_text, board_expected_proof,
-    board_load_state, board_open_task, board_sidebar, board_status_tone, board_task_space,
+    board_load_state, board_open_task, board_sidebar, board_status_tone,
     task_status_label,
 };
 use crate::shell::page_sidebar::{
     collapsible_page, header_icon_button, notch_width_for, sidebar_header, sidebar_toggle,
 };
-use crate::shell::rail::space_name_and_icon;
 use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
 use crate::state::{AppState, NavSection};
 use crate::theme::{
@@ -167,10 +166,7 @@ impl BoardView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let (agents, spaces) = {
-            let state = self.app_state.read(cx);
-            (state.agents.clone(), state.spaces.clone())
-        };
+        let agents = self.app_state.read(cx).agents.clone();
         let count = |n: usize| show_counts.then_some(n);
         let all = self.view_row(
             0,
@@ -205,27 +201,6 @@ impl BoardView {
                 )
             })
             .collect();
-        let space_rows: Vec<AnyElement> = views
-            .spaces
-            .iter()
-            .enumerate()
-            .map(|(index, (id, n))| {
-                let (name, icon) = space_name_and_icon(id, &spaces);
-                self.view_row(
-                    1 + views.bots.len() + index,
-                    BoardScope::Space(id.clone()),
-                    Icon::new(icon)
-                        .size(px(16.0))
-                        .text_color(rush.icon)
-                        .into_any_element(),
-                    name,
-                    count(*n),
-                    rush,
-                    cx,
-                )
-            })
-            .collect();
-
         v_flex()
             .w(px(PAGE_SIDEBAR_WIDTH))
             .h_full()
@@ -247,11 +222,7 @@ impl BoardView {
                             .gap_1()
                             .child(all)
                             .child(self.bots_label(rush, cx))
-                            .child(v_flex().gap_px().children(bots))
-                            .when(!space_rows.is_empty(), |this| {
-                                this.child(group_label("Spaces", rush))
-                                    .child(v_flex().gap_px().children(space_rows))
-                            }),
+                            .child(v_flex().gap_px().children(bots)),
                     )
                     .vertical_scrollbar(&self.views_scroll),
             )
@@ -515,7 +486,6 @@ impl BoardView {
         &self,
         task: &BotTask,
         agents: &[AgentSummary],
-        spaces: &[SpaceView],
         rush: RushTheme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -581,14 +551,6 @@ impl BoardView {
                 .into_any_element(),
             rush,
         ));
-        if let Some(space) = board_task_space(task) {
-            let (name, _) = space_name_and_icon(space, spaces);
-            fields.push(drawer_field(
-                "Space",
-                div().min_w_0().truncate().child(name).into_any_element(),
-                rush,
-            ));
-        }
         match board_expected_proof(task.expected_proof.as_deref()) {
             BoardProof::None => {}
             BoardProof::PullRequest { url, number } => fields.push(drawer_field(
@@ -719,7 +681,6 @@ impl Render for BoardView {
         let state = self.app_state.read(cx);
         let tasks = state.bot_tasks.clone();
         let agents = state.agents.clone();
-        let spaces = state.spaces.clone();
         let load = board_load_state(state.work_loaded, state.work_error.as_deref());
         let open_task = board_open_task(&tasks, state.board_task_id.as_deref()).cloned();
         let collapsed = state.page_sidebars.is_collapsed(NavSection::Board);
@@ -747,7 +708,6 @@ impl Render for BoardView {
                 BoardScope::All => "All tasks".to_owned(),
                 BoardScope::Bots(ids) if ids.len() == 1 => board_agent_name(&ids[0], &agents),
                 BoardScope::Bots(ids) => format!("{} bots", ids.len()),
-                BoardScope::Space(id) => space_name_and_icon(id, &spaces).0,
             }
         } else {
             "Board".to_owned()
@@ -838,7 +798,7 @@ impl Render for BoardView {
             )
             .child(body)
             .when_some(open_task, |this, task| {
-                this.child(self.render_drawer(&task, &agents, &spaces, rush, cx))
+                this.child(self.render_drawer(&task, &agents, rush, cx))
             })
             .into_any_element();
 
@@ -900,19 +860,6 @@ impl BoardView {
             })
             .into_any_element()
     }
-}
-
-fn group_label(text: &'static str, rush: RushTheme) -> AnyElement {
-    div()
-        .h(px(28.0))
-        .pt_2()
-        .px(px(10.0))
-        .flex()
-        .items_center()
-        .text_size(TYPE_MICRO)
-        .text_color(rush.text_subtle)
-        .child(text)
-        .into_any_element()
 }
 
 /// The chosen card's 1.5px `accent` ring; keyboard focus adds a soft blue halo.

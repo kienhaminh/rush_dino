@@ -265,9 +265,6 @@ const INTERNAL_LABEL_PREFIXES: [&str; 9] = [
     "build", "research", "office", "design", "mission", "session", "space", "run", "loop",
 ];
 
-/// Spaces that file a task under them with a `<space>:<id>` label, by Space id.
-const BOARD_SPACE_IDS: [&str; 4] = ["build", "research", "office", "design"];
-
 fn label_prefix(label: &str) -> Option<&str> {
     label.trim().split_once(':').map(|(prefix, _)| prefix)
 }
@@ -289,16 +286,6 @@ fn board_visible_labels(labels: &[String]) -> Vec<&str> {
         .collect()
 }
 
-/// The Space a task belongs to: the first Space its labels name, as the Space id.
-pub fn board_task_space(task: &BotTask) -> Option<&'static str> {
-    task.labels.iter().find_map(|label| {
-        let prefix = label_prefix(label)?;
-        BOARD_SPACE_IDS
-            .into_iter()
-            .find(|id| id.eq_ignore_ascii_case(prefix))
-    })
-}
-
 /// Display name for an assignee or author: Dino, You (the operator), a bot's name, else the id.
 pub fn board_agent_name(id: &str, agents: &[AgentSummary]) -> String {
     match id {
@@ -317,15 +304,13 @@ pub fn board_assignee(task: &BotTask) -> Option<&str> {
     task.assigned_agent.as_deref().filter(|id| !id.is_empty())
 }
 
-/// The sidebar view the Board shows: every task, the checked bots', or one Space's.
+/// The sidebar view the Board shows: every task, or the checked bots'.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum BoardScope {
     #[default]
     All,
     /// Tasks assigned to any of these bot ids: never empty, sorted, no repeats.
     Bots(Vec<String>),
-    /// Tasks filed under this Space id.
-    Space(String),
 }
 
 impl BoardScope {
@@ -340,7 +325,7 @@ impl BoardScope {
     }
 
     /// Clicking a bot row checks or unchecks that bot, keeping the other checked bots. From
-    /// All or a Space it starts a new bot view; unchecking the last bot goes back to All.
+    /// All it starts a new bot view; unchecking the last bot goes back to All.
     pub fn toggle_bot(&self, id: &str) -> Self {
         let mut ids = match self {
             BoardScope::Bots(ids) => ids.clone(),
@@ -378,7 +363,6 @@ impl BoardFilter {
         let in_view = match &self.scope {
             BoardScope::All => true,
             BoardScope::Bots(ids) => board_assignee(task).is_some_and(|a| ids.iter().any(|b| b == a)),
-            BoardScope::Space(id) => board_task_space(task) == Some(id.as_str()),
         };
         if !in_view {
             return false;
@@ -416,8 +400,6 @@ pub struct BoardSidebar {
     pub all: usize,
     /// Bot ids: Dino, the peer bots by name, then any other assignee.
     pub bots: Vec<(String, usize)>,
-    /// Space ids that have tasks, by id.
-    pub spaces: Vec<(String, usize)>,
 }
 
 /// The sidebar's views. The chosen view keeps its row even when it no longer has tasks.
@@ -461,30 +443,12 @@ pub fn board_sidebar(
     others.dedup();
     bot_ids.extend(others);
 
-    let mut space_ids: Vec<String> = on_board
-        .iter()
-        .filter_map(|t| board_task_space(t))
-        .map(str::to_owned)
-        .collect();
-    if let BoardScope::Space(id) = selected {
-        space_ids.push(id.clone());
-    }
-    space_ids.sort();
-    space_ids.dedup();
-
     BoardSidebar {
         all: on_board.len(),
         bots: bot_ids
             .into_iter()
             .map(|id| {
                 let n = count(&BoardScope::bot(id.clone()));
-                (id, n)
-            })
-            .collect(),
-        spaces: space_ids
-            .into_iter()
-            .map(|id| {
-                let n = count(&BoardScope::Space(id.clone()));
                 (id, n)
             })
             .collect(),
@@ -797,16 +761,6 @@ mod tests {
     }
 
     #[test]
-    fn a_task_belongs_to_the_first_space_its_labels_name() {
-        let space = |labels: &[&str]| board_task_space(&labelled("t", "backlog", None, labels));
-        assert_eq!(space(&["ui", " Build:3e8379", "office:p1"]), Some("build"));
-        assert_eq!(space(&["research:x"]), Some("research"));
-        // A thread label and other linkage labels are not a Space.
-        assert_eq!(space(&["build-thread:ime", "session:1", "build"]), None);
-        assert_eq!(space(&[]), None);
-    }
-
-    #[test]
     fn filter_matches_the_chosen_view_and_the_search() {
         let mut task = labelled("a", "backlog", Some("builder"), &["Desktop", "build:123"]);
         task.title = "Fix SSE reconnect".to_owned();
@@ -828,12 +782,8 @@ mod tests {
         filter.scope = BoardScope::bot(String::new());
         assert!(!filter.matches(&task));
 
-        filter.scope = BoardScope::Space("build".to_owned());
-        assert!(filter.matches(&task));
-        filter.scope = BoardScope::Space("office".to_owned());
-        assert!(!filter.matches(&task));
-
-        filter.scope = BoardScope::Space("build".to_owned());
+        task.assigned_agent = Some("builder".to_owned());
+        filter.scope = BoardScope::bot("builder");
         for (term, hit) in [
             ("sse", true),
             ("CURSOR", true),
@@ -851,7 +801,7 @@ mod tests {
     }
 
     #[test]
-    fn sidebar_counts_every_bot_and_only_spaces_with_tasks() {
+    fn sidebar_counts_every_bot() {
         let agents = vec![
             agent("reviewer", "Reviewer"),
             agent("main", "Dino"),
@@ -878,7 +828,6 @@ mod tests {
             rows(&sidebar.bots),
             ["main 1", "architect 0", "builder 2", "reviewer 0", "ghost 1"]
         );
-        assert_eq!(rows(&sidebar.spaces), ["build 2", "research 1"]);
     }
 
     #[test]
@@ -892,11 +841,6 @@ mod tests {
         let scope = scope.toggle_bot("builder");
         assert_eq!(scope, BoardScope::bot("reviewer"));
         assert_eq!(scope.toggle_bot("reviewer"), BoardScope::All, "none checked is All");
-        // A Space view gives way to the clicked bot.
-        assert_eq!(
-            BoardScope::Space("build".to_owned()).toggle_bot("builder"),
-            BoardScope::bot("builder")
-        );
     }
 
     // Failure case: the chosen view's row vanishes once its last task moves away, leaving an
@@ -904,8 +848,6 @@ mod tests {
     #[test]
     fn the_chosen_view_keeps_its_row_without_tasks() {
         let tasks = vec![labelled("1", "backlog", None, &["build:s1"])];
-        let sidebar = board_sidebar(&tasks, &[], &BoardScope::Space("office".to_owned()));
-        assert!(sidebar.spaces.contains(&("office".to_owned(), 0)));
         let sidebar = board_sidebar(&tasks, &[], &BoardScope::bot("gone"));
         assert!(sidebar.bots.contains(&("gone".to_owned(), 0)));
     }

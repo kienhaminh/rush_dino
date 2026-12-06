@@ -36,7 +36,7 @@ fn make_conv(id: &str, title: Option<&str>, source: &str) -> ConversationSummary
     }
 }
 
-fn make_agent(id: &str, name: &str, space_id: Option<&str>, space_lead: bool) -> AgentSummary {
+fn make_agent(id: &str, name: &str) -> AgentSummary {
     AgentSummary {
         id: id.to_owned(),
         name: name.to_owned(),
@@ -52,9 +52,6 @@ fn make_agent(id: &str, name: &str, space_id: Option<&str>, space_lead: bool) ->
         temperament: None,
         color: None,
         avatar: None,
-        space_owner: None,
-        space_id: space_id.map(str::to_owned),
-        space_lead,
         team_role: None,
         reports_to: None,
         autopull_paused: false,
@@ -132,12 +129,12 @@ fn filters_conversations_case_insensitively_across_title_id_and_source() {
 }
 
 #[test]
-fn builds_bot_options_with_main_first_and_space_tags() {
+fn builds_bot_options_with_main_first() {
     let agents = vec![
-        make_agent("researcher", "Zeta Researcher", Some("science"), false),
-        make_agent("lead", "Alpha Lead", Some("coding"), true),
-        make_agent("helper", "Beta Helper", None, false),
-        make_agent("main", "RushDino", None, false),
+        make_agent("researcher", "Zeta Researcher"),
+        make_agent("lead", "Alpha Lead"),
+        make_agent("helper", "Beta Helper"),
+        make_agent("main", "RushDino"),
     ];
 
     let opts = build_bot_options(&agents);
@@ -145,11 +142,8 @@ fn builds_bot_options_with_main_first_and_space_tags() {
     assert_eq!(opts[0].id, "main");
     assert!(opts[0].is_main);
     assert_eq!(opts[1].id, "lead");
-    assert_eq!(opts[1].space_tag, Some("Space Lead"));
     assert_eq!(opts[2].id, "helper");
-    assert_eq!(opts[2].space_tag, None);
     assert_eq!(opts[3].id, "researcher");
-    assert_eq!(opts[3].space_tag, Some("Space"));
 }
 
 #[test]

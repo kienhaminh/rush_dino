@@ -5,8 +5,8 @@ use std::os::unix::fs::PermissionsExt;
 use rushdino_desktop::client::backend::SERVER_BINARY_NAME;
 use rushdino_desktop::client::{ApiClient, BackendProcess, Signer};
 use rushdino_desktop::models::{
-    AgentListResponse, ConversationSelection, ConversationSummary, ConversationUpdates,
-    InputRequest, QuotaCredits, QuotaWindow, SpaceView, SubscriptionMetrics,
+    ConversationSelection, ConversationSummary, ConversationUpdates,
+    InputRequest, QuotaCredits, QuotaWindow, SubscriptionMetrics,
 };
 
 #[test]
@@ -72,43 +72,6 @@ fn signer_random_secret_hex_is_64_lowercase_hex_chars() {
     assert_eq!(a.len(), 64);
     assert_ne!(a, b);
     assert!(a.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f')));
-}
-
-#[test]
-fn agent_summary_deserializes_space_id_and_space_lead_variants() {
-    let payload = r#"{
-        "items": [
-            {
-                "id": "builder",
-                "name": "Builder",
-                "emoji": "🔨",
-                "workspace": "/tmp/agents/builder",
-                "description": "Builds code",
-                "inboxEnabled": true,
-                "dataCapable": false,
-                "spaceId": "build",
-                "spaceLead": true,
-                "mood": "focused",
-                "pendingInboxCount": 2,
-                "pendingApprovalCount": 0,
-                "consecutiveFailures": 0,
-                "failingRunIds": []
-            },
-            {
-                "id": "researcher",
-                "name": "Researcher",
-                "space_id": "research",
-                "is_space_lead": true
-            }
-        ]
-    }"#;
-
-    let parsed: AgentListResponse = serde_json::from_str(payload).expect("valid AgentListResponse");
-    assert_eq!(parsed.items.len(), 2);
-    assert_eq!(parsed.items[0].space_id.as_deref(), Some("build"));
-    assert!(parsed.items[0].space_lead);
-    assert_eq!(parsed.items[1].space_id.as_deref(), Some("research"));
-    assert!(parsed.items[1].space_lead);
 }
 
 #[test]
@@ -182,7 +145,7 @@ fn subscription_metrics_deserializes_credits_and_computes_is_using_credits() {
 }
 
 #[test]
-fn conversation_updates_and_space_view_deserialize() {
+fn conversation_updates_and_input_requests_deserialize() {
     let snap = r#"{
         "kind": "snapshot",
         "id": "desktop",
@@ -234,22 +197,6 @@ fn conversation_updates_and_space_view_deserialize() {
         }
         ConversationUpdates::Delta { .. } => panic!("expected snapshot"),
     }
-
-    let space_json = r#"{
-        "id": "build",
-        "version": "0.4.0",
-        "description": "Build Space",
-        "installed": true,
-        "enabled": true,
-        "screens": [{"id": "board", "label": "Board", "route": "/spaces/build", "icon": "folder"}],
-        "leadBot": "architect",
-        "bots": [{"id": "architect", "name": "Architect", "lead": true}],
-        "error": null
-    }"#;
-    let space: SpaceView = serde_json::from_str(space_json).expect("valid SpaceView");
-    assert_eq!(space.lead_bot.as_deref(), Some("architect"));
-    assert_eq!(space.bots.len(), 1);
-    assert!(space.bots[0].lead);
 
     let input_req_json = r#"{
         "requestId": "req-1",
@@ -534,11 +481,6 @@ fn backend_starts_and_fetches_live_endpoints_with_a_retired_web_section() {
             .expect_err("editing a missing peer must not create one");
         assert_eq!(missing.status_code, Some(404));
         let _spaces = api.list_spaces().await.expect("GET /api/spaces");
-        let catalog = api
-            .list_space_catalog()
-            .await
-            .expect("GET /api/spaces/catalog");
-        assert!(!catalog.is_empty(), "bundled space catalog should load");
         let _profiles = api.list_profiles().await.expect("GET /api/profiles");
         let _config = api.get_config().await.expect("GET /api/config");
         let _creds = api.get_credentials().await.expect("GET /api/credentials");

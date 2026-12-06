@@ -58,15 +58,6 @@ pub fn render_inspector(
             active_bot_id.clone()
         }
     });
-    let space_tag = agent.as_ref().and_then(|a| {
-        a.space_id.as_ref().map(|sid| {
-            if a.space_lead {
-                format!("Space Lead · {}", space_display_name(sid))
-            } else {
-                space_display_name(sid)
-            }
-        })
-    });
 
     let below = crate::models::bots_below(&app_state.agents, &active_bot_id);
     let work = work_items(&app_state.bot_tasks, &active_bot_id, &below);
@@ -166,16 +157,7 @@ pub fn render_inspector(
                                     .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_color(rush.text)
                                     .child(bot_name.clone()),
-                            )
-                            .when_some(space_tag, |this, tag| {
-                                this.child(
-                                    div()
-                                        .text_size(TYPE_SECONDARY)
-                                        .line_height(px(18.0))
-                                        .text_color(rush.text_subtle)
-                                        .child(tag),
-                                )
-                            }),
+                            ),
                     )
                     .child(inspector_section(
                         "Work",
@@ -460,7 +442,7 @@ fn setup_rows(
             .is_some_and(ConversationRun::is_active);
     // A save in flight does not lock Setup: locking would close the open model picker (where
     // effort is picked too) for a moment, a flicker on every pick.
-    let locked = non_empty(&agent.space_owner).is_some() || turn_running;
+    let locked = turn_running;
 
     // Model: the shared two-column picker popover (web `ModelPicker`).
     let model_menu = {
@@ -623,15 +605,3 @@ fn agent_display_name(agents: &[crate::models::AgentSummary], id: &str) -> Strin
         .unwrap_or_else(|| "Another bot".to_owned())
 }
 
-/// Readable Space name from its slug id (`build-squad` -> `Build squad`).
-fn space_display_name(space_id: &str) -> String {
-    capitalize_word(&space_id.replace(['-', '_'], " "))
-}
-
-fn capitalize_word(value: &str) -> String {
-    let mut chars = value.chars();
-    match chars.next() {
-        Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
-        None => String::new(),
-    }
-}

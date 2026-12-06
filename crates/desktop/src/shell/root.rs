@@ -125,15 +125,16 @@ impl RootShell {
 }
 
 /// Pages whose sidebar sits on the window frame (`chrome`) beside their `canvas` content.
-fn has_page_sidebar(section: NavSection, space_page_open: bool) -> bool {
+fn has_page_sidebar(section: NavSection) -> bool {
     matches!(
         section,
         NavSection::Chat
             | NavSection::Brain
             | NavSection::Board
             | NavSection::Channels
+            | NavSection::Spaces
             | NavSection::Settings
-    ) || (section == NavSection::Spaces && space_page_open)
+    )
 }
 
 impl Render for RootShell {
@@ -143,14 +144,13 @@ impl Render for RootShell {
             let s = self.app_state.read(cx);
             (
                 s.active_section,
-                s.space_pages.active.clone(),
+                s.spaces.selected_space().map(|space| space.name.clone()),
                 s.server_status.clone(),
                 s.show_server_connect,
             )
         };
         let is_unconfigured = matches!(server_status, ServerStatus::Unconfigured);
         let show_connect = is_unconfigured || show_server_connect;
-        let space_page_open = active_space.is_some();
         let window_title = crate::macos_app::window_title(active_section, active_space.as_deref());
         if self.window_title != window_title {
             self.window_title = window_title.clone();
@@ -216,7 +216,7 @@ impl Render for RootShell {
                             .min_w_0()
                             .h_full()
                             .when(
-                                show_connect || !has_page_sidebar(active_section, space_page_open),
+                                show_connect || !has_page_sidebar(active_section),
                                 |this| this.bg(rush.canvas).rounded_tl(crate::theme::RADIUS_WORK).rounded_bl(crate::theme::RADIUS_WORK),
                             )
                             .child(

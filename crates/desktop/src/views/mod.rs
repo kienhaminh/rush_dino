@@ -2,13 +2,16 @@ pub mod board;
 pub mod brain;
 pub mod channels;
 pub mod connect;
+pub mod file_window;
 pub mod inspector_box;
 pub mod metrics;
 pub mod chat;
+pub mod composer;
 pub mod links;
 pub mod settings;
 pub mod spaces;
 pub mod routines;
+pub mod team_feed;
 pub mod telegram;
 
 pub use board::BoardView;

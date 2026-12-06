@@ -338,9 +338,6 @@ pub struct BrainData {
     pub sim: BrainLoad<Vec<SimEntry>>,
     pub agenda: BrainLoad<Vec<LearningAgendaItem>>,
     pub briefs: BrainLoad<Vec<ResearchBrief>>,
-    /// Build projects, read only to name project scopes; the route is missing while the Build
-    /// Space is not installed, and then scopes keep their ids.
-    pub projects: BrainLoad<Vec<super::space_build::BuildRepo>>,
     pub undo: HashMap<String, UndoState>,
     pub proposal_action: HashMap<String, UndoState>,
     pub agenda_action: HashMap<String, UndoState>,
@@ -366,7 +363,6 @@ impl BrainData {
         self.sim.mark_loading();
         self.agenda.mark_loading();
         self.briefs.mark_loading();
-        self.projects.mark_loading();
         self.generation
     }
 
@@ -607,7 +603,7 @@ fn scope_label(key: &str) -> String {
     }
 }
 
-/// The names the desktop knows for project and bot scopes: Build projects by id, bots by id.
+/// The names the desktop knows for project and bot scopes: Spaces by id, bots by id.
 /// A scope it cannot name keeps its id.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ScopeNames {

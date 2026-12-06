@@ -14,7 +14,7 @@ use gpui_component::{
 use crate::models::{AgentSummary, ConversationSummary};
 use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
 use crate::theme::{
-    ActiveRushTheme as _, PAGE_SIDEBAR_WIDTH, RADIUS_CONTROL_SM, RADIUS_LG, RADIUS_MD, RADIUS_SM, RADIUS_TRACK,
+    ActiveRushTheme as _, PAGE_SIDEBAR_WIDTH, RADIUS_LG, RADIUS_MD, RADIUS_SM,
     RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, field_area, field_control,
     icon_button, primary_button, secondary_button, section_label,
 };
@@ -23,11 +23,14 @@ use crate::views::chat::presence::{
 };
 use crate::views::chat::helpers::filter_conversations;
 use crate::views::chat::view::ChatView;
-use crate::views::spaces::helpers::display_space_name;
-
 /// Sentence-case label for a conversation source key (`desktop` → `Desktop`).
 fn conversation_source_label(source: &str) -> String {
-    display_space_name(&source.replace(['_', '-'], " "))
+    let words = source.replace(['_', '-'], " ");
+    let mut chars = words.trim().chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
 }
 
 pub(super) const PEER_AVATAR_SIZE: f32 = 56.0;
@@ -287,13 +290,6 @@ pub fn render_sidebar(
                             presence.status_line(None)
                         } else if !agent.description.trim().is_empty() {
                             agent.description.trim().to_owned()
-                        } else if agent.space_lead {
-                            match agent.space_id.as_deref().filter(|s| !s.is_empty()) {
-                                Some(space) => {
-                                    format!("Space lead · {}", display_space_name(space))
-                                }
-                                None => "Space lead".to_owned(),
-                            }
                         } else {
                             "Peer bot".to_owned()
                         };
@@ -410,17 +406,7 @@ pub fn render_bot_editor_overlay(
 ) -> Option<AnyElement> {
     let editor = view.bot_editor()?;
     let rush = *cx.rush_theme();
-    let app_state = view.app_state().read(cx);
     let title = "New bot";
-
-    let space_choices: Vec<(String, String)> = std::iter::once((String::new(), "None".to_owned()))
-        .chain(
-            app_state
-                .spaces
-                .iter()
-                .map(|s| (s.id.clone(), display_space_name(&s.id))),
-        )
-        .collect();
 
     Some(
         div()
@@ -512,63 +498,6 @@ pub fn render_bot_editor_overlay(
                         rush,
                     ))
                     .child(field_row("Model", field_control(Input::new(&editor.model_input)), rush))
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .items_center()
-                            .justify_between()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .text_size(TYPE_SECONDARY)
-                                    .text_color(rush.text_muted)
-                                    .child("Space"),
-                            )
-                            .child(
-                                // Segmented-control look (DESIGN.md): 7px `fill` track, 5px
-                                // segments, chosen one on `raised` + `hair` + `shadowControl`.
-                                // Hand-built because space names are runtime strings.
-                                h_flex()
-                                    .flex_wrap()
-                                    .items_center()
-                                    .p(px(2.0))
-                                    .gap(px(2.0))
-                                    .rounded(RADIUS_TRACK)
-                                    .bg(rush.fill)
-                                    .children(space_choices.into_iter().enumerate().map(
-                                        |(ix, (sid, label))| {
-                                            let active = editor.space_id == sid;
-                                            h_flex()
-                                                .id(SharedString::from(format!(
-                                                    "editor-space-{ix}"
-                                                )))
-                                                .items_center()
-                                                .h(px(24.0))
-                                                .px_2p5()
-                                                .rounded(RADIUS_CONTROL_SM)
-                                                .border_1()
-                                                .border_color(gpui::transparent_black())
-                                                .cursor_pointer()
-                                                .text_size(TYPE_MICRO)
-                                                .font_weight(gpui::FontWeight::MEDIUM)
-                                                .when(active, |this| {
-                                                    this.bg(rush.raised)
-                                                        .text_color(rush.text)
-                                                        .border_color(rush.hair)
-                                                        .shadow(rush.shadow_control())
-                                                })
-                                                .when(!active, |this| {
-                                                    this.text_color(rush.text_muted)
-                                                        .hover(|s| s.text_color(rush.text))
-                                                })
-                                                .on_click(cx.listener(move |this, _, _, cx| {
-                                                    this.set_editor_space(sid.clone(), cx);
-                                                }))
-                                                .child(label)
-                                        },
-                                    )),
-                            ),
-                    )
                     .child(field_row(
                         "System prompt",
                         field_area(Textarea::new(&editor.system_prompt_input)),

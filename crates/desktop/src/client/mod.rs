@@ -8,6 +8,7 @@ pub mod openrouter_oauth;
 pub mod pairing;
 pub mod profiles;
 pub mod signer;
+pub mod spaces;
 
 pub use api::{ApiClient, ApiError, ConversationSseEvent, LiveStreamDeltaEvent};
 pub use backend::BackendProcess;
