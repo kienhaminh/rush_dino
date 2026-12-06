@@ -329,7 +329,7 @@ fn build_teammate_template(
                 .filter(|t| t.name != name)
                 .map(|t| shown_avatar_color(&t.name, t.avatar.as_ref()))
                 .collect();
-            taken.push(shown_avatar_color("main", None));
+            taken.push(shown_avatar_color(MAIN_BOT_ID, manager.get_main().avatar.as_ref()));
             Some(default_avatar_for_new_bot(&name, &taken))
         }
         None => existing.as_ref().and_then(|t| t.avatar.clone()),

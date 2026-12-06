@@ -588,6 +588,22 @@ impl ApiClient {
         self.post_json("/api/agents", Some(&body)).await
     }
 
+    /// Changes only the procedural avatar of an existing bot.
+    pub async fn update_agent_avatar(
+        &self,
+        agent_id: &str,
+        avatar: &Value,
+    ) -> Result<AgentSummary, ApiError> {
+        // Main has a dedicated read-only GET route and is always present. Its setup
+        // and avatar edits use the same partial update supported by existing servers.
+        if agent_id == "main" {
+            return self.post_json("/api/agents", Some(&json!({ "name": "main", "avatar": avatar }))).await;
+        }
+        let path = format!("/api/agents/{}", Self::path_segment(agent_id));
+        self.send_json(Method::PATCH, &path, Some(&json!({ "avatar": avatar })))
+            .await
+    }
+
     pub async fn get_main_agent(&self) -> Result<AgentSummary, ApiError> {
         self.get("/api/agents/main").await
     }

@@ -19,7 +19,7 @@ use crate::theme::{
     ActiveRushTheme as _, DISABLED_OPACITY, RADIUS_MD, RADIUS_PILL, RushTheme, TYPE_HEADLINE, TYPE_MICRO,
     TYPE_SECONDARY, ghost_button, icon_button, section_label,
 };
-use crate::views::chat::avatar::render_bot_avatar;
+use crate::views::chat::avatar_picker::avatar_picker;
 use crate::views::inspector_box::{
     INSPECTOR_BOX_RADIUS, INSPECTOR_ROW_HEIGHT, INSPECTOR_ROW_PAD_X, INSPECTOR_ROW_RADIUS,
     box_row_corners, inspector_box, inspector_section,
@@ -157,7 +157,7 @@ pub fn render_inspector(
                             .gap_2()
                             .pt(px(64.0))
                             .pb_1()
-                            .child(render_bot_avatar(agent.as_ref(), &active_bot_id, INSPECTOR_AVATAR_SIZE, cx))
+                            .child(avatar_picker(view.app_state().clone(), agent.as_ref(), &active_bot_id, INSPECTOR_AVATAR_SIZE, cx))
                             .child(
                                 div()
                                     .text_size(TYPE_HEADLINE)

@@ -31,7 +31,7 @@ fn conversation_source_label(source: &str) -> String {
 }
 
 /// Left page-sidebar-width Bots & Conversations sidebar:
-/// top-right Search + New Bot buttons, hero blue Dino avatar, and flat scrollable peer bots list.
+/// top-right Search + New Bot buttons, hero Dino avatar, and flat scrollable peer bots list.
 /// Home sidebar width.
 const SIDEBAR_WIDTH: f32 = crate::theme::PAGE_SIDEBAR_WIDTH;
 

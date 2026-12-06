@@ -150,6 +150,10 @@ pub struct AppState {
     pub connection_generation: u64,
     /// Bot whose Setup change is in flight (its selects are locked meanwhile).
     pub setup_saving: Option<String>,
+    /// Bot whose avatar save is in flight; picker controls stay locked until it completes.
+    pub avatar_saving: Option<String>,
+    pub avatar_error: Option<(String, String)>,
+    avatar_save_generation: u64,
     setup_catalog_loading: bool,
     setup_catalog_loaded_at: Option<std::time::Instant>,
     last_feed_metadata_refresh: Option<std::time::Instant>,
@@ -308,6 +312,9 @@ impl AppState {
             failed_provider_models: HashSet::new(),
             connection_generation: 0,
             setup_saving: None,
+            avatar_saving: None,
+            avatar_error: None,
+            avatar_save_generation: 0,
             setup_catalog_loading: false,
             setup_catalog_loaded_at: None,
             last_feed_metadata_refresh: None,
@@ -600,6 +607,9 @@ impl AppState {
         self.provider_models.clear();
         self.failed_provider_models.clear();
         self.setup_saving = None;
+        self.avatar_saving = None;
+        self.avatar_error = None;
+        self.avatar_save_generation = self.avatar_save_generation.wrapping_add(1);
         self.setup_catalog_loading = false;
         self.setup_catalog_loaded_at = None;
         self.last_feed_metadata_refresh = None;
@@ -877,6 +887,54 @@ impl AppState {
         );
     }
 
+    /// Persists one full avatar specification, keeping the target stable across selection changes.
+    pub fn update_bot_avatar(
+        &mut self,
+        bot_id: String,
+        avatar: serde_json::Value,
+        cx: &mut Context<Self>,
+    ) {
+        if self.avatar_saving.is_some() {
+            return;
+        }
+        let Some(api) = self.api.clone() else {
+            self.avatar_error = Some((bot_id, "Not connected to a server".to_owned()));
+            cx.notify();
+            return;
+        };
+        self.avatar_saving = Some(bot_id.clone());
+        self.avatar_error = None;
+        self.avatar_save_generation = self.avatar_save_generation.wrapping_add(1);
+        let conn_gen = self.connection_generation;
+        cx.notify();
+        let target = bot_id.clone();
+        self.spawn_tokio(
+            cx,
+            async move { api.update_agent_avatar(&bot_id, &avatar).await },
+            move |state, result, cx| {
+                if state.connection_generation != conn_gen {
+                    return;
+                }
+                state.avatar_saving = None;
+                state.avatar_save_generation = state.avatar_save_generation.wrapping_add(1);
+                match result {
+                    Ok(updated) if updated.id == target => {
+                        if let Some(agent) = state.agents.iter_mut().find(|agent| agent.id == target)
+                        {
+                            agent.avatar = updated.avatar;
+                            state.agents_version = state.agents_version.wrapping_add(1);
+                        }
+                    }
+                    Ok(_) => {
+                        state.avatar_error = Some((target, "Server returned a different bot".to_owned()));
+                    }
+                    Err(err) => state.avatar_error = Some((target, err.message)),
+                }
+                state.refresh_agents(cx);
+            },
+        );
+    }
+
     /// Loads board tasks and attention items for the inspector's Work list.
     pub fn refresh_work(&mut self, cx: &mut Context<Self>) {
         let Some(api) = self.api.clone() else {
@@ -1067,6 +1125,8 @@ impl AppState {
         let Some(api) = self.api.clone() else {
             return;
         };
+        let conn_gen = self.connection_generation;
+        let avatar_gen = self.avatar_save_generation;
         self.spawn_tokio(
             cx,
             async move {
@@ -1083,16 +1143,23 @@ impl AppState {
                 sort_agents_list(&mut agents);
                 Ok::<_, crate::client::ApiError>(agents)
             },
-            |state, result, _| match result {
-                Ok(agents) => {
-                    if state.agents != agents {
-                        state.agents = agents;
-                        state.agents_version = state.agents_version.wrapping_add(1);
-                    }
+            move |state, result, _| {
+                if state.connection_generation != conn_gen
+                    || state.avatar_save_generation != avatar_gen
+                {
+                    return;
                 }
-                Err(err) => {
-                    if state.agents.is_empty() {
-                        state.last_error = Some(err.message);
+                match result {
+                    Ok(agents) => {
+                        if state.agents != agents {
+                            state.agents = agents;
+                            state.agents_version = state.agents_version.wrapping_add(1);
+                        }
+                    }
+                    Err(err) => {
+                        if state.agents.is_empty() {
+                            state.last_error = Some(err.message);
+                        }
                     }
                 }
             },

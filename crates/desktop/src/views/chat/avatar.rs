@@ -36,18 +36,22 @@ impl BotAvatarShape {
         Self::Droplet,
     ];
 
-    pub fn from_str_name(raw: &str) -> Option<Self> {
-        match raw.trim().to_ascii_lowercase().as_str() {
-            "circle" => Some(Self::Circle),
-            "pebble" => Some(Self::Pebble),
-            "squircle" => Some(Self::Squircle),
-            "capsule" => Some(Self::Capsule),
-            "triangle" => Some(Self::Triangle),
-            "hexagon" => Some(Self::Hexagon),
-            "cloud" => Some(Self::Cloud),
-            "droplet" => Some(Self::Droplet),
-            _ => None,
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Circle => "circle",
+            Self::Pebble => "pebble",
+            Self::Squircle => "squircle",
+            Self::Capsule => "capsule",
+            Self::Triangle => "triangle",
+            Self::Hexagon => "hexagon",
+            Self::Cloud => "cloud",
+            Self::Droplet => "droplet",
         }
+    }
+
+    pub fn from_str_name(raw: &str) -> Option<Self> {
+        let name = raw.trim();
+        Self::ALL.into_iter().find(|&value| value.as_str().eq_ignore_ascii_case(name))
     }
 
     /// Exact path + eye anchor transform of the shape.
@@ -152,26 +156,31 @@ impl BotAvatarExpression {
         Self::Shy,
     ];
 
-    pub fn from_str_name(raw: &str) -> Option<Self> {
-        match raw.trim().to_ascii_lowercase().as_str() {
-            "neutral" => Some(Self::Neutral),
-            "attentive" => Some(Self::Attentive),
-            "surprised" => Some(Self::Surprised),
-            "excited" => Some(Self::Excited),
-            "happy" => Some(Self::Happy),
-            "laughing" => Some(Self::Laughing),
-            "angry" => Some(Self::Angry),
-            "sad" => Some(Self::Sad),
-            "scared" => Some(Self::Scared),
-            "suspicious" => Some(Self::Suspicious),
-            "confused" => Some(Self::Confused),
-            "curious" => Some(Self::Curious),
-            "proud" => Some(Self::Proud),
-            "shy" => Some(Self::Shy),
-            "unimpressed" => Some(Self::Unimpressed),
-            "sleepy" => Some(Self::Sleepy),
-            _ => None,
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Neutral => "neutral",
+            Self::Attentive => "attentive",
+            Self::Surprised => "surprised",
+            Self::Excited => "excited",
+            Self::Happy => "happy",
+            Self::Laughing => "laughing",
+            Self::Angry => "angry",
+            Self::Sad => "sad",
+            Self::Scared => "scared",
+            Self::Suspicious => "suspicious",
+            Self::Confused => "confused",
+            Self::Curious => "curious",
+            Self::Proud => "proud",
+            Self::Shy => "shy",
+            Self::Unimpressed => "unimpressed",
+            Self::Sleepy => "sleepy",
+            Self::Focused => "focused",
         }
+    }
+
+    pub fn from_str_name(raw: &str) -> Option<Self> {
+        let name = raw.trim();
+        Self::ALL.into_iter().find(|&value| value != Self::Focused && value.as_str().eq_ignore_ascii_case(name))
     }
 }
 
@@ -205,8 +214,7 @@ pub fn hash_seed(input: &str) -> u32 {
     h
 }
 
-/// Resolves a bot's avatar face identically to `resolveBotAvatar` in `botAvatarData.ts`.
-pub fn resolve_bot_avatar(agent_id: &str, explicit: Option<&Value>) -> ResolvedBotAvatar {
+fn default_bot_avatar(agent_id: &str) -> ResolvedBotAvatar {
     if agent_id == "main" {
         return ResolvedBotAvatar {
             shape: BotAvatarShape::Circle,
@@ -214,37 +222,24 @@ pub fn resolve_bot_avatar(agent_id: &str, explicit: Option<&Value>) -> ResolvedB
             color: find_color_by_id("blue").expect("blue palette present"),
         };
     }
-
     let seed = hash_seed(if agent_id.is_empty() { "bot" } else { agent_id });
-
-    let explicit_shape = explicit
-        .and_then(|v| v.get("shape"))
-        .and_then(Value::as_str)
-        .and_then(BotAvatarShape::from_str_name);
-    let shape = explicit_shape.unwrap_or_else(|| {
-        BotAvatarShape::ALL[(seed as usize) % BotAvatarShape::ALL.len()]
-    });
-
-    let explicit_expr = explicit
-        .and_then(|v| v.get("expression").or_else(|| v.get("mood")))
-        .and_then(Value::as_str)
-        .and_then(BotAvatarExpression::from_str_name);
-    let expression = explicit_expr.unwrap_or_else(|| {
-        BotAvatarExpression::CALM[((seed >> 4) as usize) % BotAvatarExpression::CALM.len()]
-    });
-
-    let explicit_color = explicit
-        .and_then(|v| v.get("color"))
-        .and_then(Value::as_str)
-        .and_then(find_color_by_id);
-    let color = explicit_color.unwrap_or_else(|| {
-        &BOT_AVATAR_COLORS[((seed >> 8) as usize) % BOT_AVATAR_COLORS.len()]
-    });
-
     ResolvedBotAvatar {
-        shape,
-        expression,
-        color,
+        shape: BotAvatarShape::ALL[seed as usize % BotAvatarShape::ALL.len()],
+        expression: BotAvatarExpression::CALM[(seed >> 4) as usize % BotAvatarExpression::CALM.len()],
+        color: &BOT_AVATAR_COLORS[(seed >> 8) as usize % BOT_AVATAR_COLORS.len()],
+    }
+}
+
+pub fn resolve_bot_avatar(agent_id: &str, explicit: Option<&Value>) -> ResolvedBotAvatar {
+    let default = default_bot_avatar(agent_id);
+    let Some(spec) = explicit else { return default };
+    ResolvedBotAvatar {
+        shape: spec.get("shape").and_then(Value::as_str)
+            .and_then(BotAvatarShape::from_str_name).unwrap_or(default.shape),
+        expression: spec.get("expression").or_else(|| spec.get("mood")).and_then(Value::as_str)
+            .and_then(BotAvatarExpression::from_str_name).unwrap_or(default.expression),
+        color: spec.get("color").and_then(Value::as_str)
+            .and_then(find_color_by_id).unwrap_or(default.color),
     }
 }
 
@@ -290,6 +285,13 @@ fn body_mask(shape: BotAvatarShape) -> &'static str {
     }))[shape as usize]
 }
 
+pub(super) fn avatar_silhouette(shape: BotAvatarShape, size: f32, color: Hsla) -> gpui::Svg {
+    gpui::svg()
+        .data(body_mask(shape).as_bytes())
+        .size(px(size))
+        .text_color(color)
+}
+
 pub(super) fn animated_body(
     face: ResolvedBotAvatar,
     size: f32,
@@ -297,10 +299,7 @@ pub(super) fn animated_body(
     pose: AvatarPose,
     offset: gpui::Point<gpui::Pixels>,
 ) -> gpui::Svg {
-    gpui::svg()
-        .data(body_mask(face.shape).as_bytes())
-        .size(px(size))
-        .text_color(hex(face.color.paint(dark).fill))
+    avatar_silhouette(face.shape, size, hex(face.color.paint(dark).fill))
         .with_transformation(Transformation::rotate(pose.rotation()).with_translation(offset))
 }
 
@@ -583,7 +582,11 @@ pub fn render_bot_avatar(
     size_px: f32,
     cx: &App,
 ) -> AnyElement {
-    avatar_image(resolve_shown_avatar(agent, id_hint), size_px, cx.rush_theme().is_dark, None)
+    render_avatar_preview(resolve_shown_avatar(agent, id_hint), size_px, cx)
+}
+
+pub(super) fn render_avatar_preview(avatar: ResolvedBotAvatar, size_px: f32, cx: &App) -> AnyElement {
+    avatar_image(avatar, size_px, cx.rush_theme().is_dark, None)
         .flex_shrink_0()
         .into_any_element()
 }
@@ -620,11 +623,20 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn main_always_resolves_to_happy_blue_circle() {
-        let resolved = resolve_bot_avatar("main", Some(&json!({ "shape": "triangle", "color": "red" })));
+    fn main_defaults_to_happy_blue_circle() {
+        let resolved = resolve_bot_avatar("main", None);
         assert_eq!(resolved.shape, BotAvatarShape::Circle);
         assert_eq!(resolved.expression, BotAvatarExpression::Happy);
         assert_eq!(resolved.color.id, "blue");
+    }
+
+    #[test]
+    fn main_uses_its_saved_shape_and_color_with_its_usual_resting_eyes() {
+        let spec = json!({ "shape": "triangle", "color": "red" });
+        let resolved = resolve_bot_avatar("main", Some(&spec));
+        assert_eq!(resolved.shape, BotAvatarShape::Triangle);
+        assert_eq!(resolved.expression, BotAvatarExpression::Happy);
+        assert_eq!(resolved.color.id, "red");
     }
 
     #[test]

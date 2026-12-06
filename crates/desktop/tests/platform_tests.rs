@@ -526,6 +526,13 @@ fn backend_starts_and_fetches_live_endpoints_with_a_retired_web_section() {
         let api = ApiClient::new(backend.base_url.clone(), &backend.secret_hex)
             .expect("valid backend secret");
         let _agents = api.list_agents().await.expect("GET /api/agents");
+        let face = serde_json::json!({ "shape": "triangle", "expression": "happy", "color": "red" });
+        api.update_agent_avatar("main", &face).await.expect("save Dino's avatar");
+        let dino = api.get_main_agent().await.expect("read back Dino's avatar");
+        assert_eq!(dino.avatar.as_ref(), Some(&face));
+        let missing = api.update_agent_avatar("missing-peer", &face).await
+            .expect_err("editing a missing peer must not create one");
+        assert_eq!(missing.status_code, Some(404));
         let _spaces = api.list_spaces().await.expect("GET /api/spaces");
         let catalog = api
             .list_space_catalog()

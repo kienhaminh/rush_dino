@@ -56,16 +56,16 @@ fn avatar_seed(id: &str) -> u32 {
     h
 }
 
-/// The color a bot shows: its avatar's, else the one its id hashes to (Main is always blue).
+/// The stored avatar color, falling back to blue for Dino or the peer's hashed color.
 pub fn shown_avatar_color(id: &str, avatar: Option<&BotAvatarSpec>) -> &'static str {
-    if id == "main" {
-        return "blue";
-    }
     if let Some(color) = avatar.and_then(|a| {
         let wanted = a.color.trim().to_ascii_lowercase();
         BOT_AVATAR_COLORS.iter().find(|c| **c == wanted)
     }) {
         return color;
+    }
+    if id == MAIN_BOT_ID {
+        return "blue";
     }
     BOT_AVATAR_COLORS[((avatar_seed(id) >> 8) as usize) % BOT_AVATAR_COLORS.len()]
 }
@@ -97,7 +97,8 @@ pub fn spread_peer_avatar_colors(bots: &[(String, Option<BotAvatarSpec>)]) -> Ve
     if peers.iter().all(|(_, avatar)| avatar.is_some()) {
         return Vec::new();
     }
-    let mut taken: Vec<&'static str> = vec![shown_avatar_color(MAIN_BOT_ID, None)];
+    let main_avatar = bots.iter().find(|(id, _)| id == MAIN_BOT_ID).and_then(|(_, a)| a.as_ref());
+    let mut taken = vec![shown_avatar_color(MAIN_BOT_ID, main_avatar)];
     let mut changed = Vec::new();
     // Stored avatars claim their colors first, so a color someone picked wins over a hashed one.
     let (stored, bare): (Vec<_>, Vec<_>) = peers.into_iter().partition(|(_, a)| a.is_some());
@@ -264,10 +265,10 @@ mod avatar_default_tests {
     #[test]
     fn existing_bots_get_stored_avatars_with_distinct_colors_once() {
         let bots: Vec<(String, Option<BotAvatarSpec>)> = vec![
-            ("main".to_owned(), None),
+            ("main".to_owned(), spec("green")),
             ("alpha".to_owned(), spec("red")),
             ("beta".to_owned(), spec("red")),
-            ("gamma".to_owned(), spec("blue")),
+            ("gamma".to_owned(), spec("green")),
             ("delta".to_owned(), None),
             ("epsilon".to_owned(), None),
         ];
@@ -279,9 +280,9 @@ mod avatar_default_tests {
         assert_ne!(beta.color, "red");
         assert_eq!((beta.shape.as_str(), beta.expression.as_str()), ("cloud", "shy"));
         let gamma = &changed.iter().find(|(id, _)| id == "gamma").unwrap().1;
-        assert_ne!(gamma.color, "blue", "main owns blue");
+        assert_ne!(gamma.color, "green", "Dino already uses green");
 
-        let mut seen = vec!["blue", "red"];
+        let mut seen = vec!["green", "red"];
         for (id, avatar) in &changed {
             assert!(validate_avatar(avatar).is_ok(), "{id}");
             assert!(!seen.contains(&avatar.color.as_str()), "{id} reused {}", avatar.color);

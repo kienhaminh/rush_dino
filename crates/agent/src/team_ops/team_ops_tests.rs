@@ -192,7 +192,15 @@ fn new_bots_take_a_color_no_other_bot_shows_and_keep_it() {
     let dir = temp_dir();
     let manager = AgentManager::new(dir.clone());
 
-    let mut colors = vec![crate::agent_manager::shown_avatar_color("main", None).to_owned()];
+    let mut main = persist_input("main", "Primary bot");
+    main.avatar = Some(BotAvatarSpec {
+        shape: "circle".to_owned(),
+        expression: "happy".to_owned(),
+        color: "amber".to_owned(),
+    });
+    persist_teammate(&manager, main).unwrap();
+
+    let mut colors = vec!["amber".to_owned()];
     for ix in 0..11 {
         let bot = persist_teammate(&manager, persist_input(&format!("bot-{ix}"), "Helps")).unwrap();
         let avatar = bot.avatar.expect("a new bot gets an avatar");
