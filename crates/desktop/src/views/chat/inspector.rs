@@ -157,7 +157,7 @@ pub fn render_inspector(
                             .gap_2()
                             .pt(px(64.0))
                             .pb_1()
-                            .child(render_bot_avatar(agent.as_ref(), &active_bot_id, 84.0, cx))
+                            .child(render_bot_avatar(agent.as_ref(), &active_bot_id, INSPECTOR_AVATAR_SIZE, cx))
                             .child(
                                 div()
                                     .text_size(TYPE_HEADLINE)
@@ -331,6 +331,8 @@ const CLOSE_INSET: f32 = super::transcript::HEADER_PILL_TOP + (46.0 - 28.0) / 2.
 
 /// Inspector column width (mock `.ins`, web Bot Info panel).
 const INSPECTOR_WIDTH: f32 = 340.0;
+const INSPECTOR_AVATAR_SIZE: f32 = super::sidebar::PEER_AVATAR_SIZE * 2.0;
+
 /// "Suggested" shortcuts with a Hide/Show toggle (mock `.sg`): the bot's routines dialog.
 fn suggested_section(
     hidden: bool,
