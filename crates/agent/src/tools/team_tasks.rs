@@ -277,7 +277,9 @@ impl TeamTasksTool {
         };
         let reports_to = args.reports_to;
         let saved = if create {
-            create_agent_for_caller(ctx, &self.agent_manager, caps, input).await?
+            let saved = create_agent_for_caller(ctx, &self.agent_manager, caps, input).await?;
+            crate::bot_greeting::queue_or_warn(&self.messages, &saved).await;
+            saved
         } else {
             update_agent_for_caller(ctx, &self.agent_manager, caps, input).await?
         };

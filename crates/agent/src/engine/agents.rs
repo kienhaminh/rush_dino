@@ -108,7 +108,12 @@ impl super::AgentEngine {
         if existing.is_none() && !is_main && unset(&input.model) && unset(&input.model_tier) {
             input.model = Some(crate::model_choice::default_bot_model(&self.provider).to_owned());
         }
-        crate::team_ops::persist_teammate_async(&self.agent_manager, input).await
+        let greet = existing.is_none() && !is_main && input.greet != Some(false);
+        let saved = crate::team_ops::persist_teammate_async(&self.agent_manager, input).await?;
+        if greet {
+            crate::bot_greeting::queue_or_warn(&self.message_store, &saved).await;
+        }
+        Ok(saved)
     }
 
     pub async fn assign_work_to_agent(

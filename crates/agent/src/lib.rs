@@ -8,6 +8,7 @@ mod background_process_output;
 pub mod background_processes;
 mod background_scope;
 mod bot_tasks;
+pub mod bot_greeting;
 pub mod caller;
 pub mod channel_turn;
 mod command_output;

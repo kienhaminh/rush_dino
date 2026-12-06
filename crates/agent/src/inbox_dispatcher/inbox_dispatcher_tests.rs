@@ -1173,3 +1173,71 @@ async fn finished_board_task_hands_the_bot_its_next_task() {
 
     let _ = fs::remove_dir_all(&temp_dir);
 }
+
+#[tokio::test]
+async fn new_bot_greeting_is_framed_and_answered_to_the_operator() {
+    let pool = make_pool().await;
+    let temp_dir = std::env::temp_dir().join(format!("inbox-dispatcher-{}", uuid::Uuid::new_v4()));
+    fs::create_dir_all(&temp_dir).unwrap();
+    seed_agent(&pool, &temp_dir, "writer", true).await;
+    seed_agent(&pool, &temp_dir, "quiet", false).await;
+
+    let store = Arc::new(AgentMessageStore::new(pool.clone()));
+    let manager = AgentManager::with_pool(pool.clone(), temp_dir.clone());
+    manager.hydrate().await.unwrap();
+    let writer = manager.get("writer").unwrap();
+    assert!(crate::bot_greeting::queue(&store, &writer).await.unwrap());
+    assert!(
+        !crate::bot_greeting::queue(&store, &manager.get("quiet").unwrap())
+            .await
+            .unwrap()
+    );
+    assert!(!crate::bot_greeting::queue(&store, &manager.get_main())
+        .await
+        .unwrap());
+    let wake = store.inbox("writer", true).await.unwrap();
+    assert_eq!(wake.len(), 1);
+    assert_eq!(wake[0].from_agent, crate::bot_greeting::GREETING_SENDER);
+    assert_eq!(wake[0].kind, crate::bot_greeting::GREETING_KIND);
+
+    let registry = Arc::new(ToolRegistry::new());
+    let session_ctx = Arc::new(SessionToolContext::new(vec![]));
+    let dispatcher = InboxDispatcher::new(
+        turn_ctx(
+            &pool,
+            &temp_dir,
+            spawn_sse_provider("Xin chao, minh la writer.").await,
+            Arc::downgrade(&registry),
+            Arc::downgrade(&session_ctx),
+        )
+        .await,
+        store.clone(),
+        Arc::new(AgentTaskMemory::new(pool.clone())),
+        temp_dir.clone(),
+        Arc::new(tokio::sync::Notify::new()),
+        crate::safety::test_safety().await,
+    );
+    dispatcher.poll_once().await.unwrap();
+
+    let all = store.list_all(10).await.unwrap();
+    let reply = all
+        .iter()
+        .find(|m| m.reply_to_message_id.as_deref() == Some(wake[0].id.as_str()))
+        .expect("the greeting reaches the operator");
+    assert_eq!(reply.from_agent, "writer");
+    assert_eq!(reply.to_agent, "operator");
+    assert_eq!(reply.content, "Xin chao, minh la writer.");
+    assert_eq!(reply.state, AgentMessageState::Processed);
+
+    let turn: String = sqlx::query_scalar("SELECT content FROM messages WHERE id = ?1")
+        .bind(format!("inbox-user:{}", wake[0].id))
+        .fetch_one(pool.as_ref())
+        .await
+        .unwrap();
+    assert!(
+        turn.starts_with("You were just added to the team"),
+        "{turn}"
+    );
+
+    let _ = fs::remove_dir_all(&temp_dir);
+}

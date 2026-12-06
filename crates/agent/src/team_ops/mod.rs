@@ -66,6 +66,9 @@ pub struct PersistTeammateInput {
     /// Create only: fail instead of overwriting a bot with the same id.
     #[serde(default)]
     pub create: bool,
+    /// New bots only: `false` keeps a new bot from greeting the operator first
+    /// (`crate::bot_greeting`). Omitted, a new bot greets.
+    pub greet: Option<bool>,
 }
 
 /// Work the operator (or another agent) wants a named teammate to take.

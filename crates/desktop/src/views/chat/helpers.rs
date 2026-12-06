@@ -468,8 +468,15 @@ pub fn is_human_or_main(actor: &str) -> bool {
     matches!(actor, "operator" | "user" | "main")
 }
 
+/// A wake the system queued for a bot (`system:greeting`, `system:process`), not a message
+/// anyone wrote: chats show what the bot answers, never the wake itself.
+pub fn is_system_wake(item: &TeamMessage) -> bool {
+    item.from_agent.starts_with("system:")
+}
+
 pub fn is_agent_to_agent_dispatch(item: &TeamMessage) -> bool {
-    !matches!(item.from_agent.as_str(), "operator" | "user" | "loop")
+    !is_system_wake(item)
+        && !matches!(item.from_agent.as_str(), "operator" | "user" | "loop")
         && !matches!(item.to_agent.as_str(), "operator" | "user" | "main")
 }
 

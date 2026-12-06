@@ -210,6 +210,8 @@ impl InboxDispatcher {
         };
         let user_content = if is_operator_direct {
             append_task_log(message.content.clone())
+        } else if crate::bot_greeting::is_greeting_sender(&message.from_agent) {
+            crate::bot_greeting::turn_input()
         } else if from_channel {
             append_task_log(crate::channel_turn::channel_turn_input(
                 message.channel_card.as_deref(),
@@ -546,7 +548,9 @@ impl InboxDispatcher {
         } else {
             AgentMessageState::Processed
         };
-        let deliverable_to = if message.loop_id.is_some() {
+        let deliverable_to = if message.loop_id.is_some()
+            || crate::bot_greeting::is_greeting_sender(&message.from_agent)
+        {
             crate::team_ops::OPERATOR_ID.to_owned()
         } else {
             message.from_agent.clone()

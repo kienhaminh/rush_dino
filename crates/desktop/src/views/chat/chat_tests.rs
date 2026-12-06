@@ -341,6 +341,10 @@ fn filters_and_groups_agent_dispatches_by_turn_index() {
     assert!(!is_agent_to_agent_dispatch(&team_msgs[2]));
     assert!(!is_agent_to_agent_dispatch(&team_msgs[3]));
     assert!(is_agent_to_agent_dispatch(&team_msgs[4]));
+    let greeting = make_team_msg("m-hi", "system:greeting", "architect", "2026-11-29T10:00:13Z");
+    assert!(is_system_wake(&greeting));
+    assert!(!is_agent_to_agent_dispatch(&greeting));
+    assert!(!is_system_wake(&team_msgs[4]));
 
     let grouped = group_agent_notes_by_turn_index(&turns, &team_msgs);
     assert_eq!(grouped.len(), 2);

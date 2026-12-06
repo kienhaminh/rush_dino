@@ -16,6 +16,7 @@ async fn create_agent(h: &ToolHarness, name: &str) {
             "/api/agents",
             Some(json!({
                 "name": name,
+                "greet": false,
                 "description": format!("{name} specialist"),
                 "systemPrompt": format!("You are {name}, an autonomous teammate."),
                 "tools": "read, message_agent",
@@ -288,4 +289,70 @@ async fn hop_ceiling_holds_peer_loops_while_allowing_escalation_to_main() {
     assert!(!main_resp.is_empty());
 
     h.stop().await;
+}
+
+#[tokio::test]
+async fn a_new_bot_greets_the_operator_first_and_an_update_does_not() {
+    let home = tempfile::tempdir().expect("temp home");
+    let h = ToolHarness::start(home.path(), |_| {}).await;
+    let (status, body) = h
+        .api
+        .call(
+            Method::POST,
+            "/api/agents",
+            Some(json!({
+                "name": "greeter",
+                "description": "Greets people",
+                "systemPrompt": "You are greeter, a friendly teammate.",
+                "create": true,
+            })),
+        )
+        .await;
+    assert!(status.is_success(), "create greeter: {status} {body}");
+
+    let greeting_turn = wait_for_request_matching(&h, "greeter's greeting turn", |req| {
+        req["messages"].as_array().is_some_and(|m| {
+            m.iter()
+                .any(|m| text_of(m).contains("You were just added to the team"))
+        })
+    })
+    .await;
+    assert!(greeting_turn["messages"]
+        .to_string()
+        .contains("You are greeter"));
+
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        let to_operator: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM agent_messages WHERE from_agent='greeter' AND to_agent='operator' \
+             AND kind='deliverable'",
+        )
+        .fetch_one(h.state.pool().as_ref())
+        .await
+        .unwrap();
+        if to_operator == 1 {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the greeting did not reach the operator"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    // Saving the bot again, and creating one with `greet: false`, queue no greeting.
+    for body in [
+        json!({"name": "greeter", "description": "Greets people warmly"}),
+        json!({"name": "silent", "description": "Says nothing", "greet": false, "create": true}),
+    ] {
+        let (status, body) = h.api.call(Method::POST, "/api/agents", Some(body)).await;
+        assert!(status.is_success(), "{status} {body}");
+    }
+    let greetings: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM agent_messages WHERE from_agent='system:greeting'",
+    )
+    .fetch_one(h.state.pool().as_ref())
+    .await
+    .unwrap();
+    assert_eq!(greetings, 1);
 }
