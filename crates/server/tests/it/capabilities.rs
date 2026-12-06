@@ -134,7 +134,7 @@ async fn system_capabilities_reports_layers_clis_and_redacts_secrets() {
     let cli_ids: Vec<&str> = clis.iter().filter_map(|c| c["id"].as_str()).collect();
     assert_eq!(
         cli_ids,
-        vec!["codex", "claude", "agy", "opencode", "gh", "git", "ffmpeg"]
+        vec!["codex", "claude", "agy", "opencode"]
     );
     let cli_by_id = |id: &str| {
         clis.iter()
@@ -207,7 +207,7 @@ async fn system_capabilities_works_on_fresh_home_without_providers() {
     assert!(body["activeProvider"].is_null());
     assert_eq!(
         body["localClis"].as_array().map(Vec::len),
-        Some(7),
+        Some(4),
         "{body}"
     );
 }

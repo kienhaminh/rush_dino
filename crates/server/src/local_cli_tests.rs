@@ -28,8 +28,8 @@ fn detect_all_reports_installed_and_missing_clis_from_shims() {
     let codex_primary = write_shim(&primary_bin, "codex", true);
     let _codex_secondary = write_shim(&secondary_bin, "codex", true);
     let agy_shim = write_shim(&secondary_bin, "agy", true);
-    let gh_shim = write_shim(&primary_bin, "gh", true);
-    let git_shim = write_shim(&primary_bin, "git", true);
+    // Non-coding tools are not tracked even when installed.
+    let _gh_shim = write_shim(&primary_bin, "gh", true);
     // Non-executable files must not be treated as installed CLIs on Unix.
     let _non_exec_claude = write_shim(&primary_bin, "claude", false);
 
@@ -51,7 +51,7 @@ fn detect_all_reports_installed_and_missing_clis_from_shims() {
     let ids: Vec<&str> = detected.iter().map(|entry| entry.id).collect();
     assert_eq!(
         ids,
-        vec!["codex", "claude", "agy", "opencode", "gh", "git", "ffmpeg"]
+        vec!["codex", "claude", "agy", "opencode"]
     );
 
     let find = |id: &str| {
@@ -78,17 +78,6 @@ fn detect_all_reports_installed_and_missing_clis_from_shims() {
         Some(agy_shim.to_string_lossy().as_ref())
     );
 
-    let gh = find("gh");
-    assert!(gh.available);
-    assert_eq!(gh.path.as_deref(), Some(gh_shim.to_string_lossy().as_ref()));
-
-    let git = find("git");
-    assert!(git.available);
-    assert_eq!(
-        git.path.as_deref(),
-        Some(git_shim.to_string_lossy().as_ref())
-    );
-
     #[cfg(unix)]
     {
         let claude = find("claude");
@@ -96,7 +85,7 @@ fn detect_all_reports_installed_and_missing_clis_from_shims() {
         assert!(claude.path.is_none());
     }
 
-    for missing in ["opencode", "ffmpeg"] {
+    for missing in ["opencode"] {
         let entry = find(missing);
         assert!(!entry.available, "{missing} should be unavailable");
         assert!(entry.path.is_none(), "{missing} should have no path");
