@@ -140,9 +140,12 @@ async fn sent_bubbles_keep_their_identity_when_the_run_completes() {
     let after = bubbles(&settled);
     assert_eq!(
         before.iter().map(|m| &m["id"]).collect::<Vec<_>>(),
-        after.iter().map(|m| &m["id"]).collect::<Vec<_>>(),
-        "completion must not replace the last sent bubble: {settled}"
+        after[..2].iter().map(|m| &m["id"]).collect::<Vec<_>>(),
+        "completion must not replace the sent bubbles: {settled}"
     );
+    // Work followed the last sent message, so it was progress and the closing text is the answer.
+    assert_eq!(after.len(), 3, "{settled}");
+    assert_eq!(after[2]["content"], "done");
     assert!(
         before.iter().all(|m| m["traceId"].is_string()),
         "{before:?}"

@@ -1,8 +1,5 @@
 use std::{
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc,
-    },
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
@@ -14,6 +11,7 @@ use rushdino_providers::{
     types::{ChatChunk, ChatRequest, ChatResponse, Usage},
     Provider,
 };
+use serde_json::Value;
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
@@ -35,10 +33,55 @@ pub(super) struct ModelTurns<'a> {
     pub trace: Option<&'a Arc<TraceContext>>,
     pub total_usage: Option<Usage>,
     pub event_tx: Option<&'a mpsc::Sender<StreamingEvent>>,
-    /// Set once `send_user` has published this run's answer. The final reply is then that
-    /// message (see `conclude`), so the model's own text from here on is not streamed: shown
-    /// live it would replay the answer under the sent message and then vanish.
-    pub reply_sent: Arc<AtomicBool>,
+    /// The run's latest `send_user` message and whether work followed it.
+    pub sent_reply: SentReply,
+}
+
+/// The run's latest `send_user` message, shared with the CLI tool bridge.
+pub(crate) type SentReply = Arc<Mutex<Option<SentMessage>>>;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SentMessage {
+    text: String,
+    /// No tool did work after it, so it is the run's answer.
+    ends_work: bool,
+}
+
+/// Records a tool that finished. A `send_user` message is the answer until another tool does
+/// work after it; then it was a progress note and the model's closing text is the answer.
+/// `update_plan` only keeps the status line and is not work.
+pub(crate) fn note_tool_finished(sent: &SentReply, tool_name: &str, arguments: &Value) {
+    let mut sent = sent.lock().unwrap_or_else(|e| e.into_inner());
+    match tool_name {
+        "send_user" => {
+            if let Some(text) = arguments["text"].as_str() {
+                *sent = Some(SentMessage {
+                    text: text.trim().to_owned(),
+                    ends_work: true,
+                });
+            }
+        }
+        "update_plan" => {}
+        _ => {
+            if let Some(sent) = sent.as_mut() {
+                sent.ends_work = false;
+            }
+        }
+    }
+}
+
+pub(crate) fn forget_sent_reply(sent: &SentReply) {
+    *sent.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+/// Whether closing `text` is not shown: a `send_user` message already gave the answer, or the
+/// text only repeats (the start of) the latest one.
+fn closing_text_is_internal(sent: Option<&SentMessage>, text: &str) -> bool {
+    sent.is_some_and(|sent| sent.ends_work || sent.text.starts_with(text.trim()))
+}
+
+fn current_sent_reply(sent: &SentReply) -> Option<SentMessage> {
+    sent.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 impl ModelTurns<'_> {
@@ -56,13 +99,13 @@ impl ModelTurns<'_> {
         );
         let prompt_tokens = estimate_turn_usage(&request.messages, "", &[]).prompt_tokens;
         let event_tx = self.event_tx;
-        let reply_sent = Arc::clone(&self.reply_sent);
+        let sent_reply = Arc::clone(&self.sent_reply);
         let result = rushdino_common::timing::measure(
             "provider",
             "call",
             crate::runtime::interrupt_on_abort(Some(self.exec_ctx), async {
                 let stream = self.provider.stream_chat(request).await?;
-                collect_and_stream_chunks(stream, event_tx, &reply_sent).await
+                collect_and_stream_chunks(stream, event_tx, &sent_reply).await
             }),
         )
         .await;
@@ -93,8 +136,14 @@ impl ModelTurns<'_> {
         presented: Option<RichContent>,
         messages: &mut Vec<Message>,
     ) -> Result<ChatResponse> {
-        let rich_content =
-            presented.unwrap_or_else(|| RichContent::from_markdown(response.content.clone()));
+        // A `send_user` message stands as the reply unless the closing text is the answer.
+        let sent = current_sent_reply(&self.sent_reply);
+        let rich_content = match presented {
+            Some(presented) if closing_text_is_internal(sent.as_ref(), &response.content) => {
+                presented
+            }
+            _ => RichContent::from_markdown(response.content.clone()),
+        };
         response.content = rich_content.fallback_text.clone();
         response.rich_content = Some(rich_content);
         response.usage = self.total_usage.clone();
@@ -137,7 +186,7 @@ async fn flush_pending_deltas(
 async fn collect_and_stream_chunks(
     mut stream: mpsc::Receiver<ChatChunk>,
     event_tx: Option<&mpsc::Sender<StreamingEvent>>,
-    reply_sent: &AtomicBool,
+    sent_reply: &SentReply,
 ) -> Result<ChatResponse> {
     let mut response = ChatResponse {
         content: String::new(),
@@ -153,6 +202,10 @@ async fn collect_and_stream_chunks(
     let mut saw_tool_calls = false;
     let mut pending_text = String::new();
     let mut pending_thinking = String::new();
+    // Text is held back while it would not be shown (see `closing_text_is_internal`).
+    let mut seen_sent = current_sent_reply(sent_reply);
+    let mut text_so_far = String::new();
+    let mut holding = true;
     // Pre-expire so the very first token flushes immediately for minimum perceived TTFT.
     let mut last_flush = Instant::now() - STREAM_COALESCE_INTERVAL;
 
@@ -196,10 +249,22 @@ async fn collect_and_stream_chunks(
         }
 
         if !saw_tool_calls {
-            if reply_sent.load(Ordering::Acquire) {
-                pending_text.clear();
-            } else if !chunk.delta.is_empty() {
-                pending_text.push_str(&chunk.delta);
+            if !chunk.delta.is_empty() {
+                let sent = current_sent_reply(sent_reply);
+                if sent != seen_sent {
+                    // A message went out mid-stream (CLI tools): compare from here on.
+                    seen_sent = sent;
+                    text_so_far.clear();
+                    pending_text.clear();
+                    holding = true;
+                }
+                text_so_far.push_str(&chunk.delta);
+                if !holding {
+                    pending_text.push_str(&chunk.delta);
+                } else if !closing_text_is_internal(seen_sent.as_ref(), &text_so_far) {
+                    holding = false;
+                    pending_text.push_str(&text_so_far);
+                }
             }
             if let Some(delta) = chunk.thinking_delta {
                 if !delta.is_empty() {
