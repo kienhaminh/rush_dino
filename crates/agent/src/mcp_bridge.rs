@@ -4,7 +4,10 @@
 
 use std::{
     net::SocketAddr,
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
 };
 
 use axum::{
@@ -29,14 +32,10 @@ use tokio::{
 use uuid::Uuid;
 
 use crate::{
-    react_loop::StreamingEvent,
-    runtime_context::ToolExecutionContext,
-    tool_call_metrics::ToolCallObserver,
-    tool_contract::ToolInvocation,
-    tool_orchestrator::execute_invocation,
-    tool_registry::ToolRegistry,
-    tool_router::ToolTimingRecord,
-    tracing::TraceContext,
+    react_loop::StreamingEvent, runtime_context::ToolExecutionContext,
+    tool_call_metrics::ToolCallObserver, tool_contract::ToolInvocation,
+    tool_orchestrator::execute_invocation, tool_registry::ToolRegistry,
+    tool_router::ToolTimingRecord, tracing::TraceContext,
 };
 
 #[derive(Default)]
@@ -58,6 +57,8 @@ struct BridgeState {
     redactor: Option<Arc<SecretRedactor>>,
     allowed_tools: Vec<ToolDefinition>,
     stats: Arc<Mutex<BridgeStats>>,
+    /// Raised when `send_user` publishes the run's answer; the model's later text is not streamed.
+    reply_sent: Arc<AtomicBool>,
 }
 
 pub(crate) struct McpToolBridge {
@@ -78,6 +79,7 @@ impl McpToolBridge {
         observer: Option<ToolCallObserver>,
         provider: Arc<Provider>,
         allowed_tools: Vec<ToolDefinition>,
+        reply_sent: Arc<AtomicBool>,
     ) -> rushdino_common::Result<Self> {
         let token = generate_bearer_token();
         let redactor = trace
@@ -99,6 +101,7 @@ impl McpToolBridge {
             redactor,
             allowed_tools,
             stats: stats.clone(),
+            reply_sent,
         };
 
         let listener = TcpListener::bind("127.0.0.1:0").await?;
@@ -281,11 +284,7 @@ async fn handle_mcp_rpc(
                 .and_then(Value::as_str)
                 .map(str::trim)
                 .unwrap_or("");
-            if !state
-                .allowed_tools
-                .iter()
-                .any(|def| def.name == tool_name)
-            {
+            if !state.allowed_tools.iter().any(|def| def.name == tool_name) {
                 return Json(json!({
                     "jsonrpc": "2.0",
                     "id": id,
@@ -353,6 +352,7 @@ async fn handle_mcp_rpc(
                 if !outcome.is_error && executed_name == "send_user" {
                     if let Some(rich) = outcome.presented {
                         guard.presented = Some(rich);
+                        state.reply_sent.store(true, Ordering::Release);
                     }
                 }
                 guard.timing.push(ToolTimingRecord {

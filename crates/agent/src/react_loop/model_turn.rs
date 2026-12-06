@@ -1,5 +1,8 @@
 use std::{
-    sync::Arc,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
     time::{Duration, Instant},
 };
 
@@ -32,6 +35,10 @@ pub(super) struct ModelTurns<'a> {
     pub trace: Option<&'a Arc<TraceContext>>,
     pub total_usage: Option<Usage>,
     pub event_tx: Option<&'a mpsc::Sender<StreamingEvent>>,
+    /// Set once `send_user` has published this run's answer. The final reply is then that
+    /// message (see `conclude`), so the model's own text from here on is not streamed: shown
+    /// live it would replay the answer under the sent message and then vanish.
+    pub reply_sent: Arc<AtomicBool>,
 }
 
 impl ModelTurns<'_> {
@@ -49,12 +56,13 @@ impl ModelTurns<'_> {
         );
         let prompt_tokens = estimate_turn_usage(&request.messages, "", &[]).prompt_tokens;
         let event_tx = self.event_tx;
+        let reply_sent = Arc::clone(&self.reply_sent);
         let result = rushdino_common::timing::measure(
             "provider",
             "call",
             crate::runtime::interrupt_on_abort(Some(self.exec_ctx), async {
                 let stream = self.provider.stream_chat(request).await?;
-                collect_and_stream_chunks(stream, event_tx).await
+                collect_and_stream_chunks(stream, event_tx, &reply_sent).await
             }),
         )
         .await;
@@ -129,6 +137,7 @@ async fn flush_pending_deltas(
 async fn collect_and_stream_chunks(
     mut stream: mpsc::Receiver<ChatChunk>,
     event_tx: Option<&mpsc::Sender<StreamingEvent>>,
+    reply_sent: &AtomicBool,
 ) -> Result<ChatResponse> {
     let mut response = ChatResponse {
         content: String::new(),
@@ -187,7 +196,9 @@ async fn collect_and_stream_chunks(
         }
 
         if !saw_tool_calls {
-            if !chunk.delta.is_empty() {
+            if reply_sent.load(Ordering::Acquire) {
+                pending_text.clear();
+            } else if !chunk.delta.is_empty() {
                 pending_text.push_str(&chunk.delta);
             }
             if let Some(delta) = chunk.thinking_delta {
