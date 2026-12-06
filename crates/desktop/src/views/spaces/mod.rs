@@ -38,6 +38,8 @@ use crate::views::composer::kind_icon;
 
 const PAGE_PAD_X: f32 = 28.0;
 const ROW_HEIGHT: f32 = 47.0;
+/// Space between a column label and its list.
+const SECTION_GAP: f32 = 6.0;
 
 /// The inline row that names a new folder.
 struct NewFolderDraft {
@@ -286,7 +288,7 @@ impl SpacesView {
                             .px_2()
                             .pb_3()
                             .gap_px()
-                            .child(div().h(px(28.0)).pt_2().px(px(10.0)).text_size(TYPE_MICRO).text_color(rush.text_subtle).child("Spaces"))
+                            .child(div().h(px(28.0)).pt_2().px(px(10.0)).text_size(TYPE_SECONDARY).text_color(rush.text_subtle).child("Spaces"))
                             .children(rows)
                             .when(loaded && self.app_state.read(cx).spaces.list.is_empty(), |this| {
                                 this.child(div().px(px(10.0)).py_2().text_size(TYPE_SECONDARY).text_color(rush.text_subtle).child("No Spaces yet. Add a folder with +."))
@@ -301,7 +303,7 @@ impl SpacesView {
                     .px(px(18.0))
                     .pb_4()
                     .text_size(TYPE_MICRO)
-                    .text_color(rush.text_muted)
+                    .text_color(rush.text_subtle)
                     .child("A Space is any folder you add. Bots read and write only inside it."),
             )
             .into_any_element()
@@ -460,6 +462,8 @@ impl SpacesView {
     ) -> AnyElement {
         let entry = row.entry.clone();
         let is_folder = entry.is_folder();
+        // The folder New and Add files act in, as the New menu's "New in assets/" names it.
+        let is_target = is_folder && self.target(&space.id) == entry.path;
         let title = if self.filter == FileFilter::All { entry.name().to_owned() } else { entry.path.clone() };
         let meta = entry_meta(&entry, now);
         let space_for_click = space.clone();
@@ -481,7 +485,7 @@ impl SpacesView {
             .bg(rush.item)
             .cursor_pointer()
             .hover(|s| s.bg(rush.item_raised))
-            .when(is_folder && row.expanded, |s| s.bg(rush.item_raised))
+            .when(is_target, |s| s.bg(rush.selection))
             .on_click(cx.listener(move |this, _, _, cx| this.open_row(&space_for_click, &row_for_click, cx)))
             .on_drop(move |paths: &ExternalPaths, _, cx| {
                 let sources = paths.paths().iter().map(|p| p.to_string_lossy().into_owned()).collect();
@@ -514,19 +518,24 @@ impl SpacesView {
                     .flex_1()
                     .min_w_0()
                     .child(div().truncate().text_size(TYPE_BODY).text_color(rush.text).child(title))
-                    .child(div().truncate().text_size(TYPE_MICRO).text_color(rush.text_muted).child(entry_detail(&entry))),
+                    .child(div().truncate().text_size(TYPE_MICRO).text_color(rush.text_subtle).child(entry_detail(&entry))),
             )
             .map(|this| match working {
                 Some(p) => this.child(
                     h_flex()
                         .gap_1p5()
                         .items_center()
-                        .text_size(TYPE_SECONDARY)
+                        .flex_shrink_0()
+                        .text_size(TYPE_MICRO)
                         .text_color(rush.accent_text)
                         .child(div().size(px(6.0)).rounded(RADIUS_PILL).bg(rush.accent))
-                        .child(format!("{} is working", if p.bot_name.is_empty() { p.bot_id.as_str() } else { p.bot_name.as_str() })),
+                        .child(format!(
+                            "{} is {}",
+                            if p.bot_name.is_empty() { p.bot_id.as_str() } else { p.bot_name.as_str() },
+                            working_verb(entry.kind)
+                        )),
                 ),
-                None => this.child(div().text_size(TYPE_SECONDARY).text_color(rush.text_muted).child(meta)),
+                None => this.child(div().flex_shrink_0().text_size(TYPE_MICRO).text_color(rush.text_subtle).child(meta)),
             })
             .into_any_element()
     }
@@ -581,9 +590,9 @@ impl SpacesView {
                         .flex_1()
                         .min_w_0()
                         .child(div().truncate().text_size(TYPE_BODY).text_color(rush.text).child(title))
-                        .child(div().truncate().text_size(TYPE_MICRO).text_color(rush.text_muted).child(detail)),
+                        .child(div().truncate().text_size(TYPE_MICRO).text_color(rush.text_subtle).child(detail)),
                 )
-                .child(div().flex_shrink_0().text_size(TYPE_SECONDARY).text_color(rush.text_muted).child(meta))
+                .child(div().flex_shrink_0().text_size(TYPE_MICRO).text_color(rush.text_subtle).child(meta))
                 .into_any_element()
         });
         v_flex().gap_px().rounded(RADIUS_LG).overflow_hidden().children(rows).into_any_element()
@@ -620,7 +629,7 @@ impl SpacesView {
                         .flex_1()
                         .min_w_0()
                         .child(div().truncate().text_size(TYPE_BODY).text_color(rush.text).child(name))
-                        .child(div().truncate().text_size(TYPE_MICRO).text_color(rush.text_muted).child(presence_line(&p))),
+                        .child(div().truncate().text_size(TYPE_MICRO).text_color(rush.text_subtle).child(presence_line(&p))),
                 )
                 .when(p.path.is_some(), |s| s.child(div().size(px(6.0)).rounded(RADIUS_PILL).bg(rush.accent)))
                 .into_any_element()
@@ -665,7 +674,7 @@ impl SpacesView {
 
         let header = window_drag(h_flex().id("spaces-header"))
             .px(px(PAGE_PAD_X))
-            .pt(px(48.0))
+            .pt(px(52.0))
             .pb_4()
             .gap_3()
             .items_end()
@@ -675,7 +684,7 @@ impl SpacesView {
                     .min_w_0()
                     .gap_1()
                     .child(div().truncate().text_size(TYPE_HEADING).font_weight(FontWeight::MEDIUM).text_color(rush.text).child(space.name.clone()))
-                    .child(div().truncate().font_family(MONO_FONT_FAMILY).text_size(TYPE_MICRO).text_color(rush.text_muted).child(tilde(&space.path))),
+                    .child(div().truncate().font_family(MONO_FONT_FAMILY).text_size(TYPE_MICRO).text_color(rush.text_subtle).child(tilde(&space.path))),
             )
             .child(self.render_new_menu(&space, rush, cx))
             .child(
@@ -687,10 +696,10 @@ impl SpacesView {
         let files_col = v_flex()
             .flex_1()
             .min_w_0()
-            .gap_2()
+            .gap(px(SECTION_GAP))
             .child(
                 h_flex()
-                    .h(px(24.0))
+                    .h(px(20.0))
                     .px_0p5()
                     .gap_1p5()
                     .items_center()
@@ -699,6 +708,7 @@ impl SpacesView {
                         div()
                             .id("spaces-crumb-root")
                             .cursor_pointer()
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(rush.text)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.target_folder = None;
@@ -707,7 +717,7 @@ impl SpacesView {
                             .child(space.name.clone()),
                     )
                     .child(div().text_color(rush.text_subtle).child("/"))
-                    .child(div().text_color(rush.text_muted).child(breadcrumb_tail))
+                    .child(div().text_color(rush.text_subtle).child(breadcrumb_tail))
                     .child(div().ml_auto().text_size(TYPE_MICRO).text_color(rush.text_subtle).child("each file opens its own window")),
             )
             .child(self.render_tree(&space, rush, cx));
@@ -715,12 +725,19 @@ impl SpacesView {
         let side_col = v_flex()
             .w(px(412.0))
             .flex_shrink_0()
-            .gap_2()
-            .child(column_label("Results", Some("what bots made from your chats"), rush))
-            .child(self.render_results(&space, rush, cx))
-            .child(div().h_3())
-            .child(column_label("Who is here", None, rush))
-            .child(self.render_presence(&space, rush, cx));
+            .gap_4()
+            .child(
+                v_flex()
+                    .gap(px(SECTION_GAP))
+                    .child(column_label("Results", Some("what bots made from your chats"), rush))
+                    .child(self.render_results(&space, rush, cx)),
+            )
+            .child(
+                v_flex()
+                    .gap(px(SECTION_GAP))
+                    .child(column_label("Who is here", None, rush))
+                    .child(self.render_presence(&space, rush, cx)),
+            );
 
         let space_id = space.id.clone();
         let drop_state = self.app_state.clone();
@@ -764,11 +781,11 @@ impl SpacesView {
 
 fn column_label(text: &'static str, hint: Option<&'static str>, rush: RushTheme) -> AnyElement {
     h_flex()
-        .h(px(24.0))
+        .h(px(20.0))
         .px_0p5()
         .items_center()
         .text_size(TYPE_SECONDARY)
-        .text_color(rush.text_muted)
+        .text_color(rush.text_subtle)
         .child(text)
         .when_some(hint, |this, hint| {
             this.child(div().ml_auto().text_size(TYPE_MICRO).text_color(rush.text_subtle).child(hint))
@@ -781,7 +798,7 @@ fn note(text: &str, color: gpui::Hsla) -> AnyElement {
 }
 
 /// A file's kind icon on a small `canvas` square, as the mock's tree rows show it; folders
-/// wear the accent.
+/// wear the accent text color.
 fn file_icon_box(icon: KitIcon, folder: bool, rush: RushTheme) -> AnyElement {
     div()
         .flex_shrink_0()
@@ -791,8 +808,18 @@ fn file_icon_box(icon: KitIcon, folder: bool, rush: RushTheme) -> AnyElement {
         .flex()
         .items_center()
         .justify_center()
-        .child(Icon::new(icon).size(px(15.0)).text_color(if folder { rush.accent } else { rush.icon }))
+        .child(Icon::new(icon).size(px(15.0)).text_color(if folder { rush.accent_text } else { rush.icon }))
         .into_any_element()
+}
+
+/// What a bot at work in a file is doing, by the file's kind: "Designer is drawing".
+fn working_verb(kind: crate::models::spaces::FileKind) -> &'static str {
+    use crate::models::spaces::FileKind;
+    match kind {
+        FileKind::Canvas => "drawing",
+        FileKind::Song | FileKind::Doc | FileKind::Text => "writing",
+        _ => "working",
+    }
 }
 
 /// `/Users/me/Code/x` as `~/Code/x`.

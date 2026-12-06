@@ -138,9 +138,8 @@ pub(crate) fn render_feed<V: FeedHost>(
                 .w_full()
                 .max_w(px(THREAD_MAX_WIDTH))
                 .mx_auto()
-                .px(px(24.0))
-                .py(px(20.0))
-                .gap_3()
+                .p(px(14.0))
+                .gap_2p5()
                 .children(rows),
         )
         .into_any_element()
@@ -324,7 +323,7 @@ fn post_row<V: FeedHost>(
             }
             cx.notify();
         }))
-        .child(render_bot_avatar(find_agent(agents, &p.from_agent), &p.from_agent, 20.0, cx))
+        .child(render_bot_avatar(find_agent(agents, &p.from_agent), &p.from_agent, 22.0, cx))
         .child(
             v_flex()
                 .flex_1()

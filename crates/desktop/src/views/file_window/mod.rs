@@ -25,9 +25,9 @@ use crate::models::team_thread::{ThreadMessages, timeline, turn_active};
 use crate::models::{AgentSummary, InputRequest};
 use crate::shell::{TRAFFIC_LIGHTS_CLEARANCE, TRAFFIC_LIGHTS_ORIGIN, WINDOW_HEADER_HEIGHT, window_drag, window_drag_tracker};
 use crate::state::AppState;
-use crate::theme::{ActiveRushTheme as _, RADIUS_SM, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, secondary_button};
+use crate::theme::{ActiveRushTheme as _, RADIUS_CONTROL_SM, RushTheme, TYPE_EYEBROW, TYPE_MICRO, TYPE_SECONDARY, secondary_button};
 use crate::views::chat::avatar::render_bot_avatar;
-use crate::views::composer::{Composer, ComposerEvent, kind_icon};
+use crate::views::composer::{Composer, ComposerEvent};
 use crate::views::team_feed::{FeedData, FeedHost, FeedState, render_feed};
 
 /// How often an open file rereads its team thread and its contents.
@@ -382,11 +382,11 @@ impl FileWindow {
             .border_b_1()
             .border_color(rush.hair)
             .bg(rush.chrome)
-            .child(div().text_size(TYPE_BODY).text_color(rush.text_muted).child(space_name))
-            .child(div().text_size(TYPE_BODY).text_color(rush.text_subtle).child("/"))
+            .child(div().text_size(TYPE_SECONDARY).text_color(rush.text_subtle).child(space_name))
+            .child(div().text_size(TYPE_SECONDARY).text_color(rush.text_subtle).child("/"))
             .child(
                 div()
-                    .text_size(TYPE_BODY)
+                    .text_size(TYPE_SECONDARY)
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(rush.text)
                     .truncate()
@@ -395,13 +395,13 @@ impl FileWindow {
             .child(
                 h_flex()
                     .h(px(20.0))
-                    .px_1p5()
-                    .gap_1()
-                    .rounded(RADIUS_SM)
-                    .bg(rush.fill)
-                    .text_size(TYPE_MICRO)
+                    .px(px(7.0))
+                    .items_center()
+                    .rounded(RADIUS_CONTROL_SM)
+                    .bg(rush.item)
+                    .text_size(TYPE_EYEBROW)
+                    .font_weight(FontWeight::MEDIUM)
                     .text_color(rush.text_muted)
-                    .child(Icon::new(kind_icon(self.kind)).size(px(12.0)))
                     .child(self.kind.label()),
             )
             .child(div().flex_1())
@@ -435,7 +435,7 @@ impl FileWindow {
         };
         let feed = render_feed(self, data, rush, window, cx);
         let avatars = team.iter().take(4).map(|id| {
-            div().ml(px(-6.0)).child(render_bot_avatar(agents.iter().find(|a| &a.id == id), id, 22.0, cx)).into_any_element()
+            div().ml(px(-6.0)).child(render_bot_avatar(agents.iter().find(|a| &a.id == id), id, 20.0, cx)).into_any_element()
         });
         v_flex()
             .w(px(TEAM_WIDTH))
@@ -443,17 +443,17 @@ impl FileWindow {
             .h_full()
             .border_l_1()
             .border_color(rush.hair)
-            .bg(rush.surface)
+            .bg(rush.canvas)
             .child(
                 h_flex()
                     .h(px(44.0))
                     .flex_shrink_0()
-                    .px_4()
+                    .px(px(14.0))
                     .gap_1p5()
                     .items_center()
                     .border_b_1()
                     .border_color(rush.hair)
-                    .child(div().text_size(TYPE_BODY).font_weight(FontWeight::MEDIUM).text_color(rush.text).child("Team"))
+                    .child(div().text_size(TYPE_SECONDARY).font_weight(FontWeight::MEDIUM).text_color(rush.text).child("Team"))
                     .child(
                         div()
                             .flex_1()
@@ -469,7 +469,9 @@ impl FileWindow {
             .child(
                 v_flex()
                     .flex_shrink_0()
-                    .p_3()
+                    .px_3()
+                    .pt_2()
+                    .pb_3()
                     .gap_1p5()
                     .when_some(self.error.clone(), |this, error| {
                         this.child(div().px_1().text_size(TYPE_MICRO).text_color(rush.danger).child(error))

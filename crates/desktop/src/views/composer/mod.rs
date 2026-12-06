@@ -27,7 +27,10 @@ use gpui_kit_assets::IconName as KitIcon;
 use crate::client::dictation::{DictationDraftAnchor, DictationPhase, DictationWsSession, bridge::WebRtcBridge};
 use crate::models::spaces::FileKind;
 use crate::state::AppState;
-use crate::theme::{ActiveRushTheme as _, RADIUS_LG, RADIUS_PILL, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY};
+use crate::theme::{
+    ActiveRushTheme as _, RADIUS_CONTROL_SM, RADIUS_LG, RADIUS_PILL, RADIUS_TRACK, RADIUS_XS, RushTheme, TYPE_BODY, TYPE_MICRO,
+    TYPE_SECONDARY,
+};
 use mention::{MentionItem, MentionList, item_place, mention_items, mention_query, token_reference, walk_query};
 
 /// Round action buttons (mic, send, stop).
@@ -107,6 +110,8 @@ pub struct Composer {
     working_label: Option<String>,
     mention: Option<Mention>,
     drag_over: bool,
+    /// How many files the drag over the box carries.
+    drag_count: usize,
     /// The text column's width last frame, to tell when one line wraps.
     text_width: Pixels,
     id: SharedString,
@@ -165,6 +170,7 @@ impl Composer {
             working_label: None,
             mention: None,
             drag_over: false,
+            drag_count: 0,
             text_width: px(0.0),
             id: id.into(),
             dictation_phase: DictationPhase::Idle,
@@ -458,22 +464,28 @@ impl Composer {
         let chips = self.attachments.iter().enumerate().map(|(ix, a)| {
             let icon = if a.is_dir { KitIcon::Folder } else { KitIcon::File };
             h_flex()
-                .h(px(24.0))
-                .px_2()
+                .h(px(28.0))
+                .pl_2()
+                .pr(px(6.0))
                 .gap_1p5()
                 .items_center()
-                .rounded(RADIUS_PILL)
-                .bg(rush.fill)
+                .rounded(RADIUS_TRACK)
+                .bg(rush.item)
                 .text_size(TYPE_MICRO)
                 .text_color(rush.text)
-                .child(Icon::new(icon).size(px(12.0)).text_color(rush.icon))
+                .child(Icon::new(icon).size(px(14.0)).text_color(rush.icon))
                 .child(div().max_w(px(180.0)).truncate().child(if a.is_dir { format!("{}/", a.name) } else { a.name.clone() }))
                 .child(
                     div()
                         .id(SharedString::from(format!("{}-chip-{ix}", self.id)))
+                        .size(px(18.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(RADIUS_XS)
                         .cursor_pointer()
-                        .text_color(rush.text_subtle)
-                        .hover(|s| s.text_color(rush.text))
+                        .text_color(rush.icon)
+                        .hover(|s| s.bg(rush.fill).text_color(rush.text))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if ix < this.attachments.len() {
                                 this.attachments.remove(ix);
@@ -700,6 +712,7 @@ impl Render for Composer {
         };
 
         let drag_over = self.drag_over;
+        let drag_count = self.drag_count;
         let field = div()
             .id(SharedString::from(format!("{}-field", self.id)))
             .relative()
@@ -717,8 +730,10 @@ impl Render for Composer {
             })
             .on_drag_move::<ExternalPaths>(cx.listener(|this, event: &gpui::DragMoveEvent<ExternalPaths>, _, cx| {
                 let over = event.bounds.contains(&event.event.position);
-                if over != this.drag_over {
+                let count = event.drag(cx).paths().len();
+                if over != this.drag_over || count != this.drag_count {
                     this.drag_over = over;
+                    this.drag_count = count;
                     cx.notify();
                 }
             }))
@@ -762,6 +777,27 @@ impl Render for Composer {
                 }
             }))
             .child(body)
+            .when(drag_over, |this| {
+                // Over the box while files are dragged in: what letting go does.
+                this.child(
+                    h_flex()
+                        .absolute()
+                        .inset_0()
+                        .gap_2()
+                        .items_center()
+                        .justify_center()
+                        .rounded(if tall { RADIUS_LG } else { RADIUS_PILL })
+                        .bg(rush.accent_surface)
+                        .text_size(TYPE_SECONDARY)
+                        .text_color(rush.accent_text)
+                        .child(Icon::new(KitIcon::Upload).size(px(16.0)))
+                        .child(match drag_count {
+                            1 => "Drop to attach 1 file".to_owned(),
+                            n if n > 1 => format!("Drop to attach {n} files"),
+                            _ => "Drop to attach".to_owned(),
+                        }),
+                )
+            })
             .children(self.render_mention(rush, cx));
 
         v_flex()
@@ -807,11 +843,11 @@ impl Render for Composer {
                             .px_2()
                             .gap_1p5()
                             .items_center()
-                            .rounded(px(6.0))
-                            .bg(rush.fill)
+                            .rounded(RADIUS_CONTROL_SM)
+                            .bg(rush.item)
                             .text_size(TYPE_MICRO)
                             .text_color(rush.text_muted)
-                            .child(Icon::new(KitIcon::MousePointer2).size(px(11.0)))
+                            .child(Icon::new(KitIcon::MousePointer2).size(px(12.0)))
                             .child(selection),
                     ),
                 )

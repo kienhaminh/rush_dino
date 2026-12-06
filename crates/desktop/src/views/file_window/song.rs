@@ -11,7 +11,7 @@ use gpui_component::{h_flex, v_flex};
 
 use super::{FileWindow, piece_id, spawn_api};
 use crate::models::song::{Song, clock, part_label};
-use crate::theme::{RADIUS_MD, RADIUS_SM, RADIUS_TRACK, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY};
+use crate::theme::{RADIUS_MD, RADIUS_PILL, RADIUS_SM, RADIUS_TRACK, RADIUS_XS, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum SongTab {
@@ -184,7 +184,7 @@ impl FileWindow {
 
     fn render_transport(&self, song: &Song, rush: RushTheme) -> AnyElement {
         let chip = |text: String| {
-            div().h(px(24.0)).px_2().flex().items_center().rounded(RADIUS_TRACK).bg(rush.fill).text_size(TYPE_SECONDARY).text_color(rush.text_muted).child(text)
+            div().h(px(22.0)).px_2().flex().items_center().rounded(RADIUS_PILL).bg(rush.fill).text_size(TYPE_MICRO).text_color(rush.text_muted).child(text)
         };
         h_flex()
             .h(px(52.0))
@@ -194,7 +194,7 @@ impl FileWindow {
             .items_center()
             .border_b_1()
             .border_color(rush.hair)
-            .child(div().font_family(crate::fonts::MONO_FONT_FAMILY).text_size(TYPE_SECONDARY).text_color(rush.text).child(clock(song.duration_secs())))
+            .child(div().mr_1().font_family(crate::fonts::MONO_FONT_FAMILY).text_size(TYPE_MICRO).text_color(rush.text_muted).child(clock(song.duration_secs())))
             .child(chip(format!("{} BPM", song.tempo.round())))
             .when(!song.key.is_empty(), |this| this.child(chip(song.key.clone())))
             .when(!song.meter.is_empty(), |this| this.child(chip(song.meter.clone())))
@@ -207,7 +207,7 @@ impl FileWindow {
         let total = song.total_bars().max(1) as f32;
         let picked = self.song.section;
         let label_w = px(92.0);
-        let lane_cell = |ix: usize, start: u32, bars: u32, text: String, color: Hsla, lane: &str| {
+        let lane_cell = |ix: usize, start: u32, bars: u32, text: String, color: Hsla, lane: &str, on: bool| {
             let left = (start.saturating_sub(1)) as f32 / total;
             let width = bars as f32 / total;
             div()
@@ -218,9 +218,8 @@ impl FileWindow {
                 .left(relative(left))
                 .w(relative(width))
                 .px_1()
-                .border_l_2()
-                .border_color(color)
-                .rounded(RADIUS_SM)
+                .map(|this| if on { this.border_1().border_color(rush.accent) } else { this.border_l_2().border_color(color) })
+                .rounded(RADIUS_XS)
                 .bg(color.opacity(0.18))
                 .overflow_hidden()
                 .whitespace_nowrap()
@@ -273,7 +272,7 @@ impl FileWindow {
                         (!symbols.is_empty()).then(|| {
                             let mut unique = symbols.clone();
                             unique.dedup();
-                            lane_cell(sx, s.start_bar, s.bars, unique.join(" · "), color, "song-chords").into_any_element()
+                            lane_cell(sx, s.start_bar, s.bars, unique.join(" · "), color, "song-chords", false).into_any_element()
                         })
                     })
                     .collect(),
@@ -282,9 +281,13 @@ impl FileWindow {
                     .iter()
                     .enumerate()
                     .filter(|(_, s)| song.notes.iter().any(|n| n.pitch.is_some() && n.bar >= s.start_bar && n.bar < s.start_bar + s.bars))
-                    .map(|(sx, s)| lane_cell(sx, s.start_bar, s.bars, s.name.clone(), color, &format!("song-lane-{ix}")).into_any_element())
+                    .map(|(sx, s)| {
+                        // The picked section's melody clip wears the selection ring.
+                        let on = track.part == "melody" && picked == Some(sx);
+                        lane_cell(sx, s.start_bar, s.bars, s.name.clone(), color, &format!("song-lane-{ix}"), on).into_any_element()
+                    })
                     .collect(),
-                _ => vec![lane_cell(0, 1, total as u32, song.style.clone().unwrap_or_else(|| part_label(&track.part)), color, &format!("song-lane-{ix}")).into_any_element()],
+                _ => vec![lane_cell(0, 1, total as u32, song.style.clone().unwrap_or_else(|| part_label(&track.part)), color, &format!("song-lane-{ix}"), false).into_any_element()],
             };
             h_flex()
                 .h(px(26.0))
@@ -296,7 +299,7 @@ impl FileWindow {
                         .gap_1p5()
                         .items_center()
                         .child(div().w(px(3.0)).h(px(14.0)).rounded(px(2.0)).bg(color))
-                        .child(div().flex_1().min_w_0().truncate().text_size(TYPE_SECONDARY).text_color(rush.text).child(part_label(&track.part)))
+                        .child(div().flex_1().min_w_0().truncate().text_size(TYPE_MICRO).font_weight(FontWeight::MEDIUM).text_color(rush.text).child(part_label(&track.part)))
                         .child(
                             div()
                                 .id(piece_id("song-mute", ix))
@@ -314,7 +317,7 @@ impl FileWindow {
                         )
                         .child(div().w(px(6.0))),
                 )
-                .child(div().flex_1().relative().h_full().children(cells))
+                .child(div().flex_1().relative().h(px(22.0)).rounded(RADIUS_XS).bg(rush.item).children(cells))
                 .into_any_element()
         });
         v_flex()
@@ -389,7 +392,7 @@ impl FileWindow {
                     .py_0p5()
                     .rounded(RADIUS_SM)
                     .cursor_pointer()
-                    .when(picked, |this| this.bg(rush.selection))
+                    .when(picked, |this| this.bg(rush.accent_surface))
                     .hover(|this| this.bg(rush.fill))
                     .on_click(cx.listener(move |this, _, _, cx| this.pick_line(sx, Some(lx), cx)))
                     .when(!line.chords.is_empty(), |this| {
@@ -401,12 +404,12 @@ impl FileWindow {
                                 .child(line.chords.join("   ")),
                         )
                     })
-                    .child(div().text_size(TYPE_BODY).text_color(rush.text).child(line.text))
+                    .child(div().text_size(TYPE_SECONDARY).text_color(rush.text).child(line.text))
             });
             blocks.push(
                 v_flex()
                     .gap_1()
-                    .child(div().text_size(TYPE_SECONDARY).font_weight(FontWeight::MEDIUM).text_color(rush.text_muted).child(section.name.clone()))
+                    .child(div().text_size(TYPE_MICRO).font_weight(FontWeight::MEDIUM).text_color(rush.text_subtle).child(section.name.clone()))
                     .children(rows)
                     .into_any_element(),
             );

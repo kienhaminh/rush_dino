@@ -20,7 +20,7 @@ use crate::models::canvas::{
     CanvasFrame, FrameContent, FrameImage, FrameKind, Layer, LayerKind, MAX_FRAME_BYTES, ZOOM_LEVELS, find_layer,
     frame_key, parse_frame,
 };
-use crate::theme::{RADIUS_SM, RADIUS_TRACK, RADIUS_XS, RushTheme, TYPE_BODY, TYPE_EYEBROW, TYPE_MICRO, TYPE_SECONDARY};
+use crate::theme::{RADIUS_CONTROL_SM, RADIUS_SM, RADIUS_XS, RushTheme, TYPE_BODY, TYPE_EYEBROW, TYPE_MICRO, TYPE_SECONDARY};
 
 /// How long one frame may take to draw before it shows as failed.
 const DRAW_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
@@ -176,12 +176,14 @@ impl FileWindow {
     fn render_canvas_sidebar(&self, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
         let canvas = &self.canvas;
         let shown = canvas.page().map(|p| p.folder.clone());
-        let eyebrow = |text: &'static str| div().px_2().pt_3().pb_1().text_size(TYPE_EYEBROW).text_color(rush.text_subtle).child(text);
+        let section_label = |text: &'static str| {
+            div().h(px(28.0)).mt(px(6.0)).px_2().flex().items_center().text_size(TYPE_SECONDARY).text_color(rush.text_subtle).child(text)
+        };
         let pages = canvas.detail.as_ref().map(|d| d.pages.clone()).unwrap_or_default();
         let page_rows = pages.into_iter().enumerate().map(|(ix, page)| {
             let active = shown.as_deref() == Some(page.folder.as_str());
             let folder = page.folder.clone();
-            row(piece_id("canvas-page", ix), KitIcon::Hash, page.name.clone(), 0, active, rush)
+            row(piece_id("canvas-page", ix), KitIcon::Hash, page.name.clone(), RowKind::Page, active, rush)
                 .on_click(cx.listener(move |this, _, _, cx| this.select_page(folder.clone(), cx)))
         });
         let mut layer_rows: Vec<AnyElement> = Vec::new();
@@ -189,7 +191,7 @@ impl FileWindow {
             let path = placed.frame.path.clone();
             let frame_active = canvas.selected_frame.as_deref() == Some(path.as_str()) && canvas.selected_layer.is_none();
             layer_rows.push(
-                row(piece_id("canvas-frame", fx), KitIcon::Hash, placed.frame.name.clone(), 0, frame_active, rush)
+                row(piece_id("canvas-frame", fx), KitIcon::Hash, placed.frame.name.clone(), RowKind::Layer(0), frame_active, rush)
                     .on_click(cx.listener({
                         let path = path.clone();
                         move |this, _, _, cx| this.select_frame(Some(path.clone()), cx)
@@ -206,7 +208,7 @@ impl FileWindow {
                     let active = canvas.selected_layer.as_deref() == Some(layer.id.as_str());
                     let (path, id) = (path.clone(), layer.id.clone());
                     layer_rows.push(
-                        row(piece_id(&format!("canvas-layer-{fx}"), lx), layer_icon(layer.kind), layer.name.clone(), depth, active, rush)
+                        row(piece_id(&format!("canvas-layer-{fx}"), lx), layer_icon(layer.kind), layer.name.clone(), RowKind::Layer(depth), active, rush)
                             .on_click(cx.listener(move |this, _, _, cx| this.select_layer(path.clone(), id.clone(), cx)))
                             .into_any_element(),
                     );
@@ -218,14 +220,14 @@ impl FileWindow {
             .w(px(SIDEBAR_WIDTH))
             .flex_shrink_0()
             .h_full()
-            .px_2()
+            .p_2()
             .overflow_y_scroll()
             .border_r_1()
             .border_color(rush.hair)
-            .bg(rush.surface)
-            .child(eyebrow("Pages"))
+            .bg(rush.chrome)
+            .child(section_label("Pages"))
             .children(page_rows)
-            .child(eyebrow("Layers"))
+            .child(section_label("Layers"))
             .children(layer_rows)
             .into_any_element()
     }
@@ -288,7 +290,7 @@ impl FileWindow {
                         .text_size(TYPE_MICRO)
                         .whitespace_nowrap()
                         .cursor_pointer()
-                        .text_color(if is_selected { rush.accent } else { rush.text_subtle })
+                        .text_color(if is_selected { rush.accent_text } else { rush.text_subtle })
                         .on_click(cx.listener({
                             let path = path.clone();
                             move |this, _, _, cx| {
@@ -355,18 +357,17 @@ impl FileWindow {
                 div()
                     .id("canvas-zoom")
                     .absolute()
-                    .top(px(12.0))
-                    .right(px(12.0))
-                    .h(px(24.0))
-                    .px_2()
+                    .top(px(10.0))
+                    .right(px(10.0))
+                    .h(px(22.0))
+                    .px(px(7.0))
                     .flex()
                     .items_center()
-                    .rounded(RADIUS_TRACK)
+                    .rounded(RADIUS_CONTROL_SM)
                     .bg(rush.raised)
-                    .border_1()
-                    .border_color(rush.hair)
+                    .shadow(rush.shadow_float())
                     .cursor_pointer()
-                    .text_size(TYPE_MICRO)
+                    .text_size(TYPE_EYEBROW)
                     .text_color(rush.text_muted)
                     .on_click(cx.listener(|this, _, _, cx| this.step_zoom(cx)))
                     .child(format!("{}%", (zoom * 100.0).round())),
@@ -375,29 +376,44 @@ impl FileWindow {
     }
 }
 
+/// A sidebar row: a page (the shown one on `selection`), or a frame or layer at a depth (the
+/// picked one in the accent, since the team gets it as the selection).
+#[derive(Clone, Copy)]
+enum RowKind {
+    Page,
+    Layer(usize),
+}
+
 fn row(
     id: gpui::SharedString,
     icon: KitIcon,
     label: String,
-    depth: usize,
+    kind: RowKind,
     active: bool,
     rush: RushTheme,
 ) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(id)
-        .h(px(28.0))
-        .pl(px(8.0 + depth as f32 * 16.0))
-        .pr_2()
-        .flex()
-        .items_center()
-        .gap_2()
-        .rounded(RADIUS_SM)
-        .cursor_pointer()
-        .text_size(TYPE_BODY)
-        .when(active, |this| this.bg(rush.selection).text_color(rush.accent_text))
-        .when(!active, |this| this.text_color(rush.text).hover(|s| s.bg(rush.fill)))
-        .child(Icon::new(icon).size(px(14.0)).text_color(if active { rush.accent_text } else { rush.icon }))
-        .child(div().flex_1().min_w_0().truncate().child(label))
+    let base = div().id(id).pr_2().flex().items_center().rounded(RADIUS_SM).cursor_pointer();
+    match kind {
+        RowKind::Page => base
+            .h(px(30.0))
+            .pl_2()
+            .gap(px(10.0))
+            .text_size(TYPE_BODY)
+            .text_color(rush.text)
+            .when(active, |this| this.bg(rush.selection))
+            .when(!active, |this| this.hover(|s| s.bg(rush.fill)))
+            .child(Icon::new(icon).size(px(14.0)).text_color(rush.text_muted))
+            .child(div().flex_1().min_w_0().truncate().child(label)),
+        RowKind::Layer(depth) => base
+            .h(px(28.0))
+            .pl(px(8.0 + depth as f32 * 16.0))
+            .gap_2()
+            .text_size(TYPE_SECONDARY)
+            .when(active, |this| this.bg(rush.accent_surface).text_color(rush.accent_text))
+            .when(!active, |this| this.text_color(rush.text_muted).hover(|s| s.bg(rush.fill).text_color(rush.text)))
+            .child(Icon::new(icon).size(px(13.0)).text_color(if active { rush.accent_text } else { rush.icon }))
+            .child(div().flex_1().min_w_0().truncate().child(label)),
+    }
 }
 
 fn layer_icon(kind: LayerKind) -> KitIcon {
