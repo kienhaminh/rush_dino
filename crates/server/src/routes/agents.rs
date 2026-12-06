@@ -83,6 +83,7 @@ pub async fn update_agent(
         space_id: payload.space_id,
         space_lead: payload.space_lead,
         create: false,
+        greet: None,
     };
     Ok(Json(
         agent_workspace_service::update_agent(&state, &id, input).await?,

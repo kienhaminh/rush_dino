@@ -62,7 +62,10 @@ async fn start_app(home: &std::path::Path) -> String {
     .await
 }
 
-async fn create_agent(client: &reqwest::Client, base: &str, body: Value) {
+/// Creates a bot that does not greet first (`rushdino_agent::bot_greeting`), so its only trace
+/// roots are the ones a test makes.
+async fn create_agent(client: &reqwest::Client, base: &str, mut body: Value) {
+    body["greet"] = json!(false);
     post_json(client, format!("{base}/api/agents"), body).await;
 }
 

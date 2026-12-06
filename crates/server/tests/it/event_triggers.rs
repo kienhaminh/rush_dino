@@ -29,6 +29,7 @@ async fn event_trigger_wakes_sleeping_bot_with_untrusted_framing_and_suppresses_
             "/api/agents",
             Some(json!({
                 "name": "triage",
+                "greet": false,
                 "description": "Triage incoming alerts",
                 "systemPrompt": "You triage alerts.",
                 "inboxEnabled": true

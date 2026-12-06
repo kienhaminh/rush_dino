@@ -124,6 +124,7 @@ async fn live_roster_and_progress_derive_all_six_working_moods() {
             "/api/agents",
             json_body(json!({
                 "name": name,
+                "greet": false,
                 "description": desc,
                 "systemPrompt": format!("You are {name}."),
                 "create": true
@@ -302,6 +303,7 @@ async fn recurring_agent_loops_crud_dispatch_and_respect_auto_pause() {
         "/api/agents",
         Some(json!({
             "name": "scout",
+            "greet": false,
             "description": "Research specialist",
             "systemPrompt": "You are Scout.",
             "inboxEnabled": true,

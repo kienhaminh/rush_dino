@@ -198,6 +198,7 @@ async fn selected_skill_admission_rejects_missing_disabled_and_too_many_skills()
             "/api/agents",
             Some(json!({
                 "name": "catalog-user",
+                "greet": false,
                 "description": "Uses the catalog skill",
                 "skills": "catalog",
                 "create": true
