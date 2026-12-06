@@ -79,7 +79,13 @@ async fn session_turns_stay_in_the_project_folder() {
     let sibling = sibling.canonicalize().unwrap();
     // The folder sits inside this checkout; a session there must not touch the checkout's branch.
     let checkout_branch = std::process::Command::new("git")
-        .args(["-C", env!("CARGO_MANIFEST_DIR"), "rev-parse", "--abbrev-ref", "HEAD"])
+        .args([
+            "-C",
+            env!("CARGO_MANIFEST_DIR"),
+            "rev-parse",
+            "--abbrev-ref",
+            "HEAD",
+        ])
         .output()
         .unwrap()
         .stdout;
@@ -129,11 +135,20 @@ async fn session_turns_stay_in_the_project_folder() {
     let session_id = session["id"].as_str().unwrap().to_owned();
     assert!(session["branchName"].is_null(), "{session}");
     let after = std::process::Command::new("git")
-        .args(["-C", env!("CARGO_MANIFEST_DIR"), "rev-parse", "--abbrev-ref", "HEAD"])
+        .args([
+            "-C",
+            env!("CARGO_MANIFEST_DIR"),
+            "rev-parse",
+            "--abbrev-ref",
+            "HEAD",
+        ])
         .output()
         .unwrap()
         .stdout;
-    assert_eq!(after, checkout_branch, "a project inside another repository switched its branch");
+    assert_eq!(
+        after, checkout_branch,
+        "a project inside another repository switched its branch"
+    );
 
     let scout_task = json!({"steps": [
         step("bash", json!({"command": "echo scout > scout.txt && pwd -P"})),

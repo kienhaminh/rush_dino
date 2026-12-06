@@ -93,8 +93,8 @@ impl ToolContributor for BuiltinToolContributor {
                     self.tinyfish_search_endpoint.clone(),
                     self.tinyfish_api_key.clone(),
                 )
-                    .with_allowed_hosts(self.allowed_external_hosts.clone())
-                    .with_usage_store(self.usage_store.clone()),
+                .with_allowed_hosts(self.allowed_external_hosts.clone())
+                .with_usage_store(self.usage_store.clone()),
             ),
             Arc::new(
                 WebFetchTool::new()
@@ -198,13 +198,14 @@ mod tests {
     use crate::tool_contract::schema_for_type;
 
     use super::{
-        background_process::BackgroundProcessArgs, bash::ShellExecArgs, channel_send::ChannelSendArgs,
-        file_edit::FileEditArgs, file_read::FileReadArgs, file_write::FileWriteArgs,
-        generate_image::GenerateImageArgs, glob_search::GlobSearchArgs, grep_search::GrepSearchArgs,
-        memory::MemoryArgs, message_agent::MessageAgentArgs,
+        background_process::BackgroundProcessArgs, bash::ShellExecArgs,
+        channel_send::ChannelSendArgs, file_edit::FileEditArgs, file_read::FileReadArgs,
+        file_write::FileWriteArgs, generate_image::GenerateImageArgs, glob_search::GlobSearchArgs,
+        grep_search::GrepSearchArgs, memory::MemoryArgs, message_agent::MessageAgentArgs,
         request_user_input::RequestUserInputArgs, routines::RoutinesArgs,
         send_message::SendUserArgs, skill_load::SkillLoadArgs, skill_search::SkillSearchArgs,
-        team_tasks::TeamTasksArgs, update_plan::UpdatePlanArgs, web_fetch::WebFetchArgs, web_search::WebSearchArgs,
+        team_tasks::TeamTasksArgs, update_plan::UpdatePlanArgs, web_fetch::WebFetchArgs,
+        web_search::WebSearchArgs,
     };
 
     fn assert_clean_object_schema(name: &str, schema: &Value) {
@@ -227,7 +228,10 @@ mod tests {
             ("glob", schema_for_type::<GlobSearchArgs>()),
             ("grep", schema_for_type::<GrepSearchArgs>()),
             ("bash", schema_for_type::<ShellExecArgs>()),
-            ("background_process", schema_for_type::<BackgroundProcessArgs>()),
+            (
+                "background_process",
+                schema_for_type::<BackgroundProcessArgs>(),
+            ),
             ("generate_image", schema_for_type::<GenerateImageArgs>()),
             ("web_fetch", schema_for_type::<WebFetchArgs>()),
             ("web_search", schema_for_type::<WebSearchArgs>()),
@@ -235,7 +239,10 @@ mod tests {
             ("skill_search", schema_for_type::<SkillSearchArgs>()),
             ("send_user", schema_for_type::<SendUserArgs>()),
             ("channel_send", schema_for_type::<ChannelSendArgs>()),
-            ("request_user_input", schema_for_type::<RequestUserInputArgs>()),
+            (
+                "request_user_input",
+                schema_for_type::<RequestUserInputArgs>(),
+            ),
             ("message_agent", schema_for_type::<MessageAgentArgs>()),
             ("memory", schema_for_type::<MemoryArgs>()),
             ("routines", schema_for_type::<RoutinesArgs>()),

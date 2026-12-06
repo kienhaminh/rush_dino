@@ -324,7 +324,9 @@ pub fn read_status_snapshot(
         held_version: settings.held_version,
         staged: staged_update(home),
         last_check: read_optional_json::<CheckReceipt>(&home.join("updates/check.json")),
-        last_update: read_optional_json::<LastUpdateReceipt>(&home.join("updates/last-update.json")),
+        last_update: read_optional_json::<LastUpdateReceipt>(
+            &home.join("updates/last-update.json"),
+        ),
         failure: read_optional_json::<FailureReceipt>(&home.join("updates/failure.json")),
         interrupted_install,
         apply_requested: home.join("updates/apply-request").exists(),
@@ -711,7 +713,9 @@ pub fn parse_manifest_hash(manifest_text: &str, exact_name: &str) -> Result<Stri
         }
     }
     matched.ok_or_else(|| {
-        AppError::Validation(format!("SHA256SUMS does not contain entry for {exact_name}"))
+        AppError::Validation(format!(
+            "SHA256SUMS does not contain entry for {exact_name}"
+        ))
     })
 }
 

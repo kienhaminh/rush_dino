@@ -115,7 +115,8 @@ async fn start(with_key: bool) -> Instance {
     credentials
         .save_to_path(&home.path().join("credentials.toml"))
         .expect("save credentials");
-    let mut worker = crate::support::bot_template("routing-worker", "Test worker", "You are a worker.");
+    let mut worker =
+        crate::support::bot_template("routing-worker", "Test worker", "You are a worker.");
     worker.tools = Some("read".to_owned());
     worker.profile_id = Some("recorded".to_owned());
     worker.model = Some("gpt-4.1".to_owned());

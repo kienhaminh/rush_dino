@@ -24,9 +24,7 @@ fn a_session_that_loads_skills_gets_pointers_not_the_guidance() {
         parameters: serde_json::Value::Null,
     };
     let mut params = make_params();
-    params.tool_defs = ["skill_search", "bash", "message_agent"]
-        .map(tool)
-        .to_vec();
+    params.tool_defs = ["skill_search", "bash", "message_agent"].map(tool).to_vec();
     let prompt = build_system_prompt(params);
     assert!(!prompt.contains("team-coordination"));
     assert!(prompt.contains(OPERATOR_ADMIN_NOTE));
@@ -58,8 +56,6 @@ fn includes_agents_section_when_agents_present() {
             description: "Research specialist".to_owned(),
             icon: Some("📚".to_owned()),
             claim_tags: Some("Research".to_owned()),
-            space_owner: None,
-            space_lead: false,
         },
         AgentEntry {
             id: None,
@@ -67,8 +63,6 @@ fn includes_agents_section_when_agents_present() {
             description: "Software engineer".to_owned(),
             icon: None,
             claim_tags: None,
-            space_owner: None,
-            space_lead: false,
         },
         AgentEntry {
             id: Some("build-lead".to_owned()),
@@ -76,8 +70,6 @@ fn includes_agents_section_when_agents_present() {
             description: "Leads build planning".to_owned(),
             icon: Some("🧭".to_owned()),
             claim_tags: Some("build,planning".to_owned()),
-            space_owner: Some("build".to_owned()),
-            space_lead: true,
         },
     ];
     let prompt = build_system_prompt(params);
@@ -88,7 +80,10 @@ fn includes_agents_section_when_agents_present() {
     assert!(prompt.contains("📚"));
     assert!(prompt.contains("software-engineer"));
     assert!(prompt.contains("🤖"));
-    assert!(prompt.contains("**Build Lead** (`build-lead`) 🧭 [Space Lead: build]"));
+    assert!(
+        prompt.contains("**Build Lead** (`build-lead`) 🧭 — Leads build planning (build,planning)")
+    );
+    assert!(!prompt.contains("[Space"));
     assert!(!prompt.contains("## Oversight Level"));
 }
 
@@ -141,23 +136,6 @@ fn build_system_prompt_is_deterministic_and_sorts_tools_skills_and_agents() {
     assert!(prompt_a.contains("## Pinned instructions"));
     assert!(prompt_a.contains("## User Preferences"));
     assert!(prompt_a.contains("Prefers concise responses."));
-}
-
-#[test]
-fn list_spaces_tool_adds_per_space_tool_guidance() {
-    let mut params = make_params();
-    params.tool_defs = vec![ToolDefinition {
-        name: "list_spaces".to_owned(),
-        description: "List Spaces".to_owned(),
-        parameters: serde_json::Value::Null,
-    }];
-    let prompt = build_system_prompt(params);
-    assert!(prompt.contains("`list_spaces`"));
-    assert!(prompt.contains("`build_space`"));
-    assert!(prompt.contains("`research_space`"));
-    assert!(prompt.contains("`office_space`"));
-    assert!(prompt.contains("`design_space`"));
-    assert!(!prompt.contains("with `space` (`action: \"list\"`"));
 }
 
 #[test]

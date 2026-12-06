@@ -150,19 +150,17 @@ async fn thinking_level_dual_path_and_reload_spaces_stay_in_sync() {
     assert_eq!(status, reqwest::StatusCode::OK, "{body}");
     assert_eq!(*state.runtime.thinking_level_override.read().unwrap(), None);
 
-    // 4. Patching both a reload field (log_level) and spaces.enabled updates live config cleanly.
+    // 4. Patching a reload field (log_level) updates live config cleanly.
     let (status, body) = api
         .call(
             Method::PATCH,
             "/api/config",
             Some(json!({
-                "log_level": "debug",
-                "spaces": { "enabled": ["nonexistent-space"] }
+                "log_level": "debug"
             })),
         )
         .await;
     assert_eq!(status, reqwest::StatusCode::OK, "{body}");
     let live = state.config();
     assert_eq!(live.log_level, "debug");
-    assert_eq!(live.spaces.enabled, vec!["nonexistent-space".to_owned()]);
 }

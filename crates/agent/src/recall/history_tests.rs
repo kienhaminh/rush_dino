@@ -64,7 +64,10 @@ async fn recall_is_read_only_attributed_shared_by_members_and_external_sources_a
     }
     let tool = HistoryRecall::new(pool.clone());
     let local = tool
-        .run(&context("desktop"), json!({"action":"search","query":"Research result"}))
+        .run(
+            &context("desktop"),
+            json!({"action":"search","query":"Research result"}),
+        )
         .await
         .unwrap();
     let local: Value = serde_json::from_str(&local).unwrap();
@@ -80,7 +83,10 @@ async fn recall_is_read_only_attributed_shared_by_members_and_external_sources_a
         .iter()
         .any(|v| v["source"] == "agent" && v["kind"] == "agent" && v["messageId"] == "m3"));
     let read_agent = tool
-        .run(&context("desktop"), json!({"action":"read","conversationId":"agent-session"}))
+        .run(
+            &context("desktop"),
+            json!({"action":"read","conversationId":"agent-session"}),
+        )
         .await
         .unwrap();
     let read_agent: Value = serde_json::from_str(&read_agent).unwrap();
@@ -94,28 +100,43 @@ async fn recall_is_read_only_attributed_shared_by_members_and_external_sources_a
     delegated.delegation_depth = 1;
     for member in [teammate, delegated] {
         let results = tool
-            .run(&member, json!({"action":"search","query":"Research result"}))
+            .run(
+                &member,
+                json!({"action":"search","query":"Research result"}),
+            )
             .await
             .unwrap();
         let results: Value = serde_json::from_str(&results).unwrap();
         assert_eq!(results, local);
     }
     let external = tool
-        .run(&context("external-chat"), json!({"action":"search","query":"Research result"}))
+        .run(
+            &context("external-chat"),
+            json!({"action":"search","query":"Research result"}),
+        )
         .await
         .unwrap();
     let external: Value = serde_json::from_str(&external).unwrap();
     assert_eq!(external["items"].as_array().unwrap().len(), 1);
     assert!(tool
-        .run(&context("external-chat"), json!({"action":"read","conversationId":"desktop"}))
+        .run(
+            &context("external-chat"),
+            json!({"action":"read","conversationId":"desktop"})
+        )
         .await
         .is_err());
     assert!(tool
-        .run(&context("external-chat"), json!({"action":"read","conversationId":"agent-session"}))
+        .run(
+            &context("external-chat"),
+            json!({"action":"read","conversationId":"agent-session"})
+        )
         .await
         .is_err());
     let page = tool
-        .run(&context("desktop"), json!({"action":"search","query":"Research result","limit":1}))
+        .run(
+            &context("desktop"),
+            json!({"action":"search","query":"Research result","limit":1}),
+        )
         .await
         .unwrap();
     let page: Value = serde_json::from_str(&page).unwrap();
@@ -157,7 +178,10 @@ async fn search_ranks_older_multi_term_match_ahead_of_newer_weak_match() {
     .await;
 
     let result = HistoryRecall::new(pool.clone())
-        .run(&context("desktop"), json!({"action":"search","query":"amber violet silver"}))
+        .run(
+            &context("desktop"),
+            json!({"action":"search","query":"amber violet silver"}),
+        )
         .await
         .unwrap();
     let result: Value = serde_json::from_str(&result).unwrap();
@@ -178,7 +202,10 @@ async fn search_recalls_vietnamese_text_without_diacritics() {
     .await;
 
     let result = HistoryRecall::new(pool.clone())
-        .run(&context("desktop"), json!({"action":"search","query":"nguoi"}))
+        .run(
+            &context("desktop"),
+            json!({"action":"search","query":"nguoi"}),
+        )
         .await
         .unwrap();
     let result: Value = serde_json::from_str(&result).unwrap();
@@ -199,7 +226,10 @@ async fn search_snippet_keeps_late_match_within_a_bounded_excerpt() {
     .await;
 
     let result = HistoryRecall::new(pool.clone())
-        .run(&context("desktop"), json!({"action":"search","query":"late-match"}))
+        .run(
+            &context("desktop"),
+            json!({"action":"search","query":"late-match"}),
+        )
         .await
         .unwrap();
     let result: Value = serde_json::from_str(&result).unwrap();
@@ -222,7 +252,10 @@ async fn search_snippet_keeps_late_match_within_a_bounded_excerpt() {
     )
     .await;
     let result = HistoryRecall::new(pool.clone())
-        .run(&context("desktop"), json!({"action":"search","query":long_term}))
+        .run(
+            &context("desktop"),
+            json!({"action":"search","query":long_term}),
+        )
         .await
         .unwrap();
     let result: Value = serde_json::from_str(&result).unwrap();
@@ -258,10 +291,7 @@ async fn ranked_pages_exhaust_equal_rank_matches_without_duplicates() {
         if !before.is_null() {
             args["before"] = before;
         }
-        let result = tool
-            .run(&context("desktop"), args)
-            .await
-            .unwrap();
+        let result = tool.run(&context("desktop"), args).await.unwrap();
         let result: Value = serde_json::from_str(&result).unwrap();
         let Some(item) = result["items"].as_array().unwrap().first() else {
             break;
@@ -285,13 +315,19 @@ async fn search_quotes_fts_syntax_and_rejects_punctuation_only_input() {
     .await;
     let tool = HistoryRecall::new(pool.clone());
     let result = tool
-        .run(&context("desktop"), json!({"action":"search","query":"alpha\" OR * NEAR/2"}))
+        .run(
+            &context("desktop"),
+            json!({"action":"search","query":"alpha\" OR * NEAR/2"}),
+        )
         .await
         .unwrap();
     let result: Value = serde_json::from_str(&result).unwrap();
     assert_eq!(result["items"][0]["messageId"], "syntax-safe");
     assert!(tool
-        .run(&context("desktop"), json!({"action":"search","query":"... ***"}))
+        .run(
+            &context("desktop"),
+            json!({"action":"search","query":"... ***"})
+        )
         .await
         .is_err());
 }

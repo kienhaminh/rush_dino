@@ -246,11 +246,7 @@ impl InputRequestGate {
         }
     }
 
-    pub fn resolve(
-        &self,
-        request_id: &str,
-        result: InputRequestResult,
-    ) -> Result<InputRequest> {
+    pub fn resolve(&self, request_id: &str, result: InputRequestResult) -> Result<InputRequest> {
         let (request, responder) = {
             let mut pending = self.lock_pending();
             let spec = &pending

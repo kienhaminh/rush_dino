@@ -1453,7 +1453,10 @@ async fn performance_indexes_and_pragmas_are_applied() {
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert!(!redundant_exists, "redundant idx_observations_sequence should be dropped");
+    assert!(
+        !redundant_exists,
+        "redundant idx_observations_sequence should be dropped"
+    );
 
     let expected_indexes = [
         "idx_agent_messages_created_id",

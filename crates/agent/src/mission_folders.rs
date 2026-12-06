@@ -1,8 +1,7 @@
 //! Missions pinned to one folder (docs/features/safety.md, Write fence).
 //!
-//! A Build Session's or Research experiment's mission is pinned to its project folder when its
-//! first turn starts. Every turn
-//! on that mission (Main's and each teammate's) then uses the folder as its workspace, and its
+//! A Space file's mission is pinned to the Space folder when its first turn starts: a file's team
+//! chat works in the folder that holds the file. Every turn on that mission (Main's and each teammate's) then uses the folder as its workspace, and its
 //! shell and file tools may write only there, in the temp directories and in package caches, even
 //! under Full Access. Only the server pins a mission, from a folder the operator registered; no
 //! request or tool argument names the folder.
@@ -14,14 +13,14 @@ use std::sync::{LazyLock, Mutex};
 use rushdino_common::{AppError, Result};
 use sqlx::SqlitePool;
 
-/// Tool rounds a turn on a Build Session's mission may take: a coding task reads, edits and checks
-/// far more than a chat reply. A higher `agent.max_iterations` still wins.
-pub const BUILD_MAX_ITERATIONS: usize = 150;
+/// Tool rounds a turn on a pinned mission (a Space file's) may take: work on a folder's files
+/// reads, edits and checks far more than a chat reply. A higher `agent.max_iterations` still wins.
+pub const PINNED_MAX_ITERATIONS: usize = 150;
 
-/// The tool-round limit for a turn: Build's when the turn is pinned to a project folder.
+/// The tool-round limit for a turn: [`PINNED_MAX_ITERATIONS`] when the turn is pinned to a folder.
 pub fn iteration_limit(pinned: bool, configured: usize) -> usize {
     if pinned {
-        configured.max(BUILD_MAX_ITERATIONS)
+        configured.max(PINNED_MAX_ITERATIONS)
     } else {
         configured
     }
@@ -31,11 +30,11 @@ pub fn iteration_limit(pinned: bool, configured: usize) -> usize {
 pub async fn pin(pool: &SqlitePool, mission_id: &str, folder: &Path) -> Result<()> {
     let folder = folder.canonicalize().map_err(|error| {
         AppError::Validation(format!(
-            "project folder `{}` is not available: {error}",
+            "Space folder `{}` is not available: {error}",
             folder.display()
         ))
     })?;
-    // A retired mission keeps an empty folder; pinning it again would revive a removed session.
+    // A retired mission keeps an empty folder; pinning it again would revive a removed file's work.
     ensure_live(Some(mission_id))?;
     let pinned = sqlx::query(
         "INSERT INTO mission_folders (mission_id, folder) VALUES (?1, ?2)
@@ -48,21 +47,21 @@ pub async fn pin(pool: &SqlitePool, mission_id: &str, folder: &Path) -> Result<(
     .await?;
     if pinned.rows_affected() == 0 {
         return Err(AppError::Validation(
-            "this Build Session or its project was removed; its work stops here".into(),
+            "this Space or file was removed; its work stops here".into(),
         ));
     }
     Ok(())
 }
 
 /// Missions retired since the server started. A turn checks its folder once, when it starts; its
-/// shell commands and file writes check this set too, so removing a session stops a turn that is
-/// already running at its next command.
+/// shell commands and file writes check this set too, so removing a Space or file stops a turn
+/// that is already running at its next command.
 static RETIRED: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
 
 /// Timestamps compared by text; milliseconds keep a review and a later retirement apart.
 const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 
-/// Retires `mission_id`'s folder when its session or project is removed. The row stays with an
+/// Retires `mission_id`'s folder when its Space or file is removed. The row stays with an
 /// empty folder, so a message still queued on the mission fails instead of running unfenced, and
 /// keeps the folder it had, so [`untrusted`] can ask for the operator's review of it. The caller
 /// also stops the mission's background processes.
@@ -105,7 +104,7 @@ pub fn ensure_live(mission_id: Option<&str>) -> Result<()> {
     });
     if retired {
         return Err(AppError::Validation(
-            "this Build Session or its project was removed; its work stops here".into(),
+            "this Space or file was removed; its work stops here".into(),
         ));
     }
     Ok(())
@@ -136,7 +135,7 @@ pub async fn is_retired_in(pool: &SqlitePool, mission_id: &str) -> Result<bool> 
 }
 
 /// Runs `work` until it finishes or `mission_id` is retired, checking every 250 ms. Dropping the
-/// work kills a shell's process group, so a command already running stops with its session.
+/// work kills a shell's process group, so a command already running stops with its mission.
 pub async fn until_retired<T>(
     mission_id: Option<&str>,
     work: impl std::future::Future<Output = Result<T>>,
@@ -155,7 +154,7 @@ pub async fn until_retired<T>(
     }
 }
 
-/// Why the server must not run git in a Build project's `.git` for a session's working copy.
+/// Why the server must not run git in a Space folder's `.git`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Untrusted {
     /// A live mission is pinned to the folder or a folder above it, so its turns can write the
@@ -194,7 +193,7 @@ pub async fn untrusted(pool: &SqlitePool, folder: &Path) -> Result<Option<Untrus
 pub async fn mark_reviewed(pool: &SqlitePool, folder: &Path) -> Result<()> {
     if untrusted(pool, folder).await? == Some(Untrusted::PinnedInPlace) {
         return Err(AppError::Validation(
-            "a live session still works in this folder itself; delete it before reviewing".into(),
+            "a live mission still works in this folder itself; remove it before reviewing".into(),
         ));
     }
     sqlx::query(&format!(
@@ -223,19 +222,19 @@ pub async fn folder_for(pool: &SqlitePool, mission_id: Option<&str>) -> Result<O
     };
     if folder.is_empty() {
         return Err(AppError::Validation(
-            "this mission's session or project was removed; its work stops here".into(),
+            "this Space or file was removed; its work stops here".into(),
         ));
     }
     let canonical = Path::new(&folder).canonicalize().map_err(|error| {
         AppError::Validation(format!(
-            "this session's project folder `{folder}` is not available: {error}"
+            "this mission's Space folder `{folder}` is not available: {error}"
         ))
     })?;
     // The folder was stored canonical. A turn can replace it, or a folder above it that it may
     // write, with a link elsewhere; following that link would move the fence there.
     if canonical != Path::new(&folder) {
         return Err(AppError::Validation(format!(
-            "this session's project folder `{folder}` now leads to `{}`; its work stops here",
+            "this mission's Space folder `{folder}` now leads to `{}`; its work stops here",
             canonical.display()
         )));
     }
@@ -253,7 +252,7 @@ pub fn check_write(folder: &Path, target: &Path) -> Result<()> {
         Ok(())
     } else {
         Err(AppError::Validation(format!(
-            "`{}` is outside this session's project folder `{}`; write inside it",
+            "`{}` is outside this mission's Space folder `{}`; write inside it",
             target.display(),
             folder.display()
         )))

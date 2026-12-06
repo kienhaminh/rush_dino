@@ -224,43 +224,29 @@ impl ObservationStore {
         if terms.is_empty() {
             return Ok(Vec::new());
         }
-        let has_build_sessions: i64 = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='build_sessions')",
-        )
-        .fetch_one(self.pool.as_ref())
-        .await?;
-        let project_join = if has_build_sessions != 0 {
-            ("bs.repo_id AS build_project_id",
-             "LEFT JOIN build_sessions bs ON bs.conversation_id = json_extract(o.evidence_json, '$.conversationId')")
-        } else {
-            ("NULL AS build_project_id", "")
-        };
         // SQLite folds only ASCII case, so only unconsolidated records past the dream checkpoint
-        // are streamed and scored here, filtered by `RecallScopes`.
-        let sql = format!(
-            "SELECT o.id, o.sequence, o.source_id, o.provenance, o.kind, o.signal, o.content, \
-                    o.evidence_json, o.created_at, c.kind AS conv_kind, {} \
+        // are streamed and scored here, filtered by `RecallScopes`. An observation from a Space
+        // file's or result's conversation belongs to that Space.
+        let sql = "SELECT o.id, o.sequence, o.source_id, o.provenance, o.kind, o.signal, o.content, \
+                    o.evidence_json, o.created_at, c.kind AS conv_kind, \
+                    (SELECT sf.space_id FROM space_files sf \
+                        WHERE sf.conversation_id = json_extract(o.evidence_json, '$.conversationId') \
+                     UNION ALL \
+                     SELECT sr.space_id FROM space_results sr \
+                        WHERE sr.conversation_id = json_extract(o.evidence_json, '$.conversationId') \
+                     LIMIT 1) AS space_id \
              FROM observations o \
              LEFT JOIN conversations c ON c.id = json_extract(o.evidence_json, '$.conversationId') \
-             {} \
-             WHERE o.sequence > COALESCE((SELECT observation_sequence FROM dream_checkpoints WHERE singleton = 1), 0)",
-            project_join.0,
-            project_join.1,
-        );
-        let mut rows = sqlx::query(&sql).fetch(self.pool.as_ref());
+             WHERE o.sequence > COALESCE((SELECT observation_sequence FROM dream_checkpoints WHERE singleton = 1), 0)";
+        let mut rows = sqlx::query(sql).fetch(self.pool.as_ref());
         let mut best: BinaryHeap<Reverse<Ranked>> =
             BinaryHeap::with_capacity(limit.saturating_add(1));
         while let Some(row) = rows.try_next().await? {
             let evidence_raw: &str = row.try_get("evidence_json")?;
             let evidence: Evidence = serde_json::from_str(evidence_raw).unwrap_or_default();
             let conv_kind: Option<String> = row.try_get("conv_kind")?;
-            let build_project_id: Option<String> = row.try_get("build_project_id")?;
-            if !observation_in_scope(
-                &evidence,
-                conv_kind.as_deref(),
-                build_project_id.as_deref(),
-                scopes,
-            ) {
+            let space_id: Option<String> = row.try_get("space_id")?;
+            if !observation_in_scope(&evidence, conv_kind.as_deref(), space_id.as_deref(), scopes) {
                 continue;
             }
             let content = row.try_get::<&str, _>("content")?.to_lowercase();
@@ -305,7 +291,7 @@ impl ObservationStore {
 fn observation_in_scope(
     evidence: &Evidence,
     conv_kind: Option<&str>,
-    build_project_id: Option<&str>,
+    space_id: Option<&str>,
     scopes: &crate::memory_scope::RecallScopes,
 ) -> bool {
     let conv_id = evidence
@@ -333,8 +319,8 @@ fn observation_in_scope(
     if conv_kind == Some("agent") {
         return false;
     }
-    if let Some(project) = build_project_id.map(str::trim).filter(|s| !s.is_empty()) {
-        return scopes.project.as_deref() == Some(project);
+    if let Some(space) = space_id.map(str::trim).filter(|s| !s.is_empty()) {
+        return scopes.project.as_deref() == Some(space);
     }
     true
 }

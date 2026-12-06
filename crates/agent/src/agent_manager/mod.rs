@@ -3,8 +3,8 @@ mod template;
 
 pub use template::{
     default_avatar_for_new_bot, default_main_template, shown_avatar_color, validate_avatar,
-    AgentTemplate, BotAvatarSpec, BOT_AVATAR_COLORS,
-    BOT_AVATAR_EXPRESSIONS, BOT_AVATAR_SHAPES, MAIN_BOT_ID,
+    AgentTemplate, BotAvatarSpec, BOT_AVATAR_COLORS, BOT_AVATAR_EXPRESSIONS, BOT_AVATAR_SHAPES,
+    MAIN_BOT_ID,
 };
 
 use std::{
@@ -17,8 +17,8 @@ use sqlx::SqlitePool;
 
 use rushdino_common::{models::DESKTOP_CONVERSATION_ID, AppError, Result};
 
-/// Manages bot definitions backed by SQLite `bots`, per-bot workspace folders under
-/// `agents_dir`, and transient bots contributed by currently enabled Spaces.
+/// Manages bot definitions backed by SQLite `bots` and per-bot workspace folders under
+/// `agents_dir`.
 #[derive(Clone)]
 pub struct AgentManager {
     pub(super) agents_dir: PathBuf,

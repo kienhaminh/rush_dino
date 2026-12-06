@@ -7,7 +7,6 @@ members = [
   "crates/server",
   "crates/cli",
   "crates/auth",
-  "crates/space",
   "crates/workspace-hack",
 ]
 exclude = ["crates/desktop"]

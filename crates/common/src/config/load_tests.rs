@@ -34,6 +34,14 @@ fn a_retired_web_section_still_loads_and_is_dropped_on_save() {
 }
 
 #[test]
+fn a_retired_spaces_section_still_loads_and_is_dropped_on_save() {
+    // Space packages and their on/off switch are gone; Spaces are folders now.
+    let config = load("[spaces]\nenabled = [\"build\", \"office\"]\n");
+    let saved = toml::to_string(&config).unwrap();
+    assert!(!saved.contains("[spaces]"), "{saved}");
+}
+
+#[test]
 fn retired_coding_agent_keys_still_load() {
     let config = load("[coding_agents]\nbin_dirs = [\"/opt/agents/bin\"]\nhome = \"/Users/op\"\n");
     assert_eq!(
@@ -134,7 +142,8 @@ fn a_saved_profile_of_a_removed_provider_is_named_and_left_in_place() {
 
 #[test]
 fn retired_brave_search_endpoint_still_loads_and_is_dropped_on_save() {
-    let config = load("brave_search_endpoint = \"https://api.search.brave.com/res/v1/web/search\"\n");
+    let config =
+        load("brave_search_endpoint = \"https://api.search.brave.com/res/v1/web/search\"\n");
     assert_eq!(
         config.tinyfish_search_endpoint,
         "https://api.search.tinyfish.ai"

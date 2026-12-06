@@ -10,8 +10,7 @@ use std::{
 use tokio::time;
 
 use crate::{
-    agent_message_store::AgentMessageStore,
-    agent_task_memory::AgentTaskMemory,
+    agent_message_store::AgentMessageStore, agent_task_memory::AgentTaskMemory,
     engine::turn_runner::AgentTurnCtx,
 };
 use rushdino_common::{AppError, Result};

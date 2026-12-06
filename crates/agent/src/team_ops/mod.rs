@@ -19,13 +19,12 @@ pub use validation::{
     validate_temperament, DEFAULT_TEMPERAMENTS,
 };
 
+use crate::agent_manager::BotAvatarSpec;
 #[cfg(test)]
 use crate::{
-    agent_manager::AgentManager,
-    agent_message_store::AgentMessageStore,
+    agent_manager::AgentManager, agent_message_store::AgentMessageStore,
     conversation::ConversationManager,
 };
-use crate::agent_manager::BotAvatarSpec;
 
 /// Inbox sender identity for work assigned by the human operator.
 pub const OPERATOR_ID: &str = "operator";
@@ -59,10 +58,6 @@ pub struct PersistTeammateInput {
     /// a new peer bot defaults to `gpt-6.2-sol` unless a tier or model is chosen.
     pub model_tier: Option<String>,
     pub effort: Option<String>,
-    /// Optional Space id this bot is attached to. Empty string clears it.
-    pub space_id: Option<String>,
-    /// Optional Space Lead flag when `space_id` is set.
-    pub space_lead: Option<bool>,
     /// Create only: fail instead of overwriting a bot with the same id.
     #[serde(default)]
     pub create: bool,

@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::BTreeMap,
     fs,
     io::Read,
     path::PathBuf,
@@ -10,7 +10,6 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use rushdino_common::{
-    error::RefusalKind,
     skill_format::{self, Frontmatter, SkillDocument},
     AppError, Result,
 };
@@ -100,8 +99,6 @@ pub struct SkillManager {
     skills_dir: PathBuf,
     /// Installed skills the live configuration leaves out of the prompt.
     disabled: Vec<String>,
-    /// Transient skills contributed by currently enabled Spaces: `(space_id, skill)`.
-    space_skills: Arc<RwLock<Vec<(String, Skill)>>>,
     /// Cached on-disk skills, invalidated on `save`/`delete` or mtime change.
     disk_cache: Arc<RwLock<Option<DiskSkillsCache>>>,
 }
@@ -111,28 +108,8 @@ impl SkillManager {
         Self {
             skills_dir,
             disabled: Vec::new(),
-            space_skills: Arc::new(RwLock::new(Vec::new())),
             disk_cache: Arc::new(RwLock::new(None)),
         }
-    }
-
-    pub fn set_space_skills(&self, skills: Vec<(String, Skill)>) {
-        *self
-            .space_skills
-            .write()
-            .expect("space skills lock poisoned") = skills;
-    }
-
-    pub fn space_owner(&self, name: &str) -> Option<String> {
-        if self.skills_dir.join(name).join("SKILL.md").exists() {
-            return None;
-        }
-        self.space_skills
-            .read()
-            .expect("space skills lock poisoned")
-            .iter()
-            .find(|(_, skill)| skill.name == name)
-            .map(|(space_id, _)| space_id.clone())
     }
 
     pub fn with_disabled(mut self, disabled: Vec<String>) -> Self {
@@ -147,22 +124,8 @@ impl SkillManager {
     pub fn load(&self, name: &str) -> Result<Skill> {
         skill_format::validate_name(name)?;
         let path = self.skills_dir.join(name).join("SKILL.md");
-        match fs::read_to_string(path) {
-            Ok(content) => skill_format::parse_installed(name, &content).map(Skill::from_document),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                if let Some((_, skill)) = self
-                    .space_skills
-                    .read()
-                    .expect("space skills lock poisoned")
-                    .iter()
-                    .find(|(_, skill)| skill.name == name)
-                {
-                    return Ok(skill.clone());
-                }
-                Err(error.into())
-            }
-            Err(error) => Err(error.into()),
-        }
+        let content = fs::read_to_string(path)?;
+        skill_format::parse_installed(name, &content).map(Skill::from_document)
     }
 
     /// Loads one enabled skill as a bounded, path-stable snapshot for agent tools.
@@ -172,34 +135,14 @@ impl SkillManager {
             return Err(AppError::Validation(format!("skill {name} is disabled")));
         }
 
-        match self.read_document(name) {
-            Ok((document, path, bytes)) => Ok(LoadedSkill {
-                name: document.frontmatter.name,
-                description: document.frontmatter.description,
-                instructions: document.body,
-                path: path.to_string_lossy().into_owned(),
-                hash: rushdino_common::digest::sha256_hex(bytes),
-            }),
-            Err(AppError::Validation(message)) if message.contains("not installed") => {
-                if let Some((space_id, skill)) = self
-                    .space_skills
-                    .read()
-                    .expect("space skills lock poisoned")
-                    .iter()
-                    .find(|(_, skill)| skill.name == name)
-                {
-                    return Ok(LoadedSkill {
-                        name: skill.name.clone(),
-                        description: skill.description.clone(),
-                        instructions: skill.instructions.clone(),
-                        path: format!("space:{space_id}/skills/{}/SKILL.md", skill.name),
-                        hash: rushdino_common::digest::sha256_hex(skill.instructions.as_bytes()),
-                    });
-                }
-                Err(AppError::Validation(message))
-            }
-            Err(error) => Err(error),
-        }
+        let (document, path, bytes) = self.read_document(name)?;
+        Ok(LoadedSkill {
+            name: document.frontmatter.name,
+            description: document.frontmatter.description,
+            instructions: document.body,
+            path: path.to_string_lossy().into_owned(),
+            hash: rushdino_common::digest::sha256_hex(bytes),
+        })
     }
 
     /// Searches current skill files and returns only deterministic, lightweight summaries.
@@ -249,7 +192,6 @@ impl SkillManager {
         names.sort();
 
         let normalized_query = query.to_lowercase();
-        let mut seen = HashSet::new();
         let mut matches = Vec::new();
         for name in names {
             let (document, _, _) = match self.read_document(&name) {
@@ -259,7 +201,6 @@ impl SkillManager {
                     continue;
                 }
             };
-            seen.insert(document.frontmatter.name.clone());
             let name_lower = document.frontmatter.name.to_lowercase();
             let description_lower = document.frontmatter.description.to_lowercase();
             let score = score_skill(&normalized_query, &terms, &name_lower, &description_lower);
@@ -269,28 +210,6 @@ impl SkillManager {
                     SkillSummary {
                         name: document.frontmatter.name,
                         description: document.frontmatter.description,
-                    },
-                ));
-            }
-        }
-        let space_skills = self
-            .space_skills
-            .read()
-            .expect("space skills lock poisoned")
-            .clone();
-        for (_, skill) in space_skills {
-            if self.is_disabled(&skill.name) || !seen.insert(skill.name.clone()) {
-                continue;
-            }
-            let name_lower = skill.name.to_lowercase();
-            let description_lower = skill.description.to_lowercase();
-            let score = score_skill(&normalized_query, &terms, &name_lower, &description_lower);
-            if score > 0 {
-                matches.push((
-                    score,
-                    SkillSummary {
-                        name: skill.name,
-                        description: skill.description,
                     },
                 ));
             }
@@ -346,16 +265,6 @@ impl SkillManager {
     }
 
     pub fn save(&self, skill: &Skill) -> Result<PathBuf> {
-        if let Some(owner) = self.space_owner(&skill.name) {
-            return Err(AppError::Refused {
-                kind: RefusalKind::Conflict,
-                code: "space_owned",
-                message: format!(
-                    "skill `{}` is owned by space `{owner}` and cannot be overwritten",
-                    skill.name
-                ),
-            });
-        }
         let content = skill_format::format(&skill.to_document())?;
         let dir = self.skills_dir.join(&skill.name);
         fs::create_dir_all(&dir)?;
@@ -433,32 +342,11 @@ impl SkillManager {
             skills
         };
 
-        let mut seen: HashSet<String> = disk_skills.iter().map(|s| s.name.clone()).collect();
-        let mut skills = disk_skills;
-        let space_skills = self
-            .space_skills
-            .read()
-            .expect("space skills lock poisoned")
-            .clone();
-        for (_, skill) in space_skills {
-            if seen.insert(skill.name.clone()) {
-                skills.push(skill);
-            }
-        }
-        Ok(skills)
+        Ok(disk_skills)
     }
 
     pub fn delete(&self, name: &str) -> Result<()> {
         skill_format::validate_name(name)?;
-        if let Some(owner) = self.space_owner(name) {
-            return Err(AppError::Refused {
-                kind: RefusalKind::Conflict,
-                code: "space_owned",
-                message: format!(
-                    "skill `{name}` is owned by space `{owner}` and cannot be deleted"
-                ),
-            });
-        }
         let dir = self.skills_dir.join(name);
         if dir.exists() {
             fs::remove_dir_all(dir)?;

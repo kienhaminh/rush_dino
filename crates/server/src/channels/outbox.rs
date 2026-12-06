@@ -106,10 +106,9 @@ async fn tick(
     platforms: &ChannelPlatformRegistry,
 ) -> Result<Option<Duration>> {
     let pool = runtime.pool();
-    let has_channels: bool =
-        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM channels LIMIT 1)")
-            .fetch_one(pool.as_ref())
-            .await?;
+    let has_channels: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM channels LIMIT 1)")
+        .fetch_one(pool.as_ref())
+        .await?;
     runtime.set_has_channels(has_channels);
     if !has_channels {
         return Ok(None);

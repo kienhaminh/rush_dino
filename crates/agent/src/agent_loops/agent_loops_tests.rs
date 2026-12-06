@@ -217,7 +217,14 @@ async fn main_loop_ignores_auto_pause_and_skips_when_over_budget() {
 
     // Main's routine must still dispatch even if auto_pause has a stale record for `main`.
     let (_loop, msg) = store
-        .run_now(&created.id, &manager, &message_store, &auto_pause, None, now)
+        .run_now(
+            &created.id,
+            &manager,
+            &message_store,
+            &auto_pause,
+            None,
+            now,
+        )
         .await
         .unwrap();
     assert_eq!(msg.to_agent, "main");

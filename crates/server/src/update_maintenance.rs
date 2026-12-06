@@ -217,9 +217,7 @@ pub fn set_update_mode(mode: UpdateMode) -> rushdino_common::Result<UpdateStatus
     )
 }
 
-pub async fn check_for_updates(
-    state: &AppState,
-) -> rushdino_common::Result<UpdateStatusSnapshot> {
+pub async fn check_for_updates(state: &AppState) -> rushdino_common::Result<UpdateStatusSnapshot> {
     let _guard = state
         .update_check_lock
         .try_lock()

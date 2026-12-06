@@ -23,9 +23,9 @@ use tokio::{
     time::Instant,
 };
 
-pub use crate::background_process_output::{Line, Page, Stream};
 #[cfg(test)]
 use crate::background_process_output::LINE_MAX_BYTES;
+pub use crate::background_process_output::{Line, Page, Stream};
 use crate::{
     background_process_output::{Output, Selection},
     caller::Caller,
@@ -189,16 +189,20 @@ impl BackgroundProcesses {
             .ok();
         let trace = launch.tracer.map(|tracer| {
             let span_id = uuid::Uuid::new_v4().to_string();
-            let (trace_id, parent_span_id) = match launch.owner.as_ref().and_then(Caller::trace_parent) {
-                Some((trace, span)) => (trace.to_owned(), Some(span.to_owned())),
-                None => (uuid::Uuid::new_v4().to_string(), None),
-            };
+            let (trace_id, parent_span_id) =
+                match launch.owner.as_ref().and_then(Caller::trace_parent) {
+                    Some((trace, span)) => (trace.to_owned(), Some(span.to_owned())),
+                    None => (uuid::Uuid::new_v4().to_string(), None),
+                };
             tracer.record(SpanRecord {
                 span_id: span_id.clone(),
                 trace_id,
                 parent_span_id,
                 kind: SpanKind::Process,
-                name: launch.name.clone().unwrap_or_else(|| format!("process:{id}")),
+                name: launch
+                    .name
+                    .clone()
+                    .unwrap_or_else(|| format!("process:{id}")),
                 status: SpanStatus::Running,
                 conversation_id: launch.owner.as_ref().and_then(|c| c.conversation.clone()),
                 agent_id: launch.owner.as_ref().map(|c| c.actor.clone()),
@@ -262,14 +266,12 @@ impl BackgroundProcesses {
             end_seen: std::sync::atomic::AtomicBool::new(false),
         });
         let readers = [
-            child
-                .stdout
-                .take()
-                .map(|out| tokio::spawn(supervisor::read_stream(entry.clone(), Stream::Stdout, out))),
-            child
-                .stderr
-                .take()
-                .map(|err| tokio::spawn(supervisor::read_stream(entry.clone(), Stream::Stderr, err))),
+            child.stdout.take().map(|out| {
+                tokio::spawn(supervisor::read_stream(entry.clone(), Stream::Stdout, out))
+            }),
+            child.stderr.take().map(|err| {
+                tokio::spawn(supervisor::read_stream(entry.clone(), Stream::Stderr, err))
+            }),
         ];
         {
             let mut entries = self.entries();
@@ -468,7 +470,7 @@ impl BackgroundProcesses {
         .await
     }
 
-    /// Stops the processes started for `mission`, when its Build Session or project is removed.
+    /// Stops the processes started for `mission`, when its Space or file is removed.
     pub async fn stop_mission(&self, mission: &str) -> usize {
         self.stop_where(reason::MISSION_RETIRED, |owner| {
             helpers::belongs_to_mission(owner, mission)

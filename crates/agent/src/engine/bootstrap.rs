@@ -76,8 +76,6 @@ pub fn bot_system_prompt_params(
             description: a.description.clone(),
             icon: a.icon.clone(),
             claim_tags: a.claim_tags.clone(),
-            space_owner: a.space_id.clone().or_else(|| a.space_owner.clone()),
-            space_lead: a.space_lead,
         })
         .collect();
 
@@ -230,7 +228,9 @@ impl super::AgentEngine {
             content.push_str("\n\n");
             content.push_str(hint);
         }
-        if let Some(selected_prompt) = super::assistant_runs::selected_skills_prompt(selected_skills) {
+        if let Some(selected_prompt) =
+            super::assistant_runs::selected_skills_prompt(selected_skills)
+        {
             content.push_str("\n\n");
             content.push_str(&selected_prompt);
         }

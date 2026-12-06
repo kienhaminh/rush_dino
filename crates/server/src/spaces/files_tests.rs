@@ -1,0 +1,234 @@
+use super::*;
+
+use std::fs;
+
+fn kinds_by_path(tree: &Tree) -> Vec<(String, FileKind)> {
+    tree.entries
+        .iter()
+        .map(|entry| (entry.path.clone(), entry.kind))
+        .collect()
+}
+
+#[test]
+fn paths_stay_inside_the_space_and_out_of_git_and_rushdino() {
+    assert_eq!(clean_path(" docs/a.md ").unwrap(), "docs/a.md");
+    assert_eq!(clean_path("docs/").unwrap(), "docs");
+    for refused in [
+        "../a.md",
+        "/etc/hosts",
+        "docs/../../a.md",
+        "./a.md",
+        ".git/config",
+        "sub/.GIT/config",
+        ".rushdino/trash/x",
+        ".RushDino/x",
+        "a\\b",
+        "",
+    ] {
+        assert!(clean_path(refused).is_err(), "{refused} was accepted");
+    }
+}
+
+#[tokio::test]
+async fn the_tree_lists_folders_files_and_canvases_as_one_entry() {
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path();
+    fs::create_dir_all(base.join("docs/empty")).unwrap();
+    fs::write(base.join("docs/Spec.md"), "# Spec").unwrap();
+    fs::create_dir_all(base.join("App.canvas/Home")).unwrap();
+    fs::write(base.join("App.canvas/Home/Hero.svg"), "<svg/>").unwrap();
+    fs::write(base.join("Theme.song"), "{}").unwrap();
+    fs::create_dir_all(base.join(".rushdino/trash")).unwrap();
+    fs::write(base.join(".rushdino/trash/old.md"), "").unwrap();
+    fs::create_dir_all(base.join("node_modules/x")).unwrap();
+    fs::write(base.join("node_modules/x/i.js"), "").unwrap();
+
+    let tree = list_tree(base).await.unwrap();
+    assert_eq!(
+        kinds_by_path(&tree),
+        [
+            ("App.canvas".to_owned(), FileKind::Canvas),
+            ("Theme.song".to_owned(), FileKind::Song),
+            ("docs".to_owned(), FileKind::Folder),
+            ("docs/Spec.md".to_owned(), FileKind::Doc),
+            ("docs/empty".to_owned(), FileKind::Folder),
+        ]
+    );
+    let docs = tree.entries.iter().find(|e| e.path == "docs").unwrap();
+    assert_eq!(docs.child_count, Some(2));
+    let spec = tree
+        .entries
+        .iter()
+        .find(|e| e.path == "docs/Spec.md")
+        .unwrap();
+    assert_eq!(spec.size, Some(6));
+    assert!(spec.modified_at.is_some());
+}
+
+#[tokio::test]
+async fn new_files_folders_writes_moves_and_trash() {
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path();
+
+    let folder = create_folder(base, "", "Songs").await.unwrap();
+    assert_eq!(
+        (folder.path.as_str(), folder.kind),
+        ("Songs", FileKind::Folder)
+    );
+    assert!(matches!(
+        create_folder(base, "", "Songs").await,
+        Err(AppError::Conflict(_))
+    ));
+
+    let song = create_file(base, "Songs", "Theme", NewFileKind::Song)
+        .await
+        .unwrap();
+    assert_eq!(
+        (song.path.as_str(), song.kind),
+        ("Songs/Theme.song", FileKind::Song)
+    );
+    let text: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(base.join("Songs/Theme.song")).unwrap()).unwrap();
+    assert_eq!(text["format"], "rushdino.song");
+    assert_eq!(text["title"], "Theme");
+
+    let canvas = create_file(base, "", "Landing.canvas", NewFileKind::Canvas)
+        .await
+        .unwrap();
+    assert_eq!(
+        (canvas.path.as_str(), canvas.kind),
+        ("Landing.canvas", FileKind::Canvas)
+    );
+    let doc = create_file(base, "", "Notes", NewFileKind::Doc)
+        .await
+        .unwrap();
+    assert_eq!(
+        fs::read_to_string(base.join("Notes.md")).unwrap(),
+        "# Notes\n"
+    );
+
+    // A write with a stale modifiedAt is refused; one with the current one goes through.
+    let read = read_file(base, &doc.path).await.unwrap();
+    let written = write_file(
+        base,
+        "Notes.md",
+        "# Notes\nmore".into(),
+        read.modified_at.clone(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(written.size, Some(12));
+    assert!(matches!(
+        write_file(
+            base,
+            "Notes.md",
+            "x".into(),
+            Some("2000-01-01T00:00:00.000Z".into())
+        )
+        .await,
+        Err(AppError::Conflict(_))
+    ));
+    assert!(write_file(base, "Missing/x.md", "x".into(), None)
+        .await
+        .is_err());
+
+    let moved = move_entry(base, "Songs", "Music").await.unwrap();
+    assert_eq!(moved.path, "Music");
+    assert!(base.join("Music/Theme.song").is_file());
+    assert!(move_entry(base, "Music", "Music/inside").await.is_err());
+    assert!(matches!(
+        move_entry(base, "Notes.md", "Music").await,
+        Err(AppError::Conflict(_))
+    ));
+
+    let trashed = trash_entry(base, "Notes.md").await.unwrap();
+    assert!(trashed.starts_with(".rushdino/trash/"));
+    assert!(!base.join("Notes.md").exists());
+    assert!(base.join(&trashed).is_file());
+    let tree = list_tree(base).await.unwrap();
+    assert!(tree
+        .entries
+        .iter()
+        .all(|e| !e.path.starts_with(".rushdino")));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn symlinks_never_lead_reads_or_writes_out_of_the_space() {
+    let root = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    fs::write(outside.path().join("secret.txt"), "secret").unwrap();
+    std::os::unix::fs::symlink(outside.path(), root.path().join("link")).unwrap();
+    std::os::unix::fs::symlink(
+        outside.path().join("secret.txt"),
+        root.path().join("secret.txt"),
+    )
+    .unwrap();
+
+    assert!(read_file(root.path(), "link/secret.txt").await.is_err());
+    assert!(read_file(root.path(), "secret.txt").await.is_err());
+    assert!(write_file(root.path(), "link/new.txt", "x".into(), None)
+        .await
+        .is_err());
+    assert!(write_file(root.path(), "secret.txt", "x".into(), None)
+        .await
+        .is_err());
+    assert_eq!(
+        fs::read_to_string(outside.path().join("secret.txt")).unwrap(),
+        "secret"
+    );
+    assert!(create_folder(root.path(), "link", "x").await.is_err());
+    assert!(!outside.path().join("new.txt").exists());
+}
+
+#[tokio::test]
+async fn import_copies_files_and_folders_and_renames_on_a_clash() {
+    let root = tempfile::tempdir().unwrap();
+    let source = tempfile::tempdir().unwrap();
+    let runtime = tempfile::tempdir().unwrap();
+    fs::write(source.path().join("cover.png"), [0u8, 1, 2]).unwrap();
+    fs::create_dir_all(source.path().join("stems/.git")).unwrap();
+    fs::write(source.path().join("stems/a.wav"), "a").unwrap();
+    fs::write(root.path().join("cover.png"), "old").unwrap();
+    fs::write(runtime.path().join("credentials.toml"), "x").unwrap();
+
+    let made = import(
+        root.path(),
+        "",
+        vec![
+            source
+                .path()
+                .join("cover.png")
+                .to_string_lossy()
+                .into_owned(),
+            source.path().join("stems").to_string_lossy().into_owned(),
+        ],
+        runtime.path().to_path_buf(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(made, ["cover 2.png", "stems"]);
+    assert!(root.path().join("stems/a.wav").is_file());
+    assert!(!root.path().join("stems/.git").exists());
+
+    let refused = import(
+        root.path(),
+        "",
+        vec![runtime
+            .path()
+            .join("credentials.toml")
+            .to_string_lossy()
+            .into_owned()],
+        runtime.path().to_path_buf(),
+    )
+    .await;
+    assert!(refused.is_err());
+    assert!(import(
+        root.path(),
+        "",
+        vec!["relative.txt".into()],
+        runtime.path().to_path_buf()
+    )
+    .await
+    .is_err());
+}

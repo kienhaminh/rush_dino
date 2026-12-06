@@ -45,16 +45,14 @@ pub(crate) async fn resolve_runtime_run_overrides(
                 .and_then(|bot| bot.profile_id.clone())
                 .filter(|value| !value.trim().is_empty())
         });
-    let requested_model = model
-        .filter(|value| !value.trim().is_empty())
-        .or_else(|| {
-            main_bot
-                .as_ref()
-                .and_then(|bot| bot.model.clone())
-                .filter(|value| !value.trim().is_empty())
-        });
-    let effective_thinking = thinking_mode
-        .or_else(|| main_bot.as_ref().and_then(|bot| bot.effort.clone()));
+    let requested_model = model.filter(|value| !value.trim().is_empty()).or_else(|| {
+        main_bot
+            .as_ref()
+            .and_then(|bot| bot.model.clone())
+            .filter(|value| !value.trim().is_empty())
+    });
+    let effective_thinking =
+        thinking_mode.or_else(|| main_bot.as_ref().and_then(|bot| bot.effort.clone()));
     if requested_profile.is_none() && requested_model.is_none() {
         return resolve_main_run_overrides(runtime, effective_thinking).await;
     }

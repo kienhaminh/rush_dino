@@ -146,13 +146,14 @@ impl PendingOpenRouterOAuthStore {
         max_age: Duration,
         now: Instant,
     ) -> Option<PendingOpenRouterOAuthSession> {
-        self.sessions.update_fresh(session_id, max_age, now, |session| {
-            if session.completing {
-                return None;
-            }
-            session.completing = true;
-            Some(session.clone())
-        })
+        self.sessions
+            .update_fresh(session_id, max_age, now, |session| {
+                if session.completing {
+                    return None;
+                }
+                session.completing = true;
+                Some(session.clone())
+            })
     }
 
     pub fn cancel(&self, session_id: &str) {

@@ -18,7 +18,9 @@ use serde::Serialize;
 use sqlx::{Row, SqlitePool};
 
 use crate::{
-    cli_providers::{check_ready_for_quota, fetch_antigravity_quota, fetch_claude_quota, fetch_codex_quota},
+    cli_providers::{
+        check_ready_for_quota, fetch_antigravity_quota, fetch_claude_quota, fetch_codex_quota,
+    },
     local_cli::LocalCliProbe,
     provider_runtime::provider_config_from_profile_with_cache,
     runtime_state::RuntimeState,
@@ -220,14 +222,18 @@ pub(crate) async fn read_cached(runtime: &RuntimeState) -> Result<Vec<Subscripti
 }
 
 pub(crate) async fn force_refresh_cli_quotas(runtime: &RuntimeState) -> Result<()> {
-    sqlx::query("UPDATE subscription_quota_cache SET attempted_at = 0 WHERE profile_id LIKE 'cli:%'")
-        .execute(runtime.pool().as_ref())
-        .await?;
+    sqlx::query(
+        "UPDATE subscription_quota_cache SET attempted_at = 0 WHERE profile_id LIKE 'cli:%'",
+    )
+    .execute(runtime.pool().as_ref())
+    .await?;
     let _ = collect_for_runtime(runtime).await?;
     Ok(())
 }
 
-pub(crate) async fn collect_for_runtime(runtime: &RuntimeState) -> Result<Vec<SubscriptionMetrics>> {
+pub(crate) async fn collect_for_runtime(
+    runtime: &RuntimeState,
+) -> Result<Vec<SubscriptionMetrics>> {
     let config = runtime.config();
     let credentials_path = runtime.credentials_path();
     let credentials = runtime.config_store().load_credentials_cached()?;
@@ -379,7 +385,9 @@ async fn refresh_cli_quota(
             "cli:codex" => fetch_codex_quota(&bin, &home).await,
             "cli:claude" => fetch_claude_quota(&bin, &home).await,
             "cli:antigravity" => fetch_antigravity_quota(&bin, &home).await,
-            other => Err(AppError::Provider(format!("Unsupported CLI quota target: {other}"))),
+            other => Err(AppError::Provider(format!(
+                "Unsupported CLI quota target: {other}"
+            ))),
         };
         let (snapshot, error) = match fetched {
             Ok(snapshot) => (

@@ -1,12 +1,15 @@
 use super::*;
 use crate::{
-    agent_manager::AgentTemplate,
-    runtime_context::ToolExecutionContext,
-    tool_contract::Tool,
+    agent_manager::AgentTemplate, runtime_context::ToolExecutionContext, tool_contract::Tool,
 };
 use serde_json::Value;
 
-async fn setup_routines_tool() -> (tempfile::TempDir, Arc<SqlitePool>, Arc<AgentManager>, RoutinesTool) {
+async fn setup_routines_tool() -> (
+    tempfile::TempDir,
+    Arc<SqlitePool>,
+    Arc<AgentManager>,
+    RoutinesTool,
+) {
     let dir = tempfile::tempdir().unwrap();
     let pool = Arc::new(
         rushdino_common::test_db::file_pool(&dir.path().join("data.db"))
@@ -38,9 +41,6 @@ async fn setup_routines_tool() -> (tempfile::TempDir, Arc<SqlitePool>, Arc<Agent
                 inbox_enabled: true,
                 claim_tags: None,
                 temperament: None,
-                space_owner: None,
-                space_id: None,
-                space_lead: false,
             })
             .await
             .unwrap();
@@ -81,7 +81,10 @@ async fn main_bot_creates_updates_lists_runs_and_deletes_routines() {
 
     let listed: Value = serde_json::from_str(
         &tool
-            .execute_with_context(&main_ctx, json!({ "action": "list", "agent_id": "builder" }))
+            .execute_with_context(
+                &main_ctx,
+                json!({ "action": "list", "agent_id": "builder" }),
+            )
             .await
             .unwrap(),
     )
@@ -348,7 +351,10 @@ async fn external_channel_turns_cannot_mutate_routines_and_non_main_turns_are_sc
 
         let listed: Value = serde_json::from_str(
             &tool
-                .execute_with_context(&channel_ctx, json!({ "action": "list", "agent_id": "builder" }))
+                .execute_with_context(
+                    &channel_ctx,
+                    json!({ "action": "list", "agent_id": "builder" }),
+                )
                 .await
                 .unwrap(),
         )

@@ -51,8 +51,6 @@ pub struct UpdateAgentRequest {
     pub model: Option<String>,
     pub model_tier: Option<String>,
     pub effort: Option<String>,
-    pub space_id: Option<String>,
-    pub space_lead: Option<bool>,
 }
 
 /// PATCH /api/agents/:id — update an existing bot; returns 404 if not found (never creates).
@@ -80,8 +78,6 @@ pub async fn update_agent(
         model: payload.model,
         model_tier: payload.model_tier,
         effort: payload.effort,
-        space_id: payload.space_id,
-        space_lead: payload.space_lead,
         create: false,
         greet: None,
     };
@@ -120,7 +116,9 @@ pub async fn resume_agent(
     Path(id): Path<String>,
     State(state): State<AppState>,
 ) -> Result<Json<AgentListItem>> {
-    Ok(Json(agent_workspace_service::resume_agent(&state, &id).await?))
+    Ok(Json(
+        agent_workspace_service::resume_agent(&state, &id).await?,
+    ))
 }
 
 pub async fn get_agent_runtime(

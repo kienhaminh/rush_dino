@@ -14,14 +14,13 @@ use crate::{
     agent_manager::{AgentManager, AgentTemplate, BotAvatarSpec, MAIN_BOT_ID},
     agent_message_store::AgentMessageStore,
     bot_tasks::{BotTask, BotTaskStatus, BotTaskStore, CreateBotTaskInput, UpdateBotTaskInput},
+    skill_manager::SkillManager,
     team_board,
     team_hierarchy::{HierarchyStore, Org},
-    skill_manager::SkillManager,
     team_inbox::{SendAgentMessageInput, TeamInbox},
     team_ops::{
         create_agent_for_caller, ensure_main_operator_turn_to, normalize_agent_name,
-        update_agent_for_caller,
-        BotCapabilityContext, PersistTeammateInput,
+        update_agent_for_caller, BotCapabilityContext, PersistTeammateInput,
     },
     tool_contract::{ToolAvailability, ToolCategory, ToolContext, ToolMetadata, TypedTool},
     tool_registry::ToolRegistry,
@@ -284,7 +283,9 @@ impl TeamTasksTool {
             update_agent_for_caller(ctx, &self.agent_manager, caps, input).await?
         };
         if let Some(manager) = reports_to.as_deref() {
-            self.hierarchy.set_reports_to(&saved.name, Some(manager)).await?;
+            self.hierarchy
+                .set_reports_to(&saved.name, Some(manager))
+                .await?;
         }
         let org = self.hierarchy.org().await?;
         Ok(bot_summary_in(saved, &org))
@@ -324,7 +325,10 @@ impl TypedTool for TeamTasksTool {
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
         let actor = normalize_agent_name(ctx.actor_or_main());
         let org = self.hierarchy.org().await?;
-        let access = Access { actor: &actor, org: &org };
+        let access = Access {
+            actor: &actor,
+            org: &org,
+        };
         match args.action {
             TeamTaskAction::List => {
                 let status = args
@@ -379,7 +383,9 @@ impl TypedTool for TeamTasksTool {
                 if let Some(next) = args.assigned_agent.as_deref() {
                     let next = normalize_agent_name(next);
                     if existing.assigned_agent.as_deref() != Some(next.as_str()) {
-                        access.check_assign(Some(&next).filter(|s| !s.is_empty()).map(|s| s.as_str()))?;
+                        access.check_assign(
+                            Some(&next).filter(|s| !s.is_empty()).map(|s| s.as_str()),
+                        )?;
                     }
                 }
                 let task = self
@@ -399,7 +405,8 @@ impl TypedTool for TeamTasksTool {
                         },
                     )
                     .await?;
-                self.touched_by_other(&actor, task.assigned_agent.as_deref()).await;
+                self.touched_by_other(&actor, task.assigned_agent.as_deref())
+                    .await;
                 Ok(json!(task))
             }
             TeamTaskAction::Delete => {
@@ -505,7 +512,8 @@ impl TypedTool for TeamTasksTool {
                 access.check_edit(&task)?;
                 let body = require_non_empty(args.note.or(args.description), "note")?;
                 let note = self.tasks.add_note(&task.id, &actor, &body).await?;
-                self.touched_by_other(&actor, task.assigned_agent.as_deref()).await;
+                self.touched_by_other(&actor, task.assigned_agent.as_deref())
+                    .await;
                 Ok(json!(note))
             }
             TeamTaskAction::Claim => {
@@ -605,7 +613,8 @@ impl TypedTool for TeamTasksTool {
                      {target} reports to you, so you decide: add it to a board in your branch with \
                      `team_tasks` `create` (and `dispatch`), or reply to {actor} why not."
                 );
-                if let Some(details) = args.description.as_deref().filter(|d| !d.trim().is_empty()) {
+                if let Some(details) = args.description.as_deref().filter(|d| !d.trim().is_empty())
+                {
                     content.push_str("\n\nDetails:\n");
                     content.push_str(details.trim());
                 }
@@ -858,8 +867,6 @@ fn bot_summary_in(agent: AgentTemplate, org: &Org) -> Value {
         "profileId": agent.profile_id,
         "model": agent.model,
         "effort": agent.effort,
-        "spaceId": agent.space_id,
-        "spaceLead": agent.space_lead,
     })
 }
 

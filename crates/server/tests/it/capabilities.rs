@@ -132,10 +132,7 @@ async fn system_capabilities_reports_layers_clis_and_redacts_secrets() {
 
     let clis = body["localClis"].as_array().expect("localClis array");
     let cli_ids: Vec<&str> = clis.iter().filter_map(|c| c["id"].as_str()).collect();
-    assert_eq!(
-        cli_ids,
-        vec!["codex", "claude", "agy", "opencode"]
-    );
+    assert_eq!(cli_ids, vec!["codex", "claude", "agy", "opencode"]);
     let cli_by_id = |id: &str| {
         clis.iter()
             .find(|entry| entry["id"] == id)

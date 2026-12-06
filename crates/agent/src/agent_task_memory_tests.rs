@@ -12,7 +12,7 @@ async fn memory() -> AgentTaskMemory {
 fn task<'a>(task: &'a str, outcome: &'a str) -> TaskEntry<'a> {
     TaskEntry {
         mission_id: Some("m1"),
-        build_project_id: None,
+        space_id: None,
         task,
         outcome,
     }

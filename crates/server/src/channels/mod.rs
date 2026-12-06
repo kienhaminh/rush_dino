@@ -138,13 +138,9 @@ pub async fn ingest(
     if role == "blocked" {
         return hold("sender is blocked".to_owned()).await;
     }
-    let seats = records::seats_with_accounts(
-        pool,
-        channel_platforms,
-        &channel.id,
-        &channel.platform,
-    )
-    .await?;
+    let seats =
+        records::seats_with_accounts(pool, channel_platforms, &channel.id, &channel.platform)
+            .await?;
     let Some(chosen) = routing::choose(&seats, &inbound) else {
         return hold("no seated bot answers this message".to_owned()).await;
     };

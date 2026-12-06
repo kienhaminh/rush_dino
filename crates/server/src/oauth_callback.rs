@@ -167,10 +167,7 @@ impl OAuthCallback {
                 };
                 let idle = pending_oauth.is_empty();
                 let now = Instant::now();
-                let mut running = callback
-                    .running
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner());
+                let mut running = callback.running.lock().unwrap_or_else(|e| e.into_inner());
                 let expired = match running.get_mut(&port) {
                     None => true,
                     Some(listener) => {
@@ -226,8 +223,8 @@ async fn callback(state: AppState, RawQuery(query): RawQuery) -> impl IntoRespon
     let oauth_state = url::form_urlencoded::parse(query.as_bytes())
         .find(|(key, _)| key == "state")
         .map(|(_, value)| value.into_owned());
-    let session_id = oauth_state
-        .and_then(|oauth_state| state.pending_oauth.find_by_state(&oauth_state));
+    let session_id =
+        oauth_state.and_then(|oauth_state| state.pending_oauth.find_by_state(&oauth_state));
     let Some(session_id) = session_id else {
         return page(
             StatusCode::BAD_REQUEST,

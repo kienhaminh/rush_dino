@@ -118,7 +118,9 @@ fn a_file_with_old_openai_and_anthropic_keys_still_loads_and_saves() {
 
     let saved = fs::read_to_string(&path).unwrap();
     assert!(
-        !saved.contains("sk-old") && !saved.contains("sk-ant-old") && !saved.contains("sk-brave-old"),
+        !saved.contains("sk-old")
+            && !saved.contains("sk-ant-old")
+            && !saved.contains("sk-brave-old"),
         "retired keys are dropped on save: {saved}"
     );
     assert_eq!(
@@ -139,8 +141,12 @@ fn secret_values_and_masked_json_cover_every_secret_and_keep_expiry() {
         api_secret: Some("hex-secret".into()),
         ..Default::default()
     };
-    creds.telegram_bot_tokens.insert("main".into(), "bot-tok-1".into());
-    creds.telegram_bot_tokens.insert("blank".into(), "   ".into());
+    creds
+        .telegram_bot_tokens
+        .insert("main".into(), "bot-tok-1".into());
+    creds
+        .telegram_bot_tokens
+        .insert("blank".into(), "   ".into());
     creds.profiles.insert(
         "p1".into(),
         ProfileSecrets {
@@ -189,7 +195,9 @@ fn save_to_path_uses_unique_temp_files_without_leaving_fixed_credentials_tmp() {
     creds.save_to_path(&path).unwrap();
     assert!(!home.path().join("credentials.tmp").exists());
     assert_eq!(
-        CredentialsConfig::load_from_path(&path).unwrap().api_secret(),
+        CredentialsConfig::load_from_path(&path)
+            .unwrap()
+            .api_secret(),
         Some("secret-1")
     );
 }

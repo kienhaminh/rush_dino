@@ -9,7 +9,9 @@ use std::{path::PathBuf, sync::Arc};
 use rushdino_agent::AgentRuntime;
 use rushdino_common::Result;
 
-use crate::{config_store::ConfigStore, input_request_gate::InputRequestGate, local_cli::LocalCliProbe};
+use crate::{
+    config_store::ConfigStore, input_request_gate::InputRequestGate, local_cli::LocalCliProbe,
+};
 
 pub struct LocalSystemBroker {
     pub(super) input_request_gate: Arc<InputRequestGate>,
@@ -56,8 +58,7 @@ impl LocalSystemBroker {
         mut self,
         config_path: PathBuf,
         credentials_path: PathBuf,
-        #[cfg(feature = "test-support")]
-        scratch_in: crate::codex_images::ScratchInOverride,
+        #[cfg(feature = "test-support")] scratch_in: crate::codex_images::ScratchInOverride,
     ) -> Self {
         self.codex_images = Some(Arc::new(crate::codex_images::CodexImageService::new(
             config_path,

@@ -53,7 +53,7 @@ pub struct Owner {
     pub run: Option<String>,
     #[serde(skip)]
     pub(super) caller_run: Option<String>,
-    /// The Build Session mission the caller worked for, if any.
+    /// The pinned mission (a Space file's) the caller worked for, if any.
     #[serde(skip)]
     pub(super) mission: Option<String>,
 }
@@ -274,10 +274,7 @@ pub(super) struct Entry {
 
 impl Entry {
     pub(super) fn note_activity(&self) {
-        *self
-            .last_activity
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()) = Instant::now();
+        *self.last_activity.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
         self.activity_notify.notify_waiters();
     }
     pub(super) fn status(&self) -> Status {

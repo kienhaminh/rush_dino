@@ -178,8 +178,6 @@ s.close()
           -w crates/providers \
           -w crates/security \
           -w crates/server \
-          -w crates/space \
-          -w spaces \
           -w Cargo.toml \
           -s "$SERVER_CMD"
     ) >"$SERVER_LOG" 2>&1 </dev/null &

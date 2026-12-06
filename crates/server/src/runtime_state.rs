@@ -77,23 +77,11 @@ pub struct RuntimeState {
     /// Runtime-only override for the agent's thinking level.
     /// Shared with the engine via Arc so it survives engine swaps.
     pub thinking_level_override: Arc<RwLock<Option<ThinkingLevel>>>,
-    /// The Spaces the binary lists; set once at startup, before the first engine is built.
-    spaces: std::sync::OnceLock<Arc<crate::spaces::SpaceHost>>,
     /// The outside-chat platforms, set once the app state builds them.
     channel_platforms: crate::channels::ChannelPlatformSlot,
 }
 
 impl RuntimeState {
-    pub(crate) fn set_spaces(&self, spaces: Arc<crate::spaces::SpaceHost>) {
-        if self.spaces.set(spaces).is_err() {
-            tracing::warn!("spaces were already set; keeping the first list");
-        }
-    }
-
-    pub(crate) fn spaces(&self) -> Option<&Arc<crate::spaces::SpaceHost>> {
-        self.spaces.get()
-    }
-
     pub(crate) fn set_channel_platforms(
         &self,
         platforms: Arc<crate::channels::ChannelPlatformRegistry>,
@@ -105,17 +93,6 @@ impl RuntimeState {
 
     pub(crate) fn channel_platforms_slot(&self) -> crate::channels::ChannelPlatformSlot {
         self.channel_platforms.clone()
-    }
-
-    /// Makes `spaces` the live `[spaces]` setting and switches the listed Spaces to match it.
-    pub(crate) async fn switch_spaces(&self, spaces: &rushdino_common::config::SpacesConfig) {
-        let mut live = (*self.config()).clone();
-        live.spaces = spaces.clone();
-        self.update_config(Arc::new(live));
-        if let Some(host) = self.spaces() {
-            let engine = self.engine_opt();
-            host.switch_engine(&spaces.enabled, engine.as_deref()).await;
-        }
     }
 
     pub fn safety(&self) -> &Arc<rushdino_agent::safety::Safety> {
@@ -170,7 +147,6 @@ impl RuntimeState {
             runtime,
             live_stream_bus: Arc::new(rushdino_agent::engine::live_stream::LiveStreamBus::new()),
             system_broker,
-            spaces: std::sync::OnceLock::new(),
             channel_platforms: crate::channels::ChannelPlatformSlot::default(),
             thinking_level_override: Arc::new(RwLock::new(initial_thinking)),
         }

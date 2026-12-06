@@ -128,9 +128,6 @@ async fn save_bot_model_change_marks_sim_stale_without_affecting_other_bots() {
         inbox_enabled: true,
         claim_tags: None,
         temperament: None,
-        space_owner: None,
-        space_id: None,
-        space_lead: false,
     };
     manager.save_bot(&writer).await.unwrap();
 
@@ -221,10 +218,14 @@ fn invariants_preserved_guards_sop_invariants_verbatim() {
     let base = "---\nname: release-sop\ndescription: Ship safely.\n---\n\n## Invariants\n- Never force-push main.\n- Never skip tests.\n\n## Playbook\n1. Run clippy.\n";
     let valid_delta = "---\nname: release-sop\ndescription: Ship safely.\n---\n\n## Invariants\n- Never force-push main.\n- Never skip tests.\n\n## Playbook\n1. Run clippy.\n2. Tag the release.\n";
     let tampered = "---\nname: release-sop\ndescription: Ship safely.\n---\n\n## Invariants\n- Never force-push main.\n\n## Playbook\n1. Run clippy.\n";
-    let removed = "---\nname: release-sop\ndescription: Ship safely.\n---\n\n## Playbook\n1. Run clippy.\n";
+    let removed =
+        "---\nname: release-sop\ndescription: Ship safely.\n---\n\n## Playbook\n1. Run clippy.\n";
 
     assert!(invariants_preserved(base, valid_delta));
     assert!(!invariants_preserved(base, tampered));
     assert!(!invariants_preserved(base, removed));
-    assert!(invariants_preserved("## Playbook\n1. Step", "## Playbook\n1. Step\n2. Next"));
+    assert!(invariants_preserved(
+        "## Playbook\n1. Step",
+        "## Playbook\n1. Step\n2. Next"
+    ));
 }

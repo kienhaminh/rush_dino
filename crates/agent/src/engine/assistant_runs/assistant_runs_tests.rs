@@ -149,9 +149,7 @@ async fn forward_runtime_events_publishes_ephemeral_deltas_and_resets_without_sq
     use tokio::sync::mpsc;
 
     use crate::{
-        engine::live_stream::LiveStreamBus,
-        react_loop::StreamingEvent,
-        runtime::AgentRuntime,
+        engine::live_stream::LiveStreamBus, react_loop::StreamingEvent, runtime::AgentRuntime,
     };
 
     let runtime = Arc::new(AgentRuntime::in_memory().await.0);

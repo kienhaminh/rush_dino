@@ -15,7 +15,7 @@ impl ShellExecutor for LocalSystemBroker {
                 request.workspace.display()
             ))
         })?;
-        // A removed Build Session's turn may still be running; its next command stops here.
+        // A removed Space file's turn may still be running; its next command stops here.
         if request.workspace_fenced {
             rushdino_agent::mission_folders::ensure_live(
                 request
@@ -24,11 +24,11 @@ impl ShellExecutor for LocalSystemBroker {
                     .and_then(|caller| caller.mission_id.as_deref()),
             )?;
         }
-        // A pinned Build folder is stored canonical; one that now resolves elsewhere was swapped
+        // A pinned Space folder is stored canonical; one that now resolves elsewhere was swapped
         // for a link by a command, and the fence must not follow it.
         if request.workspace_fenced && workspace != request.workspace {
             return Err(AppError::Validation(format!(
-                "this session's folder `{}` now leads to `{}`; its work stops here",
+                "this mission's Space folder `{}` now leads to `{}`; its work stops here",
                 request.workspace.display(),
                 workspace.display()
             )));
@@ -54,7 +54,7 @@ impl ShellExecutor for LocalSystemBroker {
         let timeout = std::time::Duration::from_secs(request.timeout_secs);
         let cwd = launch.cwd.clone();
         let running = shell_runner::run_shell(&request.command, &cwd, timeout);
-        // A removed Build Session's command stops with it, mid-run.
+        // A removed Space file's command stops with it, mid-run.
         let mission = request
             .workspace_fenced
             .then(|| request.caller.as_ref()?.mission_id.as_deref())

@@ -3,9 +3,9 @@ use crate::support::{self, mock_provider, signed::Signed};
 use chrono::{Duration, Utc};
 use reqwest::{Method, StatusCode};
 use rushdino_common::{
-    AppConfig, CredentialsConfig,
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
     models::Role,
+    AppConfig, CredentialsConfig,
 };
 use serde_json::json;
 use sqlx::SqlitePool;
@@ -143,23 +143,15 @@ async fn manual_compaction_persists_context_without_changing_the_transcript() {
             })
         })
         .expect("follow-up provider request with the actual user message");
-    assert!(
-        prompt.iter().any(|message| {
-            support::text_of(message).contains("summary of the earlier exchanges")
-        })
-    );
-    assert!(
-        prompt
-            .iter()
-            .any(|message| support::text_of(message)
-                .contains("question 2: details worth preserving"))
-    );
-    assert!(
-        prompt
-            .iter()
-            .any(|message| support::text_of(message)
-                .contains("answer 2: result of the earlier work"))
-    );
+    assert!(prompt
+        .iter()
+        .any(|message| { support::text_of(message).contains("summary of the earlier exchanges") }));
+    assert!(prompt
+        .iter()
+        .any(|message| support::text_of(message).contains("question 2: details worth preserving")));
+    assert!(prompt
+        .iter()
+        .any(|message| support::text_of(message).contains("answer 2: result of the earlier work")));
     support::server::write_artifact(
         "manual_compaction.json",
         &json!({

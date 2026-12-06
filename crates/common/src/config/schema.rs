@@ -455,15 +455,6 @@ pub struct AppConfig {
     pub compaction: CompactionConfig,
     #[serde(default)]
     pub auto_compaction: AutoCompactionConfig,
-    #[serde(default)]
-    pub spaces: SpacesConfig,
-}
-
-/// `[spaces]`: the Spaces the operator switched on. Switching one on installs it first.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
-pub struct SpacesConfig {
-    #[serde(default)]
-    pub enabled: Vec<String>,
 }
 
 fn default_tinyfish_search_endpoint() -> String {
@@ -505,7 +496,6 @@ impl Default for AppConfig {
             capabilities: CapabilitiesConfig::default(),
             compaction: CompactionConfig::default(),
             auto_compaction: AutoCompactionConfig::default(),
-            spaces: SpacesConfig::default(),
         }
     }
 }
@@ -520,4 +510,3 @@ impl AppConfig {
             .filter(|model| !model.is_empty())
     }
 }
-

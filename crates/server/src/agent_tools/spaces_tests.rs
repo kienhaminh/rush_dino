@@ -1,47 +1,114 @@
+use super::*;
+
 use std::sync::Arc;
 
-use rushdino_agent::tool_registry::Tool;
-use serde_json::{json, Value};
+use rushdino_common::db;
 
-use super::ListSpacesTool;
-use crate::spaces::SpaceHost;
+async fn tool_with_two_spaces() -> (SpaceTool, String, String, tempfile::TempDir) {
+    let home = tempfile::tempdir().unwrap();
+    let data_dir = home.path().join("runtime");
+    std::fs::create_dir(&data_dir).unwrap();
+    let pool = Arc::new(
+        db::open_and_migrate(&data_dir.join("data.db"))
+            .await
+            .unwrap(),
+    );
+    let store = SpaceStore::new(pool, data_dir);
+    let mut ids = Vec::new();
+    for name in ["Album", "Thesis"] {
+        let folder = home.path().join(name);
+        std::fs::create_dir(&folder).unwrap();
+        ids.push(store.add(folder.to_str().unwrap(), None).await.unwrap().id);
+    }
+    (SpaceTool::new(store), ids[0].clone(), ids[1].clone(), home)
+}
+
+fn args(action: SpaceAction, space_id: &str) -> SpaceArgs {
+    SpaceArgs {
+        action,
+        space_id: Some(space_id.to_owned()),
+        path: None,
+        content: None,
+        expected_modified_at: None,
+        parent: None,
+        name: None,
+        kind: None,
+        title: None,
+        summary: None,
+        url: None,
+    }
+}
 
 #[tokio::test]
-async fn list_spaces_returns_empty_without_host_and_lists_status_with_host() {
-    let without_host = ListSpacesTool::new(None);
-    assert_eq!(without_host.name(), "list_spaces");
-    assert!(without_host.concurrency_safe());
-    assert_eq!(without_host.parameters()["additionalProperties"], false);
-    let empty: Value = serde_json::from_str(&without_host.execute(json!({})).await.unwrap()).unwrap();
-    assert_eq!(empty, json!({ "items": [] }));
-
-    let dir = tempfile::tempdir().unwrap();
-    let db_path = dir.path().join("data.db");
-    let pool = rushdino_common::test_db::file_pool(&db_path).await.unwrap();
-    let spaces_dir = dir.path().join("spaces");
-    let (office_pkg, _) = rushdino_space::install_package_from_source("builtin:office", &spaces_dir)
-        .await
-        .unwrap();
-    let (build_pkg, _) = rushdino_space::install_package_from_source("builtin:build", &spaces_dir)
-        .await
-        .unwrap();
-    let host = Arc::new(
-        SpaceHost::new_with_packages_dir(
-            pool,
-            &db_path,
-            vec![Arc::new(office_pkg), Arc::new(build_pkg)],
-            Some(spaces_dir),
+async fn a_bot_writes_a_file_and_lists_it_as_a_result() {
+    let (tool, album, _, _home) = tool_with_two_spaces().await;
+    let ctx = ToolContext {
+        actor_id: "songwriter".into(),
+        conversation_id: Some("c1".into()),
+        ..Default::default()
+    };
+    let made = tool
+        .call(
+            &ctx,
+            SpaceArgs {
+                name: Some("Theme".into()),
+                kind: Some(NewFileKind::Song),
+                ..args(SpaceAction::CreateFile, &album)
+            },
         )
         .await
-        .unwrap(),
-    );
-    host.switch(&["office".to_owned()], None).await;
+        .unwrap();
+    assert_eq!(made["entry"]["path"], "Theme.song");
+    tool.call(
+        &ctx,
+        SpaceArgs {
+            path: Some("Theme.song".into()),
+            content: Some("{\"format\":\"rushdino.song\"}".into()),
+            ..args(SpaceAction::WriteFile, &album)
+        },
+    )
+    .await
+    .unwrap();
+    let saved = tool
+        .call(
+            &ctx,
+            SpaceArgs {
+                path: Some("Theme.song".into()),
+                title: Some("Theme".into()),
+                ..args(SpaceAction::SaveResult, &album)
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(saved["result"]["botId"], "songwriter");
+    assert_eq!(saved["result"]["conversationId"], "c1");
+    let tree = tool
+        .call(&ctx, args(SpaceAction::ListFiles, &album))
+        .await
+        .unwrap();
+    assert_eq!(tree["entries"][0]["lastEditor"], "songwriter");
+}
 
-    let with_host = ListSpacesTool::new(Some(host));
-    let listed: Value = serde_json::from_str(&with_host.execute(json!({})).await.unwrap()).unwrap();
-    let items = listed["items"].as_array().unwrap();
-    let office = items.iter().find(|entry| entry["id"] == "office").unwrap();
-    assert_eq!(office["enabled"], true);
-    let build = items.iter().find(|entry| entry["id"] == "build").unwrap();
-    assert_eq!(build["enabled"], false);
+#[tokio::test]
+async fn a_turn_fenced_to_one_space_cannot_write_in_another() {
+    let (tool, album, thesis, home) = tool_with_two_spaces().await;
+    let ctx = ToolContext {
+        actor_id: "main".into(),
+        workspace_fenced: true,
+        workspace_override: Some(home.path().join("Album")),
+        ..Default::default()
+    };
+    let write = |space: &str| SpaceArgs {
+        path: Some("notes.md".into()),
+        content: Some("x".into()),
+        ..args(SpaceAction::WriteFile, space)
+    };
+    assert!(tool.call(&ctx, write(&album)).await.is_ok());
+    assert!(tool.call(&ctx, write(&thesis)).await.is_err());
+    assert!(!home.path().join("Thesis/notes.md").exists());
+    // Reading another Space stays open.
+    assert!(tool
+        .call(&ctx, args(SpaceAction::ListFiles, &thesis))
+        .await
+        .is_ok());
 }

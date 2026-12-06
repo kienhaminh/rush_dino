@@ -5,9 +5,7 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
-use rushdino_common::{
-    config::REDACTED_SECRET, AppConfig, AppError, CredentialsConfig, Result,
-};
+use rushdino_common::{config::REDACTED_SECRET, AppConfig, AppError, CredentialsConfig, Result};
 
 use crate::state::AppState;
 
@@ -99,10 +97,6 @@ pub(crate) async fn patch_config(state: &AppState, patch: Value) -> Result<Value
         || (changes_chat_choice && state.engine_opt().is_none());
     state.runtime.update_config(Arc::new(updated.clone()));
     state.runtime.sync_thinking_level(&updated);
-    if current.spaces != updated.spaces {
-        // Under the config lock, so two patches switch Spaces in the order they were saved.
-        state.runtime.switch_spaces(&updated.spaces).await;
-    }
     drop(guard);
     if reload {
         crate::refresh_engine_provider(state).await?;

@@ -398,7 +398,9 @@ fn process_has_marker(pid: i32, record_id: &str) -> Option<bool> {
             if token.starts_with(&marker_prefix) {
                 saw_marker_prefix = true;
             }
-            if token.starts_with("PATH=") || token.starts_with("USER=") || token.starts_with("HOME=")
+            if token.starts_with("PATH=")
+                || token.starts_with("USER=")
+                || token.starts_with("HOME=")
             {
                 env_visible = true;
             }

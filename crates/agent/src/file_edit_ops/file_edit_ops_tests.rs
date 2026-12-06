@@ -359,8 +359,14 @@ fn update_state_is_closed_to_file_tools() {
         let err = super::protect_runtime_config(&target, home).unwrap_err();
         assert!(err.to_string().contains("operator-owned"), "{err}");
     }
-    assert!(super::is_read_denied(&home.join("updates/staged.json"), home));
-    assert!(super::is_read_denied(&home.join("updates/rollback.db"), home));
+    assert!(super::is_read_denied(
+        &home.join("updates/staged.json"),
+        home
+    ));
+    assert!(super::is_read_denied(
+        &home.join("updates/rollback.db"),
+        home
+    ));
     assert!(super::protect_runtime_config(&home.join("updates-notes.md"), home).is_ok());
 }
 
@@ -385,7 +391,10 @@ async fn edit_matches_lf_old_text_inside_mixed_line_ending_file() {
         SESSION,
         &path,
         "mixed.txt",
-        &[edit("lf_top\ncrlf_mid\ncrlf_end", "lf_top\ncrlf_updated\ncrlf_end")],
+        &[edit(
+            "lf_top\ncrlf_mid\ncrlf_end",
+            "lf_top\ncrlf_updated\ncrlf_end",
+        )],
     )
     .await
     .unwrap();

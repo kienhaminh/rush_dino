@@ -34,12 +34,7 @@ pub fn ensure_rushdino_dir_at(home: &Path) -> Result<()> {
     fs::create_dir_all(home)?;
     #[cfg(windows)]
     crate::windows_permissions::secure_directory(home)?;
-    for dir in [
-        "documents",
-        "logs",
-        "skills",
-        "agents",
-    ] {
+    for dir in ["documents", "logs", "skills", "agents"] {
         fs::create_dir_all(home.join(dir))?;
     }
     // Folders of removed features (ADR 0102); nothing reads them any more.

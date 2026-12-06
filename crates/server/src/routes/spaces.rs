@@ -1,87 +1,306 @@
-//! Space management routes: list, toggle, query, and uninstall Spaces (operator-only).
+//! Routes for Spaces: a Space is a local folder of many kinds of files; each opened file has one
+//! team chat with Main and the bots, fenced to the Space folder. Domain logic lives in
+//! `crate::spaces`.
 
 use axum::{
-    extract::{Path, State},
+    extract::{Path as AxumPath, Query, State},
     Json,
 };
-use rushdino_common::{AppError, Result};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::{
-    spaces::{install_space_and_enable, toggle_space_enabled, uninstall_space, SpaceView},
-    state::AppState,
-};
+use rushdino_common::Result;
 
-#[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
-pub struct ToggleSpaceRequest {
-    pub enabled: Option<bool>,
+use crate::routes::common::DeleteAck;
+use crate::spaces::kinds::NewFileKind;
+use crate::spaces::{
+    FileDetail, FileMessageRequest, Presence, Space, SpaceResult, SpaceStore, TreeEntry,
+    OPERATOR_EDITOR,
+};
+use crate::state::AppState;
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AddSpaceRequest {
+    pub path: String,
+    pub name: Option<String>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct InstallSpaceRequest {
-    pub source: String,
+#[serde(rename_all = "camelCase")]
+pub struct RenameSpaceRequest {
+    pub name: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PathRequest {
+    pub path: String,
 }
 
 #[derive(Debug, Deserialize)]
-pub struct QuerySpaceRequest {
-    pub tool: String,
-    #[serde(default = "default_args")]
-    pub args: Value,
+pub struct PathQuery {
+    pub path: String,
 }
 
-fn default_args() -> Value {
-    json!({})
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowseQuery {
+    pub path: Option<String>,
+    #[serde(default)]
+    pub show_hidden: bool,
 }
 
-pub async fn list_spaces(State(state): State<AppState>) -> Result<Json<Vec<SpaceView>>> {
-    match state.runtime.spaces() {
-        Some(spaces) => Ok(Json(spaces.status().await?)),
-        None => Ok(Json(Vec::new())),
-    }
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WriteFileRequest {
+    pub path: String,
+    pub content: String,
+    /// The `modifiedAt` the editor last read; the write is refused when the file changed since.
+    pub expected_modified_at: Option<String>,
 }
 
-pub async fn list_space_catalog() -> Json<&'static [rushdino_space::BundledSpaceSpec]> {
-    Json(rushdino_space::bundled_space_catalog())
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateFolderRequest {
+    #[serde(default)]
+    pub parent_path: String,
+    pub name: String,
 }
 
-pub async fn install_space(
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateFileRequest {
+    #[serde(default)]
+    pub parent_path: String,
+    pub name: String,
+    pub kind: NewFileKind,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportRequest {
+    #[serde(default)]
+    pub parent_path: String,
+    /// Absolute paths of the operator's local files or folders to copy in.
+    pub sources: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MoveRequest {
+    pub from: String,
+    pub to: String,
+}
+
+fn store(state: &AppState) -> SpaceStore {
+    state.space_store()
+}
+
+pub async fn list_spaces(State(state): State<AppState>) -> Result<Json<Value>> {
+    Ok(Json(json!({ "items": store(&state).list().await? })))
+}
+
+pub async fn add_space(
     State(state): State<AppState>,
-    Json(payload): Json<InstallSpaceRequest>,
-) -> Result<Json<SpaceView>> {
+    Json(payload): Json<AddSpaceRequest>,
+) -> Result<Json<Space>> {
     Ok(Json(
-        install_space_and_enable(&state.runtime, &payload.source).await?,
+        store(&state)
+            .add(&payload.path, payload.name.as_deref())
+            .await?,
     ))
 }
 
-pub async fn toggle_space(
-    Path(id): Path<String>,
+pub async fn browse_folders(
     State(state): State<AppState>,
-    payload: Option<Json<ToggleSpaceRequest>>,
-) -> Result<Json<SpaceView>> {
-    let want_enabled = payload.and_then(|Json(body)| body.enabled);
-    Ok(Json(
-        toggle_space_enabled(&state.runtime, &id, want_enabled).await?,
-    ))
-}
-
-pub async fn query_space(
-    Path(id): Path<String>,
-    State(state): State<AppState>,
-    Json(payload): Json<QuerySpaceRequest>,
+    Query(query): Query<BrowseQuery>,
 ) -> Result<Json<Value>> {
-    let spaces = state
-        .runtime
-        .spaces()
-        .ok_or_else(|| AppError::NotFound(format!("space `{id}` is not in this build")))?;
-    let result = spaces.query(&id, &payload.tool, payload.args).await?;
+    let store = store(&state);
+    let result =
+        tokio::task::spawn_blocking(move || store.browse(query.path.as_deref(), query.show_hidden))
+            .await
+            .map_err(|err| rushdino_common::AppError::Agent(err.to_string()))??;
     Ok(Json(result))
 }
 
-pub async fn uninstall_space_route(
-    Path(id): Path<String>,
+pub async fn get_space(
+    AxumPath(id): AxumPath<String>,
+    State(state): State<AppState>,
+) -> Result<Json<Space>> {
+    Ok(Json(store(&state).get(&id).await?))
+}
+
+pub async fn rename_space(
+    AxumPath(id): AxumPath<String>,
+    State(state): State<AppState>,
+    Json(payload): Json<RenameSpaceRequest>,
+) -> Result<Json<Space>> {
+    Ok(Json(store(&state).rename(&id, &payload.name).await?))
+}
+
+pub async fn remove_space(
+    AxumPath(id): AxumPath<String>,
+    State(state): State<AppState>,
+) -> Result<Json<DeleteAck>> {
+    store(&state)
+        .remove(state.runtime.background_processes().as_ref(), &id)
+        .await?;
+    Ok(Json(DeleteAck::new(id)))
+}
+
+pub async fn tree(
+    AxumPath(id): AxumPath<String>,
     State(state): State<AppState>,
 ) -> Result<Json<Value>> {
-    let backup = uninstall_space(&state.runtime, &id).await?;
-    Ok(Json(json!({ "id": id, "backup": backup })))
+    Ok(Json(store(&state).tree(&id).await?))
+}
+
+pub async fn read_file(
+    AxumPath(id): AxumPath<String>,
+    Query(query): Query<PathQuery>,
+    State(state): State<AppState>,
+) -> Result<Json<Value>> {
+    Ok(Json(store(&state).read(&id, &query.path).await?))
+}
+
+pub async fn write_file(
+    AxumPath(id): AxumPath<String>,
+    State(state): State<AppState>,
+    Json(payload): Json<WriteFileRequest>,
+) -> Result<Json<TreeEntry>> {
+    Ok(Json(
+        store(&state)
+            .write(
+                &id,
+                &payload.path,
+                payload.content,
+                payload.expected_modified_at,
+                OPERATOR_EDITOR,
+            )
+            .await?,
+    ))
+}
+
+pub async fn create_folder(
+    AxumPath(id): AxumPath<String>,
+    State(state): State<AppState>,
+    Json(payload): Json<CreateFolderRequest>,
+) -> Result<Json<TreeEntry>> {
+    Ok(Json(
+        store(&state)
+            .create_folder(&id, &payload.parent_path, &payload.name, OPERATOR_EDITOR)
+            .await?,
+    ))
+}
+
+pub async fn create_file(
+    AxumPath(id): AxumPath<String>,
+    State(state): State<AppState>,
+    Json(payload): Json<CreateFileRequest>,
+) -> Result<Json<TreeEntry>> {
+    Ok(Json(
+        store(&state)
+            .create_file(
+                &id,
+                &payload.parent_path,
+                &payload.name,
+                payload.kind,
+                OPERATOR_EDITOR,
+            )
+            .await?,
+    ))
+}
+
+pub async fn import_files(
+    AxumPath(id): AxumPath<String>,
+    State(state): State<AppState>,
+    Json(payload): Json<ImportRequest>,
+) -> Result<Json<Value>> {
+    let entries = store(&state)
+        .import(&id, &payload.parent_path, payload.sources)
+        .await?;
+    Ok(Json(json!({ "items": entries })))
+}
+
+pub async fn move_entry(
+    AxumPath(id): AxumPath<String>,
+    State(state): State<AppState>,
+    Json(payload): Json<MoveRequest>,
+) -> Result<Json<TreeEntry>> {
+    Ok(Json(
+        store(&state)
+            .move_entry(&id, &payload.from, &payload.to)
+            .await?,
+    ))
+}
+
+pub async fn trash_entry(
+    AxumPath(id): AxumPath<String>,
+    Query(query): Query<PathQuery>,
+    State(state): State<AppState>,
+) -> Result<Json<Value>> {
+    Ok(Json(store(&state).trash(&id, &query.path).await?))
+}
+
+pub async fn canvas(
+    AxumPath(id): AxumPath<String>,
+    Query(query): Query<PathQuery>,
+    State(state): State<AppState>,
+) -> Result<Json<Value>> {
+    Ok(Json(store(&state).canvas(&id, &query.path).await?))
+}
+
+pub async fn open_file(
+    AxumPath(id): AxumPath<String>,
+    State(state): State<AppState>,
+    Json(payload): Json<PathRequest>,
+) -> Result<Json<FileDetail>> {
+    Ok(Json(
+        store(&state)
+            .open(state.runtime.agent_runtime().as_ref(), &id, &payload.path)
+            .await?,
+    ))
+}
+
+pub async fn file_detail(
+    AxumPath(id): AxumPath<String>,
+    Query(query): Query<PathQuery>,
+    State(state): State<AppState>,
+) -> Result<Json<FileDetail>> {
+    Ok(Json(
+        store(&state)
+            .detail(state.runtime.agent_runtime().as_ref(), &id, &query.path)
+            .await?,
+    ))
+}
+
+pub async fn send_message(
+    AxumPath(id): AxumPath<String>,
+    State(state): State<AppState>,
+    Json(payload): Json<FileMessageRequest>,
+) -> Result<Json<Value>> {
+    Ok(Json(
+        store(&state)
+            .send_message(&state.runtime, &state.operator.principal().id, &id, payload)
+            .await?,
+    ))
+}
+
+pub async fn results(
+    AxumPath(id): AxumPath<String>,
+    State(state): State<AppState>,
+) -> Result<Json<Vec<SpaceResult>>> {
+    Ok(Json(store(&state).results(&id).await?))
+}
+
+pub async fn presence(
+    AxumPath(id): AxumPath<String>,
+    State(state): State<AppState>,
+) -> Result<Json<Vec<Presence>>> {
+    Ok(Json(
+        store(&state)
+            .presence(state.runtime.agent_runtime().as_ref(), &id)
+            .await?,
+    ))
 }

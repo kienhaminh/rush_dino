@@ -30,23 +30,10 @@ macro_rules! route_body_schema {
 macro_rules! api_routes {
     (
         $($path:literal { $($method:ident $handler:path $([body $body:ty])? => $purpose:literal),+ $(,)? })*
-        $(space $space_id:literal {
-            $($spath:literal { $($smethod:ident $shandler:path $([body $sbody:ty])? => $spurpose:literal),+ $(,)? })*
-        })*
     ) => {
-        pub(crate) fn router(state: AppState) -> Router<AppState> {
-            let mut app = Router::new()
-                $(.route($path, MethodRouter::new()$(.on(MethodFilter::$method, $handler))+))*;
-            $(
-                let space_router = Router::new()
-                    $(.route($spath, MethodRouter::new()$(.on(MethodFilter::$smethod, $shandler))+))*
-                    .route_layer(axum::middleware::from_fn_with_state(
-                        (state.clone(), $space_id),
-                        crate::spaces::require_space_enabled_middleware,
-                    ));
-                app = app.merge(space_router);
-            )*
-            app
+        pub(crate) fn router() -> Router<AppState> {
+            Router::new()
+                $(.route($path, MethodRouter::new()$(.on(MethodFilter::$method, $handler))+))*
         }
 
         /// Every route served by the server; a CLI contract test validates CLI paths and bodies against it.
@@ -56,11 +43,6 @@ macro_rules! api_routes {
                 method: stringify!($method),
                 body_schema: route_body_schema!($($body)?),
             },)+)*
-            $($($(Route {
-                path: $spath,
-                method: stringify!($smethod),
-                body_schema: route_body_schema!($($sbody)?),
-            },)+)*)*
         ];
     };
 }
@@ -391,22 +373,56 @@ api_routes! {
         GET routes::system::get_mcp_status => "MCP server status",
     }
     "/api/spaces" {
-        GET routes::spaces::list_spaces => "List installed Spaces, installed and on or not",
+        GET routes::spaces::list_spaces => "List Spaces",
+        POST routes::spaces::add_space [body crate::routes::spaces::AddSpaceRequest] => "Add a local folder as a Space",
     }
-    "/api/spaces/catalog" {
-        GET routes::spaces::list_space_catalog => "List bundled installable Space packages",
+    "/api/spaces/browse" {
+        GET routes::spaces::browse_folders => "Browse folders on the machine when adding a Space",
     }
-    "/api/spaces/install" {
-        POST routes::spaces::install_space [body crate::routes::spaces::InstallSpaceRequest] => "Install a standalone Space module package from a path or git URL",
+    "/api/spaces/:id" {
+        GET routes::spaces::get_space => "Get a Space",
+        PATCH routes::spaces::rename_space [body crate::routes::spaces::RenameSpaceRequest] => "Rename a Space",
+        DELETE routes::spaces::remove_space => "Remove a Space without touching its folder",
     }
-    "/api/spaces/:id/toggle" {
-        POST routes::spaces::toggle_space [body crate::routes::spaces::ToggleSpaceRequest] => "Switch a Space on or off in config.toml and live runtime",
+    "/api/spaces/:id/tree" {
+        GET routes::spaces::tree => "List a Space's folders and files with their kinds",
     }
-    "/api/spaces/:id/query" {
-        POST routes::spaces::query_space => "Execute a read-only query function on an enabled Space",
+    "/api/spaces/:id/file" {
+        GET routes::spaces::read_file => "Read one file of a Space",
+        PUT routes::spaces::write_file [body crate::routes::spaces::WriteFileRequest] => "Write one text file of a Space",
     }
-    "/api/spaces/:id/uninstall" {
-        POST routes::spaces::uninstall_space_route [body crate::routes::common::EmptyBody] => "Uninstall a Space that is off, after a backup",
+    "/api/spaces/:id/folders" {
+        POST routes::spaces::create_folder [body crate::routes::spaces::CreateFolderRequest] => "Make a folder in a Space",
+    }
+    "/api/spaces/:id/files" {
+        POST routes::spaces::create_file [body crate::routes::spaces::CreateFileRequest] => "Make a new canvas, song or doc in a Space",
+    }
+    "/api/spaces/:id/import" {
+        POST routes::spaces::import_files [body crate::routes::spaces::ImportRequest] => "Copy local files or folders into a Space",
+    }
+    "/api/spaces/:id/move" {
+        POST routes::spaces::move_entry [body crate::routes::spaces::MoveRequest] => "Move or rename a file or folder of a Space",
+    }
+    "/api/spaces/:id/entries" {
+        DELETE routes::spaces::trash_entry => "Move a file or folder of a Space to its trash",
+    }
+    "/api/spaces/:id/canvas" {
+        GET routes::spaces::canvas => "List a canvas's pages and frames",
+    }
+    "/api/spaces/:id/files/open" {
+        POST routes::spaces::open_file [body crate::routes::spaces::PathRequest] => "Open a file's team chat, with its tasks and team posts",
+    }
+    "/api/spaces/:id/files/detail" {
+        GET routes::spaces::file_detail => "Read an opened file's team chat, tasks and team posts",
+    }
+    "/api/spaces/:id/files/messages" {
+        POST routes::spaces::send_message [body crate::spaces::FileMessageRequest] => "Send or steer a message to Main on one file of a Space",
+    }
+    "/api/spaces/:id/results" {
+        GET routes::spaces::results => "List what the bots made for a Space",
+    }
+    "/api/spaces/:id/presence" {
+        GET routes::spaces::presence => "List the bots working on a Space's files now",
     }
     "/api/profiles/:id" {
         PUT routes::providers::update_profile [body crate::routes::providers::UpdateProfileBody] => "Update a provider profile",
@@ -462,123 +478,5 @@ api_routes! {
     }
     "/api/version/upgrade" {
         POST routes::version::trigger_upgrade [body crate::routes::common::EmptyBody] => "Upgrade to the newest release",
-    }
-    space "build" {
-        "/api/spaces/build/repos" {
-            GET routes::build_space::list_repos => "List repositories tracked by Space Build",
-            POST routes::build_space::register_repo => "Track a local folder in Space Build",
-        }
-        "/api/spaces/build/folders" {
-            GET routes::build_space::browse_folders => "Browse directories on the machine when adding a Build project",
-        }
-        "/api/spaces/build/repos/:id" {
-            PATCH routes::build_space::update_repo => "Rename a Build project",
-            DELETE routes::build_space::delete_repo => "Remove a tracked repository from Space Build",
-        }
-        "/api/spaces/build/repos/:id/pin" {
-            PUT routes::build_space::pin_repo => "Pin or unpin a Build project in the sidebar",
-        }
-        "/api/spaces/build/repos/:id/reviewed" {
-            POST routes::build_space::review_repo => "Confirm a Build project's .git was reviewed after an in-place session",
-        }
-        "/api/spaces/build/sessions" {
-            GET routes::build_space::list_sessions => "List Build Sessions",
-            POST routes::build_space::create_session => "Create a Build Session with branch and conversation",
-        }
-        "/api/spaces/build/sessions/:id" {
-            GET routes::build_space::get_session => "Get Build Session detail, tasks, and peer messages",
-            PATCH routes::build_space::update_session [body crate::spaces::build::UpdateSessionRequest] => "Update Build Session status, title, or summary",
-            DELETE routes::build_space::delete_session => "Delete a Build Session",
-        }
-        "/api/spaces/build/sessions/:id/pin" {
-            PUT routes::build_space::pin_session => "Pin or unpin a Build Session in the sidebar",
-        }
-        "/api/spaces/build/sessions/:id/git" {
-            GET routes::build_space::get_session_git => "Read a Build Session branch's changes, pull request, checks and reviews",
-        }
-        "/api/spaces/build/sessions/:id/overview" {
-            GET routes::build_space::get_session_overview => "Read a Build Session's running tasks, progress and threads",
-        }
-        "/api/spaces/build/sessions/:id/tree" {
-            GET routes::build_space::get_session_tree => "List a Build Session project's files",
-        }
-        "/api/spaces/build/sessions/:id/file" {
-            GET routes::build_space::get_session_file => "Read one file of a Build Session project",
-        }
-        "/api/spaces/build/sessions/:id/processes" {
-            GET routes::build_space::get_session_processes => "List the background processes started for a Build Session",
-        }
-        "/api/spaces/build/sessions/:id/diff" {
-            GET routes::build_space::get_session_diff => "Read one file's diff on a Build Session branch",
-        }
-        "/api/spaces/build/sessions/:id/disk" {
-            GET routes::build_space::session_disk => "Measure a Build Session's worktree on disk",
-        }
-        "/api/spaces/build/sessions/:id/messages" {
-            POST routes::build_space::send_session_message => "Send or steer an operator prompt inside a Build Session",
-        }
-    }
-    space "research" {
-        "/api/spaces/research/projects" {
-            GET routes::research_space::list_projects => "List Research projects",
-            POST routes::research_space::create_project => "Add a local folder as a Research project",
-        }
-        "/api/spaces/research/projects/:id" {
-            GET routes::research_space::get_project => "Get a Research project with its experiments, runs, and papers",
-            PATCH routes::research_space::update_project => "Rename a Research project or change its primary metric",
-            DELETE routes::research_space::delete_project => "Remove a Research project without touching its folder",
-        }
-        "/api/spaces/research/projects/:id/papers" {
-            POST routes::research_space::create_paper [body crate::spaces::research::CreatePaperRequest] => "Record a paper for a Research project",
-        }
-        "/api/spaces/research/experiments" {
-            GET routes::research_space::list_experiments => "List Research experiments",
-            POST routes::research_space::create_experiment => "Create a Research experiment with its branch and conversation",
-        }
-        "/api/spaces/research/experiments/:id" {
-            GET routes::research_space::get_experiment => "Get a Research experiment with runs, papers, and team messages",
-            PATCH routes::research_space::update_experiment [body crate::spaces::research::UpdateExperimentRequest] => "Update a Research experiment's status, hypothesis, command, or summary",
-            DELETE routes::research_space::delete_experiment => "Delete a Research experiment",
-        }
-        "/api/spaces/research/experiments/:id/messages" {
-            POST routes::research_space::send_experiment_message => "Send or steer an operator prompt inside a Research experiment",
-        }
-        "/api/spaces/research/experiments/:id/runs" {
-            POST routes::research_space::create_run [body crate::spaces::research::RunInput] => "Record a run of a Research experiment",
-        }
-        "/api/spaces/research/runs/:id" {
-            PATCH routes::research_space::update_run [body crate::spaces::research::RunInput] => "Update a recorded Research run",
-        }
-    }
-    space "office" {
-        "/api/spaces/office/pages" {
-            GET routes::office_space::list_pages => "List Office pages, Trash included",
-            POST routes::office_space::create_page [body crate::spaces::office::NewPage] => "Create an Office page",
-        }
-        "/api/spaces/office/pages/:id" {
-            GET routes::office_space::get_page => "Get an Office page with its properties and blocks",
-            PATCH routes::office_space::update_page [body crate::spaces::office::PagePatch] => "Edit an Office page, or move it to or from Trash",
-            DELETE routes::office_space::delete_page => "Delete an Office page in Trash for good",
-        }
-        "/api/spaces/office/pages/:id/messages" {
-            POST routes::office_space::ask_about_page => "Ask Main about an Office page, or steer its turn",
-        }
-    }
-    space "design" {
-        "/api/spaces/design/files" {
-            GET routes::design_space::list_files => "List Design files",
-            POST routes::design_space::register_file => "Register a local folder as a Design file",
-        }
-        "/api/spaces/design/files/:id" {
-            GET routes::design_space::get_file => "Get a Design file with its pages and frames",
-            PATCH routes::design_space::update_file => "Rename a Design file",
-            DELETE routes::design_space::delete_file => "Remove a Design file without touching its folder",
-        }
-        "/api/spaces/design/files/:id/frame" {
-            GET routes::design_space::get_frame => "Read one listed frame of a Design file",
-        }
-        "/api/spaces/design/files/:id/messages" {
-            POST routes::design_space::send_message => "Send or steer a message to Main on a Design file",
-        }
     }
 }

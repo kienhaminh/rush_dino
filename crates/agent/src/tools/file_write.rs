@@ -45,11 +45,22 @@ impl FileWriteTool {
         self
     }
 
-    async fn with_area_warning(&self, ctx: &ToolContext, target: &std::path::Path, out: String) -> String {
+    async fn with_area_warning(
+        &self,
+        ctx: &ToolContext,
+        target: &std::path::Path,
+        out: String,
+    ) -> String {
         let Some(pool) = self.pool.clone() else {
             return out;
         };
-        match crate::team_board::area_warning(pool, ctx.actor_or_main(), &target.display().to_string()).await {
+        match crate::team_board::area_warning(
+            pool,
+            ctx.actor_or_main(),
+            &target.display().to_string(),
+        )
+        .await
+        {
             Some(warning) => format!("{out}\n\n{warning}"),
             None => out,
         }
@@ -139,7 +150,11 @@ impl TypedTool for FileWriteTool {
     }
 
     fn metadata(&self) -> ToolMetadata {
-        ToolMetadata::builtin("write", ToolCategory::Files, ToolAvailability::FullWorkspace)
+        ToolMetadata::builtin(
+            "write",
+            ToolCategory::Files,
+            ToolAvailability::FullWorkspace,
+        )
     }
 
     fn description(&self) -> &str {

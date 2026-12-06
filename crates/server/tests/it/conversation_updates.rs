@@ -160,7 +160,10 @@ fn question_payload() -> rushdino_agent::InputRequestPayload {
     })).unwrap()
 }
 
-async fn wait_until_pending(gate: &rushdino_server::input_request_gate::InputRequestGate, id: &str) {
+async fn wait_until_pending(
+    gate: &rushdino_server::input_request_gate::InputRequestGate,
+    id: &str,
+) {
     for _ in 0..2000 {
         if gate.has_pending(id) {
             return;
@@ -205,11 +208,8 @@ async fn input_only_changes_and_cancelled_waiters_replace_pending_state() {
             waiter.abort();
             assert!(waiter.await.unwrap_err().is_cancelled());
         } else {
-            gate.resolve(
-                &request_id,
-                rushdino_agent::InputRequestResult::cancelled(),
-            )
-            .unwrap();
+            gate.resolve(&request_id, rushdino_agent::InputRequestResult::cancelled())
+                .unwrap();
             waiter.await.unwrap().unwrap();
         }
         let closed = delta(&h, &cursor).await;
@@ -915,7 +915,10 @@ async fn events_stream_ephemeral_deltas_replay_on_reconnect_and_clear_on_complet
         .expect("stream open");
     assert!(frame1.contains("event: delta"), "{frame1}");
     assert!(frame1.contains("\"runId\":\"run-stream-1\""), "{frame1}");
-    assert!(frame1.contains("\"thinkingDelta\":\"checking\""), "{frame1}");
+    assert!(
+        frame1.contains("\"thinkingDelta\":\"checking\""),
+        "{frame1}"
+    );
     assert!(frame1.contains("\"reset\":false"), "{frame1}");
 
     bus.publish_text("desktop", "run-stream-1", "Hello ");
@@ -935,7 +938,10 @@ async fn events_stream_ephemeral_deltas_replay_on_reconnect_and_clear_on_complet
     assert!(replay.contains("event: delta"), "{replay}");
     assert!(replay.contains("\"reset\":true"), "{replay}");
     assert!(replay.contains("\"textDelta\":\"Hello \""), "{replay}");
-    assert!(replay.contains("\"thinkingDelta\":\"checking\""), "{replay}");
+    assert!(
+        replay.contains("\"thinkingDelta\":\"checking\""),
+        "{replay}"
+    );
 
     // Clearing on completion removes snapshot so a subsequent connect has no stale delta.
     bus.clear_completed("desktop", "run-stream-1");

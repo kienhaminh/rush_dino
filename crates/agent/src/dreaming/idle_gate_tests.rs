@@ -195,9 +195,11 @@ async fn hot_cache_cooldown_defers_commit_until_bot_sleeps() {
     .unwrap();
 
     // Within 15-minute hot-cache cooldown: remains staged.
-    assert!(!bot_ready_for_silent_commit(&pool, "writer", Duration::minutes(15), now)
-        .await
-        .unwrap());
+    assert!(
+        !bot_ready_for_silent_commit(&pool, "writer", Duration::minutes(15), now)
+            .await
+            .unwrap()
+    );
     assert_eq!(
         flush_staged_for_idle_bots(&pool, Duration::minutes(15), now)
             .await
@@ -220,7 +222,10 @@ async fn hot_cache_cooldown_defers_commit_until_bot_sleeps() {
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert_eq!((chg_status.as_str(), rec_status.as_str()), ("applied", "active"));
+    assert_eq!(
+        (chg_status.as_str(), rec_status.as_str()),
+        ("applied", "active")
+    );
 
     let inbox_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM agent_messages")
         .fetch_one(&pool)
@@ -346,7 +351,7 @@ async fn memory_scope_inferred_from_project_and_bot_evidence() {
         .unwrap();
 
     sqlx::query(
-        "INSERT INTO mission_folders (mission_id, folder, build_project_id) VALUES ('m-alpha', '/tmp/alpha', 'proj-alpha')",
+        "INSERT INTO mission_folders (mission_id, folder, space_id) VALUES ('m-alpha', '/tmp/alpha', 'proj-alpha')",
     )
     .execute(&pool)
     .await

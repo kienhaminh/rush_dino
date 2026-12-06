@@ -135,9 +135,8 @@ impl AgentEngine {
                     return Err(error);
                 }
             }
-            let title = title_from(
-                caller::agent_turn(&user_input).map_or(&user_input, |(_, words)| words),
-            );
+            let title =
+                title_from(caller::agent_turn(&user_input).map_or(&user_input, |(_, words)| words));
             let params = AssistantRunParams {
                 session_id,
                 conversation_id,
@@ -247,8 +246,8 @@ impl AgentEngine {
             mut overrides,
         } = start;
         if let Some(caller) = caller {
-            // A turn started from a Space project's pinned turn stays on its mission, and so in
-            // its project folder.
+            // A turn started from a Space file's pinned turn stays on its mission, and so in
+            // its Space folder.
             if caller.workspace_fenced {
                 let mission = caller.mission_id.clone().ok_or_else(|| {
                     rushdino_common::AppError::Validation(
@@ -284,9 +283,9 @@ impl AgentEngine {
         self: &Arc<Self>,
         messages: &[crate::agent_message_store::AgentMessage],
     ) -> Result<String> {
-        let message = messages
-            .first()
-            .ok_or_else(|| AppError::Agent("wake_main_from_inbox_batch requires at least one message".to_owned()))?;
+        let message = messages.first().ok_or_else(|| {
+            AppError::Agent("wake_main_from_inbox_batch requires at least one message".to_owned())
+        })?;
         let conversation_id = message
             .root_chat_conversation_id
             .as_deref()
@@ -456,14 +455,8 @@ impl AgentEngine {
         RunSnapshot,
         oneshot::Receiver<std::result::Result<AssistantRunOutput, String>>,
     )> {
-        self.admit_assistant_run(
-            session_id,
-            conversation_id,
-            user_input,
-            origin,
-            overrides,
-        )
-        .await
+        self.admit_assistant_run(session_id, conversation_id, user_input, origin, overrides)
+            .await
     }
 
     /// Checks the conversation accepts new work, picks the model, queues the
