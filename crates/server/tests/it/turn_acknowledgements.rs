@@ -166,7 +166,10 @@ async fn last_budgeted_send_can_complete_but_cannot_authorize_more_tools() {
             config.agent.auto_recovery = false;
         })
         .await;
-        let mut steps = vec![json!([{"tool":"send_user","args":{"text":"Delivered result."}}])];
+        // Without more work the bot marks its answer final; otherwise it would write closing text.
+        let mut steps = vec![
+            json!([{"tool":"send_user","args":{"text":"Delivered result.","final":!excess_work}}]),
+        ];
         if excess_work {
             steps.push(
                 json!([{"tool":"write","args":{"path":effect,"content":"must not execute"}}]),
@@ -198,6 +201,19 @@ async fn last_budgeted_send_can_complete_but_cannot_authorize_more_tools() {
                 .contains("tool-call limit"));
         }
         assert!(!effect.exists(), "no tool beyond the budget may execute");
+        if !excess_work {
+            let model_calls = h
+                .requests
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|request| request["tools"].as_array().is_some_and(|t| !t.is_empty()))
+                .count();
+            assert_eq!(
+                model_calls, 1,
+                "a final send ends the run without another model call"
+            );
+        }
         let detail = h.api.get("/api/conversations/desktop").await;
         let shown: Vec<_> = detail["messages"]
             .as_array()

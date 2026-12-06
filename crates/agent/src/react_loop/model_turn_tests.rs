@@ -222,11 +222,7 @@ async fn model_turns_call_streams_deltas_and_resets_draft_when_tool_calls_arrive
     );
 }
 
-async fn stream_after_send_user(
-    sent: &str,
-    tools_after: &[&str],
-    chunks: &[&str],
-) -> (String, String) {
+async fn stream_after_send_user(sent: serde_json::Value, chunks: &[&str]) -> (String, String) {
     let (tx, rx) = mpsc::channel(16);
     let (event_tx, mut event_rx) = mpsc::channel(32);
     for chunk in chunks {
@@ -235,10 +231,7 @@ async fn stream_after_send_user(
     tx.send(ChatChunk::end()).await.unwrap();
     drop(tx);
     let sent_reply = SentReply::default();
-    note_tool_finished(&sent_reply, "send_user", &serde_json::json!({"text": sent}));
-    for tool in tools_after {
-        note_tool_finished(&sent_reply, tool, &serde_json::json!({}));
-    }
+    note_send_user(&sent_reply, &sent);
     let response = collect_and_stream_chunks(rx, Some(&event_tx), &sent_reply)
         .await
         .unwrap();
@@ -252,24 +245,20 @@ async fn stream_after_send_user(
 }
 
 #[tokio::test]
-async fn closing_text_after_the_answer_was_sent_is_not_streamed() {
-    for tools_after in [&[][..], &["update_plan"][..]] {
-        let (content, streamed) = stream_after_send_user(
-            "Here is the answer.",
-            tools_after,
-            &["Here is ", "the answer ", "again."],
-        )
-        .await;
-        assert_eq!(content, "Here is the answer again.");
-        assert!(streamed.is_empty(), "replay must not stream: {streamed:?}");
-    }
+async fn closing_text_after_a_final_send_is_not_streamed() {
+    let (content, streamed) = stream_after_send_user(
+        serde_json::json!({"text": "Here is the answer.", "final": true}),
+        &["Here is ", "the answer ", "again."],
+    )
+    .await;
+    assert_eq!(content, "Here is the answer again.");
+    assert!(streamed.is_empty(), "replay must not stream: {streamed:?}");
 }
 
 #[tokio::test]
 async fn an_answer_after_a_progress_message_streams_in_full() {
     let (_, streamed) = stream_after_send_user(
-        "On it, reading the code.",
-        &["read"],
+        serde_json::json!({"text": "On it, reading the code."}),
         &["On it", ", the bug is ", "in feed.rs."],
     )
     .await;
@@ -277,11 +266,10 @@ async fn an_answer_after_a_progress_message_streams_in_full() {
 }
 
 #[tokio::test]
-async fn a_repeat_of_a_progress_message_is_not_streamed() {
+async fn an_exact_repeat_of_the_sent_message_is_not_streamed() {
     let (_, streamed) = stream_after_send_user(
-        "On it, reading the code.",
-        &["read"],
-        &["On it, ", "reading"],
+        serde_json::json!({"text": "On it, reading the code."}),
+        &["On it, ", "reading the code."],
     )
     .await;
     assert!(streamed.is_empty(), "{streamed:?}");

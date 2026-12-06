@@ -41,6 +41,10 @@ pub struct SendUserArgs {
     /// Progress or answer message sent directly to the user (1 to 20000 characters).
     #[schemars(length(min = 1, max = 20000))]
     pub text: String,
+    /// `true` when this message is your final answer: your turn ends right after it is sent.
+    /// Leave it out for an acknowledgement or progress update and keep working.
+    #[serde(default, rename = "final")]
+    pub is_final: bool,
 }
 
 #[async_trait]
@@ -61,7 +65,7 @@ impl TypedTool for SendUserTool {
     }
 
     fn description(&self) -> &str {
-        "Send a message directly to the user in the active conversation (such as an immediate brief acknowledgement when starting multi-step work, a meaningful progress update or blocker, or the final answer)."
+        "Send a message directly to the user in the active conversation, at any time and as often as useful: a brief acknowledgement when starting multi-step work, a meaningful progress update or blocker, or your answer. Set `final: true` on your answer to end your turn right after it is sent; without it you keep working."
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
@@ -108,7 +112,12 @@ impl TypedTool for SendUserTool {
         if let Some(notifier) = &self.commit_notifier {
             notifier.notify_conversation(conversation_id);
         }
-        let output = json!({"message_id": id, "status": "sent"}).to_string();
+        let output = if args.is_final {
+            json!({"message_id": id, "status": "sent", "final": true, "note": "Your turn ends now; do not write anything more."})
+        } else {
+            json!({"message_id": id, "status": "sent"})
+        }
+        .to_string();
         PresentMessageResult::with_output(output, RichContent::from_markdown(text.to_owned()))
             .encode()
     }

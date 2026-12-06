@@ -16,7 +16,7 @@ mod model_turn;
 
 use model_turn::forget_sent_reply;
 use model_turn::ModelTurns;
-pub(crate) use model_turn::{note_tool_finished, SentReply};
+pub(crate) use model_turn::{is_final_send, note_send_user, SentReply};
 
 pub use crate::tool_router::ToolTimingRecord;
 use crate::{
@@ -386,12 +386,37 @@ async fn drive(
         if let Some(rc) = outcome.presented {
             last_sent_user_content = Some(rc);
         }
+        let mut final_sent = false;
         for record in &outcome.timing {
-            if record.tool_name != "send_user" || !record.is_error {
-                note_tool_finished(&turns.sent_reply, &record.tool_name, &record.arguments);
+            if record.tool_name == "send_user" && !record.is_error {
+                note_send_user(&turns.sent_reply, &record.arguments);
+                final_sent |= is_final_send(&record.arguments);
             }
         }
         all_timing.extend(outcome.timing);
+
+        // The bot sent its final answer: the run ends here, without another model call.
+        if final_sent {
+            let closing = ChatResponse {
+                content: String::new(),
+                tool_calls: Vec::new(),
+                rich_content: None,
+                usage: None,
+                finish_reason: "stop".to_owned(),
+                total_ms: response.total_ms,
+                ttft_ms: response.ttft_ms,
+                thinking: None,
+                anthropic_content: None,
+            };
+            let response = turns
+                .conclude(closing, last_sent_user_content.take(), &mut messages)
+                .await?;
+            return Ok((
+                response,
+                completion_transcript(messages, archived),
+                all_timing,
+            ));
+        }
 
         iteration += 1;
         if guard.stalled() {

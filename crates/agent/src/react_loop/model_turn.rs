@@ -33,7 +33,7 @@ pub(super) struct ModelTurns<'a> {
     pub trace: Option<&'a Arc<TraceContext>>,
     pub total_usage: Option<Usage>,
     pub event_tx: Option<&'a mpsc::Sender<StreamingEvent>>,
-    /// The run's latest `send_user` message and whether work followed it.
+    /// The run's latest `send_user` message.
     pub sent_reply: SentReply,
 }
 
@@ -43,41 +43,40 @@ pub(crate) type SentReply = Arc<Mutex<Option<SentMessage>>>;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SentMessage {
     text: String,
-    /// No tool did work after it, so it is the run's answer.
-    ends_work: bool,
+    /// The bot marked it as its final answer (`final: true`).
+    is_final: bool,
 }
 
-/// Records a tool that finished. A `send_user` message is the answer until another tool does
-/// work after it; then it was a progress note and the model's closing text is the answer.
-/// `update_plan` only keeps the status line and is not work.
-pub(crate) fn note_tool_finished(sent: &SentReply, tool_name: &str, arguments: &Value) {
-    let mut sent = sent.lock().unwrap_or_else(|e| e.into_inner());
-    match tool_name {
-        "send_user" => {
-            if let Some(text) = arguments["text"].as_str() {
-                *sent = Some(SentMessage {
-                    text: text.trim().to_owned(),
-                    ends_work: true,
-                });
-            }
-        }
-        "update_plan" => {}
-        _ => {
-            if let Some(sent) = sent.as_mut() {
-                sent.ends_work = false;
-            }
-        }
+/// Records a `send_user` message that went out.
+pub(crate) fn note_send_user(sent: &SentReply, arguments: &Value) {
+    if let Some(text) = arguments["text"].as_str() {
+        *sent.lock().unwrap_or_else(|e| e.into_inner()) = Some(SentMessage {
+            text: text.trim().to_owned(),
+            is_final: is_final_send(arguments),
+        });
     }
+}
+
+/// Whether `send_user` arguments mark the bot's final answer.
+pub(crate) fn is_final_send(arguments: &Value) -> bool {
+    arguments["final"].as_bool() == Some(true)
 }
 
 pub(crate) fn forget_sent_reply(sent: &SentReply) {
     *sent.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
-/// Whether closing `text` is not shown: a `send_user` message already gave the answer, or the
-/// text only repeats (the start of) the latest one.
-fn closing_text_is_internal(sent: Option<&SentMessage>, text: &str) -> bool {
-    sent.is_some_and(|sent| sent.ends_work || sent.text.starts_with(text.trim()))
+/// Whether closing `text` adds no message: it is empty, the bot already sent its final answer,
+/// or it is exactly the message it just sent.
+fn closing_text_is_silent(sent: Option<&SentMessage>, text: &str) -> bool {
+    let text = text.trim();
+    text.is_empty() || sent.is_some_and(|sent| sent.is_final || sent.text == text)
+}
+
+/// Whether streamed `text` may still turn out silent, so it is held back for now.
+fn may_be_silent(sent: Option<&SentMessage>, text: &str) -> bool {
+    let text = text.trim_start();
+    text.trim().is_empty() || sent.is_some_and(|sent| sent.is_final || sent.text.starts_with(text))
 }
 
 fn current_sent_reply(sent: &SentReply) -> Option<SentMessage> {
@@ -136,10 +135,10 @@ impl ModelTurns<'_> {
         presented: Option<RichContent>,
         messages: &mut Vec<Message>,
     ) -> Result<ChatResponse> {
-        // A `send_user` message stands as the reply unless the closing text is the answer.
+        // Closing text is the reply unless it adds nothing; then the sent message stands.
         let sent = current_sent_reply(&self.sent_reply);
         let rich_content = match presented {
-            Some(presented) if closing_text_is_internal(sent.as_ref(), &response.content) => {
+            Some(presented) if closing_text_is_silent(sent.as_ref(), &response.content) => {
                 presented
             }
             _ => RichContent::from_markdown(response.content.clone()),
@@ -202,7 +201,7 @@ async fn collect_and_stream_chunks(
     let mut saw_tool_calls = false;
     let mut pending_text = String::new();
     let mut pending_thinking = String::new();
-    // Text is held back while it would not be shown (see `closing_text_is_internal`).
+    // Text is held back while it may add no message (see `may_be_silent`).
     let mut seen_sent = current_sent_reply(sent_reply);
     let mut text_so_far = String::new();
     let mut holding = true;
@@ -261,7 +260,7 @@ async fn collect_and_stream_chunks(
                 text_so_far.push_str(&chunk.delta);
                 if !holding {
                     pending_text.push_str(&chunk.delta);
-                } else if !closing_text_is_internal(seen_sent.as_ref(), &text_so_far) {
+                } else if !may_be_silent(seen_sent.as_ref(), &text_so_far) {
                     holding = false;
                     pending_text.push_str(&text_so_far);
                 }
