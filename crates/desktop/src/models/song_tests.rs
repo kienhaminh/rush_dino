@@ -31,8 +31,6 @@ fn reads_the_song_and_its_length() {
     assert_eq!(song.total_bars(), 8);
     assert_eq!(song.beats_per_bar(), 4.0);
     assert_eq!(clock(song.duration_secs()), "0:21");
-    assert_eq!(song.section_at(6).map(|s| s.name.as_str()), Some("Chorus"));
-    assert!(song.section_at(9).is_none());
 }
 
 #[test]

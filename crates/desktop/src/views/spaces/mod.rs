@@ -22,8 +22,8 @@ use gpui_kit_assets::IconName as KitIcon;
 
 use crate::fonts::MONO_FONT_FAMILY;
 use crate::models::spaces::{
-    FileFilter, FileKind, FolderSpace, Load, NewFileKind, SpacePresence, SpaceResult, TreeRow,
-    entry_detail, entry_meta, filter_count, join_path, presence_line, valid_entry_name, visible_rows,
+    FileFilter, FolderSpace, Load, NewFileKind, SpacePresence, SpaceResult, TreeRow, entry_detail,
+    entry_meta, filter_count, presence_line, valid_entry_name, visible_rows,
 };
 use crate::shell::page_sidebar::{header_icon_button, sidebar_header_with};
 use crate::shell::window_drag;
@@ -137,12 +137,9 @@ impl SpacesView {
         }
         let input = cx.new(|cx| InputState::new(window, cx).placeholder("Folder name"));
         input.update(cx, |i, cx| i.focus(window, cx));
-        let sub = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| match event {
+        let sub = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, _, cx| match event {
             InputEvent::PressEnter { .. } => this.commit_new_folder(cx),
-            InputEvent::Blur => {
-                this.commit_new_folder(cx);
-                let _ = window;
-            }
+            InputEvent::Blur => this.commit_new_folder(cx),
             _ => {}
         });
         self._subscriptions.push(sub);
@@ -811,8 +808,6 @@ impl Render for SpacesView {
         let rush = *cx.rush_theme();
         let sidebar = self.render_sidebar(rush, window, cx);
         let main = self.render_main(rush, cx);
-        let _ = join_path;
-        let _ = FileKind::Folder;
         div()
             .id("spaces")
             .track_focus(&self.focus_handle)

@@ -14,7 +14,9 @@ use crate::models::{
     BotTaskListResponse, BotTelegramStatus, ChatSteering, CliProviderStatus,
     CompactConversationResponse, ConversationHistory, ConversationListResponse, ConversationRun,
     ConversationUpdates, CreateConversationRequest, DictationCapabilities, HealthResponse,
-    InputRequestDecision, InputRequestResponse, InputRequestStatus, PersistAgentRequest, ProviderProfileSummary, RunDetailResponse, SubscriptionMetrics, SystemCapabilitiesResponse, TeamActivityPage, UpdateMode, UpdateStatusSnapshot,
+    InputRequestDecision, InputRequestResponse, InputRequestStatus, PersistAgentRequest,
+    ProviderProfileSummary, RunDetailResponse, SubscriptionMetrics, SystemCapabilitiesResponse,
+    TeamActivityPage, UpdateMode, UpdateStatusSnapshot,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]

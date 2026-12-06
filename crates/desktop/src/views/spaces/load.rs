@@ -205,14 +205,6 @@ impl AppState {
         self.space_edit(space_id, cx, async move { api.space_import(&id, &parent, sources).await }, |_, _| {});
     }
 
-    pub fn space_move(&mut self, space_id: &str, from: String, to: String, cx: &mut Context<Self>) {
-        let Some(api) = self.api.clone() else {
-            return;
-        };
-        let id = space_id.to_owned();
-        self.space_edit(space_id, cx, async move { api.space_move(&id, &from, &to).await }, |_, _| {});
-    }
-
     pub fn space_delete_entry(&mut self, space_id: &str, path: String, cx: &mut Context<Self>) {
         let Some(api) = self.api.clone() else {
             return;

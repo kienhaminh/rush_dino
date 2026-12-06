@@ -29,7 +29,7 @@ use crate::theme::{
 };
 use crate::views::chat::avatar::render_bot_avatar;
 
-pub(crate) const THREAD_MAX_WIDTH: f32 = 660.0;
+const THREAD_MAX_WIDTH: f32 = 660.0;
 
 /// What a view keeps for its feed between frames.
 #[derive(Default)]
@@ -62,11 +62,10 @@ pub(crate) struct FeedData {
     pub empty: &'static str,
 }
 
-/// The feed rows, then `extra` (such as a live comparison), scrolled to the bottom when it grows.
+/// The feed rows, scrolled to the bottom when they grow.
 pub(crate) fn render_feed<V: FeedHost>(
     view: &mut V,
     data: FeedData,
-    extra: Vec<AnyElement>,
     rush: RushTheme,
     window: &mut Window,
     cx: &mut Context<V>,
@@ -75,7 +74,7 @@ pub(crate) fn render_feed<V: FeedHost>(
     let names: HashMap<String, String> = agents.iter().map(|a| (a.id.clone(), a.name.clone())).collect();
     let now = chrono::Local::now();
 
-    let feed_len = entries.len() + requests.len() + usize::from(working) + extra.len();
+    let feed_len = entries.len() + requests.len() + usize::from(working);
     let state = view.feed_state();
     if feed_len != state.len {
         state.len = feed_len;
@@ -103,8 +102,8 @@ pub(crate) fn render_feed<V: FeedHost>(
     if first_user.is_none() && !tasks.is_empty() {
         rows.insert(0, work_items(&tasks, &names, &agents, rush, cx));
     }
-    for (ix, request) in requests.iter().enumerate() {
-        rows.push(question_card(view, id, request, ix == 0, rush, window, cx));
+    for request in &requests {
+        rows.push(question_card(view, id, request, rush, window, cx));
     }
     if working {
         rows.push(
@@ -118,7 +117,6 @@ pub(crate) fn render_feed<V: FeedHost>(
                 .into_any_element(),
         );
     }
-    rows.extend(extra);
     if rows.is_empty() {
         rows.push(
             div()
@@ -148,11 +146,10 @@ pub(crate) fn render_feed<V: FeedHost>(
         .into_any_element()
 }
 
-pub(crate) fn question_card<V: FeedHost>(
+fn question_card<V: FeedHost>(
     view: &mut V,
     prefix: &str,
     request: &InputRequest,
-    _primary: bool,
     rush: RushTheme,
     window: &mut Window,
     cx: &mut Context<V>,
@@ -219,7 +216,7 @@ pub(crate) fn question_card<V: FeedHost>(
     }
 }
 
-pub(crate) fn find_agent<'a>(agents: &'a [AgentSummary], id: &str) -> Option<&'a AgentSummary> {
+fn find_agent<'a>(agents: &'a [AgentSummary], id: &str) -> Option<&'a AgentSummary> {
     agents.iter().find(|a| a.id == id)
 }
 

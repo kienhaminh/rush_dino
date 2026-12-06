@@ -8,12 +8,11 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
-
 /// A frame without a declared size.
 pub const DEFAULT_FRAME_SIZE: FrameSize = FrameSize { width: 1440.0, height: 900.0 };
 /// Canvas units between two frames stacked on a page.
 pub const FRAME_GAP: f64 = 120.0;
-/// The zoom levels the inspector offers.
+/// The zoom levels the zoom chip steps through.
 pub const ZOOM_LEVELS: [f64; 6] = [0.1, 0.25, 0.4, 0.5, 0.75, 1.0];
 pub const DEFAULT_ZOOM: f64 = 0.4;
 /// Frames over this size are listed but never drawn.
@@ -86,17 +85,13 @@ pub enum LayerKind {
     Shape,
 }
 
-/// What an SVG element's own attributes declare, for the inspector.
+/// What an SVG element's own attributes declare, for the selection box.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LayerProps {
     pub x: Option<f64>,
     pub y: Option<f64>,
     pub width: Option<f64>,
     pub height: Option<f64>,
-    pub opacity: Option<f64>,
-    pub radius: Option<f64>,
-    pub fill: Option<String>,
-    pub stroke: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -563,10 +558,6 @@ fn svg_props(doc: &Doc, ix: usize) -> LayerProps {
         y: num(attr("y")).or_else(|| r.map(|r| num(attr("cy")).unwrap_or(0.0) - r)),
         width: num(attr("width")).or(r.map(|r| r * 2.0)),
         height: num(attr("height")).or(r.map(|r| r * 2.0)),
-        opacity: num(attr("opacity")),
-        radius: num(attr("rx")),
-        fill: attr("fill").map(str::to_owned),
-        stroke: attr("stroke").map(str::to_owned),
     }
 }
 
@@ -738,22 +729,14 @@ impl CanvasState {
         self.selected_layer = Some(layer.to_owned());
     }
 
-    /// What the inspector shows: the picked layer's attributes, else the picked frame's place.
-    pub fn target(&self) -> Option<(String, LayerProps)> {
+    /// The selection the team chat attaches: the picked layer, else the picked frame, by name.
+    pub fn selection_label(&self) -> Option<String> {
         let path = self.selected_frame.as_ref()?;
         let placed = self.placed().into_iter().find(|p| &p.frame.path == path)?;
         if let Some(layer) = self.selected_layer.as_ref().and_then(|id| find_layer(&self.parsed(&placed.frame)?.layers, id)) {
-            return Some((layer.name.clone(), layer.props.clone()));
+            return Some(layer.name.clone());
         }
-        Some((
-            placed.frame.name.clone(),
-            LayerProps { x: Some(placed.x), y: Some(placed.y), width: Some(placed.size.width), height: Some(placed.size.height), ..Default::default() },
-        ))
-    }
-
-    /// The selection the team chat attaches: the picked layer or frame, by name.
-    pub fn selection_label(&self) -> Option<String> {
-        self.target().map(|(name, _)| name)
+        Some(placed.frame.name.clone())
     }
 }
 

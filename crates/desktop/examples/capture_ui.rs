@@ -177,7 +177,7 @@ fn scenes() -> Vec<Scene> {
         // Show sidebar in the notch brings it back; Search in the notch focuses Filter tasks.
         click_scene("board_expand_click", setup_board_collapsed, |_, _| (106.0, 23.0)),
         steps_scene("board_notch_search", setup_board_collapsed, Some(|_, _| (138.0, 23.0)), &[], Some("s s e")),
-        // A bot view and a Space view (sidebar rows: All tasks, Bots, Spaces).
+        // A bot view (sidebar rows: All tasks, Bots).
         click_scene("board_view_bot", setup_board, |_, _| (180.0, 229.0)),
         // Tab reaches the views, ↓ walks them and Enter chooses the focused one (Dino).
         steps_scene("board_keyboard_view", setup_board, None, &[], Some("tab tab down enter")),
@@ -2583,45 +2583,3 @@ fn fixture_agent(
         last_outcome_at: None,
     }
 }
-
-// ---- Design --------------------------------------------------------------------------------
-
-const DESIGN_HERO: &str = r#"<!doctype html><html><head><meta name="frame-size" content="1440x900">
-<style>body{margin:0;font-family:-apple-system,Helvetica,sans-serif;background:#0f1218;color:#f3f5f8}
-nav{display:flex;align-items:center;gap:32px;padding:28px 72px;font-size:18px;color:#aab3c2}
-nav b{color:#fff;font-size:22px;margin-right:auto}
-section{padding:120px 72px}
-h1{font-size:88px;line-height:1.02;margin:0 0 28px;letter-spacing:-2px;max-width:900px}
-p{font-size:26px;color:#aab3c2;max-width:760px;margin:0 0 44px}
-a.cta{display:inline-block;background:#3d7dff;color:#fff;padding:20px 34px;border-radius:14px;font-size:22px;text-decoration:none}
-.card{position:absolute;right:96px;top:250px;width:420px;height:460px;border-radius:28px;background:linear-gradient(160deg,#3d7dff,#8f5cff)}</style>
-</head><body>
-<nav aria-label="Nav"><b>RushDino</b><a>Docs</a><a>Pricing</a><a>Sign in</a></nav>
-<section data-name="Hero"><h1>Bots that ship while you sleep</h1><p>Give the team a goal; Main splits it, the bots do it, and you review.</p><a class="cta">Start free</a></section>
-<div class="card" data-name="Shot"></div>
-</body></html>"#;
-
-const DESIGN_PRICING: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="720" viewBox="0 0 1440 720">
-<rect width="1440" height="720" fill="#f6f7fb"/>
-<text x="72" y="120" font-family="Helvetica" font-size="56" font-weight="700" fill="#0f1218">Pricing</text>
-<g data-name="Plans">
-<rect id="Free" x="72" y="190" width="400" height="440" rx="24" fill="#ffffff" stroke="#dde1ea"/>
-<rect id="Team" x="520" y="190" width="400" height="440" rx="24" fill="#3d7dff" opacity="0.95"/>
-<rect id="Studio" x="968" y="190" width="400" height="440" rx="24" fill="#ffffff" stroke="#dde1ea"/>
-<text x="112" y="260" font-family="Helvetica" font-size="30" fill="#0f1218">Free</text>
-<text x="560" y="260" font-family="Helvetica" font-size="30" fill="#ffffff">Team</text>
-<text x="1008" y="260" font-family="Helvetica" font-size="30" fill="#0f1218">Studio</text>
-</g>
-<circle cx="1320" cy="96" r="24" fill="#8f5cff"/>
-</svg>"##;
-
-const DESIGN_MOBILE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="390" height="844">
-<rect width="390" height="844" fill="#0f1218"/>
-<text x="24" y="120" font-family="Helvetica" font-size="34" font-weight="700" fill="#ffffff">Good morning</text>
-<rect data-name="Card" x="24" y="160" width="342" height="200" rx="20" fill="#3d7dff"/>
-</svg>"##;
-
-fn design_frames() -> [(&'static str, &'static str, &'static str); 3] {
-    [("Landing/hero.html", "html", DESIGN_HERO), ("Landing/pricing.svg", "svg", DESIGN_PRICING), ("Mobile/home.svg", "svg", DESIGN_MOBILE)]
-}
-

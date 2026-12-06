@@ -1,4 +1,4 @@
-//! Draws an HTML Design frame to a PNG without running its code (docs/features/space-design.md,
+//! Draws an HTML canvas frame to a PNG without running its code (docs/features/space-design.md,
 //! "Frames never run code in the app").
 //!
 //! On macOS a hidden WebKit view loads the frame's text (already read and checked by the server's

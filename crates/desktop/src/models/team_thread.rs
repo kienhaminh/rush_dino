@@ -6,44 +6,8 @@ use std::collections::{BTreeMap, HashMap};
 use super::spaces::TeamPost;
 use super::{BotTask, ChatMessage, ChatRole, ConversationState, ConversationUpdates};
 
-/// The dot beside a session: none while idle; blue while the team works, amber when it waits
-/// on the operator, green when done, red when blocked.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StatusTone {
-    Idle,
-    Running,
-    Waiting,
-    Done,
-    Failed,
-}
-
-pub fn status_tone(status: &str) -> StatusTone {
-    match status {
-        "analyzing" | "planning" | "building" | "reviewing" => StatusTone::Running,
-        "waiting_user" => StatusTone::Waiting,
-        "done" => StatusTone::Done,
-        "blocked" => StatusTone::Failed,
-        _ => StatusTone::Idle,
-    }
-}
-
-pub fn status_label(status: &str) -> &'static str {
-    match status {
-        "intake" => "Intake",
-        "analyzing" => "Analyzing",
-        "planning" => "Planning",
-        "building" => "Building",
-        "reviewing" => "Reviewing",
-        "waiting_user" => "Waiting on you",
-        "done" => "Done",
-        "blocked" => "Blocked",
-        _ => "Idle",
-    }
-}
-
-
-/// Whether a turn is still running: the conversation's active run, else `fallback` (the run
-/// state the Space row last saw).
+/// Whether a turn is still running: the conversation's active run, else `fallback` (the
+/// file's active run as its detail last reported it).
 pub fn turn_active(state: Option<&ConversationState>, fallback: Option<&str>) -> bool {
     let live = state
         .and_then(|s| s.active_run.as_ref())
@@ -56,7 +20,6 @@ pub fn turn_active(state: Option<&ConversationState>, fallback: Option<&str>) ->
         )
     })
 }
-
 
 /// What the operator typed: a file message without the header the server adds for Main
 /// (`[Space: … | File: …]` and a blank line).
@@ -173,11 +136,9 @@ pub fn timeline(chat: &[&ChatMessage], posts: &[TeamPost]) -> Vec<TimelineEntry>
     entries
 }
 
-
 pub fn work_items_done(tasks: &[BotTask]) -> usize {
     tasks.iter().filter(|t| t.status == "done").count()
 }
-
 
 /// "14:02" today, "26 Nov 14:02" another day, in local time; the raw value when it does not parse.
 pub fn clock_time(iso: &str, now: chrono::DateTime<chrono::Local>) -> String {
@@ -228,7 +189,6 @@ pub fn question_values(request: &super::InputRequest, answer: &str) -> serde_jso
         }
     }
 }
-
 
 #[cfg(test)]
 #[path = "team_thread_tests.rs"]

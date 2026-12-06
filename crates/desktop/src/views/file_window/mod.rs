@@ -433,7 +433,7 @@ impl FileWindow {
             loaded: self.detail.is_some(),
             empty: "Ask the team to change this file. Dino brings in the bots it needs.",
         };
-        let feed = render_feed(self, data, Vec::new(), rush, window, cx);
+        let feed = render_feed(self, data, rush, window, cx);
         let avatars = team.iter().take(4).map(|id| {
             div().ml(px(-6.0)).child(render_bot_avatar(agents.iter().find(|a| &a.id == id), id, 22.0, cx)).into_any_element()
         });

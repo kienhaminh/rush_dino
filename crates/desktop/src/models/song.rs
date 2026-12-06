@@ -142,10 +142,6 @@ impl Song {
         f64::from(self.total_bars()) * self.beats_per_bar() * 60.0 / self.tempo
     }
 
-    pub fn section_at(&self, bar: u32) -> Option<&Section> {
-        self.sections.iter().find(|s| bar >= s.start_bar && bar < s.start_bar + s.bars)
-    }
-
     /// The lyrics of one section, line by line: syllables joined, a new line at each bar that
     /// starts after a rest or every two bars. Each line carries the chords that fall in it.
     pub fn lyric_lines(&self, section: &Section) -> Vec<LyricLine> {

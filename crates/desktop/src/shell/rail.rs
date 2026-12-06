@@ -33,7 +33,7 @@ const RAIL_ITEM_SIZE: gpui::Pixels = px(32.0);
 const RAIL_ITEM_RADIUS: gpui::Pixels = RADIUS_MD;
 
 /// Renders the left `chrome` navigation rail:
-/// Home (`House`), Board (`Columns3`), Spaces (`Boxes`), divider + enabled Space shortcuts, and
+/// Home (`House`), Board (`Columns3`), Spaces (`Boxes`), and
 /// bottom-pinned per-provider quota rings + Settings (`SlidersHorizontal`) with status dot.
 pub fn render_rail(app_state: &Entity<AppState>, window: &mut Window, cx: &App) -> AnyElement {
     let rush = *cx.rush_theme();
@@ -570,7 +570,6 @@ fn quota_card_arrow(
     .w(px(QUOTA_ARROW_DEPTH + 1.5))
 }
 
-
 /// Quota ring stroke; thinner than `ProgressCircle`'s fixed 15% so the brand mark has room.
 const QUOTA_RING_STROKE: f32 = 2.0;
 
@@ -605,4 +604,3 @@ fn quota_ring(value: f32, color: Hsla, track: Hsla) -> impl IntoElement {
     .absolute()
     .size_full()
 }
-

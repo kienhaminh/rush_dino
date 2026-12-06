@@ -197,10 +197,6 @@ impl Composer {
         }
     }
 
-    pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
-        self.input.update(cx, |input, cx| input.focus(window, cx));
-    }
-
     /// Clears the box after a send the server accepted.
     pub fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.input.update(cx, |input, cx| input.set_value("", window, cx));
@@ -208,10 +204,6 @@ impl Composer {
         self.has_text = false;
         self.mention = None;
         cx.notify();
-    }
-
-    pub fn is_dictating(&self) -> bool {
-        self.dictation_phase.is_active()
     }
 
     pub fn add_attachments(&mut self, paths: impl IntoIterator<Item = std::path::PathBuf>, cx: &mut Context<Self>) {

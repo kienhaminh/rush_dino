@@ -389,8 +389,7 @@ fn suggested_section(
 }
 
 /// Setup rows (web `BotModelSettings`): `Model` and reasoning `Effort` selects that open a
-/// popup menu and save on pick; they are disabled for a Space-owned bot, and for Dino while
-/// its turn runs.
+/// popup menu and save on pick; they are disabled for Dino while its turn runs.
 fn setup_rows(
     app_state: gpui::Entity<crate::state::AppState>,
     picker: gpui::Entity<ModelPicker>,
@@ -434,15 +433,14 @@ fn setup_rows(
             None => "Default model".to_owned(),
         },
     };
-    let turn_running = agent_id == "main"
+    // A save in flight does not lock Setup: locking would close the open model picker (where
+    // effort is picked too) for a moment, a flicker on every pick.
+    let locked = agent_id == "main"
         && state
             .conversation_state
             .as_ref()
             .and_then(|c| c.active_run.as_ref())
             .is_some_and(ConversationRun::is_active);
-    // A save in flight does not lock Setup: locking would close the open model picker (where
-    // effort is picked too) for a moment, a flicker on every pick.
-    let locked = turn_running;
 
     // Model: the shared two-column picker popover (web `ModelPicker`).
     let model_menu = {

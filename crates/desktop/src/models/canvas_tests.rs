@@ -34,15 +34,11 @@ fn layers_are_named_elements_skip_scripts_and_styles_and_carry_svg_attributes() 
             y: Some(20.0),
             width: Some(30.0),
             height: Some(40.0),
-            opacity: Some(0.5),
-            radius: Some(6.0),
-            fill: Some("#126fd4".into()),
-            stroke: None,
         }
     );
     assert_eq!(
         find_layer(&layers, "0.2").unwrap().props,
-        LayerProps { x: Some(45.0), y: Some(45.0), width: Some(10.0), height: Some(10.0), stroke: Some("#000".into()), ..Default::default() }
+        LayerProps { x: Some(45.0), y: Some(45.0), width: Some(10.0), height: Some(10.0) }
     );
 
     let html = parse_frame(r#"<html><body><nav aria-label="Nav"><a>Docs</a></nav><script>x()</script></body></html>"#, FrameKind::Html);

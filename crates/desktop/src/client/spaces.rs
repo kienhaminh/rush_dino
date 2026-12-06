@@ -52,11 +52,6 @@ impl ApiClient {
         self.post_json("/api/spaces", Some(&body(&request)?)).await
     }
 
-    pub async fn rename_space(&self, id: &str, name: &str) -> Result<FolderSpace, ApiError> {
-        let path = format!("/api/spaces/{}", seg(id));
-        self.send_json(Method::PATCH, &path, Some(&json!({ "name": name }))).await
-    }
-
     /// Removes the Space from RushDino; its folder stays on disk.
     pub async fn remove_space(&self, id: &str) -> Result<Value, ApiError> {
         self.send_json(Method::DELETE, &format!("/api/spaces/{}", seg(id)), None).await
@@ -110,11 +105,6 @@ impl ApiClient {
     pub async fn space_import(&self, id: &str, parent: &str, sources: Vec<String>) -> Result<Value, ApiError> {
         let request = ImportFilesRequest { parent_path: parent.to_owned(), sources };
         self.post_json(&format!("/api/spaces/{}/import", seg(id)), Some(&body(&request)?)).await
-    }
-
-    pub async fn space_move(&self, id: &str, from: &str, to: &str) -> Result<Value, ApiError> {
-        let request = json!({ "from": from, "to": to });
-        self.post_json(&format!("/api/spaces/{}/move", seg(id)), Some(&request)).await
     }
 
     /// Moves an entry into the Space's trash.
