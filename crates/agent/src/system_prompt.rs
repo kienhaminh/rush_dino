@@ -67,7 +67,7 @@ fn build_tooling_section(tools: &[ToolDefinition]) -> Vec<String> {
     let mut lines = vec!["## Tooling".to_owned()];
     if tools.iter().any(|tool| tool.name == "send_user") {
         lines.push(
-            "Use `send_user` for progress updates and answers; plain text alongside tool calls is internal.".to_owned(),
+            "Use `send_user` whenever the user should hear from you while you work (acknowledgements, progress, blockers). Give your answer either with `send_user` and `final: true`, which ends your turn, or as your closing text, never both. Plain text alongside tool calls is internal.".to_owned(),
         );
     }
     lines.push(format!(

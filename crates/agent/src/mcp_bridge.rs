@@ -54,7 +54,7 @@ struct BridgeState {
     redactor: Option<Arc<SecretRedactor>>,
     allowed_tools: Vec<ToolDefinition>,
     stats: Arc<Mutex<BridgeStats>>,
-    /// The latest `send_user` message, so closing text that will not be shown is not streamed.
+    /// The latest `send_user` message, so closing text that adds no message is not streamed.
     sent_reply: crate::react_loop::SentReply,
 }
 
@@ -349,18 +349,8 @@ async fn handle_mcp_rpc(
                 if !outcome.is_error && executed_name == "send_user" {
                     if let Some(rich) = outcome.presented {
                         guard.presented = Some(rich);
-                        crate::react_loop::note_tool_finished(
-                            &state.sent_reply,
-                            &executed_name,
-                            &executed_args,
-                        );
+                        crate::react_loop::note_send_user(&state.sent_reply, &executed_args);
                     }
-                } else if executed_name != "send_user" {
-                    crate::react_loop::note_tool_finished(
-                        &state.sent_reply,
-                        &executed_name,
-                        &executed_args,
-                    );
                 }
                 guard.timing.push(ToolTimingRecord {
                     tool_call_id: call_id,
