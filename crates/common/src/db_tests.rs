@@ -1598,3 +1598,45 @@ async fn a_database_partway_through_the_first_baseline_history_keeps_its_data() 
     database_on_the_first_baseline_history(&db_path, Some(20261202000000)).await;
     assert_upgraded_to_the_baseline_with_its_data(home.path(), &db_path).await;
 }
+
+#[tokio::test]
+async fn retired_space_skills_leave_bots_skill_lists() {
+    let home = tempfile::tempdir().unwrap();
+    let pool = open_and_migrate(&home.path().join("data.db")).await.unwrap();
+    for (id, skills) in [
+        ("build-lead", Some("build-workflow")),
+        ("writer", Some("office-writer, cli-delegation")),
+        ("mixed", Some("cli-delegation,design-workflow,avatar")),
+        ("plain", Some("cli-delegation")),
+        ("none", None),
+    ] {
+        sqlx::query("INSERT INTO bots (id, skills) VALUES (?1, ?2)")
+            .bind(id)
+            .bind(skills)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    // The migration already ran on this fresh database; run it again over these bots.
+    sqlx::raw_sql(include_str!(
+        "../migrations/20261207040000_retired_space_skills.sql"
+    ))
+    .execute(&pool)
+    .await
+    .unwrap();
+    let skills = |id: &'static str| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, Option<String>>("SELECT skills FROM bots WHERE id = ?1")
+                .bind(id)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        }
+    };
+    assert_eq!(skills("build-lead").await, None);
+    assert_eq!(skills("writer").await.as_deref(), Some("cli-delegation"));
+    assert_eq!(skills("mixed").await.as_deref(), Some("cli-delegation,avatar"));
+    assert_eq!(skills("plain").await.as_deref(), Some("cli-delegation"));
+    assert_eq!(skills("none").await, None);
+}
