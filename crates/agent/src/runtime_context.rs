@@ -23,7 +23,7 @@ pub struct ToolExecutionContext {
     /// Per-agent workspace directory override. When set, file tools resolve
     /// relative paths against this directory instead of the engine's default.
     pub workspace_override: Option<PathBuf>,
-    /// `workspace_override` is a Build project folder the turn's mission is pinned to: shell and
+    /// `workspace_override` is a Space folder the turn's mission is pinned to: shell and
     /// file tools write only there, temp and package caches
     /// (`crate::mission_folders`).
     pub workspace_fenced: bool,

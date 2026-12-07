@@ -1,0 +1,875 @@
+//! The files of a Space folder: listing the tree, reading and writing one file, and the operator's
+//! file operations (new folder, new file of a kind, import, move or rename, move to trash).
+//!
+//! The folder is writable to the bots working in it, so every path is checked against it: no
+//! absolute paths, no `..`, nothing inside `.git` or RushDino's own `.rushdino` folder, and a
+//! symlink is never followed out of the folder.
+
+use std::io::{Read, Write};
+use std::path::{Component, Path, PathBuf};
+
+use chrono::{DateTime, SecondsFormat, Utc};
+use serde::Serialize;
+
+use rushdino_common::{AppError, Result};
+
+use super::git::{git, run, run_capped, RunError};
+use super::kinds::{self, FileKind, NewFileKind};
+
+/// The most entries the tree returns.
+pub const MAX_TREE_ENTRIES: usize = 20_000;
+/// The largest file a read returns; a bigger one comes back cut at this size.
+pub const MAX_FILE_BYTES: u64 = 1024 * 1024;
+/// The largest text a write accepts.
+pub const MAX_WRITE_BYTES: usize = 8 * 1024 * 1024;
+/// RushDino's own folder inside a Space (trash); never listed and never named by a request.
+pub const RUNTIME_DIR: &str = ".rushdino";
+/// The most `git ls-files` output read.
+const MAX_LIST_BYTES: usize = 16 * 1024 * 1024;
+/// The most folder entries the walk looks at, folders included, before it stops.
+const MAX_WALK_ENTRIES: usize = 200_000;
+/// Folders skipped when the Space is not a git repository, so there is no `.gitignore` to read.
+const SKIPPED_DIRS: &[&str] = &[".git", "node_modules", "target", ".venv", "__pycache__"];
+
+pub(crate) fn is_git_dir(name: &str) -> bool {
+    name.eq_ignore_ascii_case(".git")
+}
+
+/// One entry of a Space's tree. A `*.canvas` bundle is one entry of kind canvas.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TreeEntry {
+    /// Relative to the Space folder, `/`-separated.
+    pub path: String,
+    pub kind: FileKind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub modified_at: Option<String>,
+    /// Direct children of a folder in this listing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub child_count: Option<usize>,
+    /// Who last wrote the entry through RushDino: a bot id, or `operator`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_editor: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tree {
+    pub entries: Vec<TreeEntry>,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct FileContent {
+    pub path: String,
+    pub size: u64,
+    pub binary: bool,
+    pub truncated: bool,
+    /// `None` for a binary file.
+    pub content: Option<String>,
+    pub modified_at: Option<String>,
+}
+
+fn invalid(raw: &str) -> AppError {
+    AppError::Validation(format!("`{raw}` is not a path inside the Space"))
+}
+
+/// A path a client or bot may name: relative, `/`-separated, without `.`/`..` steps, never inside
+/// a `.git` folder (compared without case, as macOS folders are) nor RushDino's `.rushdino`.
+pub fn safe_relative_path(raw: &str) -> Result<PathBuf> {
+    // Path::components discards interior and trailing "." steps.
+    if raw.is_empty()
+        || raw.len() > 4096
+        || raw.contains(['\0', '\\'])
+        || raw.split('/').any(|part| part == ".")
+    {
+        return Err(invalid(raw));
+    }
+    let mut clean = PathBuf::new();
+    for component in Path::new(raw).components() {
+        match component {
+            Component::Normal(part) if !is_git_dir(part.to_str().unwrap_or_default()) => {
+                clean.push(part)
+            }
+            _ => return Err(invalid(raw)),
+        }
+    }
+    if clean.as_os_str().is_empty() {
+        return Err(invalid(raw));
+    }
+    if clean
+        .components()
+        .next()
+        .is_some_and(|first| first.as_os_str().eq_ignore_ascii_case(RUNTIME_DIR))
+    {
+        return Err(AppError::Validation(format!(
+            "`{raw}` is inside RushDino's own folder"
+        )));
+    }
+    Ok(clean)
+}
+
+/// A relative path as stored and returned: checked by [`safe_relative_path`], `/`-separated.
+pub fn clean_path(raw: &str) -> Result<String> {
+    let rel = safe_relative_path(raw.trim().trim_end_matches('/'))?;
+    Ok(rel
+        .components()
+        .map(|part| part.as_os_str().to_string_lossy().into_owned())
+        .collect::<Vec<_>>()
+        .join("/"))
+}
+
+/// A parent folder path, where empty (or `/`) means the Space folder itself.
+fn clean_parent(raw: &str) -> Result<Option<String>> {
+    let raw = raw.trim().trim_matches('/');
+    if raw.is_empty() {
+        Ok(None)
+    } else {
+        clean_path(raw).map(Some)
+    }
+}
+
+/// One entry name: no separators, not `.`/`..`, not `.git`, not hidden RushDino state.
+fn clean_name(raw: &str) -> Result<String> {
+    let name = raw.trim();
+    if name.is_empty()
+        || name.len() > 255
+        || name == "."
+        || name == ".."
+        || name.contains(['/', '\\', '\0'])
+        || is_git_dir(name)
+        || name.eq_ignore_ascii_case(RUNTIME_DIR)
+    {
+        return Err(AppError::Validation(format!("`{raw}` is not a valid name")));
+    }
+    Ok(name.to_owned())
+}
+
+fn join_rel(parent: Option<&str>, name: &str) -> String {
+    match parent {
+        Some(parent) => format!("{parent}/{name}"),
+        None => name.to_owned(),
+    }
+}
+
+fn outside(rel: &str) -> AppError {
+    AppError::Validation(format!("`{rel}` leads outside the Space folder"))
+}
+
+fn canonical_root(root: &Path) -> Result<PathBuf> {
+    root.canonicalize()
+        .map_err(|_| AppError::NotFound("the Space folder is missing".into()))
+}
+
+/// `rel` inside `root` after every symlink is resolved; refused when it lands outside `root`, in a
+/// `.git` folder or in `.rushdino`.
+fn resolve_inside(root: &Path, rel: &str) -> Result<PathBuf> {
+    let target = root
+        .join(rel)
+        .canonicalize()
+        .map_err(|_| AppError::NotFound(format!("`{rel}` is not in the Space")))?;
+    let inside = target.strip_prefix(root).map_err(|_| outside(rel))?;
+    let ok = inside.components().enumerate().all(|(index, c)| {
+        matches!(c, Component::Normal(part)
+            if !is_git_dir(part.to_str().unwrap_or_default())
+                && !(index == 0 && part.eq_ignore_ascii_case(RUNTIME_DIR)))
+    });
+    if !ok {
+        return Err(outside(rel));
+    }
+    Ok(target)
+}
+
+/// The resolved folder `parent` (or the root) inside `root`, which must be a directory.
+fn resolve_dir(root: &Path, parent: Option<&str>) -> Result<PathBuf> {
+    let dir = match parent {
+        Some(rel) => resolve_inside(root, rel)?,
+        None => root.to_path_buf(),
+    };
+    if !dir.is_dir() {
+        return Err(AppError::Validation(format!(
+            "`{}` is not a folder",
+            parent.unwrap_or("/")
+        )));
+    }
+    Ok(dir)
+}
+
+/// The resolved parent folder of `rel` and `rel`'s last name; the entry itself is not resolved,
+/// so a symlink there is seen as a symlink.
+fn resolve_parent(root: &Path, rel: &str) -> Result<(PathBuf, String)> {
+    let (parent, name) = match rel.rsplit_once('/') {
+        Some((parent, name)) => (Some(parent), name),
+        None => (None, rel),
+    };
+    Ok((resolve_dir(root, parent)?, clean_name(name)?))
+}
+
+fn iso(time: std::time::SystemTime) -> String {
+    DateTime::<Utc>::from(time).to_rfc3339_opts(SecondsFormat::Millis, true)
+}
+
+fn modified_at(meta: &std::fs::Metadata) -> Option<String> {
+    meta.modified().ok().map(iso)
+}
+
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Result<T> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|err| AppError::Agent(err.to_string()))?
+}
+
+/// The Space's tree: folders and files, a `*.canvas` bundle as one entry, `.rushdino` left out.
+/// From `git ls-files` (`.gitignore` honoured) when the folder is in a git repository, otherwise a
+/// walk that skips `.git`, `node_modules`, …
+pub async fn list_tree(root: &Path) -> Result<Tree> {
+    let root = canonical_root(root)?;
+    let (paths, dirs, truncated) = match list_git(&root).await {
+        Some(listing) => listing,
+        None => {
+            let walk_root = root.clone();
+            blocking(move || walk_folder(&walk_root)).await?
+        }
+    };
+    blocking(move || Ok(build_tree(&root, paths, dirs, truncated))).await
+}
+
+type Listing = (Vec<String>, Vec<String>, bool);
+
+async fn list_git(root: &Path) -> Option<Listing> {
+    if !git_work_tree_holds(root).await {
+        return None;
+    }
+    let mut files = git(root);
+    files.args([
+        "ls-files",
+        "-z",
+        "--cached",
+        "--others",
+        "--exclude-standard",
+        "--deduplicate",
+    ]);
+    let (stdout, cut) = match run_capped(files, MAX_LIST_BYTES).await {
+        Ok(output) => output,
+        Err(RunError::Missing | RunError::Failed) => return None,
+    };
+    let mut text = String::from_utf8_lossy(&stdout).into_owned();
+    if cut {
+        // Drop the path the cut went through.
+        text.truncate(text.rfind('\0').map_or(0, |end| end + 1));
+    }
+    let paths: Vec<String> = text
+        .split('\0')
+        .filter(|path| !path.is_empty())
+        .map(str::to_owned)
+        .collect();
+    // Untracked folders, empty ones included, so a folder just made shows up.
+    let mut folders = git(root);
+    folders.args([
+        "ls-files",
+        "-z",
+        "--others",
+        "--exclude-standard",
+        "--directory",
+    ]);
+    let dirs = match run_capped(folders, MAX_LIST_BYTES).await {
+        Ok((stdout, _)) => String::from_utf8_lossy(&stdout)
+            .split('\0')
+            .filter_map(|path| path.strip_suffix('/'))
+            .map(str::to_owned)
+            .collect(),
+        Err(_) => Vec::new(),
+    };
+    Some((paths, dirs, cut))
+}
+
+/// Whether git's work tree for `root` is `root` itself or a folder above it. A bot can point
+/// `core.worktree` elsewhere, and `ls-files` would then list names from outside the Space.
+async fn git_work_tree_holds(root: &Path) -> bool {
+    let mut command = git(root);
+    command.args(["rev-parse", "--show-toplevel"]);
+    let Ok(output) = run(command).await else {
+        return false;
+    };
+    let top = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    match Path::new(&top).canonicalize() {
+        Ok(top) => root.starts_with(top),
+        Err(_) => false,
+    }
+}
+
+fn walk_folder(root: &Path) -> Result<Listing> {
+    let mut files = Vec::new();
+    let mut dirs = Vec::new();
+    let mut truncated = false;
+    let mut visited = 0usize;
+    // Depth-first over `read_dir`, by `symlink_metadata`, so a symlinked folder is listed as a
+    // file and never entered.
+    let mut pending = vec![PathBuf::new()];
+    'walk: while let Some(dir) = pending.pop() {
+        let Ok(entries) = std::fs::read_dir(root.join(&dir)) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            visited += 1;
+            if visited > MAX_WALK_ENTRIES || files.len() + dirs.len() >= MAX_TREE_ENTRIES {
+                truncated = true;
+                break 'walk;
+            }
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else { continue };
+            let rel = dir.join(name);
+            let Ok(meta) = entry.path().symlink_metadata() else {
+                continue;
+            };
+            let Some(rel_str) = rel.to_str() else {
+                continue;
+            };
+            let rel_str = rel_str.replace(std::path::MAIN_SEPARATOR, "/");
+            if meta.is_dir() {
+                if !SKIPPED_DIRS.iter().any(|s| s.eq_ignore_ascii_case(name)) {
+                    dirs.push(rel_str);
+                    pending.push(rel);
+                }
+                continue;
+            }
+            files.push(rel_str);
+        }
+    }
+    Ok((files, dirs, truncated))
+}
+
+/// Whether a listed name is shown: a plain relative path (git's index can hold `../x` or an
+/// absolute name) outside `.git` and the runtime folder.
+fn listed(path: &str) -> bool {
+    let first = path.split('/').next().unwrap_or_default();
+    !first.eq_ignore_ascii_case(RUNTIME_DIR) && safe_relative_path(path).is_ok()
+}
+
+fn build_tree(root: &Path, paths: Vec<String>, dirs: Vec<String>, truncated: bool) -> Tree {
+    use std::collections::{BTreeMap, BTreeSet};
+    let mut folders: BTreeSet<String> = BTreeSet::new();
+    let mut entries: BTreeMap<String, FileKind> = BTreeMap::new();
+    let add_ancestors = |path: &str, folders: &mut BTreeSet<String>| {
+        let mut parent = path;
+        while let Some((up, _)) = parent.rsplit_once('/') {
+            folders.insert(up.to_owned());
+            parent = up;
+        }
+    };
+    for path in paths.iter().chain(dirs.iter()) {
+        if !listed(path) {
+            continue;
+        }
+        if let Some(canvas) = kinds::canvas_root(path) {
+            add_ancestors(&canvas, &mut folders);
+            entries.insert(canvas, FileKind::Canvas);
+            continue;
+        }
+        add_ancestors(path, &mut folders);
+    }
+    for path in &paths {
+        if listed(path) && kinds::canvas_root(path).is_none() {
+            entries.insert(path.clone(), kinds::kind_of(path));
+        }
+    }
+    for dir in dirs
+        .iter()
+        .filter(|dir| listed(dir) && kinds::canvas_root(dir).is_none())
+    {
+        folders.insert(dir.clone());
+    }
+    for folder in folders {
+        entries.entry(folder).or_insert(FileKind::Folder);
+    }
+    let mut child_counts: BTreeMap<String, usize> = BTreeMap::new();
+    for path in entries.keys() {
+        let parent = path.rsplit_once('/').map(|(up, _)| up).unwrap_or("");
+        *child_counts.entry(parent.to_owned()).or_default() += 1;
+    }
+    let truncated = truncated || entries.len() > MAX_TREE_ENTRIES;
+    let entries = entries
+        .into_iter()
+        .take(MAX_TREE_ENTRIES)
+        .map(|(path, kind)| {
+            let meta = std::fs::symlink_metadata(root.join(&path)).ok();
+            let is_dir = matches!(kind, FileKind::Folder | FileKind::Canvas);
+            TreeEntry {
+                size: meta.as_ref().filter(|_| !is_dir).map(|meta| meta.len()),
+                modified_at: meta.as_ref().and_then(modified_at),
+                child_count: (kind == FileKind::Folder)
+                    .then(|| child_counts.get(&path).copied().unwrap_or(0)),
+                last_editor: None,
+                kind,
+                path,
+            }
+        })
+        .collect();
+    Tree { entries, truncated }
+}
+
+/// One entry's tree row, read from disk now.
+pub async fn entry(root: &Path, rel: &str) -> Result<TreeEntry> {
+    let root = canonical_root(root)?;
+    let rel = clean_path(rel)?;
+    blocking(move || {
+        let (dir, name) = resolve_parent(&root, &rel)?;
+        let meta = std::fs::symlink_metadata(dir.join(&name))
+            .map_err(|_| AppError::NotFound(format!("no `{rel}` in this Space")))?;
+        let kind = if meta.is_dir() && !kinds::is_canvas_name(&name) {
+            FileKind::Folder
+        } else {
+            kinds::kind_of(&rel)
+        };
+        let child_count = (kind == FileKind::Folder).then(|| {
+            std::fs::read_dir(dir.join(&name))
+                .map(|read| read.count())
+                .unwrap_or(0)
+        });
+        Ok(TreeEntry {
+            size: (!meta.is_dir()).then_some(meta.len()),
+            modified_at: modified_at(&meta),
+            child_count,
+            last_editor: None,
+            kind,
+            path: rel,
+        })
+    })
+    .await
+}
+
+/// One file of the Space, as text unless it is binary, cut at [`MAX_FILE_BYTES`].
+pub async fn read_file(root: &Path, raw: &str) -> Result<FileContent> {
+    let root = canonical_root(root)?;
+    let rel = clean_path(raw)?;
+    blocking(move || {
+        let target = resolve_inside(&root, &rel)?;
+        let (file, size) = super::safe_fs::open_verified_file_inside(&root, &target, &rel, true)?;
+        let modified = file.metadata().ok().as_ref().and_then(modified_at);
+        let mut bytes = Vec::with_capacity(size.min(MAX_FILE_BYTES) as usize);
+        file.take(MAX_FILE_BYTES + 1).read_to_end(&mut bytes)?;
+        let truncated = bytes.len() as u64 > MAX_FILE_BYTES;
+        bytes.truncate(MAX_FILE_BYTES as usize);
+        let content = decode_text(&bytes, truncated);
+        Ok(FileContent {
+            path: rel,
+            size,
+            binary: content.is_none(),
+            truncated,
+            content,
+            modified_at: modified,
+        })
+    })
+    .await
+}
+
+/// Text when the bytes are UTF-8 without NUL bytes; a cut file may end inside a character.
+fn decode_text(bytes: &[u8], truncated: bool) -> Option<String> {
+    if bytes[..bytes.len().min(8192)].contains(&0) {
+        return None;
+    }
+    match std::str::from_utf8(bytes) {
+        Ok(text) => Some(text.to_owned()),
+        Err(err) if truncated && err.error_len().is_none() => {
+            Some(String::from_utf8_lossy(&bytes[..err.valid_up_to()]).into_owned())
+        }
+        Err(_) => None,
+    }
+}
+
+/// Opens `dir/name` for writing without following a symlink there, emptied unless `create_new`.
+/// The opened file must be a single-named regular file whose real path is inside `root`, so a
+/// hard link to a file elsewhere, or a parent folder swapped for a symlink after the checks,
+/// never gets written.
+fn open_for_write(root: &Path, dir: &Path, name: &str, create_new: bool) -> Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true);
+    if create_new {
+        options.create_new(true);
+    } else {
+        options.create(true);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // O_NONBLOCK: a FIFO swapped in after the checks fails instead of hanging the open.
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = options
+        .open(dir.join(name))
+        .map_err(|err| match err.kind() {
+            std::io::ErrorKind::AlreadyExists => {
+                AppError::Conflict(format!("`{name}` already exists"))
+            }
+            std::io::ErrorKind::InvalidInput | std::io::ErrorKind::NotFound => {
+                AppError::Validation(format!("`{name}` cannot be written: {err}"))
+            }
+            _ => AppError::from(err),
+        })?;
+    let meta = file.metadata()?;
+    if !meta.is_file() {
+        return Err(AppError::Validation(format!(
+            "`{name}` is not a regular file"
+        )));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if meta.nlink() > 1 {
+            return Err(AppError::Validation(format!(
+                "`{name}` is a hard link, which a Space does not write"
+            )));
+        }
+    }
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    if !super::safe_fs::opened_inside(&file, root, true) {
+        return Err(AppError::Validation(format!(
+            "`{name}` leads outside the Space folder"
+        )));
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    let _ = root;
+    if !create_new {
+        file.set_len(0)?;
+    }
+    Ok(file)
+}
+
+/// Writes `content` to the text file `raw`, creating it if needed. With `expected_modified_at`
+/// the write is refused when the file changed since that time (someone else saved it).
+pub async fn write_file(
+    root: &Path,
+    raw: &str,
+    content: String,
+    expected_modified_at: Option<String>,
+) -> Result<TreeEntry> {
+    if content.len() > MAX_WRITE_BYTES {
+        return Err(AppError::Validation("the text is over 8 MB".into()));
+    }
+    let root_canonical = canonical_root(root)?;
+    let rel = clean_path(raw)?;
+    let rel_for_write = rel.clone();
+    blocking(move || {
+        let (dir, name) = resolve_parent(&root_canonical, &rel_for_write)?;
+        let target = dir.join(&name);
+        if let Ok(meta) = std::fs::symlink_metadata(&target) {
+            if !meta.is_file() {
+                return Err(AppError::Validation(format!(
+                    "`{rel_for_write}` is not a regular file"
+                )));
+            }
+            if let Some(expected) = expected_modified_at.as_deref() {
+                if modified_at(&meta).as_deref() != Some(expected) {
+                    return Err(AppError::Conflict(format!(
+                        "`{rel_for_write}` changed since it was read; read it again before writing"
+                    )));
+                }
+            }
+        }
+        let mut file = open_for_write(&root_canonical, &dir, &name, false)?;
+        file.write_all(content.as_bytes())?;
+        file.sync_all()?;
+        Ok(())
+    })
+    .await?;
+    entry(root, &rel).await
+}
+
+/// Makes the folder `name` inside `parent` (empty: the Space folder).
+pub async fn create_folder(root: &Path, parent: &str, name: &str) -> Result<TreeEntry> {
+    let root_canonical = canonical_root(root)?;
+    let parent = clean_parent(parent)?;
+    let name = clean_name(name)?;
+    let rel = join_rel(parent.as_deref(), &name);
+    blocking(move || {
+        let dir = resolve_dir(&root_canonical, parent.as_deref())?;
+        std::fs::create_dir(dir.join(&name)).map_err(|err| match err.kind() {
+            std::io::ErrorKind::AlreadyExists => {
+                AppError::Conflict(format!("`{name}` already exists"))
+            }
+            _ => AppError::from(err),
+        })
+    })
+    .await?;
+    entry(root, &rel).await
+}
+
+/// Makes a new file of `kind` named `name` (the kind's extension added) inside `parent`: an empty
+/// canvas bundle, a `.song` with no notes, or a doc with its title.
+pub async fn create_file(
+    root: &Path,
+    parent: &str,
+    name: &str,
+    kind: NewFileKind,
+) -> Result<TreeEntry> {
+    let root_canonical = canonical_root(root)?;
+    let parent = clean_parent(parent)?;
+    let title = clean_name(name)?;
+    let name = clean_name(&kinds::with_extension(&title, kind))?;
+    let title = title
+        .strip_suffix(&format!(".{}", kind.extension()))
+        .unwrap_or(&title)
+        .to_owned();
+    let rel = join_rel(parent.as_deref(), &name);
+    blocking(move || {
+        let dir = resolve_dir(&root_canonical, parent.as_deref())?;
+        match kind {
+            NewFileKind::Canvas => {
+                std::fs::create_dir(dir.join(&name)).map_err(|err| match err.kind() {
+                    std::io::ErrorKind::AlreadyExists => {
+                        AppError::Conflict(format!("`{name}` already exists"))
+                    }
+                    _ => AppError::from(err),
+                })
+            }
+            NewFileKind::Song | NewFileKind::Doc => {
+                let text = match kind {
+                    NewFileKind::Song => kinds::empty_song(&title),
+                    _ => kinds::empty_doc(&title),
+                };
+                let mut file = open_for_write(&root_canonical, &dir, &name, true)?;
+                file.write_all(text.as_bytes())?;
+                Ok(())
+            }
+        }
+    })
+    .await?;
+    entry(root, &rel).await
+}
+
+/// `name` in `dir`, or `stem 2.ext`, `stem 3.ext`, … when that is taken.
+fn free_name(dir: &Path, name: &str) -> String {
+    if std::fs::symlink_metadata(dir.join(name)).is_err() {
+        return name.to_owned();
+    }
+    let (stem, ext) = match name.rsplit_once('.') {
+        Some((stem, ext)) if !stem.is_empty() => (stem, format!(".{ext}")),
+        _ => (name, String::new()),
+    };
+    (2..)
+        .map(|n| format!("{stem} {n}{ext}"))
+        .find(|candidate| std::fs::symlink_metadata(dir.join(candidate)).is_err())
+        .expect("a free name exists")
+}
+
+/// Caps on one import, so a huge or very deep folder cannot fill the disk or exhaust the stack.
+const MAX_IMPORT_DEPTH: usize = 64;
+const MAX_IMPORT_ENTRIES: usize = 50_000;
+const MAX_IMPORT_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+
+struct ImportBudget<'a> {
+    root: &'a Path,
+    refused: &'a Path,
+    entries: usize,
+    bytes: u64,
+}
+
+impl ImportBudget<'_> {
+    fn take(&mut self, bytes: u64) -> Result<()> {
+        self.entries += 1;
+        self.bytes = self.bytes.saturating_add(bytes);
+        if self.entries > MAX_IMPORT_ENTRIES || self.bytes > MAX_IMPORT_BYTES {
+            return Err(AppError::Validation(format!(
+                "the import is over {MAX_IMPORT_ENTRIES} files or 4 GB; copy it in parts"
+            )));
+        }
+        Ok(())
+    }
+}
+
+/// Copies plain files and folders (symlinks, `.git` and RushDino's runtime home skipped) from
+/// `from` into `dir/name`.
+fn copy_into(
+    from: &Path,
+    dir: &Path,
+    name: &str,
+    depth: usize,
+    budget: &mut ImportBudget<'_>,
+) -> Result<()> {
+    if from == budget.refused {
+        return Ok(());
+    }
+    let meta = std::fs::symlink_metadata(from)?;
+    if meta.is_file() {
+        budget.take(meta.len())?;
+        let mut source = std::fs::File::open(from)?;
+        let mut target = open_for_write(budget.root, dir, name, true)?;
+        std::io::copy(&mut source, &mut target)?;
+        return Ok(());
+    }
+    if !meta.is_dir() {
+        return Ok(());
+    }
+    if depth >= MAX_IMPORT_DEPTH {
+        return Err(AppError::Validation(format!(
+            "the import is over {MAX_IMPORT_DEPTH} folders deep"
+        )));
+    }
+    budget.take(0)?;
+    let target = dir.join(name);
+    std::fs::create_dir(&target)?;
+    for child in std::fs::read_dir(from)?.flatten() {
+        let Some(child_name) = child.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        if is_git_dir(&child_name) {
+            continue;
+        }
+        copy_into(&child.path(), &target, &child_name, depth + 1, budget)?;
+    }
+    Ok(())
+}
+
+/// Copies the operator's local files or folders `sources` into `parent`, renaming on a name
+/// clash. Sources inside `refused` (RushDino's runtime home) are refused, and a source holding it
+/// is copied without it. Returns the new paths.
+pub async fn import(
+    root: &Path,
+    parent: &str,
+    sources: Vec<String>,
+    refused: PathBuf,
+) -> Result<Vec<String>> {
+    let root_canonical = canonical_root(root)?;
+    let parent = clean_parent(parent)?;
+    if sources.is_empty() {
+        return Err(AppError::Validation("no files to import".into()));
+    }
+    blocking(move || {
+        let dir = resolve_dir(&root_canonical, parent.as_deref())?;
+        let refused = refused.canonicalize().unwrap_or(refused);
+        let mut budget = ImportBudget {
+            root: &root_canonical,
+            refused: &refused,
+            entries: 0,
+            bytes: 0,
+        };
+        let mut made = Vec::new();
+        for raw in sources {
+            let source = PathBuf::from(raw.trim());
+            if !source.is_absolute() {
+                return Err(AppError::Validation(format!(
+                    "`{raw}` must be an absolute path"
+                )));
+            }
+            let canonical = source
+                .canonicalize()
+                .map_err(|_| AppError::NotFound(format!("`{raw}` does not exist")))?;
+            if canonical.starts_with(&refused) {
+                return Err(AppError::Validation(format!(
+                    "`{raw}` is inside RushDino's runtime home"
+                )));
+            }
+            if dir.starts_with(&canonical) {
+                return Err(AppError::Validation(format!(
+                    "`{raw}` holds the Space folder itself"
+                )));
+            }
+            let base = canonical
+                .file_name()
+                .and_then(|name| name.to_str())
+                .ok_or_else(|| AppError::Validation(format!("`{raw}` has no name")))?;
+            let name = free_name(&dir, &clean_name(base)?);
+            copy_into(&canonical, &dir, &name, 0, &mut budget)?;
+            made.push(join_rel(parent.as_deref(), &name));
+        }
+        Ok(made)
+    })
+    .await
+}
+
+/// Moves or renames `from` to `to` (both relative). The target must not exist.
+pub async fn move_entry(root: &Path, from: &str, to: &str) -> Result<TreeEntry> {
+    let root_canonical = canonical_root(root)?;
+    let from = clean_path(from)?;
+    let to = clean_path(to)?;
+    if to == from || to.starts_with(&format!("{from}/")) {
+        return Err(AppError::Validation(format!(
+            "`{from}` cannot move into itself"
+        )));
+    }
+    let (from_rel, to_rel) = (from.clone(), to.clone());
+    blocking(move || {
+        let (from_dir, from_name) = resolve_parent(&root_canonical, &from_rel)?;
+        let (to_dir, to_name) = resolve_parent(&root_canonical, &to_rel)?;
+        let source = from_dir.join(&from_name);
+        std::fs::symlink_metadata(&source)
+            .map_err(|_| AppError::NotFound(format!("no `{from_rel}` in this Space")))?;
+        let target = to_dir.join(&to_name);
+        if std::fs::symlink_metadata(&target).is_ok() {
+            return Err(AppError::Conflict(format!("`{to_rel}` already exists")));
+        }
+        std::fs::rename(&source, &target)?;
+        Ok(())
+    })
+    .await?;
+    entry(root, &to).await
+}
+
+/// Moves `raw` into the Space's `.rushdino/trash/<time>/`, so a delete can be undone by hand.
+/// Returns where it went, relative to the Space folder.
+pub async fn trash_entry(root: &Path, raw: &str) -> Result<String> {
+    let root = canonical_root(root)?;
+    let rel = clean_path(raw)?;
+    blocking(move || {
+        let (dir, name) = resolve_parent(&root, &rel)?;
+        let source = dir.join(&name);
+        std::fs::symlink_metadata(&source)
+            .map_err(|_| AppError::NotFound(format!("no `{rel}` in this Space")))?;
+        let runtime = root.join(RUNTIME_DIR);
+        if std::fs::symlink_metadata(&runtime).is_ok_and(|meta| !meta.is_dir()) {
+            return Err(AppError::Validation(
+                "the Space's .rushdino is not a folder".into(),
+            ));
+        }
+        let stamp = Utc::now().format("%Y%m%dT%H%M%S%3fZ").to_string();
+        let bin = runtime.join("trash").join(&stamp);
+        std::fs::create_dir_all(&bin)?;
+        // `bin` was made just now under the checked root; refuse if anything redirected it.
+        if !bin.canonicalize()?.starts_with(&root) {
+            return Err(outside(&rel));
+        }
+        std::fs::rename(&source, bin.join(&name))?;
+        Ok(format!("{RUNTIME_DIR}/trash/{stamp}/{name}"))
+    })
+    .await
+}
+
+/// The resolved folder of the `*.canvas` bundle `raw`.
+pub async fn canvas_folder(root: &Path, raw: &str) -> Result<(String, PathBuf)> {
+    let root = canonical_root(root)?;
+    let rel = clean_path(raw)?;
+    if kinds::canvas_root(&rel).as_deref() != Some(rel.as_str()) {
+        return Err(AppError::Validation(format!("`{rel}` is not a canvas")));
+    }
+    let folder = resolve_inside(&root, &rel)?;
+    if !folder.is_dir() {
+        return Err(AppError::NotFound(format!(
+            "no canvas `{rel}` in this Space"
+        )));
+    }
+    Ok((rel, folder))
+}
+
+/// Whether `raw` names an existing entry inside the Space (checked without following a symlink
+/// out of it).
+pub async fn exists(root: &Path, raw: &str) -> Result<bool> {
+    let root = canonical_root(root)?;
+    let rel = clean_path(raw)?;
+    blocking(move || {
+        let (dir, name) = match resolve_parent(&root, &rel) {
+            Ok(found) => found,
+            Err(AppError::NotFound(_)) => return Ok(false),
+            Err(err) => return Err(err),
+        };
+        Ok(std::fs::symlink_metadata(dir.join(name)).is_ok())
+    })
+    .await
+}
+
+#[cfg(test)]
+#[path = "files_tests.rs"]
+mod tests;

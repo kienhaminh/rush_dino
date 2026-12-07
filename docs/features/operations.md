@@ -91,7 +91,7 @@ Why: keeping one SQLite store and private Tailscale transport lets a user move t
 | `crates/common/src/updates.rs` | Release version checks, channel policy, and downloading and staging a release |
 | `crates/server/src/update_maintenance.rs` | Admission control while an update checks for idle (runs, dreams, and background processes) |
 | `crates/server/src/startup.rs` | Server startup |
-| `crates/server/src/runtime_state.rs` | Atomic `RuntimeSnapshot` for live providers, tools, Spaces, and prompts |
+| `crates/server/src/runtime_state.rs` | Atomic `RuntimeSnapshot` for live providers, tools, and prompts |
 | `crates/server/src/config_store.rs` | Serialized runtime config and credentials persistence |
 | `crates/server/src/workers.rs` | `WorkerSupervisor` managing background workers and timers |
 | `crates/common/src/db.rs` | Opening and migrating the database |

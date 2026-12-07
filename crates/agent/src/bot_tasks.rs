@@ -523,6 +523,19 @@ impl BotTaskStore {
         row.map(row_to_task).transpose()
     }
 
+    /// Every task carrying `label` (such as a Space file's board label), in board order.
+    pub async fn with_label(&self, label: &str) -> Result<Vec<BotTask>> {
+        let rows = sqlx::query(&format!(
+            "SELECT {TASK_COLUMNS} FROM bot_tasks \
+             WHERE EXISTS (SELECT 1 FROM json_each(labels_json) WHERE value = ?1) \
+             ORDER BY position ASC, updated_at DESC"
+        ))
+        .bind(label)
+        .fetch_all(self.pool.as_ref())
+        .await?;
+        rows.into_iter().map(row_to_task).collect()
+    }
+
     /// Tasks on the boards of `agents` that are not done, plus done ones finished after `done_since`.
     pub async fn board_for(&self, agents: &[String], done_since: Option<&str>) -> Result<Vec<BotTask>> {
         if agents.is_empty() {

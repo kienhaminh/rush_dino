@@ -43,10 +43,12 @@ async fn search_returns_only_the_scopes_the_turn_may_recall() {
     record(&pool, "other-bot", "bot:builder", "Builder deploy secret.").await;
     record(&pool, "p1", "project:p1", "P1 deploy uses fly.").await;
     record(&pool, "p2", "project:p2", "P2 deploy uses vercel.").await;
-    sqlx::query("INSERT INTO mission_folders (mission_id, folder, build_project_id) VALUES ('m1','/tmp/x','p1')")
-        .execute(pool.as_ref())
-        .await
-        .unwrap();
+    sqlx::query(
+        "INSERT INTO mission_folders (mission_id, folder, space_id) VALUES ('m1','/tmp/x','p1')",
+    )
+    .execute(pool.as_ref())
+    .await
+    .unwrap();
     let tool = MemoryRecall::new(ObservationStore::new(pool));
 
     assert_eq!(found_ids(&tool, None).await, ["general"]);

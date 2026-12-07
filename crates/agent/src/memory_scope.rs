@@ -1,7 +1,8 @@
 //! Which Memory scopes a turn recalls (docs/features/memory.md, One store).
 //!
-//! Every record has one scope: `general`, `project:<id>` or `bot:<id>`. A turn recalls General
-//! Memory, its own bot's, and its project's when its mission is pinned to a Build project.
+//! Every record has one scope: `general`, `project:<id>` or `bot:<id>`, where a `project:` id is a
+//! Space id. A turn recalls General Memory, its own bot's, and its Space's when its mission is
+//! pinned to a Space folder.
 
 use rushdino_common::Result;
 use sqlx::SqlitePool;
@@ -36,13 +37,13 @@ impl RecallScopes {
         keys
     }
 
-    /// The scopes of a turn by `actor` on `mission`: its project is the one the server recorded
+    /// The scopes of a turn by `actor` on `mission`: its project is the Space the server recorded
     /// when it pinned the mission. A lookup that fails recalls General and the bot only.
     pub async fn for_turn(pool: &SqlitePool, actor: &str, mission: Option<&str>) -> Self {
         let project = match project_for(pool, mission).await {
             Ok(project) => project,
             Err(error) => {
-                tracing::warn!(%error, "could not read the mission's project; recalling General Memory");
+                tracing::warn!(%error, "could not read the mission's Space; recalling General Memory");
                 None
             }
         };
@@ -53,28 +54,24 @@ impl RecallScopes {
     }
 }
 
-/// The Build project `mission` works on, if the server recorded one.
+/// The Space `mission` works in, if the server recorded one.
 pub async fn project_for(pool: &SqlitePool, mission: Option<&str>) -> Result<Option<String>> {
     let Some(mission) = mission.filter(|id| !id.is_empty()) else {
         return Ok(None);
     };
-    let project: Option<Option<String>> =
-        sqlx::query_scalar("SELECT build_project_id FROM mission_folders WHERE mission_id = ?1")
+    let space: Option<Option<String>> =
+        sqlx::query_scalar("SELECT space_id FROM mission_folders WHERE mission_id = ?1")
             .bind(mission)
             .fetch_optional(pool)
             .await?;
-    Ok(project.flatten().filter(|id| !id.is_empty()))
+    Ok(space.flatten().filter(|id| !id.is_empty()))
 }
 
-/// Records that `mission` works on `build_project_id`. Only the server calls it, right after it pins
-/// the mission to the project's folder; it changes nothing about the folder or the write fence.
-pub async fn set_project(
-    pool: &SqlitePool,
-    mission: &str,
-    build_project_id: Option<&str>,
-) -> Result<()> {
-    sqlx::query("UPDATE mission_folders SET build_project_id = ?1 WHERE mission_id = ?2")
-        .bind(build_project_id.filter(|id| !id.is_empty()))
+/// Records that `mission` works in the Space `space_id`. Only the server calls it, right after it
+/// pins the mission to the Space folder; it changes nothing about the folder or the write fence.
+pub async fn set_project(pool: &SqlitePool, mission: &str, space_id: Option<&str>) -> Result<()> {
+    sqlx::query("UPDATE mission_folders SET space_id = ?1 WHERE mission_id = ?2")
+        .bind(space_id.filter(|id| !id.is_empty()))
         .bind(mission)
         .execute(pool)
         .await?;

@@ -13,8 +13,6 @@ pub struct AgentEntry {
     pub description: String,
     pub icon: Option<String>,
     pub claim_tags: Option<String>,
-    pub space_owner: Option<String>,
-    pub space_lead: bool,
 }
 
 #[derive(Clone, Default)]
@@ -95,9 +93,6 @@ fn build_tooling_section(tools: &[ToolDefinition]) -> Vec<String> {
     if tools.iter().any(|tool| tool.name == "background_process") {
         lines.push(BACKGROUND_PROCESSES.to_owned());
     }
-    if tools.iter().any(|tool| tool.name == "list_spaces") {
-        lines.push("Discover Space ids and enabled status with `list_spaces`, then read or update enabled Spaces with their dedicated tools (such as `build_space`, `research_space`, `office_space`, or `design_space` when enabled).".to_owned());
-    }
     if tools.iter().any(|tool| tool.name == "capabilities") {
         lines.push("Inspect installed local CLIs and provider readiness with `capabilities`.".to_owned());
     }
@@ -140,11 +135,6 @@ fn build_agents_section(agents: &[AgentEntry]) -> Vec<String> {
             .filter(|id| !id.is_empty() && *id != agent.name)
             .map(|id| format!(" (`{id}`)"))
             .unwrap_or_default();
-        let space_badge = match agent.space_owner.as_deref() {
-            Some(space) if agent.space_lead => format!(" [Space Lead: {space}]"),
-            Some(space) => format!(" [Space: {space}]"),
-            None => String::new(),
-        };
         let tags = agent
             .claim_tags
             .as_deref()
@@ -157,8 +147,8 @@ fn build_agents_section(agents: &[AgentEntry]) -> Vec<String> {
             format!(" — {}", agent.description.trim())
         };
         lines.push(format!(
-            "- **{}**{} {}{}{}{}",
-            agent.name, id_hint, icon, space_badge, desc, tags
+            "- **{}**{} {}{}{}",
+            agent.name, id_hint, icon, desc, tags
         ));
     }
     lines.push(String::new());

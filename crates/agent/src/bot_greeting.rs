@@ -1,7 +1,7 @@
 //! A teammate that was just created greets the operator first, in its own chat, without anyone
 //! asking: the system queues one `greeting` inbox wake from `system:greeting` and the bot writes
-//! the greeting itself. Its answer goes to the operator. Bots that already existed, Main, bots a
-//! Space seeds as its starter team, and bots with their inbox turned off are never greeted.
+//! the greeting itself. Its answer goes to the operator. Bots that already existed, Main, bots
+//! created with `greet: false`, and bots with their inbox turned off are never greeted.
 
 use rushdino_common::Result;
 

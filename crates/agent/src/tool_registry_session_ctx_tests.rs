@@ -61,22 +61,22 @@ fn tool_sources_reports_core_and_live_external_sources_without_unadvertised() {
 
     let initial = ctx.tool_sources();
     assert_eq!(initial.get("bash").map(|(_, s)| s.as_str()), Some("core"));
-    assert!(!initial.contains_key("space_tool"));
+    assert!(!initial.contains_key("mcp_tool"));
 
-    struct SpaceTool;
+    struct McpTool;
     #[async_trait]
-    impl Tool for SpaceTool {
+    impl Tool for McpTool {
         fn name(&self) -> &str {
-            "space_tool"
+            "mcp_tool"
         }
         fn description(&self) -> &str {
-            "space"
+            "mcp"
         }
         fn parameters(&self) -> Value {
             json!({})
         }
         fn metadata(&self) -> ToolMetadata {
-            ToolMetadata::space("notes", "space_tool")
+            ToolMetadata::mcp("notes", "mcp_tool")
         }
         async fn execute_with_context(
             &self,
@@ -86,11 +86,11 @@ fn tool_sources_reports_core_and_live_external_sources_without_unadvertised() {
             Ok(String::new())
         }
     }
-    external_registry.register(SpaceTool);
+    external_registry.register(McpTool);
 
     let refreshed = ctx.tool_sources();
     assert_eq!(
-        refreshed.get("space_tool").map(|(_, s)| s.as_str()),
+        refreshed.get("mcp_tool").map(|(_, s)| s.as_str()),
         Some("external")
     );
     assert_eq!(

@@ -133,9 +133,9 @@ pub async fn refresh_runtime_from_disk(
                 crate::agent_tools::ServerCoreToolContributor {
                     pool: runtime.pool(),
                     channel_platforms: runtime.channel_platforms_slot(),
-                    spaces: runtime.spaces().cloned(),
                     config_path: runtime.config_path().to_path_buf(),
                     credentials_path: runtime.credentials_path().to_path_buf(),
+                    data_dir: config.data_dir.clone(),
                     effective_profile_id: Some(resolved.profile_id.clone()),
                     effective_provider_kind: Some(resolved.provider_kind.clone()),
                 },
@@ -172,9 +172,6 @@ pub async fn refresh_runtime_from_disk(
             if let Some(mgr) = mcp_manager {
                 mgr.register_into(&engine_inner.tool_registry);
             }
-            if let Some(spaces) = runtime.spaces() {
-                spaces.register_into_engine(&engine_inner);
-            }
             let engine = Arc::new(engine_inner);
             if let Some(previous) = runtime.engine_opt() {
                 previous.stop_background_work().await;
@@ -188,18 +185,13 @@ pub async fn refresh_runtime_from_disk(
             status.unavailable_error = None;
             status.chat_ready = true;
             // Re-read config and credentials under ConfigWriteGuard so concurrent non-reload
-            // config/thinking_level/spaces updates are never overwritten by a stale snapshot.
+            // config/thinking_level updates are never overwritten by a stale snapshot.
             let publish_guard = runtime.config_store().lock_write().await?;
             let latest_config = Arc::new(publish_guard.load_config()?);
             let latest_credentials = publish_guard.load_credentials_with_env()?;
             runtime.update_redactor(&latest_credentials);
             runtime.sync_thinking_level(&latest_config);
             runtime.safety().set_limits(latest_config.limits.clone());
-            if latest_config.spaces != config.spaces {
-                if let Some(spaces) = runtime.spaces() {
-                    spaces.register_into_engine(&engine);
-                }
-            }
             runtime.update_available(latest_config, engine, status);
             drop(publish_guard);
             runtime.agent_runtime().commit_notifier().notify_all();

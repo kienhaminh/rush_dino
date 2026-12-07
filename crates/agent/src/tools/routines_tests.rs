@@ -38,9 +38,6 @@ async fn setup_routines_tool() -> (tempfile::TempDir, Arc<SqlitePool>, Arc<Agent
                 inbox_enabled: true,
                 claim_tags: None,
                 temperament: None,
-                space_owner: None,
-                space_id: None,
-                space_lead: false,
             })
             .await
             .unwrap();

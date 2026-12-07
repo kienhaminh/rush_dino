@@ -207,19 +207,7 @@ impl AppState {
         self.runtime.pool()
     }
 
-    pub(crate) fn build_store(&self) -> crate::spaces::build::BuildStore {
-        crate::spaces::build::BuildStore::new(self.pool())
-    }
-
-    pub(crate) fn research_store(&self) -> crate::spaces::research::ResearchStore {
-        crate::spaces::research::ResearchStore::new(self.pool())
-    }
-
-    pub(crate) fn design_store(&self) -> crate::spaces::design::DesignStore {
-        crate::spaces::design::DesignStore::new(self.pool(), self.config().data_dir.clone())
-    }
-
-    pub(crate) fn office_store(&self) -> crate::spaces::office::OfficeStore {
-        crate::spaces::office::OfficeStore::new(self.pool())
+    pub(crate) fn space_store(&self) -> crate::spaces::SpaceStore {
+        crate::spaces::SpaceStore::new(self.pool(), self.config().data_dir.clone())
     }
 }

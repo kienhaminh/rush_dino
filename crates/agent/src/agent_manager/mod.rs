@@ -17,8 +17,8 @@ use sqlx::SqlitePool;
 
 use rushdino_common::{models::DESKTOP_CONVERSATION_ID, AppError, Result};
 
-/// Manages bot definitions backed by SQLite `bots`, per-bot workspace folders under
-/// `agents_dir`, and transient bots contributed by currently enabled Spaces.
+/// Manages bot definitions backed by SQLite `bots` and per-bot workspace folders under
+/// `agents_dir`.
 #[derive(Clone)]
 pub struct AgentManager {
     pub(super) agents_dir: PathBuf,

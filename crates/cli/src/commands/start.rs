@@ -20,7 +20,7 @@ pub async fn run(
         if parent_lifeline {
             rushdino_server::parent_lifeline::watch_stdin();
         }
-        return rushdino_server::run_server(api_secret, Vec::new()).await;
+        return rushdino_server::run_server(api_secret).await;
     }
 
     let config = AppConfig::load()?;

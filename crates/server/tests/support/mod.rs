@@ -122,7 +122,7 @@ pub async fn build_configured_test_app(
     config: AppConfig,
     credentials: CredentialsConfig,
 ) -> (axum::Router, rushdino_server::AppState) {
-    build_test_app_with_spaces(home, config, credentials, Vec::new()).await
+    build_test_app_from(home, config, credentials).await
 }
 
 /// Seeds a peer bot row directly in SQLite `bots` for tests.
@@ -162,18 +162,13 @@ pub fn bot_template(name: &str, description: &str, system_prompt: &str) -> rushd
         inbox_enabled: true,
         claim_tags: None,
         temperament: None,
-        space_owner: None,
-        space_id: None,
-        space_lead: false,
     }
 }
 
-/// `build_configured_test_app` for a build that lists `spaces`.
-pub async fn build_test_app_with_spaces(
+async fn build_test_app_from(
     home: &Path,
     mut config: AppConfig,
     credentials: CredentialsConfig,
-    spaces: Vec<Arc<dyn rushdino_space::Space>>,
 ) -> (axum::Router, rushdino_server::AppState) {
     init::ensure_rushdino_dir_at(home).expect("create rushdino home");
     config.data_dir = home.to_path_buf();
@@ -200,13 +195,12 @@ pub async fn build_test_app_with_spaces(
     let brings_secret = credentials
         .api_secret()
         .is_some_and(|secret| !generated_secrets().contains(secret));
-    let (app, state) = rushdino_server::build_app_with_spaces(
+    let (app, state) = rushdino_server::build_app_with_state(
         Arc::new(config),
         Arc::new(credentials),
         config_path,
         credentials_path,
         pool,
-        spaces,
     )
     .await
     .expect("build app");

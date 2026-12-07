@@ -11,8 +11,8 @@ ownership and lifecycle contracts.
 ### Organisation
 
 **Space**:
-A module for one kind of work that connects to the core through one contract; see [Spaces](features/spaces.md). An agent's working folder is a "workspace" in code, a different thing.
-_Avoid_: Workspace (an agent's working folder in code), mode, profile, plugin
+A local folder the operator adds to RushDino, holding files of many kinds (canvas, song, doc, code, text, image, PDF, audio); each opened file has its own team chat, and the Space lists the Results the bots saved there. See [Spaces](features/spaces.md). An agent's working folder is a "workspace" in code, a different thing.
+_Avoid_: Workspace (an agent's working folder in code), project, package, plugin
 
 **Channel**:
 One chat outside RushDino that a bot sits in, such as a Telegram group, topic or a DM with someone other than the operator; `pending`, `active`, `paused` or `blocked`. See [Channels](features/channels.md).
@@ -35,38 +35,26 @@ The server-built description of where a channel turn is happening (platform, cha
 A person on an outside platform, with a platform-wide role: `operator` (recognised from pairing), or `staff`, `customer` or `blocked`, which Dino (Main) sets when the operator asks in an operator conversation.
 _Avoid_: User (the operator), member (a seat role)
 
-**Shared record** (planned):
-Data a Space publishes through the Space contract for other Spaces to read by kind. The only way one Space uses another's data.
-_Avoid_: Export, shared table
-
-**Design file**:
-In the `design` Space, a folder the operator registers; its subfolders are pages and its `.svg` and `.html` files are frames. See [Design](features/space-design.md).
-_Avoid_: Document, project (a Build project)
+**Canvas**:
+A file of a Space: a `*.canvas` folder whose subfolders are pages and whose `.svg` and `.html` files are frames. See [Files and kinds](features/spaces.md#files-and-kinds).
+_Avoid_: Design file, document
 
 **Frame**:
-In the `design` Space, one self-contained SVG or HTML file drawn on the canvas, never run as code in the app.
+One self-contained SVG or HTML file on a page of a canvas.
 _Avoid_: Artboard, screen
 
-**Workspace tab**:
-In the `build` Space, one view in the session panel beside a session's feed: Overview, Changes, Files or Processes (always there, in that order), or an Office page opened from the feed (not on the desktop yet). Kept by the app while it runs; closing a page tab stops nothing. See [Workspace tabs](features/spaces.md#workspace-tabs).
-_Avoid_: Pane
+**Result**:
+Something the bots made for a Space, listed in its Results: a file of the Space or a link, with a title, a summary, the bot and the chat it came from. See [Results](features/spaces.md#results).
+_Avoid_: Output, artifact, deliverable
 
 **Song** (planned):
-In the `music` Space, one sung voice (a key, a meter, a tempo, a line of notes with lyrics attached note by note) and an optional arrangement. Stored as MusicXML, one append-only version per save.
+A `*.song` file of a Space: one sung voice (a key, a meter, a tempo, a line of notes with lyrics attached note by note) and an optional arrangement, in RushDino's `.song` JSON format. The file kind and format exist; the checks are planned. See [Music](features/music.md).
 
 **Fit flag** (planned):
-A mark the `music` checker puts on a syllable whose tone or stress fights its note, or on a melody note or chord that fights the harmony. It does not block a save; the operator decides.
+A mark the song checker puts on a syllable whose tone or stress fights its note, or on a melody note or chord that fights the harmony. It does not block a save; the operator decides.
 
 **Arrangement** (planned):
-In the `music` Space, what plays under the sung voice: chords, a style, the accompaniment, bass and drum parts code generates from them, and a mix per track. The operator can edit it on the song screen; the melody and lyrics change only through chat. See [Arrangement](features/music.md#arrangement).
-
-**Thread**:
-In a Build Session, a strand of the work that Dino names when it splits a request, holding the session tasks labelled with it; its progress is read from those tasks. See [Threads and progress](features/spaces.md#threads-and-progress).
-_Avoid_: Workstream, epic; the session's chat feed or the session itself
-
-**Page**:
-In the `office` Space, one document: a title, properties and blocks, in the Team or Private section of the page tree, optionally under a parent page, written by the operator or by a bot; see [Office](features/office.md).
-_Avoid_: Doc, note, file
+In a song, what plays under the sung voice: chords, a style, the accompaniment, bass and drum parts code generates from them, and a mix per track. The operator can edit it in the song's window; the melody and lyrics change only through chat. See [Arrangement](features/music.md#arrangement).
 
 **Team**:
 The peer Bots in the workspace: Dino (`main`) as the Primary Bot and any bots created by the operator or other bots. A new install starts with Dino alone.
@@ -153,10 +141,10 @@ One tracked/traced execution: an agent request or delegation. This is the meanin
 ### Documents and Memory
 
 **Memory**:
-The retained connections between past conversations, feedback and their context that help the agent respond to the present request; it includes source evidence and derived records. Every record is a SQLite row whose scope is General, one Build project or one bot. See [Shared by the team](features/memory.md#shared-by-the-team).
+The retained connections between past conversations, feedback and their context that help the agent respond to the present request; it includes source evidence and derived records. Every record is a SQLite row whose scope is General, one Space or one bot. See [Shared by the team](features/memory.md#shared-by-the-team).
 
 **Knowledge** (planned):
-Files and folders the operator adds for the bots to look up, general or for one Build project, indexed by code and searched by passage. Material, never instructions; Dreaming does not write it. See [Knowledge](features/memory.md#knowledge).
+Files and folders the operator adds for the bots to look up, general or for one Space, indexed by code and searched by passage. Material, never instructions; Dreaming does not write it. See [Knowledge](features/memory.md#knowledge).
 _Avoid_: RAG, docs, library
 
 **Memory evidence**:

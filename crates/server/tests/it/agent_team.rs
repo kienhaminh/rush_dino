@@ -883,7 +883,7 @@ async fn per_bot_memory_api_persists_and_stays_isolated_from_global_recall() {
             "research-scout",
             rushdino_agent::agent_task_memory::TaskEntry {
                 mission_id: None,
-                build_project_id: None,
+                space_id: None,
                 task: "Check RFC",
                 outcome: "private-task-token-99",
             },

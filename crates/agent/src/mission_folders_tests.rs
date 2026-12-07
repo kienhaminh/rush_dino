@@ -81,82 +81,23 @@ async fn a_pinned_mission_resolves_its_folder_until_unpinned_or_gone() {
 }
 
 #[test]
-fn build_turns_get_more_tool_rounds_but_never_fewer() {
+fn pinned_turns_get_more_tool_rounds_but_never_fewer() {
     assert_eq!(iteration_limit(false, 25), 25);
-    assert_eq!(iteration_limit(true, 25), BUILD_MAX_ITERATIONS);
+    assert_eq!(iteration_limit(true, 25), PINNED_MAX_ITERATIONS);
     assert_eq!(iteration_limit(true, 400), 400);
 }
 
-#[tokio::test]
-async fn a_folder_a_mission_could_write_stays_untrusted_until_the_operator_reviews_it() {
-    let pool = SqlitePool::connect(":memory:").await.unwrap();
-    rushdino_common::db::run_migrations(&pool).await.unwrap();
-    let root = tempfile::tempdir().unwrap();
-    let project = root.path().join("project");
-    let worktree = project.join(".rushdino/worktrees/s-1");
-    std::fs::create_dir_all(&worktree).unwrap();
-    let project = project.canonicalize().unwrap();
-    let sibling = root.path().join("sibling");
-    std::fs::create_dir_all(&sibling).unwrap();
-    let sibling = sibling.canonicalize().unwrap();
+#[test]
+fn pinned_writes_never_reach_git_internals() {
+    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp");
+    std::fs::create_dir_all(&base).unwrap();
+    let root = tempfile::tempdir_in(base).unwrap();
+    let folder = root.path().join("space");
+    std::fs::create_dir_all(folder.join(".git/hooks")).unwrap();
+    let folder = folder.canonicalize().unwrap();
 
-    pin(&pool, "inside", &worktree).await.unwrap();
-    retire(&pool, "inside").await.unwrap();
-    assert_eq!(
-        untrusted(&pool, &project).await.unwrap(),
-        None,
-        "a working copy inside the project cannot write the project's .git"
-    );
-    pin(&pool, "in-place", &project).await.unwrap();
-    assert_eq!(
-        untrusted(&pool, &project).await.unwrap(),
-        Some(Untrusted::PinnedInPlace)
-    );
-    assert!(mark_reviewed(&pool, &project).await.is_err());
-    retire(&pool, "in-place").await.unwrap();
-    assert_eq!(
-        untrusted(&pool, &project).await.unwrap(),
-        Some(Untrusted::NeedsReview),
-        "retiring does not undo what the mission's turns left in .git"
-    );
-    mark_reviewed(&pool, &project).await.unwrap();
-    assert_eq!(untrusted(&pool, &project).await.unwrap(), None);
-
-    pin(&pool, "above", root.path()).await.unwrap();
-    assert_eq!(
-        untrusted(&pool, &project).await.unwrap(),
-        Some(Untrusted::PinnedInPlace)
-    );
-    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-    retire(&pool, "above").await.unwrap();
-    assert_eq!(
-        untrusted(&pool, &project).await.unwrap(),
-        Some(Untrusted::NeedsReview),
-        "a review covers only missions retired before it"
-    );
-    mark_reviewed(&pool, &project).await.unwrap();
-    assert_eq!(untrusted(&pool, &project).await.unwrap(), None);
-    assert_eq!(
-        untrusted(&pool, &sibling).await.unwrap(),
-        Some(Untrusted::NeedsReview),
-        "reviewing one project does not clear its siblings"
-    );
-}
-
-#[tokio::test]
-async fn a_retired_mission_refuses_its_next_command() {
-    let pool = SqlitePool::connect(":memory:").await.unwrap();
-    rushdino_common::db::run_migrations(&pool).await.unwrap();
-    let dir = tempfile::tempdir().unwrap();
-    pin(&pool, "running-1", dir.path()).await.unwrap();
-    assert!(ensure_live(Some("running-1")).is_ok());
-    assert!(ensure_live(None).is_ok());
-    retire(&pool, "running-1").await.unwrap();
-    assert!(ensure_live(Some("running-1")).is_err());
-    assert!(ensure_live(Some("running-2")).is_ok());
-    assert!(
-        pin(&pool, "running-1", dir.path()).await.is_err(),
-        "pinning a retired mission again would revive a removed session"
-    );
-    assert!(is_retired_in(&pool, "running-1").await.unwrap());
+    assert!(check_write(&folder, &folder.join(".git/hooks/pre-commit")).is_err());
+    assert!(check_write(&folder, &folder.join(".GIT/config")).is_err());
+    assert!(check_write(&folder, &folder.join("sub/.git/config")).is_err());
+    check_write(&folder, &folder.join("notes/.gitignore")).unwrap();
 }

@@ -133,7 +133,7 @@ impl InboxDispatcher {
                 .await
             },
         );
-        // A turn on a Build Session's mission works in, and writes only to, the project folder.
+        // A turn on a Space file's mission works in, and writes only to, the Space folder.
         let (agent_workspace, workspace_fenced) = match folder_res? {
             Some(folder) => (folder, true),
             None => (agent_workspace, false),
@@ -572,7 +572,7 @@ impl InboxDispatcher {
         };
         self.store.send_structured(reply_opts).await?;
 
-        let project = crate::memory_scope::project_for(
+        let space = crate::memory_scope::project_for(
             self.store.pool().as_ref(),
             message.mission_id.as_deref(),
         )
@@ -580,7 +580,7 @@ impl InboxDispatcher {
         .unwrap_or_default();
         let entry = crate::agent_task_memory::TaskEntry {
             mission_id: message.mission_id.as_deref(),
-            build_project_id: project.as_deref(),
+            space_id: space.as_deref(),
             task: &user_content,
             outcome: &response.content,
         };

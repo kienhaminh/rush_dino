@@ -2,7 +2,7 @@
 title: "Tech debt"
 ---
 
-Gaps shipped on purpose in the core (chat with a team: conversations, the agent runtime, providers, safety, tracing, Memory, Dreaming and the operator's app), one line each. A Space tracks its own. Delete an entry when it is fixed; add the reason and the way to close it in the commit or issue that records it.
+Gaps shipped on purpose in the core (chat with a team: conversations, the agent runtime, providers, safety, tracing, Memory, Dreaming and the operator's app), one line each. Delete an entry when it is fixed; add the reason and the way to close it in the commit or issue that records it.
 
 Order of work: the core first, following the adopted list in [Fast local chat](architecture.md#fast-local-chat).
 
@@ -25,7 +25,7 @@ Order of work: the core first, following the adopted list in [Fast local chat](a
 
 ## Board
 
-- **The Board reads a task's Space from its labels** (`build:` and the other Space prefixes), not from a task field, so a task without one is in no Space view.
+- **The Board reads a task's Space file from its label** (`space-file:<fileId>`), not from a task field, so a task without one is in no Space view.
 
 ## Desktop controls
 

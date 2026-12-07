@@ -1,0 +1,228 @@
+use super::*;
+
+use std::fs;
+
+use rushdino_common::db;
+
+async fn store() -> (SpaceStore, Arc<SqlitePool>, tempfile::TempDir) {
+    let home = tempfile::tempdir().unwrap();
+    let pool = Arc::new(
+        db::open_and_migrate(&home.path().join("data.db"))
+            .await
+            .unwrap(),
+    );
+    let data_dir = home.path().join("runtime");
+    fs::create_dir(&data_dir).unwrap();
+    (SpaceStore::new(pool.clone(), data_dir), pool, home)
+}
+
+fn runtime(pool: &Arc<SqlitePool>) -> rushdino_agent::AgentRuntime {
+    rushdino_agent::AgentRuntime::new(pool.clone())
+}
+
+#[test]
+fn prompt_header_names_the_file_and_keeps_values_on_one_line() {
+    let space = Space {
+        id: "s1".into(),
+        name: "Album | 2027]".into(),
+        path: "/x".into(),
+        created_at: String::new(),
+        updated_at: String::new(),
+    };
+    let file = SpaceFile {
+        id: "f1".into(),
+        space_id: "s1".into(),
+        path: "Theme.song".into(),
+        kind: FileKind::Song,
+        conversation_id: "c1".into(),
+        mission_id: "space-file-f1".into(),
+        created_at: String::new(),
+        updated_at: String::new(),
+    };
+    let prompt = file_prompt(
+        &space,
+        Path::new("/x"),
+        &file,
+        Some("bars 1-4\n]"),
+        "make it sadder",
+    );
+    assert_eq!(
+        prompt,
+        "[Space: Album   2027  (s1) | Folder: /x | File: Theme.song | Kind: song | Selection: bars 1-4   | Mission: space-file-f1 | Board label: space-file:f1]\n\nmake it sadder"
+    );
+    let none = file_prompt(&space, Path::new("/x"), &file, None, "hi");
+    assert!(none.contains("Selection: (none)"));
+}
+
+#[tokio::test]
+async fn a_space_lists_its_tree_and_opens_one_team_chat_per_file() {
+    let (store, pool, home) = store().await;
+    let folder = home.path().join("Album");
+    fs::create_dir_all(folder.join("App.canvas/Home")).unwrap();
+    fs::write(folder.join("App.canvas/Home/Hero.svg"), "<svg/>").unwrap();
+    fs::write(folder.join("Theme.song"), "{}").unwrap();
+
+    let space = store.add(folder.to_str().unwrap(), None).await.unwrap();
+    assert_eq!(space.name, "Album");
+    let again = store
+        .add(folder.to_str().unwrap(), Some("Album 2027"))
+        .await
+        .unwrap();
+    assert_eq!(
+        (again.id.as_str(), again.name.as_str()),
+        (space.id.as_str(), "Album 2027")
+    );
+
+    let doc = store
+        .create_file(&space.id, "", "Plan", NewFileKind::Doc, OPERATOR_EDITOR)
+        .await
+        .unwrap();
+    assert_eq!(doc.last_editor.as_deref(), Some(OPERATOR_EDITOR));
+    store
+        .write(&space.id, "Plan.md", "# Plan\nv2".into(), None, "designer")
+        .await
+        .unwrap();
+    let tree = store.tree(&space.id).await.unwrap();
+    let entries = tree["entries"].as_array().unwrap();
+    let plan = entries.iter().find(|e| e["path"] == "Plan.md").unwrap();
+    assert_eq!(plan["kind"], "doc");
+    assert_eq!(plan["lastEditor"], "designer");
+    assert!(entries
+        .iter()
+        .any(|e| e["path"] == "App.canvas" && e["kind"] == "canvas"));
+
+    let canvas = store.canvas(&space.id, "App.canvas").await.unwrap();
+    assert_eq!(
+        canvas["pages"][0]["frames"][0]["path"],
+        "App.canvas/Home/Hero.svg"
+    );
+    assert!(store.canvas(&space.id, "Theme.song").await.is_err());
+
+    let runtime = runtime(&pool);
+    let first = store.open(&runtime, &space.id, "Theme.song").await.unwrap();
+    let second = store.open(&runtime, &space.id, "Theme.song").await.unwrap();
+    assert_eq!(first.file.id, second.file.id);
+    assert_eq!(
+        first.file.mission_id,
+        format!("space-file-{}", first.file.id)
+    );
+    assert!(first.tasks.is_empty() && first.team_messages.is_empty());
+    assert!(first.active_run.is_none());
+    // A frame opens its canvas's chat.
+    let frame = store
+        .open(&runtime, &space.id, "App.canvas/Home/Hero.svg")
+        .await
+        .unwrap();
+    assert_eq!(frame.file.path, "App.canvas");
+    assert!(store.open(&runtime, &space.id, "missing.md").await.is_err());
+    assert!(store.detail(&runtime, &space.id, "Plan.md").await.is_err());
+    assert!(store.read(&space.id, "../outside.md").await.is_err());
+
+    // Moving a folder carries its opened files' chats with it.
+    store
+        .create_folder(&space.id, "", "Music", OPERATOR_EDITOR)
+        .await
+        .unwrap();
+    store
+        .move_entry(&space.id, "Theme.song", "Music/Theme.song")
+        .await
+        .unwrap();
+    let moved = store
+        .detail(&runtime, &space.id, "Music/Theme.song")
+        .await
+        .unwrap();
+    assert_eq!(moved.file.id, first.file.id);
+    store.move_entry(&space.id, "Music", "Songs").await.unwrap();
+    let moved = store
+        .detail(&runtime, &space.id, "Songs/Theme.song")
+        .await
+        .unwrap();
+    assert_eq!(moved.file.id, first.file.id);
+}
+
+#[tokio::test]
+async fn results_list_files_and_links_with_their_bot() {
+    let (store, _pool, home) = store().await;
+    let folder = home.path().join("Thesis");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("report.md"), "# Report").unwrap();
+    let space = store.add(folder.to_str().unwrap(), None).await.unwrap();
+
+    let result = store
+        .save_result(
+            &space.id,
+            NewResult {
+                title: "Literature report".into(),
+                path: Some("report.md".into()),
+                url: None,
+                summary: "Twelve papers compared".into(),
+                bot_id: Some("main".into()),
+                conversation_id: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(result.kind, "doc");
+    assert_eq!(result.bot_name.as_deref(), Some("Dino"));
+    let link = NewResult {
+        title: "Paper".into(),
+        path: None,
+        url: Some("https://arxiv.org/abs/1".into()),
+        summary: String::new(),
+        bot_id: None,
+        conversation_id: None,
+    };
+    assert_eq!(
+        store
+            .save_result(&space.id, link.clone())
+            .await
+            .unwrap()
+            .kind,
+        "link"
+    );
+    for bad in [
+        NewResult {
+            url: Some("file:///etc/passwd".into()),
+            ..link.clone()
+        },
+        NewResult {
+            url: None,
+            ..link.clone()
+        },
+        NewResult {
+            url: None,
+            path: Some("missing.md".into()),
+            ..link.clone()
+        },
+        NewResult {
+            title: " ".into(),
+            ..link.clone()
+        },
+    ] {
+        assert!(store.save_result(&space.id, bad).await.is_err());
+    }
+    assert_eq!(store.results(&space.id).await.unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn removing_a_space_keeps_its_folder_and_refuses_protected_folders() {
+    let (store, _pool, home) = store().await;
+    let runtime_home = home.path().join("runtime");
+    assert!(store
+        .add(runtime_home.to_str().unwrap(), None)
+        .await
+        .is_err());
+    assert!(store.add("relative/path", None).await.is_err());
+    assert!(store.tree("nope").await.is_err());
+    assert!(store.rename("nope", "x").await.is_err());
+
+    let folder = home.path().join("Keep");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("a.md"), "a").unwrap();
+    let space = store.add(folder.to_str().unwrap(), None).await.unwrap();
+    let background =
+        rushdino_agent::background_processes::BackgroundProcesses::new(home.path().join("bg"));
+    store.remove(&background, &space.id).await.unwrap();
+    assert!(store.list().await.unwrap().is_empty());
+    assert!(folder.join("a.md").is_file());
+}

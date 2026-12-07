@@ -78,9 +78,6 @@ async fn memory_tool_self_manages_rules_and_notes_per_actor() {
             inbox_enabled: true,
             claim_tags: None,
             temperament: None,
-            space_owner: None,
-            space_id: None,
-            space_lead: false,
         })
         .await
         .unwrap();

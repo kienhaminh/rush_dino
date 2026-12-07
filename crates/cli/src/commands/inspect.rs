@@ -57,8 +57,7 @@ const INSPECT_ALIASES: &[(&str, &str, &str)] = &[
     ("mcp", "/api/mcp/status", "Connected MCP server statuses and tool counts"),
     ("skills", "/api/skills", "Installed skills"),
     ("skill-catalog", "/api/skill-catalog", "Skills available in the catalog"),
-    ("spaces", "/api/spaces", "Installed Spaces and enabled states"),
-    ("spaces-catalog", "/api/spaces/catalog", "Bundled installable Space packages"),
+    ("spaces", "/api/spaces", "Spaces: the folders the bots work in"),
     ("config", "/api/config", "Effective RushDino config (with secrets redacted for Main)"),
 ];
 
