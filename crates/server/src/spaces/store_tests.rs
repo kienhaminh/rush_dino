@@ -79,7 +79,13 @@ async fn a_space_lists_its_tree_and_opens_one_team_chat_per_file() {
         .unwrap();
     assert_eq!(doc.last_editor.as_deref(), Some(OPERATOR_EDITOR));
     store
-        .write(&space.id, "Plan.md", "# Plan\nv2".into(), doc.modified_at.clone(), "designer")
+        .write(
+            &space.id,
+            "Plan.md",
+            "# Plan\nv2".into(),
+            doc.modified_at.clone(),
+            "designer",
+        )
         .await
         .unwrap();
     let tree = store.tree(&space.id).await.unwrap();

@@ -366,7 +366,10 @@ fn build_tree(root: &Path, paths: Vec<String>, dirs: Vec<String>, truncated: boo
     let bundle_of = |path: &str, is_file: bool| {
         kinds::canvas_root(path).filter(|root| !(is_file && root == path))
     };
-    let listed_paths = paths.iter().map(|p| (p, true)).chain(dirs.iter().map(|d| (d, false)));
+    let listed_paths = paths
+        .iter()
+        .map(|p| (p, true))
+        .chain(dirs.iter().map(|d| (d, false)));
     for (path, is_file) in listed_paths {
         if !listed(path) {
             continue;

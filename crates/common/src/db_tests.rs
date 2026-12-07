@@ -1602,7 +1602,9 @@ async fn a_database_partway_through_the_first_baseline_history_keeps_its_data() 
 #[tokio::test]
 async fn retired_space_skills_leave_bots_skill_lists() {
     let home = tempfile::tempdir().unwrap();
-    let pool = open_and_migrate(&home.path().join("data.db")).await.unwrap();
+    let pool = open_and_migrate(&home.path().join("data.db"))
+        .await
+        .unwrap();
     for (id, skills) in [
         ("build-lead", Some("build-workflow")),
         ("writer", Some("office-writer, cli-delegation")),
@@ -1636,7 +1638,10 @@ async fn retired_space_skills_leave_bots_skill_lists() {
     };
     assert_eq!(skills("build-lead").await, None);
     assert_eq!(skills("writer").await.as_deref(), Some("cli-delegation"));
-    assert_eq!(skills("mixed").await.as_deref(), Some("cli-delegation,avatar"));
+    assert_eq!(
+        skills("mixed").await.as_deref(),
+        Some("cli-delegation,avatar")
+    );
     assert_eq!(skills("plain").await.as_deref(), Some("cli-delegation"));
     assert_eq!(skills("none").await, None);
 }

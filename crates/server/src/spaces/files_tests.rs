@@ -57,8 +57,14 @@ async fn the_tree_lists_folders_files_and_canvases_as_one_entry() {
             ("docs/empty".to_owned(), FileKind::Folder),
         ]
     );
-    assert_eq!(entry(base, "Board.canvas").await.unwrap().kind, FileKind::Other);
-    assert_eq!(entry(base, "App.canvas").await.unwrap().kind, FileKind::Canvas);
+    assert_eq!(
+        entry(base, "Board.canvas").await.unwrap().kind,
+        FileKind::Other
+    );
+    assert_eq!(
+        entry(base, "App.canvas").await.unwrap().kind,
+        FileKind::Canvas
+    );
     let docs = tree.entries.iter().find(|e| e.path == "docs").unwrap();
     assert_eq!(docs.child_count, Some(2));
     let spec = tree
@@ -135,9 +141,11 @@ async fn new_files_folders_writes_moves_and_trash() {
         .await,
         Err(AppError::Conflict(_))
     ));
-    assert!(write_file(base, "Missing/x.md", "x".into(), None, Writer::Operator)
-        .await
-        .is_err());
+    assert!(
+        write_file(base, "Missing/x.md", "x".into(), None, Writer::Operator)
+            .await
+            .is_err()
+    );
 
     let moved = move_entry(base, "Songs", "Music").await.unwrap();
     assert_eq!(moved.path, "Music");
@@ -174,12 +182,24 @@ async fn symlinks_never_lead_reads_or_writes_out_of_the_space() {
 
     assert!(read_file(root.path(), "link/secret.txt").await.is_err());
     assert!(read_file(root.path(), "secret.txt").await.is_err());
-    assert!(write_file(root.path(), "link/new.txt", "x".into(), None, Writer::Operator)
-        .await
-        .is_err());
-    assert!(write_file(root.path(), "secret.txt", "x".into(), None, Writer::Operator)
-        .await
-        .is_err());
+    assert!(write_file(
+        root.path(),
+        "link/new.txt",
+        "x".into(),
+        None,
+        Writer::Operator
+    )
+    .await
+    .is_err());
+    assert!(write_file(
+        root.path(),
+        "secret.txt",
+        "x".into(),
+        None,
+        Writer::Operator
+    )
+    .await
+    .is_err());
     assert_eq!(
         fs::read_to_string(outside.path().join("secret.txt")).unwrap(),
         "secret"
@@ -248,9 +268,11 @@ async fn a_hard_link_to_a_file_elsewhere_is_never_written() {
     fs::write(outside.path().join("profile"), "keep").unwrap();
     fs::hard_link(outside.path().join("profile"), root.path().join("notes.md")).unwrap();
 
-    assert!(write_file(root.path(), "notes.md", "x".into(), None, Writer::Operator)
-        .await
-        .is_err());
+    assert!(
+        write_file(root.path(), "notes.md", "x".into(), None, Writer::Operator)
+            .await
+            .is_err()
+    );
     assert_eq!(
         fs::read_to_string(outside.path().join("profile")).unwrap(),
         "keep"
@@ -294,12 +316,24 @@ async fn a_bot_replaces_a_file_only_after_reading_it_whole() {
         write_file(base, "notes.md", "bot text".into(), None, Writer::Bot).await,
         Err(AppError::Conflict(_))
     ));
-    assert_eq!(fs::read_to_string(base.join("notes.md")).unwrap(), "operator text");
+    assert_eq!(
+        fs::read_to_string(base.join("notes.md")).unwrap(),
+        "operator text"
+    );
     let read = read_file(base, "notes.md").await.unwrap();
-    write_file(base, "notes.md", "bot text".into(), read.modified_at, Writer::Bot)
-        .await
-        .unwrap();
-    assert_eq!(fs::read_to_string(base.join("notes.md")).unwrap(), "bot text");
+    write_file(
+        base,
+        "notes.md",
+        "bot text".into(),
+        read.modified_at,
+        Writer::Bot,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        fs::read_to_string(base.join("notes.md")).unwrap(),
+        "bot text"
+    );
 
     // A file a read cuts short is never rewritten from that read.
     let big = "a".repeat(MAX_FILE_BYTES as usize + 10);
@@ -307,10 +341,15 @@ async fn a_bot_replaces_a_file_only_after_reading_it_whole() {
     let read = read_file(base, "big.txt").await.unwrap();
     assert!(read.truncated);
     let cut = read.content.clone().unwrap();
-    assert!(write_file(base, "big.txt", cut, read.modified_at, Writer::Bot)
-        .await
-        .is_err());
-    assert_eq!(fs::metadata(base.join("big.txt")).unwrap().len(), big.len() as u64);
+    assert!(
+        write_file(base, "big.txt", cut, read.modified_at, Writer::Bot)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        fs::metadata(base.join("big.txt")).unwrap().len(),
+        big.len() as u64
+    );
 }
 
 #[tokio::test]
@@ -332,7 +371,10 @@ async fn moves_never_replace_and_trash_stays_inside_and_out_of_git() {
     assert_ne!(first, second);
     assert_eq!(fs::read_to_string(base.join(&first)).unwrap(), "a");
     assert_eq!(fs::read_to_string(base.join(&second)).unwrap(), "a2");
-    assert_eq!(fs::read_to_string(base.join(".rushdino/.gitignore")).unwrap(), "*\n");
+    assert_eq!(
+        fs::read_to_string(base.join(".rushdino/.gitignore")).unwrap(),
+        "*\n"
+    );
 }
 
 #[cfg(unix)]

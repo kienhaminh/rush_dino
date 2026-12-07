@@ -494,19 +494,16 @@ async fn import_design_files(
             .filter(|(_, path)| folder.starts_with(path))
             .max_by_key(|(_, path)| path.len());
         let Some((space_id, space_path)) = around else {
-            let Ok(valid) = folders::validate_folder(
-                &folder.to_string_lossy(),
-                data_dir,
-                home.as_deref(),
-            ) else {
+            let Ok(valid) =
+                folders::validate_folder(&folder.to_string_lossy(), data_dir, home.as_deref())
+            else {
                 continue;
             };
             let space_name = valid
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_else(|| name.clone());
-            let space =
-                insert_space(tx, &space_name, None, &valid.to_string_lossy()).await?;
+            let space = insert_space(tx, &space_name, None, &valid.to_string_lossy()).await?;
             insert_result(
                 tx,
                 &space.id,
