@@ -481,6 +481,7 @@ fn backend_starts_and_fetches_live_endpoints_with_a_retired_web_section() {
             .expect_err("editing a missing peer must not create one");
         assert_eq!(missing.status_code, Some(404));
         let _spaces = api.list_spaces().await.expect("GET /api/spaces");
+        space_round_trip(&api).await;
         let _profiles = api.list_profiles().await.expect("GET /api/profiles");
         let _config = api.get_config().await.expect("GET /api/config");
         let _creds = api.get_credentials().await.expect("GET /api/credentials");
@@ -513,6 +514,68 @@ fn backend_starts_and_fetches_live_endpoints_with_a_retired_web_section() {
         backend.stop();
     });
     drop(occupied_web);
+}
+
+/// The folder Space routes as the Space screen and file windows call them, against the real
+/// server: every answer must parse into the desktop's models.
+async fn space_round_trip(api: &ApiClient) {
+    use rushdino_desktop::models::song::Song;
+    use rushdino_desktop::models::spaces::{FileKind, NewFileKind};
+
+    let folder = tempfile_dir("rushdino-desktop-live-space");
+    let space = api
+        .add_space(folder.to_str().unwrap(), Some("Live"))
+        .await
+        .expect("POST /api/spaces");
+    assert!(api.list_spaces().await.unwrap().iter().any(|s| s.id == space.id));
+    api.space_new_folder(&space.id, "", "notes").await.expect("POST folders");
+    api.space_new_file(&space.id, "notes", "Plan.md", NewFileKind::Doc).await.expect("POST files doc");
+    api.space_new_file(&space.id, "", "Theme.song", NewFileKind::Song).await.expect("POST files song");
+    api.space_new_file(&space.id, "", "App.canvas", NewFileKind::Canvas).await.expect("POST files canvas");
+
+    let tree = api.space_tree(&space.id).await.expect("GET tree");
+    let kind = |path: &str| tree.entries.iter().find(|e| e.path == path).map(|e| e.kind);
+    assert_eq!(kind("notes"), Some(FileKind::Folder));
+    assert_eq!(kind("notes/Plan.md"), Some(FileKind::Doc));
+    assert_eq!(kind("Theme.song"), Some(FileKind::Song));
+    assert_eq!(kind("App.canvas"), Some(FileKind::Canvas));
+
+    // A doc saves, and a save against an old version is refused.
+    let doc = api.space_read_file(&space.id, "notes/Plan.md").await.expect("GET file");
+    let saved = api
+        .space_write_file(&space.id, "notes/Plan.md", "# Plan\n".to_owned(), doc.modified_at.clone())
+        .await
+        .expect("PUT file");
+    assert!(saved.get("modifiedAt").and_then(|v| v.as_str()).is_some(), "{saved}");
+    let stale = api
+        .space_write_file(&space.id, "notes/Plan.md", "# Old\n".to_owned(), Some("2000-01-01T00:00:00.000Z".to_owned()))
+        .await
+        .expect_err("a stale save is refused");
+    assert_eq!(stale.status_code, Some(409));
+
+    // A new song is a RushDino song the window can read and write back.
+    let song_file = api.space_read_file(&space.id, "Theme.song").await.expect("GET song");
+    let mut song = Song::parse(song_file.file.content.as_deref().unwrap_or("")).expect("template parses");
+    if !song.tracks.is_empty() {
+        song.set_track_mute(0, true);
+    }
+    api.space_write_file(&space.id, "Theme.song", song.to_text(), song_file.modified_at)
+        .await
+        .expect("PUT song");
+
+    let canvas = api.space_canvas(&space.id, "App.canvas").await.expect("GET canvas");
+    assert_eq!(canvas.path, "App.canvas");
+
+    let opened = api.space_open_file(&space.id, "App.canvas").await.expect("POST files/open");
+    assert!(!opened.file.conversation_id.is_empty());
+    let detail = api.space_file_detail(&space.id, "App.canvas").await.expect("GET files/detail");
+    assert_eq!(detail.file.id, opened.file.id);
+
+    api.space_results(&space.id).await.expect("GET results");
+    api.space_presence(&space.id).await.expect("GET presence");
+    api.space_delete_entry(&space.id, "notes/Plan.md").await.expect("DELETE entries");
+    api.remove_space(&space.id).await.expect("DELETE space");
+    let _ = fs::remove_dir_all(&folder);
 }
 
 #[cfg(target_os = "macos")]
