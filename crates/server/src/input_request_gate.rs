@@ -118,16 +118,24 @@ impl InputRequestGate {
         run_id: Option<&str>,
         payload: InputRequestPayload,
     ) -> Result<InputRequestResult> {
-        validate_input_spec(&payload.spec)?;
         let created_at = Utc::now();
         let request = InputRequest {
-            request_id: request_id.clone(),
+            request_id,
+            agent_id: None,
             session_id: session_id.to_owned(),
             conversation_id: conversation_id.to_owned(),
             run_id: run_id.map(ToOwned::to_owned),
             payload,
             created_at: created_at.to_rfc3339(),
         };
+        self.request_input(request).await
+    }
+
+    /// Puts `request` up for the user, as is, and waits for the answer.
+    pub(crate) async fn request_input(&self, request: InputRequest) -> Result<InputRequestResult> {
+        validate_input_spec(&request.payload.spec)?;
+        let request_id = request.request_id.clone();
+        let conversation_id = request.conversation_id.clone();
         let (response_tx, response_rx) = oneshot::channel();
 
         let generation = Uuid::new_v4();
@@ -143,12 +151,12 @@ impl InputRequestGate {
             );
             pending.revision += 1;
         }
-        self.notify(conversation_id);
+        self.notify(&conversation_id);
 
         let _guard = PendingGuard {
             pending: &self.pending,
             request_id: request_id.clone(),
-            conversation_id: conversation_id.to_owned(),
+            conversation_id,
             generation,
             notifier: self.notifier.as_ref(),
         };

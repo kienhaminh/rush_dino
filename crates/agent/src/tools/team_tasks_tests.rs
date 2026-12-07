@@ -537,3 +537,32 @@ async fn only_main_in_operator_chat_sets_reporting_lines() {
         .await;
     assert!(cycle.is_err());
 }
+
+#[tokio::test]
+async fn concurrent_dispatch_retry_keeps_one_inbox_brief() {
+    let (_dir, bots, _registry, _skills, tool) = setup_team_tasks_with_bots().await;
+    let mut builder = crate::agent_manager::default_main_template();
+    builder.name = "builder".to_owned();
+    bots.save_bot(&builder).await.unwrap();
+    let ctx = ToolExecutionContext {
+        actor_id: "main".into(),
+        conversation_id: Some("chat-a".into()),
+        ..Default::default()
+    };
+    let created: Value = serde_json::from_str(
+        &tool
+            .execute_with_context(&ctx, json!({"action":"create","title":"Fix draft","assigned_agent":"builder"}))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    let dispatch = json!({"action":"dispatch","id":created["id"]});
+    let (first, retry) = tokio::join!(
+        tool.execute_with_context(&ctx, dispatch.clone()),
+        tool.execute_with_context(&ctx, dispatch)
+    );
+    let first: Value = serde_json::from_str(&first.unwrap()).unwrap();
+    let retry: Value = serde_json::from_str(&retry.unwrap()).unwrap();
+    assert_eq!(first["messageId"], retry["messageId"]);
+    assert_eq!(tool.messages.inbox("builder", true).await.unwrap().len(), 1);
+}

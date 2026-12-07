@@ -182,6 +182,7 @@ impl TypedTool for RequestUserInputTool {
             .broker
             .request_user_input(InputRequest {
                 request_id: Uuid::new_v4().to_string(),
+                agent_id: ctx.root_chat.as_ref().map(|_| ctx.actor_id.clone()),
                 session_id,
                 conversation_id,
                 run_id: Some(run_id),

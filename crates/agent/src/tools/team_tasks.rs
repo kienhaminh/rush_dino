@@ -12,7 +12,7 @@ use rushdino_common::{error::RefusalKind, AppError, Result};
 use super::require_non_empty;
 use crate::{
     agent_manager::{AgentManager, AgentTemplate, BotAvatarSpec, MAIN_BOT_ID},
-    agent_message_store::AgentMessageStore,
+    agent_message_store::{AgentMessageState, AgentMessageStore},
     bot_tasks::{BotTask, BotTaskStatus, BotTaskStore, CreateBotTaskInput, UpdateBotTaskInput},
     skill_manager::SkillManager,
     team_board,
@@ -191,6 +191,8 @@ pub struct TeamTasksTool {
     messages: Arc<AgentMessageStore>,
     agent_manager: Arc<AgentManager>,
     inbox: TeamInbox,
+    /// One dispatch at a time, so a retry sees the first one's brief instead of sending another.
+    dispatch_lock: tokio::sync::Mutex<()>,
     tool_registry: Option<Weak<ToolRegistry>>,
     skills: Option<Arc<SkillManager>>,
     provider: Option<Arc<Provider>>,
@@ -207,6 +209,7 @@ impl TeamTasksTool {
             hierarchy: HierarchyStore::new(pool.clone()),
             pool,
             messages: message_store.clone(),
+            dispatch_lock: tokio::sync::Mutex::new(()),
             inbox: TeamInbox::new(message_store, agent_manager.clone()),
             agent_manager,
             tool_registry: None,
@@ -420,6 +423,7 @@ impl TypedTool for TeamTasksTool {
             }
             TeamTaskAction::Dispatch => {
                 let id = require_non_empty(args.id, "id")?;
+                let _admission = self.dispatch_lock.lock().await;
                 let task = self.get_task(&id).await?;
                 access.check_edit(&task)?;
                 let target_agent = args
@@ -435,6 +439,28 @@ impl TypedTool for TeamTasksTool {
                     access.check_assign(Some(&target_agent))?;
                 }
 
+                // The bot is still on this task's brief: hand back that brief, not a second one.
+                let open_brief = match &task.last_message_id {
+                    Some(message_id)
+                        if task.status == BotTaskStatus::InProgress
+                            && task.assigned_agent.as_deref() == Some(target_agent.as_str()) =>
+                    {
+                        self.messages.get(message_id).await?.is_some_and(|msg| {
+                            matches!(
+                                msg.state,
+                                AgentMessageState::Pending | AgentMessageState::Processing
+                            )
+                        })
+                    }
+                    _ => false,
+                };
+                if open_brief {
+                    return Ok(json!({
+                        "task": task,
+                        "messageId": task.last_message_id,
+                        "status": "already_dispatched",
+                    }));
+                }
                 let delivered = self
                     .inbox
                     .send_message(
@@ -448,6 +474,14 @@ impl TypedTool for TeamTasksTool {
                         },
                     )
                     .await?;
+                if delivered.blocked_reason.is_some() {
+                    return Ok(json!({
+                        "task": task,
+                        "messageId": delivered.message.id,
+                        "status": delivered.status,
+                        "blockedReason": delivered.blocked_reason,
+                    }));
+                }
                 let updated = self
                     .tasks
                     .mark_dispatched(&id, &target_agent, &delivered.message.id)
