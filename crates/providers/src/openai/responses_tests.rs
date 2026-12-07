@@ -62,6 +62,7 @@ async fn empty_input_guard_injects_continue_message_for_system_only_conversation
         prompt_cache_key: None,
         system_layers: None,
         mcp_bridge: None,
+        cli_sandbox: Default::default(),
     };
 
     let _ = provider.chat(request).await;
@@ -127,6 +128,7 @@ async fn normal_conversation_does_not_inject_continue_message() {
         prompt_cache_key: None,
         system_layers: None,
         mcp_bridge: None,
+        cli_sandbox: Default::default(),
     };
 
     let _ = provider.chat(request).await;

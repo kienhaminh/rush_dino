@@ -39,6 +39,7 @@ async fn chat_preserves_sse_finish_reason_and_tool_calls() {
                 prompt_cache_key: None,
                 system_layers: None,
                 mcp_bridge: None,
+                cli_sandbox: Default::default(),
             })
             .await
             .unwrap();

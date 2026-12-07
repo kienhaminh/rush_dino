@@ -169,6 +169,7 @@ impl Consolidator<'_> {
             prompt_cache_key: None,
             system_layers: None,
             mcp_bridge: None,
+            cli_sandbox: Default::default(),
         };
         let response = traced::chat(self.provider, request, Purpose::Dreaming, None).await?;
         let tokens = tokens_of(&response, &lines);

@@ -8,7 +8,7 @@ use rushdino_common::models::{Message, Role};
 use uuid::Uuid;
 
 use super::CliHeadlessProvider;
-use crate::types::{ChatRequest, CliBackendKind, McpBridgeEndpoint, ThinkingLevel};
+use crate::types::{ChatRequest, CliBackendKind, CliSandbox, McpBridgeEndpoint, ThinkingLevel};
 
 struct ShimDir(PathBuf);
 
@@ -93,6 +93,7 @@ printf '%s\n' '{{"type":"result","is_error":false,"result":"Hello world","usage"
                 server_name: "rushdino".to_owned(),
                 tool_names: vec!["memory".to_owned()],
             }),
+            cli_sandbox: CliSandbox::ReadOnly,
         })
         .await
         .expect("claude shim chat succeeds");
@@ -169,6 +170,7 @@ printf '%s\n' '{{"event":"result","result":{{"status":"SUCCESS","response":"OK\n
                 server_name: "rushdino".to_owned(),
                 tool_names: vec!["bash".to_owned()],
             }),
+            cli_sandbox: CliSandbox::ReadOnly,
         })
         .await
         .expect("agy shim chat succeeds");
@@ -274,6 +276,86 @@ printf '%s\n' '{{"type":"turn.completed","usage":{{"input_tokens":7,"cached_inpu
     assert!(fs::read_to_string(&stdin_log).unwrap().contains("hello codex"));
 }
 
+/// Codex's own shell and patch tools follow RushDino's sandbox, never `sandbox_mode` or
+/// `approval_policy` from the operator's `~/.codex/config.toml`.
+#[tokio::test]
+async fn codex_headless_sets_its_own_sandbox_on_every_call() {
+    let dir = ShimDir::new("codex-sandbox");
+    let args_log = dir.path().join("args.log");
+    let cwd_log = dir.path().join("cwd.log");
+    let bin = dir.write_script(
+        "codex",
+        &format!(
+            r#"printf '%s\n' "$@" > "{args}"
+cat >/dev/null
+prev=""
+for arg in "$@"; do
+  if [ "$prev" = "--cd" ]; then
+    if [ -d "$arg" ]; then echo exists > "{cwd}"; else echo missing > "{cwd}"; fi
+  fi
+  prev="$arg"
+done
+printf '%s\n' '{{"type":"item.completed","item":{{"type":"agent_message","text":"ok"}}}}'
+printf '%s\n' '{{"type":"turn.completed","usage":{{"input_tokens":1,"output_tokens":1}}}}'
+"#,
+            args = args_log.display(),
+            cwd = cwd_log.display(),
+        ),
+    );
+    let provider = CliHeadlessProvider::new(
+        CliBackendKind::Codex,
+        bin,
+        dir.path().to_path_buf(),
+        "gpt-6.2-sol".to_owned(),
+    );
+    let logged_args = || -> Vec<String> {
+        fs::read_to_string(&args_log)
+            .unwrap()
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    };
+    let has = |args: &[String], expected: &[&str]| {
+        args.windows(expected.len())
+            .any(|window| window.iter().map(String::as_str).eq(expected.iter().copied()))
+    };
+
+    // No turn workspace: read-only, started in a throwaway folder.
+    provider
+        .chat(ChatRequest {
+            messages: vec![Message::new("1", Role::User, "summarize")],
+            ..Default::default()
+        })
+        .await
+        .expect("read-only call succeeds");
+    let args = logged_args();
+    assert!(has(&args, &["--sandbox", "read-only", "--cd"]), "{args:?}");
+    assert!(has(&args, &["-c", "approval_policy=\"never\""]), "{args:?}");
+    assert!(!args.iter().any(|a| a == "workspace-write" || a == "danger-full-access"));
+    assert_eq!(fs::read_to_string(&cwd_log).unwrap().trim(), "exists");
+
+    // A turn workspace: writes there only, with no extra roots and no network.
+    let root = dir.path().join("space");
+    fs::create_dir_all(&root).unwrap();
+    let root_arg = root.display().to_string();
+    provider
+        .chat(ChatRequest {
+            messages: vec![Message::new("1", Role::User, "edit the notes")],
+            cli_sandbox: CliSandbox::WorkspaceWrite { root: root.clone() },
+            ..Default::default()
+        })
+        .await
+        .expect("workspace-write call succeeds");
+    let args = logged_args();
+    assert!(
+        has(&args, &["--sandbox", "workspace-write", "--cd", &root_arg]),
+        "{args:?}"
+    );
+    assert!(has(&args, &["-c", "sandbox_workspace_write.writable_roots=[]"]));
+    assert!(has(&args, &["-c", "sandbox_workspace_write.network_access=false"]));
+    assert!(has(&args, &["-c", "approval_policy=\"never\""]));
+}
+
 #[tokio::test]
 async fn opencode_headless_streams_events_and_surfaces_errors() {
     let dir = ShimDir::new("opencode");
@@ -329,6 +411,17 @@ exit 1
     assert!(opencode_json.contains("\"type\":\"remote\""));
     assert!(opencode_json.contains("http://127.0.0.1:43333/mcp"));
     assert!(opencode_json.contains("Bearer oc-secret"));
+    // `--auto` must not approve opencode's own shell or edits, whatever the operator's config says.
+    let config: serde_json::Value = serde_json::from_str(&opencode_json).unwrap();
+    let rules = config["permissions"].as_array().expect("permissions");
+    for action in ["shell", "edit"] {
+        assert!(
+            rules.iter().any(|rule| rule["action"] == action
+                && rule["resource"] == "*"
+                && rule["effect"] == "deny"),
+            "permissions must deny {action}: {rules:?}"
+        );
+    }
 
     let err_provider = CliHeadlessProvider::new(
         CliBackendKind::OpenCode,

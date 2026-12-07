@@ -52,6 +52,7 @@ async fn title_run(provider: &Provider, input: &str, reply: &str) -> Result<Stri
             prompt_cache_key: None,
             system_layers: None,
             mcp_bridge: None,
+            cli_sandbox: Default::default(),
         },
         crate::tracing::Purpose::RunTitle,
         None,

@@ -157,6 +157,21 @@ pub struct McpBridgeEndpoint {
     pub tool_names: Vec<String>,
 }
 
+/// What a headless CLI's own built-in tools (its shell and file editing, not RushDino's tools on
+/// the MCP bridge) may change during one request. RushDino decides it for each turn and every CLI
+/// adapter turns it into that CLI's own flags on every call, so the operator's personal CLI
+/// config (for example `sandbox_mode` in `~/.codex/config.toml`) never widens it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum CliSandbox {
+    /// Read anywhere, write nowhere. Requests without a turn workspace: background calls and Main
+    /// outside a Space, whose workspace is the runtime home.
+    #[default]
+    ReadOnly,
+    /// Write only inside `root` and the system temp folders, without network; the CLI starts
+    /// in `root`. `root` is the turn's workspace: its Space folder, or a teammate's own folder.
+    WorkspaceWrite { root: std::path::PathBuf },
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ChatRequest {
     pub messages: Vec<Message>,
@@ -171,6 +186,10 @@ pub struct ChatRequest {
     pub system_layers: Option<Vec<String>>,
     #[serde(skip)]
     pub mcp_bridge: Option<McpBridgeEndpoint>,
+    /// What a headless CLI's own built-in tools may change during this request. Ignored by
+    /// providers that are not local CLIs.
+    #[serde(skip)]
+    pub cli_sandbox: CliSandbox,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

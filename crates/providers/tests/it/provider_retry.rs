@@ -73,6 +73,7 @@ fn request() -> ChatRequest {
         prompt_cache_key: None,
         system_layers: None,
         mcp_bridge: None,
+        cli_sandbox: Default::default(),
     }
 }
 
