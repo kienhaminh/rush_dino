@@ -16,7 +16,7 @@ use crate::models::{
     ConversationUpdates, CreateConversationRequest, DictationCapabilities, HealthResponse,
     InputRequestDecision, InputRequestResponse, InputRequestStatus, PersistAgentRequest,
     ProviderProfileSummary, RunDetailResponse, SubscriptionMetrics, SystemCapabilitiesResponse,
-    TeamActivityPage, UpdateMode, UpdateStatusSnapshot,
+    TeamActivityPage, TeamRoomListResponse, UpdateMode, UpdateStatusSnapshot,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
@@ -630,6 +630,18 @@ impl ApiClient {
             let _ = write!(path, "&before={}", Self::path_segment(cursor));
         }
         self.get(&path).await
+    }
+
+    /// The team rooms opened from one chat, with their members, tasks and posts.
+    pub async fn list_team_rooms(
+        &self,
+        conversation_id: &str,
+    ) -> Result<TeamRoomListResponse, ApiError> {
+        self.get(&format!(
+            "/api/rooms?conversation={}&limit=20",
+            Self::path_segment(conversation_id)
+        ))
+        .await
     }
 
     pub async fn assign_agent_work(&self, agent_id: &str, message: &str) -> Result<Value, ApiError> {

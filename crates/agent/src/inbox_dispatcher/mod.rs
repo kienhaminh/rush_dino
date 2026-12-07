@@ -170,6 +170,9 @@ impl InboxDispatcher {
                     if let Err(error) = self.tick_agent_loops().await {
                         tracing::warn!(%error, "agent loops heartbeat tick error");
                     }
+                    if let Err(error) = crate::team_room::Rooms::new(self.store.clone()).tick().await {
+                        tracing::warn!(%error, "team rooms heartbeat tick error");
+                    }
                 }
                 let queue_keys = match self.pending_agents().await {
                     Ok(queue_keys) => queue_keys,

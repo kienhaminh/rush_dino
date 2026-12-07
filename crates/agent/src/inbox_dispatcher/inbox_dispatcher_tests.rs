@@ -1238,3 +1238,78 @@ async fn new_bot_greeting_is_framed_and_answered_to_the_operator() {
 
     let _ = fs::remove_dir_all(&temp_dir);
 }
+
+#[tokio::test]
+async fn a_room_wake_becomes_the_bots_post_without_a_reply() {
+    let pool = make_pool().await;
+    let temp_dir = std::env::temp_dir().join(format!("inbox-dispatcher-{}", uuid::Uuid::new_v4()));
+    fs::create_dir_all(&temp_dir).unwrap();
+    seed_agent(&pool, &temp_dir, "writer", true).await;
+    seed_agent(&pool, &temp_dir, "editor", true).await;
+
+    let store = Arc::new(AgentMessageStore::new(pool.clone()));
+    let rooms = crate::team_room::Rooms::new(store.clone());
+    let view = rooms
+        .open(crate::team_room::OpenRoom {
+            lead: "main".to_owned(),
+            requester: "operator".to_owned(),
+            title: "Launch post".to_owned(),
+            brief: "Write the launch post.".to_owned(),
+            members: vec!["writer".to_owned(), "editor".to_owned()],
+            discuss: true,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let wake = store.inbox("writer", true).await.unwrap();
+    assert_eq!(wake.len(), 1);
+
+    let registry = Arc::new(ToolRegistry::new());
+    let session_ctx = Arc::new(SessionToolContext::new(vec![]));
+    let dispatcher = InboxDispatcher::new(
+        turn_ctx(
+            &pool,
+            &temp_dir,
+            spawn_sse_provider("Lead with the customer story.").await,
+            Arc::downgrade(&registry),
+            Arc::downgrade(&session_ctx),
+        )
+        .await,
+        store.clone(),
+        Arc::new(AgentTaskMemory::new(pool.clone())),
+        temp_dir.clone(),
+        Arc::new(tokio::sync::Notify::new()),
+        crate::safety::test_safety().await,
+    );
+    dispatcher
+        .process_agent(&wake[0].to_agent)
+        .await
+        .unwrap();
+
+    let view = rooms.view(&view.room.id).await.unwrap().unwrap();
+    let post = view
+        .posts
+        .iter()
+        .find(|p| p.author == "writer")
+        .expect("the turn's answer is the writer's analysis");
+    assert_eq!(post.kind, crate::team_room::PostKind::Analysis);
+    assert_eq!(post.body, "Lead with the customer story.");
+    let all = store.list_all(20).await.unwrap();
+    assert!(
+        all.iter()
+            .all(|m| m.reply_to_message_id.as_deref() != Some(wake[0].id.as_str())),
+        "no reply goes back to the room: {all:?}"
+    );
+    assert_eq!(
+        store.get(&wake[0].id).await.unwrap().unwrap().state,
+        AgentMessageState::Processed
+    );
+    let turn: String = sqlx::query_scalar("SELECT content FROM messages WHERE id = ?1")
+        .bind(format!("inbox-user:{}", wake[0].id))
+        .fetch_one(pool.as_ref())
+        .await
+        .unwrap();
+    assert!(turn.starts_with("[Team room: Launch post]"), "{turn}");
+
+    let _ = fs::remove_dir_all(&temp_dir);
+}

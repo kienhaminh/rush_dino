@@ -51,7 +51,11 @@ impl AgentMessageStore {
     }
 
     pub async fn send_structured(&self, opts: SendMessageOptions) -> Result<AgentMessage> {
-        let id = Uuid::new_v4().to_string();
+        let id = opts
+            .id
+            .clone()
+            .filter(|id| !id.trim().is_empty())
+            .unwrap_or_else(|| Uuid::new_v4().to_string());
         let now = Utc::now().to_rfc3339();
 
         let root_chat_conversation_id = opts.root_chat_conversation_id;

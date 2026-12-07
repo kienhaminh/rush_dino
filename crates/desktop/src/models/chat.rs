@@ -140,8 +140,9 @@ const AGENT_TURN_END: &str = ", not the user]\n\n";
 const BATCH_SENDER_MARK: &str = "### Message from `";
 /// Actors that are the app itself, not a bot: a retry after a failure and a routine.
 const APP_ACTORS: [&str; 2] = ["recovery", "loop"];
-/// Prefixes of the app's own senders: an outside chat and an event trigger.
-const APP_SENDER_PREFIXES: [&str; 2] = ["channel:", "trigger:"];
+/// Prefixes of the app's own senders: an outside chat, an event trigger, and a team room step
+/// (the room's card in the chat shows it instead).
+const APP_SENDER_PREFIXES: [&str; 3] = ["channel:", "trigger:", "system:room"];
 
 /// The bots whose message started a turn of Dino's, or `None` when `content` is the
 /// operator's own words. A batch names each sender once, in order; a turn the app itself

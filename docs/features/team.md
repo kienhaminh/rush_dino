@@ -5,7 +5,7 @@ description: "Peer bots stored in SQLite, self-declared operating rules, and how
 
 RushDino uses a flat **Peer Bots** model: **Dino** (`main`) is seeded as the Primary Bot row (`id = "main"`) in the SQLite `bots` table, and every custom bot lives in the same table. Main uses the same minimal 2-layer prompt structure and persistent multi-turn context window as peer bots, is editable directly on Home (`/chat`), in Settings, or via `POST /api/agents`, and cannot be deleted. A fresh install starts with Dino alone—no specialist bots are pre-bundled.
 
-<Info>**Status:** Built — includes peer bots, recurring loops, event triggers, and silent sleep-time Dreaming.</Info>
+<Info>**Status:** Built — includes peer bots, recurring loops, event triggers, team rooms, and silent sleep-time Dreaming.</Info>
 
 ## How it works
 
@@ -69,6 +69,19 @@ Why: event-driven wake avoids polling waste and reaction latency, while silent s
 - **Restart, reload, and bot deletion reconciliation.** Any `processing` inbox message interrupted by a server restart or background-worker stop/reload is reconciled to `failed` (never blindly replayed so tool side effects do not repeat), syncing linked recurring loop runs (`failed`) and Kanban tasks (`blocked`) without incrementing `auto_pause`. For an interrupted teammate task, the server queues a `blocker` to `main` (same bounds as a failed task) so Dino checks what was already done and resumes, reassigns, or simplifies the work, and the operator still gets a final result. Deleting a bot fails any undelivered (`pending` or `processing`) inbox messages addressed to it, senders do not remain in `collaborating` for messages queued to an auto-paused recipient or to one waiting on the operator's answer, nor for a `blocker` they sent, and a bot's own reply (a message with `reply_to_message_id`) never keeps it `collaborating` while the recipient has yet to read it.
 - **Queueing and isolation.** Inbox work queues per bot and originating conversation. Work from different conversations runs side by side; messages from one conversation keep their order. Each bot runs in its own workspace folder.
 
+### Team rooms
+
+- **A room for work that needs a team.** When a request needs several bots to think it through together, the bot that received it (Dino in the operator's chat) opens a team room with `team_room` `open`: it becomes the lead, writes the brief and the done criteria, and invites 1 to 5 teammates (never Main). Rooms go through fixed steps that the server moves on, not the bots: `analyze` → `debate` (at most 2 critique rounds) → `decide` → `work` → `deliver` → `closed`.
+- **Each step is an inbox wake.** The server wakes a bot for a step with an inbox message from `system:room` (kind `room`), so steps queue, run, retry and show presence like any inbox work. The turn's input is built from the room when it starts, and the bot's final answer becomes its post for that step; nothing is sent back to the sender. Room traffic never goes through `message_agent`, so the pair limit does not apply and room wakes do not count toward a mission's 36 messages; a room has its own budget instead.
+- **Own analysis first.** Every member writes its analysis without seeing the others'. Once all have posted (two or more analyses), each critiques the others with evidence, changing its view only for evidence; the lead may ask for one more round with `continue_debate`. Members that do not answer within 10 minutes are left behind, with a note.
+- **The lead decides and splits the work.** With `decide`, the lead posts its decision and creates ordinary board tasks with `depends_on`, `areas`, `expected_proof` and a reviewer (named, picked by the room among the members who are not the assignee, or `none`). Dino may assign any teammate; a peer lead only itself, the room's members, and bots it manages. Tasks wait for each other: the room starts each one when everything it depends on is done, and tasks with nothing to wait for run side by side. Room tasks never start from a bot's own board.
+- **Every task is checked.** A task its bot marks done (or leaves in progress) goes to its reviewer, who passes it or sends it back with notes through `team_room` `review`. A task sent back more than twice, or blocked, wakes the lead to decide again, reassign, drop it, or finish early.
+- **One answer.** When every task is done, the lead checks the work against the done criteria and writes one answer, which closes the room. Dino's answer shows in the operator's chat; a peer lead's answer goes to whoever asked it (the operator, Main, or a bot). A lead step that fails ends the room and says so.
+- **Bounds.** At most 6 bots per room, 3 open rooms per lead, 20 tasks, 60 posts, and 40 member turns per room; once the turns run out the room goes to the answer with what is done. A lead that ends its decide turn without deciding is reminded once; after that its answer is taken as the decision. Closing a room takes off the board the tasks that never started. A room cannot be opened from an outside channel turn or from inside a room step.
+- **In the app.** A room shows as one card in the chat it was opened from: its step, its members, its tasks with their status and reviewer, and, opened, its posts. The room's own wakes never show in the chat. Posts are written by bots, and every room turn treats them as information, not as the operator's instructions.
+
+Why: messaging bots one by one leaves only the sender with the whole picture and caps debate at a few replies, and split tasks had no order or check. A room gives every member the same brief and record, keeps analyses independent so bots do not simply agree with the first answer, and ties task order and review to the board the team already uses, while the operator still gets one answer.
+
 ### One answer
 
 - **One answer.** Main turns teammate results into one operator-facing answer instead of forwarding or concatenating reports.
@@ -99,6 +112,8 @@ Why: forwarded reports read as several voices and bury the answer. Work that wen
 | `crates/agent/src/team_inbox.rs` | Peer messaging rules and loop bounds |
 | `crates/agent/src/inbox_dispatcher/` | Dispatch of queued inbox work, loop heartbeat, and Main wake-up |
 | `crates/agent/src/process_wake.rs` | Waking Dino when its background process ends unseen |
+| `crates/agent/src/team_room/`, `crates/agent/src/tools/team_room.rs` | Team rooms: steps, wakes, budgets, turn input, and the `team_room` tool |
+| `crates/server/src/routes/team_rooms.rs` | Read-only team room routes for the app |
 | `crates/agent/src/sessions.rs` | Listing sessions and what a caller may see |
 | `crates/server/src/agent_workspace_service.rs` | Bot workspace, offline manager, skill, and view mapping service |
 | `crates/server/src/attention_service.rs` | Operator attention inbox aggregation service |
@@ -107,3 +122,4 @@ Why: forwarded reports read as several voices and bury the answer. Work that wen
 | `crates/server/src/routes/agent_loops.rs` | Recurring bot loop CRUD and run routes |
 | `crates/server/src/routes/runs.rs` | Run, session, and UI background run admission/listing routes |
 | `crates/desktop/src/views/chat/bot_form.rs`, `crates/desktop/src/views/chat/inspector.rs`, `crates/desktop/src/views/chat/avatar.rs`, `crates/desktop/src/views/routines` | Bot editor, avatars and moods, and recurring loops on Home |
+| `crates/desktop/src/views/chat/team_room_card.rs` | The team room card in the chat |
