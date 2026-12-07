@@ -1007,8 +1007,8 @@ impl AppState {
         .detach();
     }
 
-    /// Re-polls board tasks every [`BOARD_REFRESH`] while the Board is the open page, and the
-    /// open Space's results and presence while Spaces is.
+    /// Re-polls board tasks every [`BOARD_REFRESH`] while the Board is the open page, the open
+    /// Space's tree, results and presence while Spaces is, and presence for open file windows.
     fn start_board_refresh(&mut self, cx: &mut Context<Self>) {
         if std::mem::replace(&mut self.board_refresh_started, true) {
             return;
@@ -1022,6 +1022,14 @@ impl AppState {
                     }
                     if state.server_status.is_ready() && state.active_section == NavSection::Spaces {
                         state.refresh_space_activity(cx);
+                        // Files bots made or renamed show without leaving the page.
+                        if let Some(id) = state.spaces.selected_space().map(|s| s.id.clone()) {
+                            state.load_space_tree(&id, cx);
+                        }
+                    }
+                    if state.server_status.is_ready() {
+                        // Open file windows show who is in their file from any page.
+                        state.refresh_window_presence(cx);
                     }
                 });
                 if alive.is_err() {

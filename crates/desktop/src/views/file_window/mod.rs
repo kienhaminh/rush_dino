@@ -20,7 +20,7 @@ use gpui_kit_assets::IconName as KitIcon;
 use serde_json::Value;
 
 use crate::models::canvas::CanvasState;
-use crate::models::spaces::{FileDetail, FileKind, FileMessageRequest, file_name, file_team};
+use crate::models::spaces::{FileDetail, FileKind, FileMessageRequest, file_name, file_team, space_relative_path};
 use crate::models::team_thread::{ThreadMessages, timeline, turn_active};
 use crate::models::{AgentSummary, InputRequest};
 use crate::shell::{TRAFFIC_LIGHTS_CLEARANCE, TRAFFIC_LIGHTS_ORIGIN, WINDOW_HEADER_HEIGHT, window_drag, window_drag_tracker};
@@ -39,11 +39,13 @@ impl AppState {
     /// Opens a file in its own window, or brings its open window to the front. Kinds no file
     /// window edits (images, PDFs, audio, others) open in the system's app.
     pub fn open_file_window(&mut self, space_id: &str, path: &str, cx: &mut Context<Self>) {
+        // Links come from bots: only a path inside the Space opens.
+        if !space_relative_path(path) {
+            return;
+        }
         let kind = self.file_kind(space_id, path);
         if !kind.opens_in_window() {
-            if let Some(space) = self.spaces.space(space_id) {
-                let _ = open::that(std::path::Path::new(&space.path).join(path));
-            }
+            self.open_outside(space_id, path, kind);
             return;
         }
         let key = (space_id.to_owned(), path.to_owned());
@@ -76,6 +78,24 @@ impl AppState {
             }
             Err(err) => self.spaces.action_error = Some(format!("Could not open the file: {err}")),
         }
+    }
+
+    /// A file no window edits: images, PDFs and audio open in the system's viewer; anything
+    /// else (an app, a script, a folder) is only shown in Finder, never run.
+    fn open_outside(&mut self, space_id: &str, path: &str, kind: FileKind) {
+        let Some(space) = self.spaces.space(space_id) else { return };
+        let (Ok(root), Ok(full)) = (
+            std::fs::canonicalize(&space.path),
+            std::fs::canonicalize(std::path::Path::new(&space.path).join(path)),
+        ) else {
+            return;
+        };
+        if !full.starts_with(&root) {
+            return;
+        }
+        let viewable = matches!(kind, FileKind::Image | FileKind::Pdf | FileKind::Audio) && full.is_file();
+        let target = if viewable { full } else { full.parent().map_or(root, std::path::Path::to_path_buf) };
+        let _ = open::that(target);
     }
 
     /// A path's kind as its Space's tree lists it, else by its extension.
@@ -131,6 +151,12 @@ pub struct FileWindow {
     text: text::TextState,
     focus: FocusHandle,
     window_handle: gpui::AnyWindowHandle,
+    /// The server connection the window opened on.
+    connection: u64,
+    /// The user chose to close without saving, or the save before closing landed.
+    close_confirmed: bool,
+    /// Close the window once the pending save lands.
+    close_after_save: bool,
     _poll: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
@@ -145,7 +171,7 @@ impl FileWindow {
         cx: &mut Context<Self>,
     ) -> Self {
         let composer = cx.new(|cx| {
-            Composer::new(app_state.clone(), "file-composer", "Ask the team, @ to tag…", window, cx)
+            Composer::new(app_state.clone(), "file-composer", "Ask the team, @ to tag…", window, cx).hold_until_sent()
         });
         let composer_sub = cx.subscribe(&composer, |this, _, event: &ComposerEvent, cx| match event {
             ComposerEvent::Send(message) => this.send(message.clone().into_text(), cx),
@@ -153,14 +179,28 @@ impl FileWindow {
         });
         let text = text::TextState::new(kind, window, cx);
         let text_sub = text.subscribe(window, cx);
+        let handle = window.window_handle();
         let poll = cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(POLL).await;
-                if this.update(cx, |this, cx| this.refresh(cx)).is_err() {
+                // A window whose Space was removed, or whose server was switched, closes.
+                let Ok(orphaned) = this.update(cx, |this, cx| {
+                    let orphaned = this.orphaned(cx);
+                    if !orphaned {
+                        this.refresh(cx);
+                    }
+                    orphaned
+                }) else {
+                    break;
+                };
+                if orphaned {
+                    let _ = handle.update(cx, |_, window, _| window.remove_window());
                     break;
                 }
             }
         });
+        let connection = app_state.read(cx).connection_generation;
+        Self::guard_close(window, cx);
         let key = (space_id.clone(), path.clone());
         let release = cx.on_release(move |this: &mut Self, cx: &mut App| {
             let key = key.clone();
@@ -184,6 +224,9 @@ impl FileWindow {
             text,
             focus: cx.focus_handle(),
             window_handle: window.window_handle(),
+            connection,
+            close_confirmed: false,
+            close_after_save: false,
             _poll: poll,
             _subscriptions: vec![composer_sub, release],
         };
@@ -191,6 +234,57 @@ impl FileWindow {
         this.open(cx);
         this.load_contents(cx);
         this
+    }
+
+    /// The Space is gone from a loaded list, or the app now talks to another server.
+    fn orphaned(&self, cx: &App) -> bool {
+        let state = self.app_state.read(cx);
+        state.connection_generation != self.connection
+            || (state.spaces.loaded && state.spaces.list_error.is_none() && state.spaces.space(&self.space_id).is_none())
+    }
+
+    /// Closing with unsaved text asks first: save, don't save, or cancel.
+    fn guard_close(window: &mut Window, cx: &mut Context<Self>) {
+        let weak = cx.weak_entity();
+        window.on_window_should_close(cx, move |window, cx| {
+            let Some(this) = weak.upgrade() else { return true };
+            let unsaved = {
+                let view = this.read(cx);
+                !view.close_confirmed && !view.orphaned(cx) && view.text.dirty(cx)
+            };
+            if !unsaved {
+                return true;
+            }
+            let name = file_name(&this.read(cx).path).to_owned();
+            let answer = window.prompt(
+                gpui::PromptLevel::Warning,
+                &format!("Save changes to {name}?"),
+                Some("Your changes are lost if you don't save them."),
+                &["Save", "Don't save", "Cancel"],
+                cx,
+            );
+            let weak = this.downgrade();
+            window
+                .spawn(cx, async move |cx| {
+                    let Ok(choice) = answer.await else { return };
+                    let _ = cx.update(|window, cx| {
+                        let Some(this) = weak.upgrade() else { return };
+                        match choice {
+                            0 => this.update(cx, |this, cx| {
+                                this.close_after_save = true;
+                                this.save_text(window, cx);
+                            }),
+                            1 => {
+                                this.update(cx, |this, _| this.close_confirmed = true);
+                                window.remove_window();
+                            }
+                            _ => {}
+                        }
+                    });
+                })
+                .detach();
+            false
+        });
     }
 
     fn api(&self, cx: &App) -> Option<std::sync::Arc<crate::client::ApiClient>> {
@@ -311,10 +405,10 @@ impl FileWindow {
     }
 
     fn send(&mut self, message: String, cx: &mut Context<Self>) {
-        let Some(api) = self.api(cx) else { return };
-        if self.sending {
+        let Some(api) = self.api(cx).filter(|_| !self.sending) else {
+            self.finish_composer(false, cx);
             return;
-        }
+        };
         self.sending = true;
         self.error = None;
         let request = FileMessageRequest { path: self.path.clone(), message, selection: self.selection_label() };
@@ -326,12 +420,26 @@ impl FileWindow {
             async move { api.space_file_message(&id, request, run_id.as_deref()).await },
             |this, result, cx| {
                 this.sending = false;
+                let ok = result.is_ok();
                 match result {
                     Ok(_) => this.refresh(cx),
                     Err(err) => this.error = Some(err.message),
                 }
+                this.finish_composer(ok, cx);
             },
         );
+    }
+
+    /// Tells the chat box whether its held message reached the server.
+    /// Deferred, since a send can fail while the window is still handling the chat box's event.
+    fn finish_composer(&mut self, ok: bool, cx: &mut Context<Self>) {
+        let composer = self.composer.clone();
+        let handle = self.window_handle;
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| {
+                composer.update(cx, |composer, cx| composer.finish_send(ok, window, cx));
+            });
+        });
     }
 
     fn stop(&mut self, cx: &mut Context<Self>) {
@@ -344,9 +452,9 @@ impl FileWindow {
 
     fn reveal(&self, cx: &App) {
         if let Some(space) = self.app_state.read(cx).spaces.space(&self.space_id) {
+            // The folder holding the file, never the file itself: opening it could run it.
             let full = std::path::Path::new(&space.path).join(&self.path);
-            let target = if full.is_dir() { full } else { full.parent().map_or(full.clone(), |p| p.to_path_buf()) };
-            let _ = open::that(target);
+            let _ = open::that(full.parent().unwrap_or(&full));
         }
     }
 

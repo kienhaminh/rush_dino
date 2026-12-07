@@ -13,10 +13,12 @@ pub fn turn_active(state: Option<&ConversationState>, fallback: Option<&str>) ->
         .and_then(|s| s.active_run.as_ref())
         .map(|run| run.state.clone())
         .or_else(|| fallback.map(str::to_owned));
+    // The server's live run states (`RunState`); completed, failed, aborted and anything
+    // unknown have ended.
     live.is_some_and(|state| {
-        !matches!(
+        matches!(
             state.to_ascii_lowercase().as_str(),
-            "completed" | "failed" | "cancelled"
+            "queued" | "running" | "awaiting_approval" | "awaiting_input" | "blocked"
         )
     })
 }

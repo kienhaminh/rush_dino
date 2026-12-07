@@ -117,6 +117,19 @@ impl NewFileKind {
             Self::Doc => "Untitled.md",
         }
     }
+
+    /// The first free name in `parent`: "Untitled.md", then "Untitled 2.md", and so on.
+    pub fn free_name(self, entries: &[TreeEntry], parent: &str) -> String {
+        let (stem, ext) = self.default_name().rsplit_once('.').unwrap_or((self.default_name(), ""));
+        let taken = |name: &str| {
+            let path = join_path(parent, name).to_lowercase();
+            entries.iter().any(|e| e.path.to_lowercase() == path)
+        };
+        (1..)
+            .map(|n| if n == 1 { format!("{stem}.{ext}") } else { format!("{stem} {n}.{ext}") })
+            .find(|name| !taken(name))
+            .unwrap_or_default()
+    }
 }
 
 /// The Space screen's filter tabs.
@@ -219,7 +232,8 @@ pub struct SpaceResult {
 #[serde(rename_all = "camelCase")]
 pub struct SpacePresence {
     pub bot_id: String,
-    #[serde(default)]
+    /// The server sends `null` for a bot without a display name.
+    #[serde(default, deserialize_with = "null_as_default")]
     pub bot_name: String,
     /// The file it works in; `None` when it works from a chat.
     #[serde(default)]
@@ -247,21 +261,30 @@ pub struct SpaceFile {
     pub mission_id: String,
 }
 
-/// A post one bot sent another in a file's team thread ("Dino → Designer · request").
+/// A post one bot sent another in a file's team thread ("Dino → Designer · request"). The
+/// server sends the agent message store's rows as they are, in snake_case.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct TeamPost {
     pub id: String,
     pub from_agent: String,
     pub to_agent: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     pub content: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     pub created_at: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     pub state: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     pub kind: String,
+}
+
+/// A field the server may send as `null`, read as its default.
+fn null_as_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Default + Deserialize<'de>,
+{
+    Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -298,6 +321,9 @@ pub struct FileBody {
     pub truncated: bool,
     #[serde(default)]
     pub content: Option<String>,
+    /// The version a save names as `expectedModifiedAt`, so it never overwrites a newer one.
+    #[serde(default)]
+    pub modified_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -306,8 +332,6 @@ pub struct FileContent {
     #[serde(default)]
     pub kind: FileKind,
     pub file: FileBody,
-    #[serde(default)]
-    pub modified_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -612,8 +636,7 @@ pub fn message_link(href: &str) -> MessageLink {
         && let Some((space_id, path)) = rest.split_once('/')
         && !space_id.is_empty()
         && let Some(path) = percent_decode(path)
-        && !path.is_empty()
-        && !path.split('/').any(|seg| seg == "..")
+        && space_relative_path(&path)
     {
         return MessageLink::SpaceFile { space_id: space_id.to_owned(), path };
     }
@@ -622,6 +645,17 @@ pub fn message_link(href: &str) -> MessageLink {
     } else {
         MessageLink::Ignored
     }
+}
+
+/// A path a Space link may name: relative to the Space folder and staying inside it. A bot
+/// writes these links, so an absolute path (`/Applications/X.app`, `C:\…`, `\\host`), a
+/// `..` step, an empty or `.` step, a backslash or a control character is refused.
+pub fn space_relative_path(path: &str) -> bool {
+    !path.is_empty()
+        && !path.starts_with('/')
+        && !path.contains(['\\', ':'])
+        && !path.chars().any(char::is_control)
+        && path.split('/').all(|seg| !seg.is_empty() && seg != "." && seg != "..")
 }
 
 /// The link a file's chip in a message points at.
@@ -634,6 +668,40 @@ pub fn space_file_link(space_id: &str, path: &str) -> String {
         })
         .collect();
     format!("rushdino://space/{space_id}/{encoded}")
+}
+
+/// A sent message as its bubble shows it: each Space file tag the chat box wrote as
+/// `[label](rushdino://space/...)` reads `@label` again.
+pub fn tags_as_text(content: &str) -> std::borrow::Cow<'_, str> {
+    if !content.contains("](rushdino://space/") {
+        return std::borrow::Cow::Borrowed(content);
+    }
+    let mut out = String::with_capacity(content.len());
+    let mut rest = content;
+    while let Some(open) = rest.find('[') {
+        let after = &rest[open + 1..];
+        let tag = after.find("](rushdino://space/").and_then(|close| {
+            let label = &after[..close];
+            let link = &after[close + 2..];
+            let end = link.find(')')?;
+            let well_formed = !label.contains(['[', ']', '\n']) && !link[..end].contains(char::is_whitespace);
+            well_formed.then_some((label, close + 2 + end + 1))
+        });
+        match tag {
+            Some((label, len)) => {
+                out.push_str(&rest[..open]);
+                out.push('@');
+                out.push_str(label);
+                rest = &after[len..];
+            }
+            None => {
+                out.push_str(&rest[..=open]);
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    std::borrow::Cow::Owned(out)
 }
 
 /// Decodes `%XX` escapes; `None` when one is malformed or the result is not UTF-8.

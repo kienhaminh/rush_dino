@@ -39,6 +39,8 @@ pub(super) struct SongState {
     error: Option<String>,
     modified_at: Option<String>,
     saving: bool,
+    /// A change made while a save was in flight; it saves once that one lands.
+    unsaved: bool,
     tab: SongTab,
     /// The picked section, and the picked lyric line in it.
     section: Option<usize>,
@@ -104,10 +106,10 @@ impl FileWindow {
             let state = &mut this.song;
             match result {
                 Ok(content) => {
-                    if content.modified_at.is_some() && content.modified_at == state.modified_at {
+                    if content.file.modified_at.is_some() && content.file.modified_at == state.modified_at {
                         return;
                     }
-                    state.modified_at = content.modified_at;
+                    state.modified_at = content.file.modified_at;
                     match Song::parse(content.file.content.as_deref().unwrap_or("")) {
                         Ok(song) => {
                             if state.section.is_none_or(|ix| ix >= song.sections.len()) {
@@ -128,6 +130,12 @@ impl FileWindow {
 
     fn save_song(&mut self, cx: &mut Context<Self>) {
         let (Some(api), Some(song)) = (self.api(cx), self.song.song.as_ref()) else { return };
+        // One save at a time, each naming the version the last one wrote.
+        if self.song.saving {
+            self.song.unsaved = true;
+            return;
+        }
+        self.song.unsaved = false;
         let content = song.to_text();
         let expected = self.song.modified_at.clone();
         let (id, path) = (self.space_id.clone(), self.path.clone());
@@ -141,10 +149,18 @@ impl FileWindow {
                 match result {
                     Ok(answer) => {
                         this.song.modified_at = answer.get("modifiedAt").and_then(|v| v.as_str()).map(str::to_owned);
+                        if this.song.unsaved {
+                            this.save_song(cx);
+                        }
                     }
                     Err(err) => {
-                        // Someone else wrote it: show theirs.
-                        this.song.error = Some(err.message);
+                        // Someone else wrote it first: show theirs, and say the change was not kept.
+                        this.song.unsaved = false;
+                        this.song.error = Some(if err.status_code == Some(409) {
+                            "The song changed while you edited it. Your last change was not saved.".to_owned()
+                        } else {
+                            err.message
+                        });
                         this.song.modified_at = None;
                         this.load_song(cx);
                     }

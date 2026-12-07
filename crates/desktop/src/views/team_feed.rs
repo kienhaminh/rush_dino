@@ -233,7 +233,7 @@ fn user_bubble(m: &ChatMessage, now: chrono::DateTime<chrono::Local>, rush: Rush
                 .bg(rush.user_bubble)
                 .text_color(rush.on_user_bubble)
                 .text_size(TYPE_BODY)
-                .child(operator_text(&m.content).to_owned()),
+                .child(crate::models::spaces::tags_as_text(operator_text(&m.content)).into_owned()),
         )
         .when_some(time, |this, t| {
             this.child(div().font_family(crate::fonts::MONO_FONT_FAMILY).text_size(TYPE_MICRO).text_color(rush.text_subtle).child(t))

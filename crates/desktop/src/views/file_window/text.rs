@@ -25,13 +25,15 @@ pub(super) struct TextState {
     saving: bool,
     /// The file changed on disk while the user had edits open.
     stale: bool,
+    /// The user was told a save would overwrite a newer version; the next save does.
+    overwrite: bool,
 }
 
 impl TextState {
     pub fn new(kind: FileKind, window: &mut Window, cx: &mut Context<FileWindow>) -> Self {
         let input = matches!(kind, FileKind::Doc | FileKind::Code | FileKind::Text)
             .then(|| cx.new(|cx| TextareaState::new(window, cx).placeholder("Empty file")));
-        Self { input, saved: None, modified_at: None, note: None, error: None, saving: false, stale: false }
+        Self { input, saved: None, modified_at: None, note: None, error: None, saving: false, stale: false, overwrite: false }
     }
 
     pub fn subscribe(&self, window: &mut Window, cx: &mut Context<FileWindow>) -> Option<Subscription> {
@@ -43,7 +45,7 @@ impl TextState {
         }))
     }
 
-    fn dirty(&self, cx: &gpui::App) -> bool {
+    pub fn dirty(&self, cx: &gpui::App) -> bool {
         match (&self.input, &self.saved) {
             (Some(input), Some(saved)) => input.read(cx).value().as_ref() != saved.as_str(),
             _ => false,
@@ -62,7 +64,7 @@ impl FileWindow {
             let text = &mut this.text;
             match result {
                 Ok(content) => {
-                    if content.modified_at.is_some() && content.modified_at == text.modified_at {
+                    if content.file.modified_at.is_some() && content.file.modified_at == text.modified_at {
                         return;
                     }
                     if content.file.binary {
@@ -75,7 +77,7 @@ impl FileWindow {
                         return;
                     }
                     let body = content.file.content.unwrap_or_default();
-                    text.modified_at = content.modified_at;
+                    text.modified_at = content.file.modified_at;
                     text.saved = Some(body.clone());
                     text.stale = false;
                     text.error = None;
@@ -102,7 +104,7 @@ impl FileWindow {
         }
         let Some(api) = self.api(cx) else { return };
         let content = input.read(cx).value().to_string();
-        let expected = if self.text.stale { None } else { self.text.modified_at.clone() };
+        let expected = if self.text.overwrite { None } else { self.text.modified_at.clone() };
         let (id, path) = (self.space_id.clone(), self.path.clone());
         self.text.saving = true;
         let saved = content.clone();
@@ -110,21 +112,32 @@ impl FileWindow {
             &self.app_state,
             cx,
             async move { api.space_write_file(&id, &path, content, expected).await },
-            move |this, result, _| {
-                let text = &mut this.text;
-                text.saving = false;
+            move |this, result, cx| {
+                this.text.saving = false;
                 match result {
                     Ok(answer) => {
+                        let text = &mut this.text;
                         text.saved = Some(saved);
                         text.modified_at = answer.get("modifiedAt").and_then(|v| v.as_str()).map(str::to_owned);
                         text.stale = false;
+                        text.overwrite = false;
                         text.error = None;
+                        if this.close_after_save {
+                            this.close_confirmed = true;
+                            let _ = this.window_handle.update(cx, |_, window, _| window.remove_window());
+                        }
                     }
                     Err(err) if err.status_code == Some(409) => {
+                        this.close_after_save = false;
+                        let text = &mut this.text;
                         text.stale = true;
+                        text.overwrite = true;
                         text.error = Some("Someone changed this file since you opened it. Save again to keep your version.".to_owned());
                     }
-                    Err(err) => text.error = Some(err.message),
+                    Err(err) => {
+                        this.close_after_save = false;
+                        this.text.error = Some(err.message);
+                    }
                 }
             },
         );
@@ -134,6 +147,8 @@ impl FileWindow {
         self.text.modified_at = None;
         self.text.saved = None;
         self.text.stale = false;
+        self.text.overwrite = false;
+        self.text.error = None;
         if let Some(input) = self.text.input.clone() {
             self.set_input_text(&input, String::new(), cx);
         }

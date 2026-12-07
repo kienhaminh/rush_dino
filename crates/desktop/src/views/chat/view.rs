@@ -595,7 +595,7 @@ impl Render for ChatView {
                 .map(|a| a.name.trim())
                 .filter(|n| !n.is_empty())
                 .unwrap_or(if bot_id == "main" { "Dino" } else { bot_id });
-            format!("Message {bot_name}…")
+            format!("Message {bot_name}, @ to tag…")
         };
         if next_placeholder != self.last_composer_placeholder {
             self.last_composer_placeholder = next_placeholder.clone();

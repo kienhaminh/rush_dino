@@ -176,11 +176,7 @@ impl SpacesView {
             return;
         }
         self.target_folder = Some((space.id.clone(), entry.parent().to_owned()));
-        if entry.kind.opens_in_window() {
-            self.app_state.update(cx, |state, cx| state.open_file_window(&space.id, &entry.path, cx));
-        } else {
-            let _ = open::that(std::path::Path::new(&space.path).join(&entry.path));
-        }
+        self.app_state.update(cx, |state, cx| state.open_file_window(&space.id, &entry.path, cx));
     }
 
     fn on_key(&mut self, event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -234,6 +230,7 @@ impl SpacesView {
                 let active = busy.contains(&space.id);
                 let id = space.id.clone();
                 let remove_id = space.id.clone();
+                let space_name = space.name.clone();
                 let folder = space.path.clone();
                 let app_state = self.app_state.clone();
                 h_flex()
@@ -257,12 +254,27 @@ impl SpacesView {
                         let folder = folder.clone();
                         let app_state = app_state.clone();
                         let remove_id = remove_id.clone();
+                        let name = space_name.clone();
                         menu.item(PopupMenuItem::new("Show in Finder").on_click(move |_, _, _| {
                             let _ = open::that(&folder);
                         }))
                         .separator()
-                        .item(PopupMenuItem::new("Remove from RushDino").on_click(move |_, _, cx| {
-                            app_state.update(cx, |state, cx| state.remove_space(remove_id.clone(), cx));
+                        .item(PopupMenuItem::new("Remove from RushDino").on_click(move |_, window, cx| {
+                            // Removing stops the bots at work in it, so it asks first.
+                            let answer = window.prompt(
+                                gpui::PromptLevel::Warning,
+                                &format!("Remove {name} from RushDino?"),
+                                Some("The folder and its files stay on disk. Bots working in it stop, and its file windows close."),
+                                &["Remove", "Cancel"],
+                                cx,
+                            );
+                            let (app_state, remove_id) = (app_state.clone(), remove_id.clone());
+                            cx.spawn(async move |cx| {
+                                if answer.await == Ok(0) {
+                                    app_state.update(cx, |state, cx| state.remove_space(remove_id, cx));
+                                }
+                            })
+                            .detach();
                         }))
                     })
                     .into_any_element()
@@ -580,7 +592,7 @@ impl SpacesView {
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if let Some(path) = &item.path {
                         this.app_state.update(cx, |state, cx| state.open_file_window(&space_id, path, cx));
-                    } else if let Some(url) = &item.url {
+                    } else if let Some(url) = item.url.as_deref().filter(|u| u.starts_with("https://") || u.starts_with("http://")) {
                         let _ = open::that(url);
                     }
                 }))
@@ -695,7 +707,7 @@ impl SpacesView {
 
         let files_col = v_flex()
             .flex_1()
-            .min_w_0()
+            .min_w(px(280.0))
             .gap(px(SECTION_GAP))
             .child(
                 h_flex()
@@ -717,14 +729,25 @@ impl SpacesView {
                             .child(space.name.clone()),
                     )
                     .child(div().text_color(rush.text_subtle).child("/"))
-                    .child(div().text_color(rush.text_subtle).child(breadcrumb_tail))
-                    .child(div().ml_auto().text_size(TYPE_MICRO).text_color(rush.text_subtle).child("each file opens its own window")),
+                    .child(div().min_w_0().truncate().text_color(rush.text_subtle).child(breadcrumb_tail))
+                    .child(
+                        div()
+                            .ml_auto()
+                            .min_w_0()
+                            .flex_shrink(1.0)
+                            .truncate()
+                            .text_size(TYPE_MICRO)
+                            .text_color(rush.text_subtle)
+                            .child("each file opens its own window"),
+                    ),
             )
             .child(self.render_tree(&space, rush, cx));
 
         let side_col = v_flex()
-            .w(px(412.0))
-            .flex_shrink_0()
+            .flex_basis(px(412.0))
+            .flex_shrink(1.0)
+            .min_w(px(240.0))
+            .max_w(px(412.0))
             .gap_4()
             .child(
                 v_flex()
@@ -788,7 +811,7 @@ fn column_label(text: &'static str, hint: Option<&'static str>, rush: RushTheme)
         .text_color(rush.text_subtle)
         .child(text)
         .when_some(hint, |this, hint| {
-            this.child(div().ml_auto().text_size(TYPE_MICRO).text_color(rush.text_subtle).child(hint))
+            this.child(div().ml_auto().pl_2().min_w_0().truncate().text_size(TYPE_MICRO).text_color(rush.text_subtle).child(hint))
         })
         .into_any_element()
 }

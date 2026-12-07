@@ -94,6 +94,29 @@ impl AppState {
         );
     }
 
+    /// Rereads who is present in each Space with an open file window, other than the one the
+    /// Spaces page already rereads.
+    pub fn refresh_window_presence(&mut self, cx: &mut Context<Self>) {
+        let Some(api) = self.api.clone() else {
+            return;
+        };
+        let shown = (self.active_section == crate::state::NavSection::Spaces)
+            .then(|| self.spaces.selected_space().map(|s| s.id.clone()))
+            .flatten();
+        let mut ids: Vec<String> = self.file_windows.keys().map(|(space_id, _)| space_id.clone()).collect();
+        ids.sort();
+        ids.dedup();
+        for id in ids.into_iter().filter(|id| Some(id) != shown.as_ref()) {
+            let api = api.clone();
+            let wanted = id.clone();
+            self.spawn_tokio(cx, async move { api.space_presence(&wanted).await }, move |state, result, _| {
+                if let Ok(items) = result {
+                    state.spaces.presence.insert(id, items);
+                }
+            });
+        }
+    }
+
     pub fn select_space(&mut self, id: &str, cx: &mut Context<Self>) {
         if self.spaces.selected.as_deref() != Some(id) {
             self.spaces.selected = Some(id.to_owned());
@@ -184,7 +207,8 @@ impl AppState {
             return;
         };
         let id = space_id.to_owned();
-        let name = kind.default_name().to_owned();
+        let entries = self.spaces.trees.get(space_id).and_then(Load::ready).map(|t| t.entries.as_slice()).unwrap_or_default();
+        let name = kind.free_name(entries, &parent);
         let edit = {
             let (id, parent, name) = (id.clone(), parent.clone(), name.clone());
             async move { api.space_new_file(&id, &parent, &name, kind).await }

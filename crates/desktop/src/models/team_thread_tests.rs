@@ -85,3 +85,13 @@ fn strips_the_file_header_only() {
     assert_eq!(operator_text("[Space: A\nB]\n\nhi"), "[Space: A\nB]\n\nhi");
     assert_eq!(operator_text("plain"), "plain");
 }
+
+#[test]
+fn an_aborted_or_unknown_run_has_ended() {
+    assert!(turn_active(None, Some("running")));
+    assert!(turn_active(None, Some("awaiting_input")));
+    assert!(!turn_active(None, Some("aborted")));
+    assert!(!turn_active(None, Some("completed")));
+    assert!(!turn_active(None, Some("something_new")));
+    assert!(!turn_active(None, None));
+}

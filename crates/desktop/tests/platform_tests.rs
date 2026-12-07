@@ -542,8 +542,9 @@ async fn space_round_trip(api: &ApiClient) {
 
     // A doc saves, and a save against an old version is refused.
     let doc = api.space_read_file(&space.id, "notes/Plan.md").await.expect("GET file");
+    assert!(doc.file.modified_at.is_some(), "the server sends the file version inside `file`");
     let saved = api
-        .space_write_file(&space.id, "notes/Plan.md", "# Plan\n".to_owned(), doc.modified_at.clone())
+        .space_write_file(&space.id, "notes/Plan.md", "# Plan\n".to_owned(), doc.file.modified_at.clone())
         .await
         .expect("PUT file");
     assert!(saved.get("modifiedAt").and_then(|v| v.as_str()).is_some(), "{saved}");
@@ -559,7 +560,7 @@ async fn space_round_trip(api: &ApiClient) {
     if !song.tracks.is_empty() {
         song.set_track_mute(0, true);
     }
-    api.space_write_file(&space.id, "Theme.song", song.to_text(), song_file.modified_at)
+    api.space_write_file(&space.id, "Theme.song", song.to_text(), song_file.file.modified_at)
         .await
         .expect("PUT song");
 

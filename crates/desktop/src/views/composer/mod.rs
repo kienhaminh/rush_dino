@@ -109,6 +109,11 @@ pub struct Composer {
     /// The line above the box while the team works ("Designer is editing App.canvas").
     working_label: Option<String>,
     mention: Option<Mention>,
+    /// The host clears the box itself once the server took the message (`finish_send`), so a
+    /// failed send keeps the text; while a send is out, another one waits.
+    hold_until_sent: bool,
+    /// The text of the send that is out, when the host holds the box.
+    in_flight: Option<String>,
     drag_over: bool,
     /// How many files the drag over the box carries.
     drag_count: usize,
@@ -169,6 +174,8 @@ impl Composer {
             working: false,
             working_label: None,
             mention: None,
+            hold_until_sent: false,
+            in_flight: None,
             drag_over: false,
             drag_count: 0,
             text_width: px(0.0),
@@ -186,6 +193,22 @@ impl Composer {
     pub fn set_placeholder(&mut self, placeholder: impl Into<SharedString>, window: &mut Window, cx: &mut Context<Self>) {
         let placeholder = placeholder.into();
         self.input.update(cx, |input, cx| input.set_placeholder(placeholder, window, cx));
+    }
+
+    /// Keep the text until the host calls [`Self::finish_send`].
+    pub fn hold_until_sent(mut self) -> Self {
+        self.hold_until_sent = true;
+        self
+    }
+
+    /// The held send landed (`ok`) or failed. On success the box clears, unless the user has
+    /// typed something else since.
+    pub fn finish_send(&mut self, ok: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(sent) = self.in_flight.take() else { return };
+        if ok && self.message_text(cx) == sent {
+            self.clear(window, cx);
+        }
+        cx.notify();
     }
 
     pub fn set_working(&mut self, working: bool, label: Option<String>, cx: &mut Context<Self>) {
@@ -309,9 +332,18 @@ impl Composer {
         if text.is_empty() && self.attachments.is_empty() {
             return;
         }
-        let message = ComposerMessage { text, attachments: self.attachments.clone() };
-        cx.emit(ComposerEvent::Send(message));
-        self.clear(window, cx);
+        if self.in_flight.is_some() {
+            return;
+        }
+        let message = ComposerMessage { text: text.clone(), attachments: self.attachments.clone() };
+        if self.hold_until_sent {
+            self.in_flight = Some(text);
+            cx.emit(ComposerEvent::Send(message));
+            cx.notify();
+        } else {
+            cx.emit(ComposerEvent::Send(message));
+            self.clear(window, cx);
+        }
     }
 
     fn attach_with_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -400,8 +432,9 @@ impl Composer {
         }
         let busy = matches!(self.dictation_phase, DictationPhase::Checking | DictationPhase::Connecting);
         base("mic")
+            .bg(rush.fill)
             .text_color(rush.icon)
-            .hover(|s| s.bg(rush.fill).text_color(rush.text))
+            .hover(|s| s.bg(rush.selection).text_color(rush.text))
             .when(!server_ready || busy, |s| s.opacity(0.45))
             .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Dictate").build(window, cx))
             .on_click(cx.listener(|this, _, window, cx| this.toggle_dictation(window, cx)))
