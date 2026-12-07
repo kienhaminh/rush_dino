@@ -12,9 +12,14 @@ use crate::{
     runtime_state::RuntimeState,
 };
 
-/// A fresh turn (`prompt`, pinned to `folder`) or, with `steering`, a message for a running one.
+/// A fresh turn (`prompt`, pinned to `folder`, recalling the Space `space_id`'s memory) or, with
+/// `steering`, a message for a running one.
 pub(crate) enum FileTurn {
-    Start { prompt: String, folder: PathBuf },
+    Start {
+        prompt: String,
+        folder: PathBuf,
+        space_id: String,
+    },
     Steer(SteeringInput),
 }
 
@@ -41,7 +46,7 @@ pub(crate) async fn submit_or_steer_turn(
     message: &str,
     turn: FileTurn,
 ) -> Result<FileTurnOutcome> {
-    let (prompt, folder) = match turn {
+    let (prompt, folder, space_id) = match turn {
         FileTurn::Steer(steering) => {
             let target = runtime.agent_runtime().get_run(&steering.run_id).await?;
             if target.conversation_id.as_deref() != Some(conversation_id) {
@@ -60,9 +65,17 @@ pub(crate) async fn submit_or_steer_turn(
                 steered: true,
             });
         }
-        FileTurn::Start { prompt, folder } => (prompt, folder),
+        FileTurn::Start {
+            prompt,
+            folder,
+            space_id,
+        } => (prompt, folder, space_id),
     };
-    rushdino_agent::mission_folders::pin(runtime.pool().as_ref(), mission_id, &folder).await?;
+    let pool = runtime.pool();
+    let pool = pool.as_ref();
+    rushdino_agent::mission_folders::pin(pool, mission_id, &folder).await?;
+    // Before the turn starts, so its first recall already includes the Space's memory.
+    rushdino_agent::memory_scope::set_project(pool, mission_id, Some(&space_id)).await?;
     let run = start_http_run_in(
         runtime,
         operator_id,

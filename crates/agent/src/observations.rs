@@ -226,7 +226,8 @@ impl ObservationStore {
         }
         // SQLite folds only ASCII case, so only unconsolidated records past the dream checkpoint
         // are streamed and scored here, filtered by `RecallScopes`. An observation from a Space
-        // file's or result's conversation belongs to that Space.
+        // file's chat, or from an old Build/Research chat imported as a Result (no bot), belongs to
+        // that Space. A bot saving a Result from an ordinary chat does not move that chat.
         let sql = "SELECT o.id, o.sequence, o.source_id, o.provenance, o.kind, o.signal, o.content, \
                     o.evidence_json, o.created_at, c.kind AS conv_kind, \
                     (SELECT sf.space_id FROM space_files sf \
@@ -234,6 +235,7 @@ impl ObservationStore {
                      UNION ALL \
                      SELECT sr.space_id FROM space_results sr \
                         WHERE sr.conversation_id = json_extract(o.evidence_json, '$.conversationId') \
+                          AND sr.bot_id IS NULL \
                      LIMIT 1) AS space_id \
              FROM observations o \
              LEFT JOIN conversations c ON c.id = json_extract(o.evidence_json, '$.conversationId') \

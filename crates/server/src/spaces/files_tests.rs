@@ -38,6 +38,8 @@ async fn the_tree_lists_folders_files_and_canvases_as_one_entry() {
     fs::create_dir_all(base.join("App.canvas/Home")).unwrap();
     fs::write(base.join("App.canvas/Home/Hero.svg"), "<svg/>").unwrap();
     fs::write(base.join("Theme.song"), "{}").unwrap();
+    // An Obsidian JSON Canvas is a file named `*.canvas`, not a canvas bundle.
+    fs::write(base.join("Board.canvas"), "{\"nodes\":[]}").unwrap();
     fs::create_dir_all(base.join(".rushdino/trash")).unwrap();
     fs::write(base.join(".rushdino/trash/old.md"), "").unwrap();
     fs::create_dir_all(base.join("node_modules/x")).unwrap();
@@ -48,11 +50,20 @@ async fn the_tree_lists_folders_files_and_canvases_as_one_entry() {
         kinds_by_path(&tree),
         [
             ("App.canvas".to_owned(), FileKind::Canvas),
+            ("Board.canvas".to_owned(), FileKind::Other),
             ("Theme.song".to_owned(), FileKind::Song),
             ("docs".to_owned(), FileKind::Folder),
             ("docs/Spec.md".to_owned(), FileKind::Doc),
             ("docs/empty".to_owned(), FileKind::Folder),
         ]
+    );
+    assert_eq!(
+        entry(base, "Board.canvas").await.unwrap().kind,
+        FileKind::Other
+    );
+    assert_eq!(
+        entry(base, "App.canvas").await.unwrap().kind,
+        FileKind::Canvas
     );
     let docs = tree.entries.iter().find(|e| e.path == "docs").unwrap();
     assert_eq!(docs.child_count, Some(2));
@@ -114,6 +125,7 @@ async fn new_files_folders_writes_moves_and_trash() {
         "Notes.md",
         "# Notes\nmore".into(),
         read.modified_at.clone(),
+        Writer::Operator,
     )
     .await
     .unwrap();
@@ -123,14 +135,17 @@ async fn new_files_folders_writes_moves_and_trash() {
             base,
             "Notes.md",
             "x".into(),
-            Some("2000-01-01T00:00:00.000Z".into())
+            Some("2000-01-01T00:00:00.000Z".into()),
+            Writer::Operator,
         )
         .await,
         Err(AppError::Conflict(_))
     ));
-    assert!(write_file(base, "Missing/x.md", "x".into(), None)
-        .await
-        .is_err());
+    assert!(
+        write_file(base, "Missing/x.md", "x".into(), None, Writer::Operator)
+            .await
+            .is_err()
+    );
 
     let moved = move_entry(base, "Songs", "Music").await.unwrap();
     assert_eq!(moved.path, "Music");
@@ -167,12 +182,24 @@ async fn symlinks_never_lead_reads_or_writes_out_of_the_space() {
 
     assert!(read_file(root.path(), "link/secret.txt").await.is_err());
     assert!(read_file(root.path(), "secret.txt").await.is_err());
-    assert!(write_file(root.path(), "link/new.txt", "x".into(), None)
-        .await
-        .is_err());
-    assert!(write_file(root.path(), "secret.txt", "x".into(), None)
-        .await
-        .is_err());
+    assert!(write_file(
+        root.path(),
+        "link/new.txt",
+        "x".into(),
+        None,
+        Writer::Operator
+    )
+    .await
+    .is_err());
+    assert!(write_file(
+        root.path(),
+        "secret.txt",
+        "x".into(),
+        None,
+        Writer::Operator
+    )
+    .await
+    .is_err());
     assert_eq!(
         fs::read_to_string(outside.path().join("secret.txt")).unwrap(),
         "secret"
@@ -241,9 +268,11 @@ async fn a_hard_link_to_a_file_elsewhere_is_never_written() {
     fs::write(outside.path().join("profile"), "keep").unwrap();
     fs::hard_link(outside.path().join("profile"), root.path().join("notes.md")).unwrap();
 
-    assert!(write_file(root.path(), "notes.md", "x".into(), None)
-        .await
-        .is_err());
+    assert!(
+        write_file(root.path(), "notes.md", "x".into(), None, Writer::Operator)
+            .await
+            .is_err()
+    );
     assert_eq!(
         fs::read_to_string(outside.path().join("profile")).unwrap(),
         "keep"
@@ -270,4 +299,94 @@ async fn importing_a_folder_that_holds_the_runtime_home_leaves_it_out() {
     let copied = root.path().join(&made[0]);
     assert!(copied.join("todo.md").is_file());
     assert!(!copied.join(".rushdino").exists());
+}
+
+#[tokio::test]
+async fn a_bot_replaces_a_file_only_after_reading_it_whole() {
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path();
+    fs::write(base.join("notes.md"), "operator text").unwrap();
+
+    // A new file needs no read.
+    write_file(base, "new.md", "x".into(), None, Writer::Bot)
+        .await
+        .unwrap();
+    // An existing one needs the modifiedAt of a read.
+    assert!(matches!(
+        write_file(base, "notes.md", "bot text".into(), None, Writer::Bot).await,
+        Err(AppError::Conflict(_))
+    ));
+    assert_eq!(
+        fs::read_to_string(base.join("notes.md")).unwrap(),
+        "operator text"
+    );
+    let read = read_file(base, "notes.md").await.unwrap();
+    write_file(
+        base,
+        "notes.md",
+        "bot text".into(),
+        read.modified_at,
+        Writer::Bot,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        fs::read_to_string(base.join("notes.md")).unwrap(),
+        "bot text"
+    );
+
+    // A file a read cuts short is never rewritten from that read.
+    let big = "a".repeat(MAX_FILE_BYTES as usize + 10);
+    fs::write(base.join("big.txt"), &big).unwrap();
+    let read = read_file(base, "big.txt").await.unwrap();
+    assert!(read.truncated);
+    let cut = read.content.clone().unwrap();
+    assert!(
+        write_file(base, "big.txt", cut, read.modified_at, Writer::Bot)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        fs::metadata(base.join("big.txt")).unwrap().len(),
+        big.len() as u64
+    );
+}
+
+#[tokio::test]
+async fn moves_never_replace_and_trash_stays_inside_and_out_of_git() {
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path();
+    fs::write(base.join("a.md"), "a").unwrap();
+    fs::write(base.join("b.md"), "b").unwrap();
+    assert!(matches!(
+        move_entry(base, "a.md", "b.md").await,
+        Err(AppError::Conflict(_))
+    ));
+    assert_eq!(fs::read_to_string(base.join("b.md")).unwrap(), "b");
+
+    // Two items of the same name trashed back to back both survive.
+    let first = trash_entry(base, "a.md").await.unwrap();
+    fs::write(base.join("a.md"), "a2").unwrap();
+    let second = trash_entry(base, "a.md").await.unwrap();
+    assert_ne!(first, second);
+    assert_eq!(fs::read_to_string(base.join(&first)).unwrap(), "a");
+    assert_eq!(fs::read_to_string(base.join(&second)).unwrap(), "a2");
+    assert_eq!(
+        fs::read_to_string(base.join(".rushdino/.gitignore")).unwrap(),
+        "*\n"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn trash_never_follows_a_linked_trash_folder() {
+    let root = tempfile::tempdir().unwrap();
+    let outside_dir = tempfile::tempdir().unwrap();
+    let base = root.path();
+    fs::write(base.join("a.md"), "a").unwrap();
+    fs::create_dir(base.join(".rushdino")).unwrap();
+    std::os::unix::fs::symlink(outside_dir.path(), base.join(".rushdino/trash")).unwrap();
+    assert!(trash_entry(base, "a.md").await.is_err());
+    assert!(base.join("a.md").is_file());
+    assert_eq!(fs::read_dir(outside_dir.path()).unwrap().count(), 0);
 }

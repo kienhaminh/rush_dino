@@ -81,6 +81,19 @@ pub fn kind_of(path: &str) -> FileKind {
     if canvas_root(path).is_some() {
         return FileKind::Canvas;
     }
+    kind_by_extension(path)
+}
+
+/// [`kind_of`] for a path known to be a regular file: a file that is itself named `*.canvas`
+/// (an Obsidian JSON Canvas, say) is not a canvas bundle, though a file inside one is.
+pub fn kind_of_file(path: &str) -> FileKind {
+    match canvas_root(path) {
+        Some(root) if root == path => kind_by_extension(path),
+        _ => kind_of(path),
+    }
+}
+
+fn kind_by_extension(path: &str) -> FileKind {
     let name = path.rsplit('/').next().unwrap_or(path);
     let lower = name.to_ascii_lowercase();
     if matches!(lower.as_str(), "dockerfile" | "makefile" | "justfile") {

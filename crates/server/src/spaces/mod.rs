@@ -27,27 +27,34 @@ pub(crate) fn now_iso() -> String {
     Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true)
 }
 
-fn is_active_run(state: RunState) -> bool {
-    matches!(
-        state,
-        RunState::Queued | RunState::Running | RunState::AwaitingApproval | RunState::AwaitingInput
-    )
-}
+const ACTIVE_RUN_STATES: [RunState; 4] = [
+    RunState::Running,
+    RunState::AwaitingApproval,
+    RunState::AwaitingInput,
+    RunState::Queued,
+];
 
-/// Active runs by conversation id: `(run id, state)`.
-async fn active_runs(runtime: &AgentRuntime) -> HashMap<String, (String, String)> {
-    let Ok(runs) = runtime
-        .list_runs(RunListFilter {
-            limit: 100,
-            ..Default::default()
-        })
-        .await
-    else {
-        return HashMap::new();
-    };
+/// Active runs by conversation id: `(run id, state)`, of `conversation` alone when given. Each
+/// active state is listed on its own, so a long-running turn is never pushed out by newer
+/// finished runs.
+async fn active_runs(
+    runtime: &AgentRuntime,
+    conversation: Option<&str>,
+) -> HashMap<String, (String, String)> {
     let mut map = HashMap::new();
-    for run in runs {
-        if is_active_run(run.state) {
+    for state in ACTIVE_RUN_STATES {
+        let Ok(runs) = runtime
+            .list_runs(RunListFilter {
+                state: Some(state),
+                conversation_id: conversation.map(str::to_owned),
+                limit: 500,
+                ..Default::default()
+            })
+            .await
+        else {
+            continue;
+        };
+        for run in runs {
             if let Some(conversation_id) = run.conversation_id {
                 map.entry(conversation_id)
                     .or_insert_with(|| (run.id, format!("{:?}", run.state).to_ascii_lowercase()));

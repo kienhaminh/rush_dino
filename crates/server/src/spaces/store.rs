@@ -223,7 +223,18 @@ impl SpaceStore {
     /// The Space's folder, checked again on every use: a folder moved or swapped since it was
     /// added never serves files or runs a turn.
     fn folder(&self, space: &Space) -> Result<PathBuf> {
-        folders::validate_folder(&space.path, &self.data_dir, dirs::home_dir().as_deref())
+        let folder =
+            folders::validate_folder(&space.path, &self.data_dir, dirs::home_dir().as_deref())?;
+        // The path was stored canonical, as mission folders are; a folder (or one above it)
+        // replaced by a link now resolves elsewhere.
+        if folder != Path::new(&space.path) {
+            return Err(AppError::Validation(format!(
+                "the Space folder `{}` now leads to `{}`; add the folder again if that is intended",
+                space.path,
+                folder.display()
+            )));
+        }
+        Ok(folder)
     }
 
     async fn space_and_folder(&self, id: &str) -> Result<(Space, PathBuf)> {
@@ -382,7 +393,7 @@ impl SpaceStore {
     pub(crate) async fn read(&self, id: &str, raw_path: &str) -> Result<Value> {
         let (_, folder) = self.space_and_folder(id).await?;
         let content = files::read_file(&folder, raw_path).await?;
-        Ok(json!({ "kind": kinds::kind_of(&content.path), "file": content }))
+        Ok(json!({ "kind": kinds::kind_of_file(&content.path), "file": content }))
     }
 
     pub(crate) async fn write(
@@ -394,7 +405,13 @@ impl SpaceStore {
         editor: &str,
     ) -> Result<TreeEntry> {
         let (_, folder) = self.space_and_folder(id).await?;
-        let entry = files::write_file(&folder, raw_path, content, expected_modified_at).await?;
+        let writer = if editor == OPERATOR_EDITOR {
+            files::Writer::Operator
+        } else {
+            files::Writer::Bot
+        };
+        let entry =
+            files::write_file(&folder, raw_path, content, expected_modified_at, writer).await?;
         self.record_edit(id, &entry.path, editor).await?;
         self.with_editor(id, entry).await
     }
@@ -545,7 +562,7 @@ impl SpaceStore {
         let team_messages = AgentMessageStore::new(self.pool.clone())
             .list_for_chat_or_mission(&file.conversation_id, &file.mission_id, 100)
             .await?;
-        let active_run = super::active_runs(runtime)
+        let active_run = super::active_runs(runtime, Some(&file.conversation_id))
             .await
             .remove(&file.conversation_id)
             .map(|(id, state)| ActiveRun { id, state });
@@ -619,7 +636,11 @@ impl SpaceStore {
                     payload.selection.as_deref(),
                     message,
                 );
-                FileTurn::Start { prompt, folder }
+                FileTurn::Start {
+                    prompt,
+                    folder,
+                    space_id: file.space_id.clone(),
+                }
             }
         };
         let outcome = submit_or_steer_turn(
@@ -632,12 +653,6 @@ impl SpaceStore {
         )
         .await?;
         if !outcome.steered {
-            rushdino_agent::memory_scope::set_project(
-                self.pool.as_ref(),
-                &file.mission_id,
-                Some(&file.space_id),
-            )
-            .await?;
             let now = now_iso();
             let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
             sqlx::query("UPDATE space_files SET updated_at = ?1 WHERE id = ?2")
@@ -785,7 +800,7 @@ impl SpaceStore {
         .fetch_all(self.pool.as_ref())
         .await?;
         let files: Vec<SpaceFile> = rows.iter().map(map_file).collect::<Result<_>>()?;
-        let runs = super::active_runs(runtime).await;
+        let runs = super::active_runs(runtime, None).await;
         let mut presence = Vec::new();
         for file in &files {
             if let Some((run_id, _)) = runs.get(&file.conversation_id) {

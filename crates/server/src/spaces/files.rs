@@ -173,8 +173,8 @@ fn resolve_inside(root: &Path, rel: &str) -> Result<PathBuf> {
     let inside = target.strip_prefix(root).map_err(|_| outside(rel))?;
     let ok = inside.components().enumerate().all(|(index, c)| {
         matches!(c, Component::Normal(part)
-            if !is_git_dir(part.to_str().unwrap_or_default())
-                && !(index == 0 && part.eq_ignore_ascii_case(RUNTIME_DIR)))
+            if !(is_git_dir(part.to_str().unwrap_or_default())
+                || (index == 0 && part.eq_ignore_ascii_case(RUNTIME_DIR))))
     });
     if !ok {
         return Err(outside(rel));
@@ -361,11 +361,20 @@ fn build_tree(root: &Path, paths: Vec<String>, dirs: Vec<String>, truncated: boo
             parent = up;
         }
     };
-    for path in paths.iter().chain(dirs.iter()) {
+    // A canvas bundle is a folder: a listed folder named `*.canvas`, or one above a listed file.
+    // A file that is itself named `*.canvas` is an ordinary file.
+    let bundle_of = |path: &str, is_file: bool| {
+        kinds::canvas_root(path).filter(|root| !(is_file && root == path))
+    };
+    let listed_paths = paths
+        .iter()
+        .map(|p| (p, true))
+        .chain(dirs.iter().map(|d| (d, false)));
+    for (path, is_file) in listed_paths {
         if !listed(path) {
             continue;
         }
-        if let Some(canvas) = kinds::canvas_root(path) {
+        if let Some(canvas) = bundle_of(path, is_file) {
             add_ancestors(&canvas, &mut folders);
             entries.insert(canvas, FileKind::Canvas);
             continue;
@@ -373,8 +382,8 @@ fn build_tree(root: &Path, paths: Vec<String>, dirs: Vec<String>, truncated: boo
         add_ancestors(path, &mut folders);
     }
     for path in &paths {
-        if listed(path) && kinds::canvas_root(path).is_none() {
-            entries.insert(path.clone(), kinds::kind_of(path));
+        if listed(path) && bundle_of(path, true).is_none() {
+            entries.insert(path.clone(), kinds::kind_of_file(path));
         }
     }
     for dir in dirs
@@ -422,8 +431,10 @@ pub async fn entry(root: &Path, rel: &str) -> Result<TreeEntry> {
             .map_err(|_| AppError::NotFound(format!("no `{rel}` in this Space")))?;
         let kind = if meta.is_dir() && !kinds::is_canvas_name(&name) {
             FileKind::Folder
-        } else {
+        } else if meta.is_dir() {
             kinds::kind_of(&rel)
+        } else {
+            kinds::kind_of_file(&rel)
         };
         let child_count = (kind == FileKind::Folder).then(|| {
             std::fs::read_dir(dir.join(&name))
@@ -539,6 +550,16 @@ fn open_for_write(root: &Path, dir: &Path, name: &str, create_new: bool) -> Resu
     Ok(file)
 }
 
+/// Who writes a file, which decides how an existing file may be replaced.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Writer {
+    /// The operator's editor: with `expected_modified_at`, refused when the file changed since.
+    Operator,
+    /// A bot: an existing file only with the `modifiedAt` of its last read, and never a file
+    /// larger than a read returns (the bot saw only its start, so rewriting it would cut it).
+    Bot,
+}
+
 /// Writes `content` to the text file `raw`, creating it if needed. With `expected_modified_at`
 /// the write is refused when the file changed since that time (someone else saved it).
 pub async fn write_file(
@@ -546,6 +567,7 @@ pub async fn write_file(
     raw: &str,
     content: String,
     expected_modified_at: Option<String>,
+    writer: Writer,
 ) -> Result<TreeEntry> {
     if content.len() > MAX_WRITE_BYTES {
         return Err(AppError::Validation("the text is over 8 MB".into()));
@@ -561,6 +583,20 @@ pub async fn write_file(
                 return Err(AppError::Validation(format!(
                     "`{rel_for_write}` is not a regular file"
                 )));
+            }
+            if writer == Writer::Bot {
+                if meta.len() > MAX_FILE_BYTES {
+                    return Err(AppError::Validation(format!(
+                        "`{rel_for_write}` is larger than a read returns (1 MiB), so it cannot be \
+                         rewritten from a read without cutting it"
+                    )));
+                }
+                if expected_modified_at.is_none() {
+                    return Err(AppError::Conflict(format!(
+                        "`{rel_for_write}` already exists; read it and pass its modifiedAt to \
+                         replace it"
+                    )));
+                }
             }
             if let Some(expected) = expected_modified_at.as_deref() {
                 if modified_at(&meta).as_deref() != Some(expected) {
@@ -798,15 +834,73 @@ pub async fn move_entry(root: &Path, from: &str, to: &str) -> Result<TreeEntry> 
         let source = from_dir.join(&from_name);
         std::fs::symlink_metadata(&source)
             .map_err(|_| AppError::NotFound(format!("no `{from_rel}` in this Space")))?;
-        let target = to_dir.join(&to_name);
-        if std::fs::symlink_metadata(&target).is_ok() {
-            return Err(AppError::Conflict(format!("`{to_rel}` already exists")));
-        }
-        std::fs::rename(&source, &target)?;
-        Ok(())
+        rename_no_replace(&source, &to_dir.join(&to_name), &to_rel)
     })
     .await?;
     entry(root, &to).await
+}
+
+/// Renames `source` to `target`, refused with `409` when `target` exists. Where the system has an
+/// exclusive rename, nothing made at `target` between a check and the rename is replaced.
+fn rename_no_replace(source: &Path, target: &Path, shown: &str) -> Result<()> {
+    let taken = || AppError::Conflict(format!("`{shown}` already exists"));
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+        let c_path = |path: &Path| {
+            CString::new(path.as_os_str().as_bytes())
+                .map_err(|_| AppError::Validation(format!("`{shown}` holds a NUL byte")))
+        };
+        let (from, to) = (c_path(source)?, c_path(target)?);
+        // SAFETY: both pointers come from live CStrings for the length of the call.
+        #[cfg(target_os = "linux")]
+        let done = unsafe {
+            libc::syscall(
+                libc::SYS_renameat2,
+                libc::AT_FDCWD,
+                from.as_ptr(),
+                libc::AT_FDCWD,
+                to.as_ptr(),
+                libc::RENAME_NOREPLACE,
+            )
+        } == 0;
+        // SAFETY: as above.
+        #[cfg(target_os = "macos")]
+        let done = unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) } == 0;
+        if done {
+            return Ok(());
+        }
+        let err = std::io::Error::last_os_error();
+        match err.raw_os_error() {
+            Some(libc::EEXIST) | Some(libc::ENOTEMPTY) => return Err(taken()),
+            // A file system without an exclusive rename: check, then rename, below.
+            Some(libc::EINVAL) | Some(libc::ENOSYS) | Some(libc::ENOTSUP) => {}
+            _ => return Err(err.into()),
+        }
+    }
+    if std::fs::symlink_metadata(target).is_ok() {
+        return Err(taken());
+    }
+    std::fs::rename(source, target)?;
+    Ok(())
+}
+
+/// Makes `dir` if missing and checks it is a real folder (not a link), so nothing is created
+/// through a link a bot left in the Space's `.rushdino`.
+fn ensure_real_dir(dir: &Path) -> Result<bool> {
+    let made = match std::fs::create_dir(dir) {
+        Ok(()) => true,
+        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => false,
+        Err(err) => return Err(err.into()),
+    };
+    if !std::fs::symlink_metadata(dir)?.is_dir() {
+        return Err(AppError::Validation(format!(
+            "`{}` in the Space is not a folder",
+            dir.file_name().unwrap_or_default().to_string_lossy()
+        )));
+    }
+    Ok(made)
 }
 
 /// Moves `raw` into the Space's `.rushdino/trash/<time>/`, so a delete can be undone by hand.
@@ -820,20 +914,37 @@ pub async fn trash_entry(root: &Path, raw: &str) -> Result<String> {
         std::fs::symlink_metadata(&source)
             .map_err(|_| AppError::NotFound(format!("no `{rel}` in this Space")))?;
         let runtime = root.join(RUNTIME_DIR);
-        if std::fs::symlink_metadata(&runtime).is_ok_and(|meta| !meta.is_dir()) {
-            return Err(AppError::Validation(
-                "the Space's .rushdino is not a folder".into(),
-            ));
+        if ensure_real_dir(&runtime)? {
+            // Keep the trash out of a git repository's status.
+            let _ = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(runtime.join(".gitignore"))
+                .and_then(|mut file| file.write_all(b"*\n"));
         }
+        let trash = runtime.join("trash");
+        ensure_real_dir(&trash)?;
+        // One new folder per trashing, even for two in the same millisecond.
         let stamp = Utc::now().format("%Y%m%dT%H%M%S%3fZ").to_string();
-        let bin = runtime.join("trash").join(&stamp);
-        std::fs::create_dir_all(&bin)?;
+        let mut bin_name = stamp.clone();
+        let mut attempt = 1;
+        let bin = loop {
+            let bin = trash.join(&bin_name);
+            match std::fs::create_dir(&bin) {
+                Ok(()) => break bin,
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists && attempt < 100 => {
+                    attempt += 1;
+                    bin_name = format!("{stamp}-{attempt}");
+                }
+                Err(err) => return Err(err.into()),
+            }
+        };
         // `bin` was made just now under the checked root; refuse if anything redirected it.
         if !bin.canonicalize()?.starts_with(&root) {
             return Err(outside(&rel));
         }
-        std::fs::rename(&source, bin.join(&name))?;
-        Ok(format!("{RUNTIME_DIR}/trash/{stamp}/{name}"))
+        rename_no_replace(&source, &bin.join(&name), &rel)?;
+        Ok(format!("{RUNTIME_DIR}/trash/{bin_name}/{name}"))
     })
     .await
 }

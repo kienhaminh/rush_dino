@@ -22,12 +22,17 @@ async fn old_package_data_becomes_spaces_results_and_canvases_once() {
     );
     let app = home.path().join("app");
     let thesis = home.path().join("thesis");
+    // A design folder outside every project, one named as a canvas inside a project, and a plain
+    // one inside a project.
     let design = home.path().join("work/Landing");
+    let brand = app.join("Brand.canvas");
+    let figures = thesis.join("figures");
     let orphan = home.path().join("old-app");
-    for dir in [&app, &thesis, &design, &orphan] {
+    for dir in [&app, &thesis, &design, &brand, &figures, &orphan] {
         fs::create_dir_all(dir).unwrap();
     }
     fs::write(design.join("Hero.svg"), "<svg/>").unwrap();
+    fs::write(brand.join("Logo.svg"), "<svg/>").unwrap();
 
     sqlx::raw_sql(OLD_TABLES)
         .execute(pool.as_ref())
@@ -83,6 +88,16 @@ async fn old_package_data_becomes_spaces_results_and_canvases_once() {
              VALUES ('d1', 'Landing', '{}', 'c-d1', 'design-d1', '2026-01-05')",
             design.display()
         ),
+        format!(
+            "INSERT INTO design_files (id, name, path, conversation_id, mission_id, created_at) \
+             VALUES ('d2', 'Brand', '{}', 'c-d2', 'design-d2', '2026-01-06')",
+            brand.display()
+        ),
+        format!(
+            "INSERT INTO design_files (id, name, path, conversation_id, mission_id, created_at) \
+             VALUES ('d3', 'Figures', '{}', 'c-d3', 'design-d3', '2026-01-07')",
+            figures.display()
+        ),
         "INSERT INTO office_pages (id, title) VALUES ('o1', 'Kept page')".to_owned(),
         "INSERT INTO mission_folders (mission_id, folder, space_id) VALUES ('m-s1', '/x', 'r1')"
             .to_owned(),
@@ -102,9 +117,10 @@ async fn old_package_data_becomes_spaces_results_and_canvases_once() {
     let store = SpaceStore::new(pool.clone(), data_dir.clone());
     let spaces = store.list().await.unwrap();
     let names: std::collections::BTreeSet<String> = spaces.iter().map(|s| s.name.clone()).collect();
+    // No Space for the removed project's folder, nor for the folder above a design folder.
     assert_eq!(
         names,
-        ["App", "Thesis", "old-app", "work"]
+        ["App", "Landing", "Thesis"]
             .into_iter()
             .map(str::to_owned)
             .collect()
@@ -123,9 +139,12 @@ async fn old_package_data_becomes_spaces_results_and_canvases_once() {
     assert!(results[0].summary.contains("tests pass"));
     assert!(results[0].summary.contains("42 passed"));
     assert!(results[0].summary.contains("/wt/s1"));
-    let orphan_space = spaces.iter().find(|s| s.name == "old-app").unwrap();
-    let results = store.results(&orphan_space.id).await.unwrap();
-    assert_eq!(results[0].conversation_id.as_deref(), Some("c-s2"));
+    let orphan_kept: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM build_sessions WHERE id = 's2'")
+            .fetch_one(pool.as_ref())
+            .await
+            .unwrap();
+    assert_eq!(orphan_kept, 1);
 
     let thesis_space = spaces.iter().find(|s| s.name == "Thesis").unwrap();
     let results = store.results(&thesis_space.id).await.unwrap();
@@ -135,17 +154,26 @@ async fn old_package_data_becomes_spaces_results_and_canvases_once() {
     assert!(by_title("Baseline").summary.contains("acc"));
     assert!(by_title("Baseline").summary.contains("[0.5,0.9]"));
     assert!(by_title("Wider").summary.contains("Follows experiment: Baseline"));
+    // A plain design folder inside a Space is listed with its chat.
+    assert_eq!(by_title("Figures").conversation_id.as_deref(), Some("c-d3"));
+    assert!(by_title("Figures").summary.contains("folder figures"));
 
-    // The design folder became a canvas of its parent's Space, with its chat kept.
-    assert!(home.path().join("work/Landing.canvas/Hero.svg").is_file());
-    let work = spaces.iter().find(|s| s.name == "work").unwrap();
+    // Nothing on disk was renamed.
+    assert!(design.join("Hero.svg").is_file());
+    assert!(!home.path().join("work/Landing.canvas").exists());
+    assert!(figures.is_dir());
+    // A design folder outside every Space became a Space itself, with its chat in Results.
+    let landing = spaces.iter().find(|s| s.name == "Landing").unwrap();
+    let results = store.results(&landing.id).await.unwrap();
+    assert_eq!(results[0].conversation_id.as_deref(), Some("c-d1"));
+    // A `*.canvas` design folder inside a Space is that Space's canvas, with its chat kept.
     let runtime = rushdino_agent::AgentRuntime::new(pool.clone());
     let canvas = store
-        .detail(&runtime, &work.id, "Landing.canvas")
+        .detail(&runtime, &app_space.id, "Brand.canvas")
         .await
         .unwrap();
-    assert_eq!(canvas.file.conversation_id, "c-d1");
-    assert_eq!(canvas.file.mission_id, "design-d1");
+    assert_eq!(canvas.file.conversation_id, "c-d2");
+    assert_eq!(canvas.file.mission_id, "design-d2");
 
     // Memory scoped to the old project now names its Space.
     let scoped: Option<String> =
@@ -161,12 +189,18 @@ async fn old_package_data_becomes_spaces_results_and_canvases_once() {
             .unwrap();
     assert_eq!(memory, format!("project:{}", app_space.id));
 
+    // The old tables keep their rows for a later version.
     for table in IMPORTED_TABLES {
         assert!(
-            !table_exists(pool.as_ref(), table).await.unwrap(),
-            "{table} kept"
+            table_exists(pool.as_ref(), table).await.unwrap(),
+            "{table} dropped"
         );
     }
+    let papers: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM research_papers")
+        .fetch_one(pool.as_ref())
+        .await
+        .unwrap();
+    assert_eq!(papers, 1);
     assert!(table_exists(pool.as_ref(), "office_pages").await.unwrap());
     let backups = fs::read_dir(&data_dir)
         .unwrap()
@@ -177,8 +211,10 @@ async fn old_package_data_becomes_spaces_results_and_canvases_once() {
                 .to_string_lossy()
                 .starts_with("data-before-folder-spaces-")
         })
-        .count();
-    assert_eq!(backups, 1);
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect::<Vec<_>>();
+    assert_eq!(backups.len(), 1, "{backups:?}");
+    assert!(backups[0].ends_with(".db"), "{backups:?}");
 
     // A Space the operator removes is not brought back by the next start.
     let background =
@@ -187,7 +223,7 @@ async fn old_package_data_becomes_spaces_results_and_canvases_once() {
     import_legacy_spaces(pool.as_ref(), &data_dir)
         .await
         .unwrap();
-    assert_eq!(store.list().await.unwrap().len(), 3);
+    assert_eq!(store.list().await.unwrap().len(), 2);
 }
 
 #[tokio::test]

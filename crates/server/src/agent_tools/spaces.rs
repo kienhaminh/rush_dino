@@ -26,8 +26,9 @@ pub enum SpaceAction {
     ReadFile,
     /// The pages and frames of a `*.canvas`.
     ReadCanvas,
-    /// Write a text file (created if missing). Pass `expected_modified_at` from your last read so
-    /// a file someone changed since is not overwritten.
+    /// Write a text file (created if missing). Replacing an existing file needs
+    /// `expected_modified_at` from your last read, so a file someone changed since is not
+    /// overwritten; a file over 1 MiB (a read returns only its start) is never rewritten.
     WriteFile,
     /// Make a folder.
     CreateFolder,
@@ -50,7 +51,8 @@ pub struct SpaceArgs {
     pub path: Option<String>,
     /// Full new text of the file (write_file)
     pub content: Option<String>,
-    /// `modifiedAt` from your last read_file of this path (write_file)
+    /// `modifiedAt` from your last read_file of this path; required to replace an existing file
+    /// (write_file)
     pub expected_modified_at: Option<String>,
     /// Folder to create in, relative; empty for the Space folder (create_folder, create_file)
     pub parent: Option<String>,
