@@ -173,8 +173,8 @@ fn resolve_inside(root: &Path, rel: &str) -> Result<PathBuf> {
     let inside = target.strip_prefix(root).map_err(|_| outside(rel))?;
     let ok = inside.components().enumerate().all(|(index, c)| {
         matches!(c, Component::Normal(part)
-            if !is_git_dir(part.to_str().unwrap_or_default())
-                && !(index == 0 && part.eq_ignore_ascii_case(RUNTIME_DIR)))
+            if !(is_git_dir(part.to_str().unwrap_or_default())
+                || (index == 0 && part.eq_ignore_ascii_case(RUNTIME_DIR))))
     });
     if !ok {
         return Err(outside(rel));
