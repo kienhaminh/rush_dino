@@ -394,7 +394,13 @@ impl SpaceStore {
         editor: &str,
     ) -> Result<TreeEntry> {
         let (_, folder) = self.space_and_folder(id).await?;
-        let entry = files::write_file(&folder, raw_path, content, expected_modified_at).await?;
+        let writer = if editor == OPERATOR_EDITOR {
+            files::Writer::Operator
+        } else {
+            files::Writer::Bot
+        };
+        let entry =
+            files::write_file_as(&folder, raw_path, content, expected_modified_at, writer).await?;
         self.record_edit(id, &entry.path, editor).await?;
         self.with_editor(id, entry).await
     }

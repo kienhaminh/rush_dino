@@ -539,6 +539,16 @@ fn open_for_write(root: &Path, dir: &Path, name: &str, create_new: bool) -> Resu
     Ok(file)
 }
 
+/// Who writes a file, which decides how an existing file may be replaced.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Writer {
+    /// The operator's editor: with `expected_modified_at`, refused when the file changed since.
+    Operator,
+    /// A bot: an existing file only with the `modifiedAt` of its last read, and never a file
+    /// larger than a read returns (the bot saw only its start, so rewriting it would cut it).
+    Bot,
+}
+
 /// Writes `content` to the text file `raw`, creating it if needed. With `expected_modified_at`
 /// the write is refused when the file changed since that time (someone else saved it).
 pub async fn write_file(
@@ -546,6 +556,17 @@ pub async fn write_file(
     raw: &str,
     content: String,
     expected_modified_at: Option<String>,
+) -> Result<TreeEntry> {
+    write_file_as(root, raw, content, expected_modified_at, Writer::Operator).await
+}
+
+/// [`write_file`] for `writer`.
+pub async fn write_file_as(
+    root: &Path,
+    raw: &str,
+    content: String,
+    expected_modified_at: Option<String>,
+    writer: Writer,
 ) -> Result<TreeEntry> {
     if content.len() > MAX_WRITE_BYTES {
         return Err(AppError::Validation("the text is over 8 MB".into()));
@@ -561,6 +582,20 @@ pub async fn write_file(
                 return Err(AppError::Validation(format!(
                     "`{rel_for_write}` is not a regular file"
                 )));
+            }
+            if writer == Writer::Bot {
+                if meta.len() > MAX_FILE_BYTES {
+                    return Err(AppError::Validation(format!(
+                        "`{rel_for_write}` is larger than a read returns (1 MiB), so it cannot be \
+                         rewritten from a read without cutting it"
+                    )));
+                }
+                if expected_modified_at.is_none() {
+                    return Err(AppError::Conflict(format!(
+                        "`{rel_for_write}` already exists; read it and pass its modifiedAt to \
+                         replace it"
+                    )));
+                }
             }
             if let Some(expected) = expected_modified_at.as_deref() {
                 if modified_at(&meta).as_deref() != Some(expected) {

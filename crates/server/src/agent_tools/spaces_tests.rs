@@ -59,16 +59,26 @@ async fn a_bot_writes_a_file_and_lists_it_as_a_result() {
         .await
         .unwrap();
     assert_eq!(made["entry"]["path"], "Theme.song");
-    tool.call(
-        &ctx,
-        SpaceArgs {
-            path: Some("Theme.song".into()),
-            content: Some("{\"format\":\"rushdino.song\"}".into()),
-            ..args(SpaceAction::WriteFile, &album)
-        },
-    )
-    .await
-    .unwrap();
+    let write = |expected: Option<String>| SpaceArgs {
+        path: Some("Theme.song".into()),
+        content: Some("{\"format\":\"rushdino.song\"}".into()),
+        expected_modified_at: expected,
+        ..args(SpaceAction::WriteFile, &album)
+    };
+    // Replacing a file the bot has not read is refused.
+    assert!(tool.call(&ctx, write(None)).await.is_err());
+    let read = tool
+        .call(
+            &ctx,
+            SpaceArgs {
+                path: Some("Theme.song".into()),
+                ..args(SpaceAction::ReadFile, &album)
+            },
+        )
+        .await
+        .unwrap();
+    let modified = read["file"]["modifiedAt"].as_str().map(str::to_owned);
+    tool.call(&ctx, write(modified)).await.unwrap();
     let saved = tool
         .call(
             &ctx,

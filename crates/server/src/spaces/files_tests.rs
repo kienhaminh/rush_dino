@@ -271,3 +271,37 @@ async fn importing_a_folder_that_holds_the_runtime_home_leaves_it_out() {
     assert!(copied.join("todo.md").is_file());
     assert!(!copied.join(".rushdino").exists());
 }
+
+#[tokio::test]
+async fn a_bot_replaces_a_file_only_after_reading_it_whole() {
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path();
+    fs::write(base.join("notes.md"), "operator text").unwrap();
+
+    // A new file needs no read.
+    write_file_as(base, "new.md", "x".into(), None, Writer::Bot)
+        .await
+        .unwrap();
+    // An existing one needs the modifiedAt of a read.
+    assert!(matches!(
+        write_file_as(base, "notes.md", "bot text".into(), None, Writer::Bot).await,
+        Err(AppError::Conflict(_))
+    ));
+    assert_eq!(fs::read_to_string(base.join("notes.md")).unwrap(), "operator text");
+    let read = read_file(base, "notes.md").await.unwrap();
+    write_file_as(base, "notes.md", "bot text".into(), read.modified_at, Writer::Bot)
+        .await
+        .unwrap();
+    assert_eq!(fs::read_to_string(base.join("notes.md")).unwrap(), "bot text");
+
+    // A file a read cuts short is never rewritten from that read.
+    let big = "a".repeat(MAX_FILE_BYTES as usize + 10);
+    fs::write(base.join("big.txt"), &big).unwrap();
+    let read = read_file(base, "big.txt").await.unwrap();
+    assert!(read.truncated);
+    let cut = read.content.clone().unwrap();
+    assert!(write_file_as(base, "big.txt", cut, read.modified_at, Writer::Bot)
+        .await
+        .is_err());
+    assert_eq!(fs::metadata(base.join("big.txt")).unwrap().len(), big.len() as u64);
+}

@@ -390,10 +390,12 @@ pub(crate) async fn infer_memory_scope(
             all_have_space = false;
             break;
         };
+        // Only imported Build/Research chats (Results without a bot) are Space chats; a bot
+        // saving a Result from an ordinary chat leaves that chat's memory where it was.
         let mut found: Option<String> = sqlx::query_scalar(
             "SELECT space_id FROM space_files WHERE conversation_id = ?1 \
              UNION ALL \
-             SELECT space_id FROM space_results WHERE conversation_id = ?1 \
+             SELECT space_id FROM space_results WHERE conversation_id = ?1 AND bot_id IS NULL \
              LIMIT 1",
         )
         .bind(conversation_id)
