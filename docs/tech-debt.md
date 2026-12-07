@@ -27,6 +27,12 @@ Order of work: the core first, following the adopted list in [Fast local chat](a
 
 - **The Board reads a task's Space file from its label** (`space-file:<fileId>`), not from a task field, so a task without one is in no Space view.
 
+## Spaces
+
+- **A Space can sit inside another Space's folder.** Files in the inner folder show in both trees and a file chat belongs to whichever Space opened it. Closing it needs a rule on adding a folder (refuse, or offer the outer Space).
+- **New entries are checked, then made.** Creating a folder or file in a Space checks its parent folder and then writes, so a link swapped in between could point the write elsewhere. Move and trash already refuse to replace. Closing it needs `openat`-style creation relative to the checked parent.
+- **The shell tool's mission-folder fence checks only the command's working folder,** not paths named inside the command.
+
 ## Desktop controls
 
 - **`gpui_component` menus miss the desktop design rules:** the `PopupMenu` surface behind dropdown and context menus (and the Select and field dropdown lists) takes no caller style, so it keeps the shared `sm` radius and the crate's popover shadow instead of `lg` + `shadow_float`. Plain menu rows are a fixed 26px (not 32px); only `PopupMenuItem::element` rows take a minimum height. Row corners (`sm` 6px) already match. Closing it needs a RushDino menu primitive or an upstream knob. Popovers and the hand-built menus (Board filter, Design files, Office slash menu) follow the desktop design rules.

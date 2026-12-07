@@ -6,7 +6,7 @@ description: "Local folders the operator adds, holding files of many kinds; each
 
 A Space is a real folder on the operator's machine that the operator adds to RushDino. It holds files of many kinds: canvases, songs, docs, code, text, images, PDFs and audio. Each file the operator opens gets its own team chat with Main and the bots, fenced to the Space folder. Coding and research happen in normal bot chats; what the bots make is saved as files into a Space and listed in its **Results**.
 
-<Info>**Status:** Built on the server: Spaces and their folder validation, the file tree with kinds, reading and writing files, the operator's file operations (new folder, new canvas/song/doc, import, move or rename, trash), canvas pages and frames, one team chat per opened file, Results, presence, the `space` tool, `rushdino space`, and the one-time import of the old Space packages' data. The desktop's Spaces screens and file windows are being rebuilt for this model. Not built: the songwriting checker and arrangement rules ([Music](music.md)).</Info>
+<Info>**Status:** Built on the server: Spaces and their folder validation, the file tree with kinds, reading and writing files, the operator's file operations (new folder, new canvas/song/doc, import, move or rename, trash), canvas pages and frames, one team chat per opened file, Results, presence, the `space` tool, `rushdino space`, and the one-time import of the old Space packages' data. The desktop's Spaces page and file windows are in [Desktop app](desktop-app.md). Not built: the songwriting checker and arrangement rules ([Music](music.md)).</Info>
 
 ## Rules
 
