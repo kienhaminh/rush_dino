@@ -477,7 +477,8 @@ fn capture_scene(
 const CANVAS_SCENE: &str = "file_canvas_cursors";
 
 /// A canvas window with bots at work on it: one moving a button (its box outlined), one typing
-/// in a price, Dino talking to a teammate, and one that just finished.
+/// in a price, Dino talking to a teammate (its tag kept clear of the mover's), one that just
+/// finished, and one running a command, waiting along the top on the bare board.
 fn capture_canvas_cursors(
     cx: &mut VisualTestAppContext,
     app_state: &Entity<AppState>,
@@ -576,6 +577,13 @@ fn capture_canvas_cursors(
             cursor("architect", true, &edit_price, &edit_price),
             cursor("main", true, &step(15, CursorAction::Message, "message_agent", None, Some("builder"), true), &viewed_hero),
             cursor("reviewer", false, &viewed_pricing, &viewed_pricing),
+            // Works on nothing in this canvas: waits along the top, on the board itself.
+            FileCursor {
+                bot_id: "build-lead".to_owned(),
+                active: true,
+                doing: Some(step(16, CursorAction::Run, "bash", None, None, true)),
+                at: None,
+            },
         ],
         now,
     );

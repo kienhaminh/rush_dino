@@ -29,6 +29,56 @@ const ARROW: f32 = 20.0;
 /// The arrow's tip inside its 24-unit drawing, scaled to [`ARROW`].
 const TIP: (f32, f32) = (5.0 * ARROW / 24.0, 3.0 * ARROW / 24.0);
 const TAG_MAX_WIDTH: f32 = 280.0;
+/// Where the avatar and tag start, from the arrow's tip.
+const TAG_OFFSET: (f32, f32) = (10.0, 14.0);
+const TAG_HEIGHT: f32 = 20.0;
+const TAG_PADDING: f32 = 7.0;
+const TAG_GAP: f32 = 4.0;
+/// About how wide one character of a tag is drawn, a little over, so an estimate never falls
+/// short.
+const TAG_CHAR_WIDTH: f32 = 6.5;
+/// Room kept between two cursors pushed apart.
+const APART: f32 = 4.0;
+
+/// The box a cursor covers on the board: its arrow and the avatar and tag beside it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Footprint {
+    left: f32,
+    top: f32,
+    right: f32,
+    bottom: f32,
+}
+
+impl Footprint {
+    /// The cursor with its tip at `point` and a tag reading `text`.
+    fn of(point: (f32, f32), text: &str) -> Self {
+        let pill = (text.chars().count() as f32 * TAG_CHAR_WIDTH + TAG_PADDING * 2.0).min(TAG_MAX_WIDTH);
+        Self {
+            left: point.0 - TIP.0,
+            top: point.1 - TIP.1,
+            right: point.0 + TAG_OFFSET.0 + AVATAR + TAG_GAP + pill,
+            bottom: point.1 + TAG_OFFSET.1 + TAG_HEIGHT,
+        }
+    }
+
+    fn overlaps(&self, other: &Self) -> bool {
+        self.left < other.right && other.left < self.right && self.top < other.bottom && other.top < self.bottom
+    }
+}
+
+/// Moves a cursor's tip down until it clears every cursor already placed, so no tag covers
+/// another; the cursor still points into the place it works on.
+fn keep_apart(point: (f32, f32), text: &str, placed: &[Footprint]) -> (f32, f32) {
+    let mut y = point.1;
+    for _ in 0..=placed.len() {
+        let here = Footprint::of((point.0, y), text);
+        match placed.iter().filter(|p| here.overlaps(p)).map(|p| p.bottom).reduce(f32::max) {
+            Some(bottom) => y = bottom + APART + TIP.1,
+            None => break,
+        }
+    }
+    (point.0, y)
+}
 
 /// A cursor ready to draw.
 struct DrawnCursor {
@@ -111,6 +161,7 @@ impl FileWindow {
         let aimed_on = (self.canvas.page().map(|p| p.folder.clone()).unwrap_or_default(), (zoom * 1000.0).round() as u32);
         let mut parked = 0;
         let mut on_frame: HashMap<String, usize> = HashMap::new();
+        let mut placed_cursors: Vec<Footprint> = Vec::new();
         let mut drawn = Vec::new();
         for cursor in self.cursors.cursors.clone() {
             let opacity = self.cursors.opacity(&cursor.bot_id, now, reduced);
@@ -155,14 +206,18 @@ impl FileWindow {
                 }
             };
             let Some(shown) = self.cursors.shown.get_mut(&cursor.bot_id) else { continue };
+            let name = board_agent_name(&cursor.bot_id, &agents);
+            let tag = format!("{name} · {label}");
+            let target = keep_apart((spot.x, spot.y), &tag, &placed_cursors);
+            placed_cursors.push(Footprint::of(target, &tag));
             let snap = reduced || shown.glide.is_none() || shown.aimed_on.as_ref() != Some(&aimed_on);
-            let glide = shown.glide.get_or_insert(Glide::at((spot.x, spot.y), now));
-            glide.aim((spot.x, spot.y), now, snap);
+            let glide = shown.glide.get_or_insert(Glide::at(target, now));
+            glide.aim(target, now, snap);
             shown.aimed_on = Some(aimed_on.clone());
             let point = glide.position(now);
             drawn.push(DrawnCursor {
                 agent: agents.iter().find(|a| a.id == cursor.bot_id).cloned(),
-                name: board_agent_name(&cursor.bot_id, &agents),
+                name,
                 bot_id: cursor.bot_id.clone(),
                 label,
                 point,
@@ -211,9 +266,9 @@ fn cursor_elements(cursor: DrawnCursor, rush: RushTheme) -> Vec<AnyElement> {
     out.push(
         h_flex()
             .absolute()
-            .left(px(x + 10.0))
-            .top(px(y + 14.0))
-            .gap_1()
+            .left(px(x + TAG_OFFSET.0))
+            .top(px(y + TAG_OFFSET.1))
+            .gap(px(TAG_GAP))
             .items_center()
             .opacity(cursor.opacity)
             .child(render_presence_avatar(
@@ -227,9 +282,9 @@ fn cursor_elements(cursor: DrawnCursor, rush: RushTheme) -> Vec<AnyElement> {
             ))
             .child(
                 h_flex()
-                    .h(px(20.0))
+                    .h(px(TAG_HEIGHT))
                     .max_w(px(TAG_MAX_WIDTH))
-                    .px(px(7.0))
+                    .px(px(TAG_PADDING))
                     .gap_1()
                     .items_center()
                     .rounded(RADIUS_PILL)
@@ -253,6 +308,30 @@ mod tests {
     fn the_arrow_tip_sits_on_the_spot() {
         // The drawing's tip is at (5, 3) of 24 units.
         assert!((TIP.0 - 4.1667).abs() < 0.01 && (TIP.1 - 2.5).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_cursor_moves_down_until_its_tag_clears_the_ones_placed_before() {
+        let builder = Footprint::of((366.0, 305.0), "Builder · Moving Sign up button");
+        let dino = keep_apart((560.0, 297.0), "Dino · Talking to Builder", &[builder]);
+        assert_eq!(dino.0, 560.0);
+        assert!(!Footprint::of(dino, "Dino · Talking to Builder").overlaps(&builder));
+        assert!(dino.1 >= builder.bottom, "moved below the tag it covered");
+        let far = keep_apart((900.0, 40.0), "Dino · Planning", &[builder]);
+        assert_eq!(far, (900.0, 40.0), "a cursor clear of the others stays put");
+        // Pushed past one cursor onto another, it moves on below both.
+        let lower = Footprint::of((560.0, 350.0), "Architect · Looking at Hero");
+        let next = keep_apart((560.0, 297.0), "Dino · Talking to Builder", &[builder, lower]);
+        let here = Footprint::of(next, "Dino · Talking to Builder");
+        assert!(!here.overlaps(&builder) && !here.overlaps(&lower));
+    }
+
+    #[test]
+    fn a_tag_estimate_covers_its_text_and_stops_at_the_widest_tag() {
+        let short = Footprint::of((0.0, 0.0), "Dino · Done");
+        assert!(short.right > TAG_OFFSET.0 + AVATAR + 11.0 * 5.9);
+        let long = Footprint::of((0.0, 0.0), &"x".repeat(200));
+        assert_eq!(long.right, TAG_OFFSET.0 + AVATAR + TAG_GAP + TAG_MAX_WIDTH);
     }
 
     #[test]
