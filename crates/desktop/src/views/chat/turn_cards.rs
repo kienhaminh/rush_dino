@@ -49,7 +49,7 @@ pub fn render_direct_operator_message(
                 .text_color(rush.on_user_bubble)
                 .text_size(TYPE_BODY)
                 .line_height(relative(1.5))
-                .child(content),
+                .child(crate::models::spaces::tags_as_text(&content).into_owned()),
         )
         .into_any_element()
 }

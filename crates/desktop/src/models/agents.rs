@@ -49,12 +49,6 @@ pub struct AgentSummary {
     #[serde(default)]
     pub avatar: Option<Value>,
     #[serde(default)]
-    pub space_owner: Option<String>,
-    #[serde(default, alias = "space_id")]
-    pub space_id: Option<String>,
-    #[serde(default, alias = "is_space_lead", alias = "space_lead")]
-    pub space_lead: bool,
-    #[serde(default)]
     pub team_role: Option<String>,
     /// The bot this one reports to (`main` for the top level).
     #[serde(default)]
@@ -125,10 +119,6 @@ pub struct PersistAgentRequest {
     pub model_tier: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub space_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub space_lead: Option<bool>,
     pub create: bool,
 }
 

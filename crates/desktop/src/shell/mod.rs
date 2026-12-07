@@ -78,18 +78,6 @@ pub fn stops_window_drag<E: InteractiveElement>(element: E) -> E {
     element.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
 }
 
-/// A blank band over the top of a page with no header row (a gate, an empty or loading
-/// screen) that drags the window; the page's message sits centred, clear of it. The parent
-/// must be `relative`.
-pub fn blank_top_drag(id: &'static str) -> impl IntoElement {
-    window_drag(gpui::div().id(id))
-        .absolute()
-        .top_0()
-        .left_0()
-        .w_full()
-        .h(WINDOW_HEADER_HEIGHT)
-}
-
 /// Set by snapshot captures: the shell paints where the traffic lights sit, since snapshot
 /// windows have none, so a page header running under them shows in review.
 pub struct TrafficLightsGuide;
@@ -433,7 +421,7 @@ mod tests {
             px(16.0),
             "full screen"
         );
-        // Spaces catalog: a 960px column centred in a 1240px window starts at 164.
+        // A 960px column centred in a 1240px window starts at 164.
         assert_eq!(
             lights_padding(px(32.0), px(164.0), false),
             px(32.0),

@@ -1,15 +1,13 @@
 pub mod agents;
 pub mod board;
 pub mod brain;
+pub mod canvas;
 pub mod chat;
 pub mod settings;
 pub mod setup;
+pub mod song;
 pub mod spaces;
-pub mod space_build;
-pub mod space_design;
-pub mod space_office;
-pub mod space_pages;
-pub mod space_research;
+pub mod team_thread;
 
 pub use agents::*;
 pub use board::*;

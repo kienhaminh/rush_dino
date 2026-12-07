@@ -1,9 +1,9 @@
-//! Links clicked in chat and feed messages: an Office page link opens the page in Office,
-//! a web link opens in the system browser.
+//! Links clicked in chat and feed messages: a Space file link opens that file's window, a web
+//! link opens in the system browser.
 
 use gpui::{App, Global, WeakEntity};
 
-use crate::models::space_office::{message_link, MessageLink};
+use crate::models::spaces::{MessageLink, message_link};
 use crate::state::AppState;
 
 struct LinkTarget(WeakEntity<AppState>);
@@ -17,11 +17,11 @@ pub fn init(app_state: WeakEntity<AppState>, cx: &mut App) {
 /// Opens a link clicked in a message.
 pub fn open_message_link(href: &str, cx: &mut App) {
     match message_link(href) {
-        MessageLink::OfficePage(id) => {
+        MessageLink::SpaceFile { space_id, path } => {
             let Some(target) = cx.try_global::<LinkTarget>().map(|t| t.0.clone()) else {
                 return;
             };
-            let _ = target.update(cx, |state, cx| state.open_office_page(&id, cx));
+            let _ = target.update(cx, |state, cx| state.open_file_window(&space_id, &path, cx));
         }
         MessageLink::External => {
             let _ = open::that(href);

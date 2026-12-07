@@ -20,9 +20,9 @@ use rushdino_desktop::assets::RushAssets;
 use serde_json::json;
 
 use rushdino_desktop::models::{
-    AgentMood, AgentSummary, AvailableModel, BotTask, BotTelegramStatus, BundledSpaceSpec, ChatMessage, ChatRole, CliModelEntry, CliProviderStatus, ConversationRun,
+    AgentMood, AgentSummary, AvailableModel, BotTask, BotTelegramStatus, ChatMessage, ChatRole, CliModelEntry, CliProviderStatus, ConversationRun,
     ConversationState, ConversationSummary, HealthResponse, InputRequest,
-    LocalCliSummary, ProviderProfileSummary, QuotaCredits, QuotaWindow, SpaceBotSummary, SpaceScreenSpec, SpaceView,
+    LocalCliSummary, ProviderProfileSummary, QuotaCredits, QuotaWindow,
     SubscriptionMetrics, SystemCapabilitiesResponse, TeamMessage, ToolCall,
 };
 use rushdino_desktop::models::brain::{
@@ -37,7 +37,6 @@ use rushdino_desktop::views::{
     channels::snapshot as channels_snapshot, chat::dev::snapshot as dev_snapshot,
     connect::snapshot as connect_snapshot, metrics::snapshot as metrics_snapshot,
     routines::snapshot as routines_snapshot, telegram::snapshot as telegram_snapshot,
-    triggers::snapshot as triggers_snapshot,
 };
 use rushdino_desktop::state::{
     ActiveServerInfo, AppState, NavSection, ServerStatus, SettingsSectionKind,
@@ -177,9 +176,8 @@ fn scenes() -> Vec<Scene> {
         // Show sidebar in the notch brings it back; Search in the notch focuses Filter tasks.
         click_scene("board_expand_click", setup_board_collapsed, |_, _| (106.0, 23.0)),
         steps_scene("board_notch_search", setup_board_collapsed, Some(|_, _| (138.0, 23.0)), &[], Some("s s e")),
-        // A bot view and a Space view (sidebar rows: All tasks, Bots, Spaces).
+        // A bot view (sidebar rows: All tasks, Bots).
         click_scene("board_view_bot", setup_board, |_, _| (180.0, 229.0)),
-        click_scene("board_view_space", setup_board, |_, _| (180.0, 364.0)),
         // Tab reaches the views, ↓ walks them and Enter chooses the focused one (Dino).
         steps_scene("board_keyboard_view", setup_board, None, &[], Some("tab tab down enter")),
         // Many bots: the views list scrolls.
@@ -239,79 +237,11 @@ fn scenes() -> Vec<Scene> {
         steps_scene("brain_learning_health", setup_brain_learning, Some(|_, _| (140.0, 157.0)), &[|_, _| (536.0, 238.0)], None),
         steps_scene("brain_learning_agenda", setup_brain_learning, Some(|_, _| (140.0, 157.0)), &[|_, _| (458.0, 23.0), |_, _| (536.0, 118.0)], None),
         steps_scene("brain_learning_research", setup_brain_learning, Some(|_, _| (140.0, 157.0)), &[|_, _| (534.0, 23.0), |_, _| (536.0, 148.0)], None),
-        // Spaces catalog.
+        // Spaces: folders on the left, the picked folder's files, results and who is in it.
         scene("spaces", setup_spaces, true),
-        // Header "Install from package" (right edge of the centred 960px column).
-        click_scene("spaces_install", setup_spaces, |w, _| {
-            ((w / 2.0 + 472.0).min(w - 32.0) - 78.0, 37.0)
-        }),
-        // "Query" on the first installed space card (Developer mode).
-        click_scene("spaces_query", setup_spaces_query, |_, _| (310.0, 230.0)),
-        // Space · Build (data seeded into `space_pages.build`; the panel is 480px on the right).
-        scene("space_build", setup_space_build, true),
-        scene("space_build_new", setup_space_build_new, true),
-        scene("space_build_empty", setup_space_build_empty, false),
-        scene("space_build_review", setup_space_build_review, false),
-        scene("space_build_loading", setup_space_build_loading, false),
-        scene("space_build_error", setup_space_build_error, false),
-        scene("space_build_gate_install", setup_space_build_not_installed, false),
-        scene("space_build_gate_off", setup_space_build_off, false),
-        // Space · Research (data seeded into `space_pages.research`).
-        scene("space_research", setup_space_research, true),
-        scene("space_research_empty", setup_space_research_empty, false),
-        scene("space_research_no_experiment", setup_space_research_no_experiment, false),
-        scene("space_research_loading", setup_space_research_loading, false),
-        scene("space_research_error", setup_space_research_error, false),
-        scene("space_research_form", setup_space_research_form, false),
-        scene("space_research_compare", setup_space_research_compare, false),
-        scene("space_research_literature", setup_space_research_literature, false),
-        scene("space_research_compute", setup_space_research_compute, false),
-        scene("space_research_gate_install", setup_space_research_not_installed, false),
-        scene("space_research_gate_off", setup_space_research_off, false),
-        scene("space_office", setup_space_office, true),
-        scene("space_office_home", setup_space_office_home, true),
-        scene("space_office_empty", setup_space_office_empty, false),
-        scene("space_office_table", setup_space_office_table, false),
-        scene("space_office_slash", setup_space_office_slash, false),
-        scene("space_office_board", setup_space_office_board, false),
-        scene("space_office_trash", setup_space_office_trash, false),
-        scene("space_office_loading", setup_space_office_loading, false),
-        scene("space_office_error", setup_space_office_error, false),
-        scene("space_office_gate_install", setup_space_office_not_installed, false),
-        scene("space_office_gate_off", setup_space_office_off, false),
-        scene("space_design", setup_space_design, true),
-        scene("space_design_layer", setup_space_design_layer, false),
-        click_scene("space_design_files_menu", setup_space_design, |_, _| (110.0, 13.0)),
-        click_scene("space_design_zoom_menu", setup_space_design, |w, _| (w - 40.0, 69.0)),
-        // A frame's name selects it; a layer row selects the layer; a page row shows that page.
-        click_scene("space_design_click_label", setup_space_design, |_, _| (364.0, 477.0)),
-        click_scene("space_design_click_layer", setup_space_design, |_, _| (143.0, 681.0)),
-        click_scene("space_design_click_page", setup_space_design, |_, _| (84.0, 160.0)),
-        // A click on the canvas outside the frames clears the selection.
-        click_scene("space_design_click_canvas", setup_space_design, |_, _| (320.0, 300.0)),
-        // A click outside the open zoom menu closes it.
-        steps_scene("space_design_menu_outside", setup_space_design, Some(|w, _| (w - 40.0, 69.0)), &[|_, _| (600.0, 700.0)], None),
-        scene("space_design_mobile", setup_space_design_mobile, false),
-        scene("space_design_working", setup_space_design_working, false),
-        scene("space_design_notices", setup_space_design_notices, false),
-        scene("space_design_no_frames", setup_space_design_no_frames, false),
-        scene("space_design_folder_error", setup_space_design_folder_error, false),
-        scene("space_design_empty", setup_space_design_empty, false),
-        scene("space_design_register_error", setup_space_design_register_error, false),
-        scene("space_design_loading", setup_space_design_loading, false),
-        scene("space_design_error", setup_space_design_error, false),
-        scene("space_design_file_error", setup_space_design_file_error, false),
-        scene("space_design_gate_install", setup_space_design_not_installed, false),
-        scene("space_design_gate_off", setup_space_design_off, false),
-        click_scene("space_research_add_project", setup_space_research, |_, _| (48.0 + 288.0 - 22.0, 46.0 + 8.0 + 14.0)),
-        click_scene("space_build_changes", setup_space_build, |w, _| (w - 480.0 + 140.0, 23.0)),
-        click_scene("space_build_files", setup_space_build, |w, _| (w - 480.0 + 220.0, 23.0)),
-        click_scene("space_build_processes", setup_space_build, |w, _| (w - 480.0 + 300.0, 23.0)),
-        // "Choose a folder to work in" on the new session screen.
-        click_scene("space_build_dialog", setup_space_build_new, |w, _| {
-            (48.0 + 268.0 + (w - 48.0 - 268.0) / 2.0, 291.0)
-        }),
-        click_scene("space_build_view_menu", setup_space_build, |_, _| (48.0 + 268.0 - 22.0, 23.0)),
+        scene("spaces_empty", setup_spaces_empty, false),
+        // "New" opens the menu of folder, canvas, song, doc and upload.
+        click_scene("spaces_new_menu", setup_spaces, |w, _| (w - 160.0, 23.0)),
         // Bot Info dialogs: Telegram (Connect) and routines (Create a routine).
         click_scene("telegram_dialog_connect", setup_telegram_disconnected, TELEGRAM_CONNECT),
         click_scene("telegram_dialog_pairing", setup_telegram_pairing, TELEGRAM_CONNECT),
@@ -329,8 +259,6 @@ fn scenes() -> Vec<Scene> {
         click_scene("routines_dialog_empty", setup_routines_empty, CREATE_ROUTINE),
         click_scene("routines_dialog_edit", setup_routines_edit, CREATE_ROUTINE),
         Scene { small: true, ..click_scene("routines_dialog_form_small", setup_routines_form, CREATE_ROUTINE) },
-        click_scene("triggers_dialog_list", setup_triggers_list, MANAGE_TRIGGERS),
-        click_scene("triggers_dialog_form", setup_triggers_form, MANAGE_TRIGGERS),
         // Channels: the chosen chat's review beside its bots, people and notes; the small
         // window stacks the panel under the chat.
         scene("channels_active", setup_channels_active, true),
@@ -405,10 +333,6 @@ fn main() {
             state
         })
     });
-
-    if std::env::args().nth(2).is_none_or(|only| "space_design".starts_with(&only) || only.starts_with("space_design")) {
-        render_design_images(&mut cx);
-    }
 
     let mut saved = Vec::new();
     let mut ineffective_clicks = Vec::new();
@@ -1022,7 +946,7 @@ fn setup_server_connect_waiting(state: &mut AppState) {
 fn setup_board_many_bots(state: &mut AppState) {
     setup_board(state);
     for (id, name) in [("scout", "Scout"), ("tester", "Tester"), ("writer", "Writer"), ("designer", "Designer"), ("experimenter", "Experimenter")] {
-        state.agents.push(fixture_agent(id, name, "", None, false, None, None));
+        state.agents.push(fixture_agent(id, name, "", None, None));
     }
 }
 
@@ -1126,12 +1050,52 @@ fn setup_board_error(state: &mut AppState) {
 }
 
 fn setup_spaces(state: &mut AppState) {
+    use rushdino_desktop::models::spaces::{Load, SpacePresence, SpaceResult, SpaceTree};
     state.active_section = NavSection::Spaces;
+    let space = |id: &str, name: &str, path: &str| {
+        serde_json::from_value(json!({ "id": id, "name": name, "path": path, "createdAt": "2026-12-01T09:00:00Z", "updatedAt": "2026-12-06T09:00:00Z" }))
+            .expect("valid Space")
+    };
+    state.spaces.list = vec![
+        space("s1", "RushDino app", "/Users/operator/Code/RushDino"),
+        space("s2", "Album 2027", "/Users/operator/Music/Album 2027"),
+        space("s3", "Thesis", "/Users/operator/Documents/Thesis"),
+    ];
+    state.spaces.loaded = true;
+    state.spaces.selected = Some("s1".to_owned());
+    let tree: SpaceTree = serde_json::from_value(json!({
+        "entries": [
+            { "path": "design", "kind": "folder", "childCount": 2 },
+            { "path": "design/App.canvas", "kind": "canvas", "modifiedAt": "2026-12-06T08:40:00Z", "lastEditor": "Designer" },
+            { "path": "design/Onboarding.canvas", "kind": "canvas", "modifiedAt": "2026-12-05T16:00:00Z" },
+            { "path": "music", "kind": "folder", "childCount": 1 },
+            { "path": "music/Launch theme.song", "kind": "song", "modifiedAt": "2026-12-06T07:10:00Z", "lastEditor": "Songwriter" },
+            { "path": "notes", "kind": "folder", "childCount": 1 },
+            { "path": "notes/Release plan.md", "kind": "doc", "size": 4200, "modifiedAt": "2026-12-04T10:00:00Z" },
+            { "path": "README.md", "kind": "doc", "size": 2100, "modifiedAt": "2026-12-02T10:00:00Z" },
+            { "path": "logo.png", "kind": "image", "size": 48000, "modifiedAt": "2026-11-30T10:00:00Z" }
+        ],
+        "truncated": false
+    }))
+    .expect("valid tree");
+    state.spaces.trees.insert("s1".to_owned(), Load::Ready(tree));
+    let results: Vec<SpaceResult> = serde_json::from_value(json!([
+        { "id": "r1", "title": "Onboarding review", "path": "notes/Release plan.md", "kind": "doc", "summary": "Three fixes before the release.", "botId": "reviewer", "botName": "Reviewer", "createdAt": "2026-12-06T08:00:00Z" },
+        { "id": "r2", "title": "Pick a folder, step 2", "path": "design/App.canvas", "kind": "canvas", "summary": "Recent folders first.", "botId": "architect", "botName": "Architect", "createdAt": "2026-12-05T18:00:00Z" }
+    ]))
+    .expect("valid results");
+    state.spaces.results.insert("s1".to_owned(), Load::Ready(results));
+    let presence: Vec<SpacePresence> = serde_json::from_value(json!([
+        { "botId": "architect", "botName": "Architect", "path": "design/App.canvas", "state": "running" }
+    ]))
+    .expect("valid presence");
+    state.spaces.presence.insert("s1".to_owned(), presence);
 }
 
-fn setup_spaces_query(state: &mut AppState) {
-    setup_spaces(state);
-    state.developer_mode = true;
+fn setup_spaces_empty(state: &mut AppState) {
+    state.active_section = NavSection::Spaces;
+    state.spaces = Default::default();
+    state.spaces.loaded = true;
 }
 
 fn setup_settings_general(state: &mut AppState) {
@@ -1247,10 +1211,9 @@ fn setup_settings_providers(state: &mut AppState) {
     }));
 }
 
-/// The Bot Info panel's Telegram "Connect" button, "Create a routine" row, and Setup "Event triggers" Manage button (right-anchored).
+/// The Bot Info panel's Telegram "Connect" button and "Create a routine" row (right-anchored).
 const TELEGRAM_CONNECT: ClickAt = |w, _| (w - 63.0, 592.0);
 const CREATE_ROUTINE: ClickAt = |w, _| (w - 195.0, 497.0);
-const MANAGE_TRIGGERS: ClickAt = |w, _| (w - 63.0, 707.0);
 
 fn setup_telegram_disconnected(_: &mut AppState) {
     telegram_snapshot::set(Some(json!({
@@ -1540,73 +1503,6 @@ fn setup_routines_empty(_: &mut AppState) {
     routines_snapshot::set(Some(json!({ "items": [] })));
 }
 
-fn triggers_fixture() -> serde_json::Value {
-    json!({
-        "items": [
-            {
-                "id": "trig-1",
-                "name": "PR review webhook",
-                "targetBotId": "main",
-                "source": "github",
-                "eventFilter": "pull_request.*",
-                "promptTemplate": "Review {{event}} safely and return to sleep:\n{{payload}}",
-                "trustLevel": "external",
-                "cooldownSeconds": 120,
-                "enabled": true,
-                "lastFiredAt": "2026-12-03T08:15:00Z",
-                "createdAt": "2026-12-01T09:00:00Z",
-                "updatedAt": "2026-12-03T08:15:00Z"
-            },
-            {
-                "id": "trig-2",
-                "name": "Deploy finish ping",
-                "targetBotId": "main",
-                "source": "ci",
-                "eventFilter": "deploy.succeeded",
-                "promptTemplate": "Verify release health for {{event}}",
-                "trustLevel": "operator",
-                "cooldownSeconds": 0,
-                "enabled": false,
-                "lastFiredAt": null,
-                "createdAt": "2026-12-02T11:00:00Z",
-                "updatedAt": "2026-12-02T11:00:00Z"
-            }
-        ],
-        "deliveries": {
-            "trig-1": [
-                {
-                    "id": "del-1",
-                    "triggerId": "trig-1",
-                    "eventType": "pull_request.opened",
-                    "status": "dispatched",
-                    "messageId": "msg-88",
-                    "createdAt": "2026-12-03T08:15:00Z"
-                },
-                {
-                    "id": "del-2",
-                    "triggerId": "trig-1",
-                    "eventType": "pull_request.synchronize",
-                    "status": "cooldown",
-                    "detail": "trigger inside cooldown window",
-                    "createdAt": "2026-12-03T08:16:00Z"
-                }
-            ]
-        },
-        "deliveriesOpen": "trig-1"
-    })
-}
-
-fn setup_triggers_list(_: &mut AppState) {
-    triggers_snapshot::set(Some(triggers_fixture()));
-}
-
-fn setup_triggers_form(_: &mut AppState) {
-    let mut fixture = triggers_fixture();
-    fixture["form"] = json!("new");
-    fixture["deliveriesOpen"] = serde_json::Value::Null;
-    triggers_snapshot::set(Some(fixture));
-}
-
 fn settings_config_fixture() -> serde_json::Value {
     json!({
         "host": "127.0.0.1",
@@ -1891,7 +1787,6 @@ fn setup_metrics_devmode_off(state: &mut AppState) {
 }
 
 fn brain_fixture() -> BrainData {
-    use rushdino_desktop::models::space_build::BuildRepo;
 
     let record = |id: &str, kind: &str, text: &str, evidence: usize, updated: &str| DerivedRecord {
         id: id.to_owned(),
@@ -2018,12 +1913,6 @@ fn brain_fixture() -> BrainData {
     data.records = BrainLoad::Ready(records);
     data.pins = BrainLoad::Ready(pins);
     data.changes = BrainLoad::Ready(changes);
-    data.projects = BrainLoad::Ready(vec![BuildRepo {
-        id: "repo-rushdino".to_owned(),
-        name: "RushDino".to_owned(),
-        path: "~/Code/RushDino".to_owned(),
-        ..Default::default()
-    }]);
     data.skills = BrainLoad::Ready(vec![
             skill("handoff", "Hands a task to another bot with its context", true, &["Ankylo"]),
             skill("release-notes", "Writes release notes from merged pull requests", false, &[]),
@@ -2289,7 +2178,6 @@ fn apply_base_fixture(state: &mut AppState) {
     connect_snapshot::set_waiting(None);
     telegram_snapshot::set(None);
     routines_snapshot::set(None);
-    triggers_snapshot::set(None);
     channels_snapshot::set(None);
     metrics_snapshot::set(None);
     dev_snapshot::set(None);
@@ -2304,7 +2192,6 @@ fn apply_base_fixture(state: &mut AppState) {
     });
     state.developer_mode = false;
     state.team_activity.clear();
-    state.space_pages = Default::default();
     state.direct_bot_messages.clear();
     state.feed_error = None;
     state.last_error = None;
@@ -2342,8 +2229,6 @@ fn apply_base_fixture(state: &mut AppState) {
             "main",
             "Dino",
             "Primary operator assistant",
-            None,
-            false,
             Some("gpt-6.2-sol"),
             Some("Default"),
         ),
@@ -2351,8 +2236,6 @@ fn apply_base_fixture(state: &mut AppState) {
             "architect",
             "Architect",
             "The Web task remains blocked on schema sign-off.",
-            None,
-            false,
             Some("claude-opus-4-6"),
             Some("high"),
         ),
@@ -2360,8 +2243,6 @@ fn apply_base_fixture(state: &mut AppState) {
             "builder",
             "Builder",
             "Acknowledged. The docs draft and crate checks are green.",
-            Some("build"),
-            false,
             Some("gpt-5.3-codex"),
             Some("medium"),
         ),
@@ -2369,8 +2250,6 @@ fn apply_base_fixture(state: &mut AppState) {
             "build-lead",
             "Build Lead",
             "Coordinates implementation, review, and test sign-off.",
-            Some("build"),
-            true,
             None,
             None,
         ),
@@ -2379,16 +2258,12 @@ fn apply_base_fixture(state: &mut AppState) {
             "Linh Nguyễn",
             "Soạn và biên tập bản thảo bài viết sản phẩm.",
             None,
-            false,
-            None,
             None,
         ),
         fixture_agent(
             "reviewer",
             "Reviewer",
             "Changes requested before sign-off on migration lock.",
-            Some("build"),
-            false,
             None,
             None,
         ),
@@ -2444,69 +2319,7 @@ fn apply_base_fixture(state: &mut AppState) {
         epoch_id: None,
     });
 
-    state.spaces = vec![SpaceView {
-        id: "build".to_owned(),
-        version: Some("0.4.0".to_owned()),
-        description: "Project folders, per-session branches and a Main-led build team.".to_owned(),
-        installed: true,
-        enabled: true,
-        screens: vec![SpaceScreenSpec {
-            id: "build".to_owned(),
-            label: "Build".to_owned(),
-            route: "/spaces/build".to_owned(),
-            icon: "code".to_owned(),
-        }],
-        lead_bot: Some("build-lead".to_owned()),
-        bots: vec![
-            SpaceBotSummary {
-                id: "build-lead".to_owned(),
-                name: "Build Lead".to_owned(),
-                lead: true,
-            },
-            SpaceBotSummary {
-                id: "builder".to_owned(),
-                name: "Builder".to_owned(),
-                lead: false,
-            },
-            SpaceBotSummary {
-                id: "build-qa".to_owned(),
-                name: "QA Tester".to_owned(),
-                lead: false,
-            },
-            SpaceBotSummary {
-                id: "reviewer".to_owned(),
-                name: "Reviewer".to_owned(),
-                lead: false,
-            },
-            SpaceBotSummary {
-                id: "eng-lead".to_owned(),
-                name: "Engineer Lead".to_owned(),
-                lead: false,
-            },
-        ],
-        error: None,
-    }];
-
-    state.space_catalog = vec![
-        BundledSpaceSpec {
-            id: "research".to_owned(),
-            version: "0.1.0".to_owned(),
-            description: "Experiment projects, one branch per experiment, and the runs, metrics and papers the team records.".to_owned(),
-            source: "spaces/research".to_owned(),
-        },
-        BundledSpaceSpec {
-            id: "office".to_owned(),
-            version: "0.2.0".to_owned(),
-            description: "Pages in a tree, a block editor with to-dos and inline tables, and Dino beside every page.".to_owned(),
-            source: "spaces/office".to_owned(),
-        },
-        BundledSpaceSpec {
-            id: "design".to_owned(),
-            version: "0.1.0".to_owned(),
-            description: "Design files as folders of SVG and HTML frames, drawn by bots.".to_owned(),
-            source: "spaces/design".to_owned(),
-        },
-    ];
+    state.spaces = Default::default();
 
     let task = |id: &str, title: &str, status: &str, agent: Option<&str>, done_at: Option<&str>| {
         BotTask {
@@ -2662,8 +2475,6 @@ fn fixture_agent(
     id: &str,
     name: &str,
     description: &str,
-    space_id: Option<&str>,
-    space_lead: bool,
     resolved_model: Option<&str>,
     effort: Option<&str>,
 ) -> AgentSummary {
@@ -2682,9 +2493,6 @@ fn fixture_agent(
         temperament: None,
         color: None,
         avatar: None,
-        space_owner: None,
-        space_id: space_id.map(str::to_owned),
-        space_lead,
         team_role: None,
         reports_to: None,
         autopull_paused: false,
@@ -2701,733 +2509,5 @@ fn fixture_agent(
         pending_approval_count: 0,
         last_completed_at: None,
         last_outcome_at: None,
-    }
-}
-
-fn setup_space_build(state: &mut AppState) {
-    use rushdino_desktop::models::space_build::{BuildGitStatus, BuildRepo, BuildSession, BuildSessionDetail, ThreadMessages};
-    use rushdino_desktop::models::space_pages::{BuildSelection, Load};
-    state.active_section = NavSection::Spaces;
-    state.space_pages.active = Some("build".to_owned());
-    state.space_pages.spaces_loaded = true;
-    for (id, name) in [("build-lead", "Build Lead"), ("build-engineer", "Builder"), ("build-reviewer", "Reviewer"), ("build-qa", "QA Tester")] {
-        state.agents.push(fixture_agent(id, name, "Build team", None, false, None, None));
-    }
-    let repos: Vec<BuildRepo> = serde_json::from_value(json!([
-        { "id": "r1", "name": "RushDino", "path": "/Users/operator/Code/RushDino", "updatedAt": "2026-11-30T10:00:00Z", "pinnedAt": null },
-        { "id": "r2", "name": "TravelDex", "path": "/Users/operator/Code/TravelDex", "updatedAt": "2026-11-29T10:00:00Z" },
-        { "id": "r3", "name": "landing", "path": "/Users/operator/Code/landing", "updatedAt": "2026-11-28T10:00:00Z" }
-    ])).unwrap();
-    let sessions: Vec<BuildSession> = serde_json::from_value(json!([
-        { "id": "s1", "title": "Fix composer upload + IME", "repoId": "r1", "projectName": "RushDino", "repoPath": "/Users/operator/Code/RushDino",
-          "baseBranch": "dev", "branchName": "build/fix-composer-upload-s1", "worktreePath": "/Users/operator/Code/RushDino/.rushdino/worktrees/fix-composer-upload-s1",
-          "conversationId": "c1", "missionId": "m1", "status": "building", "summary": "Send stays enabled during upload, and ⌘↵ sends twice while the IME is composing. Fix both, with tests, in one PR to dev.",
-          "createdAt": "2026-11-30T09:40:00Z", "updatedAt": "2026-11-30T10:05:00Z", "activeRunId": "run1", "activeRunState": "running" },
-        { "id": "s2", "title": "Board list view", "repoId": "r1", "status": "waiting_user", "conversationId": "c2", "updatedAt": "2026-11-30T09:00:00Z", "pinnedAt": "2026-11-20T09:00:00Z" },
-        { "id": "s3", "title": "SSE reconnect cursor", "repoId": "r1", "status": "done", "conversationId": "c3", "updatedAt": "2026-11-29T09:00:00Z" },
-        { "id": "s4", "title": "Migrate bots to SQLite", "repoId": "r1", "status": "intake", "conversationId": "c4", "updatedAt": "2026-11-28T09:00:00Z" },
-        { "id": "s5", "title": "Trip import", "repoId": "r2", "status": "blocked", "conversationId": "c5", "updatedAt": "2026-11-27T09:00:00Z" }
-    ])).unwrap();
-    let detail: BuildSessionDetail = serde_json::from_value(json!({
-        "session": sessions[0].clone_json(),
-        "project": { "id": "r1", "name": "RushDino", "path": "/Users/operator/Code/RushDino" },
-        "tasks": [
-            { "id": "t1", "title": "Fix upload send + ⌘↵ double send", "status": "done", "assignedAgent": "build-engineer" },
-            { "id": "t2", "title": "Review the change", "status": "review", "assignedAgent": "build-reviewer" },
-            { "id": "t3", "title": "Run the web tests", "status": "in_progress", "assignedAgent": "build-qa" }
-        ],
-        "teamMessages": [
-            { "id": "p1", "from_agent": "main", "to_agent": "build-engineer", "kind": "request", "created_at": "2026-11-30T09:42:00Z",
-              "content": "Fix both bugs in ChatComposer.tsx: the send button during upload and the ⌘↵ double send. Keep the IME path covered by a test." },
-            { "id": "p2", "from_agent": "build-engineer", "to_agent": "build-reviewer", "kind": "review_request", "created_at": "2026-11-30T09:55:00Z",
-              "content": "canSend now waits for uploads, Enter is skipped while composing, and the IME path has a test. +15 −3 in 2 files." },
-            { "id": "p3", "from_agent": "build-reviewer", "to_agent": "main", "kind": "deliverable", "created_at": "2026-11-30T10:01:00Z",
-              "content": "Approved. Matches the issue, no regressions in the composer tests." }
-        ]
-    })).unwrap();
-    let mut thread = ThreadMessages::new("c1");
-    thread.apply(serde_json::from_value(json!({
-        "kind": "snapshot", "cursor": "9",
-        "messages": [
-            { "message": { "id": "m1", "role": "user", "content": "[Build Session: Fix composer · RushDino]\n\nSend stays enabled during upload and ⌘↵ sends twice with the IME. Fix both, with tests, one PR to dev.", "created_at": "2026-11-30T09:40:00Z" }, "order": { "createdAtText": "", "stream": 0, "position": "1" } },
-            { "message": { "id": "m2", "role": "assistant", "content": "On it. Builder takes the fix, Reviewer checks it and QA runs the web tests.", "created_at": "2026-11-30T09:41:00Z" }, "order": { "createdAtText": "", "stream": 0, "position": "2" } }
-        ],
-        "state": { "activeRun": { "id": "run1", "state": "running" }, "pendingInputRequests": [] }
-    })).unwrap());
-    let git: BuildGitStatus = serde_json::from_value(json!({
-        "changes": { "state": "ready", "totalFiles": 2, "files": [
-            { "path": "crates/desktop/src/views/chat/composer.rs", "added": 12, "deleted": 3 },
-            { "path": "crates/desktop/tests/composer_tests.rs", "added": 38, "deleted": 0 }
-        ] },
-        "pullRequest": { "state": "found", "pr": { "number": 491, "title": "fix(chat): composer upload send and IME double send", "url": "https://github.com/example/rushdino/pull/491",
-            "state": "open", "isDraft": false, "mergeable": "mergeable", "headBranch": "build/fix-composer-upload-s1", "baseBranch": "dev",
-            "checks": [ { "name": "web", "result": "passed", "startedAt": "2026-11-30T10:00:00Z", "completedAt": "2026-11-30T10:01:04Z" }, { "name": "rust", "result": "pending" } ],
-            "reviews": [ { "author": "reviewer", "state": "approved" } ] } }
-    })).unwrap();
-    let page = &mut state.space_pages.build;
-    page.loaded = true;
-    page.repos = repos;
-    page.sessions = sessions;
-    page.selection = BuildSelection::Session("s1".to_owned());
-    page.detail = Some(detail);
-    page.thread = thread;
-    page.git = Load::Ready(git);
-    page.disk = Some(412 * 1024 * 1024);
-    page.tree = Load::Ready(serde_json::from_value(json!({ "files": [
-        "README.md", "AGENTS.md", "docs/features/spaces.md", "crates/desktop/src/views/chat/composer.rs", "crates/desktop/tests/composer_tests.rs", "crates/desktop/src/main.rs", "Cargo.toml"
-    ] })).unwrap());
-    page.processes = Load::Ready(serde_json::from_value(json!([
-        { "id": "bp1", "name": "web tests", "command": "bun run --cwd web test", "state": "running", "startedAt": "2026-11-30T10:02:00Z" },
-        { "id": "bp2", "command": "cargo check", "state": "exited", "exitCode": 0, "startedAt": "2026-11-30T09:50:00Z" }
-    ])).unwrap());
-    // The Overview's progress blocks, with the numbers of the overview route's sample answer.
-    page.overview = Some(serde_json::from_value(json!({
-        "running": [
-            { "id": "t1", "title": "Disable send while an upload is pending", "status": "in_progress", "assignedAgent": "build-engineer", "threadId": "a" },
-            { "id": "t5", "title": "Review the IME guard", "status": "review", "assignedAgent": "build-reviewer", "threadId": "b" }
-        ],
-        "progress": { "done": 5, "total": 9, "review": 1, "blocked": 0, "threadsOpen": 3 },
-        "threads": [
-            { "id": "a", "name": "Upload state", "description": "Keep send disabled until every attachment has uploaded; show progress in the chip.", "position": 0, "state": "moving", "done": 1, "total": 3,
-              "tasks": [{ "id": "t1", "title": "Disable send while an upload is pending", "status": "in_progress", "assignedAgent": "build-engineer" }] },
-            { "id": "b", "name": "IME composition", "description": "Ignore ⌘↵ while composing; cover Vietnamese and Japanese input in tests.", "position": 1, "state": "moving", "done": 2, "total": 3,
-              "tasks": [{ "id": "t5", "title": "Review the IME guard", "status": "review", "assignedAgent": "build-reviewer" }] },
-            { "id": "c", "name": "Ship", "description": "Open the PR to dev, wait for checks, then merge.", "position": 2, "state": "not_started", "done": 0, "total": 1, "tasks": [] }
-        ],
-        "other": { "state": "done", "done": 2, "total": 2, "tasks": [] }
-    })).unwrap());
-}
-
-trait CloneJson {
-    fn clone_json(&self) -> serde_json::Value;
-}
-
-impl CloneJson for rushdino_desktop::models::space_build::BuildSession {
-    fn clone_json(&self) -> serde_json::Value {
-        json!({
-            "id": self.id, "title": self.title, "repoId": self.repo_id, "projectName": self.project_name,
-            "repoPath": self.repo_path, "baseBranch": self.base_branch, "branchName": self.branch_name,
-            "worktreePath": self.worktree_path, "conversationId": self.conversation_id, "missionId": self.mission_id,
-            "status": self.status, "summary": self.summary, "createdAt": self.created_at, "updatedAt": self.updated_at,
-            "activeRunId": self.active_run_id, "activeRunState": self.active_run_state,
-        })
-    }
-}
-
-fn setup_space_build_new(state: &mut AppState) {
-    setup_space_build(state);
-    state.space_pages.build.start_new(Some("r1".to_owned()));
-}
-
-fn setup_space_build_empty(state: &mut AppState) {
-    setup_space_build(state);
-    let page = &mut state.space_pages.build;
-    page.repos.clear();
-    page.sessions.clear();
-    page.start_new(None);
-}
-
-fn setup_space_build_review(state: &mut AppState) {
-    use rushdino_desktop::models::space_pages::PendingCreate;
-    setup_space_build_new(state);
-    state.space_pages.build.review_pending = Some(PendingCreate {
-        repo_id: "r1".to_owned(),
-        title: "Fix it".to_owned(),
-        message: "Fix it".to_owned(),
-    });
-}
-
-fn setup_space_build_loading(state: &mut AppState) {
-    setup_space_build_empty(state);
-    state.space_pages.build.loaded = false;
-}
-
-fn setup_space_build_error(state: &mut AppState) {
-    setup_space_build_empty(state);
-    state.space_pages.build.error = Some("Could not load Build: the server answered 500.".to_owned());
-}
-
-fn setup_space_build_not_installed(state: &mut AppState) {
-    setup_space_build(state);
-    if let Some(build) = state.spaces.iter_mut().find(|s| s.id == "build") {
-        build.installed = false;
-        build.enabled = false;
-    }
-}
-
-fn setup_space_build_off(state: &mut AppState) {
-    setup_space_build(state);
-    if let Some(build) = state.spaces.iter_mut().find(|s| s.id == "build") {
-        build.enabled = false;
-    }
-}
-
-fn setup_space_research(state: &mut AppState) {
-    use rushdino_desktop::models::space_build::ThreadMessages;
-    use rushdino_desktop::models::space_pages::Load;
-    use rushdino_desktop::models::space_research::{ResearchExperimentDetail, ResearchPageData, ResearchProject, ResearchProjectDetail};
-    state.active_section = NavSection::Spaces;
-    state.space_pages.active = Some("research".to_owned());
-    state.space_pages.spaces_loaded = true;
-    let mut research = state.spaces[0].clone();
-    research.id = "research".to_owned();
-    research.screens[0].id = "research".to_owned();
-    research.screens[0].label = "Research".to_owned();
-    research.screens[0].route = "/spaces/research".to_owned();
-    research.screens[0].icon = "search".to_owned();
-    state.spaces.push(research);
-    for (id, name) in [("research-lead", "Iguano"), ("research-experimenter", "Raptor"), ("research-scout", "Literature Scout")] {
-        state.agents.push(fixture_agent(id, name, "Research team", None, false, None, None));
-    }
-    let experiment = |id: &str, parent: Option<&str>, title: &str, status: &str, success: Option<f64>, updated: &str| {
-        json!({ "id": id, "projectId": "p1", "parentId": parent, "title": title, "hypothesis": "", "command": "",
-            "baseBranch": "main", "branchName": format!("orx/{id}"), "conversationId": format!("c-{id}"),
-            "missionId": format!("research-{id}"), "status": status, "summary": "",
-            "metrics": success.map(|v| json!({ "success": v })).unwrap_or(json!({})), "runCount": 1,
-            "createdAt": "2026-11-28T10:00:00Z", "updatedAt": updated })
-    };
-    let mut ask = experiment("ask-first", Some("baseline"), "Ask before irreversible steps", "running", Some(75.1), "2026-11-30T10:00:00Z");
-    ask["hypothesis"] = json!("Bots that ask before deleting, pushing or paying keep task success 10+ points above the baseline over 40 sessions.");
-    ask["command"] = json!("uv run eval.py --policy ask-first");
-    ask["metrics"] = json!({ "success": 75.1, "questions": 1.8, "undo": 0.2 });
-    ask["activeRunId"] = json!("run1");
-    ask["activeRunState"] = json!("running");
-    let mut baseline = experiment("baseline", None, "Baseline · no oversight", "frozen", Some(58.0), "2026-11-20T10:00:00Z");
-    baseline["metrics"] = json!({ "success": 58.0, "questions": 0.0, "undo": 1.1 });
-    let experiments = json!([
-        baseline.clone(),
-        ask.clone(),
-        experiment("ask-uncertain", Some("ask-first"), "Ask only when uncertain", "planned", None, "2026-11-29T10:00:00Z"),
-        experiment("short-memories", None, "Confirmable memories", "done", Some(66.9), "2026-11-25T10:00:00Z"),
-        experiment("full-transcript", None, "Full transcript as context", "failed", None, "2026-11-24T10:00:00Z"),
-    ]);
-    let project = json!({ "id": "p1", "name": "Oversight study", "path": "/Users/operator/research/oversight", "defaultBranch": "main",
-        "primaryMetric": "success", "experimentCount": 5, "liveRunCount": 2, "paperCount": 4, "createdAt": "", "updatedAt": "" });
-    let runs = json!([
-        { "id": "r1", "experimentId": "ask-first", "label": "r-0412", "backend": "modal", "status": "running", "sessionsDone": 26, "sessionsTotal": 40,
-          "metrics": { "success": 75.1 }, "series": [60.0, 63.0, 66.0, 69.5, 71.0, 73.2, 74.0, 75.1], "createdAt": "", "updatedAt": "" },
-        { "id": "r2", "experimentId": "ask-first", "label": "r-0409", "backend": "ssh", "status": "done", "sessionsDone": 40, "sessionsTotal": 40,
-          "metrics": { "success": 71.8 }, "series": [], "createdAt": "", "updatedAt": "" },
-        { "id": "r3", "experimentId": "ask-first", "label": "r-0402", "backend": "local", "status": "oom", "sessionsDone": 3, "sessionsTotal": 40,
-          "metrics": {}, "series": [], "createdAt": "", "updatedAt": "" },
-        { "id": "r4", "experimentId": "short-memories", "label": "r-0413", "backend": "local", "status": "queued", "sessionsDone": 0, "sessionsTotal": 40,
-          "metrics": {}, "series": [], "createdAt": "", "updatedAt": "" }
-    ]);
-    let papers = json!([
-        { "id": "pa1", "projectId": "p1", "experimentId": "ask-first", "title": "Agents that learn from feedback", "source": "arXiv 2026",
-          "url": "https://arxiv.org/abs/2601.00001", "quote": "Asking before acting cut irreversible errors by half.", "createdAt": "" },
-        { "id": "pa2", "projectId": "p1", "experimentId": "ask-first", "title": "Calibrated deferral in tool use", "source": "NeurIPS 2025", "url": null, "quote": "", "createdAt": "" }
-    ]);
-    let project_detail: ResearchProjectDetail = serde_json::from_value(json!({
-        "project": project, "experiments": experiments, "runs": runs, "papers": papers
-    })).unwrap();
-    let detail: ResearchExperimentDetail = serde_json::from_value(json!({
-        "experiment": ask, "project": project, "parent": baseline,
-        "runs": [runs[0].clone(), runs[1].clone(), runs[2].clone()], "papers": papers,
-        "teamMessages": [
-            { "id": "t1", "from_agent": "research-lead", "to_agent": "main", "kind": "report", "created_at": "2026-11-30T09:42:00Z",
-              "content": "Branched orx/ask-first from the baseline and found 2 supporting papers on alphaXiv. Hypothesis is on the right." },
-            { "id": "t2", "from_agent": "research-experimenter", "to_agent": "main", "kind": "report", "created_at": "2026-11-30T09:50:00Z",
-              "content": "Started run r-0412 on Modal · A10G. The local run ran out of memory, so I moved it." }
-        ]
-    })).unwrap();
-    let mut thread = ThreadMessages::new("c-ask-first");
-    thread.apply(serde_json::from_value(json!({
-        "kind": "snapshot", "cursor": "4",
-        "messages": [
-            { "message": { "id": "m1", "role": "user", "content": "Test whether asking before irreversible steps beats the baseline. Keep it under 2 questions per session.", "created_at": "2026-11-30T09:40:00Z" }, "order": { "createdAtText": "", "stream": 0, "position": "1" } },
-            { "message": { "id": "m2", "role": "assistant", "content": "Ask-first is 17 points above the baseline so far, with 1.8 questions per session.", "created_at": "2026-11-30T09:55:00Z" }, "order": { "createdAtText": "", "stream": 0, "position": "2" } }
-        ],
-        "state": { "activeRun": { "id": "run1", "state": "running" }, "pendingInputRequests": [] }
-    })).unwrap());
-    state.space_pages.research = ResearchPageData {
-        loaded: true,
-        projects: vec![
-            project_detail.project.clone(),
-            serde_json::from_value::<ResearchProject>(json!({ "id": "p2", "name": "Memory recall eval", "experimentCount": 3 })).unwrap(),
-            serde_json::from_value::<ResearchProject>(json!({ "id": "p3", "name": "Reproduce: Agents that learn", "experimentCount": 1 })).unwrap(),
-        ],
-        project: Load::Ready(project_detail),
-        chosen_experiment: Some("ask-first".to_owned()),
-        experiment: Some(detail),
-        thread,
-        ..Default::default()
-    };
-}
-
-fn setup_space_research_empty(state: &mut AppState) {
-    setup_space_research(state);
-    state.space_pages.research = rushdino_desktop::models::space_research::ResearchPageData { loaded: true, ..Default::default() };
-}
-
-fn setup_space_research_no_experiment(state: &mut AppState) {
-    use rushdino_desktop::models::space_pages::Load;
-    setup_space_research(state);
-    let page = &mut state.space_pages.research;
-    page.chosen_experiment = None;
-    page.experiment = None;
-    page.thread = Default::default();
-    if let Load::Ready(detail) = &mut page.project {
-        detail.experiments.clear();
-        detail.runs.clear();
-    }
-}
-
-fn setup_space_research_loading(state: &mut AppState) {
-    setup_space_research_empty(state);
-    state.space_pages.research.loaded = false;
-}
-
-fn setup_space_research_error(state: &mut AppState) {
-    setup_space_research_empty(state);
-    state.space_pages.research.error = Some("Could not load Research: the server answered 500.".to_owned());
-}
-
-fn setup_space_research_form(state: &mut AppState) {
-    setup_space_research(state);
-    state.space_pages.research.start_new_experiment(Some("ask-first".to_owned()));
-}
-
-fn setup_space_research_view(state: &mut AppState, view: rushdino_desktop::models::space_research::ResearchView) {
-    setup_space_research(state);
-    state.space_pages.research.show_view(view);
-}
-
-fn setup_space_research_compare(state: &mut AppState) {
-    setup_space_research_view(state, rushdino_desktop::models::space_research::ResearchView::Compare);
-}
-
-fn setup_space_research_literature(state: &mut AppState) {
-    setup_space_research_view(state, rushdino_desktop::models::space_research::ResearchView::Literature);
-}
-
-fn setup_space_research_compute(state: &mut AppState) {
-    setup_space_research_view(state, rushdino_desktop::models::space_research::ResearchView::Compute);
-}
-
-fn setup_space_research_not_installed(state: &mut AppState) {
-    setup_space_research(state);
-    state.spaces.retain(|s| s.id != "research");
-}
-
-fn setup_space_research_off(state: &mut AppState) {
-    setup_space_research(state);
-    if let Some(space) = state.spaces.iter_mut().find(|s| s.id == "research") {
-        space.enabled = false;
-    }
-}
-
-fn office_space(state: &mut AppState) {
-    state.active_section = NavSection::Spaces;
-    state.space_pages.active = Some("office".to_owned());
-    state.space_pages.spaces_loaded = true;
-    let mut office = state.spaces[0].clone();
-    office.id = "office".to_owned();
-    office.screens[0].id = "office".to_owned();
-    office.screens[0].label = "Office".to_owned();
-    office.screens[0].route = "/spaces/office".to_owned();
-    office.screens[0].icon = "briefcase".to_owned();
-    state.spaces.push(office);
-}
-
-fn office_pages() -> Vec<rushdino_desktop::models::space_office::PageSummary> {
-    let page = |id: &str, parent: Option<&str>, section: &str, title: &str, trashed: bool, updated: &str| {
-        json!({ "id": id, "parentId": parent, "section": section, "title": title, "trashed": trashed,
-            "createdBy": "main", "createdAt": "2026-11-20T09:00:00Z", "updatedAt": updated })
-    };
-    serde_json::from_value(json!([
-        page("product", None, "team", "Product", false, "2026-11-30T08:00:00Z"),
-        page("notes", Some("product"), "team", "Release notes 0.9.2", false, "2026-12-01T09:58:00Z"),
-        page("roadmap", Some("product"), "team", "Roadmap Q1 2027", false, "2026-11-29T15:00:00Z"),
-        page("meetings", Some("product"), "team", "Meeting notes", false, "2026-11-28T10:00:00Z"),
-        page("sync25", Some("meetings"), "team", "Weekly sync · 25 Nov", false, "2026-11-25T11:00:00Z"),
-        page("sync18", Some("meetings"), "team", "Weekly sync · 18 Nov", false, "2026-11-18T11:00:00Z"),
-        page("marketing", None, "team", "Marketing", false, "2026-11-27T10:00:00Z"),
-        page("hiring", None, "team", "Hiring", false, "2026-11-26T10:00:00Z"),
-        page("blog", None, "private", "Blog · Team bot", false, "2026-11-30T19:00:00Z"),
-        page("reels", None, "private", "Reels script", false, "2026-11-24T10:00:00Z"),
-        page("reading", None, "private", "Reading list", false, "2026-11-22T10:00:00Z"),
-        page("old", None, "private", "Old launch plan", true, "2026-11-10T10:00:00Z"),
-    ]))
-    .unwrap()
-}
-
-fn setup_space_office(state: &mut AppState) {
-    use rushdino_desktop::models::space_build::ThreadMessages;
-    use rushdino_desktop::models::space_office::{OfficePageData, OfficeView, Page};
-    use rushdino_desktop::models::space_pages::Load;
-    office_space(state);
-    let page: Page = serde_json::from_value(json!({
-        "id": "notes", "parentId": "product", "section": "team", "title": "Release notes 0.9.2", "trashed": false,
-        "createdBy": "main", "createdAt": "2026-11-30T09:00:00Z", "updatedAt": "2026-12-01T09:58:00Z",
-        "conversationId": "c-notes",
-        "properties": { "status": "in_review", "owner": "main", "tags": ["Release", "Web app"], "shipDate": "2026-12-02" },
-        "blocks": [
-            { "id": "b1", "type": "callout", "text": "Draft by Dino from 14 PRs since 0.9.1. Ask on the right for a second pass." },
-            { "id": "b2", "type": "heading", "text": "What's new" },
-            { "id": "b3", "type": "text", "text": "The interface was rebuilt from scratch. Home is where you talk with the whole bot team, and every bot has its own panel for current work and setup." },
-            { "id": "b4", "type": "text", "text": "The new Board shows at a glance what is waiting on you, what is running and what is done." },
-            { "id": "b5", "type": "heading", "text": "Before shipping" },
-            { "id": "b6", "type": "todo", "text": "Check the changelog links", "checked": true },
-            { "id": "b7", "type": "todo", "text": "Ask Design for the hero image", "checked": false },
-            { "id": "b8", "type": "table", "text": "", "table": {
-                "name": "Changes", "view": "table", "groupBy": null,
-                "columns": [ { "id": "c1", "name": "Change" }, { "id": "c2", "name": "Area" }, { "id": "c3", "name": "Status" } ],
-                "rows": [
-                    { "id": "r1", "cells": { "c1": "Home chat with the team", "c2": "Web app", "c3": "Done" } },
-                    { "id": "r2", "cells": { "c1": "Board view", "c2": "Web app", "c3": "Done" } },
-                    { "id": "r3", "cells": { "c1": "Spaces in the desktop app", "c2": "Desktop", "c3": "In progress" } }
-                ] } }
-        ]
-    }))
-    .unwrap();
-    let mut thread = ThreadMessages::new("c-notes");
-    thread.apply(serde_json::from_value(json!({
-        "kind": "snapshot", "cursor": "3",
-        "messages": [
-            { "message": { "id": "m1", "role": "user", "content": "Write the 0.9.2 release notes in a friendly tone", "created_at": "2026-12-01T09:40:00Z" }, "order": { "createdAtText": "", "stream": 0, "position": "1" } },
-            { "message": { "id": "m2", "role": "assistant", "content": "I drafted *What's new* and a **Changes** table. Want me to add a line about Spaces?",
-                "tool_calls": [ { "id": "t1", "name": "office_read_page", "arguments": {} } ], "created_at": "2026-12-01T09:55:00Z" }, "order": { "createdAtText": "", "stream": 0, "position": "2" } }
-        ],
-        "state": { "pendingInputRequests": [] }
-    })).unwrap());
-    state.space_pages.office = OfficePageData {
-        loaded: true,
-        pages: office_pages(),
-        view: OfficeView::Page,
-        open_id: Some("notes".to_owned()),
-        page: Load::Ready(page),
-        thread,
-        ..Default::default()
-    };
-}
-
-/// The `/` menu open on a new block after the first heading, filtered by "t".
-fn setup_space_office_slash(state: &mut AppState) {
-    use rushdino_desktop::models::space_office::Block;
-    use rushdino_desktop::models::space_pages::Load;
-    setup_space_office(state);
-    if let Load::Ready(page) = &mut state.space_pages.office.page {
-        let at = page.blocks.iter().position(|b| b.id == "b2").map_or(0, |i| i + 1);
-        page.blocks.insert(at, Block { id: "b9".to_owned(), kind: "text".to_owned(), text: "/t".to_owned(), ..Default::default() });
-    }
-    state.space_pages.office.slash = Some(("b9".to_owned(), 0));
-}
-
-/// The page cut to its callout and table, so the table shows without scrolling.
-fn setup_space_office_table(state: &mut AppState) {
-    use rushdino_desktop::models::space_pages::Load;
-    setup_space_office(state);
-    if let Load::Ready(page) = &mut state.space_pages.office.page {
-        page.blocks.retain(|b| b.id == "b1" || b.id == "b8");
-    }
-}
-
-fn setup_space_office_board(state: &mut AppState) {
-    use rushdino_desktop::models::space_pages::Load;
-    setup_space_office_table(state);
-    if let Load::Ready(page) = &mut state.space_pages.office.page
-        && let Some(table) = page.blocks.iter_mut().find_map(|b| b.table.as_mut())
-    {
-        table.view = "board".to_owned();
-        table.group_by = Some("c3".to_owned());
-    }
-}
-
-fn setup_space_office_home(state: &mut AppState) {
-    setup_space_office(state);
-    state.space_pages.office.view = rushdino_desktop::models::space_office::OfficeView::Home;
-}
-
-fn setup_space_office_trash(state: &mut AppState) {
-    setup_space_office(state);
-    state.space_pages.office.view = rushdino_desktop::models::space_office::OfficeView::Trash;
-}
-
-fn setup_space_office_empty(state: &mut AppState) {
-    office_space(state);
-    state.space_pages.office = rushdino_desktop::models::space_office::OfficePageData { loaded: true, ..Default::default() };
-}
-
-fn setup_space_office_loading(state: &mut AppState) {
-    setup_space_office_empty(state);
-    state.space_pages.office.loaded = false;
-}
-
-fn setup_space_office_error(state: &mut AppState) {
-    setup_space_office_empty(state);
-    state.space_pages.office.error = Some("Could not load Office: the server answered 500.".to_owned());
-}
-
-fn setup_space_office_not_installed(state: &mut AppState) {
-    setup_space_office(state);
-    state.spaces.retain(|s| s.id != "office");
-}
-
-fn setup_space_office_off(state: &mut AppState) {
-    setup_space_office(state);
-    if let Some(space) = state.spaces.iter_mut().find(|s| s.id == "office") {
-        space.enabled = false;
-    }
-}
-
-// ---- Design --------------------------------------------------------------------------------
-
-const DESIGN_HERO: &str = r#"<!doctype html><html><head><meta name="frame-size" content="1440x900">
-<style>body{margin:0;font-family:-apple-system,Helvetica,sans-serif;background:#0f1218;color:#f3f5f8}
-nav{display:flex;align-items:center;gap:32px;padding:28px 72px;font-size:18px;color:#aab3c2}
-nav b{color:#fff;font-size:22px;margin-right:auto}
-section{padding:120px 72px}
-h1{font-size:88px;line-height:1.02;margin:0 0 28px;letter-spacing:-2px;max-width:900px}
-p{font-size:26px;color:#aab3c2;max-width:760px;margin:0 0 44px}
-a.cta{display:inline-block;background:#3d7dff;color:#fff;padding:20px 34px;border-radius:14px;font-size:22px;text-decoration:none}
-.card{position:absolute;right:96px;top:250px;width:420px;height:460px;border-radius:28px;background:linear-gradient(160deg,#3d7dff,#8f5cff)}</style>
-</head><body>
-<nav aria-label="Nav"><b>RushDino</b><a>Docs</a><a>Pricing</a><a>Sign in</a></nav>
-<section data-name="Hero"><h1>Bots that ship while you sleep</h1><p>Give the team a goal; Main splits it, the bots do it, and you review.</p><a class="cta">Start free</a></section>
-<div class="card" data-name="Shot"></div>
-</body></html>"#;
-
-const DESIGN_PRICING: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="720" viewBox="0 0 1440 720">
-<rect width="1440" height="720" fill="#f6f7fb"/>
-<text x="72" y="120" font-family="Helvetica" font-size="56" font-weight="700" fill="#0f1218">Pricing</text>
-<g data-name="Plans">
-<rect id="Free" x="72" y="190" width="400" height="440" rx="24" fill="#ffffff" stroke="#dde1ea"/>
-<rect id="Team" x="520" y="190" width="400" height="440" rx="24" fill="#3d7dff" opacity="0.95"/>
-<rect id="Studio" x="968" y="190" width="400" height="440" rx="24" fill="#ffffff" stroke="#dde1ea"/>
-<text x="112" y="260" font-family="Helvetica" font-size="30" fill="#0f1218">Free</text>
-<text x="560" y="260" font-family="Helvetica" font-size="30" fill="#ffffff">Team</text>
-<text x="1008" y="260" font-family="Helvetica" font-size="30" fill="#0f1218">Studio</text>
-</g>
-<circle cx="1320" cy="96" r="24" fill="#8f5cff"/>
-</svg>"##;
-
-const DESIGN_MOBILE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="390" height="844">
-<rect width="390" height="844" fill="#0f1218"/>
-<text x="24" y="120" font-family="Helvetica" font-size="34" font-weight="700" fill="#ffffff">Good morning</text>
-<rect data-name="Card" x="24" y="160" width="342" height="200" rx="20" fill="#3d7dff"/>
-</svg>"##;
-
-fn design_frames() -> [(&'static str, &'static str, &'static str); 3] {
-    [("Landing/hero.html", "html", DESIGN_HERO), ("Landing/pricing.svg", "svg", DESIGN_PRICING), ("Mobile/home.svg", "svg", DESIGN_MOBILE)]
-}
-
-fn design_detail() -> rushdino_desktop::models::space_design::DesignFileDetail {
-    let frame = |path: &str, page: &str, name: &str, kind: &str, bytes: usize| {
-        json!({ "path": path, "page": page, "name": name, "kind": kind, "bytes": bytes, "modifiedAt": "2026-12-01T09:50:00Z" })
-    };
-    serde_json::from_value(json!({
-        "file": { "id": "landing", "name": "Landing", "path": "~/Designs/landing", "conversationId": "c-design", "missionId": "design-landing" },
-        "pages": [
-            { "folder": "Landing", "name": "Landing", "frames": [
-                frame("Landing/hero.html", "Landing", "hero", "html", DESIGN_HERO.len()),
-                frame("Landing/pricing.svg", "Landing", "pricing", "svg", DESIGN_PRICING.len()) ] },
-            { "folder": "Mobile", "name": "Mobile", "frames": [ frame("Mobile/home.svg", "Mobile", "home", "svg", DESIGN_MOBILE.len()) ] }
-        ],
-        "folderError": null
-    }))
-    .unwrap()
-}
-
-/// The fixture frames drawn once by the real sandboxed renderer before the scenes run.
-static DESIGN_IMAGES: std::sync::OnceLock<Vec<(String, rushdino_desktop::models::space_design::FrameImage)>> = std::sync::OnceLock::new();
-
-fn render_design_images(cx: &mut VisualTestAppContext) {
-    use rushdino_desktop::models::space_design::{FrameImage, FrameKind, frame_key, parse_frame};
-    let detail = design_detail();
-    let frames: Vec<_> = detail.pages.iter().flat_map(|p| p.frames.clone()).collect();
-    let mut pending = Vec::new();
-    for frame in &frames {
-        let content = design_frames().iter().find(|(p, _, _)| *p == frame.path).unwrap().2;
-        let size = parse_frame(content, frame.kind).size;
-        let html = match frame.kind {
-            FrameKind::Html => content.to_owned(),
-            FrameKind::Svg => rushdino_desktop::frame_render::svg_page(content, size.width, size.height),
-        };
-        let rx = cx.update(|_| rushdino_desktop::frame_render::render_html(&html, size.width, size.height));
-        pending.push((frame_key(frame), rx));
-    }
-    let mut done = Vec::new();
-    for _ in 0..400 {
-        cx.run_until_parked();
-        #[cfg(target_os = "macos")]
-        {
-            use objc2_foundation::{NSDate, NSRunLoop};
-            NSRunLoop::currentRunLoop().runUntilDate(&NSDate::dateWithTimeIntervalSinceNow(0.02));
-        }
-        pending.retain_mut(|(key, rx)| match rx.try_recv() {
-            Ok(Some(result)) => {
-                let image = match result {
-                    Ok(png) => FrameImage::Ready(Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, png))),
-                    Err(err) => FrameImage::Failed(err),
-                };
-                done.push((key.clone(), image));
-                false
-            }
-            Ok(None) => true,
-            Err(_) => false,
-        });
-        if pending.is_empty() {
-            break;
-        }
-    }
-    if !pending.is_empty() {
-        eprintln!("WARNING: {} design frames were not drawn in time", pending.len());
-    }
-    let _ = DESIGN_IMAGES.set(done);
-}
-
-fn design_space(state: &mut AppState) {
-    state.active_section = NavSection::Spaces;
-    state.space_pages.active = Some("design".to_owned());
-    state.space_pages.spaces_loaded = true;
-    let mut design = state.spaces[0].clone();
-    design.id = "design".to_owned();
-    design.screens[0].id = "design".to_owned();
-    design.screens[0].label = "Design".to_owned();
-    design.screens[0].route = "/spaces/design".to_owned();
-    design.screens[0].icon = "palette".to_owned();
-    state.spaces.push(design);
-}
-
-fn setup_space_design(state: &mut AppState) {
-    use rushdino_desktop::models::space_build::ThreadMessages;
-    use rushdino_desktop::models::space_design::{DesignFile, DesignPageData, FrameContent, frame_key, parse_frame};
-    use rushdino_desktop::models::space_pages::Load;
-    design_space(state);
-    let detail = design_detail();
-    let mut data = DesignPageData {
-        files_loaded: true,
-        files: vec![
-            detail.file.clone(),
-            serde_json::from_value::<DesignFile>(json!({ "id": "brand", "name": "Brand kit", "path": "~/Designs/brand" })).unwrap(),
-        ],
-        selected_frame: Some("Landing/hero.html".to_owned()),
-        zoom: 0.4,
-        ..Default::default()
-    };
-    for page in &detail.pages {
-        for frame in &page.frames {
-            let content = design_frames().iter().find(|(p, _, _)| *p == frame.path).unwrap().2;
-            data.frames.insert(frame_key(frame), FrameContent::Ready { content: content.to_owned(), parsed: parse_frame(content, frame.kind) });
-        }
-    }
-    for (key, image) in DESIGN_IMAGES.get().into_iter().flatten() {
-        data.images.insert(key.clone(), image.clone());
-    }
-    data.detail = Load::Ready(detail);
-    let mut thread = ThreadMessages::new("c-design");
-    thread.apply(serde_json::from_value(json!({
-        "kind": "snapshot", "cursor": "3",
-        "messages": [
-            { "message": { "id": "m1", "role": "user", "content": "[Design file: Landing | Folder: ~/Designs/landing | Page: Landing | Frame: Landing/hero.html | Mission: design-landing]\n\nDraw a dark hero for the landing page with one call to action", "created_at": "2026-12-01T09:40:00Z" }, "order": { "createdAtText": "", "stream": 0, "position": "1" } },
-            { "message": { "id": "m2", "role": "assistant", "content": "Drew **hero** at 1440 × 900 following DESIGN.md: dark surface, one blue call to action. Want a light variant next to it?",
-                "tool_calls": [ { "id": "t1", "name": "file_read", "arguments": {} }, { "id": "t2", "name": "file_write", "arguments": {} } ], "created_at": "2026-12-01T09:48:00Z" }, "order": { "createdAtText": "", "stream": 0, "position": "2" } }
-        ],
-        "state": { "pendingInputRequests": [] }
-    })).unwrap());
-    data.thread = thread;
-    state.space_pages.design = data;
-}
-
-/// A layer inside the SVG pricing frame: the inspector shows its declared attributes.
-fn setup_space_design_layer(state: &mut AppState) {
-    setup_space_design(state);
-    state.space_pages.design.select_layer("Landing/pricing.svg", "2.1");
-}
-
-fn setup_space_design_mobile(state: &mut AppState) {
-    setup_space_design(state);
-    state.space_pages.design.select_page(Some("Mobile".to_owned()));
-    state.space_pages.design.zoom = 0.75;
-}
-
-/// Main working, with a question waiting and a send that failed.
-fn setup_space_design_working(state: &mut AppState) {
-    setup_space_design(state);
-    let page = &mut state.space_pages.design;
-    page.thread.apply(serde_json::from_value(json!({
-        "kind": "snapshot", "cursor": "4",
-        "messages": [
-            { "message": { "id": "m1", "role": "user", "content": "Try a light version of the hero", "created_at": "2026-12-01T10:00:00Z" }, "order": { "createdAtText": "", "stream": 0, "position": "1" } }
-        ],
-        "state": {
-            "activeRun": { "id": "run-1", "state": "running" },
-            "pendingInputRequests": [ { "requestId": "q1", "conversationId": "c-design", "runId": "run-1", "payload": { "spec": {
-                "title": "Keep the blue call to action in the light version?",
-                "fields": [ { "name": "choice", "label": "Call to action", "type": "radio", "required": true,
-                    "options": [ { "label": "Keep blue", "value": "blue" }, { "label": "Use black", "value": "black" } ] } ] } } } ]
-        }
-    })).unwrap());
-    page.send_error = Some("Design Space is turned off. Turn it on in Spaces to send or open files.".to_owned());
-}
-
-/// A frame over 2 MB and one the server refused, next to a drawn one.
-fn setup_space_design_notices(state: &mut AppState) {
-    use rushdino_desktop::models::space_design::{FrameContent, frame_key};
-    use rushdino_desktop::models::space_pages::Load;
-    setup_space_design(state);
-    let page = &mut state.space_pages.design;
-    if let Load::Ready(detail) = &mut page.detail {
-        detail.pages[0].frames[0].bytes = 3 * 1024 * 1024;
-        let key = frame_key(&detail.pages[0].frames[1]);
-        page.frames.insert(key, FrameContent::Failed);
-    }
-    page.selected_frame = None;
-}
-
-fn setup_space_design_no_frames(state: &mut AppState) {
-    use rushdino_desktop::models::space_pages::Load;
-    setup_space_design(state);
-    let page = &mut state.space_pages.design;
-    if let Load::Ready(detail) = &mut page.detail {
-        detail.pages.clear();
-    }
-    page.thread = Default::default();
-}
-
-fn setup_space_design_folder_error(state: &mut AppState) {
-    use rushdino_desktop::models::space_pages::Load;
-    setup_space_design_no_frames(state);
-    if let Load::Ready(detail) = &mut state.space_pages.design.detail {
-        detail.folder_error = Some("The folder ~/Designs/landing was moved or removed.".to_owned());
-    }
-}
-
-fn setup_space_design_empty(state: &mut AppState) {
-    design_space(state);
-    state.space_pages.design = rushdino_desktop::models::space_design::DesignPageData { files_loaded: true, ..Default::default() };
-}
-
-fn setup_space_design_register_error(state: &mut AppState) {
-    setup_space_design_empty(state);
-    state.space_pages.design.register_error = Some("That folder is your home folder; pick a folder inside it.".to_owned());
-}
-
-fn setup_space_design_loading(state: &mut AppState) {
-    design_space(state);
-    state.space_pages.design = Default::default();
-}
-
-fn setup_space_design_error(state: &mut AppState) {
-    setup_space_design_empty(state);
-    state.space_pages.design.files_error = Some("Could not load design files: the server answered 500.".to_owned());
-}
-
-fn setup_space_design_file_error(state: &mut AppState) {
-    use rushdino_desktop::models::space_pages::Load;
-    setup_space_design(state);
-    state.space_pages.design.detail = Load::Failed("The design file landing was not found.".to_owned());
-}
-
-fn setup_space_design_not_installed(state: &mut AppState) {
-    setup_space_design(state);
-    state.spaces.retain(|s| s.id != "design");
-}
-
-fn setup_space_design_off(state: &mut AppState) {
-    setup_space_design(state);
-    if let Some(space) = state.spaces.iter_mut().find(|s| s.id == "design") {
-        space.enabled = false;
     }
 }
