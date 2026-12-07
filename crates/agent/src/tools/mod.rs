@@ -14,6 +14,7 @@ pub mod routines;
 pub mod send_message;
 pub mod skill_load;
 pub mod skill_search;
+pub mod team_room;
 pub mod team_tasks;
 pub mod update_plan;
 pub mod web_fetch;
@@ -55,12 +56,13 @@ use routines::RoutinesTool;
 use send_message::SendUserTool;
 use skill_load::SkillLoadTool;
 use skill_search::SkillSearchTool;
+use team_room::TeamRoomTool;
 use team_tasks::TeamTasksTool;
 use update_plan::UpdatePlanTool;
 use web_fetch::WebFetchTool;
 use web_search::WebSearchTool;
 
-/// Declares and constructs all 20 built-in tools owned by `rushdino-agent`.
+/// Declares and constructs all 21 built-in tools owned by `rushdino-agent`.
 pub struct BuiltinToolContributor {
     pub home_dir: PathBuf,
     pub pool: Arc<SqlitePool>,
@@ -146,6 +148,7 @@ impl ToolContributor for BuiltinToolContributor {
                     Some(self.provider.clone()),
                 ),
             ),
+            Arc::new(TeamRoomTool::new(self.message_store.clone())),
             Arc::new(MemoryTool::new(
                 self.pool.clone(),
                 self.message_store.clone(),
@@ -204,7 +207,7 @@ mod tests {
         memory::MemoryArgs, message_agent::MessageAgentArgs,
         request_user_input::RequestUserInputArgs, routines::RoutinesArgs,
         send_message::SendUserArgs, skill_load::SkillLoadArgs, skill_search::SkillSearchArgs,
-        team_tasks::TeamTasksArgs, update_plan::UpdatePlanArgs, web_fetch::WebFetchArgs, web_search::WebSearchArgs,
+        team_room::TeamRoomArgs, team_tasks::TeamTasksArgs, update_plan::UpdatePlanArgs, web_fetch::WebFetchArgs, web_search::WebSearchArgs,
     };
 
     fn assert_clean_object_schema(name: &str, schema: &Value) {
@@ -219,8 +222,8 @@ mod tests {
     }
 
     #[test]
-    fn all_20_builtin_tool_schemas_are_normalized() {
-        let schemas: [(&str, Value); 20] = [
+    fn all_21_builtin_tool_schemas_are_normalized() {
+        let schemas: [(&str, Value); 21] = [
             ("read", schema_for_type::<FileReadArgs>()),
             ("write", schema_for_type::<FileWriteArgs>()),
             ("edit", schema_for_type::<FileEditArgs>()),
@@ -240,6 +243,7 @@ mod tests {
             ("memory", schema_for_type::<MemoryArgs>()),
             ("routines", schema_for_type::<RoutinesArgs>()),
             ("team_tasks", schema_for_type::<TeamTasksArgs>()),
+            ("team_room", schema_for_type::<TeamRoomArgs>()),
             ("update_plan", schema_for_type::<UpdatePlanArgs>()),
         ];
 

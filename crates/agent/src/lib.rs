@@ -64,6 +64,7 @@ pub mod team_board;
 pub mod team_hierarchy;
 pub mod team_inbox;
 pub mod team_ops;
+pub mod team_room;
 pub mod tool_call_metrics;
 pub mod tool_contract;
 mod tool_orchestrator;

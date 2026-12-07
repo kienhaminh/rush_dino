@@ -78,6 +78,9 @@ pub struct ChatView {
     last_composer_placeholder: String,
 
     request_drafts: HashMap<String, RequestDraft>,
+    /// Team room cards opened to show their discussion.
+    pub(crate) expanded_rooms: std::collections::HashSet<String>,
+    pub(crate) rooms_expanded_version: u64,
 
     _subscriptions: Vec<Subscription>,
 }
@@ -160,12 +163,23 @@ impl ChatView {
             last_conversation_id,
             last_composer_placeholder: "Message Dino…".to_owned(),
             request_drafts: HashMap::new(),
+            expanded_rooms: std::collections::HashSet::new(),
+            rooms_expanded_version: 0,
             _subscriptions: vec![state_sub, search_sub, composer_sub, picker_sub],
         }
     }
 
     pub(crate) fn app_state(&self) -> &Entity<AppState> {
         &self.app_state
+    }
+
+    /// Opens or folds a team room card's discussion.
+    pub(crate) fn toggle_room(&mut self, room_id: &str, cx: &mut Context<Self>) {
+        if !self.expanded_rooms.remove(room_id) {
+            self.expanded_rooms.insert(room_id.to_owned());
+        }
+        self.rooms_expanded_version = self.rooms_expanded_version.wrapping_add(1);
+        cx.notify();
     }
 
     pub(crate) fn search_input(&self) -> &Entity<InputState> {

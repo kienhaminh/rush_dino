@@ -571,11 +571,13 @@ impl BotTaskStore {
         rows.into_iter().map(row_to_task).collect()
     }
 
-    /// The next backlog task on `agent`'s own board: most urgent first, then board order.
+    /// The next backlog task on `agent`'s own board: most urgent first, then board order. Tasks
+    /// of a team room are left out: the room starts them once the tasks they wait for are done.
     pub async fn next_backlog_for(&self, agent: &str) -> Result<Option<BotTask>> {
         let row = sqlx::query(&format!(
             "SELECT {TASK_COLUMNS} FROM bot_tasks \
              WHERE assigned_agent = ?1 AND status = 'backlog' \
+             AND NOT EXISTS (SELECT 1 FROM team_room_tasks r WHERE r.task_id = bot_tasks.id) \
              ORDER BY {PRIORITY_ORDER}, position ASC, created_at ASC LIMIT 1"
         ))
         .bind(normalize_agent_name(agent))

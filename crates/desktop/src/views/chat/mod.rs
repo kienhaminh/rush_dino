@@ -10,6 +10,7 @@ mod model_picker;
 mod motion;
 mod presence;
 mod sidebar;
+mod team_room_card;
 mod transcript;
 mod turn_cards;
 mod view;

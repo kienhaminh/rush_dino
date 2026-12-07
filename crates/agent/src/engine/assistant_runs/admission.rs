@@ -361,6 +361,15 @@ impl AgentEngine {
                 )
             } else if crate::process_wake::is_process_sender(&message.from_agent) {
                 crate::process_wake::turn_input(&message.content)
+            } else if crate::team_room::is_room_sender(&message.from_agent) {
+                match crate::team_room::turn_input(&self.pool, &message.id).await {
+                    Ok(Some(input)) => input,
+                    Ok(None) => message.content.clone(),
+                    Err(error) => {
+                        tracing::warn!(message_id = %message.id, %error, "could not build the room turn input");
+                        message.content.clone()
+                    }
+                }
             } else if message.from_agent == "loop" {
                 format!("Scheduled routine for Dino.\n\n{}", message.content)
             } else {

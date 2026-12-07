@@ -69,6 +69,9 @@ pub struct AgentMessage {
 
 #[derive(Debug, Clone, Default)]
 pub struct SendMessageOptions {
+    /// The id to store the message under; a new one when unset. A sender that records the id
+    /// elsewhere before the message can be claimed (a team room's wake) picks it first.
+    pub id: Option<String>,
     pub from: String,
     pub to: String,
     pub content: String,

@@ -238,11 +238,15 @@ impl AgentMessageStore {
         Ok(())
     }
 
+    /// Messages in a mission, not counting team room wakes: a room keeps its own budget.
     pub async fn mission_hop_count(&self, mission_id: &str) -> Result<i64> {
-        let count = sqlx::query_scalar("SELECT COUNT(*) FROM agent_messages WHERE mission_id = ?1")
-            .bind(mission_id)
-            .fetch_one(self.pool.as_ref())
-            .await?;
+        let count = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM agent_messages WHERE mission_id = ?1 AND from_agent <> ?2",
+        )
+        .bind(mission_id)
+        .bind(crate::team_room::ROOM_SENDER)
+        .fetch_one(self.pool.as_ref())
+        .await?;
         Ok(count)
     }
 
@@ -354,7 +358,9 @@ impl AgentMessageStore {
         message: &AgentMessage,
         body: String,
     ) -> Result<bool> {
+        // A team room reports its own failed steps (docs/features/team.md#team-rooms).
         if agent_id == MAIN_BOT_ID
+            || crate::team_room::is_room_sender(&message.from_agent)
             || message.hop_count >= MAX_MISSION_HOPS
             || (message.from_agent != MAIN_BOT_ID && message.root_chat_conversation_id.is_none())
         {
