@@ -91,7 +91,7 @@ fn a_cursor_points_at_the_changed_box_or_inside_its_frame() {
     assert_eq!((spot.x, spot.y, spot.outline), (10.0, 100.0, None));
     let first = frame_spot((0.0, 0.0), size, None, 1.0, 0, false);
     let second = frame_spot((0.0, 0.0), size, None, 1.0, 1, false);
-    assert!(second.x > first.x && second.y > first.y, "two cursors on one frame do not overlap");
+    assert!(second.x > first.x && second.y >= first.y + 36.0, "the next cursor on a frame clears the tag of the one before");
     assert!(first.outline.is_none());
     let tiny = frame_spot((0.0, 0.0), FrameSize { width: 10.0, height: 10.0 }, None, 1.0, 3, true);
     assert_eq!((tiny.x, tiny.y), (5.0, 5.0));

@@ -37,6 +37,38 @@ const POLL: Duration = Duration::from_secs(2);
 /// The team column's width.
 const TEAM_WIDTH: f32 = 340.0;
 
+/// Fixture seam for `capture_ui`: a canvas window shown without a server.
+#[cfg(feature = "visual-snapshot")]
+pub mod snapshot {
+    use gpui::{App, AppContext as _, Entity, Window};
+
+    use super::FileWindow;
+    use crate::models::canvas::CanvasState;
+    use crate::models::canvas_cursors::CursorBoard;
+    use crate::models::spaces::{FileDetail, FileKind};
+    use crate::state::AppState;
+
+    /// A window on the canvas at `path` showing `canvas`, the team thread in `detail` and the
+    /// bots' `cursors`. With no server connection it reads nothing.
+    pub fn canvas_window(
+        app_state: Entity<AppState>,
+        (space_id, path): (&str, &str),
+        detail: FileDetail,
+        canvas: CanvasState,
+        cursors: CursorBoard,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Entity<FileWindow> {
+        cx.new(|cx| {
+            let mut view = FileWindow::new(app_state, space_id.to_owned(), path.to_owned(), FileKind::Canvas, window, cx);
+            view.detail = Some(detail);
+            view.canvas = canvas;
+            view.cursors = cursors;
+            view
+        })
+    }
+}
+
 impl AppState {
     /// Opens a file in its own window, or brings its open window to the front. Kinds no file
     /// window edits (images, PDFs, audio, others) open in the system's app.

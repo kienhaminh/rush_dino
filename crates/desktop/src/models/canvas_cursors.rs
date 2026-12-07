@@ -259,6 +259,12 @@ pub struct Spot {
     pub outline: Option<(f32, f32, f32, f32)>,
 }
 
+/// How far apart cursors resting on one frame sit: each next one clears the tag under the one
+/// before (the tag hangs 14 to 34 px below the tip).
+const SLOT_STEP: (f32, f32) = (24.0, 40.0);
+/// How far apart cursors waiting along the top sit, so a short tag never runs into the next.
+const PARKED_STEP: f32 = 220.0;
+
 /// The spot on a frame drawn at `origin` (its top-left, px) and `zoom`: the center of the
 /// layer's declared box, the layer's declared point, or a place inside the frame set by `slot`
 /// so cursors on one frame do not cover each other. `outline` draws the box being changed.
@@ -280,15 +286,15 @@ pub fn frame_spot(origin: (f32, f32), size: FrameSize, layer: Option<&LayerProps
     let inside = |v: f32, side: f32| if side > 16.0 { v.clamp(8.0, side - 8.0) } else { side * 0.5 };
     let step = slot as f32;
     Spot {
-        x: origin.0 + inside(w * 0.5 + step * 28.0, w),
-        y: origin.1 + inside(h * 0.4 + step * 22.0, h),
+        x: origin.0 + inside(w * 0.5 + step * SLOT_STEP.0, w),
+        y: origin.1 + inside(h * 0.4 + step * SLOT_STEP.1, h),
         outline: outline.then_some((origin.0, origin.1, w, h)),
     }
 }
 
 /// Where a bot that touched no frame on the shown page waits: along the top of the board.
 pub fn parked_spot(left: f32, slot: usize) -> Spot {
-    Spot { x: left + slot as f32 * 180.0, y: 22.0, outline: None }
+    Spot { x: left + slot as f32 * PARKED_STEP, y: 22.0, outline: None }
 }
 
 // ---- Motion ----------------------------------------------------------------------------------
