@@ -3,6 +3,7 @@
 //! where the user sends a prompt and the bots talk it out.
 
 mod canvas;
+mod cursors;
 mod song;
 mod text;
 
@@ -20,6 +21,7 @@ use gpui_kit_assets::IconName as KitIcon;
 use serde_json::Value;
 
 use crate::models::canvas::CanvasState;
+use crate::models::canvas_cursors::CursorBoard;
 use crate::models::spaces::{FileDetail, FileKind, FileMessageRequest, file_name, file_team, space_relative_path};
 use crate::models::team_thread::{ThreadMessages, timeline, turn_active};
 use crate::models::{AgentSummary, InputRequest};
@@ -34,6 +36,38 @@ use crate::views::team_feed::{FeedData, FeedHost, FeedState, render_feed};
 const POLL: Duration = Duration::from_secs(2);
 /// The team column's width.
 const TEAM_WIDTH: f32 = 340.0;
+
+/// Fixture seam for `capture_ui`: a canvas window shown without a server.
+#[cfg(feature = "visual-snapshot")]
+pub mod snapshot {
+    use gpui::{App, AppContext as _, Entity, Window};
+
+    use super::FileWindow;
+    use crate::models::canvas::CanvasState;
+    use crate::models::canvas_cursors::CursorBoard;
+    use crate::models::spaces::{FileDetail, FileKind};
+    use crate::state::AppState;
+
+    /// A window on the canvas at `path` showing `canvas`, the team thread in `detail` and the
+    /// bots' `cursors`. With no server connection it reads nothing.
+    pub fn canvas_window(
+        app_state: Entity<AppState>,
+        (space_id, path): (&str, &str),
+        detail: FileDetail,
+        canvas: CanvasState,
+        cursors: CursorBoard,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Entity<FileWindow> {
+        cx.new(|cx| {
+            let mut view = FileWindow::new(app_state, space_id.to_owned(), path.to_owned(), FileKind::Canvas, window, cx);
+            view.detail = Some(detail);
+            view.canvas = canvas;
+            view.cursors = cursors;
+            view
+        })
+    }
+}
 
 impl AppState {
     /// Opens a file in its own window, or brings its open window to the front. Kinds no file
@@ -147,6 +181,8 @@ pub struct FileWindow {
     feed: FeedState,
     composer: Entity<Composer>,
     canvas: CanvasState,
+    /// The bots' cursors on a canvas.
+    cursors: CursorBoard,
     song: song::SongState,
     text: text::TextState,
     focus: FocusHandle,
@@ -158,6 +194,8 @@ pub struct FileWindow {
     /// Close the window once the pending save lands.
     close_after_save: bool,
     _poll: Task<()>,
+    /// Asks where the bots are, on a canvas only.
+    _cursor_poll: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -220,6 +258,7 @@ impl FileWindow {
             feed: FeedState::default(),
             composer,
             canvas: CanvasState::default(),
+            cursors: CursorBoard::default(),
             song: song::SongState::default(),
             text,
             focus: cx.focus_handle(),
@@ -228,6 +267,7 @@ impl FileWindow {
             close_confirmed: false,
             close_after_save: false,
             _poll: poll,
+            _cursor_poll: (kind == FileKind::Canvas).then(|| Self::poll_cursors(cx)),
             _subscriptions: vec![composer_sub, release],
         };
         this._subscriptions.extend(text_sub);
@@ -591,7 +631,7 @@ impl FileWindow {
 
     fn render_editor(&mut self, rush: RushTheme, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         match self.kind {
-            FileKind::Canvas => self.render_canvas(rush, cx),
+            FileKind::Canvas => self.render_canvas(rush, window, cx),
             FileKind::Song => self.render_song(rush, cx),
             _ => self.render_text(rush, window, cx),
         }

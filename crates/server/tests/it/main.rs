@@ -72,6 +72,7 @@ mod runtime_clock;
 mod selected_skills;
 mod service_metrics;
 mod session_reset;
+mod space_cursors;
 mod space_file_fence;
 mod streamed_reply;
 mod subscription_metrics;

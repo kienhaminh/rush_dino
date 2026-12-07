@@ -26,6 +26,8 @@ pub struct ToolRegistry {
     cached_defs: RwLock<Option<Vec<ToolDefinition>>>,
     /// Cached enabled external definitions, invalidated whenever entries or disabled tools change.
     cached_external_defs: RwLock<Option<Vec<ToolDefinition>>>,
+    /// Recent calls of turns working in a Space folder, shared by every turn's registry.
+    activity: Arc<crate::tool_activity::ToolActivityLog>,
 }
 
 impl ToolRegistry {
@@ -35,7 +37,13 @@ impl ToolRegistry {
             disabled: Arc::new(RwLock::new(Vec::new())),
             cached_defs: RwLock::new(None),
             cached_external_defs: RwLock::new(None),
+            activity: Arc::new(crate::tool_activity::ToolActivityLog::new()),
         }
+    }
+
+    /// Recent calls of turns working in a Space folder (a file window's bot cursors).
+    pub fn activity(&self) -> &Arc<crate::tool_activity::ToolActivityLog> {
+        &self.activity
     }
 
     fn invalidate_caches(&self) {
@@ -412,6 +420,7 @@ impl SessionToolContext {
     pub fn for_turn(&self, registry: &ToolRegistry) -> (ToolRegistry, Self) {
         let mut scoped = ToolRegistry::new();
         scoped.disabled = registry.disabled.clone();
+        scoped.activity = registry.activity.clone();
         let external = self
             .external
             .as_ref()

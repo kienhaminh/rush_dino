@@ -58,6 +58,12 @@ pub(crate) async fn execute_invocation(
     } else {
         None
     };
+    let activity = registry.activity().started(
+        &invocation.context,
+        &invocation.call_id,
+        &invocation.tool_name,
+        &invocation.arguments,
+    );
 
     let (output, is_error, duration_ms, failure, presented) = run_guarded(
         &invocation,
@@ -67,6 +73,9 @@ pub(crate) async fn execute_invocation(
         redactor.as_deref(),
     )
     .await;
+    if let Some(ticket) = &activity {
+        registry.activity().finished(ticket, is_error);
+    }
 
     let observer_id = if let Some(observer) = &observer {
         observer

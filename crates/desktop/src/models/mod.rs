@@ -2,6 +2,7 @@ pub mod agents;
 pub mod board;
 pub mod brain;
 pub mod canvas;
+pub mod canvas_cursors;
 pub mod chat;
 pub mod rooms;
 pub mod settings;

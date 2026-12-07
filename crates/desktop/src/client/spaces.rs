@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 
 use crate::client::{ApiClient, ApiError};
 use crate::models::canvas::CanvasDetail;
+use crate::models::canvas_cursors::FileCursor;
 use crate::models::spaces::{
     AddSpaceRequest, FileContent, FileDetail, FileMessageRequest, FolderSpace, ImportFilesRequest,
     NewFileKind, NewFileRequest, NewFolderRequest, SpacePresence, SpaceResult, SpaceTree,
@@ -67,6 +68,14 @@ impl ApiClient {
 
     pub async fn space_presence(&self, id: &str) -> Result<Vec<SpacePresence>, ApiError> {
         Ok(self.get::<ListOf<SpacePresence>>(&format!("/api/spaces/{}/presence", seg(id))).await?.into_vec())
+    }
+
+    /// Each bot's cursor in an opened file: where its latest tool calls work.
+    pub async fn space_cursors(&self, id: &str, path: &str) -> Result<Vec<FileCursor>, ApiError> {
+        Ok(self
+            .get::<ListOf<FileCursor>>(&format!("/api/spaces/{}/cursors?path={}", seg(id), seg(path)))
+            .await?
+            .into_vec())
     }
 
     pub async fn space_read_file(&self, id: &str, path: &str) -> Result<FileContent, ApiError> {

@@ -37,6 +37,11 @@ const RUSH_ICONS: &[(&str, &[u8])] = &[
         TRIANGLE_ALERT_FILL,
         include_bytes!("../assets/icons/triangle-alert-fill.svg"),
     ),
+    (CURSOR_FILL, include_bytes!("../assets/icons/cursor-fill.svg")),
+    (
+        CURSOR_OUTLINE,
+        include_bytes!("../assets/icons/cursor-outline.svg"),
+    ),
 ];
 
 pub const HOUSE_FILL: &str = "icons/house-fill.svg";
@@ -47,6 +52,9 @@ pub const BRAIN_FILL: &str = "icons/brain-fill.svg";
 pub const MESSAGES_SQUARE_FILL: &str = "icons/messages-square-fill.svg";
 pub const CIRCLE_QUESTION_FILL: &str = "icons/circle-question-fill.svg";
 pub const TRIANGLE_ALERT_FILL: &str = "icons/triangle-alert-fill.svg";
+/// A bot's cursor on a canvas: the arrow, and the halo drawn under it.
+pub const CURSOR_FILL: &str = "icons/cursor-fill.svg";
+pub const CURSOR_OUTLINE: &str = "icons/cursor-outline.svg";
 pub const APP_ICON: &str = "app-icon.png";
 
 const RUSH_IMAGES: &[(&str, &[u8])] = &[(

@@ -93,3 +93,58 @@ fn frames_stack_down_the_page() {
     assert_eq!(placed.iter().map(|p| p.y).collect::<Vec<_>>(), [0.0, 300.0 + FRAME_GAP]);
     assert_eq!(placed[1].size, DEFAULT_FRAME_SIZE);
 }
+
+#[test]
+fn layers_know_where_their_element_sits_in_the_markup() {
+    let svg = r#"<svg width="100" height="100"><g id="Card"><rect x="1" y="2" width="3" height="4"/><text x="5" y="6">Hi</text></g></svg>"#;
+    let layers = parse_frame(svg, FrameKind::Svg).layers;
+    let card = &layers[0];
+    assert_eq!(&svg[card.span.start..card.span.stop], r#"<g id="Card"><rect x="1" y="2" width="3" height="4"/><text x="5" y="6">Hi</text></g>"#);
+    assert_eq!(&svg[card.span.start..card.span.open_end], r#"<g id="Card">"#);
+    let text = find_layer(&layers, "0.1").unwrap();
+    assert_eq!(&svg[text.span.start..text.span.stop], r#"<text x="5" y="6">Hi</text>"#);
+    let rect = find_layer(&layers, "0.0").unwrap();
+    assert_eq!(rect.span.open_end, rect.span.stop, "a self-closed element ends with its tag");
+
+    // An HTML element closed by its parent's end tag ends where that tag starts.
+    let html = "<html><body><ul><li>One<li>Two</ul></body></html>";
+    let parsed = parse_frame(html, FrameKind::Html);
+    // This tokenizer nests the second `<li>` in the first; both end at `</ul>`.
+    let second = find_layer(&parsed.layers, "0.0.0").unwrap();
+    assert_eq!(&html[second.span.start..second.span.stop], "<li>Two");
+    let first = find_layer(&parsed.layers, "0.0").unwrap();
+    assert_eq!(&html[first.span.start..first.span.stop], "<li>One<li>Two");
+}
+
+#[test]
+fn a_new_read_keeps_a_changed_frames_old_text_and_lists_new_frames() {
+    let frame = |path: &str, modified: &str| CanvasFrame {
+        path: path.into(),
+        page: "Frames".into(),
+        name: path.into(),
+        kind: FrameKind::Svg,
+        bytes: 1,
+        modified_at: Some(modified.into()),
+    };
+    let detail = |frames: Vec<CanvasFrame>| CanvasDetail {
+        path: "A.canvas".into(),
+        pages: vec![CanvasPage { folder: String::new(), name: "Frames".into(), frames }],
+    };
+    let mut state = CanvasState::default();
+    let first = detail(vec![frame("A.canvas/a.svg", "1"), frame("A.canvas/b.svg", "1")]);
+    assert!(state.apply_detail(first.clone()).is_empty(), "the first read adds nothing new");
+    for f in &first.pages[0].frames {
+        let parsed = parse_frame("<svg/>", FrameKind::Svg);
+        state.frames.insert(frame_key(f), FrameContent::Ready { content: format!("<svg id='{}'/>", f.name), parsed });
+    }
+
+    let second = detail(vec![frame("A.canvas/a.svg", "2"), frame("A.canvas/b.svg", "1"), frame("A.canvas/c.svg", "1")]);
+    assert_eq!(state.apply_detail(second), ["A.canvas/c.svg"]);
+    assert_eq!(state.previous.get("A.canvas/a.svg").map(String::as_str), Some("<svg id='A.canvas/a.svg'/>"));
+    assert!(!state.previous.contains_key("A.canvas/b.svg"), "an unchanged frame keeps its cache");
+    assert_eq!(state.frames.len(), 1);
+
+    let third = detail(vec![frame("A.canvas/b.svg", "1")]);
+    assert!(state.apply_detail(third).is_empty());
+    assert!(state.previous.is_empty(), "a frame gone from the canvas is forgotten");
+}

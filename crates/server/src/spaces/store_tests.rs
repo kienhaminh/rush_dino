@@ -252,3 +252,53 @@ async fn a_space_folder_swapped_for_a_link_serves_nothing() {
     assert!(store.tree(&space.id).await.is_err());
     assert!(store.read(&space.id, "secret.txt").await.is_err());
 }
+
+#[tokio::test]
+async fn cursors_come_from_the_file_missions_tool_calls() {
+    let (store, pool, home) = store().await;
+    let folder = home.path().join("Site");
+    fs::create_dir_all(folder.join("App.canvas")).unwrap();
+    fs::write(folder.join("App.canvas/Home.svg"), "<svg/>").unwrap();
+    let space = store.add(folder.to_str().unwrap(), None).await.unwrap();
+    let runtime = runtime(&pool);
+    let log = rushdino_agent::tool_activity::ToolActivityLog::new();
+
+    // A file never opened has no cursors.
+    let none = store
+        .cursors(&runtime, Some(&log), &space.id, "App.canvas")
+        .await
+        .unwrap();
+    assert!(none.is_empty());
+
+    let detail = store
+        .open(&runtime, &space.id, "App.canvas/Home.svg")
+        .await
+        .unwrap();
+    let context = rushdino_agent::runtime_context::ToolExecutionContext {
+        actor_id: "pixel".into(),
+        mission_id: Some(detail.file.mission_id.clone()),
+        workspace_fenced: true,
+        ..Default::default()
+    };
+    let home_frame = folder.canonicalize().unwrap().join("App.canvas/Home.svg");
+    log.started(
+        &context,
+        "c1",
+        "edit",
+        &json!({ "path": home_frame.to_str().unwrap() }),
+    );
+
+    let cursors = store
+        .cursors(&runtime, Some(&log), &space.id, "App.canvas/Home.svg")
+        .await
+        .unwrap();
+    assert_eq!(cursors.len(), 1);
+    assert_eq!(cursors[0].bot_id, "pixel");
+    assert!(
+        cursors[0].active,
+        "a call that has not returned keeps the bot working"
+    );
+    let at = cursors[0].at.as_ref().unwrap();
+    assert_eq!(at.path.as_deref(), Some("App.canvas/Home.svg"));
+    assert!(at.running);
+}
