@@ -562,7 +562,7 @@ impl SpaceStore {
         let team_messages = AgentMessageStore::new(self.pool.clone())
             .list_for_chat_or_mission(&file.conversation_id, &file.mission_id, 100)
             .await?;
-        let active_run = super::active_runs(runtime)
+        let active_run = super::active_runs(runtime, Some(&file.conversation_id))
             .await
             .remove(&file.conversation_id)
             .map(|(id, state)| ActiveRun { id, state });
@@ -636,7 +636,11 @@ impl SpaceStore {
                     payload.selection.as_deref(),
                     message,
                 );
-                FileTurn::Start { prompt, folder }
+                FileTurn::Start {
+                    prompt,
+                    folder,
+                    space_id: file.space_id.clone(),
+                }
             }
         };
         let outcome = submit_or_steer_turn(
@@ -649,12 +653,6 @@ impl SpaceStore {
         )
         .await?;
         if !outcome.steered {
-            rushdino_agent::memory_scope::set_project(
-                self.pool.as_ref(),
-                &file.mission_id,
-                Some(&file.space_id),
-            )
-            .await?;
             let now = now_iso();
             let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
             sqlx::query("UPDATE space_files SET updated_at = ?1 WHERE id = ?2")
@@ -802,7 +800,7 @@ impl SpaceStore {
         .fetch_all(self.pool.as_ref())
         .await?;
         let files: Vec<SpaceFile> = rows.iter().map(map_file).collect::<Result<_>>()?;
-        let runs = super::active_runs(runtime).await;
+        let runs = super::active_runs(runtime, None).await;
         let mut presence = Vec::new();
         for file in &files {
             if let Some((run_id, _)) = runs.get(&file.conversation_id) {

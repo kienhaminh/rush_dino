@@ -312,3 +312,39 @@ async fn a_bot_replaces_a_file_only_after_reading_it_whole() {
         .is_err());
     assert_eq!(fs::metadata(base.join("big.txt")).unwrap().len(), big.len() as u64);
 }
+
+#[tokio::test]
+async fn moves_never_replace_and_trash_stays_inside_and_out_of_git() {
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path();
+    fs::write(base.join("a.md"), "a").unwrap();
+    fs::write(base.join("b.md"), "b").unwrap();
+    assert!(matches!(
+        move_entry(base, "a.md", "b.md").await,
+        Err(AppError::Conflict(_))
+    ));
+    assert_eq!(fs::read_to_string(base.join("b.md")).unwrap(), "b");
+
+    // Two items of the same name trashed back to back both survive.
+    let first = trash_entry(base, "a.md").await.unwrap();
+    fs::write(base.join("a.md"), "a2").unwrap();
+    let second = trash_entry(base, "a.md").await.unwrap();
+    assert_ne!(first, second);
+    assert_eq!(fs::read_to_string(base.join(&first)).unwrap(), "a");
+    assert_eq!(fs::read_to_string(base.join(&second)).unwrap(), "a2");
+    assert_eq!(fs::read_to_string(base.join(".rushdino/.gitignore")).unwrap(), "*\n");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn trash_never_follows_a_linked_trash_folder() {
+    let root = tempfile::tempdir().unwrap();
+    let outside_dir = tempfile::tempdir().unwrap();
+    let base = root.path();
+    fs::write(base.join("a.md"), "a").unwrap();
+    fs::create_dir(base.join(".rushdino")).unwrap();
+    std::os::unix::fs::symlink(outside_dir.path(), base.join(".rushdino/trash")).unwrap();
+    assert!(trash_entry(base, "a.md").await.is_err());
+    assert!(base.join("a.md").is_file());
+    assert_eq!(fs::read_dir(outside_dir.path()).unwrap().count(), 0);
+}
