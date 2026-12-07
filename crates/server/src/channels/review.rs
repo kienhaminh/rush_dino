@@ -445,7 +445,7 @@ pub(crate) async fn channel_work(
             },
         ));
     }
-    needs_you.sort_by(|a, b| b.0.cmp(&a.0));
+    needs_you.sort_by_key(|b| std::cmp::Reverse(b.0));
 
     let tasks = sqlx::query(
         "SELECT id, title, status, assigned_agent, created_at, updated_at FROM bot_tasks \

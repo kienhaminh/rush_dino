@@ -481,6 +481,8 @@ fn transcript_plan_precomputes_shared_string_markdown_and_surfaces_server_older_
         false,
         false,
         true,
+        &[],
+        &HashSet::new(),
     );
     assert!(matches!(
         plan.rows[0],
@@ -544,6 +546,8 @@ fn a_reply_shows_once_and_hides_the_status_row_until_the_next_tool() {
             false,
             false,
             false,
+            &[],
+            &HashSet::new(),
         )
     };
 
@@ -670,4 +674,80 @@ fn transcript_shows_a_bot_started_turn_as_a_message_from_note() {
         retry_prompts.iter().all(|p| *p == Some("check the diff")),
         "retry resends the operator's words, never a bot's: {retry_prompts:?}"
     );
+}
+
+#[test]
+fn a_team_room_card_follows_the_answer_that_opened_it_and_its_steps_stay_quiet() {
+    use crate::models::TeamRoom;
+    use crate::views::chat::transcript::{TranscriptRow, build_transcript_plan_with_older};
+
+    let options = build_bot_options(&[]);
+    let main_bot = active_bot_option(&options, None);
+    let at = |msg: ChatMessage, time: &str| ChatMessage {
+        created_at: Some(time.to_owned()),
+        ..msg
+    };
+    let history = vec![
+        at(make_msg("u1", ChatRole::User, "Build the price page"), "2026-12-07T10:00:00Z"),
+        at(make_msg("a1", ChatRole::Assistant, "The team is on it."), "2026-12-07T10:00:05Z"),
+        // A room step that woke Dino: the card shows it, so the chat shows no note for it.
+        at(
+            make_msg(
+                "u2",
+                ChatRole::User,
+                "[Started by agent system:room, not the user]\n\n[Team room: Price page]",
+            ),
+            "2026-12-07T10:05:00Z",
+        ),
+        at(make_msg("a2", ChatRole::Assistant, "The page is live."), "2026-12-07T10:06:00Z"),
+    ];
+    let room: TeamRoom = serde_json::from_value(json!({
+        "id": "room-1",
+        "title": "Price page",
+        "lead": "main",
+        "phase": "work",
+        "createdAt": "2026-12-07T10:00:02.000Z",
+        "updatedAt": "2026-12-07T10:04:00.000Z",
+        "members": [{ "botId": "main", "role": "lead" }, { "botId": "dev", "role": "member" }]
+    }))
+    .unwrap();
+    let rooms = vec![room];
+    let plan = |expanded: &HashSet<String>| {
+        build_transcript_plan_with_older(
+            main_bot,
+            &history,
+            &[],
+            &[],
+            &[],
+            None,
+            None,
+            &[],
+            60,
+            false,
+            false,
+            false,
+            &rooms,
+            expanded,
+        )
+    };
+    let folded = plan(&HashSet::new());
+    let kinds: Vec<&str> = folded
+        .rows
+        .iter()
+        .filter_map(|row| match row {
+            TranscriptRow::MainUserTurn { .. } => Some("user"),
+            TranscriptRow::MainAgentTurn { .. } => Some("dino"),
+            TranscriptRow::TeamRoom { .. } => Some("room"),
+            TranscriptRow::AgentNote { .. } => Some("note"),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(kinds, ["user", "dino", "room", "dino"]);
+
+    // Opening the card changes its key, so the list measures it again.
+    let opened = plan(&HashSet::from(["room-1".to_owned()]));
+    let room_key = |p: &crate::views::chat::transcript::TranscriptPlan| {
+        p.keys.iter().find(|k| k.starts_with("room:")).cloned().unwrap()
+    };
+    assert_ne!(room_key(&folded), room_key(&opened));
 }

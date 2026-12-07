@@ -115,6 +115,9 @@ pub struct AppState {
     pub has_older_messages: bool,
     pub loading_older_messages: bool,
     pub team_activity: Vec<TeamMessage>,
+    /// Team rooms opened from the open chat (`models::rooms`).
+    pub team_rooms: Vec<crate::models::TeamRoom>,
+    pub rooms_version: u64,
     pub direct_bot_messages: Vec<TeamMessage>,
     pub conversation_state: Option<ConversationState>,
     pub live_draft: Option<LiveStreamDraft>,
@@ -286,6 +289,8 @@ impl AppState {
             has_older_messages: false,
             loading_older_messages: false,
             team_activity: Vec::new(),
+            team_rooms: Vec::new(),
+            rooms_version: 0,
             direct_bot_messages: Vec::new(),
             conversation_state: None,
             live_draft: None,
@@ -582,6 +587,8 @@ impl AppState {
         self.has_older_messages = false;
         self.loading_older_messages = false;
         self.team_activity.clear();
+        self.team_rooms.clear();
+        self.rooms_version = self.rooms_version.wrapping_add(1);
         self.direct_bot_messages.clear();
         self.conversation_state = None;
         self.live_draft = None;
@@ -706,6 +713,9 @@ impl AppState {
             return;
         }
         self.active_conversation_id = next;
+        self.team_rooms.clear();
+        self.rooms_version = self.rooms_version.wrapping_add(1);
+        self.refresh_team_rooms(cx);
         self.messages = Arc::new(Vec::new());
         self.has_older_messages = false;
         self.loading_older_messages = false;
@@ -1040,7 +1050,32 @@ impl AppState {
         .detach();
     }
 
+    /// Reloads the team rooms of the open chat; the chat shows each as a card.
+    pub fn refresh_team_rooms(&mut self, cx: &mut Context<Self>) {
+        let Some(api) = self.api.clone() else {
+            return;
+        };
+        let conversation_id = self.active_conversation_id.clone();
+        let target = conversation_id.clone();
+        self.spawn_tokio(
+            cx,
+            async move { api.list_team_rooms(&conversation_id).await },
+            move |state, result, _| {
+                if state.active_conversation_id != target {
+                    return;
+                }
+                if let Ok(page) = result
+                    && state.team_rooms != page.items
+                {
+                    state.team_rooms = page.items;
+                    state.rooms_version = state.rooms_version.wrapping_add(1);
+                }
+            },
+        );
+    }
+
     pub fn refresh_team_activity(&mut self, cx: &mut Context<Self>) {
+        self.refresh_team_rooms(cx);
         let Some(api) = self.api.clone() else {
             return;
         };

@@ -234,6 +234,12 @@ api_routes! {
     "/api/tasks/:id/dispatch" {
         POST routes::bot_tasks::dispatch_task [body crate::routes::bot_tasks::DispatchTaskRequest] => "Dispatch a Kanban board task to a bot inbox",
     }
+    "/api/rooms" {
+        GET routes::team_rooms::list_rooms => "List team rooms, with details for one chat's rooms",
+    }
+    "/api/rooms/:id" {
+        GET routes::team_rooms::get_room => "Get one team room with its members, tasks and posts",
+    }
     "/api/agents/:id/telegram" {
         GET routes::telegram::get_connection => "Read a bot's Telegram connection status",
         PUT routes::telegram::connect => "Connect a bot to Telegram with a BotFather token",

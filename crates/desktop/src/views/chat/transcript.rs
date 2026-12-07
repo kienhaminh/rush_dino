@@ -14,7 +14,7 @@ use gpui_component::{Icon, IconName, h_flex, scroll::ScrollableElement as _, tex
 use crate::client::LiveStreamDraft;
 use crate::models::{
     AgentMood, AgentSummary, ChatMessage, ChatRole, ConversationRun, InputRequest, TeamMessage,
-    turn_senders,
+    TeamRoom, turn_senders,
 };
 use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
 use crate::theme::{
@@ -31,6 +31,7 @@ use crate::views::chat::helpers::{
 };
 use crate::views::chat::input_requests::render_pending_input_request;
 use crate::views::chat::motion::{EnterMotion, animate_enter};
+use crate::views::chat::team_room_card::{render_team_room_card, room_slots};
 use crate::views::chat::turn_cards::{
     render_agent_message_note, render_agent_turn, render_direct_bot_reply,
     render_direct_operator_message, render_failed_run_notice, render_live_stream_bubble,
@@ -67,6 +68,8 @@ pub(crate) struct TranscriptCacheKey {
     pub agents_version: u64,
     pub activity_version: u64,
     pub direct_messages_version: u64,
+    pub rooms_version: u64,
+    pub rooms_expanded_version: u64,
     pub conv_state_version: u64,
     pub live_draft_version: u64,
     pub connection_generation: u64,
@@ -149,6 +152,12 @@ pub(crate) enum TranscriptRow {
         primary: bool,
         extra_top: Pixels,
     },
+    /// A team room opened from this chat: its step, members and tasks, and opened, its posts.
+    TeamRoom {
+        room: TeamRoom,
+        expanded: bool,
+        extra_top: Pixels,
+    },
 }
 
 impl TranscriptRow {
@@ -164,7 +173,8 @@ impl TranscriptRow {
             | Self::PeerWorking { extra_top }
             | Self::ActiveRun { extra_top, .. }
             | Self::FailedRun { extra_top, .. }
-            | Self::PendingInputRequest { extra_top, .. } => *extra_top,
+            | Self::PendingInputRequest { extra_top, .. }
+            | Self::TeamRoom { extra_top, .. } => *extra_top,
         }
     }
 
@@ -180,7 +190,8 @@ impl TranscriptRow {
             | Self::PeerWorking { extra_top }
             | Self::ActiveRun { extra_top, .. }
             | Self::FailedRun { extra_top, .. }
-            | Self::PendingInputRequest { extra_top, .. } => Some(extra_top),
+            | Self::PendingInputRequest { extra_top, .. }
+            | Self::TeamRoom { extra_top, .. } => Some(extra_top),
         }
     }
 
@@ -315,6 +326,8 @@ pub(crate) fn build_transcript_plan(
         bot_is_working,
         developer_mode,
         false,
+        &[],
+        &std::collections::HashSet::new(),
     )
 }
 
@@ -332,6 +345,8 @@ pub(crate) fn build_transcript_plan_with_older(
     bot_is_working: bool,
     developer_mode: bool,
     has_older_server: bool,
+    rooms: &[TeamRoom],
+    expanded_rooms: &std::collections::HashSet<String>,
 ) -> TranscriptPlan {
     let mut rows = Vec::new();
     let mut keys = Vec::new();
@@ -354,6 +369,7 @@ pub(crate) fn build_transcript_plan_with_older(
             .first()
             .and_then(|t| format_day_label_with_today(t.created_at(), today));
         let agent_notes = group_agent_notes_by_turn_index(visible_turns, team_activity);
+        let room_slots = room_slots(visible_turns, rooms, hidden_turns > 0 || has_older_server);
 
         if hidden_turns > 0 || has_older_server {
             rows.push(TranscriptRow::LoadOlder { hidden_turns });
@@ -451,6 +467,16 @@ pub(crate) fn build_transcript_plan_with_older(
                         extra_top: NOTE_EXTRA,
                     });
                 }
+            }
+            for room in room_slots.get(&ix).into_iter().flatten() {
+                let expanded = expanded_rooms.contains(&room.id);
+                // The key changes with the room, so the card is measured again when it grows.
+                keys.push(format!("room:{}:{}:{expanded}", room.id, room.version_key()));
+                rows.push(TranscriptRow::TeamRoom {
+                    room: (*room).clone(),
+                    expanded,
+                    extra_top: SENDER_CHANGE_EXTRA,
+                });
             }
         }
     } else {
@@ -667,6 +693,11 @@ fn hash_row_tail(row: &TranscriptRow, hasher: &mut DefaultHasher) {
             request.request_id.hash(hasher);
             primary.hash(hasher);
         }
+        TranscriptRow::TeamRoom { room, expanded, .. } => {
+            room.id.hash(hasher);
+            room.version_key().hash(hasher);
+            expanded.hash(hasher);
+        }
         _ => {}
     }
 }
@@ -807,6 +838,9 @@ fn render_transcript_row(
         TranscriptRow::PendingInputRequest {
             request, primary, ..
         } => render_pending_input_request(view, request, *primary, rush, cx),
+        TranscriptRow::TeamRoom { room, expanded, .. } => {
+            render_team_room_card(room, *expanded, agents, rush, cx)
+        }
     };
 
     let top_pad = if ix == 0 {
@@ -960,6 +994,8 @@ pub fn render_transcript_area(
             agents_version: app_state.agents_version,
             activity_version: app_state.activity_version,
             direct_messages_version: app_state.direct_messages_version,
+            rooms_version: app_state.rooms_version,
+            rooms_expanded_version: view.rooms_expanded_version,
             conv_state_version: app_state.conv_state_version,
             live_draft_version: app_state.live_draft_version,
             connection_generation: app_state.connection_generation,
@@ -1047,6 +1083,8 @@ pub fn render_transcript_area(
                 bot_is_working,
                 cache_key.developer_mode,
                 cache_key.has_older_messages,
+                &app_state.team_rooms,
+                &view.expanded_rooms,
             )
         };
 

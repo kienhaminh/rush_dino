@@ -20,6 +20,7 @@ pub mod skills;
 pub mod spaces;
 pub mod system;
 pub mod team_activity;
+pub mod team_rooms;
 pub mod telegram;
 pub mod traces;
 pub mod version;

@@ -413,11 +413,11 @@ fn process_has_marker(pid: i32, record_id: &str) -> Option<bool> {
     #[cfg(target_os = "linux")]
     {
         let bytes = std::fs::read(format!("/proc/{pid}/environ")).ok()?;
-        return Some(
+        Some(
             bytes
                 .split(|b| *b == 0)
                 .any(|entry| entry == needle.as_bytes()),
-        );
+        )
     }
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
