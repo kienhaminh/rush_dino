@@ -38,6 +38,8 @@ async fn the_tree_lists_folders_files_and_canvases_as_one_entry() {
     fs::create_dir_all(base.join("App.canvas/Home")).unwrap();
     fs::write(base.join("App.canvas/Home/Hero.svg"), "<svg/>").unwrap();
     fs::write(base.join("Theme.song"), "{}").unwrap();
+    // An Obsidian JSON Canvas is a file named `*.canvas`, not a canvas bundle.
+    fs::write(base.join("Board.canvas"), "{\"nodes\":[]}").unwrap();
     fs::create_dir_all(base.join(".rushdino/trash")).unwrap();
     fs::write(base.join(".rushdino/trash/old.md"), "").unwrap();
     fs::create_dir_all(base.join("node_modules/x")).unwrap();
@@ -48,12 +50,15 @@ async fn the_tree_lists_folders_files_and_canvases_as_one_entry() {
         kinds_by_path(&tree),
         [
             ("App.canvas".to_owned(), FileKind::Canvas),
+            ("Board.canvas".to_owned(), FileKind::Other),
             ("Theme.song".to_owned(), FileKind::Song),
             ("docs".to_owned(), FileKind::Folder),
             ("docs/Spec.md".to_owned(), FileKind::Doc),
             ("docs/empty".to_owned(), FileKind::Folder),
         ]
     );
+    assert_eq!(entry(base, "Board.canvas").await.unwrap().kind, FileKind::Other);
+    assert_eq!(entry(base, "App.canvas").await.unwrap().kind, FileKind::Canvas);
     let docs = tree.entries.iter().find(|e| e.path == "docs").unwrap();
     assert_eq!(docs.child_count, Some(2));
     let spec = tree

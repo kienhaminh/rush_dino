@@ -361,11 +361,17 @@ fn build_tree(root: &Path, paths: Vec<String>, dirs: Vec<String>, truncated: boo
             parent = up;
         }
     };
-    for path in paths.iter().chain(dirs.iter()) {
+    // A canvas bundle is a folder: a listed folder named `*.canvas`, or one above a listed file.
+    // A file that is itself named `*.canvas` is an ordinary file.
+    let bundle_of = |path: &str, is_file: bool| {
+        kinds::canvas_root(path).filter(|root| !(is_file && root == path))
+    };
+    let listed_paths = paths.iter().map(|p| (p, true)).chain(dirs.iter().map(|d| (d, false)));
+    for (path, is_file) in listed_paths {
         if !listed(path) {
             continue;
         }
-        if let Some(canvas) = kinds::canvas_root(path) {
+        if let Some(canvas) = bundle_of(path, is_file) {
             add_ancestors(&canvas, &mut folders);
             entries.insert(canvas, FileKind::Canvas);
             continue;
@@ -373,8 +379,8 @@ fn build_tree(root: &Path, paths: Vec<String>, dirs: Vec<String>, truncated: boo
         add_ancestors(path, &mut folders);
     }
     for path in &paths {
-        if listed(path) && kinds::canvas_root(path).is_none() {
-            entries.insert(path.clone(), kinds::kind_of(path));
+        if listed(path) && bundle_of(path, true).is_none() {
+            entries.insert(path.clone(), kinds::kind_of_file(path));
         }
     }
     for dir in dirs
@@ -422,8 +428,10 @@ pub async fn entry(root: &Path, rel: &str) -> Result<TreeEntry> {
             .map_err(|_| AppError::NotFound(format!("no `{rel}` in this Space")))?;
         let kind = if meta.is_dir() && !kinds::is_canvas_name(&name) {
             FileKind::Folder
-        } else {
+        } else if meta.is_dir() {
             kinds::kind_of(&rel)
+        } else {
+            kinds::kind_of_file(&rel)
         };
         let child_count = (kind == FileKind::Folder).then(|| {
             std::fs::read_dir(dir.join(&name))

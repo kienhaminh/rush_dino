@@ -226,3 +226,23 @@ async fn removing_a_space_keeps_its_folder_and_refuses_protected_folders() {
     assert!(store.list().await.unwrap().is_empty());
     assert!(folder.join("a.md").is_file());
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_space_folder_swapped_for_a_link_serves_nothing() {
+    let (store, _pool, home) = store().await;
+    let folder = home.path().join("Album");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("a.md"), "a").unwrap();
+    let space = store.add(folder.to_str().unwrap(), None).await.unwrap();
+    assert!(store.tree(&space.id).await.is_ok());
+
+    // The folder is moved away and a link to another folder takes its place.
+    let elsewhere = home.path().join("Private");
+    fs::create_dir_all(&elsewhere).unwrap();
+    fs::write(elsewhere.join("secret.txt"), "s").unwrap();
+    fs::rename(&folder, home.path().join("Album-moved")).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &folder).unwrap();
+    assert!(store.tree(&space.id).await.is_err());
+    assert!(store.read(&space.id, "secret.txt").await.is_err());
+}

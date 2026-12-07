@@ -223,7 +223,18 @@ impl SpaceStore {
     /// The Space's folder, checked again on every use: a folder moved or swapped since it was
     /// added never serves files or runs a turn.
     fn folder(&self, space: &Space) -> Result<PathBuf> {
-        folders::validate_folder(&space.path, &self.data_dir, dirs::home_dir().as_deref())
+        let folder =
+            folders::validate_folder(&space.path, &self.data_dir, dirs::home_dir().as_deref())?;
+        // The path was stored canonical, as mission folders are; a folder (or one above it)
+        // replaced by a link now resolves elsewhere.
+        if folder != Path::new(&space.path) {
+            return Err(AppError::Validation(format!(
+                "the Space folder `{}` now leads to `{}`; add the folder again if that is intended",
+                space.path,
+                folder.display()
+            )));
+        }
+        Ok(folder)
     }
 
     async fn space_and_folder(&self, id: &str) -> Result<(Space, PathBuf)> {
@@ -382,7 +393,7 @@ impl SpaceStore {
     pub(crate) async fn read(&self, id: &str, raw_path: &str) -> Result<Value> {
         let (_, folder) = self.space_and_folder(id).await?;
         let content = files::read_file(&folder, raw_path).await?;
-        Ok(json!({ "kind": kinds::kind_of(&content.path), "file": content }))
+        Ok(json!({ "kind": kinds::kind_of_file(&content.path), "file": content }))
     }
 
     pub(crate) async fn write(
