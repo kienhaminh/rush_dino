@@ -424,6 +424,9 @@ api_routes! {
     "/api/spaces/:id/presence" {
         GET routes::spaces::presence => "List the bots working on a Space's files now",
     }
+    "/api/spaces/:id/cursors" {
+        GET routes::spaces::cursors => "List each bot's cursor in an opened file: where its latest tool calls work",
+    }
     "/api/profiles/:id" {
         PUT routes::providers::update_profile [body crate::routes::providers::UpdateProfileBody] => "Update a provider profile",
         DELETE routes::providers::delete_profile => "Delete a provider profile",

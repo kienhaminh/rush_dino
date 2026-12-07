@@ -103,6 +103,19 @@ pub struct Layer {
     pub kind: LayerKind,
     pub children: Vec<Layer>,
     pub props: LayerProps,
+    /// The name comes from the markup's own `data-name`, `id` or `aria-label`, not its text.
+    pub named: bool,
+    /// Byte offsets in the markup: where the element starts, where its start tag ends, and
+    /// where the element ends (after its end tag).
+    pub span: Span,
+}
+
+/// Where an element sits in its frame's markup, in bytes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Span {
+    pub start: usize,
+    pub open_end: usize,
+    pub stop: usize,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -131,6 +144,7 @@ struct Element {
     attrs: Vec<(String, String)>,
     end: usize,
     in_svg: bool,
+    span: Span,
 }
 
 #[derive(Debug, Default)]
@@ -247,7 +261,7 @@ fn decode_entities(raw: &str) -> String {
 }
 
 /// Reads the attributes of a start tag's inside (after the name, before `>`).
-fn parse_attrs(inner: &str) -> Vec<(String, String)> {
+pub(crate) fn parse_attrs(inner: &str) -> Vec<(String, String)> {
     let mut attrs = Vec::new();
     let bytes = inner.as_bytes();
     let mut i = 0;
@@ -315,7 +329,10 @@ fn tokenize(src: &str, xml: bool) -> Doc {
     // Elements past `MAX_ELEMENTS` are not kept; their end tags are matched by this count.
     let mut dropped_open = 0usize;
     let mut i = 0;
-    let close = |doc: &mut Doc, ix: usize| doc.elements[ix].end = doc.elements.len();
+    let close = |doc: &mut Doc, ix: usize, stop: usize| {
+        doc.elements[ix].end = doc.elements.len();
+        doc.elements[ix].span.stop = stop;
+    };
     while i < src.len() {
         let Some(lt) = find_from(src, i, "<") else {
             doc.text.push((stack.last().copied(), decode_entities(&src[i..])));
@@ -368,8 +385,10 @@ fn tokenize(src: &str, xml: bool) -> Doc {
                     if xml && pos != stack.len() - 1 {
                         doc.broken = true;
                     }
+                    let matched = stack[pos];
                     for e in stack.drain(pos..).rev().collect::<Vec<_>>() {
-                        close(&mut doc, e);
+                        // Elements the end tag closes implicitly end where it starts.
+                        close(&mut doc, e, if e == matched { end + 1 } else { lt });
                     }
                 }
                 None if xml => doc.broken = true,
@@ -406,7 +425,8 @@ fn tokenize(src: &str, xml: bool) -> Doc {
         let parent = stack.last().copied();
         let in_svg = tag == "svg" || xml || parent.is_some_and(|p| doc.elements[p].in_svg);
         let ix = doc.elements.len();
-        doc.elements.push(Element { tag: tag.clone(), attrs: parse_attrs(inner), end: ix + 1, in_svg });
+        let span = Span { start: lt, open_end: gt + 1, stop: gt + 1 };
+        doc.elements.push(Element { tag: tag.clone(), attrs: parse_attrs(inner), end: ix + 1, in_svg, span });
         if self_closing || (!in_svg && VOID.contains(&tag.as_str())) {
             continue;
         }
@@ -414,6 +434,7 @@ fn tokenize(src: &str, xml: bool) -> Doc {
             let end = find_close(src, i, &tag).unwrap_or(src.len());
             doc.text.push((Some(ix), src[i..end].to_owned()));
             i = find_from(src, end, ">").map_or(src.len(), |e| e + 1);
+            doc.elements[ix].span.stop = i;
             continue;
         }
         stack.push(ix);
@@ -422,7 +443,7 @@ fn tokenize(src: &str, xml: bool) -> Doc {
         doc.broken = true;
     }
     for e in stack.into_iter().rev() {
-        close(&mut doc, e);
+        close(&mut doc, e, src.len());
     }
     doc
 }
@@ -532,9 +553,14 @@ fn layer_kind(tag: &str, has_children: bool) -> LayerKind {
     }
 }
 
-fn layer_name(doc: &Doc, ix: usize) -> String {
+/// The element's given name, if its markup names it.
+fn given_name(doc: &Doc, ix: usize) -> Option<&str> {
     let named = doc.attr(ix, "data-name").or_else(|| doc.attr(ix, "id")).or_else(|| doc.attr(ix, "aria-label"));
-    if let Some(named) = named.map(str::trim).filter(|n| !n.is_empty()) {
+    named.map(str::trim).filter(|n| !n.is_empty())
+}
+
+fn layer_name(doc: &Doc, ix: usize) -> String {
+    if let Some(named) = given_name(doc, ix) {
         return named.to_owned();
     }
     let tag = &doc.elements[ix].tag;
@@ -582,6 +608,8 @@ fn walk(doc: &Doc, parent: Option<usize>, prefix: &str, depth: usize, budget: &m
             tag: tag.clone(),
             kind: layer_kind(tag, !children.is_empty()),
             props: svg_props(doc, ix),
+            named: given_name(doc, ix).is_some(),
+            span: doc.elements[ix].span,
             children,
             id,
         });
@@ -678,6 +706,10 @@ pub struct CanvasState {
     pub error: Option<String>,
     pub frames: HashMap<String, FrameContent>,
     pub images: HashMap<String, FrameImage>,
+    /// Frames whose file changed, by path: the text read before the change (until the new text
+    /// is read, to see what changed) and the drawing shown until the new one is drawn.
+    pub previous: HashMap<String, String>,
+    pub stale_images: HashMap<String, std::sync::Arc<gpui::Image>>,
     /// A frame is being drawn; frames are drawn one at a time.
     pub drawing: bool,
     pub selected_page: Option<String>,
@@ -686,7 +718,53 @@ pub struct CanvasState {
     pub zoom: f64,
 }
 
+/// The path part of a [`frame_key`].
+pub fn key_path(key: &str) -> &str {
+    key.split('\u{1f}').next().unwrap_or(key)
+}
+
 impl CanvasState {
+    /// Takes a new read of the canvas. Frames no longer listed are dropped; a frame whose file
+    /// changed keeps its old text and drawing aside until the new ones are ready. Returns the
+    /// frames that appeared since the last read.
+    pub fn apply_detail(&mut self, detail: CanvasDetail) -> Vec<String> {
+        let listed: HashMap<&str, String> =
+            detail.pages.iter().flat_map(|p| p.frames.iter().map(|f| (f.path.as_str(), frame_key(f)))).collect();
+        let changed = |key: &str| listed.get(key_path(key)).is_some_and(|now| now != key);
+        for (key, content) in &self.frames {
+            if let FrameContent::Ready { content, .. } = content
+                && changed(key)
+            {
+                self.previous.insert(key_path(key).to_owned(), content.clone());
+            }
+        }
+        for (key, image) in &self.images {
+            if let FrameImage::Ready(image) = image
+                && changed(key)
+            {
+                self.stale_images.insert(key_path(key).to_owned(), image.clone());
+            }
+        }
+        self.frames.retain(|k, _| listed.get(key_path(k)) == Some(k));
+        self.images.retain(|k, _| listed.get(key_path(k)) == Some(k));
+        self.previous.retain(|path, _| listed.contains_key(path.as_str()));
+        self.stale_images.retain(|path, _| listed.contains_key(path.as_str()));
+        let added = match &self.detail {
+            Some(old) => {
+                let before: std::collections::HashSet<&str> =
+                    old.pages.iter().flat_map(|p| p.frames.iter().map(|f| f.path.as_str())).collect();
+                let mut added: Vec<String> =
+                    listed.keys().filter(|p| !before.contains(*p)).map(|p| (*p).to_owned()).collect();
+                added.sort();
+                added
+            }
+            None => Vec::new(),
+        };
+        self.detail = Some(detail);
+        self.error = None;
+        added
+    }
+
     pub fn zoom(&self) -> f64 {
         if self.zoom > 0.0 { self.zoom } else { DEFAULT_ZOOM }
     }

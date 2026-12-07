@@ -6,7 +6,7 @@ description: "Local folders the operator adds, holding files of many kinds; each
 
 A Space is a real folder on the operator's machine that the operator adds to RushDino. It holds files of many kinds: canvases, songs, docs, code, text, images, PDFs and audio. Each file the operator opens gets its own team chat with Main and the bots, fenced to the Space folder. Coding and research happen in normal bot chats; what the bots make is saved as files into a Space and listed in its **Results**.
 
-<Info>**Status:** Built on the server: Spaces and their folder validation, the file tree with kinds, reading and writing files, the operator's file operations (new folder, new canvas/song/doc, import, move or rename, trash), canvas pages and frames, one team chat per opened file, Results, presence, the `space` tool, `rushdino space`, and the one-time import of the old Space packages' data. The desktop's Spaces page and file windows are in [Desktop app](desktop-app.md). Not built: the songwriting checker and arrangement rules ([Music](music.md)).</Info>
+<Info>**Status:** Built on the server: Spaces and their folder validation, the file tree with kinds, reading and writing files, the operator's file operations (new folder, new canvas/song/doc, import, move or rename, trash), canvas pages and frames, one team chat per opened file, Results, presence, bot cursors, the `space` tool, `rushdino space`, and the one-time import of the old Space packages' data. The desktop's Spaces page and file windows are in [Desktop app](desktop-app.md). Not built: the songwriting checker and arrangement rules ([Music](music.md)).</Info>
 
 ## Rules
 
@@ -44,6 +44,7 @@ Why: the bots can write anything in the folder, including its `.git`, so every s
 - **The mission is pinned to the Space folder** before the first turn, so the [write fence](safety.md#runtime-guardrails) applies: every turn on that mission (Main's and each teammate's) works in the Space folder, and its shell and file tools write only there. Such a turn may take up to 150 tool rounds (or `agent.max_iterations` when higher). Removing the Space retires the mission and stops its work.
 - **Memory follows the Space.** A turn on a file's mission recalls General Memory and its Space's ([Memory](memory.md#shared-by-the-team)).
 - **A file window reads its state** from `GET /api/spaces/:id/files/detail`: the file, its board tasks, the team's posts and any running turn. **Presence** (`GET /api/spaces/:id/presence`) lists who is working on which file now: Main's running turn and every teammate holding a team post on a file's mission.
+- **Cursors** (`GET /api/spaces/:id/cursors?path=`) say where each bot works in an opened file, from the tool calls it really made on the file's mission: its latest call (what it does now) and its latest call on this file (where its cursor rests), each with an action (view, edit, create, search, run, message, plan, research, reply, ask, save, other), the Space-relative path it works on and whether it is still running. The engine keeps, in memory only, each bot's last 12 calls per mission in turns fenced to a Space folder, with only the arguments that name what a call works on (`path`, `action`, `space_id`, `parent`, `name`, `kind`, `to`), never contents or commands; a mission quiet for 15 minutes is forgotten. Bots still working there are listed, and bots that stopped stay listed for 30 seconds. Calls made inside a local CLI's own tools (Codex, Claude Code) are not seen.
 - **Each file opens in its own window on the desktop.** The server contract is the routes above; the window itself is the desktop app's. A bot links a file in a message as `rushdino://space/<spaceId>/<url-encoded path>` so the operator can open its window.
 
 Why: a chat about a file needs the file in view and "this" to mean what the operator selected; one chat per file keeps each piece of work's history beside it instead of in a session list.
@@ -93,6 +94,7 @@ All routes are Operator-only.
 | `POST /api/spaces/:id/files/messages` | Send or steer a message to Main on one file |
 | `GET /api/spaces/:id/results` | The Space's Results |
 | `GET /api/spaces/:id/presence` | Bots working on the Space's files now |
+| `GET /api/spaces/:id/cursors?path=` | Each bot's cursor in an opened file: where its latest calls work |
 
 CLI: `rushdino space list | add <path> [--name] | rename <id> <name> | remove <id> | files <id> | read <id> <path> | results <id>`, each with `--json`.
 
@@ -110,6 +112,8 @@ CLI: `rushdino space list | add <path> [--name] | rename <id> <name> | remove <i
 | `crates/server/src/spaces/files.rs` | The tree, reads and writes, and path checks inside the Space folder |
 | `crates/server/src/spaces/kinds.rs` | File kinds, new-file templates (`.song` v1), canvas pages and frames |
 | `crates/server/src/spaces/folders.rs` | Which folders may become a Space, and the folder picker |
+| `crates/server/src/spaces/cursors.rs` | Bot cursors in a file from the engine's tool activity log |
+| `crates/agent/src/tool_activity.rs` | Recent tool calls of turns fenced to a Space folder, by mission and bot |
 | `crates/server/src/spaces/turns.rs` | Starting or steering a file's turn with its mission pinned to the Space folder |
 | `crates/server/src/spaces/safe_fs.rs` | Descriptor-verified file opening |
 | `crates/server/src/spaces/git.rs` | Hardened `git` runs for listing a repository |

@@ -304,3 +304,24 @@ pub async fn presence(
             .await?,
     ))
 }
+
+/// Each bot's cursor in an opened file: where its latest tool calls there work, and what they do.
+pub async fn cursors(
+    AxumPath(id): AxumPath<String>,
+    Query(query): Query<PathQuery>,
+    State(state): State<AppState>,
+) -> Result<Json<Vec<crate::spaces::cursors::FileCursor>>> {
+    let engine = state.engine_opt();
+    Ok(Json(
+        store(&state)
+            .cursors(
+                state.runtime.agent_runtime().as_ref(),
+                engine
+                    .as_ref()
+                    .map(|e| e.tool_registry().activity().as_ref()),
+                &id,
+                &query.path,
+            )
+            .await?,
+    ))
+}

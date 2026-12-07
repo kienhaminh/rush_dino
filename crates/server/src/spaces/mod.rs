@@ -2,6 +2,7 @@
 //! of many kinds (canvas, song, doc, code, media). Each opened file has one team chat with Main and
 //! the bots, fenced to the Space folder, and the Space lists the Results the bots saved there.
 
+pub(crate) mod cursors;
 mod files;
 mod folders;
 mod git;

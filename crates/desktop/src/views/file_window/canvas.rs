@@ -3,7 +3,6 @@
 //! `frame_render` drew, never as live markup. Drawing is the bots' job; the user picks a frame
 //! or layer and asks the team about it.
 
-use std::collections::HashSet;
 use std::sync::Arc;
 
 use gpui::{
@@ -15,10 +14,11 @@ use gpui_component::{Icon, h_flex, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 
 use super::{FileWindow, piece_id, spawn_api};
+use gpui::Window;
 use crate::client::ApiError;
 use crate::models::canvas::{
     CanvasFrame, FrameContent, FrameImage, FrameKind, Layer, LayerKind, MAX_FRAME_BYTES, ZOOM_LEVELS, find_layer,
-    frame_key, parse_frame,
+    frame_key, key_path, parse_frame,
 };
 use crate::theme::{RADIUS_CONTROL_SM, RADIUS_SM, RADIUS_XS, RushTheme, TYPE_BODY, TYPE_EYEBROW, TYPE_MICRO, TYPE_SECONDARY};
 
@@ -26,6 +26,8 @@ use crate::theme::{RADIUS_CONTROL_SM, RADIUS_SM, RADIUS_XS, RushTheme, TYPE_BODY
 const DRAW_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 /// Canvas units of empty space around the frames.
 const MARGIN: f32 = 60.0;
+/// Room above each frame for its name.
+const LABEL_SPACE: f32 = 20.0;
 const SIDEBAR_WIDTH: f32 = 220.0;
 
 impl FileWindow {
@@ -36,12 +38,9 @@ impl FileWindow {
             let canvas = &mut this.canvas;
             match result {
                 Ok(detail) => {
-                    // Frames no longer listed, or changed on disk, are dropped from the caches.
-                    let keys: HashSet<String> = detail.pages.iter().flat_map(|p| p.frames.iter().map(frame_key)).collect();
-                    canvas.frames.retain(|k, _| keys.contains(k));
-                    canvas.images.retain(|k, _| keys.contains(k));
-                    canvas.detail = Some(detail);
-                    canvas.error = None;
+                    // Frames no longer listed are dropped; changed ones are read and drawn again.
+                    let added = canvas.apply_detail(detail);
+                    this.note_new_frames(added);
                     this.load_frames(cx);
                 }
                 // A reread that fails keeps the canvas shown.
@@ -82,7 +81,8 @@ impl FileWindow {
                         Ok((content, parsed)) => FrameContent::Ready { content, parsed },
                         Err(_) => FrameContent::Failed,
                     };
-                    this.canvas.frames.insert(key, content);
+                    this.canvas.frames.insert(key.clone(), content);
+                    this.note_frame_read(&key);
                     this.draw_next(cx);
                 },
             );
@@ -126,6 +126,7 @@ impl FileWindow {
                 let canvas = &mut this.canvas;
                 canvas.drawing = false;
                 if matches!(canvas.images.get(&key), Some(FrameImage::Drawing)) {
+                    canvas.stale_images.remove(key_path(&key));
                     let image = match result {
                         Ok(png) => FrameImage::Ready(Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, png))),
                         Err(err) => FrameImage::Failed(err),
@@ -165,11 +166,14 @@ impl FileWindow {
         cx.notify();
     }
 
-    pub(super) fn render_canvas(&mut self, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_canvas(&mut self, rush: RushTheme, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let placed = self.canvas.placed();
+        let zoom = self.canvas.zoom() as f32;
+        let cursors = self.render_cursors(&placed, (MARGIN, MARGIN + LABEL_SPACE), zoom, rush, window, cx);
         h_flex()
             .size_full()
             .child(self.render_canvas_sidebar(rush, cx))
-            .child(div().flex_1().min_w_0().h_full().child(self.render_board(rush, cx)))
+            .child(div().flex_1().min_w_0().h_full().child(self.render_board(cursors, rush, cx)))
             .into_any_element()
     }
 
@@ -232,7 +236,8 @@ impl FileWindow {
             .into_any_element()
     }
 
-    fn render_board(&self, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
+    /// The page's frames on the dotted board, with the bots' `cursors` over them.
+    fn render_board(&self, cursors: Vec<AnyElement>, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
         let canvas = &self.canvas;
         let zoom = canvas.zoom() as f32;
         let placed = canvas.placed();
@@ -242,6 +247,7 @@ impl FileWindow {
             let id = canvas.selected_layer.as_ref()?;
             Some(find_layer(&canvas.parsed(&frame.frame)?.layers, id)?.props.clone())
         });
+        let mut cursors = Some(cursors);
         let body = if placed.is_empty() {
             let text = canvas.error.clone().unwrap_or_else(|| {
                 if canvas.detail.is_some() {
@@ -259,10 +265,11 @@ impl FileWindow {
                 .text_size(TYPE_SECONDARY)
                 .text_color(rush.text_muted)
                 .child(text)
+                .children(cursors.take().unwrap_or_default())
                 .into_any_element()
         } else {
             let width = placed.iter().map(|p| (p.x + p.size.width) as f32).fold(0.0, f32::max) * zoom + MARGIN * 2.0;
-            let height = placed.iter().map(|p| (p.y + p.size.height) as f32).fold(0.0, f32::max) * zoom + MARGIN * 2.0 + 24.0;
+            let height = placed.iter().map(|p| (p.y + p.size.height) as f32).fold(0.0, f32::max) * zoom + MARGIN * 2.0 + LABEL_SPACE + 4.0;
             let mut children: Vec<AnyElement> = Vec::new();
             for (ix, p) in placed.iter().enumerate() {
                 let key = frame_key(&p.frame);
@@ -273,12 +280,13 @@ impl FileWindow {
                         (Some(FrameContent::Failed), _) => Err("This frame cannot be read".to_owned()),
                         (_, Some(FrameImage::Ready(image))) => Ok(image.clone()),
                         (_, Some(FrameImage::Failed(err))) => Err(err.clone()),
-                        _ => Err("Loading…".to_owned()),
+                        // A changed frame keeps its old drawing until the new one is ready.
+                        _ => canvas.stale_images.get(&p.frame.path).cloned().ok_or_else(|| "Loading…".to_owned()),
                     }
                 };
                 let is_selected = selected.as_deref() == Some(p.frame.path.as_str());
                 let left = MARGIN + p.x as f32 * zoom;
-                let top = MARGIN + 20.0 + p.y as f32 * zoom;
+                let top = MARGIN + LABEL_SPACE + p.y as f32 * zoom;
                 let (w, h) = (p.size.width as f32 * zoom, p.size.height as f32 * zoom);
                 let path = p.frame.path.clone();
                 children.push(
@@ -286,7 +294,7 @@ impl FileWindow {
                         .id(piece_id("canvas-frame-label", ix))
                         .absolute()
                         .left(px(left))
-                        .top(px(top - 20.0))
+                        .top(px(top - LABEL_SPACE))
                         .text_size(TYPE_MICRO)
                         .whitespace_nowrap()
                         .cursor_pointer()
@@ -344,7 +352,7 @@ impl FileWindow {
                 .size_full()
                 .overflow_scroll()
                 .on_click(cx.listener(|this, _, _, cx| this.select_frame(None, cx)))
-                .child(div().relative().w(px(width)).h(px(height)).children(children))
+                .child(div().relative().w(px(width)).h(px(height)).children(children).children(cursors.take().unwrap_or_default()))
                 .into_any_element()
         };
         div()

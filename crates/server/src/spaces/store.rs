@@ -803,33 +803,7 @@ impl SpaceStore {
         let runs = super::active_runs(runtime, None).await;
         let mut presence = Vec::new();
         for file in &files {
-            if let Some((run_id, _)) = runs.get(&file.conversation_id) {
-                presence.push(Presence {
-                    bot_id: rushdino_agent::agent_manager::MAIN_BOT_ID.to_owned(),
-                    bot_name: None,
-                    path: file.path.clone(),
-                    conversation_id: file.conversation_id.clone(),
-                    state: "running".into(),
-                    run_id: Some(run_id.clone()),
-                });
-            }
-            let posts: Vec<(String, String)> = sqlx::query_as(
-                "SELECT DISTINCT to_agent, state FROM agent_messages \
-                 WHERE mission_id = ?1 AND state IN ('pending', 'processing')",
-            )
-            .bind(&file.mission_id)
-            .fetch_all(self.pool.as_ref())
-            .await?;
-            for (bot, state) in posts {
-                presence.push(Presence {
-                    bot_id: bot,
-                    bot_name: None,
-                    path: file.path.clone(),
-                    conversation_id: file.conversation_id.clone(),
-                    state,
-                    run_id: None,
-                });
-            }
+            presence.extend(self.working_in(&runs, file).await?);
         }
         for entry in &mut presence {
             entry.bot_name = sqlx::query_scalar("SELECT display_name FROM bots WHERE id = ?1")
@@ -839,6 +813,81 @@ impl SpaceStore {
                 .filter(|name: &String| !name.is_empty());
         }
         Ok(presence)
+    }
+
+    /// Who works on one opened file now: Main's running turn on its chat, and every teammate
+    /// holding a team post on its mission. `runs` are the active runs by conversation.
+    async fn working_in(
+        &self,
+        runs: &std::collections::HashMap<String, (String, String)>,
+        file: &SpaceFile,
+    ) -> Result<Vec<Presence>> {
+        let mut presence = Vec::new();
+        if let Some((run_id, _)) = runs.get(&file.conversation_id) {
+            presence.push(Presence {
+                bot_id: rushdino_agent::agent_manager::MAIN_BOT_ID.to_owned(),
+                bot_name: None,
+                path: file.path.clone(),
+                conversation_id: file.conversation_id.clone(),
+                state: "running".into(),
+                run_id: Some(run_id.clone()),
+            });
+        }
+        let posts: Vec<(String, String)> = sqlx::query_as(
+            "SELECT DISTINCT to_agent, state FROM agent_messages \
+             WHERE mission_id = ?1 AND state IN ('pending', 'processing')",
+        )
+        .bind(&file.mission_id)
+        .fetch_all(self.pool.as_ref())
+        .await?;
+        for (bot, state) in posts {
+            presence.push(Presence {
+                bot_id: bot,
+                bot_name: None,
+                path: file.path.clone(),
+                conversation_id: file.conversation_id.clone(),
+                state,
+                run_id: None,
+            });
+        }
+        Ok(presence)
+    }
+
+    /// Each bot's cursor in an opened file, from its recent tool calls on the file's mission
+    /// (`activity`, the engine's log); a file never opened has none.
+    pub(crate) async fn cursors(
+        &self,
+        runtime: &rushdino_agent::AgentRuntime,
+        activity: Option<&rushdino_agent::tool_activity::ToolActivityLog>,
+        id: &str,
+        raw_path: &str,
+    ) -> Result<Vec<super::cursors::FileCursor>> {
+        let space = self.get(id).await?;
+        let path = files::clean_path(raw_path)?;
+        let path = kinds::canvas_root(&path).unwrap_or(path);
+        let Some(file) = find_file(self.pool.as_ref(), id, &path).await? else {
+            return Ok(Vec::new());
+        };
+        let runs = super::active_runs(runtime, Some(&file.conversation_id)).await;
+        let mut working: Vec<String> = self
+            .working_in(&runs, &file)
+            .await?
+            .into_iter()
+            .map(|p| p.bot_id)
+            .collect();
+        working.sort();
+        working.dedup();
+        let calls = activity
+            .map(|log| log.for_mission(&file.mission_id))
+            .unwrap_or_default();
+        Ok(super::cursors::file_cursors(
+            Path::new(&space.path),
+            &space.id,
+            &file.path,
+            calls,
+            &working,
+            chrono::Utc::now(),
+        ))
     }
 }
 
