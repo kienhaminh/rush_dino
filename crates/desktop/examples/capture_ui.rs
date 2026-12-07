@@ -37,7 +37,6 @@ use rushdino_desktop::views::{
     channels::snapshot as channels_snapshot, chat::dev::snapshot as dev_snapshot,
     connect::snapshot as connect_snapshot, metrics::snapshot as metrics_snapshot,
     routines::snapshot as routines_snapshot, telegram::snapshot as telegram_snapshot,
-    triggers::snapshot as triggers_snapshot,
 };
 use rushdino_desktop::state::{
     ActiveServerInfo, AppState, NavSection, ServerStatus, SettingsSectionKind,
@@ -260,8 +259,6 @@ fn scenes() -> Vec<Scene> {
         click_scene("routines_dialog_empty", setup_routines_empty, CREATE_ROUTINE),
         click_scene("routines_dialog_edit", setup_routines_edit, CREATE_ROUTINE),
         Scene { small: true, ..click_scene("routines_dialog_form_small", setup_routines_form, CREATE_ROUTINE) },
-        click_scene("triggers_dialog_list", setup_triggers_list, MANAGE_TRIGGERS),
-        click_scene("triggers_dialog_form", setup_triggers_form, MANAGE_TRIGGERS),
         // Channels: the chosen chat's review beside its bots, people and notes; the small
         // window stacks the panel under the chat.
         scene("channels_active", setup_channels_active, true),
@@ -1214,10 +1211,9 @@ fn setup_settings_providers(state: &mut AppState) {
     }));
 }
 
-/// The Bot Info panel's Telegram "Connect" button, "Create a routine" row, and Setup "Event triggers" Manage button (right-anchored).
+/// The Bot Info panel's Telegram "Connect" button and "Create a routine" row (right-anchored).
 const TELEGRAM_CONNECT: ClickAt = |w, _| (w - 63.0, 592.0);
 const CREATE_ROUTINE: ClickAt = |w, _| (w - 195.0, 497.0);
-const MANAGE_TRIGGERS: ClickAt = |w, _| (w - 63.0, 707.0);
 
 fn setup_telegram_disconnected(_: &mut AppState) {
     telegram_snapshot::set(Some(json!({
@@ -1505,73 +1501,6 @@ fn setup_routines_edit(_: &mut AppState) {
 
 fn setup_routines_empty(_: &mut AppState) {
     routines_snapshot::set(Some(json!({ "items": [] })));
-}
-
-fn triggers_fixture() -> serde_json::Value {
-    json!({
-        "items": [
-            {
-                "id": "trig-1",
-                "name": "PR review webhook",
-                "targetBotId": "main",
-                "source": "github",
-                "eventFilter": "pull_request.*",
-                "promptTemplate": "Review {{event}} safely and return to sleep:\n{{payload}}",
-                "trustLevel": "external",
-                "cooldownSeconds": 120,
-                "enabled": true,
-                "lastFiredAt": "2026-12-03T08:15:00Z",
-                "createdAt": "2026-12-01T09:00:00Z",
-                "updatedAt": "2026-12-03T08:15:00Z"
-            },
-            {
-                "id": "trig-2",
-                "name": "Deploy finish ping",
-                "targetBotId": "main",
-                "source": "ci",
-                "eventFilter": "deploy.succeeded",
-                "promptTemplate": "Verify release health for {{event}}",
-                "trustLevel": "operator",
-                "cooldownSeconds": 0,
-                "enabled": false,
-                "lastFiredAt": null,
-                "createdAt": "2026-12-02T11:00:00Z",
-                "updatedAt": "2026-12-02T11:00:00Z"
-            }
-        ],
-        "deliveries": {
-            "trig-1": [
-                {
-                    "id": "del-1",
-                    "triggerId": "trig-1",
-                    "eventType": "pull_request.opened",
-                    "status": "dispatched",
-                    "messageId": "msg-88",
-                    "createdAt": "2026-12-03T08:15:00Z"
-                },
-                {
-                    "id": "del-2",
-                    "triggerId": "trig-1",
-                    "eventType": "pull_request.synchronize",
-                    "status": "cooldown",
-                    "detail": "trigger inside cooldown window",
-                    "createdAt": "2026-12-03T08:16:00Z"
-                }
-            ]
-        },
-        "deliveriesOpen": "trig-1"
-    })
-}
-
-fn setup_triggers_list(_: &mut AppState) {
-    triggers_snapshot::set(Some(triggers_fixture()));
-}
-
-fn setup_triggers_form(_: &mut AppState) {
-    let mut fixture = triggers_fixture();
-    fixture["form"] = json!("new");
-    fixture["deliveriesOpen"] = serde_json::Value::Null;
-    triggers_snapshot::set(Some(fixture));
 }
 
 fn settings_config_fixture() -> serde_json::Value {
@@ -2249,7 +2178,6 @@ fn apply_base_fixture(state: &mut AppState) {
     connect_snapshot::set_waiting(None);
     telegram_snapshot::set(None);
     routines_snapshot::set(None);
-    triggers_snapshot::set(None);
     channels_snapshot::set(None);
     metrics_snapshot::set(None);
     dev_snapshot::set(None);
