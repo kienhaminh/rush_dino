@@ -534,13 +534,7 @@ impl Render for BrainView {
                 .map(|a| a.name.clone())
                 .filter(|n| !n.trim().is_empty())
                 .unwrap_or_else(|| "Dino".to_owned());
-            let projects = s
-                .space_pages
-                .build
-                .repos
-                .iter()
-                .chain(s.brain.projects.ready().into_iter().flatten())
-                .map(|r| (r.id.clone(), r.name.clone()));
+            let projects = s.spaces.list.iter().map(|space| (space.id.clone(), space.name.clone()));
             let names = ScopeNames::new(
                 projects,
                 agents.iter().map(|a| (a.id.clone(), a.name.clone())),

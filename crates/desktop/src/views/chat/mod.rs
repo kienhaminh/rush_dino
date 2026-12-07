@@ -1,7 +1,6 @@
 pub(crate) mod avatar;
 mod avatar_picker;
 mod bot_form;
-mod composer;
 pub mod dev;
 mod form_card;
 mod helpers;

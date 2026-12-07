@@ -15,8 +15,8 @@ use crate::client::{
 };
 use crate::dev_state;
 use crate::models::{
-    AgentSetupPatch, AgentSummary, AttentionItem, AvailableModel, BotTask, BotTelegramStatus, BundledSpaceSpec, ChatMessage, ChatSteering, ConversationRun, ConversationSelection,
-    ConversationState, ConversationSummary, HealthResponse, ProviderProfileSummary, SpaceView, SubscriptionMetrics,
+    AgentSetupPatch, AgentSummary, AttentionItem, AvailableModel, BotTask, BotTelegramStatus, ChatMessage, ChatSteering, ConversationRun, ConversationSelection,
+    ConversationState, ConversationSummary, HealthResponse, ProviderProfileSummary, SubscriptionMetrics,
     SystemCapabilitiesResponse, TeamMessage, board_open_task,
 };
 use crate::theme::{AppearancePreference, apply_appearance};
@@ -105,8 +105,9 @@ pub struct AppState {
     pub active_conversation_id: String,
     pub active_bot_id: Option<String>,
     pub agents: Vec<AgentSummary>,
-    pub spaces: Vec<SpaceView>,
-    pub space_catalog: Vec<BundledSpaceSpec>,
+    /// Folder Spaces: the list, the open one, and each read Space's tree, results and
+    /// presence (`views::spaces` loads it).
+    pub spaces: crate::models::spaces::SpacesData,
     pub subscriptions: Vec<SubscriptionMetrics>,
     pub capabilities: Option<SystemCapabilitiesResponse>,
 
@@ -138,8 +139,8 @@ pub struct AppState {
     pub page_sidebars: crate::shell::page_sidebar::PageSidebars,
     /// The Brain page's data (`views::brain` loads it).
     pub brain: crate::models::brain::BrainData,
-    /// The open Space page and each desktop Space page's data (`views::spaces` loads it).
-    pub space_pages: crate::models::space_pages::SpacePages,
+    /// The file windows open now, by (Space id, path), so opening a file again focuses it.
+    pub file_windows: HashMap<(String, String), gpui::AnyWindowHandle>,
     /// Telegram status per bot id, for the inspector's Communication row.
     pub telegram_status: HashMap<String, BotTelegramStatus>,
     /// Provider profiles and their model catalogs for the inspector's Setup selects.
@@ -278,8 +279,7 @@ impl AppState {
             active_conversation_id: ConversationSelection::DESKTOP_DEFAULT_ID.to_owned(),
             active_bot_id: Some("main".to_owned()),
             agents: Vec::new(),
-            spaces: Vec::new(),
-            space_catalog: Vec::new(),
+            spaces: Default::default(),
             subscriptions: Vec::new(),
             capabilities: None,
             messages: Arc::new(Vec::new()),
@@ -305,7 +305,7 @@ impl AppState {
             board_task_id: None,
             page_sidebars: Default::default(),
             brain: Default::default(),
-            space_pages: Default::default(),
+            file_windows: HashMap::new(),
             telegram_status: HashMap::new(),
             provider_profiles: Vec::new(),
             provider_models: HashMap::new(),
@@ -575,8 +575,7 @@ impl AppState {
         self.active_conversation_id = ConversationSelection::DESKTOP_DEFAULT_ID.to_owned();
         self.active_bot_id = Some("main".to_owned());
         self.agents.clear();
-        self.spaces.clear();
-        self.space_catalog.clear();
+        self.spaces = Default::default();
         self.subscriptions.clear();
         self.capabilities = None;
         self.messages = Arc::new(Vec::new());
@@ -601,7 +600,6 @@ impl AppState {
         self.work_error = None;
         self.board_task_id = None;
         self.brain = Default::default();
-        self.space_pages = Default::default();
         self.telegram_status.clear();
         self.provider_profiles.clear();
         self.provider_models.clear();
@@ -623,9 +621,6 @@ impl AppState {
     }
 
     pub fn navigate(&mut self, section: NavSection, cx: &mut Context<Self>) {
-        // Spaces on the rail shows the catalog, leaving any open Space page.
-        let left_open_space =
-            section == NavSection::Spaces && self.space_pages.active.take().is_some();
         if self.active_section != section {
             // The drawer belongs to the visit: leaving the Board closes it.
             if self.active_section == NavSection::Board {
@@ -634,9 +629,6 @@ impl AppState {
             self.active_section = section;
             self.persist_dev_state();
             self.refresh_for_section(section, cx);
-            cx.notify();
-        } else if left_open_space {
-            self.refresh_spaces(cx);
             cx.notify();
         }
     }
@@ -1015,7 +1007,8 @@ impl AppState {
         .detach();
     }
 
-    /// Re-polls board tasks every [`BOARD_REFRESH`] while the Board is the open page.
+    /// Re-polls board tasks every [`BOARD_REFRESH`] while the Board is the open page, the open
+    /// Space's tree, results and presence while Spaces is, and presence for open file windows.
     fn start_board_refresh(&mut self, cx: &mut Context<Self>) {
         if std::mem::replace(&mut self.board_refresh_started, true) {
             return;
@@ -1026,6 +1019,17 @@ impl AppState {
                 let alive = this.update(cx, |state, cx| {
                     if state.server_status.is_ready() && state.active_section == NavSection::Board {
                         state.refresh_work(cx);
+                    }
+                    if state.server_status.is_ready() && state.active_section == NavSection::Spaces {
+                        state.refresh_space_activity(cx);
+                        // Files bots made or renamed show without leaving the page.
+                        if let Some(id) = state.spaces.selected_space().map(|s| s.id.clone()) {
+                            state.load_space_tree(&id, cx);
+                        }
+                    }
+                    if state.server_status.is_ready() {
+                        // Open file windows show who is in their file from any page.
+                        state.refresh_window_presence(cx);
                     }
                 });
                 if alive.is_err() {
@@ -1160,34 +1164,6 @@ impl AppState {
                         if state.agents.is_empty() {
                             state.last_error = Some(err.message);
                         }
-                    }
-                }
-            },
-        );
-    }
-
-    pub fn refresh_spaces(&mut self, cx: &mut Context<Self>) {
-        let Some(api) = self.api.clone() else {
-            return;
-        };
-        self.spawn_tokio(
-            cx,
-            async move {
-                let (spaces_res, catalog_res) =
-                    tokio::join!(api.list_spaces(), api.list_space_catalog());
-                let spaces = spaces_res?;
-                let catalog = catalog_res.unwrap_or_default();
-                Ok::<_, crate::client::ApiError>((spaces, catalog))
-            },
-            |state, result, _| match result {
-                Ok((spaces, catalog)) => {
-                    state.spaces = spaces;
-                    state.space_catalog = catalog;
-                    state.space_pages.spaces_loaded = true;
-                }
-                Err(err) => {
-                    if state.spaces.is_empty() {
-                        state.last_error = Some(err.message);
                     }
                 }
             },
@@ -1658,9 +1634,6 @@ mod tests {
             temperament: None,
             color: None,
             avatar: None,
-            space_owner: None,
-            space_id: None,
-            space_lead: false,
             team_role: None,
             reports_to: None,
             autopull_paused: false,

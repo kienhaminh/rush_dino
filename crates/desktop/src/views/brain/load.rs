@@ -28,7 +28,6 @@ impl AppState {
                     api.brain_sim(),
                     api.brain_agenda(),
                     api.brain_research_briefs(),
-                    api.build_repos(),
                 )
             },
             move |s,
@@ -42,7 +41,6 @@ impl AppState {
                       sim,
                       agenda,
                       briefs,
-                      projects,
                   ),
                   _| {
                 if !s.brain.is_current(generation) {
@@ -57,7 +55,6 @@ impl AppState {
                 s.brain.sim = into_load(sim);
                 s.brain.agenda = into_load(agenda);
                 s.brain.briefs = into_load(briefs);
-                s.brain.projects = into_load(projects);
             },
         );
     }

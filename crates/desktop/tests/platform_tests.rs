@@ -5,8 +5,8 @@ use std::os::unix::fs::PermissionsExt;
 use rushdino_desktop::client::backend::SERVER_BINARY_NAME;
 use rushdino_desktop::client::{ApiClient, BackendProcess, Signer};
 use rushdino_desktop::models::{
-    AgentListResponse, ConversationSelection, ConversationSummary, ConversationUpdates,
-    InputRequest, QuotaCredits, QuotaWindow, SpaceView, SubscriptionMetrics,
+    ConversationSelection, ConversationSummary, ConversationUpdates,
+    InputRequest, QuotaCredits, QuotaWindow, SubscriptionMetrics,
 };
 
 #[test]
@@ -72,43 +72,6 @@ fn signer_random_secret_hex_is_64_lowercase_hex_chars() {
     assert_eq!(a.len(), 64);
     assert_ne!(a, b);
     assert!(a.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f')));
-}
-
-#[test]
-fn agent_summary_deserializes_space_id_and_space_lead_variants() {
-    let payload = r#"{
-        "items": [
-            {
-                "id": "builder",
-                "name": "Builder",
-                "emoji": "🔨",
-                "workspace": "/tmp/agents/builder",
-                "description": "Builds code",
-                "inboxEnabled": true,
-                "dataCapable": false,
-                "spaceId": "build",
-                "spaceLead": true,
-                "mood": "focused",
-                "pendingInboxCount": 2,
-                "pendingApprovalCount": 0,
-                "consecutiveFailures": 0,
-                "failingRunIds": []
-            },
-            {
-                "id": "researcher",
-                "name": "Researcher",
-                "space_id": "research",
-                "is_space_lead": true
-            }
-        ]
-    }"#;
-
-    let parsed: AgentListResponse = serde_json::from_str(payload).expect("valid AgentListResponse");
-    assert_eq!(parsed.items.len(), 2);
-    assert_eq!(parsed.items[0].space_id.as_deref(), Some("build"));
-    assert!(parsed.items[0].space_lead);
-    assert_eq!(parsed.items[1].space_id.as_deref(), Some("research"));
-    assert!(parsed.items[1].space_lead);
 }
 
 #[test]
@@ -182,7 +145,7 @@ fn subscription_metrics_deserializes_credits_and_computes_is_using_credits() {
 }
 
 #[test]
-fn conversation_updates_and_space_view_deserialize() {
+fn conversation_updates_and_input_requests_deserialize() {
     let snap = r#"{
         "kind": "snapshot",
         "id": "desktop",
@@ -234,22 +197,6 @@ fn conversation_updates_and_space_view_deserialize() {
         }
         ConversationUpdates::Delta { .. } => panic!("expected snapshot"),
     }
-
-    let space_json = r#"{
-        "id": "build",
-        "version": "0.4.0",
-        "description": "Build Space",
-        "installed": true,
-        "enabled": true,
-        "screens": [{"id": "board", "label": "Board", "route": "/spaces/build", "icon": "folder"}],
-        "leadBot": "architect",
-        "bots": [{"id": "architect", "name": "Architect", "lead": true}],
-        "error": null
-    }"#;
-    let space: SpaceView = serde_json::from_str(space_json).expect("valid SpaceView");
-    assert_eq!(space.lead_bot.as_deref(), Some("architect"));
-    assert_eq!(space.bots.len(), 1);
-    assert!(space.bots[0].lead);
 
     let input_req_json = r#"{
         "requestId": "req-1",
@@ -534,11 +481,7 @@ fn backend_starts_and_fetches_live_endpoints_with_a_retired_web_section() {
             .expect_err("editing a missing peer must not create one");
         assert_eq!(missing.status_code, Some(404));
         let _spaces = api.list_spaces().await.expect("GET /api/spaces");
-        let catalog = api
-            .list_space_catalog()
-            .await
-            .expect("GET /api/spaces/catalog");
-        assert!(!catalog.is_empty(), "bundled space catalog should load");
+        space_round_trip(&api).await;
         let _profiles = api.list_profiles().await.expect("GET /api/profiles");
         let _config = api.get_config().await.expect("GET /api/config");
         let _creds = api.get_credentials().await.expect("GET /api/credentials");
@@ -571,6 +514,69 @@ fn backend_starts_and_fetches_live_endpoints_with_a_retired_web_section() {
         backend.stop();
     });
     drop(occupied_web);
+}
+
+/// The folder Space routes as the Space screen and file windows call them, against the real
+/// server: every answer must parse into the desktop's models.
+async fn space_round_trip(api: &ApiClient) {
+    use rushdino_desktop::models::song::Song;
+    use rushdino_desktop::models::spaces::{FileKind, NewFileKind};
+
+    let folder = tempfile_dir("rushdino-desktop-live-space");
+    let space = api
+        .add_space(folder.to_str().unwrap(), Some("Live"))
+        .await
+        .expect("POST /api/spaces");
+    assert!(api.list_spaces().await.unwrap().iter().any(|s| s.id == space.id));
+    api.space_new_folder(&space.id, "", "notes").await.expect("POST folders");
+    api.space_new_file(&space.id, "notes", "Plan.md", NewFileKind::Doc).await.expect("POST files doc");
+    api.space_new_file(&space.id, "", "Theme.song", NewFileKind::Song).await.expect("POST files song");
+    api.space_new_file(&space.id, "", "App.canvas", NewFileKind::Canvas).await.expect("POST files canvas");
+
+    let tree = api.space_tree(&space.id).await.expect("GET tree");
+    let kind = |path: &str| tree.entries.iter().find(|e| e.path == path).map(|e| e.kind);
+    assert_eq!(kind("notes"), Some(FileKind::Folder));
+    assert_eq!(kind("notes/Plan.md"), Some(FileKind::Doc));
+    assert_eq!(kind("Theme.song"), Some(FileKind::Song));
+    assert_eq!(kind("App.canvas"), Some(FileKind::Canvas));
+
+    // A doc saves, and a save against an old version is refused.
+    let doc = api.space_read_file(&space.id, "notes/Plan.md").await.expect("GET file");
+    assert!(doc.file.modified_at.is_some(), "the server sends the file version inside `file`");
+    let saved = api
+        .space_write_file(&space.id, "notes/Plan.md", "# Plan\n".to_owned(), doc.file.modified_at.clone())
+        .await
+        .expect("PUT file");
+    assert!(saved.get("modifiedAt").and_then(|v| v.as_str()).is_some(), "{saved}");
+    let stale = api
+        .space_write_file(&space.id, "notes/Plan.md", "# Old\n".to_owned(), Some("2000-01-01T00:00:00.000Z".to_owned()))
+        .await
+        .expect_err("a stale save is refused");
+    assert_eq!(stale.status_code, Some(409));
+
+    // A new song is a RushDino song the window can read and write back.
+    let song_file = api.space_read_file(&space.id, "Theme.song").await.expect("GET song");
+    let mut song = Song::parse(song_file.file.content.as_deref().unwrap_or("")).expect("template parses");
+    if !song.tracks.is_empty() {
+        song.set_track_mute(0, true);
+    }
+    api.space_write_file(&space.id, "Theme.song", song.to_text(), song_file.file.modified_at)
+        .await
+        .expect("PUT song");
+
+    let canvas = api.space_canvas(&space.id, "App.canvas").await.expect("GET canvas");
+    assert_eq!(canvas.path, "App.canvas");
+
+    let opened = api.space_open_file(&space.id, "App.canvas").await.expect("POST files/open");
+    assert!(!opened.file.conversation_id.is_empty());
+    let detail = api.space_file_detail(&space.id, "App.canvas").await.expect("GET files/detail");
+    assert_eq!(detail.file.id, opened.file.id);
+
+    api.space_results(&space.id).await.expect("GET results");
+    api.space_presence(&space.id).await.expect("GET presence");
+    api.space_delete_entry(&space.id, "notes/Plan.md").await.expect("DELETE entries");
+    api.remove_space(&space.id).await.expect("DELETE space");
+    let _ = fs::remove_dir_all(&folder);
 }
 
 #[cfg(target_os = "macos")]

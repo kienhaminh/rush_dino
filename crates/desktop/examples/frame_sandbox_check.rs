@@ -1,4 +1,4 @@
-//! Checks the Design frame sandbox (`frame_render`) against hostile frame markup:
+//! Checks the canvas frame sandbox (`frame_render`) against hostile frame markup:
 //! every external load or navigation it attempts points at a local listener, which must see no
 //! request, and a script that would paint the page red must not run. A plain frame must still draw.
 //!

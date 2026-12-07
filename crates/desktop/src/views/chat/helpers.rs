@@ -239,23 +239,7 @@ pub struct BotOption {
     pub id: String,
     pub name: String,
     pub description: String,
-    pub space_tag: Option<&'static str>,
     pub is_main: bool,
-}
-
-pub fn bot_space_tag(agent: &AgentSummary) -> Option<&'static str> {
-    let has_space = agent
-        .space_id
-        .as_deref()
-        .is_some_and(|s| !s.trim().is_empty());
-    if !has_space {
-        return None;
-    }
-    if agent.space_lead {
-        Some("Space Lead")
-    } else {
-        Some("Space")
-    }
 }
 
 pub fn build_bot_options(agents: &[AgentSummary]) -> Vec<BotOption> {
@@ -272,7 +256,6 @@ pub fn build_bot_options(agents: &[AgentSummary]) -> Vec<BotOption> {
             .filter(|d| !d.is_empty())
             .unwrap_or("Primary RushDino assistant")
             .to_owned(),
-        space_tag: main_agent.and_then(bot_space_tag),
         is_main: true,
     }];
 
@@ -294,7 +277,6 @@ pub fn build_bot_options(agents: &[AgentSummary]) -> Vec<BotOption> {
             id: agent.id.clone(),
             name,
             description: agent.description.clone(),
-            space_tag: bot_space_tag(agent),
             is_main: false,
         });
     }

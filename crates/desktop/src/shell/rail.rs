@@ -18,7 +18,7 @@ use std::rc::Rc;
 
 use crate::brand_logos::render_provider_logo;
 use crate::shell::{rail_top_padding, window_drag};
-use crate::models::{ConversationRun, QuotaWindow, SpaceView, SubscriptionMetrics};
+use crate::models::{ConversationRun, QuotaWindow, SubscriptionMetrics};
 use crate::state::{AppState, NavSection, ServerStatus, SettingsSectionKind};
 use crate::theme::{ActiveRushTheme, RADIUS_MD, RADIUS_PILL, RushTheme, TYPE_MICRO, TYPE_SECONDARY};
 use crate::views::settings::usage::{
@@ -33,7 +33,7 @@ const RAIL_ITEM_SIZE: gpui::Pixels = px(32.0);
 const RAIL_ITEM_RADIUS: gpui::Pixels = RADIUS_MD;
 
 /// Renders the left `chrome` navigation rail:
-/// Home (`House`), Board (`Columns3`), Spaces (`Boxes`), divider + enabled Space shortcuts, and
+/// Home (`House`), Board (`Columns3`), Spaces (`Boxes`), and
 /// bottom-pinned per-provider quota rings + Settings (`SlidersHorizontal`) with status dot.
 pub fn render_rail(app_state: &Entity<AppState>, window: &mut Window, cx: &App) -> AnyElement {
     let rush = *cx.rush_theme();
@@ -68,16 +68,6 @@ pub fn render_rail(app_state: &Entity<AppState>, window: &mut Window, cx: &App) 
         ServerStatus::Stopped => "Settings · Stopped",
         ServerStatus::Unconfigured => "Settings · Not connected",
     };
-
-    let enabled_spaces: Vec<(String, String, KitIcon)> = state
-        .spaces
-        .iter()
-        .filter(|space| space.installed && space.enabled)
-        .map(|space| {
-            let (label, icon) = space_name_and_icon(&space.id, &state.spaces);
-            (space.id.clone(), label, icon)
-        })
-        .collect();
 
     let quota_rings: Vec<AnyElement> = state
         .subscriptions
@@ -154,25 +144,10 @@ pub fn render_rail(app_state: &Entity<AppState>, window: &mut Window, cx: &App) 
                     KitIcon::Boxes,
                     crate::assets::BOXES_FILL,
                     "Spaces".into(),
-                    // An open Space page lights its own icon, not Spaces.
-                    active_section == NavSection::Spaces && state.space_pages.active.is_none(),
+                    active_section == NavSection::Spaces,
                     None,
                     cx,
                 ))
-                .when(!enabled_spaces.is_empty(), |this| {
-                    this.child(div().w(px(20.0)).h(px(1.0)).my_1().bg(rush.hair2))
-                        .children(enabled_spaces.into_iter().map(|(space_id, label, icon)| {
-                            let selected = state.space_page_open(&space_id);
-                            rail_space_shortcut(
-                                app_state.clone(),
-                                space_id,
-                                label,
-                                icon,
-                                selected,
-                                cx,
-                            )
-                        }))
-                }),
         )
         .child(
             v_flex()
@@ -255,33 +230,6 @@ fn rail_nav_item(
         .into_any_element()
 }
 
-/// A Space's name and icon as the rail shows them: its first screen's label and icon hint,
-/// else the capitalised id and an icon picked by id.
-pub(crate) fn space_name_and_icon(space_id: &str, spaces: &[SpaceView]) -> (String, KitIcon) {
-    let screen = spaces
-        .iter()
-        .find(|space| space.id == space_id)
-        .and_then(|space| space.screens.first());
-    let icon_hint = screen.map(|s| s.icon.as_str()).unwrap_or("");
-    let icon = if icon_hint == "code" || space_id == "build" || space_id == "coding" {
-        KitIcon::CodeXml
-    } else if icon_hint == "file" || space_id == "office" {
-        KitIcon::BriefcaseBusiness
-    } else if icon_hint == "search" || space_id == "research" {
-        KitIcon::ZoomIn
-    } else if icon_hint == "palette" || space_id == "design" {
-        KitIcon::Palette
-    } else if space_id == "music" {
-        KitIcon::Music
-    } else {
-        KitIcon::Boxes
-    };
-    let label = screen
-        .map(|s| s.label.clone())
-        .unwrap_or_else(|| capitalize(space_id));
-    (label, icon)
-}
-
 fn rail_button_variant(selected: bool, cx: &App) -> ButtonCustomVariant {
     let rush = *cx.rush_theme();
     if selected {
@@ -297,45 +245,6 @@ fn rail_button_variant(selected: bool, cx: &App) -> ButtonCustomVariant {
             .hover(rush.fill)
             .active(rush.selection)
     }
-}
-
-fn rail_space_shortcut(
-    app_state: Entity<AppState>,
-    space_id: String,
-    label: String,
-    icon: KitIcon,
-    selected: bool,
-    cx: &App,
-) -> AnyElement {
-    let rush = *cx.rush_theme();
-    let variant = rail_button_variant(selected, cx);
-    let btn_id = SharedString::from(format!("rail-space-{space_id}"));
-    let tip = SharedString::from(label);
-
-    h_flex()
-        .w_full()
-        .items_center()
-        .justify_center()
-        .child(
-            div()
-                .size(RAIL_ITEM_SIZE)
-                .rounded(RAIL_ITEM_RADIUS)
-                .when(selected, |this| this.bg(rush.selection))
-                .child(
-                    Button::new(btn_id)
-                        .custom(variant)
-                        .size_full()
-                        .p_0()
-                        .rounded(RAIL_ITEM_RADIUS)
-                        .tooltip(tip)
-                        .tooltip_placement(Placement::Right)
-                        .on_click(move |_, _, cx| {
-                            app_state.update(cx, |s, cx| s.open_space(&space_id, cx));
-                        })
-                        .child(Icon::new(icon).size(px(17.0))),
-                ),
-        )
-        .into_any_element()
 }
 
 fn render_subscription_ring(
@@ -661,7 +570,6 @@ fn quota_card_arrow(
     .w(px(QUOTA_ARROW_DEPTH + 1.5))
 }
 
-
 /// Quota ring stroke; thinner than `ProgressCircle`'s fixed 15% so the brand mark has room.
 const QUOTA_RING_STROKE: f32 = 2.0;
 
@@ -695,12 +603,4 @@ fn quota_ring(value: f32, color: Hsla, track: Hsla) -> impl IntoElement {
     )
     .absolute()
     .size_full()
-}
-
-fn capitalize(value: &str) -> String {
-    let mut chars = value.chars();
-    match chars.next() {
-        Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
-        None => String::new(),
-    }
 }
