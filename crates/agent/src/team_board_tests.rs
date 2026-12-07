@@ -342,3 +342,36 @@ async fn writing_in_another_bots_area_warns_without_blocking() {
         .await
         .is_none());
 }
+
+#[tokio::test]
+async fn handoff_keeps_the_operator_chat_and_root_run() {
+    let f = fixture(TEAM).await;
+    let mut items = Vec::new();
+    for title in ["Finished", "Next"] {
+        items.push(
+            f.tasks
+                .create(CreateBotTaskInput {
+                    title: title.into(),
+                    assigned_agent: Some("dev".into()),
+                    ..Default::default()
+                })
+                .await
+                .unwrap(),
+        );
+    }
+    let mut message = f.dispatch(&items[0], "pm").await;
+    message.root_chat_conversation_id = Some("chat-a".into());
+    message.root_run_id = Some("run-a".into());
+    message.mission_id = Some("mission-a".into());
+    f.mark(&items[0], "done").await;
+    let AfterTurn::Pulled { next, message_id } =
+        settle_and_pull(f.pool.clone(), &f.messages, "dev", &message).await.unwrap()
+    else {
+        panic!("the next backlog task should be dispatched");
+    };
+    assert_eq!(next.id, items[1].id);
+    let sent = f.messages.get(&message_id).await.unwrap().unwrap();
+    assert_eq!(sent.mission_id, message.mission_id);
+    assert_eq!(sent.root_chat_conversation_id, message.root_chat_conversation_id);
+    assert_eq!(sent.root_run_id, message.root_run_id);
+}

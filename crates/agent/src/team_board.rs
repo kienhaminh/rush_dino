@@ -385,6 +385,8 @@ pub async fn settle_and_pull(
             kind: Some("request".to_owned()),
             expected_proof: next.expected_proof.clone(),
             mission_id: message.mission_id.clone(),
+            root_chat_conversation_id: message.root_chat_conversation_id.clone(),
+            root_run_id: message.root_run_id.clone(),
             hop_count: Some(0),
             ..Default::default()
         })

@@ -26,7 +26,7 @@ Why: the operator needs one place that is always there to start from. A correcti
 ### When agents ask
 
 - **Tools run without approval.** Tools and shell commands run autonomously inside the runtime guardrails without per-command approval prompts.
-- **A question only when the answer changes the work.** An agent asks through a question or form card while the run waits. Progress messages never ask and never capture an answer.
+- **A question only when the answer changes the work.** An agent asks through a question or form card while the run waits. Progress messages never ask and never capture an answer. A teammate working for the operator's chat asks in that chat, and its request names the asking bot (`agentId`). If a request fails before an answer arrives, the run records it as cancelled.
 - **A secret is never typed into chat,** because the value would reach the model. Credentials are entered in Settings.
 
 Why: approving every tool call makes the operator an inbox. Runtime guardrails protect credentials, mission folders, and runtime state instead, and agents stay bounded by tool scope, cancellation, and execution limits.

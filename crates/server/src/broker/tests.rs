@@ -18,6 +18,62 @@ async fn broker(home: &Path) -> (Arc<sqlx::SqlitePool>, LocalSystemBroker) {
     )
 }
 
+#[tokio::test]
+async fn teammate_questions_follow_root_chat_and_resolve_only_their_request() {
+    use rushdino_agent::{
+        runtime_context::{RootChat, ToolExecutionContext},
+        tool_contract::Tool,
+        tools::request_user_input::RequestUserInputTool,
+        InputRequestResult,
+    };
+    use serde_json::json;
+
+    let home = tempfile::tempdir().unwrap();
+    let (_, broker) = broker(home.path()).await;
+    let gate = broker.input_request_gate.clone();
+    let tool = Arc::new(RequestUserInputTool::new(Arc::new(broker)));
+    let ask = |actor: &'static str, conversation: &'static str, run: &'static str| {
+        let tool = tool.clone();
+        tokio::spawn(async move {
+            let ctx = ToolExecutionContext {
+                actor_id: actor.into(),
+                session_id: Some(format!("inbox-{actor}")),
+                conversation_id: Some(format!("inbox-{actor}")),
+                run_id: Some(run.into()),
+                root_chat: Some(RootChat { session_id: Some(conversation.into()), conversation_id: conversation.into() }),
+                ..Default::default()
+            };
+            tool.execute_with_context(
+                &ctx,
+                json!({"kind": "question", "prompt": "Continue?", "type": "boolean", "required": true}),
+            )
+            .await
+            .unwrap()
+        })
+    };
+    let first = ask("builder", "chat-1", "run-1");
+    let second = ask("reviewer", "chat-2", "run-2");
+    for _ in 0..2000 {
+        if gate.list_pending().len() == 2 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+    }
+    let a = gate.list_pending_for_conversation("chat-1");
+    let b = gate.list_pending_for_conversation("chat-2");
+    assert_eq!((a.len(), b.len()), (1, 1));
+    assert_eq!(a[0].agent_id.as_deref(), Some("builder"));
+    assert_eq!(b[0].agent_id.as_deref(), Some("reviewer"));
+    gate.resolve(&a[0].request_id, InputRequestResult::submitted(json!({"answer": true}))).unwrap();
+    let first_result: serde_json::Value = serde_json::from_str(&first.await.unwrap()).unwrap();
+    assert_eq!(first_result["values"]["answer"], true);
+    assert!(gate.has_pending(&b[0].request_id));
+    gate.resolve(&b[0].request_id, InputRequestResult::cancelled()).unwrap();
+    let second_result: serde_json::Value = serde_json::from_str(&second.await.unwrap()).unwrap();
+    assert_eq!(second_result["status"], "cancelled");
+    assert!(second_result.get("values").is_none());
+}
+
 fn request(
     home: &Path,
     command: &str,
@@ -224,6 +280,7 @@ async fn live_local_clis_reads_updated_config_store_and_discard_run_decisions_is
             broker
                 .request_user_input(InputRequest {
                     request_id: "r1".into(),
+                    agent_id: None,
                     session_id: "s1".into(),
                     conversation_id: "c1".into(),
                     run_id: Some("run-x".into()),
@@ -239,6 +296,7 @@ async fn live_local_clis_reads_updated_config_store_and_discard_run_decisions_is
             broker
                 .request_user_input(InputRequest {
                     request_id: "r2".into(),
+                    agent_id: None,
                     session_id: "s1".into(),
                     conversation_id: "c1".into(),
                     run_id: Some("run-x".into()),

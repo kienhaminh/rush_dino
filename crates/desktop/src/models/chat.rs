@@ -473,6 +473,8 @@ pub struct InputRequestPayload {
 #[serde(rename_all = "camelCase")]
 pub struct InputRequest {
     pub request_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
     #[serde(default)]
     pub session_id: Option<String>,
     #[serde(default)]

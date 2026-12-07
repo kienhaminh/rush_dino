@@ -41,21 +41,15 @@ async fn ask(
             .await;
     }
 
-    let result = gate
-        .request_input_as(
-            request.request_id,
-            &request.session_id,
-            &request.conversation_id,
-            request.run_id.as_deref(),
-            request.payload,
-        )
-        .await?;
-
-    if let Some(run_id) = request.run_id.as_deref() {
-        let _ = runtime
-            .record_input_resolution(run_id, result.status.clone())
-            .await;
+    let run_id = request.run_id.clone();
+    let result = gate.request_input(request).await;
+    if let Some(run_id) = run_id.as_deref() {
+        let status = result
+            .as_ref()
+            .map(|r| r.status.clone())
+            .unwrap_or(rushdino_agent::InputRequestStatus::Cancelled);
+        let _ = runtime.record_input_resolution(run_id, status).await;
     }
 
-    Ok(result)
+    result
 }
