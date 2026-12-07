@@ -302,7 +302,7 @@ async fn unified_run_cli_supports_start_idempotency_get_wait_list_and_abort() {
 }
 
 #[tokio::test]
-async fn routine_channel_profile_design_and_session_reset_cli_work() {
+async fn routine_channel_profile_space_and_session_reset_cli_work() {
     let home = tempfile::tempdir().expect("home");
     let port = free_port();
     let config = write_home(home.path(), port, SECRET, None);
@@ -363,8 +363,7 @@ async fn routine_channel_profile_design_and_session_reset_cli_work() {
     assert_eq!(deleted.code, 0, "{}", deleted.stderr);
     assert_eq!(deleted.json()["deleted"], true);
 
-    // `channel list`, `profile list`, `design list` (note: design space is disabled by default so
-    // `channel list` and `profile list` succeed; `design --help` works cleanly).
+    // `channel list`, `profile list`, `space list`
     let channels = cli(home.path(), &["channel", "list", "--json"]).await;
     assert_eq!(channels.code, 0, "{}", channels.stderr);
     assert!(channels.json().is_array());
@@ -373,8 +372,9 @@ async fn routine_channel_profile_design_and_session_reset_cli_work() {
     assert_eq!(profiles.code, 0, "{}", profiles.stderr);
     assert!(profiles.json().is_array());
 
-    let design_help = cli(home.path(), &["design", "--help"]).await;
-    assert_eq!(design_help.code, 0, "{}", design_help.stderr);
+    let spaces = cli(home.path(), &["space", "list", "--json"]).await;
+    assert_eq!(spaces.code, 0, "{}", spaces.stderr);
+    assert!(spaces.json()["items"].is_array(), "{}", spaces.stdout);
 
     // `session reset desktop`
     let reset = cli(home.path(), &["session", "reset", "desktop", "--json"]).await;

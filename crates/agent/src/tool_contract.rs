@@ -24,32 +24,16 @@ pub type ToolContext = crate::runtime_context::ToolExecutionContext;
 pub enum ToolSource {
     BuiltIn,
     ServerCore,
-    Space(String),
     Mcp(String),
 }
 
 impl ToolSource {
-    pub fn is_space(&self) -> bool {
-        matches!(self, Self::Space(_))
-    }
-
-    pub fn is_mcp(&self) -> bool {
-        matches!(self, Self::Mcp(_))
-    }
-
     pub fn is_external(&self) -> bool {
-        matches!(self, Self::Space(_) | Self::Mcp(_))
+        matches!(self, Self::Mcp(_))
     }
 
     pub fn is_core(&self) -> bool {
         matches!(self, Self::BuiltIn | Self::ServerCore)
-    }
-
-    pub fn space_id(&self) -> Option<&str> {
-        match self {
-            Self::Space(id) => Some(id.as_str()),
-            _ => None,
-        }
     }
 
     pub fn mcp_server(&self) -> Option<&str> {
@@ -125,7 +109,7 @@ pub enum ToolAvailability {
     BaseBot,
     /// Available to Main and unrestricted bots, or when explicitly named on restricted teammates.
     FullWorkspace,
-    /// Dynamic external tool (Space / MCP) offered according to active Space or MCP configuration.
+    /// Dynamic external tool (MCP) offered according to the active MCP configuration.
     Contextual,
 }
 
@@ -164,18 +148,6 @@ impl ToolMetadata {
             category,
             availability: ToolAvailability::BaseBot,
             source: ToolSource::ServerCore,
-            max_calls_per_turn: None,
-            concurrency_safe: false,
-            timeout: None,
-        }
-    }
-
-    pub fn space(space_id: impl Into<String>, name: impl Into<Cow<'static, str>>) -> Self {
-        Self {
-            name: name.into(),
-            category: ToolCategory::Registered,
-            availability: ToolAvailability::Contextual,
-            source: ToolSource::Space(space_id.into()),
             max_calls_per_turn: None,
             concurrency_safe: false,
             timeout: None,

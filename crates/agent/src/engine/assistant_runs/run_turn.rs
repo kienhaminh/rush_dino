@@ -96,7 +96,7 @@ impl AgentEngine {
                 return Err(err);
             }
         };
-        // A turn on a Space mission works in its pinned project folder (`mission_folders`).
+        // A turn on a Space file's mission works in its pinned Space folder (`mission_folders`).
         let project_folder =
             match crate::mission_folders::folder_for(self.pool.as_ref(), mission_id.as_deref())
                 .await

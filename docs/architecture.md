@@ -5,8 +5,8 @@ title: "Architecture"
 RushDino is a single-operator place to chat with a team of bots: the operator talks
 to Main (Dino) or directly to any teammate, and the team carries out the work on the host where the server runs — either the operator's own machine or a self-hosted remote host reached over Tailscale.
 RushDino provides the local environment, tools, and safety boundary so Main and peer bots operate and self-manage autonomously without risking host integrity.
-Nothing outside chat with a team is in the core; Spaces extend it with
-modules of their own ([Spaces](features/spaces.md) says which parts are built).
+The core is chat with a team; [Spaces](features/spaces.md) are the operator's local folders of
+files that the team works in.
 [The glossary](glossary.md) defines the vocabulary; the
 feature pages record each rule and why it exists. The code is the
 implementation reference, so this file keeps only the shape and the rules.
@@ -26,7 +26,7 @@ flowchart TD
 | Boundary | Owns |
 | --- | --- |
 | Desktop app (`crates/desktop/`) | The only operator surface, a cross-platform GPUI desktop client; connects to a remote RushDino server over Tailscale (via saved server profiles and OS keychain credentials, or `RUSHDINO_URL`) or launches its own `rushdino start --foreground` server when installed locally. A server it launches lives only as long as the desktop process: it holds a lifeline the desktop keeps open and shuts down gracefully once that closes, however the desktop ended (quit, signal, kill or crash). Servers started any other way never watch a lifeline |
-| Server | HTTP/SSE/WebSocket adapters (returning shared structured `code` and `retryable` errors), atomic runtime state, `WorkerSupervisor` background workers, provider resolution, Space module lifecycle, platform-decoupled channels, and background timers (idle compaction, Dreaming schedule, retention). A stop request (SIGTERM, SIGINT or a closed lifeline) takes the graceful shutdown path from the moment startup begins, before any port opens |
+| Server | HTTP/SSE/WebSocket adapters (returning shared structured `code` and `retryable` errors), atomic runtime state, `WorkerSupervisor` background workers, provider resolution, Spaces (local folders of files, one team chat per opened file), platform-decoupled channels, and background timers (idle compaction, Dreaming schedule, retention). A stop request (SIGTERM, SIGINT or a closed lifeline) takes the graceful shutdown path from the moment startup begins, before any port opens |
 | Agent runtime | Turns, unified 4-layer tools with output secret redaction, team messaging, conversation completion, queues, cancellation, Background processes, Memory, Dreaming |
 | Providers | LLM transports, first-content/semantic-idle deadlines, model catalog/tiers and subscription quotas; independent of Auth, with Claude and OpenAI OAuth resolving the pinned connection's current token through `TokenProvider` before each request |
 | Auth | Provider subscription sign-in (OAuth), token refresh, and `CachedTokenSource` validated against `credentials.toml` `mtime` and size |
@@ -139,20 +139,19 @@ Windows: [Windows](features/operations.md#windows).
 
 ## Direction
 
-The desktop app and local server come first. The core is chat with a team and nothing else; Spaces extend
-it without the core importing them. Chat must feel immediate, and
+The desktop app and local server come first. The core is chat with a team and nothing else; Spaces are
+the operator's folders the team works in. Chat must feel immediate, and
 background work must not slow it.
 
 ### The core
 
 - **The core.** One Main bot the operator chats with, any bots the operator adds to the team, and what chat cannot run without: conversations, the agent runtime and team messaging, model providers, runtime guardrails, Background processes, tracing and metrics, Memory, Dreaming, skills, settings, dictation, image generation through the CLI and the operator's apps. A new install starts with Main alone.
-- **Nothing else is in the core,** not even behind a flag. A capability outside it is a Space or a skill.
+- **Nothing else is in the core,** not even behind a flag. A capability outside it is a skill, or a kind of file in a Space.
 - **How work is done.** The operator works with the team through chat and `message_agent`. Agents edit files and run commands in their own workspace and run servers as Background processes. Dreaming, idle compaction and retention run on internal timers, not on a scheduler the operator programs.
 - **One install-wide scope.** Memory, Dreaming and runtime guardrails belong to the core and have one scope for the install. Every Space and every teammate shares them; no Space has its own.
 - **Safety is owned by the core.** One safety authority serves chat, team messaging work and background work, and a Space cannot replace or narrow it. Refreshing a provider does not end the lifetime of Background processes. Stopping work: [Runaway work](features/safety.md#runaway-work).
 - **Building the core does not start background work.** Recovering state and making chat ready is separate from dispatching inbox work and scheduling Dreaming; only the serving entry point starts those.
-- **A Space that needs a capability outside the core brings its own.** Unattended work, a channel outside the app, document search or any other such capability is a new decision.
-- **Spaces extend the core.** What a Space is and what is built: [Spaces](features/spaces.md).
+- **Spaces are folders, not modules.** A Space is a local folder the operator adds; its file kinds (canvas, song, doc and viewers) are server code, not installed packages, and coding and research happen in normal chats whose output is saved into a Space. See [Spaces](features/spaces.md).
 - **The operator talks to Main by default.** Main starts a conversation, routes work and brings teammate results together.
 - **Single-operator runtime, local or self-hosted over Tailscale.** Each install belongs to one operator and keeps its runtime, SQLite store and workspaces on that host (local machine, Linux VPS, or persistent-volume container such as Railway). Remote access goes only over the operator's private Tailscale tailnet, never the public internet and never a shared multi-tenant hosted loop.
 - **Development data is disposable.** Until a release, tables that no feature uses may be dropped without a compatibility migration.
@@ -181,7 +180,7 @@ Not built; [tech-debt.md](tech-debt.md) lists each gap. A built item is decided 
 
 #### Open questions
 
-- **Steering work that Main has delegated.** Main's own run can be steered. A Space has no conversation of its own, so whether and how the operator steers a Space teammate's work in progress is undecided.
+- **Steering work that Main has delegated.** Main's own run can be steered, also on a Space file's chat. Whether and how the operator steers a teammate's delegated work in progress is undecided.
 - **Retry, rewind and fork for work in progress.**
 - **Summarising ahead of the compaction threshold,** so compaction does not stall a turn. Worth a benchmark only if compaction shows up in measured turn latency.
 

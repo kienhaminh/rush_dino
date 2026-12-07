@@ -6,7 +6,6 @@ WORKDIR /src
 
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
-COPY spaces ./spaces
 
 # Railway builders have tighter memory limits than release runners; thin LTO avoids OOM.
 RUN CARGO_PROFILE_RELEASE_LTO=thin \

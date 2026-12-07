@@ -82,21 +82,16 @@ pub(crate) fn skills(engine: &AgentEngine, agent: &AgentTemplate) -> Vec<AgentSk
             .unwrap_or_default()
             .into_iter()
             .map(|skill| {
-                let space_owner = engine.skill_manager().space_owner(&skill.name);
-                let built_in = is_built_in_skill_name(&skill.name) || space_owner.is_some();
+                let built_in = is_built_in_skill_name(&skill.name);
                 AgentSkillRecord {
                     name: skill.name,
                     description: skill.description,
-                    group: if space_owner.is_some() {
-                        "space".to_owned()
-                    } else if built_in {
+                    group: if built_in {
                         "built-in".to_owned()
                     } else {
                         "workspace".to_owned()
                     },
-                    source: if let Some(owner) = space_owner {
-                        format!("space:{owner}")
-                    } else if built_in {
+                    source: if built_in {
                         "builtin".to_owned()
                     } else {
                         "workspace".to_owned()

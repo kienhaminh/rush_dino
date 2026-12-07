@@ -346,7 +346,7 @@ async fn memory_scope_inferred_from_project_and_bot_evidence() {
         .unwrap();
 
     sqlx::query(
-        "INSERT INTO mission_folders (mission_id, folder, build_project_id) VALUES ('m-alpha', '/tmp/alpha', 'proj-alpha')",
+        "INSERT INTO mission_folders (mission_id, folder, space_id) VALUES ('m-alpha', '/tmp/alpha', 'proj-alpha')",
     )
     .execute(&pool)
     .await

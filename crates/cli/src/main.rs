@@ -88,8 +88,6 @@ enum Command {
     /// Provider profiles: list, delete and inspect models
     #[command(alias = "profiles")]
     Profile(commands::profiles::ProfilesArgs),
-    /// Space Design: list and inspect tracked design files
-    Design(commands::design::DesignArgs),
     /// Generate images
     #[command(alias = "images")]
     Image(commands::images::ImageArgs),
@@ -98,15 +96,9 @@ enum Command {
     /// Skills: list, install and remove
     #[command(alias = "skills")]
     Skill(commands::skills::SkillsArgs),
-    /// Spaces: list, enable, disable and uninstall modules
+    /// Spaces: add, list and read the folders the bots work in
     #[command(alias = "spaces")]
     Space(commands::spaces::SpaceArgs),
-    /// Space Build: list, inspect and update Build Sessions and repositories
-    Build(commands::build::BuildArgs),
-    /// Space Research: list and update experiments, record runs and papers
-    Research(commands::research::ResearchArgs),
-    /// Space Office: list, read, create and rewrite Office pages
-    Office(commands::office::OfficeArgs),
     /// Runs: list, start, wait for and abort
     #[command(alias = "runs")]
     Run(commands::runs::RunsArgs),
@@ -197,14 +189,10 @@ async fn run(api_secret: Option<String>, parent_lifeline: bool) -> Result<()> {
         Command::Routine(args) => commands::routines::run(args).await,
         Command::Channel(args) => commands::channels::run(args).await,
         Command::Profile(args) => commands::profiles::run(args).await,
-        Command::Design(args) => commands::design::run(args).await,
         Command::Image(args) => commands::images::run(args).await,
         Command::Memory(args) => commands::search::memory(args).await,
         Command::Skill(args) => commands::skills::run(args).await,
         Command::Space(args) => commands::spaces::run(args).await,
-        Command::Build(args) => commands::build::run(args).await,
-        Command::Research(args) => commands::research::run(args).await,
-        Command::Office(args) => commands::office::run(args).await,
         Command::Run(args) => commands::runs::run(args).await,
         Command::Process(args) => commands::process::run(args).await,
         Command::Config(args) => commands::config::run(args).await,

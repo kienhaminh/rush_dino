@@ -10,7 +10,7 @@ pub use crate::tool_contract::{
 use rushdino_providers::types::ToolDefinition;
 
 /// Registers a cohesive set of tools belonging to one [`ToolSource`] (built-ins, server core,
-/// an enabled Space, or an external MCP server).
+/// or an external MCP server).
 pub trait ToolContributor: Send + Sync {
     fn source(&self) -> ToolSource;
     fn contribute(&self) -> Vec<Arc<dyn Tool>>;
@@ -18,7 +18,7 @@ pub trait ToolContributor: Send + Sync {
 
 pub struct ToolRegistry {
     /// Registered tools grouped by [`ToolSource`]. `BTreeMap` iteration guarantees deterministic
-    /// precedence: `BuiltIn` < `ServerCore` < `Space(_)` < `Mcp(_)`.
+    /// precedence: `BuiltIn` < `ServerCore` < `Mcp(_)`.
     entries: RwLock<BTreeMap<ToolSource, Vec<Arc<dyn Tool>>>>,
     /// Installed tools the live configuration leaves out.
     disabled: Arc<RwLock<Vec<String>>>,
@@ -76,16 +76,7 @@ impl ToolRegistry {
         self.invalidate_caches();
     }
 
-    /// Removes all tools registered under `source`.
-    pub fn remove_source(&self, source: &ToolSource) {
-        self.entries
-            .write()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(source);
-        self.invalidate_caches();
-    }
-
-    /// Drops tools of every MCP source not in `servers`; core and Space sources stay.
+    /// Drops tools of every MCP source not in `servers`; core sources stay.
     pub fn retain_mcp_sources(&self, servers: &[&str]) {
         self.entries
             .write()
@@ -133,7 +124,7 @@ impl ToolRegistry {
             .collect()
     }
 
-    /// External tools (`Space` and `Mcp`), deduplicated by name.
+    /// External tools (`Mcp`), deduplicated by name.
     pub fn external_tools(&self) -> Vec<Arc<dyn Tool>> {
         let entries = self.entries.read().unwrap_or_else(|e| e.into_inner());
         dedup_tools(
@@ -152,24 +143,7 @@ impl ToolRegistry {
             .collect()
     }
 
-    /// Enabled external tools contributed by active Spaces (`ToolSource::Space`).
-    pub fn enabled_space_tools(&self) -> Vec<Arc<dyn Tool>> {
-        let space_tools: Vec<Arc<dyn Tool>> = {
-            let entries = self.entries.read().unwrap_or_else(|e| e.into_inner());
-            dedup_tools(
-                entries
-                    .iter()
-                    .filter(|(source, _)| source.is_space())
-                    .flat_map(|(_, tools)| tools.iter().cloned()),
-            )
-        };
-        space_tools
-            .into_iter()
-            .filter(|tool| !self.is_disabled(tool.name()))
-            .collect()
-    }
-
-    /// Every registered tool across all sources (core, Spaces, and MCP), deduplicated.
+    /// Every registered tool across all sources (core and MCP), deduplicated.
     pub fn all_registered_tools(&self) -> Vec<Arc<dyn Tool>> {
         let entries = self.entries.read().unwrap_or_else(|e| e.into_inner());
         dedup_tools(entries.values().flat_map(|tools| tools.iter().cloned()))
@@ -419,7 +393,6 @@ impl SessionToolContext {
             .collect();
         if let Some(external) = &self.external {
             if !no_tools {
-                tools.extend(external.enabled_space_tools());
                 for tool in external.enabled_external_tools() {
                     if unrestricted || allowed.contains(&tool.name()) {
                         tools.push(tool);

@@ -1,5 +1,5 @@
-mod agent_tools;
 mod agent_runtime_view;
+mod agent_tools;
 mod agent_workspace_service;
 #[cfg(feature = "test-support")]
 pub mod antigravity_images;
@@ -95,8 +95,7 @@ use tower_http::{
 use rushdino_common::{db, init, AppConfig, AppError, CredentialsConfig, Result};
 
 use crate::{
-    middleware::rate_limit_middleware,
-    provider_runtime::refresh_runtime_from_disk,
+    middleware::rate_limit_middleware, provider_runtime::refresh_runtime_from_disk,
     request_auth::auth_middleware,
 };
 
@@ -109,26 +108,6 @@ pub async fn build_app_with_state(
     credentials_path: std::path::PathBuf,
     pool: Arc<SqlitePool>,
 ) -> Result<(Router, AppState)> {
-    build_app_with_spaces(
-        config,
-        credentials,
-        config_path,
-        credentials_path,
-        pool,
-        Vec::new(),
-    )
-    .await
-}
-
-/// `build_app_with_state` for a build that lists `spaces`.
-pub async fn build_app_with_spaces(
-    config: Arc<AppConfig>,
-    credentials: Arc<CredentialsConfig>,
-    config_path: std::path::PathBuf,
-    credentials_path: std::path::PathBuf,
-    pool: Arc<SqlitePool>,
-    spaces: Vec<Arc<dyn rushdino_space::Space>>,
-) -> Result<(Router, AppState)> {
     build_app_with_endpoint(
         config,
         credentials,
@@ -138,7 +117,6 @@ pub async fn build_app_with_spaces(
         },
         pool,
         std::convert::identity,
-        spaces,
     )
     .await
 }
@@ -149,7 +127,6 @@ async fn build_app_with_endpoint(
     paths: runtime_state::RuntimeConfigPaths,
     pool: Arc<SqlitePool>,
     prepare_state: fn(AppState) -> AppState,
-    spaces: Vec<Arc<dyn rushdino_space::Space>>,
 ) -> Result<(Router, AppState)> {
     // Memory lives in SQLite: the old Memory files are imported once; a failure leaves them as
     // they were and the next start tries again (docs/features/memory.md, One store).
@@ -171,13 +148,11 @@ async fn build_app_with_endpoint(
     );
     let operator = Arc::new(operator::OperatorIdentity::new(&pool).await?);
     let services =
-        startup::ServerServices::new(config.clone(), credentials, paths, pool, safety, operator)?
-            .with_spaces(spaces);
+        startup::ServerServices::new(config.clone(), credentials, paths, pool, safety, operator)?;
     let state = prepare_state(services.start().await?);
-    let compression = CompressionLayer::new().compress_when(
-        DefaultPredicate::new().and(NotForContentType::new("text/event-stream")),
-    );
-    let app = api_routes::router(state.clone())
+    let compression = CompressionLayer::new()
+        .compress_when(DefaultPredicate::new().and(NotForContentType::new("text/event-stream")));
+    let app = api_routes::router()
         .layer(axum_middleware::from_fn_with_state(
             state.clone(),
             auth_middleware,
@@ -195,12 +170,8 @@ async fn build_app_with_endpoint(
 
 /// Runs the server on the default home. `api_secret` is the operator secret a launching app hands
 /// over (the desktop app's per-launch secret); without it the credentials file's secret is used.
-/// `spaces` is the binary's list of Spaces; every binary that opens one home lists the same.
-pub async fn run_server(
-    api_secret: Option<String>,
-    spaces: Vec<Arc<dyn rushdino_space::Space>>,
-) -> Result<()> {
-    run_server_with_state(api_secret, std::convert::identity, |app, _| app, spaces).await
+pub async fn run_server(api_secret: Option<String>) -> Result<()> {
+    run_server_with_state(api_secret, std::convert::identity, |app, _| app).await
 }
 
 /// Entry point for the integration-test executable, absent from normal builds.
@@ -213,7 +184,6 @@ pub async fn run_server_for_tests(
         api_secret,
         AppState::with_relaxed_limits_for_tests,
         prepare_app,
-        Vec::new(),
     )
     .await
 }
@@ -222,7 +192,6 @@ async fn run_server_with_state(
     api_secret: Option<String>,
     prepare_state: fn(AppState) -> AppState,
     prepare_app: fn(Router, AppState) -> Router,
-    spaces: Vec<Arc<dyn rushdino_space::Space>>,
 ) -> Result<()> {
     let shutdown = ShutdownRequest::install()?;
     init::ensure_rushdino_dir()?;
@@ -251,7 +220,6 @@ async fn run_server_with_state(
         },
         pool,
         prepare_state,
-        spaces,
     )
     .await?;
 

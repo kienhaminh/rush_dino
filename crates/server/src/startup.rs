@@ -30,7 +30,6 @@ pub(crate) struct ServerServices {
     input_gate: Arc<InputRequestGate>,
     pending_oauth: Arc<PendingOAuthStore>,
     mcp_manager: Arc<McpManager>,
-    spaces: Vec<Arc<dyn rushdino_space::Space>>,
 }
 
 impl ServerServices {
@@ -98,14 +97,7 @@ impl ServerServices {
             input_gate,
             pending_oauth,
             mcp_manager,
-            spaces: Vec::new(),
         })
-    }
-
-    /// The binary's Spaces, installed and switched by `[spaces]` when the services start.
-    pub(crate) fn with_spaces(mut self, spaces: Vec<Arc<dyn rushdino_space::Space>>) -> Self {
-        self.spaces = spaces;
-        self
     }
 
     /// Reconcile interrupted runs before restoring approval workers or accepting traffic.
@@ -120,7 +112,6 @@ impl ServerServices {
             input_gate,
             pending_oauth,
             mcp_manager,
-            spaces,
         } = self;
         let hmac_auth = Arc::new(crate::request_auth::HmacAuthState::new(
             crate::request_auth::secret_bytes(credentials.api_secret().ok_or_else(|| {
@@ -150,31 +141,10 @@ impl ServerServices {
         // the user configures MCP servers — not unconditionally at startup.
         let servers_bg = config.mcp_servers.clone();
 
-        let spaces_dir = config.data_dir.join("spaces");
-        rushdino_space::sync_bundled_space_packages(&spaces_dir)?;
-        let mut all_spaces = spaces;
-        for pkg in rushdino_space::load_packages_from_dir(&spaces_dir)? {
-            if all_spaces.iter().all(|existing| existing.id() != pkg.id()) {
-                all_spaces.push(pkg);
-            }
-        }
-        let space_host = Arc::new(
-            crate::spaces::SpaceHost::new_with_packages_dir(
-                (*runtime_state.pool()).clone(),
-                &config.db_path,
-                all_spaces,
-                Some(spaces_dir),
-            )
-            .await?,
-        );
-        space_host.set_runtime_ctx(crate::spaces::SpaceRuntimeCtx {
-            pool: runtime_state.pool(),
-            runtime: runtime_state.agent_runtime(),
-            background_processes: runtime_state.background_processes().clone(),
-            data_dir: config.data_dir.clone(),
-        });
-        space_host.switch(&config.spaces.enabled, None).await;
-        runtime_state.set_spaces(space_host);
+        // Data of the old Space packages moves into folder Spaces once (users' databases are
+        // migrated, never reset).
+        crate::spaces::import_legacy_spaces(runtime_state.pool().as_ref(), &config.data_dir)
+            .await?;
 
         // Publish provider status before serving; building an engine does not activate
         // its background workers.

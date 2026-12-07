@@ -383,31 +383,25 @@ pub(crate) async fn infer_memory_scope(
         return Ok(crate::memory_scope::GENERAL.to_owned());
     }
 
-    let has_build_sessions: i64 = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='build_sessions')",
-    )
-    .fetch_one(pool)
-    .await?;
-
-    let mut project_ids = HashSet::new();
-    let mut all_have_project = true;
+    let mut space_ids = HashSet::new();
+    let mut all_have_space = true;
     for observation in evidence {
         let Some(conversation_id) = observation.evidence.conversation_id.as_deref() else {
-            all_have_project = false;
+            all_have_space = false;
             break;
         };
-        let mut found: Option<String> = None;
-        if has_build_sessions != 0 {
-            found = sqlx::query_scalar(
-                "SELECT repo_id FROM build_sessions WHERE conversation_id = ?1 LIMIT 1",
-            )
-            .bind(conversation_id)
-            .fetch_optional(pool)
-            .await?;
-        }
+        let mut found: Option<String> = sqlx::query_scalar(
+            "SELECT space_id FROM space_files WHERE conversation_id = ?1 \
+             UNION ALL \
+             SELECT space_id FROM space_results WHERE conversation_id = ?1 \
+             LIMIT 1",
+        )
+        .bind(conversation_id)
+        .fetch_optional(pool)
+        .await?;
         if found.as_deref().is_none_or(|s| s.trim().is_empty()) {
             let mission: Option<String> = sqlx::query_scalar(
-                "SELECT m.build_project_id \
+                "SELECT m.space_id \
                  FROM agent_messages a \
                  JOIN mission_folders m ON m.mission_id = a.mission_id \
                  WHERE a.root_chat_conversation_id = ?1 \
@@ -423,15 +417,15 @@ pub(crate) async fn infer_memory_scope(
                 found = mission;
             }
         }
-        let Some(project_id) = found.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()) else {
-            all_have_project = false;
+        let Some(space_id) = found.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()) else {
+            all_have_space = false;
             break;
         };
-        project_ids.insert(project_id);
+        space_ids.insert(space_id);
     }
-    if all_have_project && project_ids.len() == 1 {
-        if let Some(project_id) = project_ids.into_iter().next() {
-            return Ok(crate::memory_scope::project_scope(&project_id));
+    if all_have_space && space_ids.len() == 1 {
+        if let Some(space_id) = space_ids.into_iter().next() {
+            return Ok(crate::memory_scope::project_scope(&space_id));
         }
     }
 

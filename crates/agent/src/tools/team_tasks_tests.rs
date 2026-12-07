@@ -106,7 +106,7 @@ async fn setup_team_tasks_with_bots() -> (
 }
 
 #[tokio::test]
-async fn main_updates_bot_display_name_preserving_all_other_fields_and_space_ownership() {
+async fn main_updates_bot_display_name_preserving_all_other_fields() {
     let (_dir, manager, _registry, _skills, tool) = setup_team_tasks_with_bots().await;
 
     manager
@@ -132,9 +132,6 @@ async fn main_updates_bot_display_name_preserving_all_other_fields_and_space_own
             inbox_enabled: false,
             claim_tags: Some("writing,docs".to_owned()),
             temperament: Some("diligent".to_owned()),
-            space_owner: None,
-            space_id: Some("office".to_owned()),
-            space_lead: true,
         })
         .await
         .unwrap();
@@ -188,8 +185,6 @@ async fn main_updates_bot_display_name_preserving_all_other_fields_and_space_own
     assert!(!saved.inbox_enabled);
     assert_eq!(saved.claim_tags.as_deref(), Some("writing,docs"));
     assert_eq!(saved.temperament.as_deref(), Some("diligent"));
-    assert_eq!(saved.space_id.as_deref(), Some("office"));
-    assert!(saved.space_lead);
 }
 
 #[tokio::test]
@@ -289,9 +284,6 @@ async fn create_and_update_agent_reject_peer_channel_and_background_callers() {
             inbox_enabled: true,
             claim_tags: None,
             temperament: None,
-            space_owner: None,
-            space_id: None,
-            space_lead: false,
         })
         .await
         .unwrap();

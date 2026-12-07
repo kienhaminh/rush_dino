@@ -247,8 +247,8 @@ impl AgentEngine {
             mut overrides,
         } = start;
         if let Some(caller) = caller {
-            // A turn started from a Space project's pinned turn stays on its mission, and so in
-            // its project folder.
+            // A turn started from a Space file's pinned turn stays on its mission, and so in
+            // its Space folder.
             if caller.workspace_fenced {
                 let mission = caller.mission_id.clone().ok_or_else(|| {
                     rushdino_common::AppError::Validation(

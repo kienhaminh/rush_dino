@@ -291,20 +291,11 @@ impl BackgroundProcesses {
 
     /// The processes `caller` sees, newest first.
     pub fn list(&self, caller: Option<&Caller>) -> Vec<ProcessView> {
-        self.list_where(|owner| helpers::visible(caller, owner))
-    }
-
-    /// The processes started for this mission, newest first.
-    pub fn list_mission(&self, mission: &str) -> Vec<ProcessView> {
-        self.list_where(|owner| helpers::belongs_to_mission(owner, mission))
-    }
-
-    fn list_where(&self, matches: impl Fn(Option<&Owner>) -> bool) -> Vec<ProcessView> {
         let entries = self.entries();
         entries
             .iter()
             .rev()
-            .filter(|entry| matches(entry.owner.as_ref()))
+            .filter(|entry| helpers::visible(caller, entry.owner.as_ref()))
             .map(|entry| entry.view())
             .collect()
     }
@@ -468,7 +459,7 @@ impl BackgroundProcesses {
         .await
     }
 
-    /// Stops the processes started for `mission`, when its Build Session or project is removed.
+    /// Stops the processes started for `mission`, when its Space or file is removed.
     pub async fn stop_mission(&self, mission: &str) -> usize {
         self.stop_where(reason::MISSION_RETIRED, |owner| {
             helpers::belongs_to_mission(owner, mission)

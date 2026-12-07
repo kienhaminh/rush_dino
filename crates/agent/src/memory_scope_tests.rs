@@ -1,4 +1,4 @@
-//! Failure modes: a turn on a Build mission that does not recall its project, or a project
+//! Failure modes: a turn on a Space mission that does not recall its Space, or a Space
 //! recorded for one mission leaking to another.
 use super::*;
 

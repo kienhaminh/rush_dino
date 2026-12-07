@@ -185,9 +185,6 @@ pub fn default_main_template() -> AgentTemplate {
         inbox_enabled: true,
         claim_tags: None,
         temperament: None,
-        space_owner: None,
-        space_id: None,
-        space_lead: false,
     }
 }
 
@@ -239,15 +236,6 @@ pub struct AgentTemplate {
     /// Permanent personality trait(s).
     #[serde(default)]
     pub temperament: Option<String>,
-    /// Space id that owns this bot while that Space is enabled; `None` for DB-managed bots.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub space_owner: Option<String>,
-    /// Optional Space id this bot belongs to in SQLite `bots`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub space_id: Option<String>,
-    /// True when this bot is the designated Lead for its Space.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub space_lead: bool,
 }
 
 #[cfg(test)]

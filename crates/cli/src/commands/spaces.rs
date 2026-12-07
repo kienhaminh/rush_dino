@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 
 use rushdino_common::Result;
 
-use super::{client, print_json, segment};
+use super::{client, print_json, segment, with_query};
 
 #[derive(clap::Args, Debug)]
 pub struct SpaceArgs {
@@ -14,31 +14,47 @@ pub struct SpaceArgs {
 
 #[derive(Subcommand, Debug)]
 pub enum SpaceAction {
-    /// List installed Spaces
+    /// List Spaces (local folders the bots work in)
     List {
         #[arg(long)]
         json: bool,
     },
-    /// Install a standalone Space package from a local directory or git URL
-    Install {
-        source: String,
+    /// Add a local folder as a Space; the bots may then write in it
+    Add {
+        path: String,
+        #[arg(long)]
+        name: Option<String>,
         #[arg(long)]
         json: bool,
     },
-    /// Enable (and install tables if needed) a Space
-    Enable {
+    /// Rename a Space
+    Rename {
+        id: String,
+        name: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Remove a Space; its folder and files are left as they are
+    Remove {
         id: String,
         #[arg(long)]
         json: bool,
     },
-    /// Disable a Space (keeps its tables and data)
-    Disable {
+    /// List a Space's folders and files with their kinds
+    Files {
         id: String,
         #[arg(long)]
         json: bool,
     },
-    /// Uninstall a disabled Space after creating a database backup
-    Uninstall {
+    /// Print one file of a Space
+    Read {
+        id: String,
+        path: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// List what the bots made for a Space
+    Results {
         id: String,
         #[arg(long)]
         json: bool,
@@ -53,108 +69,120 @@ pub async fn run(args: SpaceArgs) -> Result<()> {
             if json {
                 return print_json(&data);
             }
-            print_list(&data);
-        }
-        SpaceAction::Install { source, json } => {
-            let data = client
-                .post("/api/spaces/install", json!({ "source": source }))
-                .await?;
-            if json {
-                return print_json(&data);
-            }
-            let id = data["id"].as_str().unwrap_or("-");
-            if data["enabled"].as_bool() == Some(true) {
-                println!("{} installed and enabled space {}", "✔".green(), id.bold());
-            } else {
-                let err = data["error"].as_str().unwrap_or("disabled");
+            let items = data["items"].as_array().cloned().unwrap_or_default();
+            if items.is_empty() {
                 println!(
-                    "{} installed space {} ({})",
-                    "!".yellow(),
-                    id.bold(),
-                    err
+                    "{} No Spaces yet. Add a folder with `rushdino space add <path>`.",
+                    "i".yellow()
+                );
+            }
+            for item in &items {
+                println!(
+                    "  {} {} {}",
+                    item["name"].as_str().unwrap_or("-").bold(),
+                    item["id"].as_str().unwrap_or("-").dimmed(),
+                    item["path"].as_str().unwrap_or("")
                 );
             }
         }
-        SpaceAction::Enable { id, json } => {
+        SpaceAction::Add { path, name, json } => {
             let data = client
-                .post(
-                    &format!("/api/spaces/{}/toggle", segment(&id)),
-                    json!({ "enabled": true }),
-                )
+                .post("/api/spaces", json!({ "path": path, "name": name }))
                 .await?;
             if json {
                 return print_json(&data);
             }
-            if data["enabled"].as_bool() == Some(true) {
-                println!("{} enabled space {}", "✔".green(), id.bold());
-            } else {
-                let err = data["error"].as_str().unwrap_or("unknown error");
-                println!("{} space {} stayed off: {}", "!".yellow(), id.bold(), err);
-            }
-        }
-        SpaceAction::Disable { id, json } => {
-            let data = client
-                .post(
-                    &format!("/api/spaces/{}/toggle", segment(&id)),
-                    json!({ "enabled": false }),
-                )
-                .await?;
-            if json {
-                return print_json(&data);
-            }
-            println!("{} disabled space {}", "✔".green(), id.bold());
-        }
-        SpaceAction::Uninstall { id, json } => {
-            let data = client
-                .post(
-                    &format!("/api/spaces/{}/uninstall", segment(&id)),
-                    json!({}),
-                )
-                .await?;
-            if json {
-                return print_json(&data);
-            }
-            let backup = data["backup"].as_str().unwrap_or("-");
             println!(
-                "{} uninstalled space {} (backup: {})",
+                "{} added Space {} ({})",
                 "✔".green(),
-                id.bold(),
-                backup.dimmed()
+                data["name"].as_str().unwrap_or("-").bold(),
+                data["id"].as_str().unwrap_or("-")
             );
+        }
+        SpaceAction::Rename { id, name, json } => {
+            let data = client
+                .patch(
+                    &format!("/api/spaces/{}", segment(&id)),
+                    json!({ "name": name }),
+                )
+                .await?;
+            if json {
+                return print_json(&data);
+            }
+            println!("{} renamed Space to {}", "✔".green(), name.bold());
+        }
+        SpaceAction::Remove { id, json } => {
+            let data = client
+                .delete(&format!("/api/spaces/{}", segment(&id)))
+                .await?;
+            if json {
+                return print_json(&data);
+            }
+            println!("{} removed Space {} (folder kept)", "✔".green(), id.bold());
+        }
+        SpaceAction::Files { id, json } => {
+            let data = client
+                .get(&format!("/api/spaces/{}/tree", segment(&id)))
+                .await?;
+            if json {
+                return print_json(&data);
+            }
+            print_tree(&data);
+        }
+        SpaceAction::Read { id, path, json } => {
+            let data = client
+                .get(&with_query(
+                    &format!("/api/spaces/{}/file", segment(&id)),
+                    &[("path", path)],
+                ))
+                .await?;
+            if json {
+                return print_json(&data);
+            }
+            match data["file"]["content"].as_str() {
+                Some(text) => println!("{text}"),
+                None => println!("{} binary file", "i".yellow()),
+            }
+        }
+        SpaceAction::Results { id, json } => {
+            let data = client
+                .get(&format!("/api/spaces/{}/results", segment(&id)))
+                .await?;
+            if json {
+                return print_json(&data);
+            }
+            for item in data.as_array().cloned().unwrap_or_default() {
+                let place = item["path"]
+                    .as_str()
+                    .or_else(|| item["url"].as_str())
+                    .unwrap_or("chat");
+                println!(
+                    "  {} [{}] {} {}",
+                    item["title"].as_str().unwrap_or("-").bold(),
+                    item["kind"].as_str().unwrap_or("-"),
+                    place.dimmed(),
+                    item["createdAt"].as_str().unwrap_or("").dimmed()
+                );
+            }
         }
     }
     Ok(())
 }
 
-fn print_list(data: &Value) {
-    let items = data.as_array().cloned().unwrap_or_default();
-    if items.is_empty() {
-        println!(
-            "{} No Spaces installed. Install one with `rushdino space install <path-or-git-url>`.",
-            "i".yellow()
-        );
-        return;
-    }
-    for item in &items {
-        let id = item["id"].as_str().unwrap_or("-");
-        let version = item["version"].as_str();
-        let desc = item["description"].as_str().unwrap_or("");
-        let enabled = item["enabled"].as_bool() == Some(true);
-        let installed = item["installed"].as_bool() == Some(true);
-        let state = if enabled {
-            "enabled".green()
-        } else if installed {
-            "installed (off)".yellow()
+fn print_tree(data: &Value) {
+    for entry in data["entries"].as_array().cloned().unwrap_or_default() {
+        let path = entry["path"].as_str().unwrap_or("-");
+        let depth = path.matches('/').count();
+        let name = path.rsplit('/').next().unwrap_or(path);
+        let kind = entry["kind"].as_str().unwrap_or("-");
+        let label = if kind == "folder" {
+            format!("{name}/").bold()
         } else {
-            "not installed".dimmed()
+            name.normal()
         };
-        let label = match version {
-            Some(v) => format!("{id}@{v}"),
-            None => id.to_owned(),
-        };
-        println!("  {} [{}] {}", label.bold(), state, desc.dimmed());
-        if let Some(error) = item["error"].as_str() {
-            println!("      {}: {}", "error".red(), error);
-        }
+        println!("  {}{} {}", "  ".repeat(depth), label, kind.dimmed());
+    }
+    if data["truncated"].as_bool() == Some(true) {
+        println!("  {}", "(list cut short)".yellow());
     }
 }

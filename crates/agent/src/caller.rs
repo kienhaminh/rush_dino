@@ -32,7 +32,7 @@ pub struct Caller {
     /// home. A background process it starts runs in the same workspace.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace: Option<String>,
-    /// `workspace` is a Space project folder the mission is pinned to (`crate::mission_folders`).
+    /// `workspace` is a Space folder the mission is pinned to (`crate::mission_folders`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub workspace_fenced: bool,
     /// Which turn the command ran in; only `Turn::Main` can make the caller Main.

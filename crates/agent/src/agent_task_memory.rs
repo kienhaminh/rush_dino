@@ -30,7 +30,8 @@ pub struct SeatNoteVersion {
 /// One finished task in a bot's log.
 pub struct TaskEntry<'a> {
     pub mission_id: Option<&'a str>,
-    pub build_project_id: Option<&'a str>,
+    /// The Space the mission works in, if any.
+    pub space_id: Option<&'a str>,
     pub task: &'a str,
     pub outcome: &'a str,
 }
@@ -64,12 +65,12 @@ impl AgentTaskMemory {
     pub async fn append_task(&self, bot_id: &str, entry: TaskEntry<'_>) -> Result<()> {
         Self::validate_name(bot_id)?;
         sqlx::query(
-            "INSERT INTO bot_task_log (bot_id, mission_id, build_project_id, task, outcome, created_at) \
+            "INSERT INTO bot_task_log (bot_id, mission_id, space_id, task, outcome, created_at) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         )
         .bind(bot_id)
         .bind(entry.mission_id)
-        .bind(entry.build_project_id)
+        .bind(entry.space_id)
         .bind(truncate_chars(entry.task, TASK_ENTRY_MAX_CHARS))
         .bind(truncate_chars(entry.outcome, TASK_ENTRY_MAX_CHARS))
         .bind(Utc::now().to_rfc3339())

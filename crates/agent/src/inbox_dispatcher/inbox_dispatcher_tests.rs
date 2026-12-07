@@ -106,9 +106,6 @@ async fn seed_agent(
             inbox_enabled,
             claim_tags: None,
             temperament: None,
-            space_owner: None,
-            space_id: None,
-            space_lead: false,
         })
         .await
         .unwrap();

@@ -118,7 +118,7 @@ async fn main_turns_send_the_basic_tools_and_point_at_the_cli() {
         "memory",
         "background_process",
         "generate_image",
-        "list_spaces",
+        "space",
         "capabilities",
     ] {
         assert!(
@@ -132,7 +132,6 @@ async fn main_turns_send_the_basic_tools_and_point_at_the_cli() {
         "command",
         "tool_search",
         "agent_team",
-        "space",
         "build_space",
         "research_space",
         "office_space",

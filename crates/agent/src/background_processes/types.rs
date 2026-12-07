@@ -53,7 +53,7 @@ pub struct Owner {
     pub run: Option<String>,
     #[serde(skip)]
     pub(super) caller_run: Option<String>,
-    /// The Build Session mission the caller worked for, if any.
+    /// The pinned mission (a Space file's) the caller worked for, if any.
     #[serde(skip)]
     pub(super) mission: Option<String>,
 }

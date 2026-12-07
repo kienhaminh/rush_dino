@@ -14,7 +14,7 @@ pub struct ShellExecRequest {
     pub workspace: PathBuf,
     /// The runtime home, passed for workspace resolution.
     pub runtime_home: PathBuf,
-    /// The workspace is a Space project folder pinned to the mission (`crate::mission_folders`).
+    /// The workspace is a Space folder pinned to the mission (`crate::mission_folders`).
     pub workspace_fenced: bool,
     pub host_cwd: Option<PathBuf>,
     pub timeout_secs: u64,

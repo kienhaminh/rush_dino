@@ -112,9 +112,6 @@ async fn core_startup_and_provider_refresh_leave_background_work_pending() {
             inbox_enabled: true,
             claim_tags: None,
             temperament: None,
-            space_owner: None,
-            space_id: None,
-            space_lead: false,
         })
         .await
         .unwrap();

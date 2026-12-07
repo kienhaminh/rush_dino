@@ -128,9 +128,6 @@ async fn save_bot_model_change_marks_sim_stale_without_affecting_other_bots() {
         inbox_enabled: true,
         claim_tags: None,
         temperament: None,
-        space_owner: None,
-        space_id: None,
-        space_lead: false,
     };
     manager.save_bot(&writer).await.unwrap();
 

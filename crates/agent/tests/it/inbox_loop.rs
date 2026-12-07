@@ -57,9 +57,6 @@ async fn a_pair_trading_messages_alone_is_held_after_the_streak() {
                 inbox_enabled: true,
                 claim_tags: None,
                 temperament: None,
-                space_owner: None,
-                space_id: None,
-                space_lead: false,
             })
             .await
             .unwrap();
@@ -154,9 +151,6 @@ async fn the_sender_is_the_running_agent_and_reads_only_its_own_inbox() {
                 inbox_enabled: false,
                 claim_tags: None,
                 temperament: None,
-                space_owner: None,
-                space_id: None,
-                space_lead: false,
             })
             .await
             .unwrap();
@@ -222,9 +216,6 @@ async fn team(
                 inbox_enabled: true,
                 claim_tags: None,
                 temperament: None,
-                space_owner: None,
-                space_id: None,
-                space_lead: false,
             })
             .await
             .unwrap();
