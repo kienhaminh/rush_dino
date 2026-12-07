@@ -5,16 +5,19 @@
 //! - Build projects and Research projects become Spaces (one per folder); memory scoped to the old
 //!   project id is rescoped to the Space.
 //! - Build Sessions, Research experiments and papers become Results of their Space. Their
-//!   conversations, missions, worktrees and branches stay as they are.
-//! - A Design file becomes a `*.canvas` file of the Space holding its parent folder, keeping its
-//!   conversation and mission, so its chat history stays with the file.
+//!   conversations, missions, worktrees and branches stay as they are. A session whose project the
+//!   operator removed gets no Space back: removing the project took the bots' access away.
+//! - A Design file whose folder is named `*.canvas` inside a Space becomes a canvas of that Space,
+//!   keeping its conversation and mission. Any other Design file is listed with its chat in the
+//!   Results of the Space around it, or, outside every Space, its own folder (where its bots
+//!   already worked) becomes a Space. Nothing on disk is renamed, and no folder above a design
+//!   folder is opened to the bots.
 //! - Office pages stay in `office_pages` untouched (the operator's decision).
 //!
-//! A copy of the database is saved before anything changes, then the imported tables are dropped.
-//! A table keeps its rows when any of them found no Space (a Research experiment or paper whose
-//! project is gone), so nothing is lost; the copy is made once and reused if a start fails.
+//! A copy of the database is saved first (under a temporary name, renamed once complete). The
+//! old tables keep all their rows, read by nothing from now on, for a later version to drop.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use sqlx::{Row, SqlitePool};
@@ -24,7 +27,7 @@ use rushdino_common::Result;
 
 use super::{folders, insert_space, kinds, now_iso};
 
-/// The tables this import reads, dropped once their rows are copied (children first).
+/// The tables this import reads. They are kept as they are after the import.
 const IMPORTED_TABLES: &[&str] = &[
     "build_runs",
     "build_threads",
@@ -66,6 +69,15 @@ fn clipped(value: &str) -> String {
         Some((end, _)) => format!("{}…", &value[..end]),
         None => value.to_owned(),
     }
+}
+
+/// `path` resolved, so a folder registered twice, or through a link, makes one Space; the path
+/// as stored when it no longer resolves.
+fn canonical_or_stored(path: &str) -> String {
+    Path::new(path)
+        .canonicalize()
+        .map(|path| path.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| path.to_owned())
 }
 
 /// The database copy an earlier, failed start already made, if any.
@@ -111,26 +123,26 @@ pub(crate) async fn import_legacy_spaces(pool: &SqlitePool, data_dir: &Path) -> 
         let backup = match earlier_backup(data_dir) {
             Some(backup) => backup,
             None => {
-                let backup = data_dir.join(format!(
-                    "{BACKUP_PREFIX}{}-{}.db",
+                let stem = format!(
+                    "{BACKUP_PREFIX}{}-{}",
                     chrono::Utc::now().format("%Y%m%dT%H%M%S%3fZ"),
                     &Uuid::new_v4().simple().to_string()[..8]
-                ));
+                );
+                // Written under a temporary name: a copy cut short by a crash is never taken
+                // for a finished one by the next start.
+                let partial = data_dir.join(format!("{stem}.db.partial"));
+                let backup = data_dir.join(format!("{stem}.db"));
                 sqlx::query("VACUUM INTO ?1")
-                    .bind(backup.to_string_lossy().into_owned())
+                    .bind(partial.to_string_lossy().into_owned())
                     .execute(pool)
                     .await?;
+                std::fs::rename(&partial, &backup)?;
                 backup
             }
         };
         tracing::info!(backup = %backup.display(), "importing old Space packages into folder Spaces");
     }
     let has = |table: &str| present.contains(&table);
-    let canvases = if has("design_files") {
-        prepare_design_files(pool, data_dir).await?
-    } else {
-        Vec::new()
-    };
 
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let mut project_spaces: HashMap<String, String> = HashMap::new();
@@ -149,7 +161,7 @@ pub(crate) async fn import_legacy_spaces(pool: &SqlitePool, data_dir: &Path) -> 
         for row in rows {
             let old_id: String = row.try_get("id")?;
             let name: String = row.try_get("name")?;
-            let path: String = row.try_get("path")?;
+            let path = canonical_or_stored(&row.try_get::<String, _>("path")?);
             let space = insert_space(&mut tx, &name, None, &path).await?;
             sqlx::query("UPDATE mission_folders SET space_id = ?1 WHERE space_id = ?2")
                 .bind(&space.id)
@@ -183,29 +195,14 @@ pub(crate) async fn import_legacy_spaces(pool: &SqlitePool, data_dir: &Path) -> 
         )
         .await?;
     }
-    let mut kept: HashSet<&str> = HashSet::new();
-    if has("research_experiments")
-        && !import_experiments(&mut tx, &project_spaces, has("research_runs")).await?
-    {
-        kept.extend(["research_experiments", "research_runs", "research_projects"]);
+    if has("research_experiments") {
+        import_experiments(&mut tx, &project_spaces, has("research_runs")).await?;
     }
-    if has("research_papers") && !import_papers(&mut tx, &project_spaces).await? {
-        kept.extend(["research_papers", "research_projects"]);
+    if has("research_papers") {
+        import_papers(&mut tx, &project_spaces).await?;
     }
-    if !kept.is_empty() {
-        tracing::warn!(
-            tables = ?kept,
-            "some Research rows have no project left; their tables are kept"
-        );
-    }
-    for canvas in canvases {
-        import_canvas(&mut tx, canvas).await?;
-    }
-
-    for table in present.iter().filter(|table| !kept.contains(*table)) {
-        sqlx::query(&format!("DROP TABLE {table}"))
-            .execute(&mut *tx)
-            .await?;
+    if has("design_files") {
+        import_design_files(&mut tx, data_dir).await?;
     }
     sqlx::query("INSERT INTO space_legacy_imports (source, imported_at) VALUES (?1, ?2)")
         .bind(SOURCE)
@@ -275,16 +272,12 @@ async fn import_build_sessions(
         let id: String = row.try_get("id")?;
         let repo_id: Option<String> = row.try_get("repo_id")?;
         let repo_path: String = row.try_get("repo_path")?;
-        let space = match space_for(tx, project_spaces, repo_id.as_deref(), Some(&repo_path)).await? {
-            Some(space) => space,
-            // The project was removed but the session kept its folder: that folder is the Space.
-            None => {
-                let name = Path::new(&repo_path)
-                    .file_name()
-                    .map(|name| name.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| repo_path.clone());
-                insert_space(tx, &name, None, &repo_path).await?.id
-            }
+        let folder = canonical_or_stored(&repo_path);
+        let Some(space) = space_for(tx, project_spaces, repo_id.as_deref(), Some(&folder)).await?
+        else {
+            // The operator removed this session's project, which took the bots' access to its
+            // folder away; it gets no Space back. Its row stays in build_sessions.
+            continue;
         };
         let title: String = row.try_get("title")?;
         let branch: Option<String> = row.try_get("branch_name")?;
@@ -342,12 +335,12 @@ async fn import_build_sessions(
     Ok(())
 }
 
-/// Imports every experiment that still has its project; false when any had none.
+/// Imports every experiment that still has its project (the rest stay in their table).
 async fn import_experiments(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     project_spaces: &HashMap<String, String>,
     with_runs: bool,
-) -> Result<bool> {
+) -> Result<()> {
     let experiments =
         sqlx::query("SELECT * FROM research_experiments ORDER BY created_at ASC")
             .fetch_all(&mut **tx)
@@ -356,12 +349,10 @@ async fn import_experiments(
         .iter()
         .filter_map(|row| Some((text(row, "id")?, text(row, "title")?)))
         .collect();
-    let mut all = true;
     for row in experiments {
         let id: String = row.try_get("id")?;
         let project_id: String = row.try_get("project_id")?;
         let Some(space) = space_for(tx, project_spaces, Some(&project_id), None).await? else {
-            all = false;
             continue;
         };
         let title: String = row.try_get("title")?;
@@ -413,25 +404,23 @@ async fn import_experiments(
         )
         .await?;
     }
-    Ok(all)
+    Ok(())
 }
 
-/// Imports every paper that still has its project; false when any had none.
+/// Imports every paper that still has its project (the rest stay in their table).
 async fn import_papers(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     project_spaces: &HashMap<String, String>,
-) -> Result<bool> {
+) -> Result<()> {
     let papers = sqlx::query(
         "SELECT project_id, title, source, url, quote, created_at FROM research_papers \
          ORDER BY created_at ASC",
     )
     .fetch_all(&mut **tx)
     .await?;
-    let mut all = true;
     for row in papers {
         let project_id: String = row.try_get("project_id")?;
         let Some(space) = space_for(tx, project_spaces, Some(&project_id), None).await? else {
-            all = false;
             continue;
         };
         let title: String = row.try_get("title")?;
@@ -454,111 +443,124 @@ async fn import_papers(
         )
         .await?;
     }
-    Ok(all)
+    Ok(())
 }
 
-/// A Design file made ready to join a Space: `space_folder` is the Space's folder, `path` the
-/// canvas inside it (empty when the design folder itself had to become the Space).
-struct PreparedCanvas {
-    name: String,
-    space_folder: String,
-    path: String,
-    conversation_id: String,
-    mission_id: String,
-    created_at: String,
+/// The folder of a Design file: where it is now, or, when an earlier version's import renamed it
+/// to `<name>.canvas` and stopped before saving, that renamed folder.
+fn design_folder(stored: &str) -> PathBuf {
+    let folder = Path::new(stored);
+    if !folder.exists() {
+        if let (Some(parent), Some(name)) = (folder.parent(), folder.file_name()) {
+            let renamed = parent.join(kinds::with_extension(
+                &name.to_string_lossy(),
+                kinds::NewFileKind::Canvas,
+            ));
+            if renamed.is_dir() {
+                return PathBuf::from(canonical_or_stored(&renamed.to_string_lossy()));
+            }
+        }
+    }
+    PathBuf::from(canonical_or_stored(stored))
 }
 
-/// Renames each Design file folder to `<name>.canvas` (when that name is free) so it is a canvas
-/// of the Space made from its parent folder. A design folder whose parent cannot be a Space
-/// (a home folder, the runtime home) becomes a Space itself.
-async fn prepare_design_files(pool: &SqlitePool, data_dir: &Path) -> Result<Vec<PreparedCanvas>> {
+/// Design files: a `*.canvas` folder inside a Space becomes that Space's canvas; any other design
+/// folder is listed with its chat in the Results of the innermost Space around it; a design folder
+/// outside every Space becomes a Space itself. One the server cannot use (a home folder, the
+/// runtime home, a folder gone missing) only stays in `design_files`.
+async fn import_design_files(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    data_dir: &Path,
+) -> Result<()> {
     let rows = sqlx::query(
         "SELECT name, path, conversation_id, mission_id, created_at FROM design_files \
          ORDER BY created_at ASC",
     )
-    .fetch_all(pool)
+    .fetch_all(&mut **tx)
     .await?;
     let home = dirs::home_dir();
-    let mut prepared = Vec::new();
     for row in rows {
         let name: String = row.try_get("name")?;
-        let path: String = row.try_get("path")?;
-        let folder = Path::new(&path);
-        let parent = folder.parent().and_then(|parent| {
-            folders::validate_folder(&parent.to_string_lossy(), data_dir, home.as_deref()).ok()
-        });
-        let file_name = folder
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let renamed_before = kinds::with_extension(&file_name, kinds::NewFileKind::Canvas);
-        let (space_folder, canvas) = match parent {
-            // An earlier start renamed the folder but stopped before the import was saved.
-            Some(parent) if !folder.exists() && parent.join(&renamed_before).is_dir() => {
-                (parent.to_string_lossy().into_owned(), renamed_before)
-            }
-            Some(parent) if folder.is_dir() && !file_name.is_empty() => {
-                let canvas = if kinds::is_canvas_name(&file_name) {
-                    Some(file_name.clone())
-                } else {
-                    let target = parent.join(&renamed_before);
-                    (!target.exists() && std::fs::rename(folder, &target).is_ok())
-                        .then_some(renamed_before)
-                };
-                match canvas {
-                    Some(canvas) => (parent.to_string_lossy().into_owned(), canvas),
-                    None => (path.clone(), String::new()),
-                }
-            }
-            _ => (path.clone(), String::new()),
+        let stored: String = row.try_get("path")?;
+        let conversation: String = row.try_get("conversation_id")?;
+        let mission: String = row.try_get("mission_id")?;
+        let created_at: String = row.try_get("created_at")?;
+        let folder = design_folder(&stored);
+        let spaces: Vec<(String, String)> = sqlx::query_as("SELECT id, path FROM spaces")
+            .fetch_all(&mut **tx)
+            .await?;
+        let around = spaces
+            .iter()
+            .filter(|(_, path)| folder.starts_with(path))
+            .max_by_key(|(_, path)| path.len());
+        let Some((space_id, space_path)) = around else {
+            let Ok(valid) = folders::validate_folder(
+                &folder.to_string_lossy(),
+                data_dir,
+                home.as_deref(),
+            ) else {
+                continue;
+            };
+            let space_name = valid
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| name.clone());
+            let space =
+                insert_space(tx, &space_name, None, &valid.to_string_lossy()).await?;
+            insert_result(
+                tx,
+                &space.id,
+                &name,
+                None,
+                "Design file chat",
+                Some(&conversation),
+                &created_at,
+            )
+            .await?;
+            continue;
         };
-        prepared.push(PreparedCanvas {
-            name,
-            space_folder,
-            path: canvas,
-            conversation_id: row.try_get("conversation_id")?,
-            mission_id: row.try_get("mission_id")?,
-            created_at: row.try_get("created_at")?,
-        });
-    }
-    Ok(prepared)
-}
-
-async fn import_canvas(
-    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
-    canvas: PreparedCanvas,
-) -> Result<()> {
-    let space_name = Path::new(&canvas.space_folder)
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| canvas.name.clone());
-    let space = insert_space(tx, &space_name, None, &canvas.space_folder).await?;
-    if canvas.path.is_empty() {
-        // The design folder is the Space; its chat stays reachable from Results.
-        return insert_result(
+        let rel = folder
+            .strip_prefix(space_path)
+            .map(|rel| {
+                rel.components()
+                    .map(|part| part.as_os_str().to_string_lossy().into_owned())
+                    .collect::<Vec<_>>()
+                    .join("/")
+            })
+            .unwrap_or_default();
+        let canvas_name = rel.rsplit('/').next().is_some_and(kinds::is_canvas_name);
+        if !rel.is_empty() && canvas_name && folder.is_dir() {
+            sqlx::query(
+                "INSERT OR IGNORE INTO space_files \
+                 (id, space_id, path, conversation_id, mission_id, created_at, updated_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",
+            )
+            .bind(Uuid::new_v4().to_string())
+            .bind(space_id)
+            .bind(&rel)
+            .bind(&conversation)
+            .bind(&mission)
+            .bind(&created_at)
+            .execute(&mut **tx)
+            .await?;
+            continue;
+        }
+        let summary = if rel.is_empty() {
+            "Design file chat".to_owned()
+        } else {
+            format!("Design file chat · folder {rel}")
+        };
+        insert_result(
             tx,
-            &space.id,
-            &canvas.name,
+            space_id,
+            &name,
             None,
-            "Design file chat",
-            Some(&canvas.conversation_id),
-            &canvas.created_at,
+            &summary,
+            Some(&conversation),
+            &created_at,
         )
-        .await;
+        .await?;
     }
-    sqlx::query(
-        "INSERT OR IGNORE INTO space_files \
-         (id, space_id, path, conversation_id, mission_id, created_at, updated_at) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",
-    )
-    .bind(Uuid::new_v4().to_string())
-    .bind(&space.id)
-    .bind(&canvas.path)
-    .bind(&canvas.conversation_id)
-    .bind(&canvas.mission_id)
-    .bind(&canvas.created_at)
-    .execute(&mut **tx)
-    .await?;
     Ok(())
 }
 

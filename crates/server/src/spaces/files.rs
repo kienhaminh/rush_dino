@@ -564,16 +564,6 @@ pub async fn write_file(
     raw: &str,
     content: String,
     expected_modified_at: Option<String>,
-) -> Result<TreeEntry> {
-    write_file_as(root, raw, content, expected_modified_at, Writer::Operator).await
-}
-
-/// [`write_file`] for `writer`.
-pub async fn write_file_as(
-    root: &Path,
-    raw: &str,
-    content: String,
-    expected_modified_at: Option<String>,
     writer: Writer,
 ) -> Result<TreeEntry> {
     if content.len() > MAX_WRITE_BYTES {

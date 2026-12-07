@@ -411,7 +411,7 @@ impl SpaceStore {
             files::Writer::Bot
         };
         let entry =
-            files::write_file_as(&folder, raw_path, content, expected_modified_at, writer).await?;
+            files::write_file(&folder, raw_path, content, expected_modified_at, writer).await?;
         self.record_edit(id, &entry.path, editor).await?;
         self.with_editor(id, entry).await
     }

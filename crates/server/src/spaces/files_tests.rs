@@ -119,6 +119,7 @@ async fn new_files_folders_writes_moves_and_trash() {
         "Notes.md",
         "# Notes\nmore".into(),
         read.modified_at.clone(),
+        Writer::Operator,
     )
     .await
     .unwrap();
@@ -128,12 +129,13 @@ async fn new_files_folders_writes_moves_and_trash() {
             base,
             "Notes.md",
             "x".into(),
-            Some("2000-01-01T00:00:00.000Z".into())
+            Some("2000-01-01T00:00:00.000Z".into()),
+            Writer::Operator,
         )
         .await,
         Err(AppError::Conflict(_))
     ));
-    assert!(write_file(base, "Missing/x.md", "x".into(), None)
+    assert!(write_file(base, "Missing/x.md", "x".into(), None, Writer::Operator)
         .await
         .is_err());
 
@@ -172,10 +174,10 @@ async fn symlinks_never_lead_reads_or_writes_out_of_the_space() {
 
     assert!(read_file(root.path(), "link/secret.txt").await.is_err());
     assert!(read_file(root.path(), "secret.txt").await.is_err());
-    assert!(write_file(root.path(), "link/new.txt", "x".into(), None)
+    assert!(write_file(root.path(), "link/new.txt", "x".into(), None, Writer::Operator)
         .await
         .is_err());
-    assert!(write_file(root.path(), "secret.txt", "x".into(), None)
+    assert!(write_file(root.path(), "secret.txt", "x".into(), None, Writer::Operator)
         .await
         .is_err());
     assert_eq!(
@@ -246,7 +248,7 @@ async fn a_hard_link_to_a_file_elsewhere_is_never_written() {
     fs::write(outside.path().join("profile"), "keep").unwrap();
     fs::hard_link(outside.path().join("profile"), root.path().join("notes.md")).unwrap();
 
-    assert!(write_file(root.path(), "notes.md", "x".into(), None)
+    assert!(write_file(root.path(), "notes.md", "x".into(), None, Writer::Operator)
         .await
         .is_err());
     assert_eq!(
@@ -284,17 +286,17 @@ async fn a_bot_replaces_a_file_only_after_reading_it_whole() {
     fs::write(base.join("notes.md"), "operator text").unwrap();
 
     // A new file needs no read.
-    write_file_as(base, "new.md", "x".into(), None, Writer::Bot)
+    write_file(base, "new.md", "x".into(), None, Writer::Bot)
         .await
         .unwrap();
     // An existing one needs the modifiedAt of a read.
     assert!(matches!(
-        write_file_as(base, "notes.md", "bot text".into(), None, Writer::Bot).await,
+        write_file(base, "notes.md", "bot text".into(), None, Writer::Bot).await,
         Err(AppError::Conflict(_))
     ));
     assert_eq!(fs::read_to_string(base.join("notes.md")).unwrap(), "operator text");
     let read = read_file(base, "notes.md").await.unwrap();
-    write_file_as(base, "notes.md", "bot text".into(), read.modified_at, Writer::Bot)
+    write_file(base, "notes.md", "bot text".into(), read.modified_at, Writer::Bot)
         .await
         .unwrap();
     assert_eq!(fs::read_to_string(base.join("notes.md")).unwrap(), "bot text");
@@ -305,7 +307,7 @@ async fn a_bot_replaces_a_file_only_after_reading_it_whole() {
     let read = read_file(base, "big.txt").await.unwrap();
     assert!(read.truncated);
     let cut = read.content.clone().unwrap();
-    assert!(write_file_as(base, "big.txt", cut, read.modified_at, Writer::Bot)
+    assert!(write_file(base, "big.txt", cut, read.modified_at, Writer::Bot)
         .await
         .is_err());
     assert_eq!(fs::metadata(base.join("big.txt")).unwrap().len(), big.len() as u64);
